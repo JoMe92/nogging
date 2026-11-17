@@ -1,6 +1,6 @@
 ## 1. Extension home and test runner (feat/)
 
-- [ ] TASK-PXG-001 [standard] Pi extension home, conventions lint, shared usage-cache helper, Z.ai fixtures and the offline extension test runner.
+- [x] TASK-PXG-001 [standard] Pi extension home, conventions lint, shared usage-cache helper, Z.ai fixtures and the offline extension test runner.
   Per design Decisions 1-3 and 6 and the pi-extensions home, build-step and
   test-runner requirements: create .pi/nogging/README.md (the conventions of
   Decision 2 and an extension index), .pi/nogging/lib/usage-cache.ts (cache
@@ -20,7 +20,7 @@
 
 ## 2. The glm-usage extension (feat/)
 
-- [ ] TASK-PXG-002 [standard] glm-usage extension: Pi-resolved key, Z.ai quota parsing, footer, /glm-usage, bounded shared polling, stale, error and missing-key behaviour.
+- [x] TASK-PXG-002 [standard] glm-usage extension: Pi-resolved key, Z.ai quota parsing, footer, /glm-usage, bounded shared polling, stale, error and missing-key behaviour.
   Per design Decisions 5 and 6 and every glm-usage requirement: add
   .pi/nogging/extensions/glm-usage/quota.ts (pure parsing of the fixture
   shapes, fixed error reasons, footer and report formatting from an injected
@@ -43,7 +43,7 @@
 
 ## 3. Pi quota for nogg usage and the gate (feat/)
 
-- [ ] TASK-PXG-003 [standard] [security] nogg usage --agent pi: Z.ai snapshot adapter, bounded key-safe probe, provider check, remediation hints and doctor note.
+- [x] TASK-PXG-003 [standard] [security] nogg usage --agent pi: Z.ai snapshot adapter, bounded key-safe probe, provider check, remediation hints and doctor note.
   Per design Decision 7 and the session-usage Pi requirements: add a Z.ai
   quota module beside scripts/nogg_usage.py, with pure parsing over the
   shared fixtures, a cache read, and a probe with injected run and opener
@@ -68,7 +68,7 @@
 
 ## 4. Supervised activation (feat/)
 
-- [ ] TASK-PXG-004 [standard] pi_extensions config key: launch validation and --extension wiring, record field, validate and doctor checks.
+- [x] TASK-PXG-004 [standard] pi_extensions config key: launch validation and --extension wiring, record field, validate and doctor checks.
   Per design Decision 4 and the supervised-activation and validate/doctor
   requirements: add the pi_extensions key, defaulting to [] and scaffolded
   in templates/nogging-config.json. Validate it in the Python launch path
@@ -88,7 +88,7 @@
 
 ## 5. Standalone install (feat/)
 
-- [ ] TASK-PXG-005 [standard] nogg pi-ext list, install and remove through Pi's own package command, plus the doctor NOTEs.
+- [x] TASK-PXG-005 [standard] nogg pi-ext list, install and remove through Pi's own package command, plus the doctor NOTEs.
   Per design Decision 4 and the standalone-install and validate/doctor
   requirements: add the `pi-ext` subcommand group. `list` is read-only and
   reads Pi's personal settings.json under PI_CODING_AGENT_DIR or ~/.pi/agent,
@@ -107,7 +107,7 @@
 
 ## 6. Packaging (test/)
 
-- [ ] TASK-PXG-006 [standard] Ship .pi/nogging with init and update; packed install, update and remove coverage.
+- [x] TASK-PXG-006 [standard] Ship .pi/nogging with init and update; packed install, update and remove coverage.
   Per design Decision 8 and the installer-shipping requirement: add
   {from: '.pi/nogging', to: '.pi/nogging'} to verbatimDirs in
   bin/lib/manifest.js and the tree to the package.json files list. In the
@@ -123,7 +123,7 @@
 
 ## 7. Documentation (docs/)
 
-- [ ] TASK-PXG-007 [standard] Pi extensions docs page and updates to the Pi, usage-limits, configuration, commands, AGENTS and changelog pages.
+- [x] TASK-PXG-007 [standard] Pi extensions docs page and updates to the Pi, usage-limits, configuration, commands, AGENTS and changelog pages.
   Per design Decisions 2-8 and the docs goal: rebase onto develop first,
   because configurable-agent-routing TASK-RTG-005 and branded-docs-site
   edit the same pages. Add docs/pi-extensions.md, a docs-site page linked
