@@ -9,7 +9,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
 
 ## 1. Foundation
 
-- [ ] TASK-DSH-001 [complex] [security] [~900 loc] `nogg dashboard` serves a secured, data-free shell on a private address.
+- [x] TASK-DSH-001 [complex] [security] [~900 loc] `nogg dashboard` serves a secured, data-free shell on a private address.
   Per design Decisions 2 to 5, 7, 13 and 14 and the requirements on the foreground command, private
   bind, access token, one-time link, request checks, response policy, resource bounds and packaging.
   Add pure scripts/lib/dashboard_security.py and scripts/lib/dashboard_server.py. Wire a `dashboard`
@@ -39,7 +39,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
 
 ## 2. Shell and data
 
-- [ ] TASK-DSH-002 [standard] [~900 loc] The app opens with navigation, themes and live freshness on desktop and phone.
+- [x] TASK-DSH-002 [standard] [~900 loc] The app opens with navigation, themes and live freshness on desktop and phone.
   Per design Decisions 12, 15 and 16 (Shell, States, Accessibility) and the interface requirement.
   Fill scripts/dashboard/tokens.css, base.css, theme.js, dom.js, format.js and app.js: the hash router
   with `registerView` and `openDetail`, the panel state contract, the fetch store, the 10 s freshness
@@ -54,7 +54,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
   are covered in the acceptance of TASK-DSH-011.
   Check: scripts/dashboard.test.sh, scripts/dashboard-server.test.sh. Branch feat/.
 
-- [ ] TASK-DSH-003 [standard] [security] [~850 loc] Live Bead, session and test data reach the API through one refresher, with allow-lists.
+- [x] TASK-DSH-003 [standard] [security] [~850 loc] Live Bead, session and test data reach the API through one refresher, with allow-lists.
   Per design Decisions 6, 7, 9 and 10 and the requirements on adding no state, the refresher, gaps,
   allow-listed fields and text. Add scripts/lib/dashboard_cache.py (source cells, interval and change
   gates, backoff, demand and idle, generation, precomputed gzip, injected clock),
@@ -69,7 +69,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
   snapshot on disk", "A repository without bd", "It runs from a linked worktree", all with a stub `bd`.
   Check: scripts/dashboard.test.sh, new scripts/dashboard-data.test.sh. Branch feat/.
 
-- [ ] TASK-DSH-004 [complex] [~700 loc] Git attribution and token data arrive in the background without disturbing collection.
+- [x] TASK-DSH-004 [complex] [~700 loc] Git attribution and token data arrive in the background without disturbing collection.
   Per design Decisions 8 and 10 and the token-read requirement. Add `read_lease()` to
   scripts/lib/token_usage_store.py, leaving `Store.locked()` untouched. Add `bead_commits()` to
   scripts/lib/token_usage_report.py and derive `bead_git_lines` from it, unchanged for its callers,
@@ -89,7 +89,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
 
 ## 3. Views
 
-- [ ] TASK-DSH-005 [standard] [~850 loc] The Bead table filters, sorts and searches on desktop and phone.
+- [x] TASK-DSH-005 [standard] [~850 loc] The Bead table filters, sorts and searches on desktop and phone.
   Per design Decision 16 (Table) and the table requirement. Fill scripts/dashboard/table.js,
   views/beads.js and views/beads.css: columns, `aria-sort`, multi-select filters, the debounced search,
   "Include closed", URL state, paging at 50 rows, phone cards and the filter sheet. Add server-side
@@ -99,7 +99,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
   stub `bd` returns every facet. "The table on a phone" is covered in the acceptance of TASK-DSH-011.
   Check: scripts/dashboard.test.sh, scripts/dashboard-data.test.sh. Branch feat/.
 
-- [ ] TASK-DSH-006 [standard] [~750 loc] Clicking a Bead shows its full evidence in one detail view.
+- [x] TASK-DSH-006 [standard] [~750 loc] Clicking a Bead shows its full evidence in one detail view.
   Per design Decision 16 (Detail) and the detail and text requirements. Add `bead_detail` in
   scripts/lib/dashboard_model.py joining the Bead with both dependency directions, commits, lines,
   sessions, tokens and test cost, each block with its own source state, and serve
@@ -111,7 +111,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
   markup". Its rendering is covered in the acceptance of TASK-DSH-011.
   Check: scripts/dashboard.test.sh, scripts/dashboard-data.test.sh. Branch feat/.
 
-- [ ] TASK-DSH-007 [standard] [~950 loc] The start page shows Bead progress, project age and activity with honest gaps.
+- [x] TASK-DSH-007 [standard] [~950 loc] The start page shows Bead progress, project age and activity with honest gaps.
   Per design Decisions 10 and 16 (Start page) and the start-page and gaps requirements, panels 1 to 6.
   Add scripts/lib/dashboard_metrics.py with `summary_view`, status counts, closed by change, cycle and
   lead time with median and p90, project age and the activity series, taking every source snapshot
@@ -124,7 +124,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
   with only the Beads source present returns `absent` for the others and no zero.
   Check: scripts/dashboard.test.sh, scripts/dashboard-data.test.sh. Branch feat/.
 
-- [ ] TASK-DSH-008 [standard] [~650 loc] The start page shows agents, tokens, commits and test cost.
+- [x] TASK-DSH-008 [standard] [~650 loc] The start page shows agents, tokens, commits and test cost.
   Per design Decisions 10 and 16 (Start page) and the start-page and gaps requirements, panels 7 to 11.
   Extend scripts/lib/dashboard_metrics.py with agent-hours, orchestrator hours, running sessions,
   agents with models and tiers, tokens, commits and lines, and test cost, in functions beside
@@ -136,7 +136,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
   no Bead token; medium a summary with stale tokens keeps the last values and states it.
   Check: scripts/dashboard.test.sh, scripts/dashboard-data.test.sh. Branch feat/.
 
-- [ ] TASK-DSH-009 [complex] [~950 loc] One change appears as a left-to-right flow with lanes and its longest chain.
+- [x] TASK-DSH-009 [complex] [~950 loc] One change appears as a left-to-right flow with lanes and its longest chain.
   Per design Decision 11 and the graph and layout requirements, change scope only. Fill
   scripts/lib/dashboard_graph.py: subgraph, cycle breaking, layering, dummies, crossing sweeps,
   coordinates, components, longest chain and lanes, ghost nodes, the 80-node cap with closed
@@ -149,7 +149,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
   cap"; medium "A change as a flow" and "A cycle exists" through `/api/v1/graph`.
   Check: scripts/dashboard.test.sh, scripts/dashboard-data.test.sh. Branch feat/.
 
-- [ ] TASK-DSH-010 [standard] [~850 loc] The graph works by touch, mouse and keyboard, for a Bead's neighbourhood and the ready frontier.
+- [x] TASK-DSH-010 [standard] [~850 loc] The graph works by touch, mouse and keyboard, for a Bead's neighbourhood and the ready frontier.
   Per design Decision 16 (Graph) and the graph and interface requirements. Add the `bead:<id>` scope
   with `depth` and the `ready` scope to scripts/lib/dashboard_graph.py and serve them. Fill
   scripts/dashboard/graph/interact.js (Pointer Events pan, pinch, wheel, double-tap, keyboard, fit,
@@ -163,7 +163,7 @@ which `scripts/dashboard.test.sh` runs by glob. Medium tests use a stub `bd` and
 
 ## 4. Release readiness
 
-- [ ] TASK-DSH-011 [complex] [~300 loc: packed install, docs and live acceptance, deliberately small] A packed install runs the dashboard, and the live acceptance on a phone is recorded.
+- [x] TASK-DSH-011 [complex] [~300 loc: packed install, docs and live acceptance, deliberately small] A packed install runs the dashboard, and the live acceptance on a phone is recorded.
   Per design Decision 14 and the packaging requirement. Add a packed test: `npm pack`, `init` and
   `update` in a scratch repository, woff2 byte identity, `remove`, a drift check of fonts and logo
   against docs/assets, and no test file shipped. Finish docs/dashboard.md, docs/README.md and
