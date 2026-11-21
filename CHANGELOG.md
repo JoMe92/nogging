@@ -26,6 +26,14 @@ and GitHub Releases for that history.
   appends the result to that Bead's note. A bad value is a WARN in `doctor` and keeps
   the default. With the block unset nothing changes. See `docs/configuration.md`.
   (SPEC-olgu)
+- The fast lane: `nogg quick "<title>" --accept "<criterion>"` (3 to 5 criteria, the
+  triage flags) creates one Bead labelled `ceremony:fast` without an OpenSpec change,
+  or refuses under `always-full`, for a lite or full lane, and for a wrong number of
+  criteria. A Lead takes such a Bead from its kickoff, which names the title, the
+  criteria and the fast-lane rules, to `nogg task-done`, which ticks nothing for it,
+  on a branch `<type>/fast-<bead-id>`. The branch rule and `nogg worktree implement`
+  accept that branch only when `ceremony.mode` is not `always-full`. With the default
+  mode nothing changes. See `docs/operating-model.md`. (SPEC-x7l9)
 - `nogg dashboard pair`: the operator at a terminal, or the Orchestration Agent from
   the chat, gets a one-time pairing link from the running consented service, which
   signs a phone in with the same 30-day cookie as the token. A link is good for one
