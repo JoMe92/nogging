@@ -6,8 +6,9 @@ change adaptive-ceremony.
 """
 import unittest
 
-from ceremony import (DEFAULTS, MODES, effective_lane, parse, rules_lane, triage,
-                      triage_line, trigger_words)
+from ceremony import (DEFAULTS, MODES, acceptance_criteria, acceptance_text, effective_lane,
+                      fast_branch_slug, fast_kickoff, is_fast_bead, one_line, parse,
+                      quick_refusal, rules_lane, triage, triage_line, trigger_words)
 
 
 class ParseTest(unittest.TestCase):
@@ -144,6 +145,89 @@ class EffectiveLaneTest(unittest.TestCase):
         self.assertEqual(triage_line(triage("always-fast", "Tidy the help text")),
                          "triage: fast (mode always-fast; rules: lite): "
                          "rule 4 (lite): no kind stated; no file estimate stated")
+
+
+class FastLaneTest(unittest.TestCase):
+    """The fast lane of TASK-CER-002: the refusals of `nogg quick`, the
+    acceptance field and the Lead kickoff text."""
+    CRITERIA = ["The counter shows 10 on page 10", "A test reproduces the bug",
+                "No other page changes"]
+
+    def fast(self, mode="adaptive"):
+        return triage(mode, "Off-by-one in the page counter", kind="bug", files=1)
+
+    def test_no_configuration_refuses(self):
+        refusal = quick_refusal(self.fast("always-full"), self.CRITERIA)
+        self.assertIn("ceremony.mode is always-full", refusal)
+        self.assertIn("no Bead was created", refusal)
+
+    def test_a_fast_lane_task_with_three_to_five_criteria_passes(self):
+        for count in (3, 4, 5):
+            self.assertIsNone(quick_refusal(self.fast(), ["c"] * count))
+        self.assertIsNone(quick_refusal(triage("always-fast", "Tidy the help text"), self.CRITERIA))
+
+    def test_too_few_or_too_many_criteria_are_refused(self):
+        for count in (0, 2, 6):
+            refusal = quick_refusal(self.fast(), ["c"] * count)
+            self.assertIn(f"{count} acceptance criteria given", refusal)
+            self.assertIn("3 to 5", refusal)
+
+    def test_a_lane_other_than_fast_is_refused(self):
+        lite = quick_refusal(triage("adaptive", "Tidy the help text"), self.CRITERIA)
+        self.assertIn("the lite lane, not the fast lane", lite)
+        self.assertIn("planning session (/plan) and write a lite spec", lite)
+        full = quick_refusal(triage("adaptive", "Rotate the API token", kind="bug", files=1),
+                             self.CRITERIA)
+        self.assertIn("the full lane, not the fast lane", full)
+        self.assertIn("trigger word 'token'", full)
+        self.assertIn("planning session (/plan) and write a full spec", full)
+
+    def test_the_switch_is_checked_before_the_criteria_and_the_lane(self):
+        self.assertIn("always-full", quick_refusal(triage("always-full", "Tidy the help text"), []))
+        self.assertIn("0 acceptance criteria", quick_refusal(triage("adaptive", "Tidy"), []))
+
+    def test_the_acceptance_field_round_trips(self):
+        text = acceptance_text(self.CRITERIA)
+        self.assertEqual(text, "- The counter shows 10 on page 10\n- A test reproduces the bug\n"
+                               "- No other page changes")
+        self.assertEqual(acceptance_criteria(text), self.CRITERIA)
+        self.assertEqual(acceptance_criteria("1. one\n\n * two \n3) three\nfour"),
+                         ["one", "two", "three", "four"])
+        self.assertEqual(acceptance_criteria(None), [])
+        self.assertEqual(acceptance_text(["two\nlines\there"]), "- two lines here")
+
+    def test_one_line_drops_control_characters(self):
+        self.assertEqual(one_line("  a\x1b[31m\tb\r\nc  "), "a [31m b c")
+        self.assertEqual(one_line(None), "")
+
+    def test_only_the_label_makes_a_fast_bead(self):
+        self.assertTrue(is_fast_bead({"labels": ["discovery", "ceremony:fast"]}))
+        for issue in ({"labels": ["ceremony:fastest"]}, {"labels": None}, {}, None,
+                      {"labels": "ceremony:fast"}):
+            self.assertFalse(is_fast_bead(issue))
+
+    def test_the_branch_slug_is_kebab(self):
+        self.assertEqual(fast_branch_slug("SPEC-ab12"), "fast-spec-ab12")
+        self.assertEqual(fast_branch_slug("myproject-5nql.1"), "fast-myproject-5nql-1")
+
+    def test_the_kickoff_names_the_criteria(self):
+        text = fast_kickoff("SPEC-ab12", "Off-by-one in the\npage counter", self.CRITERIA, 2, 200)
+        self.assertTrue(text.startswith("Claim Bead SPEC-ab12 and implement it as a fast-lane Bead"))
+        self.assertIn("Title: Off-by-one in the page counter.", text)
+        for number, criterion in enumerate(self.CRITERIA, 1):
+            self.assertIn(f"({number}) {criterion}", text)
+        self.assertIn("2 production files and 200 changed production lines", text)
+        self.assertIn("a test that reproduces it and fails before you fix it", text)
+        self.assertIn("needs-spec", text)
+        self.assertIn("<type>/fast-spec-ab12", text)
+        self.assertNotIn("\n", text)   # it is typed into a prompt as one line
+        self.assertEqual(text, fast_kickoff("SPEC-ab12", "Off-by-one in the page counter",
+                                            self.CRITERIA, 2, 200))
+
+    def test_the_kickoff_names_the_configured_limits(self):
+        text = fast_kickoff("SPEC-ab12", "Tidy", [], 1, 80)
+        self.assertIn("within 1 production file and 80 changed production lines", text)
+        self.assertIn("none recorded; read the Bead", text)
 
 
 if __name__ == "__main__":

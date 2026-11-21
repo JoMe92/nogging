@@ -122,3 +122,77 @@ def triage_line(result):
     """The one line `nogg triage --bead <id>` appends to the Bead's note."""
     return (f"triage: {result['effective_lane']} (mode {result['mode']}; "
             f"rules: {result['rules_lane']}): {'; '.join(result['reasons'])}")
+
+
+# --- The fast lane (design Decision 3) ---------------------------------------
+FAST_LABEL = "ceremony:fast"
+MIN_CRITERIA, MAX_CRITERIA = 3, 5
+_NEXT_STEP = {LITE: "start a planning session (/plan) and write a lite spec",
+              FULL: "start a planning session (/plan) and write a full spec"}
+_BULLET_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")
+
+
+def one_line(text):
+    """`text` as one printable line: runs of whitespace and control characters become one space."""
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())
+
+
+def is_fast_bead(issue):
+    """True when the Bead record carries the fast-lane label."""
+    labels = issue.get("labels") if isinstance(issue, dict) else None
+    return isinstance(labels, list) and FAST_LABEL in labels
+
+
+def quick_refusal(result, criteria):
+    """Why `nogg quick` must refuse this triage result and these criteria, or None.
+
+    The order is fixed: the switch, then the number of criteria, then the lane."""
+    if result["mode"] == DEFAULT_MODE:
+        return (f"ceremony.mode is {DEFAULT_MODE}: the fast lane is off and no Bead was created. "
+                "Set ceremony.mode to adaptive in .nogging/config.json to use it, or plan the "
+                "task in a planning session (/plan)")
+    if not MIN_CRITERIA <= len(criteria) <= MAX_CRITERIA:
+        return (f"{len(criteria)} acceptance criteria given; a fast-lane Bead takes "
+                f"{MIN_CRITERIA} to {MAX_CRITERIA} (one --accept each). No Bead was created")
+    if result["effective_lane"] != FAST:
+        lane = result["effective_lane"]
+        return (f"triage puts this task in the {lane} lane, not the fast lane "
+                f"({'; '.join(result['reasons'])}). No Bead was created; {_NEXT_STEP[lane]}")
+    return None
+
+
+def acceptance_text(criteria):
+    """The Bead's acceptance field: one `- ` line per criterion."""
+    return "\n".join(f"- {one_line(criterion)}" for criterion in criteria)
+
+
+def acceptance_criteria(text):
+    """The criteria of an acceptance field, one per non-empty line, list markers removed."""
+    lines = (_BULLET_RE.sub("", line.strip()) for line in str(text or "").splitlines())
+    return [line for line in map(one_line, lines) if line]
+
+
+def fast_branch_slug(bead_id):
+    """The slug of a fast-lane branch `<type>/fast-<bead-id>`."""
+    return "fast-" + re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "-", str(bead_id).lower())).strip("-")
+
+
+def fast_kickoff(bead_id, title, criteria, max_files, max_lines):
+    """The Lead kickoff for a fast-lane Bead, as one line (it is typed into a prompt).
+
+    It names the title, every acceptance criterion and the fast-lane rules,
+    where the kickoff of a mapped Bead names its task and change."""
+    listed = " ".join(f"({number}) {one_line(criterion)}"
+                      for number, criterion in enumerate(criteria, 1))
+    return (f"Claim Bead {bead_id} and implement it as a fast-lane Bead ({FAST_LABEL}): it has "
+            f"no OpenSpec change and no tasks.md line. Title: {one_line(title)}. "
+            f"Acceptance criteria: {listed or 'none recorded; read the Bead'}. "
+            "Fast-lane rules: for a bug, write a test that reproduces it and fails before you "
+            f"fix it; stay within {max_files} production file{'' if max_files == 1 else 's'} "
+            f"and {max_lines} changed "
+            "production lines over the whole branch (test files do not count); if the work "
+            "outgrows a limit, stop, add the labels needs-spec and discovery with a prose note, "
+            "set the Bead blocked and signal blocked \"needs-spec\". Work only this Bead, in its "
+            f"dedicated implementation worktree on a branch <type>/{fast_branch_slug(bead_id)}, "
+            "and follow the validation/close/task-done/commit protocol; task-done ticks nothing "
+            "for it.")

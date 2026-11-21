@@ -459,11 +459,29 @@ def claimed_bead(bead_id):
     if not matches or matches[0].get("status") != "in_progress":
         raise RuntimeError(f"implementation worktree requires an in_progress claimed Bead: {bead_id}")
     return matches[0]
+def fast_lane_branch_gate(bead_id, branch, issue):
+    """A `ceremony:fast` Bead takes the branch `<type>/fast-<bead-id>`, and only
+    while the ceremony switch is on (adaptive-ceremony, design Decision 3).
+    Every other Bead, and every branch under `always-full` but that one form,
+    passes as before."""
+    module = ceremony_module()
+    if not module.is_fast_bead(issue):
+        return
+    slug, mode = module.fast_branch_slug(bead_id), ceremony_mode()
+    if mode == "always-full":
+        if branch.split("/", 1)[1] == slug:
+            raise RuntimeError(f"implementation worktree refused: {branch} is a fast-lane branch, but "
+                               "ceremony.mode is always-full; set ceremony.mode to adaptive or "
+                               "always-fast in .nogging/config.json, or plan the task in a planning session")
+        return
+    if branch.split("/", 1)[1] != slug:
+        raise RuntimeError(f"implementation worktree refused: {bead_id} is a fast-lane Bead "
+                           f"(ceremony:fast); its branch is <type>/{slug}, for example fix/{slug}")
 def implementation_worktree(bead_id, branch, location=None):
     """Allocate a per-Bead implementation checkout without touching develop."""
     if not IMPLEMENT_BRANCH_RE.fullmatch(branch or ""):
         raise RuntimeError("implementation branch must use a conventional <type>/<kebab-slug> form")
-    claimed_bead(bead_id)
+    fast_lane_branch_gate(bead_id, branch, claimed_bead(bead_id))
     owner = bead_owners(strict=True).get(bead_id)
     if owner:
         raise RuntimeError(f"implementation worktree refused: {bead_id} {owner[0]}")
@@ -1066,6 +1084,14 @@ def task_done(bead_id):
         raise RuntimeError(f"task-done: {bead_id} is not closed (status: "
                             f"{issue.get('status')!r}); run `bd close {bead_id}` first")
     _change, task = mapping(issue)
+    if not task and fast_lane_bead(issue):
+        # A fast-lane Bead (adaptive-ceremony, design Decision 3) has no change and
+        # no tasks.md line, so there is nothing to tick.
+        # TASK-CER-003: the escalation limit check of design Decision 4 goes here,
+        # before the success line: refuse with `needs-spec` when the branch is over
+        # a fast-lane limit.
+        print(f"task-done: {bead_id} is a fast-lane Bead (ceremony:fast); there is no task to tick")
+        return
     if not task:
         raise RuntimeError(f"task-done: {bead_id} carries no openspec:task: label")
     tasks, duplicates = task_map()
@@ -2373,6 +2399,74 @@ def triage_cmd(args):
         print(f"fired: {reason}")
     if bead:
         print(f"recorded on {bead}")
+
+# The fast lane (adaptive-ceremony, design Decision 3): a Bead with the label
+# `ceremony:fast` and no `openspec:` label, which the mapping layer already
+# treats as unmapped. Every helper is inactive under `always-full`.
+def fast_lane_bead(issue):
+    """True for a valid unmapped `ceremony:fast` Bead while the fast lane is on."""
+    return (ceremony_mode() != "always-full" and ceremony_module().is_fast_bead(issue)
+            and classify_mapping(issue).kind == "unmapped")
+
+def bead_record(bead_id):
+    """The one `bd show --json` record of `bead_id`, or None. Read-only."""
+    result = run(CFG["beads_command"], "show", bead_id, "--json", check=False)
+    if result.returncode:
+        return None
+    try:
+        decoded = json.loads(result.stdout.strip() or "[]")
+    except ValueError:
+        return None
+    records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
+    if isinstance(records, dict): records = [records]
+    if not isinstance(records, list):
+        return None
+    records = [row for row in records if isinstance(row, dict) and str(issue_id(row)) == bead_id]
+    return records[0] if len(records) == 1 else None
+
+def fast_kickoff_message(bead_id):
+    """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
+    if ceremony_mode() == "always-full":
+        return None
+    issue = bead_record(bead_id)
+    if issue is None or not fast_lane_bead(issue):
+        return None
+    module, settings = ceremony_module(), ceremony_settings()[0]
+    criteria = module.acceptance_criteria(issue.get("acceptance_criteria") or issue.get("acceptance"))
+    return module.fast_kickoff(bead_id, issue.get("title"), criteria,
+                               settings["fast_lane.max_files"], settings["fast_lane.max_lines"])
+
+def quick_cmd(args):
+    """`nogg quick`: triage the title, then create one fast-lane Bead or refuse."""
+    module = ceremony_module()
+    settings, configured, _problems = ceremony_settings()
+    title = module.one_line(args.title)
+    if not title:
+        raise RuntimeError("quick needs a title")
+    criteria = [module.one_line(criterion) for criterion in args.accept or []]
+    if any(not criterion for criterion in criteria):
+        raise RuntimeError("quick: an --accept criterion is empty; no Bead was created")
+    result = module.triage(settings["mode"], title, kind=args.kind, files=args.files,
+                           public_interface=args.public_interface, security=args.security,
+                           unclear=args.unclear)
+    refusal = module.quick_refusal(result, criteria)
+    if refusal:
+        raise RuntimeError(f"quick: {refusal}")
+    created = run(CFG["beads_command"], "create", "--title", title,
+                  "--type", "bug" if args.kind == "bug" else "task",
+                  "--labels", module.FAST_LABEL,
+                  "--acceptance", module.acceptance_text(criteria),
+                  "--notes", module.triage_line(result), "--silent")
+    bead = created.stdout.strip().splitlines()[-1].strip() if created.stdout.strip() else ""
+    if not bead:
+        raise RuntimeError("quick: bd create printed no Bead ID; check `bd list --label "
+                           f"{module.FAST_LABEL}` before running quick again")
+    print(bead)
+    mode_source = "configured" if "mode" in configured else "default"
+    print(f"quick: created fast-lane Bead {bead} ({module.FAST_LABEL}; mode {result['mode']}, "
+          f"{mode_source}) with {len(criteria)} acceptance criteria", file=sys.stderr)
+    print(f"quick: next: bd update {bead} --claim, then ./scripts/nogg worktree implement {bead} "
+          f"<type>/{module.fast_branch_slug(bead)}", file=sys.stderr)
 
 def open_task_blocks(text):
     """Every unticked task of a tasks.md as (task ID, text): wrapped continuation
@@ -9254,6 +9348,9 @@ def _kickoff_message(name, rec, message=None):
         return specialist_kickoff_message(bead_id)
     change = bead_change(bead_id)
     if not change:
+        fast = fast_kickoff_message(bead_id)   # None under always-full and for every other Bead
+        if fast:
+            return fast
         raise RuntimeError(f"kickoff: Bead {bead_id} carries no openspec:change: label; pass --message explicitly")
     return _compose_kickoff_message(bead_id, change)
 # --- session observability: sweep --------------------------------------
@@ -12562,6 +12659,20 @@ def main():
     tr.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
     tr.add_argument("--bead", metavar="BEAD_ID", help="append the triage line to this Bead's note")
     tr.add_argument("--json", action="store_true")
+    qk = sub.add_parser("quick",
+        help="create one fast-lane Bead (ceremony:fast) without an OpenSpec change",
+        description="Run the triage on the title and the stated facts and, when the effective lane "
+                    "is fast, create one Bead labelled ceremony:fast with the acceptance criteria and "
+                    "the triage line. Refuses under ceremony.mode always-full, for another lane, and "
+                    "with fewer than 3 or more than 5 criteria. Prints the Bead ID.")
+    qk.add_argument("title")
+    qk.add_argument("--accept", action="append", metavar="CRITERION",
+                    help="one acceptance criterion; give 3 to 5")
+    qk.add_argument("--kind", choices=("bug", "refactor", "test", "config", "feature", "pipeline"))
+    qk.add_argument("--files", type=int, metavar="N", help="estimated number of production files")
+    qk.add_argument("--public-interface", action="store_true", help="a public interface changes")
+    qk.add_argument("--security", action="store_true", help="the task touches security")
+    qk.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
     rq = sub.add_parser("run-quiet", usage=RUN_QUIET_USAGE,
         help="run one long command blocking; print one summary line (plus the log tail on failure)",
         description="Run <command> as one blocking call (no shell, stdin from /dev/null), its stdout "
@@ -12872,6 +12983,9 @@ def main():
     elif args.command == "triage":
         try: triage_cmd(args)
         except ValueError as exc: tr.error(str(exc))
+    elif args.command == "quick":
+        try: quick_cmd(args)
+        except ValueError as exc: qk.error(str(exc))
     elif args.command == "run-quiet":
         if args.stray or run_quiet_command is None:
             rq.error("separate the command with --, e.g. nogg run-quiet -- scripts/test")
