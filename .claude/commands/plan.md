@@ -162,8 +162,8 @@ lane and every rule that fired. Route by the **effective lane**:
   If `nogg quick` refuses, follow the lane and the next step its message
   names.
 - **Lite lane: the lite scaffold.** Go through the sequence as usual, but in
-  the authoring step run the lite scaffold command (`./scripts/nogg --help`
-  lists it) for the named change instead of writing the full change folder.
+  the authoring step run `./scripts/nogg lite <change>` for the named change instead of
+  writing the full change folder.
   It works only while you hold the planning lock. Fill in every section of
   the scaffolded `proposal.md` and its short `tasks.md`:
   `./scripts/nogg validate` sends a lite spec under the configured minimum

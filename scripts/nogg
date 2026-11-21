@@ -2374,6 +2374,115 @@ def triage_cmd(args):
     if bead:
         print(f"recorded on {bead}")
 
+# Lite specs (adaptive-ceremony, design Decision 5). A lite change carries
+# `x-nogging-ceremony: lite` in its `.openspec.yaml`; the recognition, the score
+# and the scaffold's text are the pure scripts/lib/ceremony_lite.py. Nothing here
+# runs unless a live change carries the key, so a full change is never scored
+# and `openspec` is never asked for its version on a repository without one.
+LITE_TEMPLATES = Path(__file__).resolve().parents[1] / "templates/lite"
+
+def ceremony_lite_module():
+    """Import the pure lite-spec module, with the shipped scripts/lib importable."""
+    ceremony_module()
+    import ceremony_lite
+    return ceremony_lite
+
+def openspec_version_text():
+    """The output of `openspec --version`, or None when OpenSpec is not installed."""
+    exe = shutil.which("openspec")
+    if not exe:
+        return None
+    try:
+        res = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=30,
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return res.stdout.strip() if res.returncode == 0 else None
+
+def lite_changes():
+    """The live changes whose `.openspec.yaml` marks them lite, by name."""
+    module, found = ceremony_lite_module(), []
+    for change in sorted(changes(), key=lambda path: path.name):
+        marker = change / ".openspec.yaml"
+        if marker.is_file() and module.is_lite(marker.read_text()):
+            found.append(change)
+    return found
+
+def lite_spec_findings():
+    """(refusals, notes) for the live lite changes: refused under `always-full`,
+    on an OpenSpec that cannot validate one, and under `ceremony.lite.min_score`.
+
+    Only `validate` turns a refusal into a failure; `doctor` prints it as a NOTE.
+    """
+    lite = lite_changes()
+    if not lite:
+        return [], []
+    module = ceremony_lite_module()
+    settings = ceremony_settings()[0]
+    if settings["mode"] == "always-full":
+        return [f"lite spec {change.name}: ceremony.mode is always-full, which takes full specs only; "
+                f"set ceremony.mode to adaptive in .nogging/config.json or write the full spec"
+                for change in lite], []
+    refusals, notes = [], []
+    problem = module.version_problem(openspec_version_text())
+    for change in lite:
+        if problem:
+            refusals.append(f"lite spec {change.name}: {problem}")
+        proposal = change / "proposal.md"
+        if not proposal.is_file():
+            refusals.append(f"lite spec {change.name}: proposal.md is missing")
+            continue
+        found = module.findings(change.name, proposal.read_text(), settings["lite.min_score"])
+        refusals.extend(found[0])
+        notes.extend(found[1])
+    return refusals, notes
+
+def lite_spec_diagnostics(refuse):
+    """(failed checks, notes) for `doctor` (`refuse` false) and `validate` (true)."""
+    try:
+        refusals, notes = lite_spec_findings()
+    except (OSError, ValueError) as exc:
+        return [], [f"lite spec check unavailable: {exc}"]
+    if refuse:
+        return [(refusal, False) for refusal in refusals], notes
+    return [], [f"{refusal} (validate refuses it)" for refusal in refusals] + notes
+
+def lite_cmd(args):
+    """`nogg lite <change>`: write a lite change from the shipped template.
+
+    Only while a planning session holds the lock, only when `ceremony.mode` is
+    not `always-full`, and only on an OpenSpec that can validate the result.
+    """
+    module = ceremony_lite_module()
+    name = args.change
+    if ceremony_mode() == "always-full":
+        raise RuntimeError("lite: ceremony.mode is always-full, which takes full specs only; "
+                           "set ceremony.mode to adaptive in .nogging/config.json to write a lite spec")
+    if fresh_lock("planning", CFG["planning_lock_ttl_seconds"]) is None:
+        raise RuntimeError("lite: no planning session holds the lock; a lite change is written "
+                           "during a planning session only (./scripts/nogg plan-begin)")
+    problem = module.version_problem(openspec_version_text())
+    if problem:
+        raise RuntimeError(f"lite: {problem}")
+    if not module.valid_change_name(name):
+        raise RuntimeError(f"lite: {name!r} is not a change name; use lower-case words joined by hyphens")
+    target = ROOT / "openspec/changes" / name
+    if os.path.lexists(target):
+        raise RuntimeError(f"lite: openspec/changes/{name} already exists")
+    try:
+        texts = [(dest, module.render((LITE_TEMPLATES / source).read_text(), name, dt.date.today().isoformat()))
+                 for source, dest in module.TEMPLATE_FILES]
+    except OSError as exc:
+        raise RuntimeError(f"lite: the lite template is unreadable ({exc}); run the installer's update") from exc
+    target.mkdir(parents=True)
+    for dest, text in texts:
+        (target / dest).write_text(text)
+        print(f"wrote openspec/changes/{name}/{dest}")
+    minimum = ceremony_settings()[0]["lite.min_score"]
+    print(f"next: replace every {module.PLACEHOLDER} line (validate needs {minimum} of the "
+          f"{module.TOTAL} completeness sections), then run "
+          f"openspec validate {name} --strict --no-interactive and ./scripts/nogg validate")
+
 def open_task_blocks(text):
     """Every unticked task of a tasks.md as (task ID, text): wrapped continuation
     lines are joined; a nested list item or a blank line ends the task."""
@@ -11447,6 +11556,11 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         checks.extend((refusal, False) for refusal in task_refusals)
     else:
         task_notes = [f"{refusal} (validate and materialize refuse it)" for refusal in task_refusals] + task_notes
+    # Lite specs (adaptive-ceremony): `validate` fails on a refused one, `doctor`
+    # prints the same as a NOTE; the score of a passing one is a NOTE in both.
+    lite_checks, lite_notes = lite_spec_diagnostics(refuse_task_format)
+    checks.extend(lite_checks)
+    task_notes = task_notes + lite_notes
     checks.extend(loop_config_diagnostics())
     checks.extend(session_dispatch_diagnostics())
     checks.extend(pi_extensions_diagnostics())
@@ -12566,6 +12680,12 @@ def main():
     tr.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
     tr.add_argument("--bead", metavar="BEAD_ID", help="append the triage line to this Bead's note")
     tr.add_argument("--json", action="store_true")
+    li = sub.add_parser("lite",
+        help="write a lite change from the shipped template (planning session only)",
+        description="Write openspec/changes/<change>/ with a lite proposal.md, .openspec.yaml and "
+                    "tasks.md. Refuses under ceremony.mode always-full, without the planning lock "
+                    "and on an OpenSpec that cannot validate a lite change.")
+    li.add_argument("change", help="the change name: lower-case words joined by hyphens")
     rq = sub.add_parser("run-quiet", usage=RUN_QUIET_USAGE,
         help="run one long command blocking; print one summary line (plus the log tail on failure)",
         description="Run <command> as one blocking call (no shell, stdin from /dev/null), its stdout "
@@ -12876,6 +12996,7 @@ def main():
     elif args.command == "triage":
         try: triage_cmd(args)
         except ValueError as exc: tr.error(str(exc))
+    elif args.command == "lite": lite_cmd(args)
     elif args.command == "run-quiet":
         if args.stray or run_quiet_command is None:
             rq.error("separate the command with --, e.g. nogg run-quiet -- scripts/test")

@@ -454,6 +454,12 @@ each one is configured or the default; `./scripts/nogg triage` picks a lane
 non-positive limit or an unknown key is a WARN in `doctor` that names the key;
 the default applies and `doctor`'s exit code does not change.
 
+`lite.min_score` is the bar for a lite spec: `./scripts/nogg validate` refuses
+a lite change that fills fewer of its eight completeness sections, and refuses
+any lite change while the mode is `always-full`. `./scripts/nogg lite <change>`
+writes one from the shipped template. See
+[Operating model](operating-model.md#lite-specs).
+
 #### The lean install
 
 The installer reads `ceremony.mode` when `init` or `update` runs:

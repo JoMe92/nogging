@@ -105,7 +105,7 @@ LANES = ("applies only when `./scripts/nogg ceremony` reports a mode other than 
          "start with triage", "./scripts/nogg triage \"<description>\"",
          "`./scripts/nogg quick \"<title>\" --accept \"<criterion>\" …`",
          "three to five acceptance criteria", "write no change folder",
-         "the lite scaffold command (`./scripts/nogg --help` lists it)",
+         "`./scripts/nogg lite <change>`",
          "today's flow", "behaviour and how it is checked",
          "never function names, internal identifiers or constants",
          "file paths, command lines, flags and configuration keys stay allowed")

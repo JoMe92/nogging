@@ -40,6 +40,15 @@ and GitHub Releases for that history.
   flow as before, and writes task text as behaviour and how it is checked, never
   function names, internal identifiers or constants. Under the default mode the
   planning flow is unchanged. The Antigravity plan skill is not changed. (SPEC-zynl)
+- Lite specs, for `ceremony.mode` `adaptive` or `always-fast`. `nogg lite <change>`
+  writes a lite change from the shipped template (`templates/lite/`): a `proposal.md`
+  with why, what and eight completeness sections, an `.openspec.yaml` that marks the
+  change lite and needs no spec deltas, and a one-task `tasks.md`. It runs only while a
+  planning session holds the lock and needs OpenSpec 1.17.0 or newer. `nogg validate`
+  refuses a lite change under `always-full`, and one that fills fewer than
+  `ceremony.lite.min_score` (default 6) of its eight sections, naming the missing ones;
+  `doctor` prints the same as a NOTE. Full changes are not scored, and with the block
+  unset nothing changes. See `docs/operating-model.md`. (SPEC-3uit)
 - `nogg dashboard pair`: the operator at a terminal, or the Orchestration Agent from
   the chat, gets a one-time pairing link from the running consented service, which
   signs a phone in with the same 30-day cookie as the token. A link is good for one

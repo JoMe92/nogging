@@ -54,7 +54,7 @@ step 2: run `./scripts/nogg triage "<description>"` with the facts you know
 route by the effective lane it prints. Fast lane: `./scripts/nogg quick
 "<title>" --accept "<criterion>" …` with three to five acceptance criteria
 creates one fast-lane Bead; write no change folder for it. Lite lane: run the
-lite scaffold command (`./scripts/nogg --help` lists it) while you hold the
+lite scaffold, `./scripts/nogg lite <change>`, while you hold the
 planning lock, fill in every section, and continue with step 4. Full lane:
 today's flow, the steps above unchanged. Write task text as behaviour and how
 it is checked, never function names, internal identifiers or constants; file
