@@ -3,7 +3,8 @@
 # the supervised planning role, commit-before-materialize, plan-end from the
 # planning worktree before worktree retirement from a surviving canonical
 # checkout (with the refused-cleanup hand-off), the named non-interactive
-# OpenSpec validation, and the canonical, session-owned planning lock. Then a fresh install must carry the same text.
+# OpenSpec validation, and the canonical, session-owned planning lock; and the
+# ceremony lane routing of the planning prompts (TASK-CER-005). Then a fresh install must carry the same text.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 python3 - "$root" <<'PY'
@@ -92,6 +93,48 @@ for rel in ("docs/operating-model.md",):
     for phrase in ("`Tests:`", "`small`", "`medium`", "`large`", "testing-policy.md"):
         if phrase not in t:
             bad.append(f"{rel}: task sizing does not carry '{phrase}'")
+
+# "The prompts carry the lane routing" (TASK-CER-005): every runtime's planning
+# prompt and the launch prompt say that the lane routing applies only when
+# `nogg ceremony` reports a mode other than `always-full`, then start with
+# triage and route the fast lane to `nogg quick`, the lite lane to the lite
+# scaffold and the full lane to today's flow, and tell the planner to write
+# behaviour. The wording is the contract. The Antigravity skill is exempt
+# (feature freeze).
+LANES = ("applies only when `./scripts/nogg ceremony` reports a mode other than `always-full`",
+         "start with triage", "./scripts/nogg triage \"<description>\"",
+         "`./scripts/nogg quick \"<title>\" --accept \"<criterion>\" …`",
+         "three to five acceptance criteria", "write no change folder",
+         "the lite scaffold command (`./scripts/nogg --help` lists it)",
+         "today's flow", "behaviour and how it is checked",
+         "never function names, internal identifiers or constants",
+         "file paths, command lines, flags and configuration keys stay allowed")
+for rel in [c for c in commands if "antigravity" not in c] + [".nogging/launch-prompts/planning.md"]:
+    t = text(rel)
+    low = t.lower()
+    for phrase in LANES:
+        if phrase.lower() not in low:
+            bad.append(f"{rel}: lane routing does not carry '{phrase}'")
+    if "under `always-full`, the default, ignore it" not in low:
+        bad.append(f"{rel}: lane routing does not say it is inactive under `always-full`")
+    ordered(rel, low, "applies only when", "start with triage", "nogg triage", "fast lane",
+            "nogg quick", "lite lane", "lite scaffold", "full lane", "today's flow",
+            "behaviour and how it is checked")
+for rel in [c for c in commands if "antigravity" not in c]:
+    t = text(rel)
+    # Triage comes first: the pointer sits before step 1 and names the default.
+    pointer = t.find("**Ceremony lanes.** Before step 1, run `./scripts/nogg ceremony`.")
+    if not 0 <= pointer < t.find("1. **Allocate an isolated planning worktree.**"):
+        bad.append(f"{rel}: the ceremony pointer does not precede step 1")
+    if "When it reports `mode: always-full` (the default), nothing changes" not in t:
+        bad.append(f"{rel}: the ceremony pointer does not keep the default unchanged")
+    # One section, the same words on every runtime.
+    section = t[t.find("## Ceremony lanes"):t.find("## Lock already held")]
+    claude = text(commands[0])
+    if not section or section != claude[claude.find("## Ceremony lanes"):claude.find("## Lock already held")]:
+        bad.append(f"{rel}: the Ceremony lanes section is missing or differs from {commands[0]}")
+if "nogg triage" in text("templates/antigravity/skills/nogging-plan/SKILL.md"):
+    bad.append("templates/antigravity/skills/nogging-plan/SKILL.md: carries the lane routing (feature freeze)")
 
 # The supervised planning role and the session-owned canonical lock.
 for rel in ["AGENTS.md", "templates/agents-block.md", "docs/operating-model.md", "README.md",

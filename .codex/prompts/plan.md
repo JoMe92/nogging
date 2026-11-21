@@ -22,6 +22,11 @@ A bare launch stays idle until its kickoff. An optional `--bead` is context
 only; never claim it. Nobody acquires the planning lock for you: step 2 is your
 own action after kickoff.
 
+**Ceremony lanes.** Before step 1, run `./scripts/nogg ceremony`. When it
+reports `mode: always-full` (the default), nothing changes: run the sequence
+below as it stands. When it reports another mode, start with triage and route
+by lane as *Ceremony lanes* below says, before anything else.
+
 1. **Allocate an isolated planning worktree.** From the shared checkout, choose
    a unique kebab-case planning ID and description, then run
    `scripts/nogg worktree plan <planning-id> <description>`. This fetches
@@ -130,6 +135,54 @@ own action after kickoff.
    by hand. Report the hand-off and stop: `./scripts/nogg session stop <name>`,
    then `./scripts/nogg worktree cleanup <record>` from the canonical checkout,
    run by the operator or the Orchestration Agent.
+
+## Ceremony lanes
+
+This section applies only when `./scripts/nogg ceremony` reports a mode other
+than `always-full`. Under `always-full`, the default, ignore it: every piece of
+work takes the full sequence above, exactly as before.
+
+When the mode is `adaptive` or `always-fast`, start with triage: before the
+first step of the sequence, and again for each further piece of work that the
+discovery review or the design dialogue brings up.
+
+```bash
+./scripts/nogg triage "<description>" \
+  [--kind bug|refactor|test|config|feature|pipeline] [--files <n>] \
+  [--public-interface] [--security] [--unclear]
+```
+
+State only facts you know: a missing kind or file estimate never gives the
+fast lane. The output names the mode, the lane the rules pick, the effective
+lane and every rule that fired. Route by the **effective lane**:
+
+- **Fast lane: `nogg quick`.** Run
+  `./scripts/nogg quick "<title>" --accept "<criterion>" …` with three to five
+  acceptance criteria and the same triage flags. It creates one fast-lane Bead
+  and prints its ID. Write no change folder for that piece of work: the
+  authoring, validation, commit and materialization steps do not apply to it.
+  If `nogg quick` refuses, follow the lane and the next step its message
+  names.
+- **Lite lane: the lite scaffold.** Go through the sequence as usual, but in
+  the authoring step run the lite scaffold command (`./scripts/nogg --help`
+  lists it) for the named change instead of writing the full change folder.
+  It works only while you hold the planning lock. Fill in every section of
+  the scaffolded `proposal.md` and its short `tasks.md`:
+  `./scripts/nogg validate` sends a lite spec under the configured minimum
+  score back to you and names the missing points. Then continue with the
+  validation step.
+- **Full lane: today's flow.** Run the sequence above unchanged.
+
+A session that planned only fast-lane work still ends by the last steps of the
+sequence when it holds a planning worktree or the planning lock: release your
+own lock, then retire the worktree.
+
+**Write behaviour, not code.** Task text, in `tasks.md` and in a lite
+proposal, describes behaviour and how it is checked, never function names,
+internal identifiers or constants. File paths, command lines, flags and
+configuration keys stay allowed: they are what a user sees.
+`./scripts/nogg validate` prints a NOTE for a task whose text names a code
+identifier outside its `Tests:` and `Check:` fields.
 
 ## Lock already held
 

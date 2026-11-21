@@ -33,6 +33,13 @@ and GitHub Releases for that history.
   lower-case configuration keys are not noted. The NOTE never changes the exit code,
   and under the default mode nothing is printed. See `docs/operating-model.md`.
   (SPEC-zynl)
+- The `/plan` prompts for Claude Code, Codex and Pi and the planning launch prompt carry
+  a *Ceremony lanes* section. It applies only when `nogg ceremony` reports a mode other
+  than `always-full`: the planner then starts with `nogg triage` and routes the fast
+  lane to `nogg quick`, the lite lane to the lite scaffold and the full lane to the
+  flow as before, and writes task text as behaviour and how it is checked, never
+  function names, internal identifiers or constants. Under the default mode the
+  planning flow is unchanged. The Antigravity plan skill is not changed. (SPEC-zynl)
 - `nogg dashboard pair`: the operator at a terminal, or the Orchestration Agent from
   the chat, gets a one-time pairing link from the running consented service, which
   signs a phone in with the same 30-day cookie as the token. A link is good for one
