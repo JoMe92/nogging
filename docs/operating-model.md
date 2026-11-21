@@ -143,6 +143,17 @@ Bead also has a test budget, `task_sizing.bead_test_lines`, the added plus
 deleted lines in test files it should stay within. What to test, and at which
 level, is in the [testing policy](testing-policy.md).
 
+Task text describes behaviour and how it is checked, not the code that will
+carry it. When the ceremony mode is not `always-full` (see
+[Configuration](configuration.md#ceremony); `./scripts/nogg ceremony` prints
+the mode), `./scripts/nogg validate` prints a NOTE for each open task whose
+text names a code identifier: a call such as `parse_config()`, a `snake_case`
+or `CamelCase` name in backticks, or an `UPPER_CASE` constant. File paths,
+command lines, flags and dotted lower-case configuration keys such as
+`ceremony.mode` are what a user sees and are not noted, and the `Tests:` and
+`Check:` fields are not read. The NOTE never fails `validate`. Under the
+default `always-full` nothing is noted.
+
 ## Orchestration
 
 The **Orchestration Agent** is a third session persona, above the Planning Agent

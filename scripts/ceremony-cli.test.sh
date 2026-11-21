@@ -3,8 +3,9 @@
 # `ceremony` block of .nogging/config.json read with its defaults, a bad value
 # as a WARN in `doctor` that never changes the exit code, and triage printing
 # the mode, the rules' lane, the effective lane and every fired rule, as text,
-# as JSON and as one line on a Bead's note. Offline: a throwaway repository and
-# a stub `bd` on PATH that records its argv.
+# as JSON and as one line on a Bead's note; and the code-identifier NOTE of
+# `nogg validate` (TASK-CER-005), on only when the mode is not `always-full`.
+# Offline: a throwaway repository and a stub `bd` on PATH that records its argv.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -139,6 +140,41 @@ touch "$work/bd-fails"
 rc=0; out=$(run triage "Tidy the help text" --bead SPEC-zz99) || rc=$?
 check "a failed note append fails triage" is "$rc" 1
 check "a failed note append prints no lane" lacks "$out" "effective lane"
+
+# --- validate notes code identifiers in task text, only off always-full -----------
+# "A function name is noted", "Paths and commands are not noted": a NOTE, never a
+# refusal, so `validate` still exits zero.
+# The session helpers are linked in so that this fixture validates clean.
+rm -f "$work/bd-fails"
+mkdir -p "$repo/openspec/changes/noted" "$repo/scripts"
+for helper in session-launch session-log-writer openspec-sandbox; do
+  ln -s "$here/$helper" "$repo/scripts/$helper"
+done
+cat > "$repo/openspec/changes/noted/tasks.md" <<'MD'
+# Tasks
+
+- [ ] TASK-NOT-001 [~80 loc: fixture] Make `parse_config()` reject an empty file.
+  Tests: small "An empty file is refused" through `load_all()`. Check: scripts/a.test.sh.
+- [ ] TASK-NOT-002 [~80 loc: fixture] Change `scripts/lib/ceremony.py` so that `nogg quick`
+  reads `ceremony.mode`. Tests: small "The mode is read". Check: scripts/a.test.sh.
+MD
+write_config ""
+rc=0; out=$(run validate) || rc=$?
+check "validate exits zero under the default" is "$rc" 0
+check "the default mode prints no code-identifier note" lacks "$out" "names code in its text"
+write_config '{"mode": "adaptive"}'
+rc=0; out=$(run validate) || rc=$?
+check "validate still exits zero with a note" is "$rc" 0
+check "the note names the task and the function" has "$out" \
+  'NOTE  task format: noted: TASK-NOT-001 names code in its text (`parse_config()`)'
+check "a name inside Tests: is not noted" lacks "$out" "load_all"
+check "paths, commands and configuration keys are not noted" lacks "$out" "TASK-NOT-002 names code"
+check "the note is never a refusal" lacks "$out" "FAIL  task format"
+rc=$(doctor)
+check "doctor prints the same note" has "$(cat "$work/doctor.out")" "TASK-NOT-001 names code in its text"
+write_config '{"mode": "always-fast"}'
+check "the note is on under always-fast too" has "$(run validate)" "TASK-NOT-001 names code in its text"
+rm -rf "$repo/openspec/changes/noted"
 
 # --- shipped surface -------------------------------------------------------------
 repo_root="$(dirname "$here")"

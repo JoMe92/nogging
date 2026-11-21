@@ -2429,7 +2429,8 @@ def task_sizing_notes():
 
 def task_format_findings(issues=None, only_changes=None):
     """(refusals, notes) for the open tasks of live changes: a `Check:` that
-    demands the full suite, and a missing or sizeless `Tests:` field.
+    demands the full suite, a missing or sizeless `Tests:` field and, when the
+    ceremony mode is not `always-full`, a code identifier in the task text.
 
     Deliberately outside `mapping_audit`: `doctor`, `recover` and `sync` read
     that audit, and an old plan must never stall them. Only `validate` and
@@ -2441,11 +2442,14 @@ def task_format_findings(issues=None, only_changes=None):
         if classified.kind == "mapped":
             mapped.add(classified.task)
     refusals, notes = [], []
+    # Code identifiers in task text are noted only when the ceremony switch is on.
+    code_notes = ceremony_mode() != "always-full"
     for change in sorted(changes(), key=lambda path: path.name):
         file = change / "tasks.md"
         if not file.exists() or (only_changes is not None and change.name not in only_changes):
             continue
-        found = tasks_module().task_format_findings(open_task_blocks(file.read_text()), mapped, change.name)
+        found = tasks_module().task_format_findings(open_task_blocks(file.read_text()), mapped,
+                                                    change.name, code_notes=code_notes)
         refusals.extend(found[0])
         notes.extend(found[1])
     return refusals, notes

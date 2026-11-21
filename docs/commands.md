@@ -126,6 +126,12 @@ agree. It exits non-zero on any defect.
 It also adds a task sizing NOTE for open tasks whose `[~N loc]` estimate is
 below the configured minimum without a reason, or that mostly carry no estimate
 (see [task-sizing](#task-sizing)). A NOTE never changes the exit code.
+When the ceremony mode is not `always-full` (see [ceremony](#ceremony)), it
+adds a NOTE for each open task whose text, outside its `Tests:` and `Check:`
+fields, names a code identifier: a call such as `parse_config()`, a
+`snake_case` or `CamelCase` name in backticks, or an `UPPER_CASE` constant.
+Paths, command lines, flags and dotted lower-case configuration keys are not
+noted. See [Operating model](operating-model.md#task-sizing).
 
 **Common forms.**
 

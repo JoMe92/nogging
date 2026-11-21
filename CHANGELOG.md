@@ -26,6 +26,13 @@ and GitHub Releases for that history.
   appends the result to that Bead's note. A bad value is a WARN in `doctor` and keeps
   the default. With the block unset nothing changes. See `docs/configuration.md`.
   (SPEC-olgu)
+- When `ceremony.mode` is not `always-full`, `nogg validate` and `doctor` print a NOTE
+  for each open task whose text, outside its `Tests:` and `Check:` fields, names a code
+  identifier: a call such as `parse_config()`, a `snake_case` or `CamelCase` name in
+  backticks, or an `UPPER_CASE` constant. Paths, command lines, flags and dotted
+  lower-case configuration keys are not noted. The NOTE never changes the exit code,
+  and under the default mode nothing is printed. See `docs/operating-model.md`.
+  (SPEC-zynl)
 - `nogg dashboard pair`: the operator at a terminal, or the Orchestration Agent from
   the chat, gets a one-time pairing link from the running consented service, which
   signs a phone in with the same 30-day cookie as the token. A link is good for one
