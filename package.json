@@ -185,5 +185,8 @@
   "license": "ISC",
   "devDependencies": {
     "@fission-ai/openspec": "^1.14.3"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
   }
 }

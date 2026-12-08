@@ -307,7 +307,7 @@ class Requests(Harness):
         self.assertEqual(parse(self.send(doubled.encode()))[0], 400)
 
     def test_a_request_without_parsed_headers_is_refused(self):
-        """Newer Python runtimes parse no headers for an HTTP/0.9 request line."""
+        """HTTP/0.9 parser results without a header API are refused as bad requests."""
         self.start()
         original = ds.DashboardHandler.parse_request
 
@@ -319,6 +319,15 @@ class Requests(Harness):
 
         ds.DashboardHandler.parse_request = without_headers
         try:
+            self.assertEqual(parse(self.send(b"GET /\r\n\r\n"))[0], 400)
+
+            def with_empty_headers(handler):
+                parsed = original(handler)
+                if parsed:
+                    handler.headers = {}
+                return parsed
+
+            ds.DashboardHandler.parse_request = with_empty_headers
             self.assertEqual(parse(self.send(b"GET /\r\n\r\n"))[0], 400)
         finally:
             ds.DashboardHandler.parse_request = original
