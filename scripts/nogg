@@ -8491,6 +8491,9 @@ def _submission_observation(name, agent, message, baseline_status, was_pending, 
     if (status in ("working", "done") and status != baseline_status
             and agent != "codex"):
         return "submitted"
+    if (agent == "claude" and was_pending
+            and _claude_queued_messages_notice(session_pane_text(name))):
+        return "submitted"
     state = _delivery_composer_state(name, agent, message, clean_baseline=clean_baseline)
     if was_pending and state == "empty":
         return "submitted"
