@@ -174,4 +174,12 @@ bash -c '
     " -- "$test_env_script"
 ' -- "$test_env_script" || fail "variables with spaces, quotes, or empty string were not cleared"
 
+# 8. Nested sourcing in one strict shell with nothing to clear
+env -i PATH="$PATH" UNRELATED_SETTING="keep" bash -c '
+  set -euo pipefail
+  source "$1"
+  source "$1"
+  [[ $UNRELATED_SETTING == keep ]]
+' -- "$test_env_script" || fail "nested test-env sourcing failed"
+
 printf 'test environment generic bootstrap: ok\n'
