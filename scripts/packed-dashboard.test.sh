@@ -108,8 +108,7 @@ try:
     deadline, gate, beads = time.monotonic() + 30, threading.Event(), None
     while time.monotonic() < deadline:
         beads = json.loads(get(port, "/api/v1/beads"))
-        # The loading snapshot already has a `data` object, with no Beads in it.
-        if (beads["data"] or {}).get("beads"):
+        if beads["data"]:
             break
         gate.wait(0.05)
     ids = [bead["id"] for bead in (beads["data"] or {}).get("beads", [])]
