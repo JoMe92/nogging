@@ -18,6 +18,11 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `nogg api version`, `caller` and `sessions`: a versioned, read-only JSON
+  contract for the Nogging Console, with allow-listed session data, grouped
+  live status, operator-terminal proof and this repository's unmanaged herdr
+  agents. The API schemas and examples ship with Nogging. (SPEC-jd1n)
+
 - The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
   default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
   minimum score. `nogg ceremony` prints the mode and limits in effect, and
