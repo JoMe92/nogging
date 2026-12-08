@@ -1,0 +1,280 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "session",
+        "history",
+        "latest_signal"
+      ],
+      "properties": {
+        "session": {
+          "type": "object",
+          "required": [
+            "name",
+            "role",
+            "parent",
+            "bead_id",
+            "planning_id",
+            "harness",
+            "backend",
+            "requested_model",
+            "reasoning_effort",
+            "tier",
+            "profile_label",
+            "lifecycle_state",
+            "status",
+            "status_source",
+            "started_at",
+            "ended_at",
+            "exit_reason",
+            "working_directory",
+            "group"
+          ],
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "role": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bead_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "planning_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "harness": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "backend": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "requested_model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reasoning_effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "profile_label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lifecycle_state": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "enum": [
+                "working",
+                "idle",
+                "limit",
+                "blocked",
+                "needs_input",
+                "done",
+                "stopped",
+                "failed",
+                "unknown"
+              ]
+            },
+            "status_source": {
+              "enum": [
+                "event",
+                "rollout",
+                "herdr",
+                "pane",
+                "record"
+              ]
+            },
+            "started_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ended_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "exit_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "working_directory": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "limit_reset_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "group": {
+              "enum": [
+                "orchestrator",
+                "planning",
+                "execution",
+                "loop"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "state",
+              "at"
+            ],
+            "properties": {
+              "state": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "latest_signal": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "event",
+                "timestamp",
+                "excerpt"
+              ],
+              "properties": {
+                "event": {
+                  "enum": [
+                    "done",
+                    "blocked"
+                  ]
+                },
+                "timestamp": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "excerpt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "data"
+      ],
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    {
+      "required": [
+        "error"
+      ],
+      "not": {
+        "required": [
+          "data"
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false
+}
