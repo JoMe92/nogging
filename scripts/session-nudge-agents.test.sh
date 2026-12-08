@@ -17,6 +17,16 @@ codex_spike = (root / 'scripts/fixtures/herdr/spike/read/codex/idle-placeholder.
 agy_spike = (root / 'scripts/fixtures/herdr/spike/read/agy/idle.ansi').read_text()
 R = '─' * 30
 
+# Verification polls until a monotonic deadline. Sleeping advances a fake clock,
+# so the bounded retry runs to its timeout without waiting for it.
+@contextlib.contextmanager
+def fake_clock():
+    now = [0.0]
+    def sleep(seconds):
+        now[0] += max(seconds, 0.01)
+    with patch.object(m.time, 'sleep', sleep), patch.object(m.time, 'monotonic', lambda: now[0]):
+        yield
+
 # Typed captures are labelled derivatives of the committed spike captures.
 codex_placeholder = next(line for line in codex_spike.splitlines() if 'Ask Codex' in line)
 assert m._codex_composer_input(codex_spike) == ('placeholder', '')
@@ -85,7 +95,7 @@ with patch.object(m, '_require_running', return_value=(None, codex_rec)), \
      patch.object(m, 'backend_for_name', return_value=(codex_tmux, {})), \
      patch.object(m, 'session_pane_text', return_value=codex_typed), \
      patch.object(m, 'session_action') as action, \
-     patch.object(m.time, 'sleep'), contextlib.redirect_stdout(out):
+     fake_clock(), contextlib.redirect_stdout(out):
     try:
         m.session_nudge('probe', 'continue testing')
     except RuntimeError as exc:
@@ -103,7 +113,7 @@ for status in ('working', 'done'):
         actions.append((operation, args))
         return status if operation == 'agent_status' else None
     with patch.object(m, 'backend_for_name', return_value=(herdr, {'herdr_session': 'probe'})), \
-         patch.object(m, 'session_action', side_effect=action), patch.object(m.time, 'sleep'):
+         patch.object(m, 'session_action', side_effect=action), fake_clock():
         m._verify_submitted('probe', 'antigravity', 'continue testing')
     assert actions == [('agent_status', ())], (status, actions)
 
@@ -118,7 +128,7 @@ def capture(name, operation, *args, **kwargs):
         return 'idle'
     return None
 with patch.object(m, 'backend_for_name', return_value=(herdr, {'herdr_session': 'probe'})), \
-     patch.object(m, 'session_action', side_effect=capture), patch.object(m.time, 'sleep'):
+     patch.object(m, 'session_action', side_effect=capture), fake_clock():
     try:
         m._verify_submitted('probe', 'antigravity', 'continue testing')
     except RuntimeError as exc:

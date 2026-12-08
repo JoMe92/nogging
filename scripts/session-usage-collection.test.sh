@@ -67,6 +67,8 @@ python3 - "$root/.nogging/config.json" "$root/.nogging/config.json" <<'PY'
 import json, sys
 cfg = json.load(open(sys.argv[1]))
 cfg.pop("session_launch_profile", None); cfg.pop("session_launch_prompt", None)
+# Stub sessions never exit; session.test.sh covers the grace/kill escalation.
+cfg["session_stop_grace_seconds"] = 0.5
 json.dump(cfg, open(sys.argv[2], "w"), indent=2)
 PY
 export NOGGING_ROOT="$root" TMUX_STUB_DIR="$work/tmux"

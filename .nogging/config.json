@@ -42,7 +42,7 @@
       "changed": "scripts/test --only {test_files}",
       "commit": "scripts/test --only {test_files}",
       "bead": "scripts/test --only {test_files} --timings {timings}",
-      "full": "scripts/test --timings {timings}"
+      "full": "scripts/test --exhaustive --timings {timings}"
     }
   }
 }

@@ -6,9 +6,6 @@
 #   - init installs scripts/nogg_usage.py into a fresh consumer repository;
 #   - installed scripts/nogg usage works in text and JSON modes for known and unknown usage;
 #   - installed session launch admission enforces cap/headroom, reservations and exit 75;
-#   - size labels scale the reservation estimate;
-#   - on_unknown=deny exits 75 without side effects;
-#   - --ignore-usage-gate and excluded roles are recorded faithfully;
 #   - concurrent launches serialize admission so only one claims the final slot;
 #   - session termination releases the reservation from the cache ledger;
 #   - update repairs nogg_usage.py and preserves user config;
@@ -75,6 +72,13 @@ cli init
 cmp "$package/scripts/nogg_usage.py" "$consumer/scripts/nogg_usage.py" \
   || fail "installed scripts/nogg_usage.py differs from packaged helper"
 test -x "$consumer/scripts/nogg" || fail "installed scripts/nogg is not executable"
+# Stub sessions never exit; session.test.sh covers the grace/kill escalation.
+python3 - "$consumer/.nogging/config.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+cfg["session_stop_grace_seconds"] = 0.5
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+PY
 
 # 3. Test installed nogg usage CLI (read-only inspection).
 write_codex_rollout() {
@@ -225,87 +229,11 @@ grep -q "short 88% used" "$scratch/launch.out" || fail "denial output did not na
 grep -q "retry after" "$scratch/launch.out" || fail "denial output did not mention retry: $(cat "$scratch/launch.out")"
 test -z "$(ls -A "$consumer/.nogging/state/sessions" 2>/dev/null || true)" || fail "session record created on denied launch"
 
-# 7. Size label doubles estimate: 85% + 10% = 95% > 92% -> exits 75.
-write_codex_rollout 85 10
-rc=0
-BD_STUB_LABELS='["size:large"]' run_launch --agent codex || rc=$?
-test "$rc" -eq 75 || fail "size:large launch did not exit 75 (rc=$rc): $(cat "$scratch/launch.out")"
-grep -q "10% estimate" "$scratch/launch.out" || fail "size:large did not report 10% estimate: $(cat "$scratch/launch.out")"
-test -z "$(ls -A "$consumer/.nogging/state/sessions" 2>/dev/null || true)" || fail "session record created on size:large denial"
-
-# 8. on_unknown: deny exits 75 on missing/stale usage without creating session.
+# Size labels, on_unknown, --ignore-usage-gate and excluded roles are checked
+# once, in usage-gate.test.sh; this packed test covers the installed payload.
 cfg_file="$consumer/.nogging/config.json"
-python3 -c '
-import json, sys
-p = sys.argv[1]
-c = json.load(open(p))
-c["usage_gate"] = {"on_unknown": "deny"}
-json.dump(c, open(p, "w"), indent=2)
-' "$cfg_file"
 
-rc=0
-CODEX_HOME="$empty_codex" run_launch --agent codex || rc=$?
-test "$rc" -eq 75 || fail "on_unknown=deny did not exit 75 (rc=$rc): $(cat "$scratch/launch.out")"
-grep -q "on_unknown is deny" "$scratch/launch.out" || fail "denial output did not mention on_unknown is deny: $(cat "$scratch/launch.out")"
-test -z "$(ls -A "$consumer/.nogging/state/sessions" 2>/dev/null || true)" || fail "session record created on unknown denial"
-
-# Restore default config.
-python3 -c '
-import json, sys
-p = sys.argv[1]
-c = json.load(open(p))
-c.pop("usage_gate", None)
-json.dump(c, open(p, "w"), indent=2)
-' "$cfg_file"
-
-# 9. --ignore-usage-gate records decision: ignored.
-write_codex_rollout 88 40
-run_launch --agent codex --ignore-usage-gate || fail "--ignore-usage-gate launch failed: $(cat "$scratch/launch.out")"
-sess_json=$(find "$consumer/.nogging/state/sessions" -name '*.json' ! -name '*.settings.json' | head -n 1)
-test -n "$sess_json" || fail "no session record for ignored launch"
-python3 -c '
-import json, sys
-rec = json.load(open(sys.argv[1]))
-assert rec.get("usage_gate", {}).get("decision") == "ignored", rec
-' "$sess_json" || fail "decision was not recorded as ignored"
-sess_name=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$sess_json")
-nogg session stop "$sess_name" >/dev/null 2>&1 || true
-nogg session cleanup "$sess_name" >/dev/null 2>&1 || true
-rm -rf "$consumer/.nogging/state/sessions"/*
-
-# 10. Excluded role records decision: excluded.
-python3 -c '
-import json, sys
-p = sys.argv[1]
-c = json.load(open(p))
-c["usage_gate"] = {"exclude_roles": ["lead"]}
-json.dump(c, open(p, "w"), indent=2)
-' "$cfg_file"
-
-rc=0
-run_launch --agent codex || rc=$?
-test "$rc" -eq 0 || fail "excluded role launch failed (rc=$rc): $(cat "$scratch/launch.out")"
-sess_json=$(find "$consumer/.nogging/state/sessions" -name '*.json' ! -name '*.settings.json' | head -n 1)
-python3 -c '
-import json, sys
-rec = json.load(open(sys.argv[1]))
-assert rec.get("usage_gate", {}).get("decision") == "excluded", rec
-' "$sess_json" || fail "lead role decision was not recorded as excluded"
-sess_name=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$sess_json")
-nogg session stop "$sess_name" >/dev/null 2>&1 || true
-nogg session cleanup "$sess_name" >/dev/null 2>&1 || true
-rm -rf "$consumer/.nogging/state/sessions"/*
-
-# Restore default config.
-python3 -c '
-import json, sys
-p = sys.argv[1]
-c = json.load(open(p))
-c.pop("usage_gate", None)
-json.dump(c, open(p, "w"), indent=2)
-' "$cfg_file"
-
-# 11. Concurrent stub admission: two competing launches for a single final slot.
+# 7. Concurrent stub admission: two competing launches for a single final slot.
 # Set usage to 87% used (cap 92%, estimate 5% -> exactly one 5% slot remains).
 write_codex_rollout 87 40
 python3 - "$consumer" "$bin_dir" "$codex_dir" "$cache_dir" <<'PY'
@@ -348,7 +276,7 @@ find "$consumer/.nogging/state/sessions" -name '*.json' ! -name '*.settings.json
 done
 rm -rf "$consumer/.nogging/state/sessions"/*
 
-# 12. Installed helper reads mixed entries without lost accounting.
+# 8. Installed helper reads mixed entries without lost accounting.
 # Seed ledger with legacy unversioned entry, version 1 entry, and future version 2 entry.
 write_codex_rollout 80 30
 python3 - "$ledger_file" "$consumer" <<'PY'
@@ -419,7 +347,7 @@ test "$rc" -eq 75 || fail "launch with mixed reservations over cap did not exit 
 # Reset ledger file
 rm -f "$ledger_file"
 
-# 13. Lifecycle: update and remove.
+# 9. Lifecycle: update and remove.
 # Modify consumer config
 python3 -c '
 import json, sys

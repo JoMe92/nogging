@@ -19,6 +19,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/test-env.sh
 source "$here/lib/test-env.sh"
+# --boundary-only runs just the task-done and twb-* (OpenSpec write boundary)
+# sections, for direct-planning-isolation.test.sh.
+all=1
+case "${1:-}" in
+  '') ;;
+  --boundary-only) all=0 ;;
+  *) echo "usage: nogg.test.sh [--boundary-only]" >&2; exit 2 ;;
+esac
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)
@@ -91,6 +99,7 @@ refute() { # refute <description> <substring-that-must-be-absent>
     echo "ok   - $1"; fi
 }
 
+if ((all)); then  # skipped by --boundary-only
 # --- Scenario: no pending discoveries ---------------------------------------
 export BD_STUB_DIR="$work/none"; mkdir -p "$BD_STUB_DIR"
 printf '[]\n' >"$BD_STUB_DIR/discoveries.json"
@@ -175,6 +184,7 @@ check "ack: acknowledgement confirmed" "acknowledged 1 discovery Bead(s): SPEC-c
 refute "ack: acknowledged discovery no longer listed" "SPEC-cl1"
 check "ack: unacknowledged discovery still listed" "SPEC-op1  Open finding"
 unset NOGGING_ROOT
+fi  # all
 
 # ===========================================================================
 # sync / materialize scenarios: scratch repo pointed at by NOGGING_ROOT
@@ -228,6 +238,7 @@ install_bd_stub
 
 count() { grep -cF -- "$2" "$1" || true; }
 
+if ((all)); then  # skipped by --boundary-only
 # --- planning worktree allocation is isolated and collision-safe -----------
 root="$work/wt-plan"; make_root "$root"
 remote="$work/wt-plan-origin.git"; git init -q --bare "$remote"
@@ -387,6 +398,7 @@ grep -qF -- '- [x] TASK-DEMO-002' "$root/openspec/changes/demo/tasks.md" \
   && echo "ok   - sync-bare: task checkbox still flipped" \
   || { echo "FAIL - sync-bare: checkbox not flipped"; fail=1; }
 unset NOGGING_ROOT
+fi  # all
 
 # ===========================================================================
 # task-done (TASK-TCC-001/006): the Lead-invoked synchronous tick, called
@@ -471,6 +483,7 @@ log="$root/openspec/changes/demo/execution-log.md"
   || { echo "FAIL - task-done-then-sync: duplicate or altered tick"; fail=1; }
 unset NOGGING_ROOT BD_FIXTURE
 
+if ((all)); then  # skipped by --boundary-only
 # --- Scenario: re-running materialize over closed Beads creates nothing ----
 root="$work/mat-idem"; make_root "$root"
 sed -i 's/- \[ \] TASK-DEMO-001/- [x] TASK-DEMO-001/' "$root/openspec/changes/demo/tasks.md"
@@ -883,6 +896,7 @@ grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
   && echo "ok   - sts-retry: last-skip.json cleared by the recovery sync" \
   || { echo "FAIL - sts-retry: last-skip.json not cleared"; fail=1; }
 unset NOGGING_ROOT BD_STUB_DIR
+fi  # all
 
 # ===========================================================================
 # Scenario: a fresh install starts with the OpenSpec write boundary closed
@@ -1020,6 +1034,7 @@ check "twb-doctor: stale planning lock named as the reason" \
 rm -f "$root/.nogging/locks/planning.lock"
 unset NOGGING_ROOT BD_FIXTURE
 
+if ((all)); then  # skipped by --boundary-only
 # ===========================================================================
 # Scenario: doctor flags a live change whose every mapped Bead is closed
 # (TASK-TCC-003) — a NOTE only, never a FAIL, never changes the exit code.
@@ -1058,6 +1073,7 @@ printf '[{"id":"SPEC-ar1","status":"closed","labels":["openspec:change:demo","op
 "$nogg" doctor >"$out" 2>&1 || true
 refute "tcc-archive: a task with no mapped Bead yet is not flagged" "ready to archive"
 unset NOGGING_ROOT BD_FIXTURE
+fi  # all
 
 # ===========================================================================
 # Scenario: the PreToolUse guard tracks the boundary as plan-begin / plan-end
@@ -1116,6 +1132,7 @@ grep -qF 'stale' "$work/twb-guard.err" \
 rm -f "$root/.nogging/locks/planning.lock"
 unset NOGGING_ROOT BD_FIXTURE
 
+if ((all)); then  # skipped by --boundary-only
 # ===========================================================================
 # Scenario: doctor flags a stale external Codex execpolicy rule (TASK-COB-007)
 # A prefix_rule whose pattern names a path that does not resolve under ROOT is
@@ -1650,6 +1667,7 @@ got=$(run_py "print(sorted(i['id'] for i in m.change_beads('demo-change')))")
   && echo "ok   - change_beads: returns every Bead materialized under the change label" \
   || { echo "FAIL - change_beads: got $got"; fail=1; }
 unset BD_STUB_DIR BD_FIXTURE
+fi  # all
 
 if [[ $fail -ne 0 ]]; then echo "nogg checks failed" >&2; exit 1; fi
 echo "all nogg checks passed"

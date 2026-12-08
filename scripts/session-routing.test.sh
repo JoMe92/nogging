@@ -98,7 +98,7 @@ new_root() {
   cp -r "$repo_root/.nogging/launch-profiles" "$repo_root/.nogging/launch-prompts" "$root/.nogging/"
   cp "$repo_root/templates/model-selection.json" "$root/.nogging/model-selection.json"
   copy_host_config "$repo_root/.nogging/config.json" "$root/.nogging/config.json"
-  patch_config 'cfg.pop("session_launch_profile", None); cfg.pop("session_launch_prompt", None); cfg.pop("tier_overrides", None); cfg["usage_gate"] = {"on_unknown": "warn"}'
+  patch_config 'cfg.pop("session_launch_profile", None); cfg.pop("session_launch_prompt", None); cfg.pop("tier_overrides", None); cfg["usage_gate"] = {"on_unknown": "warn"}; cfg["session_stop_grace_seconds"] = 0.5'
   export NOGGING_ROOT="$root" TMUX_STUB_DIR="$work/t$n" XDG_CACHE_HOME="$work/c$n" CODEX_HOME="$work/x$n"
   mkdir -p "$TMUX_STUB_DIR" "$XDG_CACHE_HOME" "$CODEX_HOME"
   : >"$BD_STUB_LOG"
