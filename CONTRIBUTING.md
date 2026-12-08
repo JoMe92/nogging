@@ -43,10 +43,6 @@ repository's [ISC license](LICENSE).
 scripts/test   # runs every scripts/**/*.test.sh; also `npm test`
 ```
 
-A few slow suites repeat other suites under another setup and run a reduced
-form by default. `scripts/test --exhaustive` runs the whole repeat; the `full`
-stage uses it, and CI turns it on by itself for `main` and tags.
-
 The runner is language-neutral and offline: bash and coreutils only, no Node,
 no network, and no running Beads/Dolt server (tests that need `bd` stub it). It
 covers the `commit-msg` boundary hook — Beads ID accepted, missing ID rejected,
