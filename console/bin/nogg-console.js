@@ -5,15 +5,17 @@
 //
 // Every verb and flag of phase (a) is parsed here; each verb delegates to its module:
 //   serve (default)            server/server.js on --bind (default 127.0.0.1) and --port (7480)
-//   login [--rotate]           the one-time login link (TASK-CON-010)
+//   login [--rotate]           the one-time login link, printed only to an operator terminal
 //   service enable|disable|status   the always-on user service (TASK-CON-008)
 import { realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNoggClient, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
-import { createSessionCheck } from '../server/auth.js';
+import { createAuth } from '../server/auth.js';
+import { createLoginCode } from '../server/login-codes.js';
+import { rotateSecret } from '../server/secret.js';
 import { checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/bind.js';
 import { createSessionsSource } from '../server/sessions-source.js';
 import { createLive } from '../server/live.js';
@@ -95,12 +97,16 @@ export function parsePort(text) {
  * Run one command. Returns the exit status; `serve` resolves only when the server stops.
  * @param {string[]} argv
  * @param {{root?: string, out?: (line: string) => void, err?: (line: string) => void,
- *          signals?: NodeJS.EventEmitter}} [io]
+ *          signals?: NodeJS.EventEmitter, isTTY?: boolean, now?: () => number}} [io]
+ *   `isTTY` says whether `out` is a terminal (default: process.stdout's answer); `now` is
+ *   the clock in milliseconds.
  */
 export async function main(argv, io = {}) {
   const out = io.out ?? ((line) => process.stdout.write(`${line}\n`));
   const err = io.err ?? ((line) => process.stderr.write(`${line}\n`));
   const root = io.root ?? process.cwd();
+  const isTTY = io.isTTY ?? Boolean(process.stdout.isTTY);
+  const now = io.now ?? Date.now;
   let command;
   try {
     command = parseArgs(argv);
@@ -116,9 +122,9 @@ export async function main(argv, io = {}) {
         out(USAGE);
         return 0;
       case 'serve':
-        return await serve(command, { root, out, err, signals: io.signals ?? process });
+        return await serve(command, { root, out, err, isTTY, now, signals: io.signals ?? process });
       case 'login':
-        throw new NotBuilt(command.rotate ? 'nogg console login --rotate' : 'nogg console login');
+        return await login(command, { root, out, err, isTTY, now });
       case 'service':
         await service[command.action]({ bind: command.bind, port: command.port });
         return 0;
@@ -134,7 +140,7 @@ export async function main(argv, io = {}) {
   }
 }
 
-async function serve({ bind, port }, { root, out, err, signals }) {
+async function serve({ bind, port }, { root, out, err, isTTY, now, signals }) {
   const allowed = checkBind(bind);
   if (!allowed.ok) {
     err(`nogg console: ${allowed.message}`);
@@ -142,14 +148,22 @@ async function serve({ bind, port }, { root, out, err, signals }) {
   }
   const nogg = createNoggClient({ root });
   const version = await nogg.checkVersion(); // refuses before anything is bound
+  const stateDir = stateDirOf(version);
+  let auth;
+  try {
+    auth = createAuth({ stateDir, now });
+  } catch (error) {
+    err(`nogg console: cannot prepare the login secret in ${stateDir}: ${error.message}`);
+    return 1;
+  }
   const sessionsSource = createSessionsSource({ nogg });
   const live = createLive({ nogg, sessionsSource });
   const console_ = createConsoleServer({
     address: allowed.address,
     port,
     assets: loadAssets(WEB_DIR),
-    sessionCheck: createSessionCheck(),
-    deps: { nogg, sessionsSource, live, stateDir: version.console_state_dir },
+    sessionCheck: auth,
+    deps: { nogg, sessionsSource, live, auth, stateDir },
   });
   let bound;
   try {
@@ -159,8 +173,8 @@ async function serve({ bind, port }, { root, out, err, signals }) {
     return 1;
   }
   live.start();
-  out(`Nogging Console listening on http://${hostPart(bound.address)}:${bound.port}/`);
-  return await new Promise((resolve) => {
+  // The signal handlers come before anything else is awaited, so a stop is never missed.
+  const stopped = new Promise((resolve) => {
     const stop = async () => {
       signals.off('SIGINT', stop);
       signals.off('SIGTERM', stop);
@@ -172,6 +186,98 @@ async function serve({ bind, port }, { root, out, err, signals }) {
     signals.on('SIGINT', stop);
     signals.on('SIGTERM', stop);
   });
+  out(`Nogging Console listening on http://${hostPart(bound.address)}:${bound.port}/`);
+  await firstLink({ nogg, stateDir, address: bound.address, port: bound.port }, { out, isTTY, now });
+  return await stopped;
+}
+
+/**
+ * `nogg console login [--rotate]`: refuse unless standard output is a terminal and
+ * `nogg api caller`, run from this very process with its own environment, reports an operator
+ * terminal; then rotate the secret when asked, and print a fresh one-time link. Every check
+ * comes before any effect, so a refused call creates no code and rotates nothing.
+ */
+async function login({ bind, port, rotate }, { root, out, err, isTTY, now }) {
+  const allowed = checkBind(bind);
+  if (!allowed.ok) {
+    err(`nogg console: ${allowed.message}`);
+    return 1;
+  }
+  if (!isTTY) {
+    err('nogg console: a login link is printed only to a terminal; run this at your own terminal');
+    return 1;
+  }
+  const nogg = createNoggClient({ root });
+  const stateDir = stateDirOf(await nogg.checkVersion());
+  const verdict = await operatorVerdict(nogg);
+  if (!verdict.ok) {
+    err(`nogg console: refusing ${rotate ? 'to rotate the secret' : 'a login link'}: ${verdict.reason}`);
+    return 1;
+  }
+  try {
+    if (rotate) {
+      rotateSecret(stateDir);
+      out('The Console secret is rotated: every browser session has ended, open streams included.');
+    }
+    const { code } = createLoginCode(stateDir, { now });
+    out(linkLine(allowed.address, port, code));
+  } catch (error) {
+    err(`nogg console: cannot write to ${stateDir}: ${error.message}`);
+    return 1;
+  }
+  return 0;
+}
+
+/** `serve` prints a first link the way `login` does, or says how to get one. */
+async function firstLink({ nogg, stateDir, address, port }, { out, isTTY, now }) {
+  const hint = 'Log in with a link from `nogg console login`, run at your own terminal.';
+  if (!isTTY) {
+    out(hint);
+    return;
+  }
+  let verdict;
+  try {
+    verdict = await operatorVerdict(nogg);
+  } catch (error) {
+    verdict = { ok: false, reason: error.message };
+  }
+  if (!verdict.ok) {
+    out(`No login link here (${verdict.reason}). ${hint}`);
+    return;
+  }
+  try {
+    out(linkLine(address, port, createLoginCode(stateDir, { now }).code));
+  } catch (error) {
+    out(`No login link here (cannot write a login code: ${error.message}). ${hint}`);
+  }
+}
+
+/**
+ * The operator-terminal verdict of `nogg api caller`: refused for a supervised session and
+ * for anything the operator-terminal test does not accept.
+ * @returns {Promise<{ok: boolean, reason: string}>}
+ */
+export async function operatorVerdict(nogg) {
+  const caller = /** @type {any} */ (await nogg.call('caller'));
+  if (!caller || typeof caller !== 'object') return { ok: false, reason: 'nogg api caller gave no verdict' };
+  if (caller.supervised !== false) return { ok: false, reason: 'this is a supervised session, not the operator' };
+  if (caller.operator_terminal?.ok !== true) {
+    const why = typeof caller.operator_terminal?.reason === 'string' ? caller.operator_terminal.reason : 'no reason given';
+    return { ok: false, reason: `not an operator terminal (${why})` };
+  }
+  return { ok: true, reason: 'operator terminal' };
+}
+
+function stateDirOf(version) {
+  const dir = version?.console_state_dir;
+  if (typeof dir !== 'string' || !isAbsolute(dir)) {
+    throw new NoggError('bad_output', 'nogg api version names no absolute console_state_dir');
+  }
+  return dir;
+}
+
+function linkLine(address, port, code) {
+  return `Log in once, within 10 minutes: http://${hostPart(address)}:${port}/#login=${code}`;
 }
 
 function hostPart(address) {

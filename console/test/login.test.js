@@ -1,0 +1,340 @@
+// Medium tests of the login: the real entry point (`serve` and `login`) on 127.0.0.1 port 0
+// against a stub `scripts/nogg` whose `version` names a temporary state directory and whose
+// `caller` answer is scripted; the clock is injected, nothing sleeps.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { main } from '../bin/nogg-console.js';
+import { createAuth, cookieName } from '../server/auth.js';
+import { createLoginCode } from '../server/login-codes.js';
+import { rotateSecret } from '../server/secret.js';
+import { makeRoot, send } from './helpers/root.js';
+
+const T0 = Date.UTC(2026, 11, 8, 12, 0, 0);
+const DATA_PATHS = ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/session/a', '/api/v1/session/a/output'];
+const OPERATOR = { supervised: false, operator_terminal: { ok: true, reason: 'login terminal' } };
+const SUPERVISED = { supervised: true, name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
+const NOT_A_TERMINAL = { supervised: false, operator_terminal: { ok: false, reason: 'not a login terminal' } };
+
+/** A root whose stub nogg reports `caller` and a state directory inside the root. */
+function rootWith(caller) {
+  const made = makeRoot({});
+  const stateDir = join(made.root, 'state', 'console');
+  const envelope = (data) => ({ stdout: JSON.stringify({ api_version: 1, generated_at: '2026-12-08T12:00:00Z', data }) });
+  const script = (who) => writeFileSync(join(made.root, 'stub.json'), JSON.stringify({
+    version: envelope({ supported: [1], console_state_dir: stateDir }),
+    caller: envelope(who),
+  }));
+  script(caller);
+  const codes = () => (existsSync(join(stateDir, 'login-codes')) ? readdirSync(join(stateDir, 'login-codes')) : []);
+  return { ...made, stateDir, codes, script };
+}
+
+/** Output collected from one `main` run; `waitFor` resolves on the first matching line. */
+function io(root, { isTTY = true, now = () => T0 } = {}) {
+  const out = [];
+  const err = [];
+  const waiters = [];
+  return {
+    root, isTTY, now,
+    signals: new EventEmitter(),
+    out: (line) => {
+      out.push(line);
+      for (const waiter of [...waiters]) {
+        const found = waiter.pattern.exec(line);
+        if (found) {
+          waiters.splice(waiters.indexOf(waiter), 1);
+          waiter.resolve(found);
+        }
+      }
+    },
+    err: (line) => err.push(line),
+    lines: { out, err },
+    waitFor(pattern) {
+      const done = out.map((line) => pattern.exec(line)).find(Boolean);
+      if (done) return Promise.resolve(done);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`no line matched ${pattern}: ${out.join(' | ')}`)), 5000);
+        waiters.push({ pattern, resolve: (found) => { clearTimeout(timer); resolve(found); } });
+      });
+    },
+  };
+}
+
+const LINK = /^Log in once, within 10 minutes: http:\/\/127\.0\.0\.1:(\d+)\/#login=([A-Za-z0-9_-]{43})$/;
+const LISTENING = /^Nogging Console listening on http:\/\/127\.0\.0\.1:(\d+)\/$/;
+
+/** Start `serve` and return its port, the first link's code, and a stop function. */
+async function serve(made, options = {}) {
+  const run = io(made.root, options);
+  const finished = main(['serve', '--port', '0'], run);
+  const port = Number((await run.waitFor(LISTENING))[1]);
+  return {
+    run, port, host: `127.0.0.1:${port}`,
+    async stop() {
+      run.signals.emit('SIGTERM');
+      assert.equal(await finished, 0);
+    },
+  };
+}
+
+/** `nogg console login` for the server on `port`; resolves with the status and the code. */
+async function login(made, port, { argv = [], ...options } = {}) {
+  const run = io(made.root, options);
+  const status = await main(['login', '--port', String(port), ...argv], run);
+  const found = run.lines.out.map((line) => LINK.exec(line)).find(Boolean);
+  return { status, code: found?.[2] ?? null, run };
+}
+
+function postLogin(server, code, headers = {}) {
+  const body = JSON.stringify({ code });
+  const all = {
+    host: server.host, origin: `http://${server.host}`, 'content-type': 'application/json',
+    'content-length': Buffer.byteLength(body), ...headers,
+  };
+  // A header given as undefined is left out.
+  const sent = Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined));
+  return send({ port: server.port, method: 'POST', path: '/api/v1/login', body, headers: sent });
+}
+
+function cookieOf(answer) {
+  const set = answer.headers['set-cookie'];
+  assert.ok(Array.isArray(set) && set.length === 1, 'one Set-Cookie');
+  return set[0].split(';', 1)[0];
+}
+
+const get = (server, path, cookie) =>
+  send({ port: server.port, path, headers: { host: server.host, ...(cookie ? { cookie } : {}) } });
+
+test('serve prints a first link on an operator terminal, and the link logs in', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    const [, port, code] = await server.run.waitFor(LINK);
+    assert.equal(Number(port), server.port);
+    assert.deepEqual(made.calls(), ['api version', 'api caller']);
+    const answer = await postLogin(server, code);
+    assert.equal(answer.status, 200);
+    assert.deepEqual(JSON.parse(answer.body), { ok: true });
+    const setCookie = answer.headers['set-cookie'][0];
+    assert.match(setCookie, new RegExp(`^${cookieName(server.port)}=\\d+\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}; `));
+    assert.match(setCookie, /; HttpOnly/);
+    assert.match(setCookie, /; SameSite=Strict/);
+    assert.match(setCookie, /; Path=\//);
+    assert.match(setCookie, /; Max-Age=2592000/);
+    assert.equal(answer.headers['cache-control'], 'no-store');
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});
+
+test('No cookie, no data, with the real session check', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    const [, , code] = await server.run.waitFor(LINK);
+    const cookie = cookieOf(await postLogin(server, code));
+    const value = cookie.split('=')[1];
+    for (const path of DATA_PATHS) {
+      for (const sent of [undefined, `${cookieName(server.port + 1)}=${value}`, `${cookieName(server.port)}=forged`]) {
+        const answer = await get(server, path, sent);
+        assert.equal(answer.status, 401, `${path} ${sent}`);
+        assert.deepEqual(Object.keys(JSON.parse(answer.body)), ['error']);
+      }
+      // With the session cookie the request passes the check (the unbuilt route answers 501).
+      assert.notEqual((await get(server, path, cookie)).status, 401, path);
+    }
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});
+
+test('A code works once', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    const { status, code } = await login(made, server.port);
+    assert.equal(status, 0);
+    assert.ok(code);
+    assert.equal((await postLogin(server, code)).status, 200);
+    const again = await postLogin(server, code);
+    assert.equal(again.status, 401);
+    assert.equal(again.headers['set-cookie'], undefined);
+    assert.equal(JSON.parse(again.body).error.code, 'bad_code');
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});
+
+test('An expired code is refused', async () => {
+  const made = rootWith(OPERATOR);
+  let now = T0;
+  const clock = () => now;
+  const server = await serve(made, { now: clock });
+  try {
+    const { code } = await login(made, server.port, { now: clock });
+    now = T0 + 11 * 60 * 1000;
+    const answer = await postLogin(server, code);
+    assert.equal(answer.status, 401);
+    assert.equal(answer.headers['set-cookie'], undefined);
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});
+
+test('A supervised session gets no link', async () => {
+  const made = rootWith(SUPERVISED);
+  try {
+    for (const argv of [[], ['--rotate']]) {
+      const { status, code, run } = await login(made, 7480, { argv });
+      assert.equal(status, 1);
+      assert.equal(code, null);
+      assert.doesNotMatch(run.lines.out.join('\n'), /#login=/);
+      assert.match(run.lines.err.join('\n'), /supervised session/);
+    }
+    assert.deepEqual(made.codes(), [], 'no code is created');
+    assert.equal(existsSync(join(made.stateDir, 'secret')), false, 'nothing is rotated');
+  } finally {
+    made.remove();
+  }
+});
+
+test('a terminal the operator-terminal test refuses gets no link', async () => {
+  const made = rootWith(NOT_A_TERMINAL);
+  try {
+    const { status, code, run } = await login(made, 7480);
+    assert.equal(status, 1);
+    assert.equal(code, null);
+    assert.match(run.lines.err.join('\n'), /not an operator terminal \(not a login terminal\)/);
+    assert.deepEqual(made.codes(), []);
+    // serve still starts, prints no link and creates no code.
+    const server = await serve(made);
+    try {
+      await server.run.waitFor(/^No login link here/);
+      assert.doesNotMatch(server.run.lines.out.join('\n'), /#login=/);
+      assert.deepEqual(made.codes(), []);
+    } finally {
+      await server.stop();
+    }
+  } finally {
+    made.remove();
+  }
+});
+
+test('the link never appears when standard output is not a terminal', async () => {
+  const made = rootWith(OPERATOR);
+  try {
+    const { status, code, run } = await login(made, 7480, { isTTY: false });
+    assert.equal(status, 1);
+    assert.equal(code, null);
+    assert.match(run.lines.err.join('\n'), /only to a terminal/);
+    assert.deepEqual(made.calls(), [], 'nothing is asked before the terminal check');
+    const server = await serve(made, { isTTY: false });
+    try {
+      await server.run.waitFor(/^Log in with a link from `nogg console login`/);
+      assert.doesNotMatch(server.run.lines.out.join('\n'), /#login=/);
+      assert.deepEqual(made.codes(), []);
+    } finally {
+      await server.stop();
+    }
+  } finally {
+    made.remove();
+  }
+});
+
+test('Rotation logs everyone out', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    const [, , first] = await server.run.waitFor(LINK);
+    const cookie = cookieOf(await postLogin(server, first));
+    assert.notEqual((await get(server, '/api/v1/sessions', cookie)).status, 401);
+    const rotated = await login(made, server.port, { argv: ['--rotate'] });
+    assert.equal(rotated.status, 0);
+    assert.match(rotated.run.lines.out[0], /secret is rotated/);
+    for (const path of DATA_PATHS) assert.equal((await get(server, path, cookie)).status, 401, path);
+    // The fresh link printed with the rotation logs in under the new secret.
+    const fresh = cookieOf(await postLogin(server, rotated.code));
+    assert.notEqual((await get(server, '/api/v1/sessions', fresh)).status, 401);
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});
+
+test('an open stream re-checking on its heartbeat is refused after a rotation', () => {
+  const made = rootWith(OPERATOR);
+  try {
+    const auth = createAuth({ stateDir: made.stateDir, now: () => T0 });
+    const socket = { localPort: 7480, remoteAddress: '127.0.0.1' };
+    const issued = auth.login(createLoginCode(made.stateDir, { now: () => T0 }).code, { socket });
+    assert.equal(issued.ok, true);
+    const req = { socket, headers: { cookie: issued.setCookie.split(';', 1)[0] } };
+    assert.equal(auth.check(req).ok, true, 'the stream opens');
+    assert.equal(auth.check(req).ok, true, 'a heartbeat passes');
+    rotateSecret(made.stateDir);
+    assert.equal(auth.check(req).ok, false, 'the next heartbeat ends the stream');
+  } finally {
+    made.remove();
+  }
+});
+
+test('A cross-site login is refused', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    const [, , code] = await server.run.waitFor(LINK);
+    for (const origin of ['https://evil.example', `http://localhost:${server.port}`, 'null']) {
+      const answer = await postLogin(server, code, { origin });
+      assert.equal(answer.status, 403, origin);
+      assert.equal(answer.headers['set-cookie'], undefined, origin);
+    }
+    const noOrigin = await postLogin(server, code, { origin: undefined });
+    assert.equal(noOrigin.status, 403);
+    assert.equal(noOrigin.headers['set-cookie'], undefined);
+    assert.equal(made.codes().length, 1, 'a refused attempt does not consume the code');
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});
+
+test('failed logins are limited: after five, even a good code waits', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    const [, , code] = await server.run.waitFor(LINK);
+    for (let i = 0; i < 5; i += 1) assert.equal((await postLogin(server, 'x'.repeat(43))).status, 401);
+    const limited = await postLogin(server, code);
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers['retry-after'], '60');
+    assert.equal(limited.headers['set-cookie'], undefined);
+    assert.equal(made.codes().length, 1, 'the good code is not consumed');
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});
+
+test('a login body that is not {"code": "<string>"} is a 400', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    for (const body of ['', 'not json', '[]', '{"code": 5}', '{}']) {
+      const answer = await send({
+        port: server.port, method: 'POST', path: '/api/v1/login', body,
+        headers: { host: server.host, origin: `http://${server.host}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+      });
+      assert.equal(answer.status, 400, body);
+    }
+  } finally {
+    await server.stop();
+    made.remove();
+  }
+});

@@ -249,7 +249,7 @@ test('a non-loopback bind is refused before anything is asked or bound', async (
 test('verbs not built yet fail plainly; a usage error exits 2', async () => {
   const made = makeRoot({});
   try {
-    for (const argv of [['login'], ['login', '--rotate'], ['service', 'enable'], ['service', 'disable'], ['service', 'status']]) {
+    for (const argv of [['service', 'enable'], ['service', 'disable'], ['service', 'status']]) {
       const run = io(made.root);
       assert.equal(await main(argv, run), 1, argv.join(' '));
       assert.match(run.lines.err.join('\n'), /not built yet/);
