@@ -1,0 +1,101 @@
+// Medium tests of the only process module, against the stub `scripts/nogg` in a temporary root.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { API_VERSION, NoggError, createNoggClient, unwrap } from '../server/nogg-client.js';
+import { makeRoot, stubEnv } from './helpers/root.js';
+
+const roots = [];
+after(() => roots.forEach((r) => r.remove()));
+function client(stub, limits = {}) {
+  const made = makeRoot(stub);
+  roots.push(made);
+  return { ...made, nogg: createNoggClient({ root: made.root, env: stubEnv(), ...limits }) };
+}
+const doc = (body) => JSON.stringify({ api_version: 1, generated_at: '2026-12-08T12:00:00Z', ...body });
+
+test('a call runs `scripts/nogg api <verb> <args>` and returns the data', async () => {
+  const { nogg, calls } = client({ session: { stdout: doc({ data: { name: 'x' } }) } });
+  assert.deepEqual(await nogg.call('session', ['x']), { name: 'x' });
+  assert.deepEqual(calls(), ['api session x']);
+});
+
+test('an argument stays one argument: no shell', async () => {
+  const { nogg, calls } = client({ session: { stdout: doc({ data: {} }) } });
+  await nogg.call('session', ['a b; touch pwned $(id)']);
+  assert.deepEqual(calls(), ['api session a b; touch pwned $(id)']);
+});
+
+test('an error document becomes a NoggError with its code', async () => {
+  const { nogg } = client({ sessions: { status: 1, stdout: doc({ error: { code: 'source_failed', message: 'records unreadable' } }) } });
+  await assert.rejects(nogg.call('sessions'), (error) => error instanceof NoggError && error.code === 'source_failed'
+    && error.message === 'records unreadable');
+});
+
+test('a usage error, garbage and another version are refused', async () => {
+  const { nogg } = client({
+    usage: { status: 2, stdout: '' },
+    garbage: { status: 0, stdout: 'not json' },
+    other: { status: 0, stdout: JSON.stringify({ api_version: 2, data: {} }) },
+  });
+  await assert.rejects(nogg.call('usage'), { code: 'bad_output' });
+  await assert.rejects(nogg.call('garbage'), { code: 'bad_output' });
+  await assert.rejects(nogg.call('other'), { code: 'api_version_mismatch' });
+});
+
+test('a silent nogg is stopped at the timeout', async () => {
+  const { nogg } = client({ sessions: { hang: true } }, { timeoutMs: 300, killGraceMs: 100 });
+  await assert.rejects(nogg.call('sessions'), { code: 'timeout' });
+});
+
+test('output beyond the cap is refused', async () => {
+  const big = doc({ data: { pad: 'x'.repeat(4096) } });
+  const { nogg } = client({ sessions: { stdout: big } }, { maxBytes: 1024 });
+  await assert.rejects(nogg.call('sessions'), { code: 'output_too_large' });
+});
+
+test('a missing nogg is a spawn failure, not a crash', async () => {
+  const nogg = createNoggClient({ root: '/nonexistent-nogg-root' });
+  await assert.rejects(nogg.call('version'), { code: 'spawn_failed' });
+});
+
+test('the version check passes a nogg that speaks version 1', async () => {
+  const { nogg } = client({});
+  const data = await nogg.checkVersion();
+  assert.ok(data.supported.includes(API_VERSION));
+  assert.equal(typeof data.console_state_dir, 'string');
+});
+
+test('A mismatched interface is refused, naming both versions', async () => {
+  const { nogg } = client({ version: { stdout: JSON.stringify({ api_version: 2, generated_at: 'x', data: { supported: [2] } }) } });
+  await assert.rejects(nogg.checkVersion(), (error) => error.code === 'api_version_mismatch'
+    && /version 1\b/.test(error.message) && /version 2\b/.test(error.message));
+});
+
+test('a stream delivers each event line and stops on request', async () => {
+  const lines = [{ api_version: 1, type: 'snapshot' }, { api_version: 1, type: 'heartbeat' }].map((e) => JSON.stringify(e)).join('\n');
+  const { nogg } = client({ watch: { stdout: `${lines}\n` } });
+  const events = [];
+  const ended = await new Promise((resolve) => {
+    nogg.stream('watch', [], { onEvent: (event) => events.push(event.type), onEnd: resolve });
+  });
+  assert.equal(ended, null);
+  assert.deepEqual(events, ['snapshot', 'heartbeat']);
+});
+
+test('a stream refuses a line of another version and a stopped stream ends', async () => {
+  const { nogg } = client({ watch: { stdout: `${JSON.stringify({ api_version: 2, type: 'snapshot' })}\n` } });
+  const error = await new Promise((resolve) => nogg.stream('watch', [], { onEvent: () => {}, onEnd: resolve }));
+  assert.equal(error.code, 'api_version_mismatch');
+  const { nogg: hanging } = client({ watch: { hang: true } }, { killGraceMs: 100 });
+  const stopped = await new Promise((resolve) => {
+    const handle = hanging.stream('watch', [], { onEvent: () => {}, onEnd: resolve });
+    handle.stop();
+  });
+  assert.equal(stopped.code, 'exited');
+});
+
+test('unwrap: exit 0 with data, 1 with an error document', () => {
+  assert.deepEqual(unwrap('v', 0, doc({ data: [1] })), [1]);
+  assert.throws(() => unwrap('v', 1, doc({ error: { code: 'x', message: 'y' } })), { code: 'x' });
+  assert.throws(() => unwrap('v', 0, doc({})), { code: 'bad_output' });
+});
