@@ -1,6 +1,6 @@
 ## 1. Routing file and validation (feat/)
 
-- [ ] TASK-RTG-001 [standard] Routing file loader, validator and route check.
+- [x] TASK-RTG-001 [standard] Routing file loader, validator and route check.
   Per design Decisions 1-3 and 8 and the agent-routing file and validation
   requirements: add scripts/lib/agent_routing.py (pure, loaded beside
   scripts/nogg like session_backend, shipped in bin/lib/manifest.js and the
@@ -22,7 +22,7 @@
 
 ## 2. Decision engine (feat/)
 
-- [ ] TASK-RTG-002 [standard] Pure routing decision engine with injected probes.
+- [x] TASK-RTG-002 [standard] Pure routing decision engine with injected probes.
   Per design Decisions 4 and 6: in scripts/lib/agent_routing.py add the
   ordered evaluation over a role's entries. It takes an optional tier, a skip
   set and probe callables for binary, authority, backend preflight, selection
@@ -42,7 +42,7 @@
 
 ## 3. Routed launch (feat/)
 
-- [ ] TASK-RTG-003 [complex] Wire routing into session launch, records and session list.
+- [x] TASK-RTG-003 [complex] Wire routing into session launch, records and session list.
   Per design Decisions 4-7 and the launch, pinning, selection and visibility
   requirements: in scripts/nogg `_session_launch`, build the real probes
   (require_agent_binary, planning_launch_authority, choose_launch_backend plus

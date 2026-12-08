@@ -61,6 +61,28 @@ operator or orchestrator only.
 
 **Read more.** [Token usage](token-usage.md).
 
+## console
+
+**Purpose.** Run the Nogging Console, a separate Node.js component in `console/`, in the
+foreground on `127.0.0.1:7480`. Every argument after `console` is the Console's own; `nogg`
+only passes them on, with the canonical checkout as working directory.
+
+**Common forms.**
+
+```bash
+./scripts/nogg console
+./scripts/nogg console --port 7500
+./scripts/nogg console --help
+```
+
+The Console refuses to start when `nogg api version` does not speak its API version. The
+verbs `login`, `login --rotate` and `service enable|disable|status` are parsed and answer
+that they are not built yet.
+
+**Used by.** The operator.
+
+**Read more.** [Console](console.md).
+
 ## dashboard
 
 **Purpose.** Serve the optional read-only web dashboard in the foreground, on

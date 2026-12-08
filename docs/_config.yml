@@ -239,6 +239,12 @@ defaults:
       nav_order: 12
       description: An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests, on a private address, with a token for every network bind.
   - scope:
+      path: "console.md"
+    values:
+      parent: Guides
+      nav_order: 14
+      description: The Nogging Console - a browser view of every agent in this repository, on loopback, behind a login, reading Nogging only through nogg api.
+  - scope:
       path: "pi-extensions.md"
     values:
       parent: Guides

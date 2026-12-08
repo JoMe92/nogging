@@ -12,8 +12,9 @@
 # Nogging repository itself (no installed manifest) every test runs.
 #
 #   --only <path>...   run just these: a *.test.sh with bash, a *_test.py with
-#                      python3. Any other path is reported as not runnable, and
-#                      the self-test exclusion still applies.
+#                      python3, and any file under console/test/ through
+#                      scripts/console.test.sh (once). Any other path is reported
+#                      as not runnable, and the self-test exclusion still applies.
 #   --timings <file>   write one `<seconds><TAB><test>` line per test run.
 #   --exhaustive       also run the slow repeats a few suites skip by default
 #                      (sets TEST_EXHAUSTIVE=1, see lib/test-exhaustive.sh).
@@ -97,12 +98,23 @@ repository_path() { # <path>
 }
 if [[ $only_mode -eq 1 ]]; then
   real_root=$(cd "$root" && pwd -P)
+  seen=()
   for path in "${only[@]}"; do
     case $path in
       *.test.sh | *_test.py) rel=$(repository_path "$path") ;;
-      *) rel= ;;
+      *) rel=$(repository_path "$path")
+        # Any file of the Console's node tests (a *.test.js, a helper, the stub) runs the
+        # whole Console suite through its runner, once per run.
+        if [[ $rel == console/test/* && -f $root/scripts/console.test.sh ]]; then
+          rel=scripts/console.test.sh
+        else
+          rel=
+        fi ;;
     esac
-    if [[ -n $rel ]]; then
+    if [[ -n $rel && " ${seen[*]-} " == *" $rel "* ]]; then
+      continue
+    elif [[ -n $rel ]]; then
+      seen+=("$rel")
       add_test "$root/$rel"
     else
       echo "Nogging: not runnable: $path"

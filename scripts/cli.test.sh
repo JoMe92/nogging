@@ -342,6 +342,19 @@ if command -v systemd-analyze >/dev/null 2>&1; then
   [[ -z "$verify_out" ]] || echo "$verify_out"
 fi
 
+# The Console's unit is a placeholder: rendered, never enable-able, never suggested.
+csvc="$repo/systemd/nogg-console-fresh.service"
+check "the console unit stub is rendered" test -f "$csvc"
+check "the console unit stub runs nogg console from the checkout" \
+  grep -qx "ExecStart=$repo/scripts/nogg console serve" "$csvc"
+check "the console unit stub cannot be enabled" bash -c '! grep -q "^\[Install\]" "$1"' _ "$csvc"
+console_out=$( cd "$work" && mkdir -p unitsteps && cd unitsteps && git init -q && node "$cli" init --no-beads 2>&1 ) || true
+check "init names the units it suggests" grep -q "nogg-sync-unitsteps.timer" <<<"$console_out"
+check "init suggests nothing for the console unit" bash -c '! grep -qi "console" <<<"$1"' _ "$console_out"
+check "init installs the Console" test -f "$repo/console/bin/nogg-console.js"
+check "init installs the Console shell" test -f "$repo/console/web/index.html"
+check "init installs the Console guide" test -f "$repo/docs/nogging/console.md"
+
 # A repository named after a unit keeps its units' next steps apart.
 named="$work/orchestrator"
 mkdir -p "$named"; git -C "$named" init -q
