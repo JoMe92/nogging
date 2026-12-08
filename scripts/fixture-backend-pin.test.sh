@@ -4,7 +4,8 @@
 # install-mode-test-pin / TASK-IMT-002).
 #
 #   (a) scripts/lib/test-fixture-config.sh copy_host_config unit checks;
-#   (b) the affected suites pass from a scratch checkout whose host config
+#   (b) two canary suites, and on exhaustive runs (lib/test-exhaustive.sh) all
+#       affected suites, pass from a scratch checkout whose host config
 #       selects herdr (offline: no herdr binary, tmux server or live session;
 #       agent binaries are the test-agents.sh stubs, CI has no codex or agy);
 #   (c) a static guard: a scripts/*.test.sh that reads the host config without
@@ -21,6 +22,8 @@ source "$here/lib/test-env.sh"
 source "$here/lib/test-fixture-config.sh"
 # shellcheck source=scripts/lib/test-agents.sh
 source "$here/lib/test-agents.sh"
+# shellcheck source=scripts/lib/test-exhaustive.sh
+source "$here/lib/test-exhaustive.sh"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -38,6 +41,11 @@ AFFECTED_SUITES=(
   session-tmux-fenced-server
   session-usage-collection usage-gate usage-history worktree-workflow
 )
+# One lead launch and one planning launch: cheap proof that the pin works. Every
+# suite also runs on its own in scripts/test.
+CANARY_SUITES=(session-startup planning-role)
+run_suites=("${CANARY_SUITES[@]}")
+if exhaustive_tests; then run_suites=("${AFFECTED_SUITES[@]}"); fi
 
 # --- (a) helper unit checks --------------------------------------------------
 src="$work/host.json"
@@ -114,7 +122,10 @@ use_agent_stubs
 export XDG_CACHE_HOME="$work/cache" CODEX_HOME="$work/codex" AGY_NOGG_USAGE_PROBE=0 \
   NOGG_LAUNCH_SETTLE_SECONDS=0.25
 mkdir -p "$XDG_CACHE_HOME" "$CODEX_HOME"
-for name in "${AFFECTED_SUITES[@]}"; do
+if ! exhaustive_tests; then
+  echo "note - reduced run: ${#run_suites[@]} of ${#AFFECTED_SUITES[@]} suites under a herdr host config (scripts/test --exhaustive runs all)"
+fi
+for name in "${run_suites[@]}"; do
   log="$work/$name.log"
   if (cd "$scratch" && bash "scripts/$name.test.sh") >"$log" 2>&1; then
     ok "$name passes with a herdr host config"
