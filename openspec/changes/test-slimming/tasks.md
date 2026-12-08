@@ -36,7 +36,7 @@
   Tests: medium the kept packed path in `cli.test.sh`: pack, init, file list and require validation, manifest, update with a local edit, `--force`, `doctor` WARN, remove, plus the three folded cases; the dashboard asset comparison in `package-manifest`; the kept herdr and Codex receipt cases.
   Check: scripts/cli.test.sh; scripts/package-manifest.test.sh; scripts/session-herdr.test.sh; scripts/session-codex-receipt.test.sh. Branch perf/test-slimming.
 
-- [ ] TASK-TSL-003 [standard] [~0 loc: test removal; about 2,000 test lines, above the test budget because they are whole-file deletions] Suites that never run in CI and repeat checks made elsewhere are gone, and the one unwired Python test that guards the integrity rule runs.
+- [x] TASK-TSL-003 [standard] [~0 loc: test removal; about 2,000 test lines, above the test budget because they are whole-file deletions] Suites that never run in CI and repeat checks made elsewhere are gone, and the one unwired Python test that guards the integrity rule runs.
   Per design Decision 2 (rule 3). Owns the deleted files and `check-test-integrity.test.sh`. Delete:
   - `packed-model-selection.test.sh`, `packed-session-launch.test.sh` and `loop-launch.test.sh` (skip in CI without user namespaces);
   - `packed-token-usage.test.sh` (skips without Dolt);
