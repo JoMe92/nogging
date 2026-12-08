@@ -14,6 +14,7 @@ import sys
 from importlib.machinery import SourceFileLoader
 from types import SimpleNamespace
 from unittest.mock import patch
+from pathlib import Path
 
 m = SourceFileLoader("composer_clip", f"{sys.argv[1]}/scripts/nogg").load_module()
 assert not m._is_legacy_mock(), "the real verification path must run"
@@ -112,5 +113,11 @@ assert "did not hold exactly the message" in deliver(sub, "claude", short_msg) a
 # Unit boundaries of the matcher.
 assert m._composer_text_matches(MSG, MSG)
 assert not m._composer_text_matches("short tail", "a long message with a short tail")
+
+# Claude Code 2.1.337's idle composer can omit both the `❯` marker and the
+# closing rule. This fixture contains only the composer and footer; its text is
+# invented, never copied from a live pane.
+single_rule = Path(sys.argv[1] + "/scripts/fixtures/claude-panes/2.1.337-single-rule-input.txt").read_text()
+assert m._claude_prompt_box_text(single_rule) == "Invented scheduled status check"
 print("session composer clip: ok")
 PY

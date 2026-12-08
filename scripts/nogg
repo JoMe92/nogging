@@ -8002,6 +8002,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _PROMPT_RULE_RE = re.compile(r"^\s*─{10,}\s*$")
 _CLAUDE_PROMPT_RE = re.compile(r"^❯[ \u00a0]?")
 _CLAUDE_QUEUED_MESSAGES_RE = re.compile(r"^❯\s*Press up to edit queued messages$")
+_CLAUDE_PERMISSION_FOOTER_RE = re.compile(r"^⏵⏵\s+bypass permissions on(?:\s|$)")
 _CODEX_PROMPT_RE = re.compile(r"^›[ \u00a0]?")
 def _dim_segments(line):
     """Split one SGR-attributed line into (text, dim) runs."""
@@ -8231,11 +8232,26 @@ def _claude_prompt_input_without_attributes(pane):
         return "unknown", ""
     return ("unknown", "") if text else ("empty", "")
 
+def _claude_single_rule_box_text(pane):
+    """Return a Claude 2.1.337 single-rule composer body, if anchored."""
+    lines = pane.splitlines()
+    plain = [_ANSI_RE.sub("", ln) for ln in lines]
+    rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
+    footer = next((i for i in range(len(plain) - 1, -1, -1)
+                   if _CLAUDE_PERMISSION_FOOTER_RE.match(plain[i].strip())), None)
+    if (len(rules) == 1 and footer is not None and rules[0] < footer
+            and not any(line.strip() for line in plain[footer + 1:])):
+        return "\n".join(plain[i].strip() for i in range(rules[0] + 1, footer)).strip()
+    return None
+
 def _claude_prompt_box_text(pane):
     """Return framed Claude box contents, or None when the box is unclear."""
     lines = pane.splitlines()
     plain = [_ANSI_RE.sub("", ln) for ln in lines]
     rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
+    single_rule = _claude_single_rule_box_text(pane)
+    if single_rule is not None:
+        return single_rule
     if len(rules) < 2:
         return None
     top, bottom = rules[-2], rules[-1]
