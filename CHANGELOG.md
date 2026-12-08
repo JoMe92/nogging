@@ -18,6 +18,37 @@ and GitHub Releases for that history.
 
 ### Added
 
+- The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
+  default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
+  minimum score. `nogg ceremony` prints the mode and limits in effect, and
+  `nogg triage <description>` picks a lane (full, lite or fast) by fixed rules from the
+  description and the stated facts, prints every rule that fired, and with `--bead <id>`
+  appends the result to that Bead's note. A bad value is a WARN in `doctor` and keeps
+  the default. With the block unset nothing changes. See `docs/configuration.md`.
+  (SPEC-olgu)
+- When `ceremony.mode` is not `always-full`, `nogg validate` and `doctor` print a NOTE
+  for each open task whose text, outside its `Tests:` and `Check:` fields, names a code
+  identifier: a call such as `parse_config()`, a `snake_case` or `CamelCase` name in
+  backticks, or an `UPPER_CASE` constant. Paths, command lines, flags and dotted
+  lower-case configuration keys are not noted. The NOTE never changes the exit code,
+  and under the default mode nothing is printed. See `docs/operating-model.md`.
+  (SPEC-zynl)
+- The `/plan` prompts for Claude Code, Codex and Pi and the planning launch prompt carry
+  a *Ceremony lanes* section. It applies only when `nogg ceremony` reports a mode other
+  than `always-full`: the planner then starts with `nogg triage` and routes the fast
+  lane to `nogg quick`, the lite lane to the lite scaffold and the full lane to the
+  flow as before, and writes task text as behaviour and how it is checked, never
+  function names, internal identifiers or constants. Under the default mode the
+  planning flow is unchanged. The Antigravity plan skill is not changed. (SPEC-zynl)
+- Lite specs, for `ceremony.mode` `adaptive` or `always-fast`. `nogg lite <change>`
+  writes a lite change from the shipped template (`templates/lite/`): a `proposal.md`
+  with why, what and eight completeness sections, an `.openspec.yaml` that marks the
+  change lite and needs no spec deltas, and a one-task `tasks.md`. It runs only while a
+  planning session holds the lock and needs OpenSpec 1.17.0 or newer. `nogg validate`
+  refuses a lite change under `always-full`, and one that fills fewer than
+  `ceremony.lite.min_score` (default 6) of its eight sections, naming the missing ones;
+  `doctor` prints the same as a NOTE. Full changes are not scored, and with the block
+  unset nothing changes. See `docs/operating-model.md`. (SPEC-3uit)
 - `nogg dashboard pair`: the operator at a terminal, or the Orchestration Agent from
   the chat, gets a one-time pairing link from the running consented service, which
   signs a phone in with the same 30-day cookie as the token. A link is good for one
@@ -49,6 +80,14 @@ and GitHub Releases for that history.
   ships with `init` and `update`, and needs no configuration key. The checks on a
   real phone, by touch and over a network bind are still open in its acceptance
   report. See `docs/dashboard.md`.
+- The lean install: when `.nogging/config.json` sets `ceremony.mode` to `adaptive` or
+  `always-fast`, `init` and `update` write a lean `AGENTS.md` block under 150 lines
+  (the hard rules, the roles, and a list of skills), a `CLAUDE.md` block that only points
+  to `AGENTS.md`, and five on-demand skills (`nogging-lead-workflow`, `nogging-planning`,
+  `nogging-sessions`, `nogging-specialists`, `nogging-recovery`) under `.claude/skills/`
+  and `.agents/skills/`. A mode change takes effect at the next `update`, both ways, and
+  `doctor` warns until then. Under the default `always-full` an install is unchanged.
+  See `docs/installation.md`. (SPEC-bok8)
 
 ### Changed
 

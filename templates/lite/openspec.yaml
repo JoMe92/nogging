@@ -1,0 +1,4 @@
+schema: spec-driven
+created: {{date}}
+skip_specs: true
+x-nogging-ceremony: lite

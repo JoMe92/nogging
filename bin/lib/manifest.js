@@ -20,6 +20,8 @@ module.exports = {
     'scripts/nogg_usage_zai.py',
     'scripts/lib/session_backend.py',
     'scripts/lib/agent_routing.py',
+    'scripts/lib/ceremony.py',
+    'scripts/lib/ceremony_lite.py',
     'scripts/lib/dashboard_cache.py',
     'scripts/lib/dashboard_graph.py',
     'scripts/lib/dashboard_metrics.py',
@@ -87,6 +89,11 @@ module.exports = {
     'scripts/hooks/pre-tool-use-lead-launch-guard.test.sh',
     'scripts/hooks/session-start-cloud-bootstrap.test.sh',
     'templates/claude/orchestrator-permissions.example.json',
+    // The lite spec template `nogg lite` renders (adaptive-ceremony): read from
+    // templates/lite/ beside scripts/, in this repository and in a target alike.
+    'templates/lite/proposal.md',
+    'templates/lite/openspec.yaml',
+    'templates/lite/tasks.md',
   ],
 
   // Directories copied verbatim (recursive).
@@ -194,6 +201,18 @@ module.exports = {
   // Marker block maintained inside CLAUDE.md and AGENTS.md.
   markerBegin: '<!-- nogging:begin -->',
   markerEnd: '<!-- nogging:end -->',
+
+  // The block pair per `ceremony.mode` (full under `always-full`, lean otherwise)
+  // and the skills of the lean install: one source, copied under every skill
+  // root only while the mode is lean (see lib/ceremony.js).
+  ceremony: {
+    blocks: {
+      full: { 'CLAUDE.md': 'templates/claude-block.md', 'AGENTS.md': 'templates/agents-block.md' },
+      lean: { 'CLAUDE.md': 'templates/claude-block-lean.md', 'AGENTS.md': 'templates/agents-block-lean.md' },
+    },
+    skillsFrom: 'templates/skills',
+    skillRoots: ['.claude/skills', '.agents/skills'],
+  },
 
   // Rendered systemd units: template -> target basename pattern ({slug} filled in).
   systemd: [

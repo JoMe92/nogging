@@ -126,6 +126,17 @@ agree. It exits non-zero on any defect.
 It also adds a task sizing NOTE for open tasks whose `[~N loc]` estimate is
 below the configured minimum without a reason, or that mostly carry no estimate
 (see [task-sizing](#task-sizing)). A NOTE never changes the exit code.
+When the ceremony mode is not `always-full` (see [ceremony](#ceremony)), it
+adds a NOTE for each open task whose text, outside its `Tests:` and `Check:`
+fields, names a code identifier: a call such as `parse_config()`, a
+`snake_case` or `CamelCase` name in backticks, or an `UPPER_CASE` constant.
+Paths, command lines, flags and dotted lower-case configuration keys are not
+noted. See [Operating model](operating-model.md#task-sizing).
+A lite change is checked as well: it is refused while `ceremony.mode` is
+`always-full`, on an OpenSpec older than 1.17.0, and when it fills fewer than
+`ceremony.lite.min_score` of its eight completeness sections; the refusal names
+the missing sections. A lite change that passes gets a NOTE with its score. A
+full change is never scored (see [lite](#lite)).
 
 **Common forms.**
 
@@ -304,6 +315,79 @@ splits a Bead into commits.
 
 **Read more.** [Configuration](configuration.md#task_sizing) and
 [Operating model](operating-model.md#task-sizing).
+
+## ceremony
+
+**Purpose.** Print the ceremony mode in effect and its limits: the `ceremony`
+block of `.nogging/config.json`, or its defaults (`always-full`, a fast lane of
+2 production files and 200 lines, a lite minimum score of 6). Each line says
+whether the value is configured or the default; a bad value is a WARN on
+stderr and keeps the default.
+
+**Common forms.**
+
+```bash
+./scripts/nogg ceremony
+```
+
+**Used by.** An operator who checks the switch, and the planning prompts and
+hooks that ask for the mode instead of parsing the file.
+
+**Read more.** [Configuration](configuration.md#ceremony).
+
+## triage
+
+**Purpose.** Pick a lane for a piece of work by fixed rules, from its
+description and the facts you state. The rules, in order: the full spec for
+`--kind feature` or `pipeline`, `--public-interface`, `--security`, `--unclear`
+or a trigger word in the description (security, credential, token, permission,
+authentication, migration, schema, public API, pipeline, new command); a lite
+spec for `--files` 3 or more; the fast lane for `--kind bug`, `refactor`,
+`test` or `config` with `--files` 1 or 2; a lite spec otherwise, so a missing
+kind or file estimate never gives the fast lane. The output names the mode,
+the rules' lane, the effective lane and every rule that fired. Under
+`always-full` the effective lane is always full, under `adaptive` it is the
+rules' lane, under `always-fast` it is always fast. The same input always
+gives the same output.
+
+**Common forms.**
+
+```bash
+./scripts/nogg triage "Off-by-one in the page counter" --kind bug --files 2
+./scripts/nogg triage "Rotate the API token on expiry" --kind bug --files 1 --json
+./scripts/nogg triage "Tidy the help text" --bead <bead-id>
+```
+
+`--bead <id>` appends one line, `triage: <effective lane> (mode <mode>; rules:
+<lane>): <reasons>`, to that Bead's note.
+
+**Used by.** An operator or the Planning Agent, before deciding how much
+specification a piece of work gets.
+
+**Read more.** [Configuration](configuration.md#ceremony).
+
+## lite
+
+**Purpose.** Write a lite change, `openspec/changes/<change>/`, from the shipped
+template: a `proposal.md` with `## Why`, `## What` and the eight completeness
+sections, an `.openspec.yaml` that marks the change lite and needs no spec
+deltas, and a `tasks.md` with one task line. Every line to fill in starts with
+`TODO(lite)`. The command refuses, and writes nothing, when `ceremony.mode` is
+`always-full`, when no planning session holds the lock, when the installed
+OpenSpec is older than 1.17.0 (or missing), when the name is not lower-case
+words joined by hyphens, and when the change already exists.
+
+**Common forms.**
+
+```bash
+./scripts/nogg lite <change>
+```
+
+**Used by.** The Planning Agent, between `plan-begin` and `plan-end`, for a
+piece of work that triage puts in the lite lane.
+
+**Read more.** [Operating model](operating-model.md#lite-specs) and
+[Configuration](configuration.md#ceremony).
 
 ## run-quiet
 
