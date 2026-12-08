@@ -10,8 +10,8 @@ major release but remain unverified until CI or acceptance records them.
 
 | Component | Supported baseline | Evidence |
 | --- | --- | --- |
-| Node.js | 18, 20, and 22 LTS; minimum 18.0.0 | CI compatibility matrix; `package.json` engine |
-| Python | 3.9 through 3.13; minimum 3.9 | CI compatibility matrix |
+| Node.js | 18, 20, and 22 LTS; minimum 18.0.0 | CI on 22 (pull requests) and 18 (`main`); `package.json` engine |
+| Python | 3.9 through 3.13; minimum 3.9 | CI on the runner default (pull requests) and 3.9 (`main`) |
 | Git | 2.30 or newer | CI on Ubuntu; acceptance host |
 | GNU Bash | 4.4 or newer | CI on Ubuntu; acceptance host |
 | OpenSpec CLI | 1.11.x; validated with 1.11.0 | `npm ci` lock plus OpenSpec validation CI |
@@ -59,8 +59,10 @@ level.
 
 ## Evidence policy
 
-CI exercises every supported Node and Python version. The main workflow covers
-Ubuntu x86_64; the release-candidate acceptance report supplies real-backend,
+Pull requests run the newest supported Node (22) with the runner's default
+Python 3. Pushes to `main` also run the oldest pair, Node 18 and Python 3.9. The
+versions in between are not run in CI. The main workflow covers Ubuntu x86_64;
+the release-candidate acceptance report supplies real-backend,
 aarch64, tmux, systemd, and agent-path evidence. If that evidence is missing,
 expired, or records a deviation, the corresponding row is not release-ready.
 Optional paths may be absent, but a path claimed as supported may not be silently
