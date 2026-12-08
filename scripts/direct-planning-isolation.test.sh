@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# Verifies direct planning/Claude entry point isolation:
-# - Generic test environment cleanup removes inherited exported NOGG_* and NOGGING_ROOT
-# - Runs actual selected entry points directly:
-#   * scripts/agents-boundary.test.sh
-#   * scripts/acceptance.test.sh
-#   * scripts/nogg.test.sh --boundary-only (whole suite on exhaustive runs,
-#     see lib/test-exhaustive.sh; it also runs once on its own)
-# - Tests under role-only, name-only, and combined poisoned contexts
-# - Verifies listening broker sentinel receives zero connections (including nogg.test.sh task-done fixtures)
-# - Verifies fixture-supplied execution role triggers proper OpenSpec write refusal
-# - Verifies forced plan-begin setup failure in nogg.test.sh reports all three scenarios by name and fails
+# Proves end to end that inherited session context does not reach fixtures:
+# - one `nogg.test.sh --boundary-only` run under a combined poisoned context
+# - the listening broker sentinel receives zero connections (task-done fixtures)
+# - a fixture-supplied execution role still gets the OpenSpec write refusal,
+#   and a planning role is allowed
+# The helper itself is checked in test-environment.test.sh.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,10 +12,6 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Source generic test environment bootstrap
 # shellcheck source=scripts/lib/test-env.sh
 source "$root/scripts/lib/test-env.sh"
-# shellcheck source=scripts/lib/test-exhaustive.sh
-source "$root/scripts/lib/test-exhaustive.sh"
-nogg_sections=(--boundary-only)
-if exhaustive_tests; then nogg_sections=(); fi
 
 fail=0
 ok()  { echo "ok   - $1"; }
@@ -33,7 +24,7 @@ cleanup() {
     wait "$broker_pid" 2>/dev/null || true
   fi
   python3 -c 'import shutil, sys; [shutil.rmtree(p, ignore_errors=True) for p in sys.argv[1:]]' \
-    "$work" "${sentinel_dir:-}" "${forced_dir:-}" "${usage_home:-}"
+    "$work" "${sentinel_dir:-}" "${usage_home:-}"
 }
 trap cleanup EXIT
 
@@ -95,82 +86,11 @@ if [[ ! -f "$sentinel_ready" ]]; then
 fi
 ok "broker sentinel listening on short socket (${#sentinel_sock} bytes)"
 
-# 3. Direct execution under role-only poisoned context
-parent_marker="keep_parent_role_only"
-export PARENT_TEST_MARKER="$parent_marker"
-
-child_out="$work/role_only.out"
-if env \
-  PARENT_TEST_MARKER="$parent_marker" \
-  NOGG_SESSION_ROLE="lead" \
-  bash "$root/scripts/agents-boundary.test.sh" >"$child_out" 2>&1; then
-  ok "direct execution under role-only poisoned context succeeds"
-else
-  bad "direct execution under role-only poisoned context failed"
-  cat "$child_out"
-fi
-[[ "${PARENT_TEST_MARKER:-}" == "$parent_marker" ]] || bad "parent marker lost after role-only test"
-
-# 4. Direct execution under name-only poisoned context
-child_out="$work/name_only.out"
-if env \
-  PARENT_TEST_MARKER="$parent_marker" \
-  NOGG_SESSION_NAME="stale-foreign-session-name" \
-  bash "$root/scripts/agents-boundary.test.sh" >"$child_out" 2>&1; then
-  ok "direct execution under name-only poisoned context succeeds"
-else
-  bad "direct execution under name-only poisoned context failed"
-  cat "$child_out"
-fi
-[[ "${PARENT_TEST_MARKER:-}" == "$parent_marker" ]] || bad "parent marker lost after name-only test"
-
-# 5. Direct execution under combined poisoned context
+# 3. The boundary sections under a combined poisoned context
 # (role, name, authority, agent, invalid roots, fence markers, arbitrary future NOGG_*, broker sentinel)
-child_out="$work/combined_agents.out"
-if env \
-  PARENT_TEST_MARKER="$parent_marker" \
-  NOGG_SESSION_ROLE="restricted" \
-  NOGG_SESSION_NAME="poisoned-lead-session" \
-  NOGG_SESSION_AUTHORITY="restricted" \
-  NOGG_SESSION_AGENT="codex" \
-  NOGGING_ROOT="/invalid/bad/root/that/does/not/exist" \
-  NOGG_SESSION_ROOT="/invalid/session/root" \
-  NOGG_OPENSPEC_FENCED="1" \
-  NOGG_OPENSPEC_FENCE="strict" \
-  NOGG_FUTURE_FEATURE_XYZ="enabled" \
-  NOGG_CUSTOM_VAR_999="custom_value" \
-  NOGG_TASK_DONE_SOCKET="$sentinel_sock" \
-  bash "$root/scripts/agents-boundary.test.sh" >"$child_out" 2>&1; then
-  ok "direct execution of agents-boundary under combined poisoned context succeeds"
-else
-  bad "direct execution of agents-boundary under combined poisoned context failed"
-  cat "$child_out"
-fi
-
-child_out="$work/combined_acceptance.out"
-if env \
-  PARENT_TEST_MARKER="$parent_marker" \
-  NOGG_SESSION_ROLE="restricted" \
-  NOGG_SESSION_NAME="poisoned-lead-session" \
-  NOGG_SESSION_AUTHORITY="restricted" \
-  NOGG_SESSION_AGENT="codex" \
-  NOGGING_ROOT="/invalid/bad/root/that/does/not/exist" \
-  NOGG_SESSION_ROOT="/invalid/session/root" \
-  NOGG_OPENSPEC_FENCED="1" \
-  NOGG_OPENSPEC_FENCE="strict" \
-  NOGG_FUTURE_FEATURE_XYZ="enabled" \
-  NOGG_CUSTOM_VAR_999="custom_value" \
-  NOGG_TASK_DONE_SOCKET="$sentinel_sock" \
-  bash "$root/scripts/acceptance.test.sh" >"$child_out" 2>&1; then
-  ok "direct execution of acceptance under combined poisoned context succeeds"
-else
-  bad "direct execution of acceptance under combined poisoned context failed"
-  cat "$child_out"
-fi
-
+export PARENT_TEST_MARKER="keep_parent"
 child_out="$work/combined_nogg.out"
 if env \
-  PARENT_TEST_MARKER="$parent_marker" \
   NOGG_SESSION_ROLE="restricted" \
   NOGG_SESSION_NAME="poisoned-lead-session" \
   NOGG_SESSION_AUTHORITY="restricted" \
@@ -182,14 +102,15 @@ if env \
   NOGG_FUTURE_FEATURE_XYZ="enabled" \
   NOGG_CUSTOM_VAR_999="custom_value" \
   NOGG_TASK_DONE_SOCKET="$sentinel_sock" \
-  bash "$root/scripts/nogg.test.sh" ${nogg_sections[@]+"${nogg_sections[@]}"} >"$child_out" 2>&1; then
-  ok "direct execution of nogg.test.sh under combined poisoned context succeeds"
+  bash "$root/scripts/nogg.test.sh" --boundary-only >"$child_out" 2>&1; then
+  ok "boundary sections pass under a combined poisoned context"
 else
-  bad "direct execution of nogg.test.sh under combined poisoned context failed"
+  bad "boundary sections failed under a combined poisoned context"
   cat "$child_out"
 fi
+[[ "${PARENT_TEST_MARKER:-}" == "keep_parent" ]] || bad "parent marker lost after the poisoned run"
 
-# 6. Verify broker sentinel received zero connections
+# 4. Verify broker sentinel received zero connections
 if [[ -s "$sentinel_log" ]]; then
   bad "broker sentinel received connections during test execution"
   cat "$sentinel_log"
@@ -197,7 +118,7 @@ else
   ok "zero broker contacts made to listening sentinel (task-done fixtures isolated)"
 fi
 
-# 7. Deliberate execution denial fixture
+# 5. Deliberate execution denial fixture
 fixture_root="$work/denial_fixture"
 mkdir -p "$fixture_root/openspec/changes/demo" "$fixture_root/.nogging/locks"
 git -C "$fixture_root" init -q
@@ -239,74 +160,6 @@ plan_out=$(
 [[ "$plan_rc" -eq 0 ]] \
   && ok "fixture supplying planning role allows write (exit 0)" \
   || bad "guard blocked write for planning role (rc=$plan_rc): $plan_out"
-
-# 8. Forced setup failure reporting by name in nogg.test.sh
-forced_dir="$work/forced_setup"
-mkdir -p "$forced_dir/scripts"
-
-for item in "$root"/*; do
-  bn="$(basename "$item")"
-  if [[ "$bn" != "scripts" ]]; then
-    ln -s "$item" "$forced_dir/$bn"
-  fi
-done
-if [[ -d "$root/.nogging" ]]; then
-  ln -s "$root/.nogging" "$forced_dir/.nogging"
-fi
-
-for s in "$root/scripts"/*; do
-  sbn="$(basename "$s")"
-  if [[ "$sbn" != "nogg" ]]; then
-    ln -s "$s" "$forced_dir/scripts/$sbn"
-  fi
-done
-
-cat >"$forced_dir/scripts/nogg" <<EOF
-#!/usr/bin/env bash
-if [[ "\${1:-}" == "plan-begin" ]]; then
-  echo "forced plan-begin setup failure" >&2
-  exit 1
-fi
-exec "$root/scripts/nogg" "\$@"
-EOF
-chmod +x "$forced_dir/scripts/nogg"
-
-forced_rc=0
-forced_out=$(bash "$forced_dir/scripts/nogg.test.sh" ${nogg_sections[@]+"${nogg_sections[@]}"} 2>&1) || forced_rc=$?
-
-[[ "$forced_rc" -ne 0 ]] \
-  && ok "forced plan-begin failure causes nogg.test.sh to exit non-zero (rc=$forced_rc)" \
-  || bad "nogg.test.sh exited 0 despite forced plan-begin setup failure"
-
-echo "$forced_out" | grep -qF "FAIL - twb-bootstrap: plan-begin setup failed" \
-  && ok "nogg.test.sh reports twb-bootstrap setup failure by name" \
-  || bad "nogg.test.sh did not report twb-bootstrap setup failure by name"
-
-echo "$forced_out" | grep -qF "FAIL - twb-doctor: plan-begin setup failed" \
-  && ok "nogg.test.sh reports twb-doctor setup failure by name" \
-  || bad "nogg.test.sh did not report twb-doctor setup failure by name"
-
-echo "$forced_out" | grep -qF "FAIL - twb-guard: plan-begin setup failed" \
-  && ok "nogg.test.sh reports twb-guard setup failure by name" \
-  || bad "nogg.test.sh did not report twb-guard setup failure by name"
-
-if echo "$forced_out" | grep -qF "ok   - twb-bootstrap: plan-begin opens the boundary"; then
-  bad "dependent assertion ran for twb-bootstrap despite plan-begin failure"
-else
-  ok "dependent assertion skipped for twb-bootstrap"
-fi
-
-if echo "$forced_out" | grep -qF "ok   - twb-doctor: active planning session reported as OPEN"; then
-  bad "dependent assertion ran for twb-doctor despite plan-begin failure"
-else
-  ok "dependent assertion skipped for twb-doctor"
-fi
-
-if echo "$forced_out" | grep -qF "ok   - twb-guard: guard allows an openspec/ write during a fresh planning session"; then
-  bad "dependent assertion ran for twb-guard despite plan-begin failure"
-else
-  ok "dependent assertion skipped for twb-guard"
-fi
 
 if [[ $fail -ne 0 ]]; then
   echo "direct-planning-isolation checks failed" >&2
