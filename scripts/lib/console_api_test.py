@@ -25,6 +25,10 @@ def validate_subset(value, schema, root):
         return False
     if "enum" in schema and value not in schema["enum"]:
         return False
+    if "not" in schema and validate_subset(value, schema["not"], root):
+        return False
+    if "oneOf" in schema and sum(validate_subset(value, item, root) for item in schema["oneOf"]) != 1:
+        return False
     expected = schema.get("type")
     if expected:
         expected = [expected] if isinstance(expected, str) else expected

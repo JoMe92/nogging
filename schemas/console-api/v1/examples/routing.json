@@ -1,0 +1,16 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-08T12:00:00Z",
+  "data": {
+    "routing_file": {
+      "status": "absent",
+      "path": null,
+      "error": null
+    },
+    "default_harness": "claude",
+    "default_backend": "tmux",
+    "roles": {},
+    "models": {},
+    "sessions": []
+  }
+}
