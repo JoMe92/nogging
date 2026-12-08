@@ -18,6 +18,11 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `nogg api version`, `caller` and `sessions`: a versioned, read-only JSON
+  contract for the Nogging Console, with allow-listed session data, grouped
+  live status, operator-terminal proof and this repository's unmanaged herdr
+  agents. The API schemas and examples ship with Nogging. (SPEC-jd1n)
+
 - `nogg console` starts the Nogging Console, a separate Node.js component in `console/`
   with no runtime dependency and no build step, in the foreground on `127.0.0.1:7480`. It
   refuses a `nogg api` that does not speak its version, checks `Host`, `Origin`, method,

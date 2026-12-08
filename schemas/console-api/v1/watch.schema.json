@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "type",
+        "generated_at",
+        "data"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "type": {
+          "const": "snapshot"
+        },
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "groups",
+            "unmanaged"
+          ],
+          "properties": {
+            "groups": {
+              "type": "object",
+              "required": [
+                "orchestrator",
+                "planning",
+                "execution",
+                "loop"
+              ],
+              "properties": {
+                "orchestrator": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/session"
+                  }
+                },
+                "planning": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/session"
+                  }
+                },
+                "execution": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/session"
+                  }
+                },
+                "loop": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/session"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "unmanaged": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "harness",
+                  "status",
+                  "working_directory",
+                  "terminal_title"
+                ],
+                "properties": {
+                  "harness": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "working_directory": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "terminal_title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "type",
+        "session"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "type": {
+          "const": "session.changed"
+        },
+        "session": {
+          "type": "object",
+          "required": [
+            "name",
+            "role",
+            "parent",
+            "bead_id",
+            "planning_id",
+            "harness",
+            "backend",
+            "requested_model",
+            "reasoning_effort",
+            "tier",
+            "profile_label",
+            "lifecycle_state",
+            "status",
+            "status_source",
+            "started_at",
+            "ended_at",
+            "exit_reason",
+            "working_directory",
+            "group"
+          ],
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "role": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bead_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "planning_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "harness": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "backend": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "requested_model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reasoning_effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "profile_label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lifecycle_state": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "enum": [
+                "working",
+                "idle",
+                "limit",
+                "blocked",
+                "needs_input",
+                "done",
+                "stopped",
+                "failed",
+                "unknown"
+              ]
+            },
+            "status_source": {
+              "enum": [
+                "event",
+                "rollout",
+                "herdr",
+                "pane",
+                "record"
+              ]
+            },
+            "started_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ended_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "exit_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "working_directory": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "limit_reset_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "group": {
+              "enum": [
+                "orchestrator",
+                "planning",
+                "execution",
+                "loop"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "type",
+        "name"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "type": {
+          "const": "session.removed"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "type",
+        "agent"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "type": {
+          "const": "agent.changed"
+        },
+        "agent": {
+          "type": "object",
+          "required": [
+            "harness",
+            "status",
+            "working_directory",
+            "terminal_title"
+          ],
+          "properties": {
+            "harness": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "working_directory": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "terminal_title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "api_version",
+        "type",
+        "generated_at"
+      ],
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "type": {
+          "const": "heartbeat"
+        },
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}
