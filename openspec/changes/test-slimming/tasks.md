@@ -49,7 +49,7 @@
 
 ## 3. Cut to the keep list (parallel, after SPEC-uo7q is integrated)
 
-- [ ] TASK-TSL-004 [standard] [~0 loc: test removal; about 2,000 test lines] Model, effort, tier and routing keep their in-process unit tests, the injection-safe model argument per agent and the routing and usage refusals; the other launch suites go.
+- [x] TASK-TSL-004 [standard] [~0 loc: test removal; about 2,000 test lines] Model, effort, tier and routing keep their in-process unit tests, the injection-safe model argument per agent and the routing and usage refusals; the other launch suites go.
   Per design Decisions 2 (rule 5) and 11: not a main flow. Owns `session-effort`, `session-tier`, `session-tier-overrides`, `session-models`, `session-model-forwarding`, `session-model-record`, `session-routing`, `session-usage-collection`, `model-selection`, `model-selection-overrides` and `model-selection-drift` (all `.test.sh`).
   - Delete `session-tier`, `session-tier-overrides`, `session-models`, `session-model-record`, `session-usage-collection`, `model-selection-overrides` and `model-selection-drift`.
   - `session-effort`: keep only the in-process selection and validation block.
