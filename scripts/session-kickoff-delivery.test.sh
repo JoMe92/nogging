@@ -584,5 +584,37 @@ with tempfile.TemporaryDirectory() as tmp:
                 raise AssertionError("a failed kickoff must fail the launch")
         assert failing.call_count == 1
 
+# --- TASK-CER-002: the kickoff of a fast-lane Bead names its criteria -----------------
+# A `ceremony:fast` Bead has no change, so its kickoff names the title, the
+# acceptance criteria and the fast-lane rules. Under `always-full`, and for every
+# other unmapped Bead, the kickoff is refused as before.
+fast_issue = {"id": "SPEC-fast", "title": "Off-by-one in the page counter", "status": "in_progress",
+              "labels": ["ceremony:fast"],
+              "acceptance_criteria": "- The counter shows 10 on page 10\n- A test reproduces the bug\n"
+                                     "- No other page changes"}
+plain_issue = dict(fast_issue, id="SPEC-plain", labels=["discovery"])
+def show(*args, **kwargs):
+    assert args[1] == "show" and args[3] == "--json", args
+    rows = [issue for issue in (fast_issue, plain_issue) if issue["id"] == args[2]]
+    return SimpleNamespace(returncode=0, stdout=json.dumps(rows), stderr="")
+def kickoff_text(bead_id, ceremony):
+    with patch.object(m, "run", show), patch.dict(m.CFG, {"ceremony": ceremony}):
+        try:
+            return m._kickoff_message("w", {"role": "lead", "bead_id": bead_id})
+        except RuntimeError as exc:
+            return f"refused: {exc}"
+text = kickoff_text("SPEC-fast", {"mode": "adaptive", "fast_lane": {"max_lines": 120}})
+assert text.startswith("Claim Bead SPEC-fast and implement it as a fast-lane Bead"), text
+for phrase in ("Title: Off-by-one in the page counter.",
+               "(1) The counter shows 10 on page 10 (2) A test reproduces the bug (3) No other page changes",
+               "2 production files and 120 changed production lines", "needs-spec",
+               "a test that reproduces it and fails before you fix it", "<type>/fast-spec-fast"):
+    assert phrase in text, (phrase, text)
+assert "\n" not in text and "tasks.md order" not in text, text
+assert kickoff_text("SPEC-fast", {"mode": "always-fast"}).startswith("Claim Bead SPEC-fast"), "always-fast"
+refusal = "refused: kickoff: Bead {} carries no openspec:change: label; pass --message explicitly"
+assert kickoff_text("SPEC-fast", {"mode": "always-full"}) == refusal.format("SPEC-fast")
+assert kickoff_text("SPEC-plain", {"mode": "adaptive"}) == refusal.format("SPEC-plain")
+
 print("session kickoff delivery: ok")
 PY

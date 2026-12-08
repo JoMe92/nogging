@@ -202,6 +202,41 @@ findings as NOTEs and never fails on them. A full change is not scored.
 After that a lite change is handled like any other change: `materialize`
 creates a Bead for each task line and a Lead implements it.
 
+## The fast lane
+
+The fast lane is for a small task that needs no specification: a bug fix, a
+refactor, a test or a configuration change in one or two production files. It
+is off by default. It exists only when `ceremony.mode` in
+`.nogging/config.json` is `adaptive` or `always-fast` (see
+[Configuration](https://jome92.github.io/nogging/configuration/#ceremony)); with `always-full` nothing in this
+section applies.
+
+A fast-lane Bead has no OpenSpec change and no `tasks.md` line. It carries the
+label `ceremony:fast`, 3 to 5 acceptance criteria and the triage line that says
+why it is fast. The steps:
+
+1. The operator or the Planning Agent runs `./scripts/nogg quick "<title>"`
+   with one `--accept "<criterion>"` per criterion and the triage facts
+   (`--kind`, `--files`). The command creates the Bead and prints its ID, or it
+   refuses and names the lane the task belongs in.
+2. A Lead claims the Bead and allocates its worktree with
+   `./scripts/nogg worktree implement <bead-id> <type>/fast-<bead-id>`.
+3. The Lead kickoff names the Bead's title, its acceptance criteria and the
+   fast-lane rules instead of a task and a change. The rules: for a bug, write
+   a test that reproduces it and fails before the fix; stay within the
+   configured limits (by default 2 production files and 200 changed production
+   lines over the whole branch; test files do not count); when the work
+   outgrows a limit, stop and hand the task back with `needs-spec`.
+4. The Lead validates, commits and closes as for every Bead: each commit
+   carries the `[<bead-id>]` token and the Bead's note lists every commit SHA.
+   `./scripts/nogg task-done <bead-id>` ticks nothing for a fast-lane Bead and
+   exits zero. There is no execution-log entry, because there is no change to
+   mirror into.
+
+`validate`, `materialize`, `sync`, the completion check and the archive
+readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for
+it and never write for it.
+
 ## Orchestration
 
 The **Orchestration Agent** is a third session persona, above the Planning Agent
@@ -363,10 +398,17 @@ named `plan/<planning-id>/<description>`:
   free kebab slug and needs no `openspec/changes/` match. `plan` is reserved
   for an isolated planning worktree: both `<planning-id>` and `<description>`
   are kebab-case, such as `plan/agent-runtime/parallel-execution`.
+- A **fast-lane branch** is `<type>/fast-<bead-id>`, with the Bead ID in lower
+  case. It needs no change directory. The rule accepts it only when
+  `ceremony.mode` in `.nogging/config.json` is `adaptive` or `always-fast`; with
+  the default `always-full` it is refused like any other branch without a
+  change. See [The fast lane](#the-fast-lane).
 
 `scripts/check-branch-name <ref>` is the one implementation of this rule; the
 `pre-push` hook and the CI `invariants` job both call it and neither re-encodes
-it. A branch that does not match fails CI.
+it. A branch that does not match fails CI. For a fast-lane branch the script
+asks `scripts/nogg ceremony` for the mode. That reads the configuration file
+and needs no `bd`, so CI applies the same rule.
 
 Use Conventional Commits, for example
 `feat(ui): add dark mode toggle [SPEC-abc123]`. A Bead normally spans several

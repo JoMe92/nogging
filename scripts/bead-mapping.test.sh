@@ -43,5 +43,30 @@ issues=[{'id':'SPEC-follow','labels':[change,followup]}, {'id':'SPEC-bad','label
 with patch.object(m,'task_map',return_value=({},[])), patch.object(m,'beads',return_value=issues), patch.object(m,'limbo_warnings',return_value=[]):
     tasks,returned,problems,warnings=m.validate()
     assert returned==issues and problems==['SPEC-bad has incomplete OpenSpec labels']
-print('Bead mapping: mapped/followup/unmapped, inherited duplicates, illegal combinations and typed scoped diagnostics passed')
+# TASK-CER-002 (adaptive-ceremony): a fast-lane Bead carries `ceremony:fast` and
+# no `openspec:` label. The mapping layer already treats it as a valid unmapped
+# Bead; these checks show it, and no mapping code changed for it.
+fast = {'id':'SPEC-fast','status':'closed','labels':['ceremony:fast']}
+got = classify(['ceremony:fast'])
+assert (got.kind,got.change,got.task,got.diagnostics)==('unmapped',None,None,())
+assert m.mapping(fast)==(None,None)
+assert classify(['ceremony:fast',change]).kind=='invalid', 'the label must not repair a broken pair'
+tasks={'TASK-A-001':{'change':'alpha','file':None,'title':'t'}}
+mapped={'id':'SPEC-map','status':'closed','labels':[change,task],'dependencies':[]}
+with patch.object(m,'task_map',return_value=(tasks,[])), patch.object(m,'beads',return_value=[mapped,fast]), patch.object(m,'limbo_warnings',return_value=[]):
+    _tasks,returned,problems,warnings=m.validate()
+    assert returned==[mapped,fast] and problems==[], problems
+    _t,_i,diagnostics,_w=m.mapping_audit()
+    plans,quarantined=m.reconciliation_plan(tasks,[mapped,fast],diagnostics)
+    assert plans=={'alpha':[mapped]} and not quarantined, 'sync must plan only the mapped Bead'
+# Completion and archive readiness: the same answer with and without the Bead,
+# closed or still open.
+for extra in ([], [fast], [dict(fast,status='open')], [dict(fast,status='blocked')]):
+    assert m.change_completion('alpha',tasks,[mapped]+extra).complete
+    assert m.archive_ready_changes(tasks,[mapped]+extra)==['alpha']
+    opened=dict(mapped,status='open')
+    assert not m.change_completion('alpha',tasks,[opened]+extra).complete
+    assert m.archive_ready_changes(tasks,[opened]+extra)==[]
+print('Bead mapping: mapped/followup/unmapped, inherited duplicates, illegal combinations and typed scoped diagnostics passed; '
+      'a fast-lane Bead is a valid unmapped Bead for validate, sync, completion and archive readiness')
 PY

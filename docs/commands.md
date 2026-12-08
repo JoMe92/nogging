@@ -293,6 +293,10 @@ step of the Lead close protocol.
 ./scripts/nogg task-done <bead-id>
 ```
 
+For a closed fast-lane Bead (label `ceremony:fast`) there is no task line: the
+command ticks nothing, says so and exits zero. That applies only while
+`ceremony.mode` is not `always-full`.
+
 **Used by.** A Lead Agent, after `bd close`.
 
 **Read more.** [Operating model](operating-model.md) and
@@ -365,6 +369,40 @@ gives the same output.
 specification a piece of work gets.
 
 **Read more.** [Configuration](configuration.md#ceremony).
+
+## quick
+
+**Purpose.** Create one fast-lane Bead for a small task, without an OpenSpec
+change. The command runs the [triage](#triage) on the title and the facts you
+state, and creates the Bead only when the effective lane is fast. The Bead
+carries the label `ceremony:fast`, your acceptance criteria in its acceptance
+field and the triage line in its note, and no `openspec:` label. The command
+prints the Bead ID on standard output.
+
+It refuses, and creates nothing, in three cases, checked in this order:
+
+- `ceremony.mode` is `always-full`, the default;
+- you gave fewer than 3 or more than 5 `--accept` criteria;
+- the triage puts the task in the lite or the full lane. The refusal names the
+  lane and the rule that decided, and points to a planning session.
+
+**Common forms.**
+
+```bash
+./scripts/nogg quick "Off-by-one in the page counter" --kind bug --files 1 \
+  --accept "The counter shows 10 on page 10" \
+  --accept "A test reproduces the bug" \
+  --accept "No other page changes"
+```
+
+The flags `--kind`, `--files`, `--public-interface`, `--security` and
+`--unclear` are those of `triage`.
+
+**Used by.** An operator or the Planning Agent, for a small bug fix, refactor,
+test or configuration change.
+
+**Read more.** [Operating model](operating-model.md#the-fast-lane) and
+[Configuration](configuration.md#ceremony).
 
 ## lite
 
@@ -597,6 +635,11 @@ tell.
 ```bash
 ./scripts/nogg worktree implement <bead-id> <branch>
 ```
+
+A fast-lane Bead (label `ceremony:fast`) takes the branch
+`<type>/fast-<bead-id>`, with the Bead ID in lower case, for example
+`fix/fast-<bead-id>`. The command refuses another branch for it, and it
+refuses the fast-lane branch while `ceremony.mode` is `always-full`.
 
 **Used by.** A Lead Agent, before it writes any code.
 

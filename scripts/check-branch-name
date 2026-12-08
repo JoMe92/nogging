@@ -19,6 +19,10 @@
 #   - Every other <type> is a change branch: <slug> MUST match a live
 #     openspec/changes/<slug>/ or an archived openspec/changes/archive/*-<slug>/
 #     directory (never `archive` itself).
+#   - A fast-lane branch is `<type>/fast-<bead-id>` (no change directory). It is
+#     valid only when `ceremony.mode` in .nogging/config.json is not
+#     `always-full`. The mode is asked of `scripts/nogg ceremony`, which reads the
+#     configuration file and needs no `bd`, so CI applies the same rule.
 #   - An unresolvable ref (detached HEAD, empty head_ref) fails closed.
 set -euo pipefail
 
@@ -85,7 +89,30 @@ for d in "$root"/openspec/changes/archive/*-"$slug"; do
   [[ -d "$d" ]] && exit 0
 done
 
+# A fast-lane branch has no change directory. `nogg ceremony` is the one reader
+# of the `ceremony` block; a missing configuration file, a missing or failing
+# `nogg`, or an unreadable answer all mean the default `always-full`.
+ceremony_mode() {
+  local nogg out mode=""
+  nogg="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/nogg"
+  if [[ -f "$root/.nogging/config.json" && -x "$nogg" ]] \
+     && out=$(NOGGING_ROOT="$root" "$nogg" ceremony 2>/dev/null); then
+    mode=$(sed -n 's/^mode: \([a-z-]*\) .*/\1/p' <<<"$out" | head -n 1)
+  fi
+  echo "${mode:-always-full}"
+}
+
+fast=0
+if [[ "$slug" =~ ^fast-[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+  fast=1
+  mode=$(ceremony_mode)
+  [[ "$mode" != "always-full" ]] && exit 0
+fi
+
 echo "Nogging: branch '$ref' is a change branch but no openspec/changes/$slug/ (live or archived) exists." >&2
+if [[ $fast -eq 1 ]]; then
+  echo "  A fast-lane branch <type>/fast-<bead-id> needs ceremony.mode adaptive or always-fast in .nogging/config.json; the mode in effect is $mode." >&2
+fi
 echo "  Rename the branch to match its change directory, use chore/<topic>, or use plan/<planning-id>/<description>." >&2
 usage
 exit 1
