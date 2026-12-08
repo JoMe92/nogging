@@ -119,5 +119,14 @@ assert not m._composer_text_matches("short tail", "a long message with a short t
 # invented, never copied from a live pane.
 single_rule = Path(sys.argv[1] + "/scripts/fixtures/claude-panes/2.1.337-single-rule-input.txt").read_text()
 assert m._claude_prompt_box_text(single_rule) == "Invented scheduled status check"
+assert m._claude_prompt_input(single_rule) == ("input", "Invented scheduled status check")
+empty_single_rule = R + "\n\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents\n"
+assert m._claude_prompt_input(empty_single_rule) == ("empty", "")
+assert m._claude_prompt_input(R + "\nInvented text\nunknown footer\n")[0] == "unknown"
+single_rule_substrate = Substrate(True, "claude", [])
+with patch.object(m, "backend_for_name", return_value=(single_rule_substrate, {})), \
+     patch.object(m, "session_pane_text", return_value=single_rule):
+    assert m._delivery_composer_state("w", "claude", "Invented scheduled status check") == "pending"
+    assert m._delivery_composer_state("w", "claude", "different invented text") == "other"
 print("session composer clip: ok")
 PY

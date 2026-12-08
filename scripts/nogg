@@ -8025,6 +8025,12 @@ def _claude_prompt_input(pane):
     lines = pane.splitlines()
     plain = [_ANSI_RE.sub("", ln) for ln in lines]
     rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
+    # Claude Code 2.1.337 may omit the prompt glyph and closing rule. The
+    # anchored footer/frame identifies the composer; delivery still requires
+    # an exact match to the message before submitting it.
+    single_rule = _claude_single_rule_box_text(pane)
+    if single_rule is not None:
+        return ("input", single_rule) if single_rule else ("empty", "")
     if len(rules) < 2:
         return "unknown", ""
     top, bottom = rules[-2], rules[-1]
