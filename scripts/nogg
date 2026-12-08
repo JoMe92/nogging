@@ -5592,6 +5592,74 @@ def operator_terminal_refusal(records=None, *, stdin_tty=None, read_cgroup=None,
 def operator_terminal(records=None, **facts):
     """Whether a person at a login terminal runs this process; see operator_terminal_refusal."""
     return operator_terminal_refusal(records, **facts) is None
+def console_api_modules():
+    sys.dont_write_bytecode = True
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import console_api
+    return console_api
+def console_unmanaged_agents(managed_names):
+    """Read agents from this checkout's dedicated herdr workspace only."""
+    substrate = session_backend("herdr")
+    ref = {"herdr_session": scfg("session_herdr_session", "nogging")}
+    workspaces = substrate._json("workspace", "list", ref=ref).get("workspaces", [])
+    panes = substrate._panes(ref)
+    return console_api_modules().unmanaged_from_workspace(workspaces, panes, repo_slug(), managed_names)
+def _console_api_command(verb, name=None):
+    """Read-only console API adapter. The contract module has no CLI imports."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import session_signals as signals
+    records = [rec for _, rec in session_records(canonical_sessions_dir())]
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    if verb == "version":
+        version_file = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text())["version"]
+        data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
+                                str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
+                                version_file, redact, signals.scrub_secrets)
+    elif verb == "caller":
+        try:
+            session = calling_session_record(records, purpose="Console API caller")
+        except RuntimeError as exc:
+            # An ambiguous proof is not a supervised identity; the reason is not
+            # exposed as a caller failure because the API remains informational.
+            session = None
+        refusal = operator_terminal_refusal(records)
+        data = api.caller_data(session, refusal, redact, signals.scrub_secrets)
+    elif verb == "sessions":
+        def classify_api(rec):
+            try:
+                detail = classify_session_detail(rec)
+                return detail
+            except Exception:
+                return {"state": rec.get("state", "unknown"), "source": "record"}
+        def signal_api(rec):
+            try:
+                return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
+            except Exception:
+                return None
+        data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
+                                 redact, signals.scrub_secrets, now_fn)
+    elif verb in ("watch", "session", "output", "routing"):
+        if verb in ("session", "output") and not name:
+            raise ValueError(f"nogg api {verb} requires a session name")
+        print(json.dumps(api.not_implemented(verb), ensure_ascii=False))
+        return 1
+    else:
+        raise ValueError(f"unknown API verb: {verb}")
+    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
+    return 0
+def console_api_command(verb, name=None):
+    """Convert source failures to the API's one-document error contract."""
+    try:
+        return _console_api_command(verb, name)
+    except Exception as exc:
+        api = console_api_modules()
+        import session_signals as signals
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the API source failed"
+        print(json.dumps(api.envelope(error={"code": "source_error", "message": message}), ensure_ascii=False))
+        return 1
 def dashboard_command(args):
     """`nogg dashboard`: the foreground read-only web server."""
     # Set before any reader runs: a plain `bd` call could otherwise start Dolt, and
@@ -12751,6 +12819,9 @@ def main():
                      help="also answer this exact Host value (repeatable)")
     dsvc_sub.add_parser("disable", help="stop, disable and remove the unit and the consent")
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
+    api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
+    api_parser.add_argument("verb")
+    api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
                        help="opt-in usage helpers (install-statusline, uninstall-statusline)")
@@ -13041,6 +13112,8 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing"):
+        sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
     elif args.command == "token-usage":
@@ -13073,6 +13146,10 @@ def main():
                 raise RuntimeError(f"invalid usage_gate in .nogging/config.json: {exc}") from exc
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
+    elif args.command == "api":
+        code = console_api_command(args.verb, args.name)
+        if code:
+            sys.exit(code)
     elif args.command == "dashboard":
         dashboard_command(args)
     elif args.command == "loop":
