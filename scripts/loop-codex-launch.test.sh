@@ -55,9 +55,9 @@ with tempfile.TemporaryDirectory(prefix='nogg loop codex ') as td:
     prompt = scratch / 'loop.md'
     prompt.write_text(loop_text, encoding='utf-8')
 
-    def launch(*extra, mode='sound'):
+    def launch(*extra, mode='sound', mcp='[]'):
         (state / 'mode').write_text(mode)
-        (state / 'mcp').write_text('[]')
+        (state / 'mcp').write_text(mcp)
         (state / 'launches').write_text('')
         argv = [str(wrapper), '--agent', 'codex', '--sandbox', 'workspace-write', '--approval', 'on-request',
                 '--network', 'off', '--writable-roots', '[]', '--prompt', str(prompt), '--cwd', str(work)]
@@ -89,6 +89,12 @@ with tempfile.TemporaryDirectory(prefix='nogg loop codex ') as td:
     # --- an unproven removal never starts the agent ------------------------
     result, launches = launch('--read-only', '--instructions-only', '--no-commands', mode='leaky')
     assert result.returncode != 0 and 'exec_command, write_stdin' in result.stderr, result.stderr
+    assert launches == [], launches
+
+    # --- an MCP server is invisible to that proof, so it refuses -----------
+    enabled = json.dumps([{'name': 'demo', 'enabled': True}])
+    result, launches = launch('--read-only', '--no-commands', mcp=enabled)
+    assert result.returncode != 0 and 'MCP servers enabled (demo)' in result.stderr, result.stderr
     assert launches == [], launches
 print('loop-codex-launch: ok')
 PY
