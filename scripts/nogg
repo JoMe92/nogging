@@ -8001,6 +8001,7 @@ _SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _PROMPT_RULE_RE = re.compile(r"^\s*─{10,}\s*$")
 _CLAUDE_PROMPT_RE = re.compile(r"^❯[ \u00a0]?")
+_CLAUDE_QUEUED_MESSAGES_RE = re.compile(r"^❯\s*Press up to edit queued messages$")
 _CODEX_PROMPT_RE = re.compile(r"^›[ \u00a0]?")
 def _dim_segments(line):
     """Split one SGR-attributed line into (text, dim) runs."""
@@ -8244,6 +8245,19 @@ def _claude_prompt_box_text(pane):
     content = [plain[body[0]][plain[body[0]].index("❯") + 1:]]
     content.extend(plain[i] for i in body[1:])
     return "\n".join(content).replace("\u00a0", " ").rstrip()
+
+def _claude_queued_messages_notice(pane):
+    """Whether Claude's live busy footer says queued messages can be edited.
+
+    This exact prompt replaces the normal composer after an Enter has queued
+    input while Claude is busy. It is delivery evidence only when paired with
+    the separate `esc to interrupt` busy marker; callers still require proof
+    that this operation had the exact message pending before submitting.
+    """
+    tail = [_ANSI_RE.sub("", line).strip() for line in (pane or "").splitlines()]
+    tail = [line for line in tail if line][-8:]
+    return (any(_CLAUDE_QUEUED_MESSAGES_RE.fullmatch(line) for line in tail)
+            and any(re.search(r"esc to interrupt", line, re.I) for line in tail))
 def pending_input_text(name, agent):
     """The positively identified text sitting unsubmitted at a session's
     prompt, or '' when there is none, it is only a placeholder suggestion,
