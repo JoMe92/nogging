@@ -22,8 +22,10 @@ records its before and after timings (Decision 3).
 
 - Remove every test that only repeats protection another test already gives, and keep the
   Product Owner's keep list at full strength.
-- Pull-request CI under 8 minutes from the removals alone, and about 3 minutes once the
-  workflow task lands.
+- Pull-request CI under 5 minutes wall time, unsharded, with as few billed minutes as possible
+  (Product Owner, 2026-12-08, revised the same day from 8 minutes: CI was failing on exhausted
+  GitHub Actions minutes). `scripts/test` under 4 minutes in series on the runner.
+- A workflow that fails only for reasons inside the change.
 - Rules and one mechanical check that stop the same kinds of test coming back.
 
 **Non-Goals:**
@@ -103,9 +105,10 @@ The estimates per task (seconds of serial CI time after uo7q) are:
 | 010 | dashboard, test control and doctor | ~25 |
 | 011 | wording | ~10 |
 
-The total is about 445 s, which brings about 820 s down to about 375 s (6.3 min) in series. The
-job then takes about 7 minutes with checkout. That is under 8 minutes but close to it, so
-TASK-TSL-013 brings it to about 3 minutes.
+The total is about 445 s, which brings about 820 s down to about 375 s (6.3 min) in series. That
+is not enough for the revised 4-minute budget, so tasks 004 to 011 now cut deeper than these
+first estimates (Decision 11), and TASK-TSL-014 measures the suite on the runner and trims what is
+still outside the keep list until it fits.
 
 ### Decision 4: One packed install path, in `cli.test.sh`
 
@@ -190,8 +193,8 @@ section "Keep the suite small", with these rules:
 
 For this repository:
 
-- `CONTRIBUTING.md` states the budget: pull-request CI under 8 minutes, `script-tests` under 6
-  minutes in series. It says that a new test file states its keep class or feature in its header
+- `CONTRIBUTING.md` states the budget: pull-request CI under 5 minutes wall time, `scripts/test`
+  under 4 minutes in series on the runner, no sharding. It says that a new test file states its keep class or feature in its header
   comment.
 - The `code-reviewer` checklist adds reruns, packed reruns, wording tests and variant matrices.
 - A new `scripts/suite-shape.test.sh` (small, static, offline) fails when a `*.test.sh` invokes
@@ -199,26 +202,45 @@ For this repository:
   `--dry-run`. It names the file. A file can be exempted only through a short allow-list inside
   the check, each entry with a reason.
 
-### Decision 9: The workflow task stands alone
+### Decision 9: The workflow task stands alone, first, and is simple
 
 The workflow cannot be pushed until the pushing token has the `workflow` scope, so it is one task
-(TASK-TSL-013) on its own branch. It changes:
+(TASK-TSL-013) on its own branch. It is first in order and depends on nothing, not even SPEC-uo7q:
+it does not touch `scripts/test` or any test file except `workflow-security.test.sh`. The
+Product Owner's rule (2026-12-08) is one run per pull request, few jobs, few billed minutes, and
+nothing that fails for reasons outside the change. The workflow becomes:
 
-- `on:` becomes `pull_request` plus `push` for `main` and `develop`;
-- the compatibility matrix becomes three cells: 18 with 3.9, 20 with 3.11, 22 with 3.13. Every
-  supported Node and Python version is still exercised, as `docs/compatibility.md` and the
-  release-distribution requirement say. The cells also run `node bin/cli.js --help`;
-- the `installer` job goes, because the matrix and `script-tests` already run `cli.test.sh`;
-- `script-tests` runs three shards. A new `scripts/test --shard <k>/<n>` derives the file list
-  from the same `find` and assigns files by a stable hash or a checked-in timing order, so that no
-  file is in no shard. An aggregate job is the required check and fails when any shard fails or
-  is skipped;
-- the `invariants` job runs `scripts/check-test-integrity "origin/${GITHUB_BASE_REF}" --enforce`,
-  which the test-policy requirement "One integrity rule flags weakened tests" already requires.
+- `on:` `pull_request`, plus `push` for `main` and `develop` only;
+- `concurrency:` grouped by workflow and ref, `cancel-in-progress: true`, so a new push cancels the
+  run it supersedes;
+- one required job, `checks`, on Node 22 and the runner's default Python 3, with `fetch-depth: 0`
+  (the compatibility tests read the previous release tag). In series: `npm ci`,
+  `node bin/cli.js --help`, `npx openspec validate --all`, `scripts/test`,
+  `scripts/acceptance.sh --mechanical`, and the secret, link and package gates of
+  `scripts/ci-security-gates.sh`. Each step is a contract of the change itself;
+- the dependency audit (`ci-security-gates.sh dependencies`) stays in `checks` as an advisory step
+  with `continue-on-error: true`: a new advisory in a dependency is real news but not caused by the
+  change under review;
+- `invariants` stays a separate small job on pull requests only, keeping its name, because specs
+  and docs refer to it: branch name, commit messages, and
+  `scripts/check-test-integrity "origin/${GITHUB_BASE_REF}" --enforce` (already required by the
+  test-policy spec). The dependency review action moves into it as an advisory step with
+  `continue-on-error: true`;
+- `compatibility-oldest` runs only on a push to `main`: Node 18 and Python 3.9, `npm ci`,
+  `cli.test.sh` and `nogg.test.sh`. The middle versions are not run in CI; `docs/compatibility.md`
+  says so;
+- the `compatibility` matrix, `installer`, `script-tests`, `validate`, `acceptance`,
+  `public-release-gates` and `dependency-review` jobs go, folded into the three above;
+- every job sets `timeout-minutes`: 15 for `checks`, 5 for `invariants`. The timeout guards
+  against a hung run; it is not the budget, because the suite takes longer until the removals land
+  and a later change of the workflow would need the `workflow` scope again.
 
-`workflow-security.test.sh` follows the new job names. The Lead pushes nothing that includes the
-workflow file without that scope. If the push is refused, it signals blocked with the exact error
-and the Product Owner runs `gh auth refresh -s workflow` or pushes the branch.
+A pull request then bills two jobs, and a push to `develop` one. `workflow-security.test.sh` follows
+the new job and step names. The Lead pushes nothing that includes the workflow file without the
+scope. If the push is refused, it signals blocked with the exact error and the Product Owner runs
+`gh auth refresh -s workflow` or pushes the branch. The required status check becomes `checks`
+(plus `invariants`); branch protection is a repository setting, listed for the Product Owner in the
+pull request.
 
 ### Decision 10: Found during the analysis, not fixed here
 
@@ -237,7 +259,35 @@ and the Product Owner runs `gh auth refresh -s workflow` or pushes the branch.
   `session-usage-collection` never run there, because the runner has no Dolt. They run on the host
   and the nightly run.
 
+### Decision 11: Cut to the keep list, then trim to the budget
+
+The Product Owner's revised keep list is narrower than Decision 1's examples: the write boundary
+and the command floor (K1, K2), session launch and stop safety (K5), authentication and privacy
+(K3, K4), install and update (K6), and one end-to-end path per main flow. The main flows are:
+plan to cleanup (`worktree-workflow`), install and update (the packed `cli.test.sh` path),
+validate, materialize and sync (the CI `acceptance` step and `nogg-materialize`), send and kickoff
+delivery (`session-submit-policy`, `session-kickoff-delivery`), a Lead from kickoff to merged
+(`session-wake-integration`) and the dashboard served on loopback (`dashboard-server.test.sh`).
+Model, effort, tier and routing, usage display, the frozen features and documentation are not main
+flows: their command-level suites go, except for a case that is itself a keep-list rule (an
+injection-safe argument, a usage cap that refuses with exit 75, a credential that is never read).
+
+A small in-process unit test of a kept rule may stay when it runs under a second; a medium or
+large file outside the keep list goes. Tasks 004 to 011 apply this to the files they own.
+
+TASK-TSL-014 runs after 001 to 011. It takes the per-file timings from a CI run on `develop`
+(`scripts/test --timings`), and removes or cuts, slowest first, every file or case outside the keep
+list until `scripts/test` takes under 4 minutes on the runner. Each removal names its rule in the
+`Test-Integrity:` trailer. If the keep list alone does not fit, it stops and records a blocking
+discovery with the measured numbers instead of cutting a keep-list check.
+
 ## Risks / Trade-offs
+
+- **Less coverage outside the keep list.** Model routing, usage display, the frozen features and
+  most documentation lose their command-level tests. A regression there shows up in use, at
+  release acceptance or on the nightly run. This is the Product Owner's trade, made explicitly.
+- **Middle runtime versions untested in CI.** Node 20 and Python 3.10 to 3.12 run nowhere in CI;
+  a break specific to them surfaces in use. The oldest and newest pairs bracket them.
 
 - **A variant that was the only test of a real edge case is lost.** Mitigation: Decision 2 rule 5
   moves variants to an existing unit test where one exists, and each task names what stays. The
@@ -255,5 +305,6 @@ and the Product Owner runs `gh auth refresh -s workflow` or pushes the branch.
   release gate is worse.
 - **Estimates.** The savings are read from one log and uo7q's estimate. Decision 3 makes each task
   measure.
-- **The 8-minute target without the workflow task is close.** About 7 minutes is expected.
-  Runner variance or new suites can push it over until TASK-TSL-013 lands.
+- **The budget is tight.** Runner variance or a new suite can push `scripts/test` over 4
+  minutes. The suite-shape check and the header rule slow the growth; the timeout of `checks`
+  makes an overrun visible.
