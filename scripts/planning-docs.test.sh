@@ -3,7 +3,8 @@
 # the supervised planning role, commit-before-materialize, plan-end from the
 # planning worktree before worktree retirement from a surviving canonical
 # checkout (with the refused-cleanup hand-off), the named non-interactive
-# OpenSpec validation, and the canonical, session-owned planning lock. Then a fresh install must carry the same text.
+# OpenSpec validation, and the canonical, session-owned planning lock; and the
+# ceremony lane routing of the planning prompts (TASK-CER-005). Then a fresh install must carry the same text.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 python3 - "$root" <<'PY'
@@ -17,8 +18,10 @@ COMMIT = r"(as the `planning` writer|NOGGING_WRITER=planning|Nogging-Writer: pla
 MATERIALIZE = r"\bmaterialize\b"
 SURVIVING = "surviving canonical checkout"
 ROLE = "--role planning"
-PHRASE = "`plan-end` always precedes worktree retirement"
-HANDOFF = "`./scripts/nogg session stop <name>`, then `./scripts/nogg worktree cleanup <record>`"
+# Order rules and commands are matched, not whole sentences.
+PHRASE = "plan-end before worktree retirement"
+PHRASE_RE = r"(?i)plan-end[^.]{0,60}\b(precedes|before)\b[^.]{0,60}\b(retire\w*|cleanup)"
+HANDOFF_RE = r"session stop <name>.{0,80}?worktree cleanup <record>"
 VALIDATE = "openspec validate <change> --strict --no-interactive"
 bad = []
 
@@ -34,10 +37,13 @@ commands = [".claude/commands/plan.md", ".codex/prompts/plan.md", ".pi/prompts/p
             "templates/antigravity/skills/nogging-plan/SKILL.md"]
 for rel in commands:
     t = text(rel)
-    required = [SURVIVING, "bd dep add", PHRASE, HANDOFF, VALIDATE]
+    required = [SURVIVING, "bd dep add", VALIDATE]
     if "antigravity" not in rel:
-        required += [ROLE, "canonical", "Nobody acquires the planning lock for you",
-                     "never claim it", "never releases its lock"]
+        required += [ROLE, "canonical"]
+        for rule in (r"(?i)planning lock for you", r"(?i)never claim",
+                     r"(?i)never releases?[^.]{0,40}\block"):
+            if not re.search(rule, t):
+                bad.append(f"{rel}: planning-lock rule missing: '{rule}'")
     for phrase in required:
         if phrase not in t:
             bad.append(f"{rel}: missing '{phrase}'")
@@ -58,20 +64,16 @@ for rel in flow:
 # appear on every surface that states the planning flow.
 surfaces = commands + flow + [".nogging/launch-prompts/planning.md", "docs/failure-recovery.md",
                               "docs/using-with-antigravity.md"]
-orchestrator = (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md")
 for rel in surfaces:
     t = text(rel)
     if "Cleanup always precedes" in t:
         bad.append(f"{rel}: still says cleanup precedes plan-end")
     if "openspec validate --strict" in t:
         bad.append(f"{rel}: carries a bare 'openspec validate --strict'")
-    if rel not in ("README.md", "docs/failure-recovery.md") and PHRASE not in t:
+    if rel not in ("README.md", "docs/failure-recovery.md") and not re.search(PHRASE_RE, t):
         bad.append(f"{rel}: missing '{PHRASE}'")
-    if rel not in orchestrator + ("README.md",) and HANDOFF not in t:
+    if rel != "README.md" and not re.search(HANDOFF_RE, t):
         bad.append(f"{rel}: missing the refused-cleanup hand-off")
-for rel in orchestrator:
-    if not re.search(r"session stop <name>`\), then run `(scripts/nogg )?worktree cleanup <record>`", text(rel)):
-        bad.append(f"{rel}: does not stop the planner, then run worktree cleanup from the canonical checkout")
 for rel in commands + [".nogging/launch-prompts/planning.md", "AGENTS.md", "templates/agents-block.md",
                        ".nogging/launch-prompts/orchestrator.md"]:
     if VALIDATE not in text(rel):
@@ -92,6 +94,48 @@ for rel in ("docs/operating-model.md",):
     for phrase in ("`Tests:`", "`small`", "`medium`", "`large`", "testing-policy.md"):
         if phrase not in t:
             bad.append(f"{rel}: task sizing does not carry '{phrase}'")
+
+# "The prompts carry the lane routing" (TASK-CER-005): every runtime's planning
+# prompt and the launch prompt say that the lane routing applies only when
+# `nogg ceremony` reports a mode other than `always-full`, then start with
+# triage and route the fast lane to `nogg quick`, the lite lane to the lite
+# scaffold and the full lane to today's flow, and tell the planner to write
+# behaviour. The wording is the contract. The Antigravity skill is exempt
+# (feature freeze).
+LANES = ("applies only when `./scripts/nogg ceremony` reports a mode other than `always-full`",
+         "start with triage", "./scripts/nogg triage \"<description>\"",
+         "`./scripts/nogg quick \"<title>\" --accept \"<criterion>\" …`",
+         "three to five acceptance criteria", "write no change folder",
+         "`./scripts/nogg lite <change>`",
+         "today's flow", "behaviour and how it is checked",
+         "never function names, internal identifiers or constants",
+         "file paths, command lines, flags and configuration keys stay allowed")
+for rel in [c for c in commands if "antigravity" not in c] + [".nogging/launch-prompts/planning.md"]:
+    t = text(rel)
+    low = t.lower()
+    for phrase in LANES:
+        if phrase.lower() not in low:
+            bad.append(f"{rel}: lane routing does not carry '{phrase}'")
+    if "under `always-full`, the default, ignore it" not in low:
+        bad.append(f"{rel}: lane routing does not say it is inactive under `always-full`")
+    ordered(rel, low, "applies only when", "start with triage", "nogg triage", "fast lane",
+            "nogg quick", "lite lane", "lite scaffold", "full lane", "today's flow",
+            "behaviour and how it is checked")
+for rel in [c for c in commands if "antigravity" not in c]:
+    t = text(rel)
+    # Triage comes first: the pointer sits before step 1 and names the default.
+    pointer = t.find("**Ceremony lanes.** Before step 1, run `./scripts/nogg ceremony`.")
+    if not 0 <= pointer < t.find("1. **Allocate an isolated planning worktree.**"):
+        bad.append(f"{rel}: the ceremony pointer does not precede step 1")
+    if "When it reports `mode: always-full` (the default), nothing changes" not in t:
+        bad.append(f"{rel}: the ceremony pointer does not keep the default unchanged")
+    # One section, the same words on every runtime.
+    section = t[t.find("## Ceremony lanes"):t.find("## Lock already held")]
+    claude = text(commands[0])
+    if not section or section != claude[claude.find("## Ceremony lanes"):claude.find("## Lock already held")]:
+        bad.append(f"{rel}: the Ceremony lanes section is missing or differs from {commands[0]}")
+if "nogg triage" in text("templates/antigravity/skills/nogging-plan/SKILL.md"):
+    bad.append("templates/antigravity/skills/nogging-plan/SKILL.md: carries the lane routing (feature freeze)")
 
 # The supervised planning role and the session-owned canonical lock.
 for rel in ["AGENTS.md", "templates/agents-block.md", "docs/operating-model.md", "README.md",

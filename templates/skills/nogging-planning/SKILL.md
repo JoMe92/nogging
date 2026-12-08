@@ -22,7 +22,8 @@ rules and from stated facts only:
 - **Fast** — a small bug, refactor, test or configuration change in one or two
   files. No change is written: `./scripts/nogg quick "<title>" --accept
   "<criterion>" …` creates one Bead with three to five acceptance criteria.
-- **Lite** — three or more files, or facts missing. A lite change is a
+- **Lite** — three or more files, or facts missing. `./scripts/nogg lite
+  <change>` scaffolds it while you hold the planning lock. A lite change is a
   `proposal.md` with the completeness sections (goal, non-goals, acceptance
   criteria as WHEN/THEN scenarios, edge cases, constraints, affected areas,
   validation, risks) plus a short `tasks.md`. `./scripts/nogg validate` scores

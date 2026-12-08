@@ -445,6 +445,13 @@ enter_count=$(grep -cF -- "send-keys -t $name Enter" "$TMUX_STUB_DIR/calls.log")
 unset NOGGING_ROOT
 
 root="$work/send-codex"; make_obs_root "$root"
+# This case runs to the delivery timeout; use the smallest accepted one.
+python3 - "$root/.nogging/config.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+cfg["session_delivery_timeout_seconds"] = 1
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+PY
 export NOGGING_ROOT="$root"
 export TMUX_STUB_DIR="$work/send-codex-tmux"; mkdir -p "$TMUX_STUB_DIR"
 export BD_KNOWN="SPEC-s02"

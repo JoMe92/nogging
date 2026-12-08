@@ -109,6 +109,13 @@ cmp "$package/scripts/nogg_usage.py" "$consumer/scripts/nogg_usage.py" \
   || fail "installed scripts/nogg_usage.py differs from the packaged helper"
 test -f "$consumer/scripts/hooks/agy-guard" -a -f "$consumer/.agents/hooks.json" \
   || fail "init did not install the Antigravity guard payload"
+# Stub sessions never exit; session.test.sh covers the grace/kill escalation.
+python3 - "$consumer/.nogging/config.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+cfg["session_stop_grace_seconds"] = 0.5
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+PY
 
 launch() {
   local rc=0

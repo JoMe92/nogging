@@ -3,8 +3,9 @@
 # under poisoned caller contexts and verifies zero broker sentinel contacts.
 #
 # Requirements (Decision 4, Decision 6, and test-isolation spec):
-# - actual direct suites run in child environments poisoned with role-only,
-#   name-only and combined contexts, unknown NOGG_ variables, bad roots and fence markers;
+# - actual direct suites run in child environments poisoned with a combined
+#   context, unknown NOGG_ variables, bad roots and fence markers (exhaustive
+#   runs, see lib/test-exhaustive.sh, add the role-only and name-only passes);
 # - listening broker sentinel receives zero connections/requests;
 # - isolated temporary quota source and npm cache;
 # - parent shell environment and unrelated variables are preserved;
@@ -15,6 +16,8 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/scripts/lib/test-env.sh"
+# shellcheck source=scripts/lib/test-exhaustive.sh
+source "$root/scripts/lib/test-exhaustive.sh"
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -98,6 +101,7 @@ suites=(
   "scripts/antigravity-launch.test.sh"
 )
 
+if exhaustive_tests; then
 # 4. Scenario A: Role-only poisoned context
 for suite in "scripts/repository-state.test.sh" "scripts/planning-kickoff.test.sh"; do
   env -i \
@@ -125,6 +129,7 @@ for suite in "scripts/pi-guard.test.sh" "scripts/pi-planning-boundary.test.sh"; 
     bash "$root/$suite" >/dev/null 2>&1 || fail "suite failed under name-only poisoned context: $suite"
   ok "name-only poison isolated: $suite"
 done
+fi
 
 # 6. Scenario C: Combined poisoned context across all 7 suites
 for suite in "${suites[@]}"; do

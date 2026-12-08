@@ -365,6 +365,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self.command not in ("GET", "HEAD"):
             self.drain = True
             return api_error(server, 405, [("Allow", "GET, HEAD")])
+        headers = getattr(self, "headers", None)
+        if headers is None or not hasattr(headers, "get_all"):
+            return api_error(server, 400)    # HTTP/0.9 has no parsed Host header
         status = sec.host_status(self.headers.get_all("Host") or [], server.hosts)
         if status:
             return api_error(server, status)

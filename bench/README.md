@@ -48,13 +48,15 @@ bench/
   src/nogg_bench/                 the package
   tests/                          pytest suite; tests/fixtures/{valid,invalid}/
   examples/                       fixture repository bundle + three example tasks
-  tasks/<id>/                     task.yaml, issue.md, hidden/   (Product Owner, BEN-006)
+  tasks/<id>/                     task.yaml, issue.md, hidden/   (candidates, verify, select)
+  curation/                       pool, pool log, recipes, verification log, selection.json
   arms/<arm>.yaml, arms/prompts/  arm files and prompt templates (BEN-002)
   results/<batch>.jsonl           one result line per run (BEN-002)
   results/review/<pack>.jsonl     review records (BEN-004)
   reports/<name>/                 report.md, runs.csv, metadata.json (BEN-005)
   prices.yaml                     list prices (BEN-005)
-  PREREGISTRATION.md              prose plus the thresholds block (BEN-006)
+  PREREGISTRATION.md              prose plus the thresholds and selection blocks (BEN-006)
+  curation/exclude.yaml           repositories no candidate may come from (BEN-006)
 ```
 
 ## Record formats
@@ -70,6 +72,9 @@ with a test and never writes an unvalidated field.
 | result line | `results/<batch>.jsonl` | a `.jsonl` file directly in `results/` |
 | review record | `results/review/<pack>.jsonl` | a `.jsonl` file in a `review/` directory |
 | thresholds block | fenced `yaml` block in `PREREGISTRATION.md` | the name `PREREGISTRATION.md` |
+| selection block | a second fenced `yaml` block in `PREREGISTRATION.md` | the name `PREREGISTRATION.md` |
+| exclusion list | `curation/exclude.yaml` | the name `exclude.yaml` in a `curation` directory |
+| draw | `curation/selection.json` | that path |
 
 **Task** (`task.yaml`): `id` (kebab, equal to the directory name), `repo` (clone
 URL, or a bundle path under `bench/` for examples), `base_commit` (full SHA),
@@ -80,10 +85,11 @@ more, `large` a larger feature or refactoring), `environment` (`image`, `setup`
 commands, `test_command` containing `{tests}`, `test_timeout_seconds`),
 `hidden_tests` (`patch` under `hidden/`, `fail_to_pass`, `pass_to_pass`
 identifiers) and `curation` (`status` of `example`, `candidate` or `accepted`;
-`accepted` also needs `hidden_tests_verified_by` and `verified_on`). A test
-identifier cannot be in both lists. `accepted` means the Product Owner ran the
-hidden tests against `base_commit` (fail-to-pass fail, pass-to-pass pass) and
-against the original fix (all pass). Only the Product Owner sets `accepted`.
+`accepted` also needs `hidden_tests_verified_by` and `verified_on`, and may
+carry `pilot: true`). A test identifier cannot be in both lists. A `candidate`
+may have an empty `fail_to_pass` until `verify` fills it in. Nobody sets
+`accepted` by hand: `validate` refuses an `accepted` task that
+`curation/selection.json` does not list as drawn (see *Curation*).
 
 **Arm** (`arms/<arm>.yaml`, the file name is the arm's `id`): `id` (one capital
 letter), `label`, `kind` (`claude-code`, `codex`, `nogging`), `agent`
@@ -126,7 +132,31 @@ is `not_worse`, or `lead_by` with `margin` in percentage points for
 tie), `significance_level`, and `reproducibility` (`min_pass_agreement`, the
 share of tickets on which two runs of one arm agree on pass or fail, and
 `max_cost_ratio`, how far apart their costs may be). `report` (BEN-005)
-evaluates each threshold as met, not met or tie.
+evaluates each threshold as met, not met or tie. A third `metric`,
+`tokens_per_run`, goes with the `requirement` `fewer` and with no other.
+
+**Selection block** (design Decisions 18 and 19): one fenced `yaml` block in
+`PREREGISTRATION.md` whose top level is the single key `selection` (exactly one
+such block; `validate` refuses a preregistration without it). Under it: `method`
+(`seeded-draw`), `seed` (an integer; the prose says how it was chosen), `counts`
+(`per_size_class`, `pilot_per_size_class`, positive integers, the pilot count at
+most the class count), `training_cutoffs` (list of `{model, cutoff, source}`: a
+date and the URL it was read from; `validate` wants one for the `model` of every
+arm file in `arms/`) and `criteria`: `repositories` (`languages`, a map from
+primary language to the number of repositories taken; `licences`, SPDX
+identifiers; `last_commit_within_days`; `min_merged_pull_requests` within
+`merged_pull_requests_within_days`; `min_stars`, `max_stars`; `exclusion_list`,
+a file path relative to the bench directory that must exist;
+`suite_time_limit_minutes`), `issues` (`linked_merged_pull_requests`;
+`small_max_files`, `medium_max_files`, `large_min_lines`, the size class
+boundaries) and `verification` (`runs_per_side`). Read it with
+`nogg_bench.records.load_selection(path)`, which returns the checked mapping
+under `selection` (None when the file has no such block).
+
+**Exclusion list** (`curation/exclude.yaml`): `schema`, and `lists`, each
+`{name, source, retrieved, repositories}`: a kebab-case name, the URL the list
+was read from, the date, and `owner/name` entries. Compare names without regard
+to case; a renamed repository is listed under both names.
 
 ## For BEN-002, BEN-004 and BEN-005
 
@@ -268,8 +298,9 @@ a new change on a plan branch (the v3.6.0 planning prompt has no signal step),
 merges the plan branch into `develop` without an approval step and runs `nogg
 materialize` (a refusal there is tolerated); starts a
 `--full-access` Lead on the first ready Bead with `kickoff --change`, waits for
-its done signal or the timebox; then merges every implementation branch into
-`develop` (their number is `pr_count`), stops its sessions and writes
+its done signal or the timebox; then merges origin's `develop` and every
+implementation branch into `develop`, counts `pr_count` from the forge
+stand-in's records (below), stops its sessions and writes
 `state.json` (also right after the install, so a killed driver still leaves
 its diff base). `state.json` is agent-writable: `run` checks every field, and
 a missing or malformed one makes the run `agent_error` with `pr_count` 0. The
@@ -279,20 +310,80 @@ checked), so a later ref cannot hand the agent the hidden tests. Every launch pa
 `bd` and `dolt` binaries, which `run` copies in (same CPU architecture). A
 planning session that blocks, or a Lead that signals `blocked`, ends the run as
 `agent_error` with the signal's reason; the report states that planning ran
-without human approval. Known open points for the pilot (BEN-007), recorded as
-a discovery on BEN-002: the v3.6.0 Lead prompt ends with a pull request that
-the container cannot open, and Nogging's execution sandbox
-(`scripts/openspec-sandbox`) needs mount and user-namespace privileges that a
-plain `docker run` does not grant.
+without human approval.
+
+**Container options, the same for every arm** (Decision 20,
+`docker.container_options()`). Every container starts with
+
+```
+--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+```
+
+and nothing else beyond `--init`: no `--privileged`, no `--cap-add`, no device,
+no mount, no host namespace. Nogging's execution sandbox
+(`scripts/openspec-sandbox`) calls `unshare --user --mount`; Docker's default
+seccomp profile refuses `unshare` and `mount` to a process without
+`CAP_SYS_ADMIN`, and its default AppArmor profile denies `mount`. The sandbox's
+full call also mounts a fresh `/proc` (`--pid --fork --mount-proc`), which Docker
+refuses while it masks paths under `/proc`; `systempaths=unconfined` lifts that
+mask. Checked against a real container: with Docker's defaults `unshare` fails,
+with the first two options `mount /proc` still fails, and with all three the
+full call succeeds. Lifting those
+profiles lets the unprivileged user `bench` create its own user and mount
+namespace, where it holds capabilities over that namespace only; in the
+container it gains none. Arms A and B get the same options although they need
+none, so the arms differ in their agent and not in their container. The price:
+the agent's processes are not syscall-filtered, so the isolation of a run is the
+container's namespaces, its default capability set and the absence of any mount,
+not seccomp. `Docker.call` refuses any call holding `--privileged` or
+`--cap-add`. The options are recorded in each result line
+(`provenance.container_options`; `validate` refuses a line that lists
+`--privileged`) and in the report's `metadata.json`
+(`container_options_in_runs`: one entry when all runs had the same). A change
+to them is one constant, `docker.SECURITY_OPTIONS`, and needs a smoke run that
+proves it necessary.
+
+**The local forge stand-in** (`nogg_bench/forge.py`, standard library only).
+The v3.6.0 Lead ends with a pull request, and the container has no forge and
+no token. For a `nogging` arm `run` copies this file in as `/usr/local/bin/gh`.
+It answers four calls, against the driver's bare `origin` (`/work/origin.git`):
+
+| Call | Answer |
+| --- | --- |
+| `gh pr create` | checks that base and head are branches of the origin, writes `/work/forge/pulls/<n>.json` (title, body, base, head, head commit, state), prints the pull request's URL (`https://forge.invalid/...`, never resolvable) |
+| `gh pr view` | the recorded pull request, as text or `--json <fields>` |
+| `gh pr checks` | one check, `bench-forge`, passed |
+| `gh pr merge` | merges head into base inside the bare origin (git plumbing, no push), marks the record `MERGED`; the head branch is kept |
+
+Every other call (`pr list`, `auth`, `api`, `repo`, an unknown flag, `--web`,
+`--repo`) exits 1 with `refused` on stderr. It refuses an `origin` that is not
+an absolute path to a local bare repository before any other step, runs only
+local git commands on it, imports no network module and reads no token. Each
+call is logged to `/work/forge/calls.jsonl` by its subcommand words only (never
+an argument value), so a smoke run shows which calls a Lead made and which were
+refused. After the agent ended, `/work/forge` is copied to
+`results/runs/<run_id>/forge/`, redacted and without symlinks like the
+transcripts. `pr_count` is the number of recorded pull requests whose head or
+merge commit is in the integrated `develop` and not in the diff base; a pushed
+branch without a pull request is still merged and measured but not counted.
+The records are agent-writable, so the driver checks each field it uses.
+
+Still to prove with real smoke runs (`--smoke`, not counted in any report): that
+arm C finishes with a done signal in a real container, and that these two
+options are enough for the whole sandbox call of v3.6.0 (`--pid --fork
+--mount-proc`).
 
 **Testing `run`.** `tests/test_run.py` and `tests/test_driver.py` run whole
 runs offline against `tests/stubs/docker`, a stub on `PATH` that records every
 argv and emulates the container in a directory, with stub agent CLIs that write
-transcript fixtures and diffs. One large test runs arm A's stub agent on
-`example-small-slugify` in a real container:
+transcript fixtures and diffs. `tests/test_forge.py` covers the stand-in's
+answers and refusals. One large test runs arm A's stub agent on
+`example-small-slugify` in a real container; two in `test_driver.py` check the
+container options against the sandbox's `unshare` calls and run arm C's smoke
+run (that one also needs the arm's credential):
 
 ```bash
-NOGG_BENCH_DOCKER=1 uv run --project bench --extra dev pytest bench/tests/test_run.py -k large
+NOGG_BENCH_DOCKER=1 uv run --project bench --extra dev pytest bench/tests/test_run.py bench/tests/test_driver.py -k large
 ```
 
 It needs a Docker daemon and network access for the image and `pip install
@@ -324,7 +415,10 @@ hashes among the non-smoke lines (named in the message; `--allow-mixed-preregist
 reports them together anyway); a missing or invalid arm file for an arm of a
 primary comparison; two paired arms whose `timebox_minutes` differ; two arms of
 one vendor (same `agent.cli`) whose `model` or `effort` differ; a missing or
-invalid `prices.yaml` or thresholds block.
+invalid `prices.yaml`, thresholds block or selection block. An arm of a primary
+comparison that has neither an arm file nor a run in the batches (preregistered
+for a later phase, as arm D is before its gate run) is not refused: `report.md`
+names it under "Arms not measured yet" and its thresholds are `unknown`.
 
 **What is counted.** A run is counted in the tables unless it is a smoke run,
 ended in `infra_error`, or is flagged `contamination_suspect`. The last two are
@@ -367,11 +461,24 @@ nothing to evaluate (no paired ticket, unknown cost, no accepted ticket) is `unk
 and says why. The reproducibility criterion (pass agreement over pairs of runs of one
 arm on one ticket, and how many tickets exceed `max_cost_ratio`) is reported per arm.
 
+A `tokens_per_run` threshold (`fewer`) is decided by the exact sign test alone. A
+run's tokens are its input, output, cache-read and cache-write tokens over all
+models; a ticket's value per arm is the median over its counted runs. The verdict
+is `met` when the treatment used fewer tokens on more tickets than the control and
+the test is significant at `significance_level`, `not met` when the control did,
+and `tie` when the test is not significant; `minimum_effect` plays no part.
+
+When the preregistration's selection block says `method: seeded-draw`, `report.md`
+states under "Deviation from the roadmap: mechanical selection" that the tickets
+were drawn mechanically instead of curated by hand, with the seed, the counts and
+the reason.
+
 **`metadata.json`** holds the bench commit (and those in the runs), every arm file
 with its hash, settings (model, effort, agent version) and the prompt text and
 hash, the `AGENTS.md` of each Nogging ref (read with `git show <ref>:AGENTS.md` in
 the repository, or marked unavailable), the preregistration blob hash, model IDs,
-image digests, usage-collector versions and the price table used. `report.md` also
+image digests, the container options of the runs, usage-collector versions and the
+price table used. `report.md` also
 lists measured runs that started before the preregistration's first commit when
 git history shows one, and always states the deviation from real use: Nogging arms
 plan without human approval.
@@ -425,6 +532,78 @@ it append one record per item to `results/review/<pack>.jsonl` (the `<pack>` is
 the pack directory's name, kept in the key) with `run_id` taken from the key. One
 bad row refuses the whole sheet and names the row and the value. A pack is not
 imported twice. `validate` accepts the file afterwards.
+
+## Curation: `candidates`, `verify`, `select`
+
+The tickets are found, checked and drawn by commands (design Decisions 18 and
+19). Every number comes from the `selection` block of the committed
+`PREREGISTRATION.md`, read through `records.load_selection`; no command has a
+default for a criterion, and each refuses when the file is missing,
+uncommitted or changed. `gh` is called read-only (`gh api --method GET`,
+GraphQL queries).
+
+```bash
+bench/nogg-bench candidates repos            # 1. the pool, once
+bench/nogg-bench candidates skip <owner/name> --reason "<why>"
+bench/nogg-bench candidates issues           # 2. candidate tasks
+bench/nogg-bench verify [<task id> ...]      # 3. hidden tests, in the task container
+bench/nogg-bench select                      # 4. the draw
+bench/nogg-bench validate bench/tasks bench/curation
+```
+
+1. **`candidates repos`** searches GitHub per language (star range, pushed
+   within the activity window, not archived, not a fork), ranks the result by
+   the SHA-256 of `"<seed>:<owner/name>"` and writes `curation/pool.json`: the
+   queries, the time, the seed, the preregistration hash and, per language, the
+   first `--depth` repositories (default 10) that meet every criterion
+   (licence, star range, exclusion list, last commit, merged pull requests in
+   the window). Every repository not taken goes to `curation/pool-log.jsonl`
+   with its reason. The pool is taken once: the command refuses when
+   `pool.json` exists. **Commit the pool before going on**; the draw checks
+   that the seed was committed before it.
+2. Each repository needs an **environment recipe**,
+   `curation/recipes/<owner>__<name>.yaml`: the task's `environment` mapping
+   (`image`, `setup`, `test_command` with `{tests}`, `test_timeout_seconds`).
+   The suite must print `PASSED <id>` and `FAILED <id>` lines (`pytest -rA`).
+   The repositories are taken in rank order, as many per language as the
+   preregistration says. One that cannot be set up is passed over only on
+   record: `candidates skip` appends the reason to the pool log, and the next
+   in rank order takes its place. **`candidates issues`** stops at the first
+   repository in draw order that has neither a recipe nor a skip. It writes a
+   `candidate` task for every issue closed as completed with exactly one linked
+   merged pull request whose author is not a bot, which changes test and
+   non-test files, and whose URL and diff do not appear in the issue text. The
+   size class follows the non-test changes (files and changed lines against the
+   preregistered boundaries), `hidden/tests.patch` holds the pull request's
+   test-file changes, `hidden/fix.patch` its other changes (for `verify` only,
+   never shown to an agent), and `base_commit` is the pull request's base.
+3. **`verify`** starts the task container, applies the hidden test patch at
+   `base_commit` and runs the whole suite `runs_per_side` times, applies
+   `hidden/fix.patch` and runs it as often again, each run within
+   `suite_time_limit_minutes`.
+   Fail-to-pass is what fails at the base and passes on the fix, pass-to-pass
+   what passes on both. It writes the identifiers,
+   `hidden_tests_verified_by: nogg-bench verify <bench commit>` and
+   `verified_on`; the task stays a `candidate`. A candidate is dropped, with
+   the reason in `curation/verification.jsonl`, when no test fails at the base
+   and passes on the fix, when the runs of one side disagree (the tests are
+   named), when the setup fails or when the suite runs over the limit. A
+   candidate is checked once; the container output is in
+   `curation/verify-logs/<task id>.log`.
+4. **`select`** orders the verified candidates of each size class: those whose
+   issue closed after the latest training cutoff first, each group by the
+   SHA-256 of `"<seed>:<task id>"`. The first `per_size_class` become
+   `accepted`, the first `pilot_per_size_class` of those `curation.pilot:
+   true`. `curation/selection.json` records the seed, the preregistration blob
+   hash, the SHA-256 of `pool.json`, the repositories in rank order and the
+   ranked lists with each ticket's rank key. The draw refuses, and changes no
+   file, when a size class has too few verified candidates (it names the class
+   and its count) and when the commit of the selection block is not an
+   ancestor of the commit that first added `pool.json` (it names both). Run
+   again, it selects the same tickets and changes nothing.
+
+`verify` on one example task in a real container is the large test of
+`tests/test_verify.py` (`NOGG_BENCH_DOCKER=1`, not in CI).
 
 ## Example tasks and the fixture repository
 
@@ -500,5 +679,4 @@ seed 1, `NOGG_BENCH_SMOKE=1`.
 
 ## Not yet here
 
-`PREREGISTRATION.md` arrives with BEN-006; the first measured Harbor runs
-with BEN-007.
+The first measured Harbor runs arrive with BEN-007.

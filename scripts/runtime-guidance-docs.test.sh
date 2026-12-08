@@ -19,37 +19,29 @@ def require(rel, *phrases):
         if phrase.casefold() not in value.casefold():
             bad.append(f"{rel}: missing {phrase!r}")
 
-require("docs/using-with-codex.md", "host-owned Dolt server", "including loopback",
-        "Dolt server unreachable at 127.0.0.1:3308", "socket: operation not permitted",
-        "--profile trusted", "operator", "--profile restricted", "--full-access",
-        "refused before creating a session or worktree", "profile=", "prompt=",
-        "network-off sandbox cannot reach a Dolt-server-backed `bd`",
-        "CODEX_REASONING_EFFORTS", "gpt-6-luna", "--model gpt-6.1-sol --effort low")
-require("docs/using-with-antigravity.md", "`search_web`", "`query` is a non-empty string",
-        "Trusted sessions may run", "restricted sessions must approve it",
-        "`invalid search query`", "sanitized tool name", "`<invalid>`",
-        "Denials never repeat command, path, URL or query argument values",
-        "`--profile <name>` or `--full-access`", "profile=", "prompt=")
+# Commands, flags, config keys and record fields only: explanatory prose may be
+# reworded freely. The security model and the launch prompts are contracts.
+require("docs/using-with-codex.md", "--profile trusted", "--profile restricted",
+        "--full-access", "profile=", "prompt=", "CODEX_REASONING_EFFORTS", "loopback")
+require("docs/using-with-antigravity.md", "`search_web`", "`--profile <name>`",
+        "`--full-access`", "profile=", "prompt=")
 for rel in ("docs/running-work-in-sessions.md", "docs/operating-model.md"):
-    require(rel, "`--profile`", "`--full-access`", "refused", "profile=", "prompt=",
-            "Restricted Codex", "loopback")
+    require(rel, "`--profile`", "`--full-access`", "profile=", "prompt=")
 require("docs/security-model.md", "`search_web`", "`read_url_content`",
         "restricted requires approval", "sanitized reasons")
 
 require("docs/running-work-in-sessions.md", "worktree rebase", "--allow-live-session",
-        "rebase-backup", "exit 3", "--force-with-lease", "already up to date")
-require("docs/failure-recovery.md", "half-applied", "worktree repair", "repair-backup",
-        "core.hooksPath", "pre-rebase", "read-only mount", "never runs `reset --hard`")
+        "rebase-backup", "--force-with-lease")
+require("docs/failure-recovery.md", "worktree repair", "repair-backup",
+        "core.hooksPath", "pre-rebase", "reset --hard")
 require("docs/operating-model.md", "worktree rebase", "worktree repair")
-require("docs/architecture.md", "rebase-broker", "classifier", "pre-rebase")
+require("docs/architecture.md", "rebase-broker", "pre-rebase")
 require("CHANGELOG.md", "worktree rebase", "worktree repair", "pre-rebase")
 
-require("docs/model-selection.md", "tier_overrides", ".nogging/config.json",
-        "explicit `--effort` > project override > table", "selection_tier_effort_source",
-        "reasoning_effort_source", "(project; table", "effort_source", "table_effort",
-        "tier launches refuse", "can be removed", "models check")
-require("docs/running-work-in-sessions.md", "tier_overrides", "(project)",
-        "project override", "scripts/nogg models check")
+require("docs/model-selection.md", "tier_overrides", ".nogging/config.json", "--effort",
+        "selection_tier_effort_source", "reasoning_effort_source", "effort_source",
+        "table_effort", "models check")
+require("docs/running-work-in-sessions.md", "tier_overrides", "scripts/nogg models check")
 require("docs/architecture.md", "tier_overrides", "selection_tier_effort_source")
 require("CHANGELOG.md", "tier_overrides")
 

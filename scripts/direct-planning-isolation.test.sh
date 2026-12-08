@@ -4,7 +4,8 @@
 # - Runs actual selected entry points directly:
 #   * scripts/agents-boundary.test.sh
 #   * scripts/acceptance.test.sh
-#   * scripts/nogg.test.sh
+#   * scripts/nogg.test.sh --boundary-only (whole suite on exhaustive runs,
+#     see lib/test-exhaustive.sh; it also runs once on its own)
 # - Tests under role-only, name-only, and combined poisoned contexts
 # - Verifies listening broker sentinel receives zero connections (including nogg.test.sh task-done fixtures)
 # - Verifies fixture-supplied execution role triggers proper OpenSpec write refusal
@@ -16,6 +17,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Source generic test environment bootstrap
 # shellcheck source=scripts/lib/test-env.sh
 source "$root/scripts/lib/test-env.sh"
+# shellcheck source=scripts/lib/test-exhaustive.sh
+source "$root/scripts/lib/test-exhaustive.sh"
+nogg_sections=(--boundary-only)
+if exhaustive_tests; then nogg_sections=(); fi
 
 fail=0
 ok()  { echo "ok   - $1"; }
@@ -177,7 +182,7 @@ if env \
   NOGG_FUTURE_FEATURE_XYZ="enabled" \
   NOGG_CUSTOM_VAR_999="custom_value" \
   NOGG_TASK_DONE_SOCKET="$sentinel_sock" \
-  bash "$root/scripts/nogg.test.sh" >"$child_out" 2>&1; then
+  bash "$root/scripts/nogg.test.sh" ${nogg_sections[@]+"${nogg_sections[@]}"} >"$child_out" 2>&1; then
   ok "direct execution of nogg.test.sh under combined poisoned context succeeds"
 else
   bad "direct execution of nogg.test.sh under combined poisoned context failed"
@@ -267,7 +272,7 @@ EOF
 chmod +x "$forced_dir/scripts/nogg"
 
 forced_rc=0
-forced_out=$(bash "$forced_dir/scripts/nogg.test.sh" 2>&1) || forced_rc=$?
+forced_out=$(bash "$forced_dir/scripts/nogg.test.sh" ${nogg_sections[@]+"${nogg_sections[@]}"} 2>&1) || forced_rc=$?
 
 [[ "$forced_rc" -ne 0 ]] \
   && ok "forced plan-begin failure causes nogg.test.sh to exit non-zero (rc=$forced_rc)" \

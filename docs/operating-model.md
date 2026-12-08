@@ -143,6 +143,65 @@ Bead also has a test budget, `task_sizing.bead_test_lines`, the added plus
 deleted lines in test files it should stay within. What to test, and at which
 level, is in the [testing policy](testing-policy.md).
 
+Task text describes behaviour and how it is checked, not the code that will
+carry it. When the ceremony mode is not `always-full` (see
+[Configuration](configuration.md#ceremony); `./scripts/nogg ceremony` prints
+the mode), `./scripts/nogg validate` prints a NOTE for each open task whose
+text names a code identifier: a call such as `parse_config()`, a `snake_case`
+or `CamelCase` name in backticks, or an `UPPER_CASE` constant. File paths,
+command lines, flags and dotted lower-case configuration keys such as
+`ceremony.mode` are what a user sees and are not noted, and the `Tests:` and
+`Check:` fields are not read. The NOTE never fails `validate`. Under the
+default `always-full` nothing is noted.
+
+## Lite specs
+
+A lite spec is a smaller change format for work that needs a written
+agreement but not a design document and spec deltas. It exists only while
+`ceremony.mode` in `.nogging/config.json` is `adaptive` or `always-fast`; under
+the default, `always-full`, every change is a full change and a lite one is
+refused. See
+[Configuration](https://jome92.github.io/nogging/configuration/#ceremony).
+
+`./scripts/nogg lite <change>` writes the change from the shipped template,
+during a planning session only:
+
+| File | Content |
+| --- | --- |
+| `proposal.md` | `## Why`, `## What` and the eight completeness sections below. |
+| `.openspec.yaml` | `schema: spec-driven`, `skip_specs: true` and `x-nogging-ceremony: lite`. The last key is what marks the change lite. |
+| `tasks.md` | One task line, `TASK-<CHANGE-NAME>-001`, with its `Tests:` and `Check:` fields. Add task lines or change the ID before `materialize` if you need to. |
+
+There is no `design.md` and no `specs/` directory. `skip_specs: true` lets
+`openspec validate <change> --strict --no-interactive` accept a change without
+spec deltas. That needs OpenSpec 1.17.0 or newer; `lite` and `validate` refuse a
+lite change on an older OpenSpec and name the version.
+
+The eight completeness sections, one point each:
+
+| Section | What it holds |
+| --- | --- |
+| `## Goal` | The one outcome that makes the change done. |
+| `## Non-goals` | What the change leaves out on purpose. |
+| `## Acceptance criteria` | Scenarios, each with a WHEN and a THEN. |
+| `## Edge cases` | Inputs or states that could break the behaviour. |
+| `## Constraints` | Limits the solution must keep. |
+| `## Affected areas` | The parts of the product that change. |
+| `## Validation` | The tests or commands that show it works. |
+| `## Risks` | What could go wrong, and how it is noticed or undone. |
+
+The template puts one placeholder line, starting with `TODO(lite)`, in every
+section. A section earns its point when it holds at least one line that is
+neither empty nor such a placeholder. `./scripts/nogg validate` refuses a lite
+change with fewer points than `ceremony.lite.min_score` (default 6 of 8) and
+names the missing sections, so the spec goes back to the planner; it also
+refuses one whose `## Why` or `## What` is missing or unfilled. A lite change
+that passes gets a NOTE with its score. `./scripts/nogg doctor` prints the same
+findings as NOTEs and never fails on them. A full change is not scored.
+
+After that a lite change is handled like any other change: `materialize`
+creates a Bead for each task line and a Lead implements it.
+
 ## The fast lane
 
 The fast lane is for a small task that needs no specification: a bug fix, a
