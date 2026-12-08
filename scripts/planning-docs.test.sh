@@ -17,8 +17,10 @@ COMMIT = r"(as the `planning` writer|NOGGING_WRITER=planning|Nogging-Writer: pla
 MATERIALIZE = r"\bmaterialize\b"
 SURVIVING = "surviving canonical checkout"
 ROLE = "--role planning"
-PHRASE = "`plan-end` always precedes worktree retirement"
-HANDOFF = "`./scripts/nogg session stop <name>`, then `./scripts/nogg worktree cleanup <record>`"
+# Order rules and commands are matched, not whole sentences.
+PHRASE = "plan-end before worktree retirement"
+PHRASE_RE = r"(?i)plan-end[^.]{0,60}\b(precedes|before)\b[^.]{0,60}\b(retire\w*|cleanup)"
+HANDOFF_RE = r"session stop <name>.{0,80}?worktree cleanup <record>"
 VALIDATE = "openspec validate <change> --strict --no-interactive"
 bad = []
 
@@ -34,10 +36,13 @@ commands = [".claude/commands/plan.md", ".codex/prompts/plan.md", ".pi/prompts/p
             "templates/antigravity/skills/nogging-plan/SKILL.md"]
 for rel in commands:
     t = text(rel)
-    required = [SURVIVING, "bd dep add", PHRASE, HANDOFF, VALIDATE]
+    required = [SURVIVING, "bd dep add", VALIDATE]
     if "antigravity" not in rel:
-        required += [ROLE, "canonical", "Nobody acquires the planning lock for you",
-                     "never claim it", "never releases its lock"]
+        required += [ROLE, "canonical"]
+        for rule in (r"(?i)planning lock for you", r"(?i)never claim",
+                     r"(?i)never releases?[^.]{0,40}\block"):
+            if not re.search(rule, t):
+                bad.append(f"{rel}: planning-lock rule missing: '{rule}'")
     for phrase in required:
         if phrase not in t:
             bad.append(f"{rel}: missing '{phrase}'")
@@ -58,20 +63,16 @@ for rel in flow:
 # appear on every surface that states the planning flow.
 surfaces = commands + flow + [".nogging/launch-prompts/planning.md", "docs/failure-recovery.md",
                               "docs/using-with-antigravity.md"]
-orchestrator = (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md")
 for rel in surfaces:
     t = text(rel)
     if "Cleanup always precedes" in t:
         bad.append(f"{rel}: still says cleanup precedes plan-end")
     if "openspec validate --strict" in t:
         bad.append(f"{rel}: carries a bare 'openspec validate --strict'")
-    if rel not in ("README.md", "docs/failure-recovery.md") and PHRASE not in t:
+    if rel not in ("README.md", "docs/failure-recovery.md") and not re.search(PHRASE_RE, t):
         bad.append(f"{rel}: missing '{PHRASE}'")
-    if rel not in orchestrator + ("README.md",) and HANDOFF not in t:
+    if rel != "README.md" and not re.search(HANDOFF_RE, t):
         bad.append(f"{rel}: missing the refused-cleanup hand-off")
-for rel in orchestrator:
-    if not re.search(r"session stop <name>`\), then run `(scripts/nogg )?worktree cleanup <record>`", text(rel)):
-        bad.append(f"{rel}: does not stop the planner, then run worktree cleanup from the canonical checkout")
 for rel in commands + [".nogging/launch-prompts/planning.md", "AGENTS.md", "templates/agents-block.md",
                        ".nogging/launch-prompts/orchestrator.md"]:
     if VALIDATE not in text(rel):
