@@ -5592,6 +5592,20 @@ def operator_terminal_refusal(records=None, *, stdin_tty=None, read_cgroup=None,
 def operator_terminal(records=None, **facts):
     """Whether a person at a login terminal runs this process; see operator_terminal_refusal."""
     return operator_terminal_refusal(records, **facts) is None
+def console_command(argv):
+    """`nogg console [args]`: exec the Nogging Console, a separate Node.js component, with the
+    canonical checkout as working directory; the Console asks that checkout's `nogg api` for
+    everything it shows. Every argument is the Console's own; this is only a passthrough."""
+    entry = Path(__file__).resolve().parents[1] / "console/bin/nogg-console.js"
+    if not entry.is_file():
+        raise RuntimeError(f"nogg console: {entry} is missing; reinstall with the Nogging installer's `update`")
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("nogg console needs Node.js 18 or newer on PATH")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.chdir(ORCHESTRATOR_HOME)
+    os.execv(node, [node, str(entry), *argv])
 def dashboard_command(args):
     """`nogg dashboard`: the foreground read-only web server."""
     # Set before any reader runs: a plain `bd` call could otherwise start Dolt, and
@@ -12728,6 +12742,9 @@ def main():
     tusy.add_argument("--json", action="store_true")
     tust = tusub.add_parser("status", help="usage store, collection and sync freshness")
     tust.add_argument("--json", action="store_true")
+    con = sub.add_parser("console", add_help=False, prefix_chars="\0",
+                         help="run the Nogging Console (console/bin/nogg-console.js); every argument is its own")
+    con.add_argument("console_args", nargs=argparse.REMAINDER)
     dash = sub.add_parser("dashboard", help="serve the read-only web dashboard in the foreground")
     dash.add_argument("--bind", default="127.0.0.1",
                       help="literal private address to listen on (default: 127.0.0.1); see --list-binds")
@@ -13073,6 +13090,8 @@ def main():
                 raise RuntimeError(f"invalid usage_gate in .nogging/config.json: {exc}") from exc
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
+    elif args.command == "console":
+        console_command(args.console_args)
     elif args.command == "dashboard":
         dashboard_command(args)
     elif args.command == "loop":

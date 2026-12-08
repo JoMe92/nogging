@@ -46,6 +46,12 @@ if grep -q 'locally modified installed file' <<<"$out"; then fail "clean install
 clean_rc=$doctor_rc
 pass "doctor is quiet on a clean install"
 
+# The Console is installed but unused: doctor says nothing about it.
+test -f "$target/console/bin/nogg-console.js" || fail "init installs the Console"
+if grep -qi 'console' <<<"$out"; then fail "An unused Console stays quiet: $(grep -i console <<<"$out")"; fi
+test ! -e "$target/.nogging/state/console" || fail "doctor creates no Console state"
+pass "An unused Console stays quiet"
+
 # Local edit without a .nogging-new: informational NOTE only.
 printf '\n# local tweak\n' >>"$target/.codex/rules/nogging.rules"
 run_doctor

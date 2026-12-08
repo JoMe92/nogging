@@ -1,0 +1,10 @@
+# The Nogging Console's always-on user service ({{NAME}}): a stub until
+# `nogg console service enable` exists. It has no [Install] section, so it cannot be
+# enabled, and the installer suggests nothing for it.
+[Unit]
+Description=Nogging Console ({{NAME}})
+
+[Service]
+Type=simple
+WorkingDirectory={{WORKDIR}}
+ExecStart={{WORKDIR}}/scripts/nogg console serve

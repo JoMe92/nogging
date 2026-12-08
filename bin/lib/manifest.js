@@ -123,6 +123,9 @@ module.exports = {
     // The dashboard's shell and assets. They are copied as bytes, so the fonts stay
     // intact, and the fonts and logo are copies because docs/assets is not packaged.
     { from: 'scripts/dashboard', to: 'scripts/dashboard' },
+    // The Nogging Console: a separate Node.js component with no runtime dependency and no
+    // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
+    { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
     // the Codex launch specs (<level>.codex.toml); the whole directory rides
     // along, and package.json "files" lists it.
@@ -146,6 +149,7 @@ module.exports = {
     { from: 'docs/model-selection.md', to: 'docs/nogging/model-selection.md' },
     { from: 'docs/token-usage.md', to: 'docs/nogging/token-usage.md' },
     { from: 'docs/dashboard.md', to: 'docs/nogging/dashboard.md' },
+    { from: 'docs/console.md', to: 'docs/nogging/console.md' },
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },
     { from: 'docs/test-control.md', to: 'docs/nogging/test-control.md' },
@@ -243,6 +247,12 @@ module.exports = {
     {
       from: 'templates/systemd/nogg-nightly.timer.tmpl',
       to: 'systemd/nogg-nightly-{slug}.timer',
+    },
+    // A stub until `nogg console service enable` renders the real unit. systemd.js names
+    // only timers and the orchestrator in the next steps, so nothing suggests enabling it.
+    {
+      from: 'templates/systemd/nogg-console.service.tmpl',
+      to: 'systemd/nogg-console-{slug}.service',
     },
   ],
 };
