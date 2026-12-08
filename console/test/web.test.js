@@ -1,4 +1,4 @@
-// Small tests of the browser app's pure modules: the routing table and the theme cycle.
+// Small tests of the browser app's pure modules: the routing table, the theme cycle and the login view.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NAV, parseRoute } from '../web/router.js';
@@ -34,4 +34,24 @@ test('the theme cycles System, Light, Dark', () => {
   assert.equal(knownTheme('dark'), 'dark');
   assert.equal(knownTheme(null), 'system');
   assert.equal(knownTheme('<script>'), 'system');
+});
+
+test('the login view reads only a well-formed code from the fragment', async () => {
+  const { loginCodeFrom } = await import('../web/login.js');
+  const code = 'A'.repeat(21) + '-_' + 'b'.repeat(20);
+  assert.equal(loginCodeFrom(`#login=${code}`), code);
+  assert.equal(loginCodeFrom(`login=${code}`), code);
+  for (const hash of ['', '#/', '#/login', '#login=', '#login=short', `#login=${code}x`, `#login=${code.slice(1)}<`, `#/login=${code}`]) {
+    assert.equal(loginCodeFrom(hash), null, hash);
+  }
+});
+
+test('the login view says what went wrong, and nothing on success', async () => {
+  const { loginOutcome } = await import('../web/login.js');
+  assert.equal(loginOutcome(200), null);
+  assert.match(loginOutcome(401).title, /does not work/);
+  assert.match(loginOutcome(403).title, /does not work/);
+  assert.match(loginOutcome(429).title, /Too many/);
+  assert.match(loginOutcome(0).title, /did not answer/);
+  for (const status of [0, 401, 429]) assert.equal(loginOutcome(status).hint, 'nogg console login');
 });
