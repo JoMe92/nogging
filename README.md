@@ -268,7 +268,7 @@ an explicit `accepted: true` record, not another workflow state: a change is not
 accepted until a signed acceptance report has been committed, produced by
 running [docs/acceptance.md](docs/acceptance.md) and filled in from
 [docs/acceptance-report-template.md](docs/acceptance-report-template.md). The
-mechanical subset of that runbook runs unattended as the `acceptance` CI job.
+mechanical subset of that runbook runs unattended in the `checks` CI job.
 
 ![Who talks to whom: Product Owner, the Planning Agent and Main Worker personas, six advisory specialists, and the sync timer, connected through OpenSpec, Beads and Git](docs/brand/nogging-communication-model.png)
 
