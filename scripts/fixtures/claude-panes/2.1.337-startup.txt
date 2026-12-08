@@ -1,0 +1,10 @@
+[38;5;174m ▌[48;5;16m██████[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.337[39m
+[38;5;246mUpdated: 63 features, 381 fixes, 146 other changes[39m
+code.claude.com/docs/en/changelog for details
+[38;5;196m⚠[39m Allow rule Bash(git -C * add *) allows any option at its * · use an exact value
+[38;5;196m⚠[39m Deny rule Bash(mkfs.*:*) reads its * literally · use Bash(mkfs.*)
+[38;5;246m● high · /effort[39m
+[38;5;244m────────────────────────────────────────────────────────────────────[39m
+[39m❯ [2mTry "create a util logging.py that…"[0m
+[38;5;244m───────────────────────────────────────────────[39m
+[39m  ⏵⏵ bypass permissions on · esc to interrupt[39m
