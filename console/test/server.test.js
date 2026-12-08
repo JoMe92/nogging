@@ -21,7 +21,7 @@ async function start(options = {}) {
 }
 
 let refusing;   // the default session check: the stub that refuses every data route
-let open;       // a fixed test session in place of the login of TASK-CON-010
+let open;       // a fixed test session in place of the login (login.test.js tests the real one)
 before(async () => {
   refusing = await start();
   open = await start({ sessionCheck: fixedSession });
@@ -130,7 +130,8 @@ test('a cross-site or non-JSON login POST is refused before the login route', as
   assert.equal((await post({ origin: 'https://evil.example', 'content-type': 'application/json' })).status, 403);
   assert.equal((await post({ 'content-type': 'application/json' })).status, 403);
   assert.equal((await post({ origin: `http://${open.host}`, 'content-type': 'text/plain' })).status, 415);
-  assert.equal((await post({ origin: `http://${open.host}`, 'content-type': 'application/json' })).status, 501);
+  // Past every request check: a server started without a login answers that it has none.
+  assert.equal((await post({ origin: `http://${open.host}`, 'content-type': 'application/json' })).status, 503);
   const big = 'x'.repeat(64 * 1024);
   assert.equal((await post({ origin: `http://${open.host}`, 'content-type': 'application/json' }, big)).status, 413);
   // The same body without a declared length: the streaming bound refuses it.
