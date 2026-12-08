@@ -69,7 +69,7 @@ jobs:
       # Advisory: a finding is not caused by the change under review, and the
       # action needs the repository's Dependency graph setting enabled.
       - name: Dependency review (advisory)
-        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         continue-on-error: true
 
   compatibility-oldest:
