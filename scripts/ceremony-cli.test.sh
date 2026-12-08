@@ -5,7 +5,7 @@
 # the mode, the rules' lane, the effective lane and every fired rule, as text,
 # as JSON and as one line on a Bead's note; and the code-identifier NOTE of
 # `nogg validate` (TASK-CER-005), on only when the mode is not `always-full`.
-# Offline: a throwaway repository and a stub `bd` on PATH that records its argv.
+# Offline: a throwaway repository and a stub `bd` on PATH that records its argv, and a stub `dolt`.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,6 +38,9 @@ cat > "$work/bin/bd" <<STUB
 exit 0
 STUB
 chmod +x "$work/bin/bd"
+# `validate` requires `dolt` on PATH and never calls it here; CI has none.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/bin/dolt"
+chmod +x "$work/bin/dolt"
 export PATH="$work/bin:$PATH"
 
 repo="$work/repo"
