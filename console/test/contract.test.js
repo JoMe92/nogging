@@ -101,9 +101,15 @@ test('the Console runs on the standard library alone', () => {
   const pkg = JSON.parse(read(join(CONSOLE_DIR, 'package.json')));
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.dependencies, undefined);
+  // Every static `from '…'` (one line or many) and every dynamic import() names a node:
+  // built-in or a relative file.
   for (const file of SOURCE) {
-    for (const match of read(file).matchAll(/^import .* from '([^']+)';$/gm)) {
-      assert.ok(match[1].startsWith('node:') || match[1].startsWith('.'), `${rel(file)} imports ${match[1]}`);
+    const text = read(file);
+    for (const match of text.matchAll(/\bfrom\s+(['"])([^'"]+)\1|\bimport\s*\(\s*(['"])([^'"]+)\3|^\s*import\s+(['"])([^'"]+)\5/gm)) {
+      const name = match[2] ?? match[4] ?? match[6];
+      assert.ok(name.startsWith('node:') || name.startsWith('.'), `${rel(file)} imports ${name}`);
     }
+    assert.doesNotMatch(text, /\bimport\s*\(\s*[^'"\s]/, `${rel(file)} imports a computed name`);
+    assert.doesNotMatch(text, /\brequire\s*\(/, `${rel(file)} uses require()`);
   }
 });

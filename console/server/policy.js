@@ -12,6 +12,7 @@ export const LIMITS = Object.freeze({
   headersTimeoutMs: 10_000,
   requestTimeoutMs: 15_000,
   keepAliveTimeoutMs: 5_000,
+  checkIntervalMs: 1_000,       // how often node:http enforces the two timeouts above
 });
 
 export const LOGIN_PATH = '/api/v1/login';
@@ -92,7 +93,7 @@ export function checkMethod(method, pathname, headers) {
     }
     return { ok: true };
   }
-  const allow = pathname === LOGIN_PATH ? 'GET, HEAD, POST' : 'GET, HEAD';
+  const allow = pathname === LOGIN_PATH ? 'POST' : 'GET, HEAD';
   return { ...refuse(405, 'method_not_allowed', `${method} is not allowed here`), allow };
 }
 

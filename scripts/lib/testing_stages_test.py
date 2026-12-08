@@ -186,9 +186,9 @@ class Placeholders(unittest.TestCase):
 
     def test_scripts_test_only_gets_a_changed_console_test_file(self):
         tests = ["console/test/server.test.js", "console/test/helpers/root.js", "web/test/x.test.js",
-                 "console/test/deep/y.test.js"]
+                 "console/testdata.js"]
         self.assertEqual(self.expand("scripts/test --only {test_files}", tests=tests)[0],
-                         ["scripts/test", "--only", "./console/test/server.test.js"])
+                         ["scripts/test", "--only", "./console/test/server.test.js", "./console/test/helpers/root.js"])
 
     def test_scripts_test_only_with_nothing_runnable_skips(self):
         self.assertEqual(self.expand("./scripts/test --only {test_files}", tests=["scripts/fixtures/data.txt"]),

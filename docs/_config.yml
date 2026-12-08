@@ -242,7 +242,7 @@ defaults:
       path: "console.md"
     values:
       parent: Guides
-      nav_order: 12
+      nav_order: 14
       description: The Nogging Console - a browser view of every agent in this repository, on loopback, behind a login, reading Nogging only through nogg api.
   - scope:
       path: "pi-extensions.md"

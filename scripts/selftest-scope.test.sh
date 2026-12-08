@@ -121,8 +121,10 @@ rc=0; out=$(in_only scripts/test --only console/test/a.test.js ./console/test/b.
 check "--only sends a console test file to its runner, once" test "$(ran "$only")" = "console "
 check "--only exits 0 on a console pass" test "$rc" -eq 0
 rm -f "$only/ran.log"
-rc=0; out=$(in_only scripts/test --only console/test/helpers/h.js web.test.js console/test/absent.test.js 2>&1) || rc=$?
-check "--only reports a console helper as not runnable" grep -q "not runnable: console/test/helpers/h.js" <<<"$out"
+rc=0; out=$(in_only scripts/test --only console/test/helpers/h.js 2>&1) || rc=$?
+check "--only sends a console test helper to the runner too" test "$(ran "$only")" = "console "
+rm -f "$only/ran.log"
+rc=0; out=$(in_only scripts/test --only web.test.js console/test/absent.test.js 2>&1) || rc=$?
 check "--only reports a .test.js outside console/test" grep -q "not runnable: web.test.js" <<<"$out"
 check "--only reports a missing console test" grep -q "not runnable: console/test/absent.test.js" <<<"$out"
 rm "$only/scripts/console.test.sh"

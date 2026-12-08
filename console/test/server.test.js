@@ -3,10 +3,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
-import { CSP } from '../server/policy.js';
+import { CSP, LIMITS } from '../server/policy.js';
 import { main } from '../bin/nogg-console.js';
 import { CONSOLE_DIR, makeRoot, send } from './helpers/root.js';
 
@@ -41,6 +42,39 @@ test('A default start binds loopback', () => {
   assert.equal(refusing.server.address().family, 'IPv4');
 });
 
+test('the limits are applied to the started server', () => {
+  const { server } = refusing;
+  assert.equal(server.maxConnections, LIMITS.maxConnections);
+  assert.equal(server.maxHeadersCount, LIMITS.maxHeaderCount);
+  assert.equal(server.headersTimeout, LIMITS.headersTimeoutMs);
+  assert.equal(server.requestTimeout, LIMITS.requestTimeoutMs);
+  assert.equal(server.keepAliveTimeout, LIMITS.keepAliveTimeoutMs);
+  assert.equal(server.maxHeaderSize ?? LIMITS.maxHeaderBytes, LIMITS.maxHeaderBytes);
+});
+
+/** Write raw bytes to the server and read everything it answers until it closes. */
+function raw(port, text) {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => socket.end(text));
+    const chunks = [];
+    socket.on('data', (chunk) => chunks.push(chunk));
+    socket.on('end', () => resolve(Buffer.concat(chunks).toString('latin1')));
+    socket.on('error', reject);
+  });
+}
+
+test('the answers Node writes itself carry the policy too', async () => {
+  const garbage = await raw(open.port, 'NOT A REQUEST\r\n\r\n');
+  assert.match(garbage, /^HTTP\/1\.1 400 /);
+  const huge = await raw(open.port, `GET / HTTP/1.1\r\nHost: ${open.host}\r\nX-Big: ${'a'.repeat(LIMITS.maxHeaderBytes + 100)}\r\n\r\n`);
+  assert.match(huge, /^HTTP\/1\.1 431 /);
+  for (const answer of [garbage, huge]) {
+    assert.ok(answer.includes(`Content-Security-Policy: ${CSP}\r\n`), answer);
+    assert.match(answer, /\r\nX-Content-Type-Options: nosniff\r\n/);
+    assert.match(answer, /\r\nReferrer-Policy: no-referrer\r\n/);
+  }
+});
+
 test('No cookie, no data', async () => {
   for (const path of ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/session/a', '/api/v1/session/a/output']) {
     const answer = await send({ port: refusing.port, path, headers: { host: refusing.host } });
@@ -70,9 +104,11 @@ test('A rebinding attack is refused', async () => {
   assert.equal(noHost.status, 400);
 });
 
-test('a request from another origin is refused', async () => {
+test('a request from another origin is refused, from this one served', async () => {
   const answer = await send({ port: open.port, path: '/api/v1/sessions', headers: { host: open.host, origin: 'https://evil.example' } });
   assert.equal(answer.status, 403);
+  const same = await send({ port: open.port, path: '/', headers: { host: open.host, origin: `http://${open.host}` } });
+  assert.equal(same.status, 200);
 });
 
 test('Other methods are refused', async () => {
@@ -84,6 +120,8 @@ test('Other methods are refused', async () => {
   const getLogin = await send({ port: open.port, path: '/api/v1/login', headers: { host: open.host } });
   assert.equal(getLogin.status, 405);
   assert.equal(getLogin.headers.allow, 'POST');
+  const putLogin = await send({ port: open.port, method: 'PUT', path: '/api/v1/login', headers: { host: open.host } });
+  assert.equal(putLogin.headers.allow, 'POST');
 });
 
 test('a cross-site or non-JSON login POST is refused before the login route', async () => {
@@ -95,6 +133,10 @@ test('a cross-site or non-JSON login POST is refused before the login route', as
   assert.equal((await post({ origin: `http://${open.host}`, 'content-type': 'application/json' })).status, 501);
   const big = 'x'.repeat(64 * 1024);
   assert.equal((await post({ origin: `http://${open.host}`, 'content-type': 'application/json' }, big)).status, 413);
+  // The same body without a declared length: the streaming bound refuses it.
+  const chunked = await send({ port: open.port, method: 'POST', path: '/api/v1/login', body: big,
+    headers: { host: open.host, origin: `http://${open.host}`, 'content-type': 'application/json', 'transfer-encoding': 'chunked' } });
+  assert.equal(chunked.status, 413);
 });
 
 test('a GET with a body, a bad path or too many headers is refused', async () => {

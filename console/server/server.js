@@ -4,7 +4,7 @@
 // A route is one file under routes/; this module owns no page or data of its own.
 import { createServer } from 'node:http';
 import {
-  LIMITS, checkHostAndOrigin, checkMethod, errorBody, expectedHost, requestPath,
+  BASE_HEADERS, LIMITS, checkHostAndOrigin, checkMethod, errorBody, expectedHost, requestPath,
   responseHeaders, tooManyHeaders,
 } from './policy.js';
 import { ROUTES } from './routes/index.js';
@@ -35,7 +35,12 @@ import { createSessionCheck } from './auth.js';
  */
 export function createConsoleServer({ address, port, assets, sessionCheck = createSessionCheck(), routes = ROUTES, deps = {} }) {
   let host = expectedHost(address, port);
-  const server = createServer({ maxHeaderSize: LIMITS.maxHeaderBytes }, (req, res) => {
+  const server = createServer({
+    maxHeaderSize: LIMITS.maxHeaderBytes,
+    // Node checks the header and request timeouts on this interval (30 s by default), so
+    // without it a slow client would hold a connection for 30 s, not headersTimeoutMs.
+    connectionsCheckingInterval: LIMITS.checkIntervalMs,
+  }, (req, res) => {
     handle(req, res).catch(() => {
       if (!res.headersSent) {
         res.writeHead(500, responseHeaders('/api/', { 'Content-Type': 'application/json' }));
@@ -50,6 +55,17 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
   server.headersTimeout = LIMITS.headersTimeoutMs;
   server.requestTimeout = LIMITS.requestTimeoutMs;
   server.keepAliveTimeout = LIMITS.keepAliveTimeoutMs;
+  // The answers Node would write itself (a parse error, a timeout, oversized headers) carry
+  // the policy headers too.
+  server.on('clientError', (error, socket) => {
+    if (!socket.writable || error.code === 'ECONNRESET') {
+      socket.destroy();
+      return;
+    }
+    const [status, reason] = CLIENT_ERRORS[error.code] ?? [400, 'Bad Request'];
+    const headers = { ...BASE_HEADERS, 'Cache-Control': 'no-store', 'Content-Length': '0', Connection: 'close' };
+    socket.end(`HTTP/1.1 ${status} ${reason}\r\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
+  });
 
   async function handle(req, res) {
     const method = req.method || '';
@@ -58,7 +74,8 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
       res.end(method === 'HEAD' ? undefined : body);
     };
     const refuse = (status, pathname, code, message, headers = {}) =>
-      reply(status, pathname, errorBody(code, message), { 'Content-Type': 'application/json', ...headers });
+      reply(status, pathname, errorBody(code, message),
+        { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
 
     if (tooManyHeaders(req.rawHeaders)) return refuse(431, '/api/', 'too_many_headers', 'too many header lines');
     const pathname = requestPath(req.url);
@@ -134,6 +151,11 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
     },
   };
 }
+
+const CLIENT_ERRORS = {
+  ERR_HTTP_REQUEST_TIMEOUT: [408, 'Request Timeout'],
+  HPE_HEADER_OVERFLOW: [431, 'Request Header Fields Too Large'],
+};
 
 function hasBody(req) {
   const length = req.headers['content-length'];

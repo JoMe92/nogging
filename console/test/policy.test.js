@@ -41,7 +41,7 @@ test('method rules: GET and HEAD everywhere, POST on login only', () => {
     assert.equal(verdict.status, 405, method);
     assert.equal(verdict.allow, 'GET, HEAD');
   }
-  assert.equal(checkMethod('PUT', LOGIN_PATH, {}).allow, 'GET, HEAD, POST');
+  assert.equal(checkMethod('PUT', LOGIN_PATH, {}).allow, 'POST');
 });
 
 test('a login POST needs an Origin and a JSON body', () => {
