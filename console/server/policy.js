@@ -1,0 +1,142 @@
+// The request and response policy of design Decision 4, as pure functions: which Host and
+// Origin a request may carry, which methods a path takes, the limits, and the headers every
+// answer carries. server.js applies them; nothing here touches a socket or a clock.
+
+/** The limits of one Console process. Event streams get their own cap (server/live.js). */
+export const LIMITS = Object.freeze({
+  maxBodyBytes: 16 * 1024,      // the only body is the login POST, a few dozen bytes
+  maxUrlBytes: 2048,
+  maxHeaderBytes: 8 * 1024,     // node:http maxHeaderSize
+  maxHeaderCount: 48,
+  maxConnections: 32,
+  headersTimeoutMs: 10_000,
+  requestTimeoutMs: 15_000,
+  keepAliveTimeoutMs: 5_000,
+});
+
+export const LOGIN_PATH = '/api/v1/login';
+
+export const CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+  "require-trusted-types-for 'script'",
+].join('; ');
+
+/** Headers on every answer, page, asset, API and error alike. */
+export const BASE_HEADERS = Object.freeze({
+  'Content-Security-Policy': CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+});
+
+/** Extra headers on an API answer: nothing under /api/ is ever cached. */
+export const API_HEADERS = Object.freeze({ 'Cache-Control': 'no-store' });
+
+/**
+ * The one Host value the Console answers: the bound literal address and port. An IPv6
+ * address is bracketed, as a browser sends it.
+ * @param {string} address
+ * @param {number} port
+ */
+export function expectedHost(address, port) {
+  return address.includes(':') ? `[${address}]:${port}` : `${address}:${port}`;
+}
+
+/**
+ * The verdict on a request's Host and Origin, before anything else is looked at.
+ * @param {{host?: string, origin?: string}} headers lower-case header values
+ * @param {string} host the expectedHost() value
+ * @returns {{ok: true} | {ok: false, status: number, code: string, message: string}}
+ */
+export function checkHostAndOrigin(headers, host) {
+  const given = headers.host;
+  if (typeof given !== 'string' || given === '') {
+    return refuse(400, 'bad_host', 'the request names no Host');
+  }
+  if (given !== host) {
+    // A DNS-rebinding page reaches this socket under its own name; 421 says "not this server".
+    return refuse(421, 'wrong_host', 'this Console answers only its own address');
+  }
+  const origin = headers.origin;
+  if (origin !== undefined && origin !== `http://${host}`) {
+    return refuse(403, 'wrong_origin', 'a request from another origin is refused');
+  }
+  return { ok: true };
+}
+
+/**
+ * Method rules: GET and HEAD everywhere; POST only on the login path, with a JSON body and
+ * an Origin that names this Console (checkHostAndOrigin already compared its value).
+ * @param {string} method
+ * @param {string} pathname
+ * @param {{origin?: string, 'content-type'?: string}} headers
+ * @returns {{ok: true} | {ok: false, status: number, code: string, message: string, allow?: string}}
+ */
+export function checkMethod(method, pathname, headers) {
+  if (method === 'GET' || method === 'HEAD') return { ok: true };
+  if (method === 'POST' && pathname === LOGIN_PATH) {
+    if (headers.origin === undefined) {
+      return refuse(403, 'origin_required', 'a login needs an Origin header');
+    }
+    if (!isJson(headers['content-type'])) {
+      return refuse(415, 'json_required', 'a login takes a JSON body');
+    }
+    return { ok: true };
+  }
+  const allow = pathname === LOGIN_PATH ? 'GET, HEAD, POST' : 'GET, HEAD';
+  return { ...refuse(405, 'method_not_allowed', `${method} is not allowed here`), allow };
+}
+
+/** True for `application/json`, with or without parameters. */
+export function isJson(contentType) {
+  if (typeof contentType !== 'string') return false;
+  return contentType.split(';')[0].trim().toLowerCase() === 'application/json';
+}
+
+/**
+ * The request target's path, or null when it is not a plain absolute path of bounded size:
+ * no absolute-form URL, no `..` segment, no backslash, no NUL.
+ * @param {string} url
+ */
+export function requestPath(url) {
+  if (typeof url !== 'string' || url.length === 0 || url.length > LIMITS.maxUrlBytes) return null;
+  if (!url.startsWith('/') || url.startsWith('//')) return null;
+  const pathname = url.split(/[?#]/, 1)[0];
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (/[\\\0]/.test(decoded) || decoded.split('/').includes('..')) return null;
+  return pathname;
+}
+
+/** True when a request carries more header lines than the Console reads. */
+export function tooManyHeaders(rawHeaders) {
+  return rawHeaders.length / 2 > LIMITS.maxHeaderCount;
+}
+
+/** The headers of an answer: the base set, plus no-store under /api/. */
+export function responseHeaders(pathname, extra = {}) {
+  const api = pathname === '/api' || pathname.startsWith('/api/');
+  return { ...BASE_HEADERS, ...(api ? API_HEADERS : {}), ...extra };
+}
+
+/** The JSON body of a refusal or an error. */
+export function errorBody(code, message) {
+  return JSON.stringify({ error: { code, message } });
+}
+
+function refuse(status, code, message) {
+  return { ok: false, status, code, message };
+}

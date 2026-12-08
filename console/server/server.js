@@ -1,0 +1,165 @@
+// The Console's HTTP server, on the Node standard library only. Every request passes the
+// checks of policy.js in a fixed order before a route sees it:
+//   header count -> request path -> Host and Origin -> method -> route -> session check -> body.
+// A route is one file under routes/; this module owns no page or data of its own.
+import { createServer } from 'node:http';
+import {
+  LIMITS, checkHostAndOrigin, checkMethod, errorBody, expectedHost, requestPath,
+  responseHeaders, tooManyHeaders,
+} from './policy.js';
+import { ROUTES } from './routes/index.js';
+import { createSessionCheck } from './auth.js';
+
+/**
+ * @typedef {object} RouteContext
+ * @property {import('node:http').IncomingMessage} req
+ * @property {import('node:http').ServerResponse} res
+ * @property {string} pathname
+ * @property {object} params what the route's match() returned
+ * @property {{id: string} | null} session the session check's session, on an `auth` route
+ * @property {Buffer | null} body the request body of a POST, already bounded
+ * @property {Map<string, {body: Buffer, type: string}>} assets
+ * @property {object} deps whatever serve() hands the routes (the nogg client, sources)
+ * @property {(status: number, body: string | Buffer, headers?: object) => void} send
+ * @property {(status: number, value: unknown, headers?: object) => void} sendJson
+ */
+
+/**
+ * @param {object} options
+ * @param {string} options.address the literal address to bind
+ * @param {number} options.port 0 picks a free port (tests)
+ * @param {Map<string, {body: Buffer, type: string}>} options.assets from assets.js
+ * @param {import('./auth.js').SessionCheck} [options.sessionCheck]
+ * @param {ReadonlyArray<object>} [options.routes]
+ * @param {object} [options.deps]
+ */
+export function createConsoleServer({ address, port, assets, sessionCheck = createSessionCheck(), routes = ROUTES, deps = {} }) {
+  let host = expectedHost(address, port);
+  const server = createServer({ maxHeaderSize: LIMITS.maxHeaderBytes }, (req, res) => {
+    handle(req, res).catch(() => {
+      if (!res.headersSent) {
+        res.writeHead(500, responseHeaders('/api/', { 'Content-Type': 'application/json' }));
+        res.end(errorBody('internal', 'the Console failed to answer this request'));
+      } else {
+        res.destroy();
+      }
+    });
+  });
+  server.maxHeadersCount = LIMITS.maxHeaderCount;
+  server.maxConnections = LIMITS.maxConnections;
+  server.headersTimeout = LIMITS.headersTimeoutMs;
+  server.requestTimeout = LIMITS.requestTimeoutMs;
+  server.keepAliveTimeout = LIMITS.keepAliveTimeoutMs;
+
+  async function handle(req, res) {
+    const method = req.method || '';
+    const reply = (status, pathname, body, headers = {}) => {
+      res.writeHead(status, responseHeaders(pathname, headers));
+      res.end(method === 'HEAD' ? undefined : body);
+    };
+    const refuse = (status, pathname, code, message, headers = {}) =>
+      reply(status, pathname, errorBody(code, message), { 'Content-Type': 'application/json', ...headers });
+
+    if (tooManyHeaders(req.rawHeaders)) return refuse(431, '/api/', 'too_many_headers', 'too many header lines');
+    const pathname = requestPath(req.url);
+    if (pathname === null) return refuse(400, '/api/', 'bad_path', 'the request path is not allowed');
+
+    const where = checkHostAndOrigin(req.headers, host);
+    if (!where.ok) return refuse(where.status, pathname, where.code, where.message);
+
+    const how = checkMethod(method, pathname, req.headers);
+    if (!how.ok) return refuse(how.status, pathname, how.code, how.message, how.allow ? { Allow: how.allow } : {});
+
+    let route = null;
+    let params = null;
+    for (const candidate of routes) {
+      params = candidate.match(pathname, assets);
+      if (params) {
+        route = candidate;
+        break;
+      }
+    }
+    if (!route) return refuse(404, pathname, 'not_found', 'nothing is served here');
+    if (!route.methods.includes(method)) {
+      return refuse(405, pathname, 'method_not_allowed', `${method} is not allowed here`, { Allow: route.methods.join(', ') });
+    }
+
+    let session = null;
+    if (route.auth) {
+      const verdict = sessionCheck.check(req);
+      if (!verdict.ok) return refuse(verdict.status, pathname, verdict.code, verdict.message);
+      session = verdict.session;
+    }
+
+    let body = null;
+    if (method === 'POST') {
+      body = await readBody(req);
+      if (body === null) {
+        return refuse(413, pathname, 'too_large', `a request body holds at most ${LIMITS.maxBodyBytes} bytes`,
+          { Connection: 'close' });
+      }
+    } else if (hasBody(req)) {
+      return refuse(400, pathname, 'unexpected_body', `${method} takes no body`);
+    }
+
+    /** @type {RouteContext} */
+    const ctx = {
+      req, res, pathname, params, session, body, assets, deps,
+      send: (status, payload, headers = {}) => reply(status, pathname, payload, headers),
+      sendJson: (status, value, headers = {}) =>
+        reply(status, pathname, JSON.stringify(value), { 'Content-Type': 'application/json', ...headers }),
+    };
+    await route.handle(ctx);
+  }
+
+  return {
+    server,
+    /** @returns {Promise<{address: string, port: number}>} */
+    listen() {
+      return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen({ host: address, port, exclusive: true }, () => {
+          server.off('error', reject);
+          const bound = server.address();
+          host = expectedHost(address, bound.port);
+          resolve({ address, port: bound.port });
+        });
+      });
+    },
+    close() {
+      return new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+    },
+  };
+}
+
+function hasBody(req) {
+  const length = req.headers['content-length'];
+  return req.headers['transfer-encoding'] !== undefined || (length !== undefined && length !== '0');
+}
+
+/** The body, or null once it passes the size limit (the rest is not read). */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > LIMITS.maxBodyBytes) {
+      resolve(null);
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > LIMITS.maxBodyBytes) {
+        req.pause();
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
