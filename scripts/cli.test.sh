@@ -420,14 +420,82 @@ check "refuses outside a git repo" [ "$rc" -ne 0 ]
 # npx install. Pack the package and install from the extracted copy.
 if command -v npm >/dev/null 2>&1; then
   pack="$work/pack"; mkdir -p "$pack"
-  if ( cd "$root" && npm pack --pack-destination "$pack" >/dev/null 2>&1 ); then
+  if ( cd "$root" && npm_config_cache="$work/npm-cache" npm pack --pack-destination "$pack" >/dev/null 2>&1 ); then
     tgz=$(find "$pack" -name '*.tgz' | head -1)
     tar -xzf "$tgz" -C "$pack"
     pkg="$pack/package"
     packrepo="$work/packinstall"; mkdir -p "$packrepo"; git -C "$packrepo" init -q
+    mkdir -p "$packrepo/.claude" "$packrepo/.agents/skills/user-skill" "$packrepo/scripts/hooks"
+    cat > "$packrepo/.claude/settings.json" <<'JSON'
+{"userSetting": "keep", "hooks": {
+  "PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "echo user-hook"}]}],
+  "Notification": [{"hooks": [{"type": "command", "command": "echo user-notification"}]}]}}
+JSON
+    printf '{"user-first": {"Stop": []}, "nogging-guard": {"enabled": false}, "user-last": {"PreToolUse": []}}\n' \
+      > "$packrepo/.agents/hooks.json"
+    printf '# user skill\n' > "$packrepo/.agents/skills/user-skill/SKILL.md"
+    printf '# user hook\n' > "$packrepo/scripts/hooks/user-hook"
+    user_content_kept() { # <expected .agents/hooks.json keys>
+      [ "$(cat "$packrepo/.agents/skills/user-skill/SKILL.md")" = "# user skill" ] || return 1
+      [ "$(cat "$packrepo/scripts/hooks/user-hook")" = "# user hook" ] || return 1
+      python3 - "$packrepo" "$1" <<'PY'
+import json, pathlib, sys
+root, keys = pathlib.Path(sys.argv[1]), sys.argv[2].split()
+hooks = json.loads((root / ".agents/hooks.json").read_text())
+assert list(hooks) == keys, list(hooks)
+assert hooks["user-first"] == {"Stop": []} and hooks["user-last"] == {"PreToolUse": []}
+settings = json.loads((root / ".claude/settings.json").read_text())
+assert settings["userSetting"] == "keep"
+for event, command in (("PreToolUse", "echo user-hook"), ("Notification", "echo user-notification")):
+    assert any(h.get("command") == command for e in settings["hooks"][event] for h in e["hooks"]), event
+PY
+    }
     rc=0
     ( cd "$packrepo" && node "$pkg/bin/cli.js" init --no-beads --no-systemd >/dev/null 2>&1 ) || rc=$?
     check "packed install succeeds"                 [ "$rc" -eq 0 ]
+    check "packed install keeps user hooks and skills" \
+      user_content_kept "user-first nogging-guard user-last nogging-observability"
+
+    # Every executable in the package installs executable (#263).
+    not_exec=$(cd "$pkg" && node - "$packrepo" <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const target = process.argv[2];
+const manifest = require(path.resolve('bin/lib/manifest'));
+const isExec = (file) => (fs.statSync(file).mode & 0o111) !== 0;
+const bad = new Set();
+const walk = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = `${dir}/${e.name}`;
+    const dest = path.join(target, rel);
+    if (e.isDirectory()) walk(rel);
+    else if (e.isFile() && isExec(rel) && fs.existsSync(dest) && !isExec(dest)) bad.add(rel);
+  }
+};
+for (const rel of manifest.verbatim) if (isExec(rel) && !isExec(path.join(target, rel))) bad.add(rel);
+for (const dir of manifest.verbatimDirs) walk(dir.from);
+for (const rel of manifest.executable) if (!isExec(path.join(target, rel))) bad.add(rel);
+process.stdout.write([...bad].join('\n'));
+NODE
+)
+    check "every executable packaged file installs executable${not_exec:+ (not: $not_exec)}" [ -z "$not_exec" ]
+
+    # A legacy v1.x install (.specforge/ state root, no recorder, no installed
+    # manifest) migrates in place and gets an executable recorder.
+    legacy="$work/legacy"; mkdir -p "$legacy/.specforge/launch-profiles" "$legacy/.specforge/state"
+    git -C "$legacy" init -q
+    printf 'legacy launch profile\n' > "$legacy/.specforge/launch-profiles/trusted.json"
+    printf 'legacy state\n' > "$legacy/.specforge/state/owner"
+    printf '{"name": "legacy", "specforge_version": "1.6.0"}\n' > "$legacy/.specforge/config.json"
+    rc=0
+    ( cd "$legacy" && node "$pkg/bin/cli.js" update --no-beads --no-hooks --no-systemd >/dev/null 2>&1 ) || rc=$?
+    check "legacy update exits 0" [ "$rc" -eq 0 ]
+    check "legacy update removes .specforge/" test ! -e "$legacy/.specforge"
+    check "migrated config records the running version under the new key" \
+      node -e "const c=require('$legacy/.nogging/config.json'); process.exit(c.nogging_version==='$expected_version' && !('specforge_version' in c) ? 0 : 1)"
+    check "migration keeps launch profiles and state" \
+      test -f "$legacy/.nogging/launch-profiles/trusted.json" -a -f "$legacy/.nogging/state/owner"
+    check "legacy update creates the recorder executable" test -x "$legacy/scripts/session-pty-recorder"
 
     # --- package "files" list validation (design Decision 6) ---------------
     # Every module the installer requires must be inside the tarball, else the
@@ -524,6 +592,8 @@ NODE
     ( cd "$packrepo" && node "$pkg2/bin/cli.js" remove >/dev/null 2>&1 ) || rc=$?
     check "packed remove exits 0" [ "$rc" -eq 0 ]
     check "remove deletes the installed manifest" test ! -e "$manifest"
+    check "remove keeps user hooks and skills" user_content_kept "user-first user-last"
+    check "remove deletes the installed nogging skills" test ! -e "$packrepo/.agents/skills/nogging-plan/SKILL.md"
     # remove deletes files, as for every verbatim tree; empty directories may remain.
     check "remove deletes the Pi extension home" \
       [ -z "$(find "$packrepo/.pi/nogging" -type f 2>/dev/null | head -1)" ]
@@ -532,7 +602,7 @@ NODE
     check "remove deletes .nogging-new and .orig leftovers" \
       [ -z "$(find "$packrepo" \( -name '*.nogging-new' -o -name '*.orig' \) -not -path '*/.git/*' | head -1)" ]
   else
-    echo "ok   - packed-install check skipped (npm pack failed)"
+    check "npm pack succeeds" false
   fi
 else
   echo "ok   - packed-install check skipped (npm not installed)"

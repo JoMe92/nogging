@@ -73,8 +73,7 @@ try {
 
   check('identical content stays untouched and becomes the accepted baseline', () => {
     const f = fixture({ current: 'upstream\n', recorded: 'older', mode: 0o755 });
-    // Already executable: a matching file that lost the bit is repaired instead
-    // (scripts/installer-file-mode.test.sh).
+    // Already executable, so no mode repair applies.
     fs.chmodSync(f.dest, 0o755);
     const before = fs.statSync(f.dest);
     assert.strictEqual(f.run(), 'unchanged');
