@@ -113,6 +113,25 @@ rm -f "$only/ran.log" "$only/-rf.test.sh"
 (cd "$only/scripts" && ./test --only own.test.sh >/dev/null 2>&1)
 check "--only resolves a path from the calling directory" test "$(ran "$only")" = "own.test.sh "
 rm -f "$only/ran.log"
+# A Console test file runs through scripts/console.test.sh, once for any number of them.
+mkdir -p "$only/console/test/helpers"
+printf '#!/usr/bin/env bash\necho console >>ran.log\n' >"$only/scripts/console.test.sh"
+touch "$only/console/test/a.test.js" "$only/console/test/b.test.js" "$only/console/test/helpers/h.js" "$only/web.test.js"
+rc=0; out=$(in_only scripts/test --only console/test/a.test.js ./console/test/b.test.js 2>&1) || rc=$?
+check "--only sends a console test file to its runner, once" test "$(ran "$only")" = "console "
+check "--only exits 0 on a console pass" test "$rc" -eq 0
+rm -f "$only/ran.log"
+rc=0; out=$(in_only scripts/test --only console/test/helpers/h.js 2>&1) || rc=$?
+check "--only sends a console test helper to the runner too" test "$(ran "$only")" = "console "
+rm -f "$only/ran.log"
+rc=0; out=$(in_only scripts/test --only web.test.js console/test/absent.test.js 2>&1) || rc=$?
+check "--only reports a .test.js outside console/test" grep -q "not runnable: web.test.js" <<<"$out"
+check "--only reports a missing console test" grep -q "not runnable: console/test/absent.test.js" <<<"$out"
+rm "$only/scripts/console.test.sh"
+rc=0; out=$(in_only scripts/test --only console/test/a.test.js 2>&1) || rc=$?
+check "--only without the console runner reports the file" grep -q "not runnable: console/test/a.test.js" <<<"$out"
+rm -rf "$only/console" "$only/web.test.js" "$only/ran.log"
+
 rc=0; out=$(in_only scripts/test --only 2>&1) || rc=$?
 check "--only with no path is a usage error" test "$rc" -eq 2
 rc=0; out=$(in_only scripts/test --nonsense 2>&1) || rc=$?

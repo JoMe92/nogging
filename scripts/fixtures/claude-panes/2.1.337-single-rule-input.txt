@@ -1,0 +1,3 @@
+────────────────────────────────────────────────────────────────────────────────
+Invented scheduled status check
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
