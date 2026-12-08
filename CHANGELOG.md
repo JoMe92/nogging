@@ -23,6 +23,15 @@ and GitHub Releases for that history.
   live status, operator-terminal proof and this repository's unmanaged herdr
   agents. The API schemas and examples ship with Nogging. (SPEC-jd1n)
 
+- `nogg console` starts the Nogging Console, a separate Node.js component in `console/`
+  with no runtime dependency and no build step, in the foreground on `127.0.0.1:7480`. It
+  refuses a `nogg api` that does not speak its version, checks `Host`, `Origin`, method,
+  size, header count, connections and time on every request, sends a strict
+  Content-Security-Policy, refuses every data route until a login exists, and serves an
+  app shell with navigation, a theme switch and empty states. The installer ships
+  `console/` and `docs/console.md`, and `scripts/test --only` runs a changed
+  `console/test/*.test.js` through `scripts/console.test.sh`. See `docs/console.md`.
+  (SPEC-8s54)
 - The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
   default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
   minimum score. `nogg ceremony` prints the mode and limits in effect, and

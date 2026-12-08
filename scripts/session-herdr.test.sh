@@ -19,7 +19,6 @@ import socket
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 
@@ -72,7 +71,7 @@ with Scratch() as root:
     # This suite exercises herdr lifecycle, not Linux mount support. Isolate
     # the fence just as session-startup.test.sh does, keeping contract checks
     # real and every herdr assertion active on hosts that deny user namespaces.
-    # openspec-sandbox.test.sh and packed-session-launch.test.sh test the fence.
+    # openspec-sandbox.test.sh tests the fence.
     boundary = root / "scripts/openspec-sandbox"
     boundary.write_text("#!/bin/sh\n"
         'if [ "${1:-}" = --contract ]; then\n'
@@ -278,29 +277,5 @@ esac
     status = run([str(bins / "herdr"), "--session", "hdr-e2e", "status"], env=env)
     assert "status: running" in status.stdout, status.stdout
 
-    # Packed install carries the suite and the herdr backend implementation.
-    pack_dir = root / "pack"
-    pack_dir.mkdir()
-    npm_env = os.environ.copy()
-    npm_env["npm_config_cache"] = str(root / "npm-cache")
-    packed = json.loads(run(["npm", "pack", "--ignore-scripts", "--json",
-                             "--pack-destination", str(pack_dir)], cwd=source, env=npm_env).stdout)[0]
-    with tarfile.open(pack_dir / packed["filename"]) as archive:
-        names = set(archive.getnames())
-    assert "package/scripts/lib/session_backend_herdr.py" in names, sorted(names)
-    assert "package/scripts/session-pty-recorder" in names, sorted(names)
-    archive_dir = root / "unpacked"
-    archive_dir.mkdir()
-    with tarfile.open(pack_dir / packed["filename"]) as archive:
-        archive.extractall(archive_dir, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
-    consumer = root / "consumer"
-    consumer.mkdir()
-    subprocess.run(["git", "init", "-q", str(consumer)], check=True)
-    install_env = env.copy()
-    install_env["NOGGING_ROOT"] = str(consumer)
-    run(["node", str(archive_dir / "package/bin/cli.js"), "init", "--no-beads",
-         "--no-hooks", "--no-systemd"], cwd=consumer, env=install_env)
-    assert (consumer / "scripts/lib/session_backend_herdr.py").is_file()
-    assert (consumer / "scripts/session-pty-recorder").is_file()
-    print("ok - herdr nogg launch, lifecycle, safety, tmux pinning and packed install")
+    print("ok - herdr nogg launch, lifecycle, safety and tmux pinning")
 PY

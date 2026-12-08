@@ -21,12 +21,11 @@ grep -Fq "docs/compatibility.md" "$root/bin/lib/manifest.js" \
   || fail "compatibility guide is not installed"
 grep -Fq "compatibility baseline: Node 18/20/22, Python 3.9-3.13" "$root/scripts/nogg" \
   || fail "doctor does not expose the documented baseline"
-for version in 18 20 22; do
-  grep -Eq "node: \[18, 20, 22\]" "$root/.github/workflows/nogging-validate.yml" \
-    || fail "CI does not cover supported Node versions"
-done
-grep -Eq "python: \['3.9', '3.11', '3.13'\]" "$root/.github/workflows/nogging-validate.yml" \
-  || fail "CI does not cover supported Python versions"
+workflow="$root/.github/workflows/nogging-validate.yml"
+grep -Eq "node-version: 22" "$workflow" && grep -Eq "node-version: 18" "$workflow" \
+  || fail "CI does not cover the newest and oldest supported Node"
+grep -Eq "python-version: '3.9'" "$workflow" \
+  || fail "CI does not cover the oldest supported Python"
 
 # --- scripts/bootstrap pin consistency --------------------------------------
 # scripts/bootstrap hardcodes its own version pins (Decision 5, design.md):

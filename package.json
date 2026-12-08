@@ -38,6 +38,7 @@
     "templates/nogging-config.json",
     "templates/model-selection.json",
     "templates/openspec-project.md",
+    "templates/systemd/nogg-console.service.tmpl",
     "templates/systemd/nogg-loops.service.tmpl",
     "templates/systemd/nogg-loops.timer.tmpl",
     "templates/systemd/nogg-nightly.service.tmpl",
@@ -67,6 +68,7 @@
     "scripts/lib/dashboard_sources.py",
     "scripts/dashboard",
     "schemas",
+    "console",
     "scripts/lib/loop_schedule.py",
     "scripts/lib/loop_config.py",
     "scripts/lib/loop_state.py",
@@ -150,6 +152,7 @@
     "docs/token-usage.md",
     "docs/dashboard.md",
     "docs/console-api.md",
+    "docs/console.md",
     "docs/scheduled-loops.md",
     "docs/session-wake.md",
     "docs/test-control.md",
@@ -190,7 +193,7 @@
   "author": "Jonas (JoMe92)",
   "license": "ISC",
   "devDependencies": {
-    "@fission-ai/openspec": "^2.3.0"
+    "@fission-ai/openspec": "^1.14.3"
   },
   "overrides": {
     "cross-spawn": "^7.1.2"

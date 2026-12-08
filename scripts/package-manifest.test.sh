@@ -14,6 +14,16 @@ cd "$snapshot"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
+# The dashboard's fonts, licence and logo are copies: docs/assets is not packaged.
+for asset in \
+  fonts/OFL.txt fonts/poppins-latin-400-normal.woff2 fonts/poppins-latin-500-normal.woff2 \
+  fonts/poppins-latin-600-normal.woff2 fonts/poppins-latin-700-normal.woff2 \
+  images/apple-touch-icon.png images/favicon.svg images/nogging-mark.svg images/nogging-mark-dark.svg
+do
+  cmp "docs/assets/$asset" "scripts/dashboard/$asset" \
+    || fail "scripts/dashboard/$asset drifted from docs/assets/$asset"
+done
+
 node <<'NODE'
 const pkg = require('./package.json');
 const broad = new Set(['bin', 'docs', 'scripts', 'templates', '.agents']);

@@ -5660,6 +5660,20 @@ def console_api_command(verb, name=None):
         message = signals.clean_excerpt(str(exc), redact, limit=300) or "the API source failed"
         print(json.dumps(api.envelope(error={"code": "source_error", "message": message}), ensure_ascii=False))
         return 1
+def console_command(argv):
+    """`nogg console [args]`: exec the Nogging Console, a separate Node.js component, with the
+    canonical checkout as working directory; the Console asks that checkout's `nogg api` for
+    everything it shows. Every argument is the Console's own; this is only a passthrough."""
+    entry = Path(__file__).resolve().parents[1] / "console/bin/nogg-console.js"
+    if not entry.is_file():
+        raise RuntimeError(f"nogg console: {entry} is missing; reinstall with the Nogging installer's `update`")
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("nogg console needs Node.js 18 or newer on PATH")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.chdir(ORCHESTRATOR_HOME)
+    os.execv(node, [node, str(entry), *argv])
 def dashboard_command(args):
     """`nogg dashboard`: the foreground read-only web server."""
     # Set before any reader runs: a plain `bd` call could otherwise start Dolt, and
@@ -8335,6 +8349,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _PROMPT_RULE_RE = re.compile(r"^\s*─{10,}\s*$")
 _CLAUDE_PROMPT_RE = re.compile(r"^❯[ \u00a0]?")
 _CLAUDE_QUEUED_MESSAGES_RE = re.compile(r"^❯\s*Press up to edit queued messages$")
+_CLAUDE_PERMISSION_FOOTER_RE = re.compile(r"^⏵⏵\s+bypass permissions on(?:\s|$)")
 _CODEX_PROMPT_RE = re.compile(r"^›[ \u00a0]?")
 def _dim_segments(line):
     """Split one SGR-attributed line into (text, dim) runs."""
@@ -8357,6 +8372,12 @@ def _claude_prompt_input(pane):
     lines = pane.splitlines()
     plain = [_ANSI_RE.sub("", ln) for ln in lines]
     rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
+    # Claude Code 2.1.337 may omit the prompt glyph and closing rule. The
+    # anchored footer/frame identifies the composer; delivery still requires
+    # an exact match to the message before submitting it.
+    single_rule = _claude_single_rule_box_text(pane)
+    if single_rule is not None:
+        return ("input", single_rule) if single_rule else ("empty", "")
     if len(rules) < 2:
         return "unknown", ""
     top, bottom = rules[-2], rules[-1]
@@ -8564,11 +8585,26 @@ def _claude_prompt_input_without_attributes(pane):
         return "unknown", ""
     return ("unknown", "") if text else ("empty", "")
 
+def _claude_single_rule_box_text(pane):
+    """Return a Claude 2.1.337 single-rule composer body, if anchored."""
+    lines = pane.splitlines()
+    plain = [_ANSI_RE.sub("", ln) for ln in lines]
+    rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
+    footer = next((i for i in range(len(plain) - 1, -1, -1)
+                   if _CLAUDE_PERMISSION_FOOTER_RE.match(plain[i].strip())), None)
+    if (len(rules) == 1 and footer is not None and rules[0] < footer
+            and not any(line.strip() for line in plain[footer + 1:])):
+        return "\n".join(plain[i].strip() for i in range(rules[0] + 1, footer)).strip()
+    return None
+
 def _claude_prompt_box_text(pane):
     """Return framed Claude box contents, or None when the box is unclear."""
     lines = pane.splitlines()
     plain = [_ANSI_RE.sub("", ln) for ln in lines]
     rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
+    single_rule = _claude_single_rule_box_text(pane)
+    if single_rule is not None:
+        return single_rule
     if len(rules) < 2:
         return None
     top, bottom = rules[-2], rules[-1]
@@ -12796,6 +12832,9 @@ def main():
     tusy.add_argument("--json", action="store_true")
     tust = tusub.add_parser("status", help="usage store, collection and sync freshness")
     tust.add_argument("--json", action="store_true")
+    con = sub.add_parser("console", add_help=False, prefix_chars="\0",
+                         help="run the Nogging Console (console/bin/nogg-console.js); every argument is its own")
+    con.add_argument("console_args", nargs=argparse.REMAINDER)
     dash = sub.add_parser("dashboard", help="serve the read-only web dashboard in the foreground")
     dash.add_argument("--bind", default="127.0.0.1",
                       help="literal private address to listen on (default: 127.0.0.1); see --list-binds")
@@ -13150,6 +13189,8 @@ def main():
         code = console_api_command(args.verb, args.name)
         if code:
             sys.exit(code)
+    elif args.command == "console":
+        console_command(args.console_args)
     elif args.command == "dashboard":
         dashboard_command(args)
     elif args.command == "loop":

@@ -145,7 +145,7 @@ level, is in the [testing policy](testing-policy.md).
 
 Task text describes behaviour and how it is checked, not the code that will
 carry it. When the ceremony mode is not `always-full` (see
-[Configuration](configuration.md#ceremony); `./scripts/nogg ceremony` prints
+[Configuration](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#ceremony); `./scripts/nogg ceremony` prints
 the mode), `./scripts/nogg validate` prints a NOTE for each open task whose
 text names a code identifier: a call such as `parse_config()`, a `snake_case`
 or `CamelCase` name in backticks, or an `UPPER_CASE` constant. File paths,

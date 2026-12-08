@@ -26,6 +26,14 @@ The dashboard's assets are part of the npm package.
 | --- | --- | --- | --- |
 | Poppins 400, 500, 600 and 700, latin subset `woff2` under `scripts/dashboard/fonts/` | Copies of the files under `docs/assets/fonts/` described below | SIL Open Font License 1.1 | `Copyright 2020 The Poppins Project Authors`. The full license text ships next to the fonts in `scripts/dashboard/fonts/OFL.txt`. |
 
+## Console
+
+The Console's assets are part of the npm package.
+
+| Material | Origin | License | Notes |
+| --- | --- | --- | --- |
+| Poppins 400, 500, 600 and 700, latin subset `woff2` under `console/web/fonts/` | Copies of the files under `docs/assets/fonts/` described below | SIL Open Font License 1.1 | `Copyright 2020 The Poppins Project Authors`. The full license text ships next to the fonts in `console/web/fonts/OFL.txt`. |
+
 ## Documentation site
 
 The documentation site is built from `docs/` by GitHub Pages. Its assets are

@@ -5,7 +5,8 @@
 The mechanical subset of the acceptance procedure SHALL run in CI on every pull request and
 on every push to `main` and `develop`, with no LLM, no Beads backend, and no human input. It
 SHALL fail the build if install, validate, materialize, or the sync round-trip regresses. It
-SHALL run once per CI event, as its own job, and SHALL NOT be repeated by a script test.
+SHALL run once per CI event, as a step of the one required CI job, and SHALL NOT be repeated by
+a script test.
 
 #### Scenario: CI runs the mechanical subset
 

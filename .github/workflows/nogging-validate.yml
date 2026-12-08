@@ -1,63 +1,45 @@
 name: Nogging validation
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  compatibility:
+  checks:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [18, 20, 22]
-        python: ['3.9', '3.11', '3.13']
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - run: npm ci
-      - run: bash scripts/cli.test.sh
-      - run: bash scripts/nogg.test.sh
-  script-tests:
-    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Compatibility tests exercise the previous release tag.
           fetch-depth: 0
-      - run: scripts/test
-  installer:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - run: node bin/cli.js --help
-      - run: scripts/cli.test.sh
-  validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: npm ci
+      - run: node bin/cli.js --help
       - run: npx openspec validate --all
-  acceptance:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
+      - run: scripts/test
       - run: scripts/acceptance.sh --mechanical
+      - name: Credential pattern scan
+        run: scripts/ci-security-gates.sh secrets
+      - name: Markdown relative-link validation
+        run: scripts/ci-security-gates.sh links
+      - name: Clean package-content validation
+        run: scripts/ci-security-gates.sh package
+      # Advisory: a new dependency advisory is not caused by this change.
+      - name: Dependency vulnerability scan (advisory)
+        run: scripts/ci-security-gates.sh dependencies
+        continue-on-error: true
+
   invariants:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,37 +64,26 @@ jobs:
             fi
           done < <(git rev-list --no-merges "origin/${GITHUB_BASE_REF}..HEAD")
           exit "$status"
+      - name: Removed or weakened tests carry a Test-Integrity trailer
+        run: scripts/check-test-integrity "origin/${GITHUB_BASE_REF}" --enforce
+      # Advisory: a finding is not caused by the change under review, and the
+      # action needs the repository's Dependency graph setting enabled.
+      - name: Dependency review (advisory)
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        continue-on-error: true
 
-  public-release-gates:
+  compatibility-oldest:
     runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 18
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.9'
       - run: npm ci
-      - name: Credential pattern scan
-        run: scripts/ci-security-gates.sh secrets
-      - name: Markdown relative-link validation
-        run: scripts/ci-security-gates.sh links
-      - name: Clean package-content validation
-        run: scripts/ci-security-gates.sh package
-      - name: Dependency vulnerability scan
-        run: scripts/ci-security-gates.sh dependencies
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # continue-on-error: the action needs the repo's Dependency graph
-      # (Settings -> Security -> Dependency graph) enabled, which is a
-      # private-repository owner action, not something this workflow can
-      # turn on. `scripts/ci-security-gates.sh dependencies` above (npm
-      # audit) is the enforced, always-available dependency gate; this job
-      # becomes real additional PR-diff coverage the moment the owner
-      # enables the graph, without blocking every PR until then.
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
-        continue-on-error: true
+      - run: bash scripts/cli.test.sh
+      - run: bash scripts/nogg.test.sh

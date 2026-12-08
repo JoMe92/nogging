@@ -31,7 +31,7 @@ change the other, and keep the step order and tags in step.
 The mechanical subset (`scripts/acceptance.sh --mechanical`) needs only `git`,
 `node`, `bash` and coreutils — it stubs `bd` and `dolt` and needs no backend and
 no network. That subset also runs from `scripts/test` (via
-`scripts/acceptance.test.sh`) and as the `acceptance` CI job.
+`scripts/acceptance.test.sh`) and in the `checks` CI job.
 
 ## Procedure
 
@@ -203,7 +203,7 @@ no network. That subset also runs from `scripts/test` (via
 - **Do:** a person reviews the report and completes the `Signed-off-by:` line in
   a **separate** commit.
 - **Expected:** the change is considered accepted only once that signed commit
-  exists. A green `acceptance` CI job is necessary but not sufficient — the
+  exists. A green `checks` CI job is necessary but not sufficient — the
   `[A]` steps and this sign-off are the rest.
 
 ## What the mechanical harness covers
