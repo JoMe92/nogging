@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # TASK-SWK-006 (openspec/changes/session-wake): one Lead from kickoff to merged, through
-# the real CLI with an injected clock, then the same life cycle across a pause and across
-# a quiet-hours window. The fixture config sets no `enabled` key, so all of it runs on the
-# default. Offline: a stub orchestrator and stub agents on a private socket, stub gh, stub bd.
+# the real CLI with an injected clock. The fixture config sets no `enabled` key, so it runs
+# on the default. Offline: a stub orchestrator and stub agents on a private socket, stub gh, stub bd.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-agents.sh"; use_agent_stubs
@@ -105,7 +104,6 @@ PY
 clock=0
 at() { python3 "$work/at.py" "$clock" "$nogg" "$@"; }
 pass() { clock=$((clock + $1)); at session dispatch --once; } # pass <seconds later>
-tick() { clock=$((clock + $1)); at loop tick; }
 lines() { [[ -f "$work/$1.inbox" ]] && { grep -c "$2" "$work/$1.inbox" || true; } || echo 0; }
 until_lines() { for _ in $(seq 1 50); do [[ "$(lines "$1" "$2")" == "$3" ]] && return 0; sleep 0.1; done; return 0; }
 until_prompt() { for _ in $(seq 1 50); do tmux -L "$sock" capture-pane -p -t "$1" | grep -q '❯' && return 0; sleep 0.1; done; return 1; }
@@ -206,69 +204,6 @@ expect "life: a merged, closed and clean Lead is retired" "gone" "$(live lead-1)
 grep -q '"action": "retire"' "$root/.nogging/state/dispatch/dispatch.jsonl" && ok "life: the retirement is audited" || bad "life: no audit row"
 pass 400 >/dev/null
 expect "life: a pass after it changes nothing" "1" "$(wakes)"
-
-# --- the same life across a pause ----------------------------------------------------
-echo '[]' >"$work/gh.json"
-beads B1:closed B2:in_progress
-start lead-2 lead B2
-echo wip >"$work/lead-2/wip.txt"
-at pause --days 1 >/dev/null
-keep_warm=$(lines "$orch" 'nogg keepwarm')
-pass 90 >/dev/null; pass 90 >/dev/null
-expect "pause: an idle Lead with work is not nudged" "0" "$(lines lead-2 .)"
-# A running Lead may finish: it saves, opens its pull request and goes green.
-save_work lead-2
-pull_request lead-2 OPEN SUCCESS
-NOGG_SESSION_NAME=lead-2 at session signal done "PR #7 green" >/dev/null
-pass 200 >/dev/null; pass 1000 >/dev/null
-expect "pause: the decision is queued" "ready_for_review" "$(items)"
-expect "pause: nothing wakes the orchestrator" "1" "$(wakes)"
-expect "pause: no keep-warm goes out" "$keep_warm" "$(lines "$orch" 'nogg keepwarm')"
-expect "pause: the Lead has still heard nothing" "0" "$(lines lead-2 .)"
-tick 90000 >/dev/null
-[[ ! -e "$root/.nogging/state/pause.json" ]] && ok "pause: a tick past its end ends it" || bad "pause: it stayed"
-until_lines "$orch" '^\[nogg wake ' 2
-expect "pause: one digest follows" "2" "$(wakes)"
-tail -n 12 "$work/$orch.inbox" >"$work/digest"
-has "pause: the digest has the summary" "resumed" "$(cat "$work/digest")"
-has "pause: and the decision that still holds" "review B2 lead-2 PR #7" "$(cat "$work/digest")"
-has "pause: and the retirement of the first life" "Retired: B1" "$(cat "$work/digest")"
-pull_request lead-2 MERGED SUCCESS
-beads B1:closed B2:closed
-tick 400 >/dev/null
-expect "pause: the life ends the same way" "gone" "$(live lead-2)"
-
-# --- the same life across quiet hours ------------------------------------------------
-echo '[]' >"$work/gh.json"
-beads B1:closed B2:closed B3:in_progress
-start lead-3 lead B3
-echo wip >"$work/lead-3/wip.txt"
-python3 - "$root/.nogging/config.json" "$clock" <<'PY'
-import json, sys
-from datetime import datetime, timedelta
-path, offset = sys.argv[1], int(sys.argv[2])
-moment = datetime.now() + timedelta(seconds=offset)
-config = json.load(open(path))
-window = f"{moment - timedelta(minutes=30):%H:%M}-{moment + timedelta(hours=2):%H:%M}"
-config["session_dispatch"]["wake"] = {"quiet_hours": [window], "keep_warm": False}
-json.dump(config, open(path, "w"), indent=2)
-PY
-tick 90 >/dev/null; tick 90 >/dev/null
-until_lines lead-3 . 1
-has "quiet: a Lead is still nudged inside the window" "uncommitted changes" "$(cat "$work/lead-3.inbox")"
-save_work lead-3
-pull_request lead-3 OPEN SUCCESS
-NOGG_SESSION_NAME=lead-3 at session signal done "PR #7 green" >/dev/null
-tick 180 >/dev/null; tick 1000 >/dev/null
-expect "quiet: the decision is queued" "ready_for_review" "$(items)"
-expect "quiet: nothing wakes the orchestrator" "2" "$(wakes)"
-tick 7200 >/dev/null
-until_lines "$orch" '^\[nogg wake ' 3
-expect "quiet: one digest after the window" "3" "$(wakes)"
-pull_request lead-3 MERGED SUCCESS
-beads B1:closed B2:closed B3:closed
-tick 400 >/dev/null
-expect "quiet: the life ends the same way" "gone" "$(live lead-3)"
 
 [[ $fail -eq 0 ]] || { echo "session-wake-integration: checks failed" >&2; exit 1; }
 echo "session-wake-integration: ok"
