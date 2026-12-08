@@ -47,6 +47,20 @@ test('a silent nogg is stopped at the timeout', async () => {
   await assert.rejects(nogg.call('sessions'), { code: 'timeout' });
 });
 
+test('a grandchild holding the pipes delays an answer by the drain time only', async () => {
+  const { nogg } = client({ sessions: { stdout: doc({ data: { ok: true } }), grandchild: true } }, { drainMs: 100 });
+  const started = Date.now();
+  assert.deepEqual(await nogg.call('sessions'), { ok: true });
+  assert.ok(Date.now() - started < 3000, `answered after ${Date.now() - started} ms`);
+});
+
+test('the timeout bounds a call even when a grandchild holds the pipes', async () => {
+  const { nogg } = client({ sessions: { hang: true, grandchild: true } }, { timeoutMs: 200, killGraceMs: 100, drainMs: 100 });
+  const started = Date.now();
+  await assert.rejects(nogg.call('sessions'), { code: 'timeout' });
+  assert.ok(Date.now() - started < 3000, `rejected after ${Date.now() - started} ms`);
+});
+
 test('output beyond the cap is refused', async () => {
   const big = doc({ data: { pad: 'x'.repeat(4096) } });
   const { nogg } = client({ sessions: { stdout: big } }, { maxBytes: 1024 });
@@ -92,6 +106,24 @@ test('a stream refuses a line of another version and a stopped stream ends', asy
     handle.stop();
   });
   assert.equal(stopped.code, 'exited');
+});
+
+test('no event is delivered after a stream has ended on a bad line', async () => {
+  const good = JSON.stringify({ api_version: 1, type: 'snapshot' });
+  const { nogg } = client({ watch: { stdout: `${good}\nnot json\n${good}\n${good}\n` } });
+  const seen = [];
+  const error = await new Promise((resolve) => nogg.stream('watch', [], {
+    onEvent: (event) => seen.push(event.type),
+    onEnd: (failure) => { seen.push('end'); resolve(failure); },
+  }));
+  assert.equal(error.code, 'bad_output');
+  assert.deepEqual(seen, ['snapshot', 'end']);
+});
+
+test('an overlong stream line ends the stream', async () => {
+  const { nogg } = client({ watch: { stdout: 'x'.repeat(4096) } }, { maxLineBytes: 1024 });
+  const error = await new Promise((resolve) => nogg.stream('watch', [], { onEvent: () => {}, onEnd: resolve }));
+  assert.equal(error.code, 'output_too_large');
 });
 
 test('unwrap: exit 0 with data, 1 with an error document', () => {

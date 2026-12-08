@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A stub `scripts/nogg` for the Console's medium tests. It answers `nogg api <verb>` from
-// `<root>/stub.json` ({"<verb>": {"status": n, "stdout": "...", "hang": true}}), and otherwise
+// `<root>/stub.json` ({"<verb>": {"status": n, "stdout": "...", "hang": true, "grandchild": true}}),
+// and otherwise
 // prints the shared example of the published contract when it exists
 // (schemas/console-api/v1/examples/<verb>.json in this repository), or a built-in minimal
 // document. Every call is appended to `<root>/calls.log`, so a test can count processes.
@@ -20,6 +21,10 @@ if (command !== 'api') {
 }
 const config = existsSync(join(root, 'stub.json')) ? JSON.parse(readFileSync(join(root, 'stub.json'), 'utf8')) : {};
 const scripted = config[verb];
+if (scripted?.grandchild) {
+  // Something nogg started that keeps its standard output open after nogg itself ends.
+  require('node:child_process').spawn('sleep', ['5'], { stdio: ['ignore', 'inherit', 'inherit'] }).unref();
+}
 if (scripted?.hang) {
   setInterval(() => {}, 1000);
 } else if (scripted) {

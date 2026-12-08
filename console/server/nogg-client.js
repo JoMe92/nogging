@@ -14,6 +14,7 @@ export const DEFAULTS = Object.freeze({
   maxBytes: 4 * 1024 * 1024,
   maxLineBytes: 1024 * 1024,
   killGraceMs: 2_000,
+  drainMs: 500,     // how long the pipes may stay open after nogg itself has exited
 });
 
 /** A failed call: `code` is the API's error code or one of the client's own. */
@@ -56,7 +57,31 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   }
 
   /**
-   * One one-shot verb: resolves with the envelope's `data`, rejects with a NoggError.
+   * Call `done(status)` once the child is finished: on 'close', or `drainMs` after its 'exit'
+   * when something it started still holds its pipes. Then the pipes are destroyed, so a
+   * grandchild can delay an answer by at most `drainMs`, never hold it forever.
+   */
+  function whenFinished(child, done) {
+    let finished = false;
+    let drain = null;
+    const finish = (status) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(drain);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      done(status);
+    };
+    child.on('exit', (status) => {
+      drain = setTimeout(() => finish(status), settings.drainMs);
+    });
+    child.on('close', (status) => finish(status));
+    return finish;
+  }
+
+  /**
+   * One one-shot verb: resolves with the envelope's `data`, rejects with a NoggError. It
+   * settles within `timeoutMs + killGraceMs + drainMs`, whatever the child does.
    * @param {string} verb
    * @param {string[]} [args]
    * @param {{anyVersion?: boolean}} [options] only `version` reads a document of any version
@@ -82,13 +107,17 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       const timer = setTimeout(() => fail('timeout', `nogg api ${verb} gave no answer within ${settings.timeoutMs} ms`),
         settings.timeoutMs);
       child.stdout.on('data', (chunk) => {
+        if (failure) return;
         size += chunk.length;
-        if (size > settings.maxBytes) fail('output_too_large', `nogg api ${verb} printed more than ${settings.maxBytes} bytes`);
-        else chunks.push(chunk);
+        if (size > settings.maxBytes) {
+          chunks.length = 0;
+          fail('output_too_large', `nogg api ${verb} printed more than ${settings.maxBytes} bytes`);
+        } else {
+          chunks.push(chunk);
+        }
       });
       child.stderr.resume(); // diagnostics are not part of the contract; never let the pipe fill
-      child.on('error', (error) => fail('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`));
-      child.on('close', (status) => {
+      const finish = whenFinished(child, (status) => {
         clearTimeout(timer);
         if (failure) {
           reject(failure);
@@ -100,12 +129,17 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
           reject(error);
         }
       });
+      child.on('error', (error) => {
+        fail('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`);
+        finish(null);
+      });
     });
   }
 
   /**
    * A long-lived verb (`watch`): every newline-delimited JSON document goes to `onEvent`.
    * Closing its standard input is how the child is asked to end; stop() does that first.
+   * After `onEnd` no further event is delivered.
    * @param {string} verb
    * @param {string[]} args
    * @param {{onEvent: (event: unknown) => void, onEnd?: (error: NoggError | null) => void}} handlers
@@ -114,13 +148,24 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     const child = start(verb, args, 'pipe');
     let buffered = '';
     let ended = false;
+    let failure = null;
     const end = (error) => {
       if (ended) return;
       ended = true;
+      buffered = '';
       onEnd(error);
+    };
+    const fail = (code, message) => {
+      if (failure || ended) return;
+      failure = new NoggError(code, message);
+      buffered = '';
+      child.stdout.pause();
+      end(failure);
+      stop(child);
     };
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (text) => {
+      if (failure || ended) return;
       buffered += text;
       let newline;
       while ((newline = buffered.indexOf('\n')) >= 0) {
@@ -131,25 +176,28 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
         try {
           event = JSON.parse(line);
         } catch {
-          end(new NoggError('bad_output', `nogg api ${verb} printed a line that is not JSON`));
-          stop(child);
+          fail('bad_output', `nogg api ${verb} printed a line that is not JSON`);
           return;
         }
         if (!event || event.api_version !== API_VERSION) {
-          end(new NoggError('api_version_mismatch', `nogg api ${verb} speaks version ${event?.api_version}, the Console ${API_VERSION}`));
-          stop(child);
+          fail('api_version_mismatch', `nogg api ${verb} speaks version ${event?.api_version}, the Console ${API_VERSION}`);
           return;
         }
         onEvent(event);
+        if (ended) return;
       }
       if (Buffer.byteLength(buffered) > settings.maxLineBytes) {
-        end(new NoggError('output_too_large', `nogg api ${verb} printed a line longer than ${settings.maxLineBytes} bytes`));
-        stop(child);
+        fail('output_too_large', `nogg api ${verb} printed a line longer than ${settings.maxLineBytes} bytes`);
       }
     });
     child.stderr.resume();
-    child.on('error', (error) => end(new NoggError('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`)));
-    child.on('close', (status) => end(status === 0 ? null : new NoggError('exited', `nogg api ${verb} ended with status ${status}`)));
+    child.stdin.on('error', () => {}); // a child that ended before reading its input is not a crash
+    const finish = whenFinished(child, (status) =>
+      end(status === 0 ? null : new NoggError('exited', `nogg api ${verb} ended with status ${status}`)));
+    child.on('error', (error) => {
+      fail('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`);
+      finish(null);
+    });
     return {
       stop() {
         child.stdin.end();
