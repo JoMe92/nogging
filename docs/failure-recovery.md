@@ -49,6 +49,20 @@ before assuming the agent is running.
     with `./scripts/nogg session nudge <name> --message "<instruction>"` to
     cleanly replace and resubmit it with bounded verification.
 
+- **Unsent text in a Claude composer:** a pane send records a fingerprint of the
+  message (in `<session>.typed.json` beside the session record) before it pastes
+  it. A send that then fails takes its own text out again with single, paced
+  keys, and its error says so (`nothing was submitted; the typed text was
+  removed`). If that was not possible, the next send recognises the leftover as
+  its own and erases exactly it before typing. Text nobody recorded, such as
+  what a person typed, is never erased: the send is refused with `composer is
+  other` and `doctor` shows a WARN with the visible length, the number of
+  `[Pasted text #N]` placeholders, the rows scrolled out and how long sends have
+  been refused. Send or clear that text in the pane (`nogg session attach`); a
+  burst of keys such as `tmux send-keys -N 500 BSpace` reaches Claude as one
+  paste and is ignored, so press single keys. A send to the orchestrator while
+  its turn runs is held with nothing typed and retried later.
+
 Normal `update` replaces managed helpers while preserving OpenSpec, Beads,
 custom profiles and unrelated agent settings. It does not upgrade the agent
 CLI itself or grant additional authority.

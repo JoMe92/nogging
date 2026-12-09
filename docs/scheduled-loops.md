@@ -265,8 +265,14 @@ starts or restarts the orchestrator, or stops it. A delivered run completes
 after two consecutive idle observations. A run beyond `max_runtime` is logged
 as unconfirmed and does not stop the orchestrator. Transient delivery failures
 retry after two and four minutes, with at most three attempts per slot and never
-past its deadline. Three consecutive failed slots suspend the loop until it is
-resumed.
+past its deadline. Three consecutive failed slots (`scheduler.suspend_after_failures`)
+suspend the loop. That suspension recovers on its own: after
+`scheduler.suspend_cooldown_minutes` (default 120) the next slot runs once as a
+probe, a verified delivery or completed run ends the suspension (a `resumed`
+event with reason `recovered`) and resets the failure count, and a failed probe
+suspends it again for another cooldown. An operator's `nogg loop pause` never
+ends by itself; `nogg loop resume` ends either at once. `doctor` warns about a
+loop that has kept failing for more than 30 minutes.
 
 ### Usage admission
 
@@ -287,6 +293,6 @@ Each row has `schema_version`, `at`, `loop`, `run_id`, `slot`, `trigger` and
 `event`, plus known `reason`, `mode`, `target`, `session`, `agent`, `tier`,
 `attempt`, `usage` and `log_path` fields. Events are `missed`, `deferred`,
 `skipped`, `starting`, `delivered`, `started`, `retry-scheduled`, `completed`,
-`failed`, `stale`, `stopped-stale`, `unconfirmed` and `suspended`. `starting` is
+`failed`, `stale`, `stopped-stale`, `unconfirmed`, `suspended` and `resumed`. `starting` is
 recorded before delivery begins. The log never stores prompt text and rotates
 at 1 MiB, keeping three older generations.

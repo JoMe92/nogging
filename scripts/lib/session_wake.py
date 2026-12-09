@@ -13,6 +13,7 @@ See openspec/changes/session-wake, design Decisions 8 and 12.
     deliveries  recent wakes: `id`, `at`, `urgent`, `keys`, `unverified`
     sending     the wake on its way, written before the send
     failures, failed_at, last_error     the retry of a failed delivery
+    failing_since                       the first failure since the last delivery
     hold        why the last pass delivered nothing
 
 A restricted Codex Lead has the shared checkout as a writable root and Pi has no
@@ -107,7 +108,8 @@ def normalized(queue: dict[str, Any]) -> dict[str, Any]:
     items = [row for row in raw_items if _is_item(row)]
     delivered = {key: row for key, row in raw_delivered.items() if _is_item(row) and row["key"] == key}
     clean = {"items": items, "delivered": delivered, "retired": rows("retired"), "deliveries": rows("deliveries")}
-    for name, kind in (("failures", int), ("failed_at", str), ("last_error", str), ("hold", str), ("sending", dict)):
+    for name, kind in (("failures", int), ("failed_at", str), ("last_error", str), ("hold", str), ("sending", dict),
+                       ("failing_since", str)):
         if isinstance(queue.get(name), kind):
             clean[name] = queue[name]
     raw_count = (len(queue["items"]) if isinstance(queue.get("items"), list) else 0) + len(raw_delivered)
@@ -358,7 +360,7 @@ def mark_delivered(queue: dict[str, Any], shown: list[dict[str, Any]], told: lis
             delivered[item["key"]] = {**item, "delivered_at": iso(now), "reminded": bool(item.get("reminder"))}
     queue["retired"] = (queue.get("retired") or [])[len(told):]
     _note_wake(queue, queue.pop("sending"), now)
-    for name in ("failures", "failed_at", "last_error", "hold"):
+    for name in ("failures", "failed_at", "last_error", "hold", "failing_since"):
         queue.pop(name, None)
 
 
@@ -367,6 +369,7 @@ def mark_failed(queue: dict[str, Any], detail: str, now: datetime, landed: bool)
     tries again. One that may have landed is counted as a wake and backs off."""
     sending = queue.pop("sending", {})
     queue["last_error"] = detail
+    queue.setdefault("failing_since", iso(now))
     if landed:
         _note_wake(queue, {**sending, "unverified": True}, now)
         queue.update(failures=(queue.get("failures") or 0) + 1, failed_at=iso(now))
