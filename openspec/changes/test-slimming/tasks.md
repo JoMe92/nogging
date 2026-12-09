@@ -91,7 +91,7 @@
   Tests: medium launch, stop, kill escalation and cleanup; "the profile floor denies the floor commands"; "a worktree cannot stop another session"; seeded secrets redacted; one UTF-8 split; "the operator pane is not closed".
   Check: scripts/session.test.sh; scripts/session-guard.test.sh; scripts/session-signals.test.sh; scripts/session-hooks.test.sh; scripts/session-log-writer.test.sh; scripts/session-pty-recorder.test.sh; scripts/session-herdr-root-pane.test.sh; scripts/session-backend-herdr.test.sh. Branch chore/test-slimming-session-lifecycle.
 
-- [ ] TASK-TSL-007 [standard] [~0 loc: test removal; about 2,000 test lines] Frozen features keep one end-to-end path (a Lead from kickoff to merged) plus their floor and privacy checks; their other command-level suites go.
+- [x] TASK-TSL-007 [standard] [~0 loc: test removal; about 2,000 test lines] Frozen features keep one end-to-end path (a Lead from kickoff to merged) plus their floor and privacy checks; their other command-level suites go.
   Per design Decisions 1 (K2, K3), 2 and 11. These are frozen features: this task adds nothing and changes no behaviour. Owns `session-pause`, `session-warm`, `session-dispatch`, `session-wake-digest`, `session-wake-integration`, `session-loop-role`, `loop-tick`, `loop-codex-launch`, `loop-config`, `loop-doctor`, `antigravity-usage`, `pi-usage`, `pi-lifecycle`, `pi-extensions-launch`, `pi-ext` and `pi-extensions-lint` (all `.test.sh`).
   - `session-pause`, `session-warm`, `session-dispatch` and `session-wake-digest`: reduce each to running its in-process unit file (no launches, no real socket); keep "secrets never reach the digest".
   - `session-wake-integration`: only "a Lead from kickoff to merged" on a private socket.
