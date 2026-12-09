@@ -13,8 +13,7 @@
 # are reported as skipped and the runner passes (matching scripts/pi-guard.test.sh).
 #
 # Usage: pi-extensions.test.sh [--home <dir>] [--lint-only]
-#   --home       the extension home to check (default: <repo>/.pi/nogging);
-#                scripts/pi-extensions-lint.test.sh points it at throwaway trees.
+#   --home       the extension home to check (default: <repo>/.pi/nogging).
 #   --lint-only  skip the Node test step.
 set -euo pipefail
 
