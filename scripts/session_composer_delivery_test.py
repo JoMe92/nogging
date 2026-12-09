@@ -7,6 +7,7 @@ the box shows scrolled out under a `── ↑ N more ──` top rule. Nothing 
 touches a real tmux server.
 """
 import io
+import json
 import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stdout
@@ -101,6 +102,7 @@ class Delivery(unittest.TestCase):
                               ("reconciled_state", lambda rec, live: "running"),
                               ("backend_for_name", lambda name, _backend=None: (backend, {})),
                               ("session_action", action), ("sessions_dir", lambda: self.root),
+                              ("dispatch_dir", lambda: self.root / "dispatch"),
                               ("validate_session_timing_config", lambda cfg=None: dict(TIMING))):
             self.stack.enter_context(patch.object(m, target, side_effect=value))
         self.stack.enter_context(patch.object(m.time, "monotonic", self.clock.monotonic))
@@ -178,6 +180,23 @@ class Delivery(unittest.TestCase):
         self.pane.frame = False
         self.assertIn("composer is unknown; nothing was typed", self.send(WAKE))
         self.assertEqual((self.pane.texts, self.pane.keys), ([], []))
+
+    def test_doctor_warns_about_a_blocked_composer_and_a_stuck_delivery(self):
+        self.pane.paste(LONG)
+        self.pane.paste(WAKE)
+        m._write_typed_ledger("s", {"entries": [], "blocked": {"since": "2026-12-08T17:00:00+00:00",
+                                                               "reason": "other"}})
+        (self.root / "dispatch").mkdir()
+        (self.root / "dispatch/queue.json").write_text(json.dumps(
+            {"failing_since": "2026-12-08T17:00:00+00:00", "last_error": "composer is other"}))
+        moment = m.parse_iso("2026-12-08T18:00:00+00:00")
+        with patch.object(m, "orchestrator_target", return_value=(self.rec, "idle")), \
+             patch.object(m, "orchestrator_sessions_dir", return_value=self.root):
+            warnings, _notes = m.orchestrator_delivery_diagnostics(moment)
+        self.assertEqual(len(warnings), 2, warnings)
+        self.assertIn("wake delivery has failed for 1h", warnings[0])
+        self.assertIn("1 paste placeholder(s)", warnings[1])
+        self.assertIn("blocked for 1h", warnings[1])
 
 
 if __name__ == "__main__":

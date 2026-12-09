@@ -11899,6 +11899,49 @@ def dispatch_health_diagnostics(moment=None):
                  for name, budget in module.spent_budgets(memory, policy))
     return warnings, notes
 
+STUCK_DELIVERY_SECONDS = 30 * 60
+
+def orchestrator_delivery_diagnostics(moment=None):
+    """`(warnings, notes)` on what reaches the orchestrator, never a FAIL: unsent
+    text in its composer, and a wake delivery that has kept failing for over 30
+    minutes. Text a failed send of ours left, or text a send was refused against,
+    blocks every loop and wake, so it is a WARN; other unsent text is a NOTE,
+    because a person may be typing it. Reads the pane, never keys it."""
+    moment = moment or dt.datetime.now(dt.timezone.utc)
+    warnings, notes = [], []
+    queue = wake_module().normalized(_read_dispatch_state("queue.json"))
+    since = queue.get("failing_since")
+    failed_for = dispatch_module().seconds_since(since, moment) if since else None
+    if failed_for is not None and failed_for > STUCK_DELIVERY_SECONDS:
+        warnings.append(f"orchestrator: wake delivery has failed for {humanize_age(since, moment)} "
+                        f"({len(queue.get('items') or [])} item(s) waiting); last error: "
+                        f"{queue.get('last_error') or 'unknown'}; see `nogg session inbox`")
+    record, _state = orchestrator_target()
+    if record is None:
+        return warnings, notes
+    name, agent = record["name"], record.get("agent") or "claude"
+    ledger = typed_ledger(name, orchestrator_sessions_dir())
+    kind, text, above = composer_view(name, agent)
+    blocked, ours = ledger.get("blocked"), ledger.get("entries")
+    if kind == "input":
+        pastes = composer_module().placeholders(text)
+        owned = composer_module().owned_tail(text, bool(above), ours or [])
+        origin = ("left by a failed send of ours; the next send erases it" if owned
+                  else "not from a recorded send (a person may have typed it)")
+        stamp = (blocked or {}).get("since") or (ours[0].get("at") if ours else None)
+        line = (f"orchestrator composer holds unsent text: {len(text)} visible chars, {pastes} paste "
+                f"placeholder(s), {above} more row(s) scrolled out; {origin}"
+                + (f"; blocked for {humanize_age(stamp, moment)}" if stamp else ""))
+        if blocked or ours:
+            warnings.append(line + f"; send it or clear it (`nogg session attach {name}`)")
+        else:
+            notes.append(line)
+    elif kind == "unknown" and blocked:
+        warnings.append(f"orchestrator composer cannot be read and sends have been refused against it for "
+                        f"{humanize_age(blocked.get('since'), moment)} ({blocked.get('reason')}); "
+                        f"check `nogg session attach {name}`")
+    return warnings, notes
+
 def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
@@ -11952,6 +11995,12 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     except Exception as exc:
         dispatch_warnings, dispatch_notes = [], [f"dispatcher: health unavailable: {exc}"]
     warnings.extend(dispatch_warnings)
+    try:
+        delivery_warnings, delivery_notes = orchestrator_delivery_diagnostics()
+    except Exception as exc:
+        delivery_warnings, delivery_notes = [], [f"orchestrator: delivery health unavailable: {exc}"]
+    warnings.extend(delivery_warnings)
+    dispatch_notes = dispatch_notes + delivery_notes
     dash_warnings, dash_notes = dashboard_diagnostics()
     warnings.extend(dash_warnings)
     if FAILURE_RECORD.exists():
