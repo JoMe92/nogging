@@ -6083,14 +6083,14 @@ def orchestrator_target():
     return record, classify_session(record, live)[0]
 
 def orchestrator_send(record, message):
-    """The verified send. The composer refusal protects typed input, and `transient`
-    says whether a retry can help."""
+    """The verified send. The composer refusal protects typed input, a running turn
+    holds the send with nothing typed, and `transient` says whether a retry can help."""
     try:
-        session_send(record["name"], message, verify=True)
+        session_send(record["name"], message, verify=True, hold_when_working=True)
     except Exception as exc:
         detail = str(exc).lower()
         exc.transient = any(token in detail for token in
-                            ("timeout", "deadline", "refused", "not live", "not running"))
+                            ("timeout", "deadline", "refused", "not live", "not running", "is working"))
         raise
 
 def loop_runner_for_main():
@@ -8349,7 +8349,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _PROMPT_RULE_RE = re.compile(r"^\s*─{10,}\s*$")
 _CLAUDE_PROMPT_RE = re.compile(r"^❯[ \u00a0]?")
 _CLAUDE_QUEUED_MESSAGES_RE = re.compile(r"^❯\s*Press up to edit queued messages$")
-_CLAUDE_PERMISSION_FOOTER_RE = re.compile(r"^⏵⏵\s+bypass permissions on(?:\s|$)")
+_CLAUDE_CLIPPED_RULE_RE = re.compile(r"^\s*─+\s*([↑↓])\s*(\d+)\s+more\s*─*\s*$")
 _CODEX_PROMPT_RE = re.compile(r"^›[ \u00a0]?")
 def _dim_segments(line):
     """Split one SGR-attributed line into (text, dim) runs."""
@@ -8363,29 +8363,44 @@ def _dim_segments(line):
         pos = match.end()
     runs.append((line[pos:], dim))
     return [(_ANSI_RE.sub("", text), d) for text, d in runs]
-def _claude_prompt_input(pane):
-    """Classify Claude's input box: ("input", text), ("empty", ""),
-    ("placeholder", "") or ("unknown", ""). The box is the `❯` line framed
-    by horizontal rules. Claude renders a suggested next instruction dim;
-    that is a placeholder, never input. Anything that cannot be positively
-    identified (no framed box, mixed attributes) is unknown (#42)."""
-    lines = pane.splitlines()
+def _claude_composer_frame(pane):
+    """`(lines, plain, body rows, rows hidden above, rows hidden below)` of Claude's
+    composer, or None when it is unclear. The composer is the last pair of frame
+    rules. A composer holding more rows than it shows replaces its top rule with
+    `── ↑ N more ──` (and its bottom one with `↓ N more` when the cursor is not at
+    the end); its first visible row then has no `❯`, which scrolled out with the
+    rest. Reading that rule as text left a long pending message unidentified, and
+    reading the blank row under the bottom rule as the composer called it empty,
+    so every later send pasted onto it (SPEC-hgwg)."""
+    lines = (pane or "").splitlines()
     plain = [_ANSI_RE.sub("", ln) for ln in lines]
-    rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
-    # Claude Code 2.1.337 may omit the prompt glyph and closing rule. The
-    # anchored footer/frame identifies the composer; delivery still requires
-    # an exact match to the message before submitting it.
-    single_rule = _claude_single_rule_box_text(pane)
-    if single_rule is not None:
-        return ("input", single_rule) if single_rule else ("empty", "")
-    if len(rules) < 2:
-        return "unknown", ""
-    top, bottom = rules[-2], rules[-1]
+    frame = []
+    for i, ln in enumerate(plain):
+        clipped = _CLAUDE_CLIPPED_RULE_RE.match(ln)
+        if clipped or _PROMPT_RULE_RE.match(ln):
+            frame.append((i, clipped))
+    if len(frame) < 2:
+        return None
+    (top, top_clip), (bottom, bottom_clip) = frame[-2], frame[-1]
+    if (top_clip and top_clip.group(1) != "↑") or (bottom_clip and bottom_clip.group(1) != "↓"):
+        return None
+    above = int(top_clip.group(2)) if top_clip else 0
+    below = int(bottom_clip.group(2)) if bottom_clip else 0
     body = list(range(top + 1, bottom))
-    if not body or not _CLAUDE_PROMPT_RE.match(plain[body[0]]):
-        return "unknown", ""
+    if not body or (not above and not _CLAUDE_PROMPT_RE.match(plain[body[0]])):
+        return None
+    return lines, plain, body, above, below
+
+def _claude_composer_view(pane):
+    """`(kind, text, rows hidden above)` of Claude's input box; kind as in
+    `_claude_prompt_input`."""
+    frame = _claude_composer_frame(pane)
+    if frame is None:
+        return "unknown", "", 0
+    lines, plain, body, above, below = frame
     first = lines[body[0]]
-    first = first[first.index("❯") + 1:]
+    if _CLAUDE_PROMPT_RE.match(plain[body[0]]):
+        first = first[first.index("❯") + 1:]
     texts, dims = [], set()
     for raw in [first] + [lines[i] for i in body[1:]]:
         segments = _dim_segments(raw)
@@ -8393,12 +8408,21 @@ def _claude_prompt_input(pane):
         texts.append("".join(text for text, _d in segments).replace("\u00a0", " ").rstrip())
     text = "\n".join(texts).strip()
     if not text:
-        return "empty", ""
+        return ("unknown", "", above) if above or below else ("empty", "", 0)
+    if dims == {False} or ((above or below) and dims != {True}):
+        return "input", text, above
     if dims == {True}:
-        return "placeholder", ""
-    if dims == {False}:
-        return "input", text
-    return "unknown", ""
+        return "placeholder", "", 0
+    return "unknown", "", above
+
+def _claude_prompt_input(pane):
+    """Classify Claude's input box: ("input", text), ("empty", ""),
+    ("placeholder", "") or ("unknown", ""). The box is the `❯` line framed
+    by horizontal rules. Claude renders a suggested next instruction dim;
+    that is a placeholder, never input. Anything that cannot be positively
+    identified (no framed box, mixed attributes) is unknown (#42)."""
+    kind, text, _above = _claude_composer_view(pane)
+    return kind, text
 def _attributed_prompt_input(pane, marker_re, rule_re=None):
     """Classify a CLI composer from its prompt marker and SGR dim attribute."""
     lines = pane.splitlines()
@@ -8579,39 +8603,38 @@ def pane_input(name, agent):
     return "unknown", ""
 
 def _claude_prompt_input_without_attributes(pane):
-    """Without SGR, only an empty framed Claude box is distinguishable."""
+    """Without SGR, only an empty framed Claude box is distinguishable, and a
+    scrolled one: a dim suggestion never fills more rows than the box shows."""
     text = _claude_prompt_box_text(pane)
     if text is None:
         return "unknown", ""
+    if text.strip() and _claude_composer_frame(pane)[3]:
+        return "input", text.strip()
     return ("unknown", "") if text else ("empty", "")
 
-def _claude_single_rule_box_text(pane):
-    """Return a Claude 2.1.337 single-rule composer body, if anchored."""
-    lines = pane.splitlines()
-    plain = [_ANSI_RE.sub("", ln) for ln in lines]
-    rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
-    footer = next((i for i in range(len(plain) - 1, -1, -1)
-                   if _CLAUDE_PERMISSION_FOOTER_RE.match(plain[i].strip())), None)
-    if (len(rules) == 1 and footer is not None and rules[0] < footer
-            and not any(line.strip() for line in plain[footer + 1:])):
-        return "\n".join(plain[i].strip() for i in range(rules[0] + 1, footer)).strip()
-    return None
+def composer_view(name, agent):
+    """`(kind, text, rows hidden above)` of a session's composer; only Claude's
+    box reports hidden rows."""
+    if agent == "claude":
+        substrate, _ref = backend_for_name(name)
+        if getattr(substrate.capabilities, "capture_attributes", False):
+            return _claude_composer_view(session_pane_text(name, escapes=True))
+        pane = session_pane_text(name, escapes=False)
+        kind, text = _claude_prompt_input_without_attributes(pane)
+        frame = _claude_composer_frame(pane)
+        return kind, text, (frame[3] if frame else 0)
+    kind, text = pane_input(name, agent)
+    return kind, text, 0
 
 def _claude_prompt_box_text(pane):
     """Return framed Claude box contents, or None when the box is unclear."""
-    lines = pane.splitlines()
-    plain = [_ANSI_RE.sub("", ln) for ln in lines]
-    rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
-    single_rule = _claude_single_rule_box_text(pane)
-    if single_rule is not None:
-        return single_rule
-    if len(rules) < 2:
+    frame = _claude_composer_frame(pane)
+    if frame is None:
         return None
-    top, bottom = rules[-2], rules[-1]
-    body = list(range(top + 1, bottom))
-    if not body or not _CLAUDE_PROMPT_RE.match(plain[body[0]]):
-        return None
-    content = [plain[body[0]][plain[body[0]].index("❯") + 1:]]
+    _lines, plain, body, _above, _below = frame
+    content = [plain[body[0]]]
+    if _CLAUDE_PROMPT_RE.match(content[0]):
+        content[0] = content[0][content[0].index("❯") + 1:]
     content.extend(plain[i] for i in body[1:])
     return "\n".join(content).replace("\u00a0", " ").rstrip()
 
@@ -8839,17 +8862,18 @@ def _wait_for_owned_composer(name, agent, message, deadline, timing, *, clean_ba
     if _is_legacy_mock():
         return
     interval = timing["session_submit_verify_delay_seconds"]
+    reasons = {"other": "the composer did not hold exactly the message",
+               "unknown": "composer could not be identified",
+               "empty": "timed out waiting for the exact message in the composer"}
     while True:
+        # A long paste renders over several frames, so a partial or unreadable
+        # view is waited out until the deadline rather than refused at once.
         state = _delivery_composer_state(name, agent, message, clean_baseline=clean_baseline)
         if state == "pending":
             return
-        if state == "other":
-            raise RuntimeError(f"{name}: the composer did not hold exactly the message; nothing was submitted")
-        if state == "unknown":
-            raise RuntimeError(f"{name}: composer could not be identified; nothing was submitted")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError(f"{name}: timed out waiting for the exact message in the composer; nothing was submitted")
+            raise RuntimeError(f"{name}: {reasons.get(state, reasons['unknown'])}; nothing was submitted")
         time.sleep(min(interval, remaining))
 
 def _submission_observation(name, agent, message, baseline_status, was_pending, clean_baseline=False):
@@ -8947,37 +8971,181 @@ def _capture_backend_status(name):
     except Exception:
         return "unknown"
 
-def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, baseline_status=None, attempt=None):
-    """Perform an already-serialized pane delivery with owned-input verification."""
+def composer_module():
+    """Load the pure composer ownership rules from scripts/lib beside this script."""
+    dispatch_module()
+    import session_composer
+    return session_composer
+
+def _typed_ledger_path(name, store=None):
+    return (store or sessions_dir()) / f"{name}.typed.json"
+
+def typed_ledger(name, store=None):
+    """What this host pasted into `name`'s composer and has not seen submitted or
+    removed (`entries`, fingerprints from `session_composer`), and since when
+    sends have been refused against foreign text (`blocked`). Unreadable is empty:
+    an unknown record proves nothing is ours, so nothing is erased."""
+    try:
+        data = json.loads(_typed_ledger_path(name, store).read_text())
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    ledger = {"entries": [e for e in data.get("entries") or [] if isinstance(e, dict)]}
+    if isinstance(data.get("blocked"), dict):
+        ledger["blocked"] = data["blocked"]
+    return ledger
+
+def _write_typed_ledger(name, ledger):
+    path = _typed_ledger_path(name)
+    if not ledger.get("entries") and not ledger.get("blocked"):
+        path.unlink(missing_ok=True)
+        return
+    atomic_json_state(path, ledger)
+
+def _forget_typed(name, message):
+    ledger = typed_ledger(name)
+    ledger["entries"] = composer_module().forget(ledger["entries"], message)
+    _write_typed_ledger(name, ledger)
+
+def _note_composer_blocked(name, ledger, state):
+    blocked = ledger.get("blocked") or {}
+    ledger["blocked"] = {"since": blocked.get("since") or now(), "reason": state, "at": now()}
+    _write_typed_ledger(name, ledger)
+
+def _key_pace(timing):
+    """The pause between two single keys. A burst of keys reaches the TUI as one
+    paste, and Claude ignores it: `send-keys -N 500 BSpace` erased nothing."""
+    return float((timing or {}).get("session_clear_key_delay_seconds", 0.05))
+
+def _press(name, key, timing):
+    session_action(name, "send_keys", key)
+    time.sleep(_key_pace(timing))
+
+CLEAR_KEYS_MAX = 4096
+
+def _erase_keys(name, agent, count, timing):
+    """Exactly `count` paced Backspaces, then the composer's new view."""
+    for _ in range(count):
+        _press(name, "backspace", timing)
+    return composer_view(name, agent)
+
+def _clear_owned_leftover(name, agent, ledger, timing):
+    """Erase earlier pastes of ours that a failed send left in the composer, and
+    nothing else. The composer must consist only of recorded messages
+    (`session_composer.owned_tail`); a fully visible one is cleared whole, a
+    scrolled one entry by entry from the end, rechecking what scrolls into view.
+    Returns the composer state afterwards; text not accounted for stays."""
+    if agent != "claude" or not ledger.get("entries"):
+        return _delivery_composer_state(name, agent, "")
+    module, keys = composer_module(), 0
+    while keys < CLEAR_KEYS_MAX:
+        kind, text, above = composer_view(name, agent)
+        if kind in ("empty", "placeholder"):
+            ledger["entries"] = []
+            _write_typed_ledger(name, ledger)
+            return "empty"
+        owned = module.owned_tail(text, bool(above), ledger["entries"]) if kind == "input" else None
+        if owned is None:
+            return "other" if kind == "input" else "unknown"
+        if owned["whole"]:
+            _clear_composer(name, agent, timing)
+            ledger["entries"] = []
+            _write_typed_ledger(name, ledger)
+            return _delivery_composer_state(name, agent, "")
+        erase = min(owned["erase"], CLEAR_KEYS_MAX - keys)
+        _erase_keys(name, agent, erase, timing)
+        keys += erase
+        ledger["entries"] = ledger["entries"][:len(ledger["entries"]) - owned["entries"]]
+        _write_typed_ledger(name, ledger)
+    return _delivery_composer_state(name, agent, "")
+
+def _remove_own_input(name, agent, message, timing):
+    """After a send that typed `message` but did not see it submitted, take it
+    out again. Only the exact message, in a composer that was empty before the
+    paste, is erased. Returns the note for the error the caller raises."""
+    try:
+        state = _delivery_composer_state(name, agent, message, clean_baseline=True)
+        if state == "pending":
+            _clear_composer(name, agent, timing)
+            state = _delivery_composer_state(name, agent, message, clean_baseline=True)
+            if state == "empty":
+                _forget_typed(name, message)
+                return "nothing was submitted; the typed text was removed"
+        elif state == "empty":
+            _forget_typed(name, message)
+            return None
+    except Exception as exc:
+        return f"the typed text may still be in the composer ({exc}); see `nogg doctor`"
+    return f"the typed text may still be in the composer (composer is {state}); see `nogg doctor`"
+
+def _target_working(name):
+    """Whether the live state of `name` says a turn is running; unreadable is no."""
+    try:
+        return classify_session(load_session(name)[1])[0] == "working"
+    except Exception:
+        return False
+
+def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, baseline_status=None,
+                         attempt=None, hold_when_working=False):
+    """Perform an already-serialized pane delivery with owned-input verification.
+
+    Before the paste the message's fingerprint is recorded; a send that then
+    fails removes its own text, and the next send recognises and erases what an
+    earlier failure could not, so no failure leaves text for the next one to be
+    refused against or to paste onto (SPEC-hgwg)."""
     timing = timing or validate_session_timing_config()
     deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
+    if hold_when_working and _target_working(name):
+        raise RuntimeError(f"{name}: target is working; held, nothing was typed or submitted")
     if baseline_status is None:
         baseline_status = _capture_backend_status(name)
+    legacy = _is_legacy_mock()
+    ledger = {"entries": []} if legacy else typed_ledger(name)
     if mode == "send":
         state = _delivery_composer_state(name, agent, message)
+        # `pending` here is an earlier, failed copy of this same message.
+        if state in ("other", "unknown", "pending") and not legacy:
+            state = _clear_owned_leftover(name, agent, ledger, timing)
         if state != "empty":
+            if not legacy:
+                _note_composer_blocked(name, ledger, state)
             raise RuntimeError(f"{name}: composer is {state}; nothing was typed or submitted; use nudge --message to replace input")
     elif mode == "nudge":
-        _clear_composer(name, agent)
+        _clear_composer(name, agent, timing)
+    deadline = max(deadline, time.monotonic() + timing["session_delivery_timeout_seconds"])
+    if not legacy:
+        ledger.pop("blocked", None)
+        ledger["entries"] = composer_module().remember([], composer_module().fingerprint(message, now()))
+        _write_typed_ledger(name, ledger)
     if attempt:
         attempt.begin()
-    session_action(name, "send_text", message)
-    _wait_for_owned_composer(name, agent, message, deadline, timing, clean_baseline=True)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
-    if remaining < timing["session_submit_delay_seconds"]:
-        raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
-    time.sleep(timing["session_submit_delay_seconds"])
-    if not _is_legacy_mock() and _delivery_composer_state(name, agent, message, clean_baseline=True) != "pending":
-        raise RuntimeError(f"{name}: exact pending message was lost before submit; nothing was submitted")
-    if agent == "codex":
-        _wait_for_codex_turn_before_enter(name, deadline, timing)
-    _submit_pane_input(name, agent)
-    _verify_submitted(name, agent, message, baseline_status=baseline_status,
-                      deadline=deadline, timing=timing, clean_baseline=True)
+    try:
+        session_action(name, "send_text", message)
+        _wait_for_owned_composer(name, agent, message, deadline, timing, clean_baseline=True)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
+        if remaining < timing["session_submit_delay_seconds"]:
+            raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
+        time.sleep(timing["session_submit_delay_seconds"])
+        if not legacy and _delivery_composer_state(name, agent, message, clean_baseline=True) != "pending":
+            raise RuntimeError(f"{name}: exact pending message was lost before submit; nothing was submitted")
+        if agent == "codex":
+            _wait_for_codex_turn_before_enter(name, deadline, timing)
+        _submit_pane_input(name, agent)
+        _verify_submitted(name, agent, message, baseline_status=baseline_status,
+                          deadline=deadline, timing=timing, clean_baseline=True)
+    except Exception as exc:
+        if legacy:
+            raise
+        note = _remove_own_input(name, agent, message, timing)
+        if note:
+            raise RuntimeError(f"{exc}; {note}") from exc
+        raise
+    if not legacy:
+        _forget_typed(name, message)
 
-def _session_send_locked(name, message, agent, verify, timing, attempt=None):
+def _session_send_locked(name, message, agent, verify, timing, attempt=None, hold_when_working=False):
     if agent == "codex" and _codex_queue_deliver_locked(
             name, load_session(name)[1], message, timing, attempt) == "submitted":
         return "codex queue"
@@ -8989,7 +9157,8 @@ def _session_send_locked(name, message, agent, verify, timing, attempt=None):
         if verify:
             _verify_submitted(name, agent, message, timing=timing)
         return "pane"
-    _deliver_pane_locked(name, agent, message, timing=timing, attempt=attempt)
+    _deliver_pane_locked(name, agent, message, timing=timing, attempt=attempt,
+                         hold_when_working=hold_when_working)
     return "pane"
 
 def _require_running(name):
@@ -9215,14 +9384,15 @@ def _codex_queue_deliver_locked(name, rec, message, timing, attempt=None):
             name, thread_id, "its text is still unsubmitted after one retry Enter", scan_outcome)
     raise _codex_unverified_error(
         name, thread_id, "no fresh submission receipt or pending composer text appeared", scan_outcome)
-def session_send(name, message, verify=False):
-    """Send one message through the serialized, verified delivery path."""
+def session_send(name, message, verify=False, hold_when_working=False):
+    """Send one message through the serialized, verified delivery path.
+    `hold_when_working` refuses, typing nothing, while the target's turn runs."""
     _, rec = load_session(name)
     if (rec.get("agent") or "claude") == "antigravity":
         await_antigravity_first_turn(name)
-    _send_serialized(name, message, verify)
+    _send_serialized(name, message, verify, hold_when_working=hold_when_working)
 
-def _send_serialized(name, message, verify=False, attempt=None):
+def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False):
     """The delivery half of `session_send`: take the delivery lock and send.
     Callers have already established readiness (once per operation)."""
     if not tmux_has_session(name):
@@ -9232,30 +9402,19 @@ def _send_serialized(name, message, verify=False, attempt=None):
     with _locked_delivery(name, deadline):
         _, rec = _require_running(name)
         agent = rec.get("agent") or "claude"
-        route = _session_send_locked(name, message, agent, verify, timing, attempt)
+        route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working)
     print(f"sent to {name} (codex queue)" if route == "codex queue" else f"sent to {name}")
 
-def _clear_composer(name, agent):
+def _clear_composer(name, agent, timing=None):
+    """Erase the composer with single, paced keys until it reads empty: Ctrl-U
+    while it removes something, else one Backspace (a line start, a collapsed
+    paste). Bounded by key count; refuses when the composer cannot be read or
+    stops changing."""
     if _is_legacy_mock():
         session_action(name, "send_keys", "ctrl+u")
         return
-    kind, text = pane_input(name, agent)
-    if kind == "unknown":
-        substrate, _ref = backend_for_name(name)
-        if not getattr(substrate.capabilities, "capture_attributes", False) and agent in ("claude", "antigravity"):
-            pane = session_pane_text(name, escapes=False)
-            box = (_claude_prompt_box_text(pane) if agent == "claude"
-                   else _antigravity_prompt_box_text(pane))
-            if box is not None:
-                kind, text = ("input", box) if box.strip() else ("empty", "")
-        if kind == "unknown":
-            raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-    presses = 0
-    while kind == "input" and presses < 8:
-        session_action(name, "send_keys", "ctrl+u")
-        presses += 1
-        prev_len = len(text)
-        kind, text = pane_input(name, agent)
+    def view():
+        kind, text, above = composer_view(name, agent)
         if kind == "unknown":
             substrate, _ref = backend_for_name(name)
             if not getattr(substrate.capabilities, "capture_attributes", False) and agent in ("claude", "antigravity"):
@@ -9264,24 +9423,23 @@ def _clear_composer(name, agent):
                        else _antigravity_prompt_box_text(pane))
                 if box is not None:
                     kind, text = ("input", box) if box.strip() else ("empty", "")
-            if kind == "unknown":
-                raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-        if kind != "input":
-            break
-        if len(text) >= prev_len:
-            break
-
-    if kind == "input":
-        rows = max(1, len(text.splitlines()))
-        needed = len(text) + rows
-        if needed > 4096:
-            raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-        for _ in range(needed):
-            session_action(name, "send_keys", "backspace")
-        kind, text = pane_input(name, agent)
         if kind == "unknown":
             raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-
+        return kind, text, above
+    kind, text, above = view()
+    keys, stalls = 0, 0
+    while kind == "input" and keys < CLEAR_KEYS_MAX and stalls < 3:
+        before = (text, above)
+        _press(name, "ctrl+u", timing)
+        keys += 1
+        kind, text, above = view()
+        if kind != "input" or (text, above) != before:
+            stalls = 0
+            continue
+        _press(name, "backspace", timing)
+        keys += 1
+        kind, text, above = view()
+        stalls = 0 if kind != "input" or (text, above) != before else stalls + 1
     if kind not in ("empty", "placeholder"):
         raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
 
