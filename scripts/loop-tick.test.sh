@@ -532,6 +532,44 @@ class LoopTickTests(unittest.TestCase):
         self.assertTrue(item["suspended"])
         self.assertEqual(self.events()[-1]["event"], "suspended")
 
+    def test_an_automatic_suspension_probes_after_its_cooldown_and_recovers(self):
+        def suspend(minutes_ago):
+            state = loop_state.read_state(self.root)
+            state["loops"] = {"night-work": {
+                "suspended": True, "suspend_reason": "consecutive-failures", "consecutive_failures": 3,
+                "suspended_at": (self.clock[0] - timedelta(minutes=minutes_ago)).isoformat()}}
+            loop_state.write_state(self.root, state)
+        suspend(30)
+        self.runner.tick()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.events()[-1]["reason"], "suspended")
+        suspend(121)
+        self.runner.tick()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual([row["event"] for row in self.events()][-2:], ["delivered", "resumed"])
+        item = loop_state.read_state(self.root)["loops"]["night-work"]
+        self.assertNotIn("suspended", item)
+        self.assertEqual(item["consecutive_failures"], 0)
+
+    def test_a_failed_probe_suspends_again_and_an_operator_pause_never_probes(self):
+        state = loop_state.read_state(self.root)
+        state["loops"] = {"night-work": {
+            "suspended": True, "suspend_reason": "consecutive-failures", "consecutive_failures": 3,
+            "suspended_at": "2025-12-31T00:00:00Z"}}
+        loop_state.write_state(self.root, state)
+        self.runner.send = lambda rec, msg: (_ for _ in ()).throw(RuntimeError("composer is other"))
+        self.runner.tick()
+        item = loop_state.read_state(self.root)["loops"]["night-work"]
+        self.assertTrue(item["suspended"])
+        self.assertEqual(item["suspended_at"], "2026-01-01T00:06:00Z")
+        state["loops"] = {"night-work": {"suspended": True, "paused": True,
+                                         "suspend_reason": "consecutive-failures",
+                                         "suspended_at": "2025-12-31T00:00:00Z"}}
+        loop_state.write_state(self.root, state)
+        self.clock[0] = datetime(2026, 1, 1, 0, 11, tzinfo=UTC)
+        self.runner.tick()
+        self.assertEqual(self.events()[-1]["reason"], "suspended")
+
     def test_due_slots_coalesce_to_one_latest_candidate(self):
         self.clock[0] = datetime(2026, 1, 1, 0, 16, tzinfo=UTC)
         self.runner.tick()

@@ -11833,6 +11833,10 @@ def loop_health_diagnostics(now=None):
         if item.get("suspended"):
             warnings.append(f"loop {name} is suspended after repeated failures; "
                             f"check `nogg loop log {name}`, then `nogg loop resume {name}`")
+        elif (item.get("consecutive_failures") and item.get("failing_since")
+                and (now - parse_iso(item["failing_since"])).total_seconds() > STUCK_DELIVERY_SECONDS):
+            warnings.append(f"loop {name} has failed {item['consecutive_failures']} time(s) in a row for "
+                            f"{humanize_age(item['failing_since'], now)}; check `nogg loop log {name}`")
     timer, timer_state = loop_timer_state()
     last_tick = state.get("last_tick")
     if timer_state == "unknown":
