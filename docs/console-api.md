@@ -23,6 +23,20 @@ proof. When true, `name` and `role` identify the session. `operator_terminal`
 reports the existing operator-terminal check as `ok`, with a `reason` when it
 refuses. A supervised session does not count as an operator terminal.
 
+`class` is the caller class, decided in `nogg` from the proven session record
+alone:
+
+| Class | When |
+|---|---|
+| `orchestrator` | the ancestry-proven session has role and profile `orchestrator`, the command floor lifted, and is this checkout's `nogg-orchestrator-<slug>` |
+| `session` | any other proven session (Lead, planner, specialist, loop) |
+| `operator` | no session is proven and the operator-terminal check passes |
+| `unknown` | anything else: an ambiguous proof, a session name in the environment that ancestry does not confirm, a shell that is not an operator terminal |
+
+`NOGG_SESSION_NAME` alone never yields a class. A consumer treats a missing or
+unrecognised class as a refusal, so an older `nogg` without the field fails
+closed. The Console's gated acts accept only `operator` and `orchestrator`.
+
 ## sessions
 
 `nogg api sessions` lists active sessions and sessions ended within the last

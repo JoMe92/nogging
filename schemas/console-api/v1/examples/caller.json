@@ -3,6 +3,7 @@
   "generated_at": "2026-12-08T12:00:00Z",
   "data": {
     "supervised": false,
+    "class": "unknown",
     "operator_terminal": {
       "ok": false,
       "reason": "not a login terminal"

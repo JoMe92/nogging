@@ -13,6 +13,9 @@ code=$?
 set -e
 [[ "$code" -eq 2 ]]
 [[ -z "$output" ]]
+# A session name claimed in the environment, without the ancestry proof, makes no class.
+claimed="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg api caller </dev/null)"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["class"] == "unknown", d; assert d["supervised"] is False, d' "$claimed"
 echo "ok   - console API CLI contract"
 
 # `nogg api watch` end to end in a temporary repository: with no herdr server it

@@ -5745,14 +5745,16 @@ def _console_api_command(verb, name=None, lines=None):
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
                                 installed_nogging_version(), redact, signals.scrub_secrets)
     elif verb == "caller":
+        proof_failed = False
         try:
             session = calling_session_record(records, purpose="Console API caller")
-        except RuntimeError as exc:
-            # An ambiguous proof is not a supervised identity; the reason is not
-            # exposed as a caller failure because the API remains informational.
-            session = None
+        except RuntimeError:
+            # An ambiguous proof, or a session name that ancestry does not confirm,
+            # is no identity: class `unknown`, never `operator` (design Decision 12).
+            session, proof_failed = None, True
         refusal = operator_terminal_refusal(records)
-        data = api.caller_data(session, refusal, redact, signals.scrub_secrets)
+        data = api.caller_data(session, refusal, redact, signals.scrub_secrets,
+                               orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
     elif verb in ("sessions", "watch"):
         def classify_api(rec):
             try:
