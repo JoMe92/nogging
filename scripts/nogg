@@ -6090,7 +6090,7 @@ def orchestrator_send(record, message):
     except Exception as exc:
         detail = str(exc).lower()
         exc.transient = any(token in detail for token in
-                            ("timeout", "deadline", "refused", "not live", "not running", "is working"))
+                            ("timeout", "deadline", "refused", "not live", "not running", "is working", "held"))
         raise
 
 def loop_runner_for_main():
@@ -8983,7 +8983,9 @@ def _typed_ledger_path(name, store=None):
 def typed_ledger(name, store=None):
     """What this host pasted into `name`'s composer and has not seen submitted or
     removed (`entries`, fingerprints from `session_composer`), and since when
-    sends have been refused against foreign text (`blocked`). Unreadable is empty:
+    sends have been refused against foreign text (`blocked`). For the orchestrator
+    it also keeps the last messages sent (`sent`), which stay ours after their
+    record is gone. Unreadable is empty:
     an unknown record proves nothing is ours, so nothing is erased."""
     try:
         data = json.loads(_typed_ledger_path(name, store).read_text())
@@ -8991,13 +8993,21 @@ def typed_ledger(name, store=None):
         data = {}
     data = data if isinstance(data, dict) else {}
     ledger = {"entries": [e for e in data.get("entries") or [] if isinstance(e, dict)]}
+    sent = [e for e in data.get("sent") or [] if isinstance(e, dict)]
+    if sent:
+        ledger["sent"] = sent[-SENT_KEPT:]
     if isinstance(data.get("blocked"), dict):
         ledger["blocked"] = data["blocked"]
     return ledger
 
+SENT_KEPT = 16
+# An orchestrator composer refused against for this long is cleared when it holds
+# only messages this host sends, though no record of that copy survived.
+KNOWN_CLEAR_SECONDS = 30 * 60
+
 def _write_typed_ledger(name, ledger):
     path = _typed_ledger_path(name)
-    if not ledger.get("entries") and not ledger.get("blocked"):
+    if not ledger.get("entries") and not ledger.get("blocked") and not ledger.get("sent"):
         path.unlink(missing_ok=True)
         return
     atomic_json_state(path, ledger)
@@ -9029,22 +9039,56 @@ def _erase_keys(name, agent, count, timing):
         _press(name, "backspace", timing)
     return composer_view(name, agent)
 
-def _clear_owned_leftover(name, agent, ledger, timing):
-    """Erase earlier pastes of ours that a failed send left in the composer, and
-    nothing else. The composer must consist only of recorded messages
-    (`session_composer.owned_tail`); a fully visible one is cleared whole, a
-    scrolled one entry by entry from the end, rechecking what scrolls into view.
-    Returns the composer state afterwards; text not accounted for stays."""
-    if agent != "claude" or not ledger.get("entries"):
+def _is_orchestrator(name):
+    try:
+        return load_session(name)[1].get("role") == "orchestrator"
+    except Exception:
+        return False
+
+def _known_loop_messages():
+    """The fingerprint of every send loop's message, any run: what the scheduler
+    types into the orchestrator. Unreadable definitions know nothing."""
+    try:
+        loop_runner_module()
+        import loop_config, loop_state
+        definitions = ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json")
+        loops = (loop_config.load(definitions) or {}).get("loops") or {}
+        module = composer_module()
+        return [module.loop_message(name, loop_state.prompt_path(ORCHESTRATOR_HOME, definitions, name)
+                                    .read_text(encoding="utf-8"))
+                for name, loop in loops.items() if (loop.get("run") or {}).get("mode") == "send"]
+    except Exception:
+        return []
+
+def _blocked_for(ledger):
+    """Seconds sends have been refused against this composer, or None."""
+    since = (ledger.get("blocked") or {}).get("since")
+    try:
+        return (dt.datetime.now(dt.timezone.utc) - parse_iso(since)).total_seconds() if since else None
+    except (TypeError, ValueError):
+        return None
+
+def _clear_owned_leftover(name, agent, ledger, timing, known=()):
+    """Erase what earlier sends of ours left in the composer, and nothing else.
+    The composer must consist only of recorded messages, messages recently sent
+    (`sent`), `known` ones, and at its end at most the head of one of them whose
+    typing stopped short (`session_composer.owned_tail`). A fully visible one is
+    cleared whole, a scrolled one message by message from the end, rechecking
+    what scrolls into view. Returns the composer state afterwards; text not
+    accounted for stays."""
+    reusable = list(ledger.get("sent") or []) + list(known)
+    if agent != "claude" or not (ledger.get("entries") or reusable):
         return _delivery_composer_state(name, agent, "")
     module, keys = composer_module(), 0
+    prefix_min = module.PREFIX_MIN
     while keys < CLEAR_KEYS_MAX:
         kind, text, above = composer_view(name, agent)
         if kind in ("empty", "placeholder"):
             ledger["entries"] = []
             _write_typed_ledger(name, ledger)
             return "empty"
-        owned = module.owned_tail(text, bool(above), ledger["entries"]) if kind == "input" else None
+        owned = (module.owned_tail(text, bool(above), ledger["entries"], reusable, prefix_min)
+                 if kind == "input" else None)
         if owned is None:
             return "other" if kind == "input" else "unknown"
         if owned["whole"]:
@@ -9052,38 +9096,49 @@ def _clear_owned_leftover(name, agent, ledger, timing):
             ledger["entries"] = []
             _write_typed_ledger(name, ledger)
             return _delivery_composer_state(name, agent, "")
-        erase = min(owned["erase"], CLEAR_KEYS_MAX - keys)
+        erase = min(max(owned["erase"], 1), CLEAR_KEYS_MAX - keys)
         _erase_keys(name, agent, erase, timing)
         keys += erase
-        ledger["entries"] = ledger["entries"][:len(ledger["entries"]) - owned["entries"]]
+        if owned["partial"]:
+            # What remains of that head is ours, however short it has become.
+            prefix_min = 1
+        consumed = set(owned["consumed"])
+        ledger["entries"] = [e for i, e in enumerate(ledger["entries"]) if i not in consumed]
         _write_typed_ledger(name, ledger)
     return _delivery_composer_state(name, agent, "")
 
 def _remove_own_input(name, agent, message, timing):
     """After a send that typed `message` but did not see it submitted, take it
-    out again. Only the exact message, in a composer that was empty before the
-    paste, is erased. Returns the note for the error the caller raises."""
+    out again: a send is all or nothing. The exact message, in a composer that
+    was empty before the paste, is erased; so is any part of it, such as a paste
+    that stopped short, since its fingerprint was recorded before the first
+    character. Returns the note for the error the caller raises."""
     try:
         state = _delivery_composer_state(name, agent, message, clean_baseline=True)
+        if state == "empty":
+            _forget_typed(name, message)
+            return None
         if state == "pending":
             _clear_composer(name, agent, timing)
             state = _delivery_composer_state(name, agent, message, clean_baseline=True)
-            if state == "empty":
-                _forget_typed(name, message)
-                return "nothing was submitted; the typed text was removed"
-        elif state == "empty":
+        else:
+            state = _clear_owned_leftover(name, agent, typed_ledger(name), timing)
+        if state == "empty":
             _forget_typed(name, message)
-            return None
+            return "nothing was submitted; the typed text was removed"
     except Exception as exc:
         return f"the typed text may still be in the composer ({exc}); see `nogg doctor`"
     return f"the typed text may still be in the composer (composer is {state}); see `nogg doctor`"
 
-def _target_working(name):
-    """Whether the live state of `name` says a turn is running; unreadable is no."""
+def _target_hold(name):
+    """Why nothing may be typed into `name` now, or None at its prompt. Only a
+    state in `loop_runner.SEND_STATES` is at the prompt: a running turn, one
+    awaiting input, and a state that cannot be read all hold the send."""
     try:
-        return classify_session(load_session(name)[1])[0] == "working"
+        state = classify_session(load_session(name)[1])[0]
     except Exception:
-        return False
+        state = "unknown"
+    return None if state in loop_runner_module().SEND_STATES else state
 
 def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, baseline_status=None,
                          attempt=None, hold_when_working=False):
@@ -9095,8 +9150,11 @@ def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, base
     refused against or to paste onto (SPEC-hgwg)."""
     timing = timing or validate_session_timing_config()
     deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
-    if hold_when_working and _target_working(name):
-        raise RuntimeError(f"{name}: target is working; held, nothing was typed or submitted")
+    def hold():
+        held = _target_hold(name) if hold_when_working else None
+        if held:
+            raise RuntimeError(f"{name}: target is {held}; held, nothing was typed or submitted")
+    hold()
     if baseline_status is None:
         baseline_status = _capture_backend_status(name)
     legacy = _is_legacy_mock()
@@ -9106,6 +9164,11 @@ def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, base
         # `pending` here is an earlier, failed copy of this same message.
         if state in ("other", "unknown", "pending") and not legacy:
             state = _clear_owned_leftover(name, agent, ledger, timing)
+        if (state == "other" and not legacy and (_blocked_for(ledger) or 0) >= KNOWN_CLEAR_SECONDS
+                and _is_orchestrator(name)):
+            # No record survived, but a long block of nothing but loop messages
+            # is a leftover of this host's own sends.
+            state = _clear_owned_leftover(name, agent, ledger, timing, _known_loop_messages())
         if state != "empty":
             if not legacy:
                 _note_composer_blocked(name, ledger, state)
@@ -9113,9 +9176,17 @@ def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, base
     elif mode == "nudge":
         _clear_composer(name, agent, timing)
     deadline = max(deadline, time.monotonic() + timing["session_delivery_timeout_seconds"])
+    # Clearing a leftover takes time: the target may have started a turn since.
+    hold()
     if not legacy:
+        module = composer_module()
+        entry = module.fingerprint(message, now())
         ledger.pop("blocked", None)
-        ledger["entries"] = composer_module().remember([], composer_module().fingerprint(message, now()))
+        ledger["entries"] = module.remember([], entry)
+        if _is_orchestrator(name):
+            ledger["sent"] = module.remember(ledger.get("sent") or [], entry)[-SENT_KEPT:]
+        # Written before the first character is typed: whatever of it stays
+        # behind is recognised as ours.
         _write_typed_ledger(name, ledger)
     if attempt:
         attempt.begin()
@@ -11928,9 +11999,15 @@ def orchestrator_delivery_diagnostics(moment=None):
     kind, text, above = composer_view(name, agent)
     blocked, ours = ledger.get("blocked"), ledger.get("entries")
     if kind == "input":
-        pastes = composer_module().placeholders(text)
-        owned = composer_module().owned_tail(text, bool(above), ours or [])
+        module = composer_module()
+        pastes = module.placeholders(text)
+        owned = module.owned_tail(text, bool(above), ours or [], ledger.get("sent") or [])
+        known = (None if owned else
+                 module.owned_tail(text, bool(above), ours or [],
+                                   (ledger.get("sent") or []) + _known_loop_messages()))
         origin = ("left by a failed send of ours; the next send erases it" if owned
+                  else "only loop messages, though not from a recorded send; a send erases it once "
+                       f"sends have been refused for {KNOWN_CLEAR_SECONDS // 60} min" if known
                   else "not from a recorded send (a person may have typed it)")
         stamp = (blocked or {}).get("since") or (ours[0].get("at") if ours else None)
         line = (f"orchestrator composer holds unsent text: {len(text)} visible chars, {pastes} paste "
