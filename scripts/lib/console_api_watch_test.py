@@ -1,7 +1,8 @@
 """Tests for `nogg api watch` (TASK-CON-004).
 
 Small tests drive the Watcher with injected sources, a fake event stream and a
-fake clock.
+fake clock. Medium tests run the real loop in a child process against the
+suite's fake herdr on a temporary socket and a temporary records directory.
 """
 import importlib.util
 import json
@@ -386,6 +387,196 @@ class StreamAndSocketSmallTests(unittest.TestCase):
         self.assertIn(("record", "a.json"), fp)
         self.assertIsNotNone(fp[("events", "a")])
         self.assertNotIn(("events", "b"), fp)
+
+
+DRIVER = r'''
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+sys.dont_write_bytecode = True
+import console_api as api
+import console_api_watch as watch
+records_dir, stub, receipt_file = Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+
+def records():
+    out = []
+    for path in sorted(records_dir.glob("*.json")):
+        try: out.append(json.loads(path.read_text()))
+        except ValueError: pass
+    return out
+
+def classify(rec):
+    if rec.get("backend") == "herdr":
+        try:
+            pane = json.loads((stub / "state.json").read_text())["panes"][rec["backend_ref"]["pane_id"]]
+            return {"state": pane.get("agent_status", "unknown"), "source": "herdr"}
+        except (OSError, ValueError, KeyError):
+            return {"state": "unknown", "source": "herdr"}
+    return {"state": rec.get("state"), "source": "event"}
+
+def herdr_target(recs):
+    try:
+        info = json.loads(receipt_file.read_text())
+    except (OSError, ValueError):
+        return None
+    return info["path"], info["socket"]
+
+sources = watch.Sources(records=records, classify=classify, latest_signal=lambda rec: None,
+                        unmanaged=lambda names: [],
+                        fingerprint=lambda recs: watch.stat_fingerprint(records_dir, lambda n: records_dir / f"{n}.events.jsonl", recs),
+                        herdr_target=herdr_target,
+                        known_panes=lambda recs: sorted(watch.record_panes(recs)))
+sys.exit(watch.run(api, sources))
+'''
+
+
+class WatchMediumTests(unittest.TestCase):
+    """The real loop against the extended fake herdr on a temporary socket."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="cwm", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.stub = self.dir / "s"
+        self.records = self.dir / "r"
+        self.stub.mkdir()
+        self.records.mkdir()
+        self.sock = str(self.dir / "h.sock")
+        (self.stub / "socket_path").write_text(self.sock)
+        self.receipt = self.dir / "receipt.json"
+        self.env = dict(os.environ, HERDR_STUB_DIR=str(self.stub))
+        self.server = None
+        self.proc = None
+
+    def tearDown(self):
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait(5)
+        self.stop_server()
+
+    def start_server(self):
+        self.server = subprocess.Popen([str(HERDR), "--session", "t", "server"], env=self.env,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 5
+        while not os.path.exists(self.sock):
+            if time.monotonic() > deadline:
+                self.fail("fake herdr server did not bind")
+            time.sleep(0.02)
+        info = os.lstat(self.sock)
+        self.receipt.write_text(json.dumps({"path": self.sock, "socket": {
+            "dev": info.st_dev, "ino": info.st_ino, "ctime_ns": info.st_ctime_ns}}))
+
+    def stop_server(self):
+        if self.server is not None and self.server.poll() is None:
+            self.server.terminate()
+            self.server.wait(5)
+        self.server = None
+
+    def new_pane(self, label):
+        created = subprocess.run([str(HERDR), "--session", "t", "workspace", "create", "--label", "repo",
+                                  "--cwd", "/tmp", "--no-focus"], env=self.env, check=True,
+                                 capture_output=True, text=True)
+        workspace = json.loads(created.stdout)["result"]["workspace"]["workspace_id"]
+        request = {"id": "x", "method": "layout.apply", "params": {
+            "workspace_id": workspace, "root": {"type": "pane", "label": label, "cwd": "/tmp",
+                                                "command": ["true"], "env": {"HERDR_AGENT": "claude"}}}}
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(3)
+            client.connect(self.sock)
+            client.sendall((json.dumps(request) + "\n").encode())
+            reply = json.loads(client.makefile("r").readline())
+        return reply["result"]["layout"]["root"]["pane_id"]
+
+    def write_record(self, rec):
+        tmp = self.records / f".{rec['name']}.tmp"
+        tmp.write_text(json.dumps(rec))
+        os.replace(tmp, self.records / f"{rec['name']}.json")
+
+    def start_watch(self):
+        self.proc = subprocess.Popen([sys.executable, "-I", "-c", DRIVER, str(HERE), str(self.records),
+                                      str(self.stub), str(self.receipt)],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     env=self.env, text=True)
+        self.lines = queue.Queue()
+
+        def pump():
+            for line in self.proc.stdout:
+                self.lines.put(json.loads(line))
+            self.lines.put(None)
+        threading.Thread(target=pump, daemon=True).start()
+
+    def wait_for(self, predicate, seconds=5.0):
+        """Bounded wait on the output: the first event matching `predicate`."""
+        deadline = time.monotonic() + seconds
+        seen = []
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.fail(f"no matching event within {seconds}s; saw {seen}")
+            try:
+                event = self.lines.get(timeout=remaining)
+            except queue.Empty:
+                continue
+            if event is None:
+                self.fail(f"watch ended early; saw {seen}; stderr {self.proc.stderr.read()}")
+            seen.append(event["type"])
+            self.assertTrue(validate_subset(event, WATCH_SCHEMA, WATCH_SCHEMA), event)
+            if predicate(event):
+                return event
+
+    def test_status_change_lost_stream_and_new_session(self):
+        self.start_server()
+        pane = self.new_pane("lead-a")
+        rec = record("lead-a", pane=pane)
+        rec["backend_ref"]["socket_path"] = self.sock
+        self.write_record(rec)
+        self.start_watch()
+        snap = self.wait_for(lambda e: e["type"] == "snapshot")
+        self.assertFalse(snap["data"]["herdr_down"])
+
+        # A status change is streamed.
+        subprocess.run([str(CONTROL), "set-agent-status", pane, "working"], env=self.env, check=True)
+        event = self.wait_for(lambda e: e["type"] == "session.changed")
+        self.assertEqual((event["session"]["name"], event["session"]["status"]), ("lead-a", "working"))
+
+        # A lost event stream resynchronises.
+        subprocess.run([str(CONTROL), "drop-events"], env=self.env, check=True)
+        snap = self.wait_for(lambda e: e["type"] == "snapshot")
+        self.assertFalse(snap["data"]["herdr_down"])
+        subprocess.run([str(CONTROL), "set-agent-status", pane, "idle"], env=self.env, check=True)
+        event = self.wait_for(lambda e: e["type"] == "session.changed")
+        self.assertEqual(event["session"]["status"], "idle", "the new stream is subscribed again")
+
+        # A new session appears within 5 s.
+        self.write_record(record("lead-b", bead="SPEC-2"))
+        event = self.wait_for(lambda e: e["type"] == "session.changed" and e["session"]["name"] == "lead-b")
+        self.assertEqual(event["session"]["bead_id"], "SPEC-2")
+
+        # Closing standard input ends it.
+        self.proc.stdin.close()
+        self.assertEqual(self.proc.wait(5), 0)
+
+    def test_a_server_restart_resynchronises_and_sigterm_exits_zero(self):
+        self.start_server()
+        self.start_watch()
+        self.assertFalse(self.wait_for(lambda e: e["type"] == "snapshot")["data"]["herdr_down"])
+        self.stop_server()
+        self.assertTrue(self.wait_for(lambda e: e["type"] == "snapshot")["data"]["herdr_down"])
+        self.start_server()
+        self.assertFalse(self.wait_for(lambda e: e["type"] == "snapshot")["data"]["herdr_down"])
+        self.proc.send_signal(signal.SIGTERM)
+        self.assertEqual(self.proc.wait(5), 0)
+
+    def test_herdr_absent_from_the_start_starts_no_server(self):
+        self.write_record(record("lead-a"))
+        self.start_watch()
+        snap = self.wait_for(lambda e: e["type"] == "snapshot")
+        self.assertTrue(snap["data"]["herdr_down"])
+        self.assertEqual([s["name"] for s in snap["data"]["groups"]["execution"]], ["lead-a"])
+        self.proc.stdin.close()
+        self.assertEqual(self.proc.wait(5), 0)
+        self.assertFalse(os.path.exists(self.sock))
+        calls = (self.stub / "calls.log").read_text() if (self.stub / "calls.log").exists() else ""
+        self.assertNotIn("server", calls)
 
 
 if __name__ == "__main__":
