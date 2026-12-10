@@ -35,12 +35,16 @@ with tempfile.TemporaryDirectory() as tmp:
             assert m.session_state_grants(None)==[]
         # Exercise complete launch construction and metadata before any real tmux.
         m.CFG['session_state_dir']=str(home/'sessions')
-        with patch.object(m,'bead_records',return_value=[{'id':'SPEC-test','labels':['agent-state:antigravity']}]), patch.object(m,'unmet_dependencies',return_value=[]), patch.object(m,'tmux_sessions',return_value=set()), patch.object(m,'tmux_has_session',return_value=False), patch.object(m,'tmux',return_value=SimpleNamespace(stdout='',returncode=0)), patch.object(m,'gen_session_name',return_value='state-labelled'):
+        with patch.object(m,'bead_records',return_value=[{'id':'SPEC-test','labels':['agent-state:antigravity']}]), patch.object(m,'unmet_dependencies',return_value=[]), patch.object(m,'tmux_sessions',return_value=set()), patch.object(m,'tmux_has_session',return_value=False), patch.object(m,'tmux',return_value=SimpleNamespace(stdout='',returncode=0)), patch.object(m,'gen_session_name',return_value='state-labelled'), patch.object(m,'prepare_codex_bead_roots'), patch.dict(os.environ,{'XDG_CACHE_HOME':str(home/'cache')}):
             m.session_launch('lead','SPEC-test',str(m.ROOT),False,None,agent='codex',profile='restricted')
             record=m.json.loads((home/'sessions/state-labelled.json').read_text())
             assert record['agent_state_grants']==grants
+            # SPEC-hrf-002: the Bead's worktree and the reservations are the only extra roots, and the record lists them.
+            bead_root=str(m.ROOT.parent/f'{m.ROOT.name}-spec-test'); reservations=str(home/'cache/nogging/usage/reservations')
+            assert bead_root in record['writable_roots'] and reservations in record['writable_roots'], record['writable_roots']
+            assert not any(r.startswith(str(home/'cache')) and r!=reservations for r in record['writable_roots']), record['writable_roots']
             assert any(str(state) in arg for arg in record['command'])
-        with patch.object(m,'bead_records',return_value=[{'id':'SPEC-test','labels':[]}]), patch.object(m,'unmet_dependencies',return_value=[]), patch.object(m,'tmux_sessions',return_value=set()), patch.object(m,'tmux_has_session',return_value=False), patch.object(m,'tmux',return_value=SimpleNamespace(stdout='',returncode=0)), patch.object(m,'gen_session_name',return_value='state-unrelated'):
+        with patch.object(m,'bead_records',return_value=[{'id':'SPEC-test','labels':[]}]), patch.object(m,'unmet_dependencies',return_value=[]), patch.object(m,'tmux_sessions',return_value=set()), patch.object(m,'tmux_has_session',return_value=False), patch.object(m,'tmux',return_value=SimpleNamespace(stdout='',returncode=0)), patch.object(m,'gen_session_name',return_value='state-unrelated'), patch.object(m,'prepare_codex_bead_roots'):
             m.session_launch('lead','SPEC-test',str(m.ROOT),False,None,agent='codex',profile='restricted')
             record=m.json.loads((home/'sessions/state-unrelated.json').read_text())
             assert record['agent_state_grants']==[]

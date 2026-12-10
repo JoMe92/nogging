@@ -55,3 +55,45 @@ for bad in /etc "$work/home with spaces" "$work/missing" "relative/dir"; do
   fi
 done
 echo 'ok - extra roots outside HOME, HOME itself, missing and relative are refused'
+
+# SPEC-lmju: a Bead launch adds the Bead's worktree and the usage reservations, and nothing else.
+NOGGING_ROOT="$root" XDG_CACHE_HOME="$work/cache" python3 - "$here/nogg" "$root" "$work" <<'PY'
+import sys
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+nogg, root, work = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+m = SourceFileLoader('nogg_bead_roots', nogg).load_module()
+linked = work / 'linked'
+roots = m.codex_writable_roots(linked, (), 'SPEC-abc1')
+want_wt = str(root.parent / f'{root.name}-spec-abc1')
+want_res = str(work / 'cache/nogging/usage/reservations')
+assert want_wt in roots and want_res in roots, roots
+assert str(root / '.git') in roots, roots                # Git common directory
+assert len(roots) == len(set(roots)) and len(roots) == 4, roots  # common dir, linked gitdir, worktree, reservations
+print('ok - the Bead\'s worktree and the usage reservations are writable roots')
+other = m.codex_writable_roots(linked, (), 'SPEC-abc1')
+assert str(root.parent / f'{root.name}-spec-zzzz') not in other, other
+assert str(work / 'cache/nogging/usage') not in other and str(work / 'cache') not in other, other
+assert str(linked) not in other, other
+print('ok - another worktree and the rest of the usage cache are not writable')
+# a launch without a Bead gets neither root
+bare = m.codex_writable_roots(linked, ())
+assert want_wt not in bare and want_res not in bare, bare
+m.prepare_codex_bead_roots('SPEC-abc1')
+assert Path(want_wt).is_dir() and Path(want_res).is_dir()
+print('ok - roots are created empty for the sandbox to bind, and absent without a Bead')
+# a read-only state write is explained, with the path, the sandbox and the next step
+import errno
+class ReadOnlyDir:
+    parent = None
+    def mkdir(self, **kw): raise OSError(errno.EROFS, 'Read-only file system', '/ro/.nogging/state')
+try: m.data_dir(ReadOnlyDir())
+except RuntimeError as exc:
+    text = str(exc)
+    assert '/ro/.nogging/state' in text and 'writable roots' in text and 'signal blocked' in text, text
+else: raise AssertionError('EROFS not explained')
+assert m.read_only_error(OSError(errno.ENOENT, 'x')) is None
+spec = str(m.read_only_message(root / 'openspec/changes/x/tasks.md'))
+assert 'planning session' in spec and 'discovery' in spec, spec
+print('ok - a read-only state write is explained')
+PY

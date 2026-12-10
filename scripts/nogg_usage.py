@@ -5,6 +5,7 @@ Claude cache v1: {schema_version: 1, observed_at: RFC3339,
 Account identity is deliberately unknown: source directories are not accounts.
 """
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
@@ -1353,9 +1354,19 @@ class Reservations:
             target_lock = lock_path if lock_path.exists() else ledger_path
             lock_fd = os.open(target_lock, os.O_RDONLY)
         else:
-            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-            self.root.chmod(0o700)
-            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+                self.root.chmod(0o700)
+                lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            except OSError as exc:
+                if exc.errno != errno.EROFS:
+                    raise
+                raise RuntimeError(
+                    f'cannot write {exc.filename or self.root}: the file system is read-only here, so this '
+                    "path lies outside the session's writable roots (its sandbox). Next step: ask the "
+                    'operator to run the command or to grant the path, or signal blocked naming it: '
+                    f'`./scripts/nogg session signal blocked "read-only file system: {exc.filename or self.root}"`.'
+                ) from exc
         with os.fdopen(lock_fd, 'r' if readonly else 'a+') as lock:
             if not readonly:
                 os.fchmod(lock.fileno(), 0o600)

@@ -282,6 +282,18 @@ HOME-contained directories as sandbox writable roots. Records and listings
 show the source and paths. Treat granting credential-bearing state as write
 access to those credentials. See [Codex runtime state grants](using-with-codex.md).
 
+### Sandbox writable roots
+
+A sandboxed Codex Lead (`workspace-write`, launched with `--bead`) adds two
+roots to the Git directories and agent-state grants above: the implementation
+worktree for its Bead (including its `.nogging/state`) and
+`$XDG_CACHE_HOME/nogging/usage/reservations`. Nothing else of the usage cache
+and no other sibling worktree becomes writable. The launch output and the
+session record list every writable root. A write outside them fails with a
+read-only message that names the path, says it lies outside the sandbox and
+gives the next step (ask the operator, or signal blocked naming the path).
+Antigravity has no validated sandbox and gets no new root.
+
 ## The dashboard
 
 `nogg dashboard` is optional and read-only. It binds to a literal private address,

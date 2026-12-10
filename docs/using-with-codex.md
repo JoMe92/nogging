@@ -139,6 +139,22 @@ alongside `--cd <worktree>`, so the shared checkout's `.git`/`.beads` stay
 writable from inside the worktree sandbox even at `restricted` — `bd` and local
 `git` commit still need that, independent of the network-access column above.
 
+### Writable roots of a sandboxed Lead
+
+A Codex session launched with `--bead <id>` under a `workspace-write` sandbox
+can write exactly these roots: its working directory, the Git common directory
+and its own gitdir, any `agent_state_roots` grant, **the implementation
+worktree for that Bead** and **`$XDG_CACHE_HOME/nogging/usage/reservations`**.
+No other `<checkout>-<id>` sibling and no other part of the usage cache is
+writable. The worktree root is the predictable sibling path that
+`nogg worktree implement <bead> <branch>` allocates
+(`<checkout>-<bead-id>`, lower-case); the launch creates it empty so the sandbox
+has a path to bind, and `worktree implement` accepts an empty directory but
+refuses a populated one. The launch output prints `writable-roots=…` and the
+session record keeps them (`session list` shows one `writable-root` line each).
+Read-only writes outside these roots are reported with the path and the next
+step; see *Read-only file system* in [failure recovery](failure-recovery.md).
+
 ### The execpolicy floor — `.codex/rules/nogging.rules`
 
 Codex loads every `*.rules` file under `<repo>/.codex/rules/` (once the
@@ -151,6 +167,11 @@ It forbids only:
 - destructive host commands (`rm -rf`/`rm -fr`, `dd`, `mkfs` and its `mkfs.*`
   variants, `shutdown`, `reboot`, `systemctl`, `chown`);
 - outbound network fetch (`curl`, `wget`).
+
+Each rule carries a `justification` that names the floor and an allowed way
+forward, which the agent reads when Codex refuses. codex-cli 0.169 accepts the
+argument; a build that rejects it needs the `justification=` arguments removed
+from the rules file, and its refusals then name only the rule.
 
 Remote/network operations (`git push`, `git remote`, `git config`, `bd sync`,
 `bd dolt push|pull|clone`, `dolt push|pull|remote`) are **not** in the floor —
