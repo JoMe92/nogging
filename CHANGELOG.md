@@ -38,6 +38,10 @@ and GitHub Releases for that history.
   as a hash; the session is a signed `HttpOnly`, `SameSite=Strict` cookie that guards every
   data route and event stream for 30 days; failed logins are rate-limited; and
   `nogg console login --rotate` logs every browser out. See `docs/console.md`. (SPEC-5ymu)
+- `nogg api routing` and the Console's Agents page: the routing order per role, the default
+  harness and backend, the model and effort per harness and tier with their source (model table
+  or project override), and what each running session actually uses. A missing or invalid
+  routing file is shown, not fatal; the page is read-only. See `docs/console.md`. (SPEC-akv3)
 - `nogg api watch` streams a snapshot of the sessions and then their changes as
   newline-delimited JSON, re-reading on herdr pane events through its own read-only
   client, on record and lifecycle-event changes every 2 s and fully every 60 s, with a
