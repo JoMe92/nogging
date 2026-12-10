@@ -24,7 +24,6 @@ BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # The look-behind keeps a long run of word characters linear: a match cannot restart inside it.
 EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
-LINE_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f  ]")
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
 ACTIVE_STATES = frozenset({"starting", "running", "idle"})
 CLOSED_WINDOW = timedelta(days=14)
@@ -62,7 +61,7 @@ class Sources:
     records: Callable[[], list]                     # session records of this checkout
     classify: Callable[[dict], dict]                # live classification of one record
     latest_signal: Callable[[dict], dict | None]    # newest done/blocked signal of one record
-    planning_lock: Callable[[], dict]               # {"held": bool, "owner": str | None}
+    planning_lock: Callable[[], dict]               # {"held": bool, "session": str | None}
     console_config: Callable[[], dict]              # the `console` object of the configuration
     changes: Callable[[], list]                     # [{name, proposal, tasks}] without archive/
     planned_at: Callable[[str], str | None]         # newest planning commit time of a change
@@ -102,13 +101,6 @@ def _fit(value: str, limit: int, tail: bool) -> str:
     if len(raw) <= limit:
         return value
     return (raw[-limit:].decode("utf-8", "ignore") if tail else raw[:limit].decode("utf-8", "ignore"))
-
-
-def text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> str | None:
-    """Multi-line text: line breaks stay, every other control character goes."""
-    if not isinstance(value, str):
-        return None
-    return _fit(_guard(_plain(value[:limit * 4], True), src), limit, False)
 
 
 def tail_text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> tuple[str | None, bool]:
@@ -173,7 +165,8 @@ def change_of(bead: dict) -> str | None:
     """The change of an execution Bead (label `openspec:change:<change>`)."""
     for label in _labels(bead):
         if label.startswith(CHANGE_PREFIX):
-            return label[len(CHANGE_PREFIX):] or None
+            name = label[len(CHANGE_PREFIX):]
+            return name if CHANGE_NAME.fullmatch(name) else None
     return None
 
 
@@ -393,7 +386,7 @@ def tickets_data(src: Sources) -> dict[str, Any]:
     return {
         "tickets": [_entry(identifier, graph, stages, src) for identifier in _listed(graph, now)],
         "planning_lock": {"held": bool(lock.get("held")),
-                          "owner": line(lock.get("owner"), src, 120) if lock.get("held") else None},
+                          "session": line(lock.get("session"), src, 120) if lock.get("held") else None},
         "settings": settings,
         "settings_invalid": invalid,
         "live_leads": sum(1 for rec in records if rec.get("role") == "lead" and _live(rec)),

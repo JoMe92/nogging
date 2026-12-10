@@ -34,13 +34,13 @@
           "type": "object",
           "required": [
             "held",
-            "owner"
+            "session"
           ],
           "properties": {
             "held": {
               "type": "boolean"
             },
-            "owner": {
+            "session": {
               "type": [
                 "string",
                 "null"

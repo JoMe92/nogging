@@ -88,7 +88,7 @@ class Facts:
         ]
         self.ready = ["SPEC-e003", "SPEC-cd34"]
         self.records = [planner("SPEC-ef56"), planner("SPEC-gh78", state="stopped"), lead("SPEC-e002")]
-        self.lock = {"held": False, "owner": None}
+        self.lock = {"held": False, "session": None}
         self.console = {}
         self.develop = {"board-filters", "released-one", "released-two"}
         self.changes = [{"name": "board-filters", "proposal": PROPOSAL, "tasks": TASKS_MD},
@@ -145,6 +145,35 @@ class BoardTests(unittest.TestCase):
             for forbidden in ("owner-person", "Some Person", "Another Person", "Someone Else", "created_by", "assignee",
                               "\"owner\": \"o", "closed_by"):
                 self.assertNotIn(forbidden, raw)
+
+    def test_no_answer_has_a_key_named_for_a_person(self):
+        banned = {"owner", "created_by", "assignee", "closed_by", "actor", "who", "author", "user"}
+        found = []
+
+        def walk(value):
+            if isinstance(value, dict):
+                found.extend(key for key in value if key in banned)
+                for item in value.values():
+                    walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item)
+        self.facts.lock = {"held": True, "session": "plan-x"}
+        source = self.facts.sources()
+        for document in (view.tickets_data(source), view.roadmap_data(source),
+                         *(view.ticket_data(source, i) for i in ("SPEC-ab12", "SPEC-ij90", "SPEC-e002"))):
+            walk(document)
+        self.assertEqual(found, [])
+        for path in (SCHEMAS / name for name in ("tickets.schema.json", "ticket.schema.json", "roadmap.schema.json")):
+            self.assertNotIn('"owner"', path.read_text())
+
+    def test_markup_in_a_title_round_trips_as_plain_text(self):
+        markup = '<img src=x onerror="alert(1)"> & <script>x</script>'
+        self.facts.beads[0]["title"] = markup
+        self.facts.beads[0]["description"] = markup
+        self.assertEqual(entries(self.facts)["SPEC-ab12"]["title"], markup)
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertEqual((data["title"], data["description"]), (markup, markup))
 
     def test_an_address_in_a_note_is_replaced(self):
         data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
@@ -226,11 +255,11 @@ class BoardTests(unittest.TestCase):
         self.assertFalse(board["SPEC-e002"]["ready"])
 
     def test_a_held_lock_is_named(self):
-        self.facts.lock = {"held": True, "owner": "plan-console-stage-two"}
+        self.facts.lock = {"held": True, "session": "plan-console-stage-two"}
         data = view.tickets_data(self.facts.sources())
-        self.assertEqual(data["planning_lock"], {"held": True, "owner": "plan-console-stage-two"})
-        self.facts.lock = {"held": False, "owner": "ignored"}
-        self.assertEqual(view.tickets_data(self.facts.sources())["planning_lock"], {"held": False, "owner": None})
+        self.assertEqual(data["planning_lock"], {"held": True, "session": "plan-console-stage-two"})
+        self.facts.lock = {"held": False, "session": "ignored"}
+        self.assertEqual(view.tickets_data(self.facts.sources())["planning_lock"], {"held": False, "session": None})
 
     def test_launch_settings_default_and_validate(self):
         data = view.tickets_data(self.facts.sources())

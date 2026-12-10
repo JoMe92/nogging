@@ -5774,9 +5774,9 @@ def console_ticket_sources(api, records, signals, now_fn):
             created = dt.datetime.fromisoformat(str(record["created_at"]).replace("Z", "+00:00"))
             age = (now_fn() - created).total_seconds()
             held = isinstance(record, dict) and 0 <= age < ttl and planning_lock_live(record)
-            return {"held": bool(held), "owner": record.get("session_name") if held else None}
+            return {"held": bool(held), "session": record.get("session_name") if held else None}
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            return {"held": False, "owner": None}
+            return {"held": False, "session": None}
     def classify_api(rec):
         try:
             return classify_session_detail(rec)

@@ -175,5 +175,11 @@ PY
   set -e
   [[ "$code" -eq 1 ]]
   python3 -c 'import json,sys; assert json.loads(sys.argv[1])["error"]["code"] == "unknown_ticket", sys.argv[1]' "$out"
+  set +e
+  out="$(api ticket 2>&1)"
+  code=$?
+  set -e
+  [[ "$code" -eq 1 ]]
+  python3 -c 'import json,sys; assert "error" in json.loads(sys.argv[1]), sys.argv[1]' "$out"
 )
 echo "ok   - nogg api tickets, ticket, roadmap: schemas, read-only bd, beads_unavailable, unknown ticket"

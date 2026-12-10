@@ -93,7 +93,7 @@
     ],
     "planning_lock": {
       "held": true,
-      "owner": "plan-console-stage-two"
+      "session": "plan-console-stage-two"
     },
     "settings": {
       "max_leads": 5,

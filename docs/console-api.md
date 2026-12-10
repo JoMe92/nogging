@@ -154,7 +154,7 @@ started). `data` holds:
   `nogg:change:<change>` (the link), the `nogg_release` metadata (the release record), and session
   records with role `planning` and planning id `ticket-<id>` or `ticket-<id>-r<N>` (the Bead ID in
   lower case).
-- `planning_lock`: `held` and, when held, the `owner` session name.
+- `planning_lock`: `held` and, when held, the name of the holding `session`.
 - `settings`: `max_leads` (1 to 5, default 5), `lead_access` and `planning_access` (`default` or
   `full-access`, default `default`), read from the `console` object of `.nogging/config.json`.
   Nothing here writes them. A value that is out of range or unknown reads as its default and its key
@@ -187,13 +187,19 @@ done changes come last. `archived` lists the ten most recent archived changes by
 `nogg api evidence <bead> <sha256>` arrives with group B3 of the `console-tickets` change. It is the
 only verb that will return file bytes. Until then it is not accepted.
 
-### Ticket answers carry no person data
+### Ticket answers carry no person data, and their text is plain text
 
 No ticket, roadmap or evidence answer has a field that names a person (owner, creator, assignee,
-closer or actor); the release record's actor is dropped. Every free-text field passes the redactor
-and the secret scrubber, loses control characters except line breaks (descriptions and notes keep
-theirs), and has each email address replaced by `<address>`. A human can still type a name into a
-title or description; nothing adds one.
+closer or actor; the lock holder is a session name, under `session`); the release record's actor is
+dropped. Every free-text field (title, description, notes, labels, task text and the rest) passes the
+redactor and the secret scrubber, loses control characters except line breaks (descriptions and notes
+keep theirs), and has each email address replaced by `<address>`. **Only addresses and secrets are
+removed.** A name or any other text a human typed into a title, label, description or note stays as
+typed; nothing adds one.
+
+Every string is plain text, not markup: `<`, `>` and `&` come through unchanged (a title of
+`<img src=x onerror=...>` is returned as exactly that string). **A consumer must escape it or insert
+it as text** (the Console renders with text nodes only); never as HTML.
 
 ## Schemas and examples
 
