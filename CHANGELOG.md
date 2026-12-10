@@ -9,6 +9,8 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-10
+
 ### Fixed
 
 - The Beads issue ID token in a commit subject accepts a prefix of either case, so a
@@ -134,6 +136,12 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The test suite is slimmer. Of the 201 `scripts/*.test.sh` files at 3.6.0, 150 remain:
+  suites that only reran other suites, packed reruns, suites that never run in CI and
+  documentation wording tests are deleted, and the edge-case matrices of the session,
+  usage, routing, boundary and launch suites are cut to the rules they protect. The
+  pull-request CI workflow runs once per pull request and cancels a superseded run
+  (`push` runs only on `main` and `develop`). See `docs/testing-policy.md`. (SPEC-42sj)
 - `nogg dashboard --bind <non-loopback>` now runs only on an operator terminal:
   outside a supervised session it is refused, before any socket and before a secret,
   unless stdin is a terminal, no ancestor is the shared Nogging session server, and,
