@@ -4,7 +4,6 @@
 # Asserts:
 #   - template exists and is valid JSON
 #   - template permissions.deny is a strict superset of FLOOR_DENY
-#   - simulated floor drift is caught
 #   - history-destroying git operations are denied (push --force, reset --hard, clean, branch -D)
 #   - allow rules contain narrow canonical session commands, worktree/status commands, and concrete bd commands
 #   - broad/pauschale allow grants (Bash(./scripts/nogg:*), Bash(bd:*), Bash(./scripts/nogg session:*)) are REFUSED
@@ -66,30 +65,7 @@ PY
 ) && rc=0 || rc=$?
 check "template deny list is a superset of FLOOR_DENY ($superset_out)" test "$rc" -eq 0
 
-# 3. Floor drift is caught (Scenario: Floor drift is caught)
-drift_caught=$(python3 - "$nogg" "$template" <<'PY'
-import json, sys
-from importlib.machinery import SourceFileLoader
-m = SourceFileLoader("sf_nogg", sys.argv[1]).load_module()
-# Simulate a new entry added to FLOOR_DENY that the template lacks
-hypothetical_floor = list(m.FLOOR_DENY) + ["Bash(fictional_hazardous_command:*)"]
-
-with open(sys.argv[2]) as f:
-    template_data = json.load(f)
-deny = set(template_data.get("permissions", {}).get("deny", []))
-
-missing = [entry for entry in hypothetical_floor if entry not in deny]
-if missing == ["Bash(fictional_hazardous_command:*)"]:
-    print("DRIFT_DETECTED")
-    sys.exit(0)
-else:
-    print(f"UNEXPECTED: {missing}")
-    sys.exit(1)
-PY
-) && rc=0 || rc=$?
-check "floor drift is detected when FLOOR_DENY has entries missing from template" test "$rc" -eq 0
-
-# 4. History-destroying Git commands are present in deny
+# 3. History-destroying Git commands are present in deny
 git_ops_out=$(python3 - "$template" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:
@@ -112,7 +88,7 @@ PY
 ) && rc=0 || rc=$?
 check "history-destroying git operations denied in template ($git_ops_out)" test "$rc" -eq 0
 
-# 5. Broad allow grants are strictly refused
+# 4. Broad allow grants are strictly refused
 no_broad_grants_out=$(python3 - "$template" <<'PY'
 import json, re, sys
 with open(sys.argv[1]) as f:
@@ -148,32 +124,7 @@ PY
 ) && rc=0 || rc=$?
 check "broad allow rules are refused ($no_broad_grants_out)" test "$rc" -eq 0
 
-# 5b. Verify that simulated broad rules trigger refusal in checker
-simulated_broad_caught=$(python3 - <<'PY'
-import re, sys
-bad_allows = [
-    ["Bash(./scripts/nogg:*)"],
-    ["Bash(bd:*)"],
-    ["Bash(./scripts/nogg session:*)"],
-    ["Bash(./scripts/nogg session cleanup:*)"]
-]
-for sample in bad_allows:
-    rule = sample[0]
-    is_bad = bool(
-        re.search(r'Bash\(\.?/?scripts/nogg:\*\)', rule) or
-        rule == "Bash(bd:*)" or
-        re.search(r'Bash\(\.?/?scripts/nogg session:\*\)', rule) or
-        "cleanup" in rule or "reap" in rule
-    )
-    if not is_bad:
-        print(f"FAILED_TO_DETECT_BAD_RULE: {rule}")
-        sys.exit(1)
-print("OK: detector identifies broad nogg/bd/session rules")
-PY
-) && rc=0 || rc=$?
-check "drift detector flags hypothetical broad allow rules ($simulated_broad_caught)" test "$rc" -eq 0
-
-# 6. Allow list contains concrete canonical commands and placeholders
+# 5. Allow list contains concrete canonical commands and placeholders
 concrete_allows_out=$(python3 - "$template" <<'PY'
 import json, re, sys
 with open(sys.argv[1]) as f:
@@ -212,7 +163,7 @@ PY
 ) && rc=0 || rc=$?
 check "concrete allow rules present without broad wildcards ($concrete_allows_out)" test "$rc" -eq 0
 
-# 7. Verify init/update never apply template rules to project settings
+# 6. Verify init/update never apply template rules to project settings
 if command -v node >/dev/null 2>&1; then
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT

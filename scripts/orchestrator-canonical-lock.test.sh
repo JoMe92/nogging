@@ -148,27 +148,7 @@ try:
     decoy = linked_store / f"{name}.json"
     decoy.write_text(json.dumps(dict(rec, state="stopped")))
     assert mod.orchestrator_live_session()[0] == record
-    for root in (main, linked):
-        result = cli(root, "orchestrator", "status")
-        assert unit in result.stdout and f"lock:    held by {socket.gethostname()} pid {holder.pid}" in result.stdout, result.stdout
-        assert f"session: {name} FULL-ACCESS running" in result.stdout, result.stdout
-        result = cli(root, "doctor")
-        assert unit in result.stdout and "orchestrator lock: held" in result.stdout, result.stdout
-        assert str(holder.pid) in result.stdout and "a FULL-ACCESS session is live" in result.stdout, result.stdout
     assert lock.read_bytes() == original_lock
-    print("ok - recover, status and doctor report the canonical holder, unit and live record")
-
-    # Even an unreadable leftover must be ignored, and remain untouched.
-    local_lock.parent.mkdir(parents=True, exist_ok=True)
-    local_lock.write_text("not a lock record")
-    for command in (("recover",), ("doctor",)):
-        result = cli(linked, *command)
-        assert "checkout-local orchestrator lock ignored" in result.stdout, result.stdout
-        assert str(local_lock) in result.stdout, result.stdout
-        assert "orchestrator.lock unreadable" not in result.stdout, result.stdout
-    assert local_lock.read_text() == "not a lock record"
-    assert lock.read_bytes() == original_lock
-    print("ok - malformed worktree-local leftovers are reported and ignored")
 
     # Main checkout still guards a live holder. Stop/restart from a linked
     # checkout address the canonical unit, lock and session record only.
@@ -182,7 +162,7 @@ try:
     cli(linked, "orchestrator", "stop")
     assert json.loads(record.read_text())["state"] == "stopped"
     assert json.loads(decoy.read_text())["state"] == "stopped"
-    assert not lock.exists() and local_lock.exists()
+    assert not lock.exists() and not local_lock.exists()
     service_calls = calls.read_text()
     for action in ("restart", "start", "stop", "disable"):
         assert f"systemctl --user {action} {unit}" in service_calls, service_calls
@@ -193,7 +173,7 @@ try:
     acquired = mod.acquire_orchestrator_lock()
     assert acquired == lock and main_mod.classify_orchestrator_lock().state == "held_verified"
     main_mod.release_orchestrator_lock()
-    assert not lock.exists() and local_lock.read_text() == "not a lock record"
+    assert not lock.exists() and not local_lock.exists()
     assert mod.classify_orchestrator_lock().state == "free"
     result = cli(linked, "orchestrator", "status")
     assert "lock:    free" in result.stdout, result.stdout

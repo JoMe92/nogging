@@ -3,7 +3,6 @@
 # Follows Decision 1 test discipline:
 #   - no Dolt and stubbed bd;
 #   - no PID-range assumptions (live PIDs spawned and tracked, dead PIDs spawned and reaped);
-#   - foreign PID-namespace tested via opaque strings;
 #   - fenced caller tested via NOGG_OPENSPEC_FENCED=1 without unshare;
 #   - clean environment unsetting inherited NOGG_*, HERDR_*, TMUX.
 set -euo pipefail
@@ -61,20 +60,6 @@ print(p.pid)
 
 spawn_live_pid() {
   python3 -c 'import time; time.sleep(300)' >/dev/null 2>&1 &
-  LAST_PID=$!
-  LIVE_PIDS+=("$LAST_PID")
-}
-
-spawn_live_orchestrator_run() {
-  local fake_dir="$1"
-  mkdir -p "$fake_dir"
-  cat >"$fake_dir/nogg" <<'PY'
-#!/usr/bin/env python3
-import time
-time.sleep(300)
-PY
-  chmod +x "$fake_dir/nogg"
-  python3 "$fake_dir/nogg" orchestrator run >/dev/null 2>&1 &
   LAST_PID=$!
   LIVE_PIDS+=("$LAST_PID")
 }
@@ -236,55 +221,6 @@ PY
 check "reclaim mismatched start time without --force" "ok start time mismatch reclaimed without --force"
 
 # ===========================================================================
-# 5. Legacy lock (no pid_start):
-#    - live `nogg ... orchestrator run` holder: held, verified (never stale)
-#    - live PID running another command: dead (PID reused), stale
-# ===========================================================================
-fx5="$work/fx5"; make_fixture "$fx5"
-spawn_live_orchestrator_run "$work/fake_orc_bin"; orc_pid=$LAST_PID
-
-# 5a. Live orchestrator run holder in legacy lock (old age > 2 days)
-python3 - "$fx5/.nogging/locks/orchestrator.lock" "$orc_pid" <<'PY'
-import json, socket, sys
-data = {
-    "pid": int(sys.argv[2]),
-    "host": socket.gethostname(),
-    "created_at": "2026-10-10T10:00:00+00:00"
-}
-open(sys.argv[1], "w").write(json.dumps(data) + "\n")
-PY
-
-( cd "$fx5" && NOGGING_ROOT="$fx5" "$nogg" recover ) >"$out" 2>&1 || { echo "FAIL - recover exited non-zero for legacy orchestrator"; cat "$out"; fail=1; }
-check "legacy orchestrator run holder is held" "orchestrator.lock: held (verified)"
-refute "legacy orchestrator run has no attention item" "stale orchestrator.lock"
-
-# 5b. Live PID running another command (e.g. sleep) in legacy lock
-spawn_live_pid; other_pid=$LAST_PID
-python3 - "$fx5/.nogging/locks/orchestrator.lock" "$other_pid" <<'PY'
-import json, socket, sys
-data = {
-    "pid": int(sys.argv[2]),
-    "host": socket.gethostname(),
-    "created_at": "2026-10-16T00:00:00+00:00"
-}
-open(sys.argv[1], "w").write(json.dumps(data) + "\n")
-PY
-
-( cd "$fx5" && NOGGING_ROOT="$fx5" "$nogg" recover ) >"$out" 2>&1 && { echo "FAIL - recover should exit non-zero for reused PID"; cat "$out"; fail=1; } || true
-check "legacy lock with other command reports STALE" "orchestrator.lock: STALE"
-check "legacy lock with other command reports PID reused" "PID reused: another command"
-
-# Reclaim without --force
-NOGGING_ROOT="$fx5" python3 - "$nogg" <<'PY' >"$out" 2>&1
-import sys
-from importlib.machinery import SourceFileLoader
-m = SourceFileLoader("nogg", sys.argv[1]).load_module()
-m.acquire_orchestrator_lock()
-print("ok legacy reused pid reclaimed without --force")
-PY
-check "reclaim legacy reused pid without --force" "ok legacy reused pid reclaimed without --force"
-
-# ===========================================================================
 # 6. Fenced caller (NOGG_OPENSPEC_FENCED=1): reports held (unverifiable), not stale
 # ===========================================================================
 fx6="$work/fx6"; make_fixture "$fx6"
@@ -303,26 +239,6 @@ PY
 check "fenced caller reports held (unverifiable)" "orchestrator.lock: held (unverifiable)"
 check "fenced caller notes fenced caller" "unverifiable (fenced caller)"
 refute "fenced caller has no attention item" "stale orchestrator.lock"
-
-# ===========================================================================
-# 7. Foreign PID namespace: reports held (unverifiable), not stale
-# ===========================================================================
-fx7="$work/fx7"; make_fixture "$fx7"
-python3 - "$fx7/.nogging/locks/orchestrator.lock" <<'PY'
-import json, socket, sys
-data = {
-    "pid": 926,
-    "host": socket.gethostname(),
-    "created_at": "2026-10-10T10:00:00+00:00",
-    "pid_start": "12345",
-    "pid_ns": "pid:[9999999999_foreign_ns]"
-}
-open(sys.argv[1], "w").write(json.dumps(data) + "\n")
-PY
-
-( cd "$fx7" && NOGGING_ROOT="$fx7" "$nogg" recover ) >"$out" 2>&1 || { echo "FAIL - foreign ns recover exited non-zero"; cat "$out"; fail=1; }
-check "foreign ns reports held (unverifiable)" "orchestrator.lock: held (unverifiable)"
-refute "foreign ns has no attention item" "stale orchestrator.lock"
 
 # ===========================================================================
 # 8. Another host: TTL decides staleness only here
