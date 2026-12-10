@@ -38,6 +38,13 @@ and GitHub Releases for that history.
   refusal in the Pi guard and `agy-guard` (whose shell-text match is an early guard, not a
   sandbox). Shell access stays a stated residual: a trusted Claude session can still drive an
   action, a restricted Codex can read the secret, and a trusted Codex is not fenced. See `docs/security-model.md`. (SPEC-wgph)
+- Hand a human ticket to a planner from the Console: the ticket view shows "Hand to planner" at
+  the stages `none` and `planner-ended`, confirms the planning routing order, access level and
+  planning lock holder, and shows the plan (planner sessions with live status, the linked change
+  and its tasks). `nogg ticket plan` launches and kicks off one planner through `nogg session
+  launch|kickoff` (planning id `ticket-<id>`, `-r<N>` on a retry), never a second one, never
+  waiting for the planning lock; `nogg ticket link` lets only the ticket's own planner or the
+  operator link its change. See `docs/console.md`. (SPEC-2rs3)
 - `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
   (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
   `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket

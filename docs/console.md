@@ -220,11 +220,13 @@ Repository text is shown as text like every other string.
 
 A ticket's detail view (`#/ticket/<id>`) shows its fields (status, priority, type, kind, stage,
 change, ready mark, times), its labels, its description and notes as text with their line breaks
-kept, its dependencies, dependents, parent and children (each a link to its own detail) and an
-area for the plan, which later tasks fill. It reads `nogg api ticket <id>` when it opens and when
-the Refresh button is pressed, and never again on its own. A text that was cut is said to be cut
-(a description keeps its start, notes keep their end). The page has no input control and
-`/api/v1/tickets/<id>` accepts GET and HEAD only.
+kept, its dependencies, dependents, parent and children (each a link to its own detail) and,
+for a human ticket, its plan (see [Planning a ticket](#planning-a-ticket)). It reads `nogg api
+ticket <id>` when it opens, when the Refresh button is pressed and when an action it started
+ends, and never again on its own. A text that was cut is said to be cut (a description keeps
+its start, notes keep their end). Its only control that changes anything is "Hand to planner",
+which runs a confirmed [action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD
+only.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
@@ -322,8 +324,8 @@ one runs through the same frame:
 
 1. **Confirm.** The browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
-   room under the Lead cap) and sends nothing until you confirm. The Planning a ticket and
-   Releasing a plan sections fill in those lines.
+   room under the Lead cap) and sends nothing until you confirm. [Planning a
+   ticket](#planning-a-ticket) and the Releasing a plan section fill in those lines.
 2. **Send once.** It fetches this session's CSRF token from `GET /api/v1/csrf` and posts
    `POST /api/v1/actions/<name>` with a JSON body `{"ticket": "<id>", "idempotency_key":
    "<uuid>"}` (plus `plan_commit` for a release), the header `X-Nogg-Csrf` and its own
@@ -359,6 +361,43 @@ service and its link. A Console that the Orchestration Agent runs in the foregro
 own pane has every action refused: its `nogg ticket` call is inside the orchestrator's process
 tree, and `nogg ticket` refuses the orchestrator. See
 [Security model](security-model.md#console-actions).
+
+## Planning a ticket
+
+A human ticket is handed to a planner from its detail view. The **Plan** section shows:
+
+- **Hand to planner**, offered only while the ticket is open and at the stage *No plan yet*
+  (`none`) or *Planner ended* (`planner-ended`, a planner stopped without linking a change). At
+  *Planning* the control is gone and the planner's live status shows instead.
+- **Planner sessions**: every planning session of the ticket, oldest first, with its live status
+  (`live · working`, `stopped`, …).
+- **Change**: the change the planner linked, whether it is on `develop` yet, and its tasks with
+  their Beads.
+
+Pressing **Hand to planner** first reads the board and the routing view and asks you to confirm:
+the role (a planner that reads the ticket, plans it as an OpenSpec change and links the change),
+the routing order for the planning role, the access level (`console.planning_access`: the
+restricted profile by default, `--full-access` only when set to `full-access`) and, when the
+planning lock is held, who holds it. Nothing is sent until you confirm. The action `ticket.plan`
+then runs `nogg ticket plan <id> --grant <g>`, and the status line follows it until it ends:
+
+- **Started planner `<session>`**: `nogg session launch --role planning --planning-id
+  ticket-<id> --description <kebab title> --bead <id>` started it (routing and usage admission
+  are the launch's own), it was kicked off with the ticket and the instruction to run `nogg
+  ticket link <id> --change <change>` after committing and before `plan-end`, and the ticket got
+  a note "handed to planner `<session>` from the Console at `<time>`". A retry after a planner
+  ended without a link uses the planning id `ticket-<id>-r<N>`.
+- **Already working**: a planner of the ticket is live, so nothing started. Pressing again never
+  starts a second planner.
+- **Refused**: `planning_lock_held` (another planner holds the lock: press again once it is free;
+  the Console never waits or forces it), `usage_denied` (the usage gate refused the launch;
+  nothing is recorded), `ticket_linked`, `ticket_closed` or `not_a_ticket`.
+
+When the planner links its change, the ticket carries the label `nogg:change:<change>` and the
+section shows the change and its tasks; once the change is on `develop` with Beads the stage
+becomes *Plan review*. Only the ticket's own planner, proven from its session record by process
+ancestry, or the operator at a login terminal may link: `nogg ticket link <id> --change <name>`.
+Any other session, the Console and the Orchestration Agent are refused.
 
 ## Security
 
