@@ -1,0 +1,203 @@
+"""The write gate of `nogg ticket` (console-tickets design Decision 5).
+
+Pure decisions with every fact passed in: the caller class (from the same
+computation as `nogg api caller`), the caller's proven session record, the
+grant directory and the clock. The module has no dependency on scripts/nogg;
+`scripts/nogg` holds only the wiring.
+
+A grant is a file `<console_state_dir>/grants/<32 hex>.json` that the Console
+writes exclusively, mode 0600 in a 0700 directory, just before it runs `nogg
+ticket <verb> --grant <id>`. It proves a human act in a logged-in browser:
+only the Console writes into its state directory, and the launch profiles keep
+agents out of it. `claim_grant` takes the file by an atomic rename, so a second
+use finds nothing, checks every field against its own arguments and the clock,
+and deletes it whatever the outcome.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat as stat_module
+from typing import Any, Callable
+
+GRANT_ID = re.compile(r"^[0-9a-f]{32}$")
+GRANT_TTL_SECONDS = 120
+GRANT_MAX_BYTES = 4096
+# Clock skew between the Console and nogg is tolerated this much, never more.
+CLOCK_SKEW_SECONDS = 5
+BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
+GRANT_VERBS = ("plan", "release")
+ACTIONS = {"plan": "ticket.plan", "release": "ticket.release"}
+TICKET_VERBS = ("plan", "release", "link")
+
+
+class GateRefused(Exception):
+    """A refusal with an error code of design Decision 6 and its extra fields."""
+
+    def __init__(self, code: str, message: str, **extra: Any):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.extra = extra
+
+    def document(self) -> dict[str, Any]:
+        return {"code": self.code, "message": self.message, **self.extra}
+
+
+def planning_id_owns_ticket(planning_id: Any, ticket: str) -> bool:
+    """True when a planning id is the one `nogg ticket plan` gives this ticket:
+    `ticket-<id>`, or `ticket-<id>-r<N>` for a retry (Decision 7)."""
+    if not isinstance(planning_id, str) or not BEAD_ID.match(ticket):
+        return False
+    base = f"ticket-{ticket}"
+    if planning_id == base:
+        return True
+    rest = planning_id[len(base):] if planning_id.startswith(base) else ""
+    return bool(re.fullmatch(r"-r[1-9][0-9]{0,3}", rest))
+
+
+def check_gate(verb: str, caller_class: str, *, ticket: str, record: dict[str, Any] | None = None,
+               grant_id: str | None = None, claim: Callable[[], dict[str, Any]] | None = None) -> str:
+    """Run the class table of Decision 5 for one `nogg ticket` call.
+
+    Returns how the call was let through (`operator`, `grant` or `planner`), or
+    raises GateRefused. `claim` claims and checks the grant; it runs only for the
+    `unknown` class, so a refused class never touches (or uses up) a grant.
+    """
+    if verb not in TICKET_VERBS:
+        raise GateRefused("usage", f"not a ticket verb: {verb}")
+    if not isinstance(ticket, str) or not BEAD_ID.match(ticket):
+        raise GateRefused("unknown_ticket", "that is not a ticket id")
+    if caller_class == "operator":
+        return "operator"
+    if verb in GRANT_VERBS and caller_class == "unknown":
+        if not grant_id:
+            raise GateRefused("not_allowed", f"nogg ticket {verb} needs the operator or a Console grant",
+                              **{"class": "unknown"})
+        if claim is None:
+            raise GateRefused("bad_grant", "the grant cannot be checked")
+        claim()
+        return "grant"
+    if verb == "link" and caller_class == "session" and isinstance(record, dict) \
+            and record.get("role") == "planning" and planning_id_owns_ticket(record.get("planning_id"), ticket):
+        return "planner"
+    shown = caller_class if caller_class in ("operator", "unknown", "session", "orchestrator") else "unrecognised"
+    raise GateRefused("not_allowed", f"nogg ticket {verb} is refused for the caller class {shown}",
+                      **{"class": shown})
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _private_dir(path: Path, uid: int) -> None:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise GateRefused("bad_grant", "there is no grant directory") from None
+    if not stat_module.S_ISDIR(info.st_mode):
+        raise GateRefused("bad_grant", "the grant directory is not a directory")
+    if info.st_uid != uid or info.st_mode & 0o077:
+        raise GateRefused("bad_grant", "the grant directory is not private to this user")
+
+
+def claim_grant(grants_dir: Path, grant_id: str, *, action: str, ticket: str, plan_commit: str | None,
+                now: Callable[[], datetime], uid: int | None = None) -> dict[str, Any]:
+    """Claim, check and delete one grant; return its document or raise GateRefused.
+
+    The order matters: the id is checked before any path is built; the file is
+    renamed away before it is read, so two callers cannot both use it; the
+    renamed file is opened without following a link and checked again by its
+    descriptor; it is deleted before any field is judged, so a refused grant is
+    gone as well.
+    """
+    if not isinstance(grant_id, str) or not GRANT_ID.match(grant_id):
+        raise GateRefused("bad_grant", "a grant id is 32 lower-case hex characters")
+    uid = os.getuid() if uid is None else uid
+    grants_dir = Path(grants_dir)
+    _private_dir(grants_dir, uid)
+    path = grants_dir / f"{grant_id}.json"
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise GateRefused("bad_grant", "no such grant; it was used, has expired or was never made") from None
+    if not stat_module.S_ISREG(info.st_mode):
+        raise GateRefused("bad_grant", "the grant is not a regular file")
+    if info.st_uid != uid or info.st_mode & 0o077:
+        raise GateRefused("bad_grant", "the grant is not private to this user")
+    claimed = grants_dir / f".claimed-{grant_id}-{secrets.token_hex(8)}"
+    try:
+        os.rename(path, claimed)
+    except OSError:
+        raise GateRefused("bad_grant", "no such grant; it was used, has expired or was never made") from None
+    try:
+        fd = os.open(claimed, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        _unlink(claimed)
+        raise GateRefused("bad_grant", "the grant cannot be opened safely") from None
+    try:
+        held = os.fstat(fd)
+        if not stat_module.S_ISREG(held.st_mode) or held.st_uid != uid or held.st_mode & 0o077:
+            raise GateRefused("bad_grant", "the grant is not a private regular file")
+        raw = os.read(fd, GRANT_MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+        _unlink(claimed)
+    if len(raw) > GRANT_MAX_BYTES:
+        raise GateRefused("bad_grant", "the grant is too large")
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise GateRefused("bad_grant", "the grant is not a JSON document") from None
+    check_grant(doc, action=action, ticket=ticket, plan_commit=plan_commit, now=now())
+    return doc
+
+
+def check_grant(doc: Any, *, action: str, ticket: str, plan_commit: str | None, now: datetime) -> None:
+    """Every field of a claimed grant against the call's own arguments and the clock."""
+    if not isinstance(doc, dict):
+        raise GateRefused("bad_grant", "the grant is not a JSON object")
+    if doc.get("action") != action:
+        raise GateRefused("bad_grant", "the grant was made for another action")
+    if doc.get("ticket") != ticket:
+        raise GateRefused("bad_grant", "the grant was made for another ticket")
+    granted_commit = doc.get("plan_commit")
+    if action == ACTIONS["release"]:
+        if granted_commit is not None and (not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit)):
+            raise GateRefused("bad_grant", "the grant holds a malformed plan commit")
+        if granted_commit != plan_commit:
+            raise GateRefused("bad_grant", "the grant was made for another plan commit")
+    elif granted_commit is not None:
+        raise GateRefused("bad_grant", "a plan grant holds no plan commit")
+    created, expires = _parse_time(doc.get("created_at")), _parse_time(doc.get("expires_at"))
+    if created is None or expires is None:
+        raise GateRefused("bad_grant", "the grant holds no valid times")
+    now = now.astimezone(timezone.utc)
+    deadline = min(expires, created + timedelta(seconds=GRANT_TTL_SECONDS))
+    if (created - now).total_seconds() > CLOCK_SKEW_SECONDS:
+        raise GateRefused("bad_grant", "the grant was made in the future")
+    if now >= deadline:
+        raise GateRefused("bad_grant", "the grant has expired")
+
+
+def _unlink(path: Path) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def not_built(verb: str) -> dict[str, Any]:
+    """What a ticket verb answers until its task fills it (TKT-004, TKT-005)."""
+    return {"code": "not_built", "message": f"nogg ticket {verb} passed the gate but is not built yet"}

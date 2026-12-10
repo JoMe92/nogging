@@ -168,8 +168,54 @@ export function openspecBoundaryOpen(cwd: string, role = process.env.NOGG_SESSIO
 	}
 }
 
+// The Console state directory (`.nogging/state/console/`) holds the Console secret,
+// its login codes and its single-use grants; no agent may read or write it
+// (console-tickets Decision 5). A file tool's path is resolved through links and
+// refused when it lies in such a directory. A shell command is matched by its text,
+// deliberately over-inclusively: `.nogging/state/console`, a glob right under
+// `.nogging/state/` (`state/*/secret`, `state/cons*`), a bare `state/console`
+// segment, and a bare `console/<secret|grants|login-codes|audit.jsonl|service.json>`
+// (`cd .nogging/state && cat console/secret`). A command that merely mentions the
+// path, such as a search for it, is refused too; that is the accepted cost.
+const CONSOLE_STATE_TEXT = /\.nogging[\\/]+state[\\/]+(console(?![\w.-])|[^\s\\/]*[*?[{])|(^|[\s"'`=:(\\/])(\.\/)?state[\\/]+console(?![\w.-])|(^|[\s"'`=:(])(\.\/)?console[\\/]+(secret|grants|login-codes|audit\.jsonl|service\.json)(?![\w.-])/;
+const CONSOLE_STATE_SEGMENTS = [".nogging", "state", "console"];
+// Tool input keys that name a file or directory; content keys are never scanned.
+const PATH_KEYS = new Set(["path", "file_path", "filePath", "paths", "glob", "dir", "directory", "cwd"]);
+const CONSOLE_STATE_REASON = "the Console state directory (.nogging/state/console) is closed to agents (Nogging guard)";
+
+export function namesConsoleState(text: string): boolean {
+	return typeof text === "string" && CONSOLE_STATE_TEXT.test(text);
+}
+
+export function pathInConsoleState(inputPath: string, cwd: string): boolean {
+	if (typeof inputPath !== "string") return false;
+	try {
+		const parts = physicalPath(resolve(cwd, inputPath)).split(sep);
+		return parts.some((_, i) => CONSOLE_STATE_SEGMENTS.every((segment, j) => parts[i + j] === segment));
+	} catch {
+		// A path that cannot be resolved cannot be shown to lie outside the directory.
+		return true;
+	}
+}
+
+/** True when a tool call names the Console state: a shell command by its text, any other tool by its path inputs. */
+export function touchesConsoleState(toolName: string, input: Record<string, unknown>, cwd: string): boolean {
+	if (!input || typeof input !== "object") return false;
+	if (toolName === "bash") return namesConsoleState(input.command as string);
+	const values: unknown[] = [];
+	for (const [key, value] of Object.entries(input)) {
+		if (PATH_KEYS.has(key)) values.push(...(Array.isArray(value) ? value : [value]));
+		else if (key === "pattern" && toolName === "find" && namesConsoleState(value as string)) return true;
+	}
+	return values.some((value) => typeof value === "string" && value !== "" && pathInConsoleState(value, cwd));
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
+		if (touchesConsoleState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
+			if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Console state", "warning");
+			return { block: true, reason: CONSOLE_STATE_REASON };
+		}
 		if (event.toolName === "bash") {
 			const hit = matchesFloor(event.input.command as string);
 			if (hit) {

@@ -26,6 +26,18 @@ and GitHub Releases for that history.
   of `Read`, `Edit` and `Write` on `.nogging/state/console/` for every non-orchestrator
   profile is follow-up SPEC-wgph (TASK-TKT-003), and no state-changing Console action ships
   before it. See `docs/security-model.md`. (SPEC-rznf, SPEC-gtlq)
+- Console actions: a state-changing request is a named action (`ticket.plan`,
+  `ticket.release`) with a CSRF token (`GET /api/v1/csrf`, header `X-Nogg-Csrf`), an
+  idempotency key, `202` and a status at `/api/v1/actions/<id>`, at most one per ticket and two
+  in total, and a start and result line in `audit.jsonl` without secrets for every action that
+  starts (requests refused before that are not audited). It reaches Nogging only through
+  `nogg ticket plan|release` with a single-use grant; `nogg ticket` refuses every agent session
+  it can identify, the orchestrator included, and answers `not_built` behind the gate until the
+  planning and release tasks fill it. A file-tool fence around `.nogging/state/console/`:
+  `Read`, `Edit` and `Write` deny rules in the restricted and trusted Claude profiles and a
+  refusal in the Pi guard and `agy-guard` (whose shell-text match is an early guard, not a
+  sandbox). Shell access stays a stated residual: a trusted Claude session can still drive an
+  action, a restricted Codex can read the secret, and a trusted Codex is not fenced. See `docs/security-model.md`. (SPEC-wgph)
 - `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
   (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
   `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket

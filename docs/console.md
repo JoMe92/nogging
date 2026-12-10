@@ -6,8 +6,9 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console is read-only: it shows sessions, their output and how launches are routed, and
-it cannot start, stop or type into anything. From a fresh install to a phone:
+The Console shows sessions, their output and how launches are routed, and it cannot stop or
+type into anything. Its only writes are named, confirmed actions on tickets, which reach
+Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh install to a phone:
 
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
@@ -313,6 +314,52 @@ The installer also renders the same unit as `systemd/nogg-console-<slug>.service
 checkout, for reference; its next steps never suggest it, and enabling that copy by hand
 serves nothing until `service enable` has recorded an address.
 
+## Actions
+
+A state-changing request is a **named action**, never a generic command: stage two's names
+are `ticket.plan` (hand a ticket to a planner) and `ticket.release` (release its plan). Each
+one runs through the same frame:
+
+1. **Confirm.** The browser shows what will start (the role and its routing order, the access
+   level, and for a planner the planning lock holder, for a release the ready Beads and the
+   room under the Lead cap) and sends nothing until you confirm. The Planning a ticket and
+   Releasing a plan sections fill in those lines.
+2. **Send once.** It fetches this session's CSRF token from `GET /api/v1/csrf` and posts
+   `POST /api/v1/actions/<name>` with a JSON body `{"ticket": "<id>", "idempotency_key":
+   "<uuid>"}` (plus `plan_commit` for a release), the header `X-Nogg-Csrf` and its own
+   `Origin`. A second click on the same dialog sends the same key, and a repeated key of the
+   same session within ten minutes returns the action already started.
+3. **Follow it.** The answer is `202` with an action id at once; `GET /api/v1/actions/<id>`
+   reports `running`, `done`, `refused` or `failed` with a code, a message and, when done, the
+   sessions that started. The Console runs at most one action per ticket and two in total
+   (more answer `429`) and keeps the last 100 in memory, so a restart forgets them; the
+   `nogg` verbs are idempotent themselves, so a restart cannot start anything twice either.
+
+**How an action reaches Nogging.** The Console does not write tickets itself. For each
+action it writes a single-use grant, `.nogging/state/console/grants/<32 hex>.json` (mode
+`0600` in a `0700` directory, valid 120 seconds), and runs `scripts/nogg ticket plan|release
+<ticket> --grant <id>` with an argument vector, a 300 s timeout and a 256 KiB output cap.
+`nogg` claims the grant by an atomic rename, checks its action, ticket, plan commit and
+times, and deletes it. Only the operator at a login terminal runs `nogg ticket` without a
+grant; every agent session that its ancestry proof identifies, the Orchestration Agent
+included, is refused even with one (see the residual risks in
+[Security model](security-model.md#console-actions)). The Console sweeps expired grants when it starts and every ten minutes.
+
+**Audit.** Each action that starts appends a start line and a result line to
+`.nogging/state/console/audit.jsonl`, next to the gated acts of `nogg console`: the time, the
+action, the ticket, a hash of the browser session, the result code and the sessions it
+started, never the grant id, the CSRF token, a cookie or the secret. When the start line
+cannot be written, nothing starts (`503 audit_unavailable`). A request refused before an action
+exists (a bad CSRF token, a malformed body, an unknown action, `429`) is not audited; only its
+HTTP answer records it. `nogg` also notes each act on the ticket's Bead.
+
+Actions work from a Console that runs as the service (`nogg console service enable`) or that
+the operator started at a login terminal, including when the Orchestration Agent asked for the
+service and its link. A Console that the Orchestration Agent runs in the foreground from its
+own pane has every action refused: its `nogg ticket` call is inside the orchestrator's process
+tree, and `nogg ticket` refuses the orchestrator. See
+[Security model](security-model.md#console-actions).
+
 ## Security
 
 The Console is built for the day it can start agents, so its rules apply from the first
@@ -335,18 +382,21 @@ version, on loopback too.
   `service disable` and `login --rotate` undo it. The class is only as strong as the
   session store it reads: a process running as the operator's user that can write a session
   record could also write a code file directly, the residual risk stated above.
-- **Agents can still read the Console state.** No launch profile denies reading
-  `.nogging/state/console/` yet, so an agent session can read the secret and forge a cookie
-  for this read-only Console. The follow-up is the `console-tickets` task that keeps agents
-  out of the Console state: it denies `Read`, `Edit` and `Write` on that directory for every
-  non-orchestrator profile (Codex has no path rule; see
-  [Security model](security-model.md#the-console)). No state-changing Console action may ship
-  before it is merged.
+- **A file-tool fence around the Console state.** The restricted and trusted Claude profiles
+  deny `Read`, `Edit` and `Write` on `.nogging/state/console/` of any checkout, and the Pi
+  guard extension and `agy-guard` refuse a file tool that reaches it. The two guards also
+  refuse a shell command whose text names it, an early guard, not a sandbox. The orchestrator
+  profile is unchanged. This is a fence, not a wall: shell access stays a stated residual. A
+  Claude shell command is not covered by the file rules, so a trusted Claude session can still
+  read the secret and drive an action. Codex has no path rule: a restricted Codex can read the
+  secret but can neither write a grant nor reach the Console, and a trusted Codex is not held
+  back. See [Security model](security-model.md#console-actions).
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are
-  accepted, plus `POST` on `/api/v1/login` with a JSON body and a matching `Origin`; any
-  other method is `405`. Request size, header count, concurrent connections and request
+  accepted, plus `POST` on `/api/v1/login` with a JSON body and a matching `Origin`, plus
+  `POST` on a named action `/api/v1/actions/<name>` with a JSON body, a matching `Origin`, a
+  logged-in session and the CSRF token (Actions); any other method or path is `405`. Request size, header count, concurrent connections and request
   time are bounded.
 - **Responses carry a strict policy.** Every answer carries
   `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
@@ -359,7 +409,8 @@ version, on loopback too.
   redacts secrets before anything leaves it. The browser renders every agent-originated
   string as text, and a test scans `console/web/` for HTML sinks.
 - **One process boundary.** Only `console/server/nogg-client.js` starts processes: it runs
-  `scripts/nogg api <verb>`, and `systemctl --user` for the service, with an argument
+  `scripts/nogg api <verb>`, `scripts/nogg ticket plan|release` for an action (a contract
+  test pins the two command words), and `systemctl --user` for the service, with an argument
   vector (never a shell), the environment the
   Console was started with, a timeout and an output cap. A test checks that no other
   module imports `node:child_process` and that none reads `.nogging/`, `.beads/` or the

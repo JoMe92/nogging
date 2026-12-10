@@ -539,6 +539,87 @@ for every non-orchestrator launch profile:
 **Hard gate:** no state-changing Console action may ship before that deny is merged.
 Until it is merged, do not treat the Console secret as hidden from agents.
 
+### Console actions
+
+The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`;
+see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
+Console secret, compared in constant time; rotating the secret kills it with the cookie. The
+Console then reaches Nogging only through `nogg ticket plan|release`, and `nogg` decides who
+may run those verbs, with the caller class of `nogg api caller`:
+
+| Caller class | `ticket plan`, `ticket release` | `ticket link <id>` |
+|---|---|---|
+| `operator` (login terminal) | allowed | allowed |
+| `unknown` (for example the Console service) | only with a valid grant | refused |
+| `session` | refused | only the planning session whose record's planning id is this ticket's |
+| `orchestrator` | refused | refused |
+| missing or unrecognised | refused | refused |
+
+**The grant.** For each action the Console writes `.nogging/state/console/grants/<id>.json`,
+the id being 32 hex characters from 16 random bytes, exclusively with mode `0600` in a `0700`
+directory. It holds the action, the ticket, the plan commit of a release, the creation and
+expiry times (120 seconds), the action id and a session hash. `nogg` resolves it only in the
+canonical Console state directory, refuses a link, a file of another user, a wider mode or a
+malformed id, claims it by an atomic rename (so a second use finds nothing), deletes it, and
+then checks every field against its own arguments and the clock. The grant stands for a
+human act in a logged-in browser because the Console writes there and the file-tool fence
+below keeps agents' own file tools out; an agent's shell is not fenced (residual risks
+below). A refused class never touches a grant, so a Lead holding one gains nothing.
+
+**Every action is audited.** A start line and a result line go to
+`.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the
+session id, the result code and the launched sessions; never the grant id, the CSRF token, a
+cookie or the secret. Without the start line nothing starts. A request refused before an
+action exists is **not audited**: a missing or wrong CSRF token (`403`), a malformed body
+(`400`), an unknown action (`404`), a busy ticket or the total limit (`429`), and a refusal
+by the request policy (Host, Origin, method). Only the HTTP answer records it; a refusal by
+`nogg ticket` itself (`not_allowed`, `bad_grant`) ends an action that started, so it is in the
+result line.
+
+**An orchestrator-opened Console serves actions** (planning decision of 2026-12-10, open to
+the Product Owner's veto) **when it runs as the service.** The link reaches only the Product
+Owner, the phone path through the Orchestration Agent is the main way to the Console, and the
+orchestrator already holds launch authority without it. The orchestrator itself stays refused
+by `nogg ticket`, and the class follows the process tree: a Console that the orchestrator
+runs in the foreground (`nogg console` from its own pane) starts `nogg ticket` inside the
+orchestrator's tree, so the gate sees class `orchestrator` and refuses every action, grant or
+not. Actions work from a Console started by `nogg console service enable` (class `unknown`
+plus the grant) or by the operator at a login terminal.
+
+**A file-tool fence around the Console state, not a wall.** This change adds a fence for
+each runtime that can enforce one, and replaces the "Not yet in place" note above; no
+state-changing action shipped before it. The fence covers an agent's file tools. It does not
+keep an agent's shell out: shell access to the Console state stays a stated residual risk
+(below), so do not treat the secret as hidden from a session that can run shell commands.
+
+| Runtime | What is enforced |
+|---|---|
+| Claude Code | `deny` rules for `Read`, `Edit` and `Write` on `**/.nogging/state/console/**` and `//**/.nogging/state/console/**` in `restricted.json` and `trusted.json` |
+| Pi | the guard extension refuses read, write, edit, search and list calls whose path resolves (through links too) into a `.nogging/state/console` directory; it also refuses shell commands whose text names it, an early guard, not a sandbox |
+| Antigravity | the same rules in `agy-guard`, at both authority levels; its shell match is likewise an early guard, not a sandbox |
+| Codex | no path rule exists. **A restricted Codex (`workspace-write`) can read the secret**: its sandbox limits writes and the network, not reads. It writes only in its worktree and has no network, so it can neither write a grant nor reach the Console. **A trusted Codex is not fenced from the Console state at all: residual risk** |
+| Orchestrator | unchanged (floor lifted) |
+
+**Residual risk, stated.**
+
+- The Claude rules cover Claude's own file tools, not its shell. **A trusted Claude session
+  can therefore drive Console actions:** it can `cat` the secret through `Bash`, sign a cookie,
+  fetch the CSRF token and post an action with a forged `Origin`; the Console then writes a
+  real grant and runs `nogg ticket` as its own class. A Claude shell fence (a `PreToolUse`
+  hook matching the guards' patterns) is a planning question. A restricted Claude session
+  asks before each such shell command. The Pi and Antigravity guards match shell text, which
+  is an early guard, not a sandbox: a command that builds the path at run time gets past them,
+  and a recursive search started above `.nogging/state/` is not refused.
+- A process running as the operator's user outside every fence can read the secret or write
+  a grant. What stops a supervised session is the class check: it is refused even with a
+  grant. That check is only as good as the ancestry proof. A session whose proof fails is
+  class `unknown`, not `session`, and passes with a valid grant: in a herdr-launched Lead,
+  `nogg api caller` was observed to report `unknown`. Such a session can pass with a grant
+  file it writes itself through its shell, choosing the creation time; the rules above refuse
+  only its file tools.
+- Every action is visible in the audit file, in the ticket's Bead note and on the board.
+
 ## Beads data and privacy
 
 Beads keeps every Bead — titles, descriptions, notes, `bd remember` memories,

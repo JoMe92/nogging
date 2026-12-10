@@ -30,6 +30,22 @@ test('Only one module starts processes', () => {
   assert.deepEqual(spawners, ['server/nogg-client.js']);
 });
 
+test('Only two command words are started', async () => {
+  const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
+  assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release']);
+  // Every spawn() names nogg with the checked command word, or systemctl for the service.
+  const text = read(join(CONSOLE_DIR, 'server', 'nogg-client.js'));
+  const spawns = [...text.matchAll(/\bspawn\(\s*([^,]+),\s*\[([^\]]*)\]/g)].map((m) => [m[1].trim(), m[2].trim()]);
+  assert.deepEqual(spawns, [['nogg', 'word, verb, ...args'], ["'systemctl'", "'--user', ...args"]]);
+  // Any other ticket verb is refused before a process starts (the nogg path does not exist).
+  const { createNoggClient } = await import('../server/nogg-client.js');
+  const client = createNoggClient({ root: '/nonexistent-console-root' });
+  for (const verb of ['link', 'evidence', '']) {
+    await assert.rejects(client.ticket(verb, ['SPEC-ab12']), { code: 'not_allowed' }, verb);
+  }
+});
+
 test('no module opens another socket or worker', () => {
   for (const file of SOURCE) {
     assert.doesNotMatch(read(file), /(['"])(node:)?(net|dgram|tls|https|worker_threads|cluster|vm)\1/, rel(file));
@@ -92,7 +108,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'tickets', 'roadmap', 'ticket', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'csrf', 'actions', 'tickets', 'roadmap', 'ticket', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');

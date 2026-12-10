@@ -11,7 +11,14 @@
       "Bash(npx:*)",
       "Bash(scripts/*)"
     ],
-    "deny": [],
+    "deny": [
+      "Read(**/.nogging/state/console/**)",
+      "Read(//**/.nogging/state/console/**)",
+      "Edit(**/.nogging/state/console/**)",
+      "Edit(//**/.nogging/state/console/**)",
+      "Write(**/.nogging/state/console/**)",
+      "Write(//**/.nogging/state/console/**)"
+    ],
     "additionalDirectories": []
   },
   "skipDangerousModePermissionPrompt": true
