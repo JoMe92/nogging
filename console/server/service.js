@@ -1,15 +1,282 @@
-// The always-on user service (TASK-CON-008 fills it): `nogg console service enable|disable|status`.
-import { NotBuilt } from './not-built.js';
+// The always-on user service (design Decision 4, TASK-CON-008):
+//
+//   service enable [--bind <addr>] [--port N]   an operator act at a login terminal: checks the
+//                                               address, records it in the Console state, writes
+//                                               the unit and runs `systemctl --user enable --now`
+//   service disable                             stops and disables the unit, removes it and the record
+//   service status                              the unit state and the recorded address
+//   service run                                 what the unit starts: serves exactly the recorded
+//                                               address, only inside the unit's own cgroup
+//
+// Every refusal comes before anything is written and before any systemctl call. `systemctl`
+// runs through server/nogg-client.js, the Console's only process boundary.
+import {
+  closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync,
+} from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { checkBind } from './bind.js';
+import { ensurePrivateDir } from './secret.js';
 
-/** @param {{bind: string, port: number}} _options */
-export async function enable(_options) {
-  throw new NotBuilt('nogg console service enable');
+export const RECORD_FILE = 'service.json';
+export const RECORD_SCHEMA = 1;
+/** `service run`'s exit status for a refusal: the unit does not restart on it. */
+export const EX_CONFIG = 78;
+
+/**
+ * The unit, as templates/systemd/nogg-console.service.tmpl holds it (a test keeps the two
+ * equal): the installer renders that file into `systemd/`, and `service enable` renders this
+ * copy into the user unit directory, since an installed repository carries no templates/.
+ */
+export const UNIT_TEMPLATE = `# The Nogging Console's always-on user service ({{NAME}}). \`nogg console service enable\`,
+# run by the operator at a login terminal, renders this unit into the user unit directory and
+# enables it. \`service run\` serves only the address that act recorded, and refuses outside
+# this unit's own cgroup; without that record it serves nothing.
+[Unit]
+Description=Nogging Console ({{NAME}})
+After=default.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory={{WORKDIR}}
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+LimitCORE=0
+ExecStart="{{WORKDIR}}/scripts/nogg" console service run
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=default.target
+`;
+
+export class ServiceRefused extends Error {}
+
+/** Lower case, non-alphanumerics to single hyphens, trimmed; as bin/lib/install.js slugify(). */
+export function slugify(name) {
+  return String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
 }
 
-export async function disable() {
-  throw new NotBuilt('nogg console service disable');
+/** `nogg-console-<slug>.service` for the canonical checkout `root`. */
+export function unitName(root) {
+  return `nogg-console-${slugify(basename(root))}.service`;
 }
 
-export async function status() {
-  throw new NotBuilt('nogg console service status');
+/** The user unit directory: `$XDG_CONFIG_HOME/systemd/user`, else `~/.config/systemd/user`. */
+export function unitDir(env) {
+  const config = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(env.HOME ?? '', '.config');
+  if (!isAbsolute(config)) throw new ServiceRefused('cannot find the user unit directory: HOME is not set');
+  return join(config, 'systemd', 'user');
+}
+
+/**
+ * The unit text for the canonical checkout. WorkingDirectory= takes a path verbatim and
+ * ExecStart= quotes it and expands `$`, so a quote, a backslash, a dollar sign, a control
+ * character or edge whitespace has no safe form and is refused; `%` is escaped.
+ * @param {{name: string, workdir: string}} values
+ */
+export function renderUnit({ name, workdir }) {
+  if (!isAbsolute(workdir)) throw new ServiceRefused(`refusing to render the unit: ${workdir} is not an absolute path`);
+  const safe = (text, what) => {
+    // eslint-disable-next-line no-control-regex
+    if (/["\\$\x00-\x1f\x7f]/.test(text) || text !== text.trim()) {
+      throw new ServiceRefused(`refusing to render the unit: the ${what} ${JSON.stringify(text)} holds a character ` +
+        'a unit file cannot carry safely; move the checkout to a plain path');
+    }
+    return text.replace(/%/g, '%%');
+  };
+  return UNIT_TEMPLATE.replaceAll('{{NAME}}', safe(name, 'repository name')).replaceAll('{{WORKDIR}}', safe(workdir, 'checkout path'));
+}
+
+/**
+ * The recorded address, or null when there is none. A record that is not a regular `0600`
+ * file of this user holding a private address is refused, never served.
+ * @returns {{bind: string, port: number, unit: string, at: string} | null}
+ */
+export function readRecord(stateDir) {
+  const path = join(stateDir, RECORD_FILE);
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!stat.isFile()) throw new ServiceRefused(`${path} is not a regular file`);
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) throw new ServiceRefused(`${path} belongs to another user`);
+  if ((stat.mode & 0o077) !== 0) throw new ServiceRefused(`${path} is readable or writable by others`);
+  let record;
+  try {
+    record = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    throw new ServiceRefused(`${path} is not valid JSON`);
+  }
+  const bind = checkBind(record?.bind);
+  if (record?.schema !== RECORD_SCHEMA || !bind.ok || bind.address !== record.bind
+    || !Number.isInteger(record.port) || record.port < 1 || record.port > 65535) {
+    throw new ServiceRefused(`${path} does not hold a private address and a port`);
+  }
+  return record;
+}
+
+/** The record, written exclusively under a random name and renamed into place, mode 0600. */
+export function writeRecord(stateDir, record) {
+  ensurePrivateDir(stateDir);
+  const temporary = join(stateDir, `.${RECORD_FILE}.${randomBytes(8).toString('hex')}.tmp`);
+  const fd = openSync(temporary, 'wx', 0o600);
+  try {
+    writeSync(fd, `${JSON.stringify(record, null, 2)}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, join(stateDir, RECORD_FILE));
+}
+
+/** The unit file, through a fresh temporary file renamed over the old one. */
+function writeUnit(dir, name, text) {
+  mkdirSync(dir, { recursive: true, mode: 0o755 });
+  const temporary = join(dir, `.${name}.${randomBytes(8).toString('hex')}.tmp`);
+  const fd = openSync(temporary, 'wx', 0o644);
+  try {
+    writeSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, join(dir, name));
+}
+
+/**
+ * The context every action takes, built by the CLI.
+ * @typedef {object} ServiceContext
+ * @property {string} root the canonical checkout (the Console's working directory)
+ * @property {string} stateDir `nogg api version`'s console_state_dir
+ * @property {NodeJS.ProcessEnv} env
+ * @property {(line: string) => void} out
+ * @property {boolean} isTTY whether standard output is a terminal
+ * @property {() => Promise<{ok: boolean, reason: string}>} verdict the operator-terminal verdict
+ * @property {() => Promise<any>} caller `nogg api caller`'s data
+ * @property {(args: string[]) => Promise<{status: number | null, stdout: string, stderr: string}>} systemctl
+ * @property {() => number} now
+ * @property {() => string} [readCgroup] this process's /proc/self/cgroup
+ */
+
+async function mustRun(ctx, args, hint) {
+  const result = await ctx.systemctl(args);
+  if (result.status !== 0) {
+    const why = (result.stderr || result.stdout).trim() || `status ${result.status}`;
+    throw new ServiceRefused(`systemctl --user ${args.join(' ')} failed: ${why}${hint ? `; ${hint}` : ''}`);
+  }
+  return result;
+}
+
+async function unitState(ctx, unit) {
+  const word = async (verb) => {
+    const result = await ctx.systemctl([verb, unit]);
+    return result.stdout.trim().split('\n')[0] || (result.status === null ? 'unknown' : 'not-found');
+  };
+  return { enabled: await word('is-enabled'), active: await word('is-active') };
+}
+
+/**
+ * `service enable`: refuse unless standard output is a terminal and `nogg api caller` reports an
+ * operator terminal, and unless the address is in the private list; then record the address,
+ * write the unit and enable it now.
+ * @param {{bind: string, port: number}} options @param {ServiceContext} ctx
+ */
+export async function enable({ bind, port }, ctx) {
+  const command = '`nogg console service enable`';
+  if (!ctx.isTTY) throw new ServiceRefused(`refusing ${command}: standard output is not a terminal; run it at your own login terminal`);
+  const verdict = await ctx.verdict();
+  if (!verdict.ok) throw new ServiceRefused(`refusing ${command}: ${verdict.reason}; enabling the service is an operator act at a login terminal`);
+  const allowed = checkBind(bind);
+  if (!allowed.ok) throw new ServiceRefused(allowed.message);
+  if (port === 0) throw new ServiceRefused(`refusing ${command} --port 0: a service needs a fixed port`);
+  const unit = unitName(ctx.root);
+  const text = renderUnit({ name: basename(ctx.root), workdir: ctx.root });
+  const dir = unitDir(ctx.env);
+  const before = await unitState(ctx, unit);
+  const record = { schema: RECORD_SCHEMA, bind: allowed.address, port, unit, at: new Date(ctx.now()).toISOString() };
+  writeRecord(ctx.stateDir, record);
+  writeUnit(dir, unit, text);
+  const hint = `the address is recorded; fix the cause and run \`nogg console service enable\` again, or end it with \`nogg console service disable\``;
+  await mustRun(ctx, ['daemon-reload'], hint);
+  await mustRun(ctx, ['enable', '--now', unit], hint);
+  if (before.active === 'active') await mustRun(ctx, ['restart', unit], hint);
+  const host = allowed.family === 6 ? `[${allowed.address}]` : allowed.address;
+  ctx.out(`Enabled ${unit}: the Console serves http://${host}:${port}/ whenever you are logged in, and systemd restarts it when it ends.`);
+  ctx.out(`Log in with a link from \`nogg console login --bind ${allowed.address} --port ${port}\`, run at your own terminal.`);
+  if (!allowed.loopback && !allowed.address.startsWith('100.')) {
+    ctx.out('WARNING: this is plain HTTP; anyone who can read this network can read the pages. Prefer a Tailscale address.');
+  }
+  return record;
+}
+
+/**
+ * `service disable`: stop and disable the unit, then remove it and the record. Allowed for the
+ * operator and for the Orchestration Agent, never for another supervised session. Nothing
+ * enabled is success and changes nothing.
+ * @param {object} _options @param {ServiceContext} ctx
+ */
+export async function disable(_options, ctx) {
+  const caller = await ctx.caller();
+  if (caller?.supervised !== false && caller?.role !== 'orchestrator') {
+    throw new ServiceRefused('refusing `nogg console service disable` inside a supervised session: only the operator or the Orchestration Agent ends the service');
+  }
+  const unit = unitName(ctx.root);
+  const unitPath = join(unitDir(ctx.env), unit);
+  const recordPath = join(ctx.stateDir, RECORD_FILE);
+  const state = await unitState(ctx, unit);
+  const loaded = existsSync(unitPath) || ['enabled', 'enabled-runtime'].includes(state.enabled) || state.active === 'active';
+  if (!loaded && !existsSync(recordPath)) {
+    ctx.out('The Console service is not enabled; nothing to disable.');
+    return false;
+  }
+  if (existsSync(recordPath)) unlinkSync(recordPath); // first: a restart now refuses (exit 78)
+  if (loaded) await mustRun(ctx, ['disable', '--now', unit], `the record is gone, so a restart refuses; stop it with \`systemctl --user stop ${unit}\``);
+  if (existsSync(unitPath)) unlinkSync(unitPath);
+  await ctx.systemctl(['daemon-reload']);
+  ctx.out(`Disabled ${unit}: the unit and the recorded address are gone.`);
+  return true;
+}
+
+/**
+ * `service status`: the unit's state and the recorded address. Read-only.
+ * @param {object} _options @param {ServiceContext} ctx
+ */
+export async function status(_options, ctx) {
+  const unit = unitName(ctx.root);
+  const state = await unitState(ctx, unit);
+  let where;
+  try {
+    const record = readRecord(ctx.stateDir);
+    where = record ? `address ${record.bind} port ${record.port}, recorded ${record.at}` : 'no recorded address';
+  } catch (error) {
+    where = `the recorded address is refused: ${error.message}`;
+  }
+  ctx.out(`${unit}: ${state.enabled}, ${state.active}; ${where}`);
+  return { ...state, unit };
+}
+
+/**
+ * `service run`: what the unit starts. Refused for a supervised session, outside the unit's own
+ * cgroup, and without a valid record; otherwise the recorded address and port to serve.
+ * @param {object} _options @param {ServiceContext} ctx
+ * @returns {Promise<{bind: string, port: number}>}
+ */
+export async function run(_options, ctx) {
+  const unit = unitName(ctx.root);
+  const caller = await ctx.caller();
+  if (caller?.supervised !== false) throw new ServiceRefused('refusing `nogg console service run` inside a supervised session');
+  let cgroup = '';
+  try {
+    cgroup = (ctx.readCgroup ?? (() => readFileSync('/proc/self/cgroup', 'utf8')))();
+  } catch { /* no cgroup information: refused below */ }
+  if (!cgroup.split('\n').some((line) => line.split('/').includes(unit))) {
+    throw new ServiceRefused(`refusing \`nogg console service run\` outside ${unit}; enable it with \`nogg console service enable\``);
+  }
+  const record = readRecord(ctx.stateDir);
+  if (!record) throw new ServiceRefused('refusing `nogg console service run`: no address is recorded; run `nogg console service enable`');
+  return { bind: record.bind, port: record.port };
 }

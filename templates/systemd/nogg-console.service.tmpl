@@ -1,10 +1,22 @@
-# The Nogging Console's always-on user service ({{NAME}}): a stub until
-# `nogg console service enable` exists. It has no [Install] section, so it cannot be
-# enabled, and the installer suggests nothing for it.
+# The Nogging Console's always-on user service ({{NAME}}). `nogg console service enable`,
+# run by the operator at a login terminal, renders this unit into the user unit directory and
+# enables it. `service run` serves only the address that act recorded, and refuses outside
+# this unit's own cgroup; without that record it serves nothing.
 [Unit]
 Description=Nogging Console ({{NAME}})
+After=default.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 WorkingDirectory={{WORKDIR}}
-ExecStart={{WORKDIR}}/scripts/nogg console serve
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+LimitCORE=0
+ExecStart="{{WORKDIR}}/scripts/nogg" console service run
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=default.target
