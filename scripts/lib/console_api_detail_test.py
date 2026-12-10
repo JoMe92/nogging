@@ -65,6 +65,34 @@ class OutputSmallTests(unittest.TestCase):
         lines = self.out("password=hunter2\x1b[0mXYZ")["lines"]
         self.assertNotIn("hunter2", "\n".join(lines))
 
+    def test_an_email_address_in_the_output_is_scrubbed(self):
+        lines = self.out("mail a@b.example now\nfrom <first.last+tag@sub.host.example>\nplain")["lines"]
+        self.assertNotIn("@", "\n".join(lines))
+        self.assertEqual(lines[2], "plain")
+        self.assertIn("***EMAIL***", lines[0])
+
+    def test_a_cut_read_drops_a_key_body_that_lost_its_header(self):
+        body = "\n".join("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC" + str(n) for n in range(5))
+        text = f"partial tail\n{body}\n-----END PRIVATE KEY-----\n\nafter the key\nlast\n"
+        data = self.out(text, cut=True)
+        self.assertEqual(data["lines"], ["after the key", "last"])
+        whole = self.out(f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\nnext\n")["lines"]
+        self.assertEqual(whole, ["***REDACTED***", "next"])
+
+    def test_a_cut_read_without_a_blank_line_keeps_ordinary_text(self):
+        body = "\n".join("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC" + str(n) for n in range(3))
+        data = self.out(f"partial\n{body}\nreal output\nmore\n", cut=True)
+        self.assertEqual(data["lines"], ["real output", "more"])
+        self.assertEqual(self.out("partial\nreal output\n", cut=True)["lines"], ["real output"])
+
+    def test_a_very_long_line_cannot_stall_the_read(self):
+        import time
+        started = time.monotonic()
+        data = self.out("a-" * 100000 + "\nuser a@" + "b" * 100000 + "\nlast", lines=10)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(data["lines"][-1], "last")
+        self.assertTrue(all(len(line) <= detail.MAX_LINE for line in data["lines"]))
+
     def test_the_line_cap_keeps_the_end(self):
         data = self.out("\n".join(f"l{n}" for n in range(500)), lines=3)
         self.assertEqual(data["lines"], ["l497", "l498", "l499"])

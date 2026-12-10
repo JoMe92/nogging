@@ -20,6 +20,10 @@ MAX_BYTES = 64 * 1024
 # large log never costs more than this and the secret patterns see bounded input.
 READ_BYTES = 256 * 1024
 HISTORY_LIMIT = 50
+# A line is clipped before any pattern runs: the secret patterns are quadratic in the
+# length of one line (a 100 KB line of `a-a-a-...` takes minutes), and pane or log text is
+# another agent's. Clipped, the cost of a whole read stays linear in its size.
+MAX_LINE = 2000
 
 _ESCAPE = re.compile(
     r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|\Z)"      # OSC ... BEL or ST
@@ -29,6 +33,11 @@ _ESCAPE = re.compile(
     r"|\x1b"                                       # a lone escape
 )
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ‎‏‪-‮⁦-⁩]")
+
+
+# session_signals' address pattern, with bounded parts: unbounded it is quadratic in a long word.
+_EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
+_BASE64_ROW = re.compile(r"(?:[A-Za-z0-9+/=]{16,}|\*\*\*REDACTED\*\*\*)")
 
 
 def valid_name(name: Any) -> bool:
@@ -182,17 +191,34 @@ def read_log(path: str, depth: int, limit: int = READ_BYTES) -> tuple[str, bool]
     return b"".join(reversed(chunks)).decode("utf-8", errors="replace"), cut
 
 
+def _after_partial_block(rows: list[str]) -> list[str]:
+    """The rows of a tail read that started mid-file, without what a cut may have
+    split: the first (partial) line, and everything up to the next blank line, since a
+    multi-line secret such as a PEM key body has no blank line and could otherwise start
+    with its header cut off and so escape the scrub. A read with no blank line drops the
+    leading rows that look like encoded key material instead, so it is not emptied."""
+    rows = rows[1:]
+    for index, row in enumerate(rows):
+        if not row.strip():
+            return rows[index + 1:]
+    index = 0
+    while index < len(rows) and _BASE64_ROW.fullmatch(rows[index].strip()):
+        index += 1
+    return rows[index:]
+
+
 def output_data(name: str, text: str, cut: bool, lines: Any, redact: Callable[[str], str],
                 scrub_secrets: Callable[[str], str]) -> dict[str, Any]:
     """At most `lines` lines (and 64 KiB) of `text`, from its end, as plain text."""
     count = clamp_lines(lines)
-    text = plain_text(text[-READ_BYTES * 4:])
-    text = scrub_secrets(redact(text))
+    rows = [row if len(row) <= MAX_LINE else row[:MAX_LINE - 1] + "…"
+            for row in plain_text(text[-READ_BYTES * 4:]).split("\n")]
+    text = _EMAIL.sub("***EMAIL***", scrub_secrets(redact("\n".join(rows))))
     rows = text.split("\n")
     if rows and rows[-1] == "":
         rows.pop()
     if cut and rows:
-        rows = rows[1:]                       # the first line of a tail read may be partial
+        rows = _after_partial_block(rows)
     truncated = cut
     if len(rows) > count:
         rows, truncated = rows[-count:], True

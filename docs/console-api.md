@@ -94,6 +94,15 @@ KiB of the log is read. Escape sequences and control characters are removed
 `scrub_secrets` run; `truncated` is true when earlier output was left out. An
 unknown name is `unknown_session`, as for `session`.
 
+Further limits on `output`: a line is clipped to 2000 characters before any
+pattern runs (the secret patterns are slow on one very long line), email
+addresses are replaced by `***EMAIL***`, and when the read of a long log started
+mid-file, `output` drops its first, partial line and everything up to the next
+blank line, so a key body whose header was cut off is not shown. **Pane and log
+text is another agent's and can still contain absolute paths and other
+host-specific text** that no pattern recognises; the Console shows it only to a
+logged-in operator.
+
 ## routing
 
 Reserved for the read-only agent-routing view. The initial implementation
