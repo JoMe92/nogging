@@ -32,6 +32,12 @@ and GitHub Releases for that history.
   `console/` and `docs/console.md`, and `scripts/test --only` runs a changed
   `console/test/*.test.js` through `scripts/console.test.sh`. See `docs/console.md`.
   (SPEC-8s54)
+- The Nogging Console login: a browser logs in only with a one-time link that
+  `nogg console` or `nogg console login` prints on an operator terminal (never to a pipe,
+  never in a supervised session). A code works once and for 10 minutes and is stored only
+  as a hash; the session is a signed `HttpOnly`, `SameSite=Strict` cookie that guards every
+  data route and event stream for 30 days; failed logins are rate-limited; and
+  `nogg console login --rotate` logs every browser out. See `docs/console.md`. (SPEC-5ymu)
 - The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
   default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
   minimum score. `nogg ceremony` prints the mode and limits in effect, and

@@ -28,8 +28,47 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 
 ## Login
 
-Not available yet. Every data request is refused with `401` until the one-time login
-arrives; the page itself loads and says how to log in.
+Every data request and event stream needs a login, on loopback too. A browser logs in
+only with a one-time link printed on the operator's own terminal:
+
+```bash
+./scripts/nogg console                 # prints a first link after the address it serves
+./scripts/nogg console login           # a fresh link for a Console on 127.0.0.1:7480
+./scripts/nogg console login --port 7500
+./scripts/nogg console login --rotate  # log every browser out, then print a fresh link
+```
+
+The link looks like `http://127.0.0.1:7480/#login=<code>`. Open it in the browser: the
+page reads the code from the fragment, removes it from the address bar, sends it once, and
+opens the overview. A code works **once** and for **10 minutes**; after that the page says
+the link does not work and names the command for a fresh one. The code rides in the
+fragment, so it never reaches a server log or a `Referer`.
+
+Who gets a link:
+
+- `nogg console login`, and `nogg console` when it prints its first link, run
+  `nogg api caller` from their own process and print a link only when it reports an
+  **operator terminal**: a login terminal, not inside a supervised session or the shared
+  tmux or herdr server. A supervised agent session is refused and no code is created.
+- The link is printed only when standard output is a terminal. Piped or redirected, `login`
+  refuses and creates no code, and `serve` prints only how to get a link.
+
+The session is a cookie named `nogg-console-<port>`, `HttpOnly`, `SameSite=Strict`,
+`Path=/`, valid for 30 days, and signed with the Console secret. `--rotate` replaces that
+secret: every existing cookie is refused at once, and an open event stream ends at its next
+heartbeat. Five failed logins from one address within a minute, or twenty from all
+addresses, make the Console refuse further logins (`429`) until the minute has passed.
+
+Files, all in the Console state directory (`.nogging/state/console/`, mode `0700`):
+
+| File | What it holds |
+|---|---|
+| `secret` | 32 random bytes that sign every cookie, mode `0600`. A copy with wider access is refused, not used. |
+| `login-codes/<sha256>` | One file per unused code, named by the code's hash and holding its expiry; deleted when the code is redeemed or found expired. The plain code is never stored. |
+
+There is no control socket: `nogg console login` writes the code's hash itself, and the
+server deletes it on redemption. Any process running as the operator's user can read these
+files, as for the dashboard; see Security.
 
 ## Overview
 
@@ -64,8 +103,9 @@ The Console is built for the day it can start agents, so its rules apply from th
 version, on loopback too.
 
 - **A login on every bind.** Every data route and event stream asks a session check
-  first. Until the login exists that check refuses everything, so no session data leaves
-  the Console.
+  first: a signed cookie from a one-time login link (see Login). Without a valid cookie
+  the answer is `401` and holds no session data. A process running as the operator's
+  user can still read the secret or write a code file: Nogging uses no second user.
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are
