@@ -67,6 +67,35 @@ operator-terminal test, with the refusal reason when it fails.
 - **WHEN** a process with a pseudo-terminal inside a pane of the shared herdr server runs `nogg api caller`
 - **THEN** `data.operator_terminal.ok` is false and a reason is given
 
+### Requirement: `nogg api caller` reports a caller class proven from the session record
+
+`nogg api caller` SHALL report `class`: `orchestrator` when the ancestry-proven session has the role
+and profile `orchestrator` with the command floor lifted and is this checkout's orchestrator session;
+`session` for any other proven session; `operator` when no session is proven and the operator-terminal
+test passes; `unknown` otherwise. A session name in the environment SHALL never make a class by itself.
+
+#### Scenario: The Orchestration Agent is its own class
+
+- **WHEN** a process inside the running orchestrator session runs `nogg api caller`
+- **THEN** `data.class` is `orchestrator` and `data.supervised` is true
+
+#### Scenario: A Lead is a session
+
+- **WHEN** a process inside a supervised Lead session runs `nogg api caller`
+- **THEN** `data.class` is `session`
+
+#### Scenario: An orchestrator role without its profile is a session
+
+- **WHEN** a proven session record has the role `orchestrator` but the `restricted` profile
+- **THEN** `data.class` is `session`
+
+#### Scenario: A claimed name makes no class
+
+- **WHEN** a process whose ancestry proves no session sets `NOGG_SESSION_NAME` to the orchestrator's
+  name and runs `nogg api caller`
+- **THEN** `data.class` is `unknown`
+
+
 ### Requirement: `nogg api sessions` lists sessions by role
 
 `nogg api sessions` SHALL list the supervised sessions of the canonical checkout that are active or

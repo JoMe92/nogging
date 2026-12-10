@@ -56,11 +56,20 @@
   Tests: large "A packed install runs the Console", which also shows "No dependency is needed" (packed install without `node_modules`, real processes, no network); the live rows are manual acceptance steps, not automated tests.
   Check: scripts/packed-console.test.sh; scripts/console.test.sh; scripts/console-api.test.sh. Branch test/nogging-console (after CON-008's branch is merged and deleted).
 
+## 5. Group A5 "The orchestrator starts it" (amendment of 2026-12-10)
+
+- [ ] TASK-CON-011 [complex] [security] [~450 loc] The Orchestration Agent can start, bind, log in to and switch off the Console for the Product Owner, proven from its session record, with one short-lived link per request and every act recorded; every other session stays refused.
+  Per design Decision 12 (and Decision 4 for the unchanged rules), the `console-api` requirement on the caller, the `console` requirements on the one-time login code, the network bind, the service and the audit record, and the `orchestration-agent` requirement on starting the Console. Python side: `nogg api caller` reports `class` (`orchestrator` only for an ancestry-proven record with role and profile `orchestrator`, floor lifted, named as this checkout's orchestrator session; `session`, `operator`, `unknown` as the requirement says; an environment name alone never makes a class); add the field to the caller schema and its example. Console side: one caller gate accepting `operator` and `orchestrator` and refusing every other or missing class, used by `--bind`, `login`, `login --rotate`, `service enable` and `service disable`; the terminal rule stays for the operator and is replaced for the orchestrator by a 5-minute code that deletes every earlier unredeemed orchestrator code and is printed once on standard output; serve prints a first link only for the operator at a terminal; a new audit module appends one line per gated act to `<console_state_dir>/audit.jsonl` (`0600`, no code, link or secret) and `service status` prints the last five. Docs and prompt: the Console section of `.nogging/launch-prompts/orchestrator.md` and a short paragraph in `.claude/commands/orchestrate.md` as Decision 12 lists them, with the dashboard section left word for word except a title that says it is about the dashboard; the Login, Network, Service and Security headings of docs/console.md (how the link reaches the phone, the orchestrator path); the caller heading of docs/console-api.md; the Console section of docs/security-model.md (the who-can-do-what table with the orchestrator row, and the accepted trade-off with the Product Owner's reason); a CHANGELOG.md line. Append open rows for the Product Owner to the unsigned report docs/acceptance/2026-12-10-nogging-console.md (the orchestrator enables the service and sends a link from the chat; the link opens on the phone; a second request kills the first link; `service status` shows the audit lines); run none of them and do not sign. This task deliberately changes the Orchestration Agent's prompt, which the execution contract otherwise forbids. Enable no real service and bind no real address.
+  Tests: small (Python, pure, records passed in): "The Orchestration Agent is its own class", "A Lead is a session", "An orchestrator role without its profile is a session", the caller example satisfies its schema; small (Console, pure, clock injected): the gate maps every class and a missing class, the orchestrator code's 5-minute expiry, a new orchestrator code deletes the earlier one and leaves operator codes alone, an audit line never holds the code; medium (Python, temporary records with the test process as session ancestor, `scripts/nogg api caller`): the orchestrator record yields `orchestrator`, "A claimed name makes no class"; medium (Console, stub `scripts/nogg` with a scripted `caller` class, stub `systemctl`, temporary state, standard output not a terminal): "The Orchestration Agent gets one link", "A second orchestrator link kills the first", "A claimed orchestrator name is not the orchestrator" (scripted class `unknown`), "The Orchestration Agent binds a private address" (a `100.64.0.0/10` address passes the gate and reaches the listen step, which the test replaces, since the suite binds no real network address), "The Orchestration Agent cannot bind a wildcard", "The Orchestration Agent enables the service", disable by the orchestrator, "An agent cannot open the network", "An agent cannot enable the service" and "A supervised session gets no link" for the Lead, planning, specialist and loop roles, rotation by the orchestrator ends every cookie, "An orchestrator act is visible" through `service status`; prompt check: the orchestrator prompt names the Console commands and the link rules and still holds every dashboard rule ("The dashboard rules are unchanged").
+  Check: scripts/console.test.sh; scripts/console-api.test.sh; scripts/lib/console_api_test.py; scripts/runtime-guidance-docs.test.sh. Branch feat/console-orchestrator-start (every `<type>/nogging-console` branch still exists).
+
 ## Dependency contract
 
 Explicit Beads edges, not task order, govern execution (`A <- B` means A depends on B):
 010<-001; 010<-002; 003<-001; 003<-002; 004<-001; 005<-003; 005<-004; 006<-001; 006<-002;
 007<-001; 007<-002; 008<-001; 008<-002; 009<-005; 009<-006; 009<-007; 009<-008; 009<-010.
+011<-008; 011<-010 (amendment of 2026-12-10; both are closed, so 011 is ready at once; 009 does not
+wait for 011, and the open rows 011 appends to the report are run by the Product Owner).
 
 - 001 and 002 are independent and start at once (one Python worker, one JavaScript worker).
 - 010, 003, 004, 006, 007 and 008 start when 001 and 002 are integrated, all in parallel. Data-route
@@ -86,7 +95,8 @@ conflicts there by keeping both lines.
 
 **Boundaries.** The Console never reads Nogging state except through `nogg api`. `nogg api` never
 mutates anything. No change to dispatch, loops, session wake, tmux, the Orchestration Agent or the
-dashboard (feature freeze; a task that would need one records a blocking discovery).
+dashboard (feature freeze; a task that would need one records a blocking discovery), except the
+Console permission of the Orchestration Agent that CON-011 adds by the Product Owner's decision.
 
 **Testing.** Suites are offline: no real agent, Dolt server, shared tmux or herdr server, systemd or
 network; `bd`, `systemctl` and `scripts/nogg` (on the Console side) are stubs, herdr is the suite's
@@ -95,7 +105,7 @@ working, `./scripts/nogg test commit` before each commit, `./scripts/nogg test b
 plus the files the task's `Check:` names. The full suite is CI's job. Run a long command as one
 blocking call with a timeout that covers it (`./scripts/nogg run-quiet -- <command>`), never polled.
 
-**Review.** The `[security]` Beads (002, 006, 008, 010) get a review pass before merge: the
+**Review.** The `[security]` Beads (002, 006, 008, 010, 011) get a review pass before merge: the
 `code-reviewer` subagent under Claude Code, otherwise the Orchestration Agent's pull request review.
 
 **Closing.** Commit in several steps within the configured commit range, each with the `[<id>]`

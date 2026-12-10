@@ -62,10 +62,11 @@ Console state directory with mode `0600`. Rotating the secret SHALL end every se
 
 ### Requirement: A session starts only from a one-time login code shown to the operator
 
-A session SHALL start only by redeeming a one-time login code: single use, valid for 10 minutes,
-stored only as a hash. `nogg console` and `nogg console login` SHALL create a code and print the login
-link `http://<addr>:<port>/#login=<code>` only when `nogg api caller`, run from that command's own
-process, reports an operator terminal, and only to a terminal.
+A session SHALL start only by redeeming a single-use login code stored only as a hash. `nogg console
+login [--rotate]` SHALL create a code and print the link `http://<addr>:<port>/#login=<code>` only
+when `nogg api caller`, run from the command's own process, reports the class `operator` or
+`orchestrator`. For `operator` the link SHALL go only to a terminal and last 10 minutes. `nogg
+console` SHALL print a first link only for `operator` at a terminal.
 
 #### Scenario: A code works once
 
@@ -79,7 +80,31 @@ process, reports an operator terminal, and only to a terminal.
 
 #### Scenario: A supervised session gets no link
 
-- **WHEN** a process inside a supervised session runs `nogg console login`
+- **WHEN** a process inside a supervised Lead, planning, specialist or loop session runs `nogg console
+  login`
+- **THEN** it is refused and no code is created
+
+### Requirement: The Orchestration Agent gets one short-lived link per request
+
+For the `orchestrator` caller class, `nogg console login` SHALL print the link once to the command's
+standard output, terminal or not. The code SHALL be valid for 5 minutes, and creating it SHALL delete
+every earlier unredeemed code that the `orchestrator` class created, so at most one such link is
+redeemable at a time.
+
+#### Scenario: The Orchestration Agent gets one link
+
+- **WHEN** the Orchestration Agent runs `nogg console login` with standard output captured by its tool
+- **THEN** one link is printed and its code is refused 6 minutes later
+
+#### Scenario: A second orchestrator link kills the first
+
+- **WHEN** the Orchestration Agent runs `nogg console login` twice before either link is redeemed
+- **THEN** only the second link's code can start a session
+
+#### Scenario: A claimed orchestrator name is not the orchestrator
+
+- **WHEN** a process outside the orchestrator's process tree sets the orchestrator's session name in
+  its environment and runs `nogg console login`
 - **THEN** it is refused and no code is created
 
 ### Requirement: Requests are checked before they are served
@@ -220,11 +245,12 @@ SHALL offer no editing control.
 - **WHEN** the routing file is invalid
 - **THEN** the Agents page shows the validation error instead of an order
 
-### Requirement: A network bind is private and an operator act
+### Requirement: A network bind is private and an operator or orchestrator act
 
 A non-loopback bind SHALL take a literal address from the private address list (loopback, RFC 1918,
 `100.64.0.0/10`, IPv6 unique-local and link-local), never a hostname or a wildcard address, and SHALL
-be refused unless `nogg api caller` reports an operator terminal.
+be refused unless `nogg api caller`, run from the command's own process, reports the caller class
+`operator` or `orchestrator`. The address rules SHALL be the same for both classes.
 
 #### Scenario: A wildcard is refused
 
@@ -238,14 +264,27 @@ be refused unless `nogg api caller` reports an operator terminal.
 
 #### Scenario: An agent cannot open the network
 
-- **WHEN** a supervised session runs `nogg console --bind 192.168.1.10`
+- **WHEN** a supervised Lead, planning, specialist or loop session runs `nogg console --bind
+  192.168.1.10`
 - **THEN** it refuses and binds nothing
 
-### Requirement: The operator enables the always-on service once
+#### Scenario: The Orchestration Agent binds a private address
+
+- **WHEN** the Orchestration Agent runs `nogg console --bind 100.101.102.103`
+- **THEN** the Console listens on that address
+
+#### Scenario: The Orchestration Agent cannot bind a wildcard
+
+- **WHEN** the Orchestration Agent runs `nogg console service enable --bind 0.0.0.0`
+- **THEN** it refuses and nothing is rendered or enabled
+
+### Requirement: The operator or the Orchestration Agent enables the always-on service
 
 `nogg console service enable` SHALL render and enable a systemd user service only when `nogg api
-caller` reports an operator terminal, recording the bound address. `nogg console service disable`
-SHALL stop and disable it. The service SHALL restart the Console when it ends.
+caller` reports the caller class `operator` at a terminal or the caller class `orchestrator`,
+recording the bound address. `nogg console service disable` SHALL stop and disable it, for the same
+two classes only. `nogg console service status` SHALL stay read-only and open to every caller. The
+service SHALL restart the Console when it ends.
 
 #### Scenario: The service survives a crash
 
@@ -254,8 +293,29 @@ SHALL stop and disable it. The service SHALL restart the Console when it ends.
 
 #### Scenario: An agent cannot enable the service
 
-- **WHEN** a supervised session runs `nogg console service enable --bind 192.168.1.10`
+- **WHEN** a supervised Lead, planning, specialist or loop session runs `nogg console service enable
+  --bind 192.168.1.10`
 - **THEN** it refuses and nothing is rendered or enabled
+
+#### Scenario: The Orchestration Agent enables the service
+
+- **WHEN** the Orchestration Agent runs `nogg console service enable --bind 100.101.102.103` without a
+  terminal
+- **THEN** the address is recorded and `systemctl --user enable --now` runs for the Console unit
+
+### Requirement: Every gated Console act is recorded
+
+Every bind of a non-loopback address, `service enable`, `service disable`, created login code and
+secret rotation SHALL append one line to `<console_state_dir>/audit.jsonl` (mode `0600`) naming the
+time, the act, the caller class, the session name when there is one, and the address and port when
+there are any. No line SHALL hold a login code, a link or the secret. `nogg console service status`
+SHALL print the last five lines.
+
+#### Scenario: An orchestrator act is visible
+
+- **WHEN** the Orchestration Agent enables the service and creates a login link
+- **THEN** `nogg console service status` shows both acts with the class `orchestrator` and the
+  orchestrator's session name, and neither line holds the code
 
 ### Requirement: The Console works on desktop and phone
 
