@@ -47,6 +47,11 @@ secret = {"permissions": {"allow": ["Bash(API_TOKEN=abcd1234abcd1234abcd1234abcd
 text = "\n".join(m.local_permission_notes(tracked, secret, root))
 assert "abcd1234" not in text and "credential-looking" in text, text
 
+# A narrower tracked allow does not shadow an unrelated or longer-word rule.
+narrow = {"permissions": {"allow": ["Bash(git:*)"]}}
+assert m.local_permission_notes(narrow, {"permissions": {"allow": ["Bash(npm test)", "Bash(gitk)"]}}, root) == []
+assert "Bash(git log*)" in "\n".join(m.local_permission_notes(narrow, {"permissions": {"allow": ["Bash(git log*)"]}}, root))
+
 # A clean file and an absent section are quiet.
 assert m.local_permission_notes(tracked, {"permissions": {"allow": ["Read(src/**)"], "deny": ["Bash(rm -rf:*)"]}}, root) == []
 assert m.local_permission_notes(tracked, {}, root) == []

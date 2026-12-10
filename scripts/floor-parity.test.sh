@@ -101,6 +101,13 @@ if missed:
     print("missed:", missed); sys.exit(1)
 PY
 
+# The Pi guard is TypeScript: it needs node able to strip types. Without it the
+# check is reported as SKIP (never as ok), and it fails under CI, where the
+# runner provides node.
+skip_pi() {
+  if [[ -n "${CI:-}" ]]; then bad "the Pi guard check cannot run under CI: $1"
+  else echo "SKIP - the Pi guard check did not run: $1"; fi
+}
 if command -v node >/dev/null 2>&1; then
   cat >"$work/pi.mjs" <<'NODE'
 import { pathToFileURL } from "node:url";
@@ -114,10 +121,10 @@ if (missed.length) { console.log("missed: " + missed.join(" | ")); process.exit(
 NODE
   rc=0; node "$work/pi.mjs" "$repo_root/.pi/extensions/nogging-guard.ts" "$work/floor.txt" >"$work/pi.out" 2>&1 || rc=$?
   if [[ $rc -eq 0 ]]; then ok "the Pi guard refuses every canonical spelling"
-  elif [[ $rc -eq 2 ]]; then ok "the Pi guard check skipped (this node cannot load TypeScript)"
+  elif [[ $rc -eq 2 ]]; then skip_pi "this node cannot load TypeScript"
   else bad "the Pi guard missed a spelling: $(cat "$work/pi.out")"; fi
 else
-  ok "the Pi guard check skipped (node not installed)"
+  skip_pi "node is not installed"
 fi
 
 # --- Rule files hold the whole list ------------------------------------------
@@ -154,20 +161,31 @@ for name in ("restricted", "trusted"):
     for cmd in m.FLOOR_COMMANDS:
         if f"Bash({cmd}:*)" not in deny:
             problems.append(f"{name} settings lack {cmd}")
-# Codex: one prefix_rule per spelling; `mkfs.*` is the alternative list.
+# Codex: only an uncommented `prefix_rule(pattern=[...], decision="forbidden")`
+# line counts, and the pattern must be exactly the spelling's words.
+forbidden = set()
+for line in rules.splitlines():
+    found = re.fullmatch(r'prefix_rule\(pattern=(\[.*\]), decision="forbidden"\)\s*', line)
+    if found:
+        try:
+            forbidden.add(json.dumps(json.loads(found.group(1))))
+        except ValueError:
+            pass
+def has_rule(words):
+    return json.dumps(words) in forbidden
+mkfs_alternatives = {w for p in forbidden for w in json.loads(p)[0] if json.loads(p) and isinstance(json.loads(p)[0], list)}
 for cmd in m.FLOOR_COMMANDS:
     words = cmd.split()
-    if words[0] == "mkfs" and len(words) == 1 or cmd == "mkfs.*":
-        want = '"mkfs.ext4"' if cmd == "mkfs.*" else '"mkfs"'
-        if want not in rules:
-            problems.append(f"codex rules lack {cmd}")
-        continue
-    pattern = "pattern=[" + ", ".join(json.dumps(w) for w in words) + "]"
-    if pattern not in rules:
-        problems.append(f"codex rules lack {cmd}")
-bomb = "pattern=[" + ", ".join(json.dumps(w) for w in m.FLOOR_FORK_BOMB.split()) + "]"
-if bomb not in rules:
-    problems.append("codex rules lack the fork bomb")
+    if cmd == "mkfs.*":
+        ok_rule = "mkfs.ext4" in mkfs_alternatives
+    elif cmd == "mkfs":
+        ok_rule = "mkfs" in mkfs_alternatives
+    else:
+        ok_rule = has_rule(words)
+    if not ok_rule:
+        problems.append(f"codex rules lack a forbidden rule for {cmd}")
+if not has_rule(m.FLOOR_FORK_BOMB.split()):
+    problems.append("codex rules lack a forbidden rule for the fork bomb")
 # No shipped profile repeats a floor entry in another spelling.
 floor_words = {c.split()[0] for c in m.FLOOR_COMMANDS}
 for path in sorted(profiles.glob("*.json")):

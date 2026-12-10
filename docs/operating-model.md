@@ -616,9 +616,11 @@ trusted --prompt autonomous`, the pairing that authorises a session to execute
 one named change end to end and fast-forward-merge it to `develop`.
 
 A short **command floor** — the `rm -rf` spellings, `sudo`, `dd`, `mkfs`/`mkfs.*`,
-`shutdown`, `reboot`, a fork bomb — is unioned into `permissions.deny` of
+`shutdown`, `reboot` — is unioned into `permissions.deny` of
 *every* profile (named, default, or a supplied path) before launch. No profile
-can lift it. It is a guard rail against an accident or a prompt-injected
+can lift it. (The fork bomb is not in Claude's deny list, because Claude Code
+rejects a rule holding its parentheses; the Codex rules and the Pi and
+Antigravity guards refuse it.) It is a guard rail against an accident or a prompt-injected
 `rm -rf ~`, not an OS-level sandbox: a `trusted` session really can push and
 merge, so the floor and the visibility are the safeguards, not a boundary
 against a hostile agent.

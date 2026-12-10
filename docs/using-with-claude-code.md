@@ -151,7 +151,8 @@ deliberate action.
 
 A short **command floor** is merged into the deny list of every profile before
 launch: `rm -rf`, `rm -fr`, `sudo`, `dd`, `mkfs`, `mkfs.*`, `shutdown`,
-`reboot` and a fork bomb. For a Lead or specialist, the per-session deny rules
+`reboot`; the fork bomb is not in Claude's deny list, because Claude Code
+rejects a rule holding its parentheses. For a Lead or specialist, the per-session deny rules
 also fence `Edit`, `Write` and `MultiEdit` on `openspec/**`. The merged result
 is written to `.nogging/state/sessions/<name>.settings.json`, and that file,
 never the source profile, is passed to Claude.

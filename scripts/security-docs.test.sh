@@ -55,4 +55,6 @@ grep -Fq 'committed, not pushed' "$prompt" && grep -Fq 'never pushes' "$prompt" 
 for file in AGENTS.md templates/agents-block.md templates/agents-block-lean.md; do
   grep -Fq 'committed, not pushed' "$root/$file" || fail "$file states the restricted ending"
 done
+grep -Fq 'do not deny `gh` or `git push`' "$guide" || fail "the security guide says which restricted runtimes do not deny gh and push"
+grep -Fq 'under Claude, no GitHub CLI' "$prompt" || fail "the restricted prompt scopes the GitHub CLI denial to Claude"
 printf 'ok   - permission rule sets documented, restricted hand-off stated\n'
