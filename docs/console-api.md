@@ -70,14 +70,29 @@ treat any other end as a reason to restart it.
 
 ## session
 
-Reserved for one-session detail and lifecycle history. The initial
-implementation returns the `not_implemented` error until the detail task is
-delivered.
+`nogg api session <name>` returns `data.session` (the allow-listed fields of one
+session, as `sessions` lists them, whatever its age), `data.history` and
+`data.latest_signal`. The history is the session's state changes with their
+times, oldest first and at most 50: `started`, each state its own events imply
+(`working`, `idle`, `needs_input`, `limit`, `waiting_background`, `ended`; a
+repeat of the same state is not a change), the `blocked` and `done` signals, and
+the lifecycle state it ended in. `latest_signal` is the newest `done` or
+`blocked` signal unless a later turn started, with its excerpt, or `null`. A
+name that matches no record, or is not a valid session name, is the error
+`unknown_session` (exit 1). A name is only ever matched against the records; it
+is never used as a path.
 
 ## output
 
-Reserved for bounded, scrubbed session output. The initial implementation
-returns the `not_implemented` error until the detail task is delivered.
+`nogg api output <name> [--lines N]` returns `data.name`, `data.lines` and
+`data.truncated`: the last N lines (default 200, at most 1000) and at most 64 KiB
+of the session's recent output. A live session answers with its pane's visible
+text from its backend; an ended session, or a live one whose pane reads empty,
+answers with the end of its log, including the rotated generations. At most 256
+KiB of the log is read. Escape sequences and control characters are removed
+(a carriage return keeps what the terminal ends up showing), then `redact` and
+`scrub_secrets` run; `truncated` is true when earlier output was left out. An
+unknown name is `unknown_session`, as for `session`.
 
 ## routing
 

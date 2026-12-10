@@ -118,6 +118,9 @@ def _session_entry(record: dict[str, Any], classification: dict[str, Any], signa
     return result
 
 
+session_entry = _session_entry
+
+
 def unmanaged_from_workspace(workspaces: list[dict[str, Any]], panes: list[dict[str, Any]],
                              repository_slug: str, managed_names: set[str]) -> list[dict[str, Any]]:
     """Select agent panes only from this repository's named workspace."""
