@@ -81,8 +81,28 @@ returns the `not_implemented` error until the detail task is delivered.
 
 ## routing
 
-Reserved for the read-only agent-routing view. The initial implementation
-returns the `not_implemented` error until the routing task is delivered.
+`nogg api routing` prints the data behind the Console's Agents page. It reads, never writes, and
+a missing or invalid file is data, not a failure: the verb exits 0 and says what it found.
+
+- `routing_file`: `status` is `absent` (no file; every launch uses `default_harness`), `present`
+  or `invalid`. `path` is the file relative to the main checkout (null when absent); `error`
+  names the JSON path and the rule of an invalid file, bounded and scrubbed.
+- `default_harness` and `default_backend`: from the `session_agent` and `session_backend`
+  configuration, with the historical `claude` and `tmux` defaults.
+- `roles`: per role (`lead`, `specialist`, `planning`) the ordered entries of the routing file as
+  written: `agent` (`agy` shown as `antigravity`), `backend` (null for the default), `tiers`,
+  `models` (tier to `model` and `effort`), `allow`, `on_unknown` and `note`. Empty when the file
+  is absent or invalid.
+- `models`: harness to tier to `model`, `effort`, `effort_source` and `table_effort`. The model
+  comes from the model-selection table; `effort_source` is `project` when a `tier_overrides`
+  entry in `.nogging/config.json` changed the table's effort (`table_effort`), else `table`. Empty
+  when the table is missing or invalid; the rest of the document is unaffected.
+- `sessions`: for each running session (`starting`, `running`, `idle`) its `name`, `harness`,
+  `model` (the recorded requested model), `tier` and `profile_label` (`FULL-ACCESS` when the
+  permission floor is lifted), straight from its record.
+
+Every string is redacted, scrubbed and stripped of control characters. See
+`schemas/console-api/v1/routing.schema.json` and the example beside it.
 
 ## Schemas and examples
 
