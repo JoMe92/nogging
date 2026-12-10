@@ -59,7 +59,9 @@ test('an action body takes a ticket, a UUID key and an optional plan commit, not
   const body = (doc) => Buffer.from(JSON.stringify(doc));
   assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY })),
     { ok: true, ticket: 'SPEC-ab12', key: KEY, planCommit: null });
-  assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'abc1234' })).planCommit, 'abc1234');
+  assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'abc1234' }), 'ticket.release').planCommit, 'abc1234');
+  assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'abc1234' }), 'ticket.plan').ok, false,
+    'a plan grant holds no plan commit, so a plan action takes none');
   for (const doc of [{ ticket: '../x', idempotency_key: KEY }, { ticket: 'SPEC-ab12', idempotency_key: 'x' },
     { ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'HEAD' }, { ticket: 'SPEC-ab12', idempotency_key: KEY, command: 'x' },
     [], null]) {

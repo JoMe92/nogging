@@ -81,7 +81,7 @@ export default {
       ctx.sendJson(403, { error: { code: 'csrf_required', message: 'an action needs this session\'s X-Nogg-Csrf token' } });
       return;
     }
-    const request = parseActionBody(ctx.body);
+    const request = parseActionBody(ctx.body, name);
     if (!request.ok) {
       ctx.sendJson(400, { error: { code: request.code, message: request.message } });
       return;

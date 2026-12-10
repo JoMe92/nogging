@@ -304,9 +304,12 @@ started, never the grant id, the CSRF token, a cookie or the secret. When the st
 cannot be written, nothing starts (`503 audit_unavailable`). `nogg` also notes each act on
 the ticket's Bead.
 
-An action from a Console that the Orchestration Agent opened is served like any other: the
-link reaches only the Product Owner, and the orchestrator already holds launch authority
-without the Console. See [Security model](security-model.md#console-actions).
+Actions work from a Console that runs as the service (`nogg console service enable`) or that
+the operator started at a login terminal, including when the Orchestration Agent asked for the
+service and its link. A Console that the Orchestration Agent runs in the foreground from its
+own pane has every action refused: its `nogg ticket` call is inside the orchestrator's process
+tree, and `nogg ticket` refuses the orchestrator. See
+[Security model](security-model.md#console-actions).
 
 ## Security
 
@@ -335,7 +338,8 @@ version, on loopback too.
   guard extension and `agy-guard` refuse a file tool or a shell command that reaches it. The
   orchestrator profile is unchanged. Codex has no path rule: a restricted Codex is held back
   by its sandbox alone, and a trusted Codex is not held back. A Claude shell command is not
-  covered by the file rules either. See [Security model](security-model.md#console-actions).
+  covered by the file rules either, so a trusted Claude session can still read the secret and
+  drive an action. See [Security model](security-model.md#console-actions).
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are

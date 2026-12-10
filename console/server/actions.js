@@ -44,7 +44,7 @@ export function sessionHash(sessionId) {
  * @returns {{ok: true, ticket: string, key: string, planCommit: string | null}
  *         | {ok: false, code: string, message: string}}
  */
-export function parseActionBody(body) {
+export function parseActionBody(body, name = 'ticket.release') {
   let doc;
   try {
     doc = JSON.parse(body ? body.toString('utf8') : '');
@@ -62,6 +62,7 @@ export function parseActionBody(body) {
   if (planCommit !== null && (typeof planCommit !== 'string' || !PLAN_COMMIT.test(planCommit))) {
     return bad('plan_commit must be a commit id');
   }
+  if (planCommit !== null && name !== 'ticket.release') return bad('only ticket.release takes a plan_commit');
   return { ok: true, ticket: doc.ticket, key: doc.idempotency_key, planCommit };
 }
 
@@ -138,7 +139,8 @@ export function ticketVerbHandler(verb, { nogg, stateDir, now = Date.now }) {
   return async ({ ticket, planCommit, actionId, sessionHash: hash }) => {
     let grant;
     try {
-      grant = writeGrant(stateDir, { action: `ticket.${verb}`, ticket, planCommit, actionId, sessionHash: hash }, { now });
+      grant = writeGrant(stateDir, { action: `ticket.${verb}`, ticket, planCommit: verb === 'release' ? planCommit : null,
+        actionId, sessionHash: hash }, { now });
     } catch {
       return { state: 'failed', code: 'grant_unavailable', message: 'the Console could not write a grant' };
     }
@@ -191,7 +193,7 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
       if (nowMs - entry.at >= settings.idempotencyMs || !actions.has(entry.id)) keys.delete(key);
     }
     for (const [id, action] of actions) {
-      if (actions.size <= settings.keep) break;
+      if (actions.size < settings.keep) break;
       if (action.state !== 'running') {
         actions.delete(id);
         settled.delete(id);

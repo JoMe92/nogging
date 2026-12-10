@@ -6047,6 +6047,11 @@ def console_ticket_command(args):
                           claim=claim if args.verb in grants.GRANT_VERBS else None)
     except grants.GateRefused as refused:
         return answer(error=refused.document())
+    except Exception as exc:
+        # Any other failure is still one JSON envelope, never a traceback for the Console.
+        import session_signals as signals
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the ticket gate failed"
+        return answer(error={"code": "source_error", "message": message})
     # TASK-TKT-004 (plan, link) and TASK-TKT-005 (release) fill the verbs behind the gate.
     return answer(error=grants.not_built(args.verb))
 def _console_api_command(verb, name=None, lines=None):

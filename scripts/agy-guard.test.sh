@@ -71,7 +71,10 @@ with tempfile.TemporaryDirectory() as tmp:
         for command in ('cat .nogging/state/console/secret', 'cd .nogging && cat state/console/secret',
                         'cat console-alias/secret', f'head -c 32 {main}/.nogging/state/console/secret'):
             shell(command, 'deny')
+        for command in ('cat .nogging/state/*/secret', 'cat .nogging/state/cons*/secret', 'cd .nogging/state && cat console/secret'):
+            shell(command, 'deny')
         shell('ls .nogging/state/sessions', yes)
+        run('write_to_file', {'TargetFile':str(linked / 'src/state/console/index.ts')}, yes)
         run('search_web', {'query': 'valid search query'}, yes)
         run('search_web', {'query': ''}, 'deny')
         run('read_url_content', {'Url':'https://example.com'}, yes)

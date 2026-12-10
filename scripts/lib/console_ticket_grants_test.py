@@ -189,6 +189,17 @@ class GrantTest(unittest.TestCase):
             self.refused(self.dir.claim)
             self.assertEqual(self.dir.leftovers(), [])
 
+    def test_a_grant_as_the_console_writes_it_is_accepted(self):
+        # Byte for byte what console/server/grants.js writeGrant() writes (JSON.stringify,
+        # Date.prototype.toISOString with its `.000Z`, no plan_commit key for a plan).
+        for action, commit, extra in (("ticket.plan", None, ""), ("ticket.release", "abc1234", '"plan_commit":"abc1234",')):
+            raw = ('{"action":"%s","ticket":"SPEC-ab12",%s"created_at":"2026-12-10T12:00:00.000Z",'
+                   '"expires_at":"2026-12-10T12:02:00.000Z","action_id":"%s","session_hash":"0123456789abcdef"}'
+                   % (action, extra, "a" * 32))
+            self.dir.write(raw=raw)
+            doc = self.dir.claim(action=action, plan_commit=commit, at=NOW + timedelta(seconds=30))
+            self.assertEqual(doc["action"], action)
+
     def test_a_missing_grant_directory_is_refused(self):
         self.refused(lambda: grants.claim_grant(self.dir.path / "absent", GRANT, action="ticket.plan",
                                                 ticket="SPEC-ab12", plan_commit=None, now=lambda: NOW))

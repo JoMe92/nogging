@@ -28,8 +28,8 @@ and GitHub Releases for that history.
   agent session, the orchestrator included, and answers `not_built` behind the gate until the
   planning and release tasks fill it. Agents are now kept out of `.nogging/state/console/`:
   `Read`, `Edit` and `Write` deny rules in the restricted and trusted Claude profiles and a
-  refusal in the Pi guard and `agy-guard`; the trusted Codex gap and the Claude shell are
-  stated residuals. See `docs/security-model.md`. (SPEC-wgph)
+  refusal in the Pi guard and `agy-guard`; the trusted Codex gap and the Claude shell (a
+  trusted Claude session can still drive an action) are stated residuals. See `docs/security-model.md`. (SPEC-wgph)
 - `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
   (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
   `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket

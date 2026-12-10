@@ -38,10 +38,12 @@ test('Only two command words are started', async () => {
   const text = read(join(CONSOLE_DIR, 'server', 'nogg-client.js'));
   const spawns = [...text.matchAll(/\bspawn\(\s*([^,]+),\s*\[([^\]]*)\]/g)].map((m) => [m[1].trim(), m[2].trim()]);
   assert.deepEqual(spawns, [['nogg', 'word, verb, ...args'], ["'systemctl'", "'--user', ...args"]]);
-  // The word and the ticket verb are checked against the two lists before the spawn.
-  const start = text.slice(text.indexOf('function start('), text.indexOf('spawn(nogg'));
-  assert.match(start, /!COMMAND_WORDS\.includes\(word\)/);
-  assert.match(start, /word === 'ticket' && !TICKET_VERBS\.includes\(verb\)/);
+  // Any other ticket verb is refused before a process starts (the nogg path does not exist).
+  const { createNoggClient } = await import('../server/nogg-client.js');
+  const client = createNoggClient({ root: '/nonexistent-console-root' });
+  for (const verb of ['link', 'evidence', '']) {
+    await assert.rejects(client.ticket(verb, ['SPEC-ab12']), { code: 'not_allowed' }, verb);
+  }
 });
 
 test('no module opens another socket or worker', () => {

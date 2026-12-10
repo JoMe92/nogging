@@ -31,10 +31,14 @@ def floor(command):
 
 
 # The Console state directory holds the Console secret, login codes and single-use
-# grants; no agent may read or write it (console-tickets Decision 5). The text check is
-# deliberately over-inclusive (a bare `state/console` segment counts too), and a path is
-# also resolved through links, so an alias of the directory is refused as well.
-CONSOLE_STATE_TEXT = re.compile(r'(\.nogging[\\/]+|(^|[\s"\'`=:(\\/])(\./)?)state[\\/]+console(?![\w.-])')
+# grants; no agent may read or write it (console-tickets Decision 5). A tool path is
+# resolved through links and refused inside such a directory; a shell command is also
+# matched by its text, deliberately over-inclusively (the same patterns as the Pi guard:
+# `.nogging/state/console`, a glob right under `.nogging/state/`, a bare `state/console`
+# and a bare `console/<secret|grants|login-codes|audit.jsonl|service.json>`).
+CONSOLE_STATE_TEXT = re.compile(r"""\.nogging[\\/]+state[\\/]+(console(?![\w.-])|[^\s\\/]*[*?[{])"""
+                                r"""|(^|[\s"'`=:(\\/])(\./)?state[\\/]+console(?![\w.-])"""
+                                r"""|(^|[\s"'`=:(])(\./)?console[\\/]+(secret|grants|login-codes|audit\.jsonl|service\.json)(?![\w.-])""")
 CONSOLE_STATE_SEGMENTS = ('.nogging', 'state', 'console')
 # Argument keys that name a file or directory; content arguments are never scanned.
 PATH_KEY = re.compile(r'(?i)(path|paths|file|files|dir|directory|cwd|uri|includes)$')
@@ -47,8 +51,6 @@ def names_console_state(text):
 def in_console_state(value, base):
     if not isinstance(value, str) or not value:
         return False
-    if names_console_state(value):
-        return True
     try:
         parts = (Path(base) / value.removeprefix('file://')).resolve().parts
     except (OSError, RuntimeError, ValueError):

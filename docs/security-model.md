@@ -554,9 +554,14 @@ session id, the result code and the launched sessions; never the grant id, the C
 cookie or the secret. Without the start line nothing starts.
 
 **An orchestrator-opened Console serves actions** (planning decision of 2026-12-10, open to
-the Product Owner's veto). The link reaches only the Product Owner, the phone path through
-the Orchestration Agent is the main way to the Console, and the orchestrator already holds
-launch authority without it. The orchestrator itself stays refused by `nogg ticket`.
+the Product Owner's veto) **when it runs as the service.** The link reaches only the Product
+Owner, the phone path through the Orchestration Agent is the main way to the Console, and the
+orchestrator already holds launch authority without it. The orchestrator itself stays refused
+by `nogg ticket`, and the class follows the process tree: a Console that the orchestrator
+runs in the foreground (`nogg console` from its own pane) starts `nogg ticket` inside the
+orchestrator's tree, so the gate sees class `orchestrator` and refuses every action, grant or
+not. Actions work from a Console started by `nogg console service enable` (class `unknown`
+plus the grant) or by the operator at a login terminal.
 
 **Agents are kept out of the Console state.** This is in place with this change and replaces
 the "Not yet in place" note above; no state-changing action shipped before it.
@@ -571,16 +576,21 @@ the "Not yet in place" note above; no state-changing action shipped before it.
 
 **Residual risk, stated.**
 
-- The Claude rules cover Claude's own file tools, not its shell: a Claude session can still
-  `cat` the secret through `Bash`. The Pi and Antigravity guards match shell text, which is
-  an early guard, not a sandbox: a command that builds the path at run time gets past them.
+- The Claude rules cover Claude's own file tools, not its shell. **A trusted Claude session
+  can therefore drive Console actions:** it can `cat` the secret through `Bash`, sign a cookie,
+  fetch the CSRF token and post an action with a forged `Origin`; the Console then writes a
+  real grant and runs `nogg ticket` as its own class. A Claude shell fence (a `PreToolUse`
+  hook matching the guards' patterns) is a planning question. A restricted Claude session
+  asks before each such shell command. The Pi and Antigravity guards match shell text, which
+  is an early guard, not a sandbox: a command that builds the path at run time gets past them,
+  and a recursive search started above `.nogging/state/` is not refused.
 - A process running as the operator's user outside every fence can read the secret or write
   a grant. What stops a supervised session is the class check: it is refused even with a
   grant. That check is only as good as the ancestry proof. A session whose proof fails is
   class `unknown`, not `session`, and passes with a valid grant: in a herdr-launched Lead,
-  `nogg api caller` was observed to report `unknown`. Such a process still has to forge a
-  grant file in the Console state, which the rules above refuse to its file tools, within
-  120 seconds of a creation time it writes itself.
+  `nogg api caller` was observed to report `unknown`. Such a session can pass with a grant
+  file it writes itself through its shell, choosing the creation time; the rules above refuse
+  only its file tools.
 - Every action is visible in the audit file, in the ticket's Bead note and on the board.
 
 ## Beads data and privacy

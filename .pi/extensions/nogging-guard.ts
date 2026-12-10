@@ -153,11 +153,14 @@ export function openspecBoundaryOpen(cwd: string, role = process.env.NOGG_SESSIO
 
 // The Console state directory (`.nogging/state/console/`) holds the Console secret,
 // its login codes and its single-use grants; no agent may read or write it
-// (console-tickets Decision 5). The text check is deliberately over-inclusive: it
-// matches `.nogging/state/console` and a bare `state/console` path segment, so
-// `cd .nogging && cat state/console/secret` is refused too. A file path is also
-// resolved through links, so an alias of that directory is refused as well.
-const CONSOLE_STATE_TEXT = /(\.nogging[\\/]+|(^|[\s"'`=:(\\/])(\.\/)?)state[\\/]+console(?![\w.-])/;
+// (console-tickets Decision 5). A file tool's path is resolved through links and
+// refused when it lies in such a directory. A shell command is matched by its text,
+// deliberately over-inclusively: `.nogging/state/console`, a glob right under
+// `.nogging/state/` (`state/*/secret`, `state/cons*`), a bare `state/console`
+// segment, and a bare `console/<secret|grants|login-codes|audit.jsonl|service.json>`
+// (`cd .nogging/state && cat console/secret`). A command that merely mentions the
+// path, such as a search for it, is refused too; that is the accepted cost.
+const CONSOLE_STATE_TEXT = /\.nogging[\\/]+state[\\/]+(console(?![\w.-])|[^\s\\/]*[*?[{])|(^|[\s"'`=:(\\/])(\.\/)?state[\\/]+console(?![\w.-])|(^|[\s"'`=:(])(\.\/)?console[\\/]+(secret|grants|login-codes|audit\.jsonl|service\.json)(?![\w.-])/;
 const CONSOLE_STATE_SEGMENTS = [".nogging", "state", "console"];
 // Tool input keys that name a file or directory; content keys are never scanned.
 const PATH_KEYS = new Set(["path", "file_path", "filePath", "paths", "glob", "dir", "directory", "cwd"]);
@@ -169,7 +172,6 @@ export function namesConsoleState(text: string): boolean {
 
 export function pathInConsoleState(inputPath: string, cwd: string): boolean {
 	if (typeof inputPath !== "string") return false;
-	if (namesConsoleState(inputPath)) return true;
 	try {
 		const parts = physicalPath(resolve(cwd, inputPath)).split(sep);
 		return parts.some((_, i) => CONSOLE_STATE_SEGMENTS.every((segment, j) => parts[i + j] === segment));
@@ -186,7 +188,7 @@ export function touchesConsoleState(toolName: string, input: Record<string, unkn
 	const values: unknown[] = [];
 	for (const [key, value] of Object.entries(input)) {
 		if (PATH_KEYS.has(key)) values.push(...(Array.isArray(value) ? value : [value]));
-		else if (key === "pattern" && toolName === "find") values.push(value);
+		else if (key === "pattern" && toolName === "find" && namesConsoleState(value as string)) return true;
 	}
 	return values.some((value) => typeof value === "string" && value !== "" && pathInConsoleState(value, cwd));
 }
