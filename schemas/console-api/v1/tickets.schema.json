@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api tickets",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "tickets",
+        "planning_lock",
+        "settings",
+        "settings_invalid",
+        "live_leads"
+      ],
+      "properties": {
+        "tickets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "planning_lock": {
+          "type": "object",
+          "required": [
+            "held",
+            "session"
+          ],
+          "properties": {
+            "held": {
+              "type": "boolean"
+            },
+            "session": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "settings": {
+          "type": "object",
+          "required": [
+            "max_leads",
+            "lead_access",
+            "planning_access"
+          ],
+          "properties": {
+            "max_leads": {
+              "type": "integer"
+            },
+            "lead_access": {
+              "enum": [
+                "default",
+                "full-access"
+              ]
+            },
+            "planning_access": {
+              "enum": [
+                "default",
+                "full-access"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "settings_invalid": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "live_leads": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "status",
+        "priority",
+        "type",
+        "labels",
+        "parent",
+        "ready",
+        "blocker_count",
+        "dependent_count",
+        "kind",
+        "change",
+        "task_id",
+        "stage"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "open",
+            "in_progress",
+            "blocked",
+            "deferred",
+            "closed"
+          ]
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "blocker_count": {
+          "type": "integer"
+        },
+        "dependent_count": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "ticket",
+            "execution"
+          ]
+        },
+        "change": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "oneOf": [
+            {
+              "enum": [
+                "none",
+                "planning",
+                "planner-ended",
+                "plan-review",
+                "in-work",
+                "review",
+                "done"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

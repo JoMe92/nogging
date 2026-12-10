@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
+  (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
+  `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket
+  with its plan and progress, and the roadmap from OpenSpec. Read-only (`bd --readonly --sandbox`,
+  `beads_unavailable` when Dolt is down), with no person-name field and addresses replaced by
+  `<address>`; schemas and examples under `schemas/console-api/v1/`. (SPEC-tg86)
 - `nogg console --bind <address>` serves a literal private address (loopback, RFC 1918,
   `169.254.0.0/16`, `100.64.0.0/10`, IPv6 unique-local, link-local with a zone), and
   `nogg console service enable|disable|status` keeps the Console running as an always-on
@@ -23,6 +29,14 @@ and GitHub Releases for that history.
   of a secret rotation, capped apart from the request cap). The page shows when the data was last
   confirmed, a banner after 30 seconds of silence, and reconnects by itself; polling pauses while
   live data flows. See `docs/console.md`. (SPEC-tbzg)
+
+### Removed
+
+- The Claude-only `pre-tool-use-lead-launch-guard` hook and its `Bash` `PreToolUse` entry, and the two
+  legacy files `.nogging/session-launch-profile.json` and `.nogging/session-launch-prompt.md`.
+  `session launch` still refuses a Lead or specialist launch for a Bead with an unmet blocking
+  dependency and names the blocking Bead IDs. `npx nogging update` removes the unmodified hook file
+  and only its settings entry, keeps a hook you changed and reports it. (SPEC-dqwc)
 
 ### Fixed
 

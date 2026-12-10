@@ -89,6 +89,7 @@ function cmdInit(args) {
   }
   install.initBeads(ctx);
   install.copyVerbatim(ctx);
+  install.retireFiles(ctx);
   install.copyDocs(ctx);
   install.writeScaffold(ctx);
   applyMerges(ctx);
@@ -110,6 +111,7 @@ function cmdUpdate(args) {
     throw Object.assign(new Error('no .nogging/config.json — run `init` first'), { userFacing: true });
   }
   install.copyVerbatim(ctx);
+  install.retireFiles(ctx);
   install.copyDocs(ctx);
   install.writeScaffold(ctx, { updating: true });
   applyMerges(ctx);

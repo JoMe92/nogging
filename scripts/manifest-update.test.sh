@@ -241,6 +241,78 @@ try {
     assert.strictEqual(store.readManifest(targetRoot).files[rel], store.hashFile(dest));
     assert.strictEqual(store.readManifest(targetRoot).nogging_version, 'next');
   });
+
+  // --- TASK-HRF-003: a retired shipped file and its settings entry --------
+  const HOOK = 'scripts/hooks/pre-tool-use-lead-launch-guard';
+  const HOOK_ENTRY = { matcher: 'Bash', hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/' + HOOK }] };
+  const GUARD_ENTRY = { matcher: 'Edit|Write', hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/scripts/hooks/pre-tool-use-openspec-guard' }] };
+  const merge = require(path.join(root, 'bin/lib/merge'));
+  function retiredRepo({ content = 'old hook\n', recorded = 'old hook\n' } = {}) {
+    const dir = path.join(work, `retired-${++count}`);
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(dir, path.dirname(HOOK)), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.nogging'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir, HOOK), content, { mode: 0o755 });
+    const settings = { model: 'sonnet', hooks: { PreToolUse: [GUARD_ENTRY, HOOK_ENTRY], SessionStart: [{ matcher: '', hooks: [] }] } };
+    fs.writeFileSync(path.join(dir, '.claude/settings.json'), JSON.stringify(settings, null, 2) + '\n');
+    store.writeManifest(dir, { manifest_version: 1, nogging_version: 'old', files: { [HOOK]: store.sha256(recorded) } });
+    return dir;
+  }
+  function updateRetired(dir) {
+    const ctx = install.makeContext({ targetRoot: dir });
+    install.retireFiles(ctx);
+    merge.mergeClaudeSettings(ctx);
+    install.recordVersion(ctx);
+    return ctx;
+  }
+  check('An unmodified retired hook is removed', () => {
+    const dir = retiredRepo();
+    const ctx = updateRetired(dir);
+    assert.ok(!fs.existsSync(path.join(dir, HOOK)));
+    const s = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
+    assert.deepStrictEqual(s.hooks.PreToolUse, [GUARD_ENTRY]);
+    assert.strictEqual(s.model, 'sonnet');
+    assert.strictEqual(s.hooks.SessionStart.length, 1);
+    assert.ok(!(HOOK in store.readManifest(dir).files));
+    assert.strictEqual(ctx.log.entries.find(e => e.path === HOOK).action, 'remove');
+  });
+  check('A modified retired hook is kept', () => {
+    const dir = retiredRepo({ content: 'local edit\n' });
+    const ctx = updateRetired(dir);
+    assert.strictEqual(fs.readFileSync(path.join(dir, HOOK), 'utf8'), 'local edit\n');
+    const s = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
+    assert.deepStrictEqual(s.hooks.PreToolUse, [GUARD_ENTRY, HOOK_ENTRY]);
+    assert.deepStrictEqual(ctx.review.filter(r => r.path === HOOK).map(r => r.kind), ['retired']);
+  });
+  check('A dry run reports the removal and writes nothing', () => {
+    const dir = retiredRepo();
+    const before = snapshot(dir);
+    const ctx = install.makeContext({ targetRoot: dir, dryRun: true });
+    install.retireFiles(ctx);
+    merge.mergeClaudeSettings(ctx);
+    install.recordVersion(ctx);
+    assert.strictEqual(ctx.log.entries.find(e => e.path === HOOK).action, 'remove');
+    assert.deepStrictEqual(snapshot(dir), before);
+  });
+  check('Only the retired hook leaves a shared entry, and a similarly named hook stays', () => {
+    const dir = retiredRepo();
+    const settingsPath = path.join(dir, '.claude/settings.json');
+    const s = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const mine = { type: 'command', command: '"$CLAUDE_PROJECT_DIR"/scripts/hooks/pre-tool-use-lead-launch-guard-custom' };
+    s.hooks.PreToolUse[1].hooks.push(mine);
+    fs.writeFileSync(settingsPath, JSON.stringify(s, null, 2) + '\n');
+    updateRetired(dir);
+    const after = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    assert.deepStrictEqual(after.hooks.PreToolUse[1].hooks, [mine]);
+  });
+  check('Update stays idempotent', () => {
+    const dir = retiredRepo();
+    updateRetired(dir);
+    const after = snapshot(dir);
+    updateRetired(dir);
+    assert.deepStrictEqual(snapshot(dir), after);
+  });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

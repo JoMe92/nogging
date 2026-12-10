@@ -53,6 +53,7 @@ const FLOOR_PATTERNS: Array<{ name: string; test: (cmd: string) => boolean }> = 
 	{ name: "mkfs", test: (c) => /\bmkfs(\.\w+)?\b/.test(c) },
 	{ name: "shutdown", test: (c) => /\bshutdown\b/.test(c) },
 	{ name: "reboot", test: (c) => /\breboot\b/.test(c) },
+	{ name: "fork bomb", test: (c) => /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(c) },
 	{ name: "systemctl", test: (c) => /\bsystemctl\b/.test(c) },
 	{ name: "chown", test: (c) => /\bchown\b/.test(c) },
 	{ name: "curl", test: (c) => /\bcurl\b/.test(c) },

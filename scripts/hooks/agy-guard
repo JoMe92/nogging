@@ -27,7 +27,7 @@ FLOOR_ADVICE = {
 
 def floor(command):
     """The FLOOR_ADVICE key of the first floor rule the command meets, else None."""
-    for kind, pattern in (('host', r'\bsudo\b'), ('host', r'\bdd\b'), ('host', r'\bmkfs(?:\.\w+)?\b'),
+    for kind, pattern in (('host', r':\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:'), ('host', r'\bsudo\b'), ('host', r'\bdd\b'), ('host', r'\bmkfs(?:\.\w+)?\b'),
                           ('host', r'\bshutdown\b'), ('host', r'\breboot\b'), ('host', r'\bsystemctl\b'),
                           ('host', r'\bchown\b'), ('network', r'\bcurl\b'), ('network', r'\bwget\b'),
                           ('history', r'\bgit\s+filter-branch\b')):
