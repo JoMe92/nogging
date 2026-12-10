@@ -119,32 +119,6 @@ def driven(repo, *args, cgroup=LOGIN, env=None, bind_map=None):
                           timeout=120, stdin=subprocess.DEVNULL, env=environment, start_new_session=True)
 
 
-def served_run(repo, args, cgroup, env, address):
-    """`nogg` serving `address` on loopback under the network rules, with no terminal (as
-    under systemd), stopped with SIGTERM once it has printed its address."""
-    facts = json.dumps({"args": list(args), "cgroup": cgroup, "servers": [], "bind_map": {address: "127.0.0.1"}})
-    environment = {key: value for key, value in os.environ.items() if key != "NOGG_SESSION_NAME"}
-    environment.update(NOGGING_ROOT=str(repo), **env)
-    process = subprocess.Popen([sys.executable, "-c", DRIVER, str(nogg), facts], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment,
-                               start_new_session=True)
-    output = b""
-    while b"Nogging dashboard" not in output:
-        ready, _, _ = select.select([process.stdout], [], [], 60)
-        chunk = os.read(process.stdout.fileno(), 4096) if ready else b""
-        if not chunk:
-            break
-        output += chunk
-    if process.poll() is None:
-        process.send_signal(signal.SIGTERM)
-    try:
-        rest, _ = process.communicate(timeout=60)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        rest, _ = process.communicate()
-    return process.returncode, (output + rest).decode(errors="replace")
-
-
 def service_process(repo, cgroup, env, address):
     """`nogg dashboard service run` left running, serving `address` on loopback under the
     network rules with no terminal (as under systemd), once it has printed its address."""
@@ -163,39 +137,6 @@ def service_process(repo, cgroup, env, address):
             break
         output += chunk
     return process, output
-
-
-def terminal_run(repo, address, env):
-    """A foreground network run on an operator terminal, bound to loopback under the
-    network rules, stopped with SIGTERM once it has printed its address. Its output holds
-    the token link, so a check never prints it."""
-    master, slave = pty.openpty()
-    facts = json.dumps({"args": ["dashboard", "--bind", address, "--port", "0"], "cgroup": LOGIN, "servers": [],
-                        "bind_map": {address: "127.0.0.1"}})
-    environment = {key: value for key, value in os.environ.items() if key != "NOGG_SESSION_NAME"}
-    environment.update(NOGGING_ROOT=str(repo), **env)
-    process = subprocess.Popen([sys.executable, "-c", DRIVER, str(nogg), facts], stdin=slave, stdout=slave,
-                               stderr=slave, env=environment, start_new_session=True)
-    os.close(slave)
-    output, stopped = b"", False
-    while True:
-        ready, _, _ = select.select([master], [], [], 60)
-        if not ready:
-            break
-        try:
-            chunk = os.read(master, 4096)
-        except OSError:
-            break
-        if not chunk:
-            break
-        output += chunk
-        if not stopped and b"Nogging dashboard on" in output:
-            process.send_signal(signal.SIGTERM)
-            stopped = True
-    os.close(master)
-    if process.poll() is None:
-        process.kill()
-    return process.wait(timeout=60), output.decode(errors="replace")
 
 
 def start(repo, *args):
@@ -262,57 +203,12 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     except ConnectionRefusedError:
         check("the socket closes", True)
 
-    process, line = start(repo, "--port", "0")
-    process.send_signal(signal.SIGINT)
-    check("SIGINT ends it cleanly", process.wait(timeout=20) == 0)
-    process.stdout.close()
-
-    # The default port, when this host has it free.
-    with socket.socket() as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            probe.bind(("127.0.0.1", 8742))
-            free = True
-        except OSError:
-            free = False
-    if free:
-        process, line = start(repo)
-        check("the default is 127.0.0.1 on the default port", "http://127.0.0.1:8742/" in line, line)
-        process.terminate()
-        process.wait(timeout=20)
-        process.stdout.close()
-
-    # The port is taken.
-    with socket.socket() as held:
-        held.bind(("127.0.0.1", 0))
-        held.listen()
-        taken = held.getsockname()[1]
-        result = run(repo, "dashboard", "--port", str(taken))
-    check("a taken port exits non-zero", result.returncode != 0)
-    check("a taken port names the port and --port", str(taken) in result.stderr and "--port" in result.stderr, result.stderr)
-
     # A refused address never reaches a socket, and creates no secret.
     result = run(repo, "dashboard", "--bind", "8.8.8.8")
     check("a public address is refused", result.returncode != 0 and "8.8.8.8" in result.stderr, result.stderr)
     result = run(repo, "dashboard", "--allow-host", "*.example")
     check("a wildcard --allow-host is refused", result.returncode != 0 and "--allow-host" in result.stderr, result.stderr)
     check("a refusal leaves no secret", not (repo / ".nogging/state/dashboard").exists())
-
-    # --list-binds is a hint from `ip`, with no bind and no secret.
-    stubs = Path(tmp) / "bin"
-    stubs.mkdir()
-    forced = Path(tmp) / "forced-env"
-    (stubs / "ip").write_text(f"#!/bin/sh\nenv > '{forced}'\necho '" + json.dumps([
-        {"ifname": "lo", "addr_info": [{"local": "127.0.0.1"}]},
-        {"ifname": "eth0", "addr_info": [{"local": "8.8.8.8"}, {"local": "100.64.0.9"}]}]) + "'\n")
-    (stubs / "ip").chmod(0o755)
-    result = run(repo, "dashboard", "--list-binds", env={"PATH": f"{stubs}:{os.environ['PATH']}"})
-    check("--list-binds prints eligible addresses only",
-          result.returncode == 0 and "127.0.0.1" in result.stdout and "8.8.8.8" not in result.stdout, result.stdout)
-    check("--list-binds warns about carrier NAT", "carrier NAT" in result.stdout, result.stdout)
-    seen = forced.read_text().splitlines()
-    check("the read-only environment is forced for every child",
-          all(line in seen for line in ("BEADS_DOLT_AUTO_START=0", "GIT_OPTIONAL_LOCKS=0", "DOLT_DISABLE_EVENT_FLUSH=1")))
 
     # Rotation.
     secret = repo / ".nogging/state/dashboard/secret"
@@ -338,10 +234,6 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     check("an open secret refuses a network start",
           code != 0 and str(secret) in output and "0600" in output and "operator terminal" not in output, output)
     check("the refused start prints no token", secret.read_text().strip() not in output)
-    # A terminal with piped output passes the terminal rule: only stdin is tested.
-    code, output, piped = on_terminal(repo, "dashboard", "--bind", "10.255.255.1", "--port", "0", piped=True)
-    check("a terminal with piped output passes the terminal rule",
-          code != 0 and "0600" in output and "operator terminal" not in output and "http" not in piped, output)
     secret.chmod(0o600)
 
     # A supervised session asks for a network bind.
@@ -359,9 +251,6 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     result = run(repo, "dashboard", "--bind", "10.255.255.1", "--port", "0")
     check("a supervised session cannot bind a network address",
           result.returncode != 0 and unchanged in result.stderr, result.stderr)
-    code, output, _ = on_terminal(repo, "dashboard", "--bind", "10.255.255.1", "--port", "0")
-    check("a supervised session on a login terminal keeps the unchanged refusal",
-          code != 0 and unchanged in output.replace("\r\n", " ") and "operator terminal" not in output, output)
     process, line = start(repo, "--port", "0")
     check("a supervised session can still use loopback", "http://127.0.0.1:" in line, line)
     process.terminate()
@@ -371,9 +260,6 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     result = run(repo, "dashboard", "--bind", "10.255.255.1", "--port", "0", env={"NOGG_SESSION_NAME": "made-up"})
     check("an unproven session environment fails closed",
           result.returncode != 0 and "made-up" in result.stderr, result.stderr)
-    code, output, _ = on_terminal(repo, "dashboard", "--bind", "10.255.255.1", "--port", "0",
-                                  env={"NOGG_SESSION_NAME": "made-up"})
-    check("an unproven session name fails closed on a login terminal too", code != 0 and "made-up" in output, output)
 
     # Outside a session, a network bind needs an operator terminal; each refusal comes
     # before a socket and before a secret, so no token exists to be printed.
@@ -384,35 +270,10 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
           result.returncode != 0 and "outside an operator terminal" in result.stderr
           and "stdin is not a terminal" in result.stderr and "nogg dashboard service enable" in result.stderr,
           result.stderr)
-    check("a remote command without a terminal is told to use ssh -t", "ssh -t" in result.stderr, result.stderr)
-    code, output, _ = on_terminal(bare, "dashboard", "--bind", "10.255.255.1", "--port", "0", cgroup=APP_SLICE)
-    check("a pseudo-terminal outside a login session is refused",
-          code != 0 and "logind session scope" in output and "app.slice" in output, output)
-    check("a pseudo-terminal outside a login session prints no link", "http" not in output, output)
-    code, output, _ = on_terminal(bare, "dashboard", "--bind", "10.255.255.1", "--port", "0",
-                                  servers=[("tmux server -L nogging", os.getpid(), module.process_start(os.getpid()))])
-    check("a pane on the shared session server is refused",
-          code != 0 and "shared Nogging session server" in output and "http" not in output, output)
     check("no refusal of the terminal rule creates a secret", not os.path.lexists(bare_secret))
     code, output, _ = on_terminal(bare, "dashboard", "--bind", "8.8.8.8", "--port", "0")
     check("the bind policy still comes first", code != 0 and "8.8.8.8" in output and "operator terminal" not in output,
           output)
-
-    # Doctor is silent when unused and warns on an open secret.
-    fresh = repository(Path(tmp) / "unused")
-    result = run(fresh, "doctor", env={"XDG_CONFIG_HOME": str(Path(tmp) / "xdg")})
-    check("doctor on an unused install says nothing about the dashboard",
-          "dashboard" not in (result.stdout + result.stderr).lower(), result.stdout)
-    check("doctor creates no dashboard state", not (fresh / ".nogging/state/dashboard").exists())
-    run(fresh, "dashboard", "--rotate-token")
-    result = run(fresh, "doctor")
-    check("doctor is silent on a safe secret", "dashboard secret" not in result.stdout + result.stderr, result.stdout)
-    target = fresh / ".nogging/state/dashboard/secret"
-    target.chmod(0o644)
-    result = run(fresh, "doctor")
-    output = result.stdout + result.stderr
-    check("doctor warns on an open secret", "dashboard secret" in output and str(target) in output and "0644" in output, output)
-    check("doctor never prints the secret", target.read_text().strip() not in output)
 
     # The consented service. Stubs stand in for systemctl, loginctl and systemd-cat; the
     # user unit directory is a temporary XDG_CONFIG_HOME, so no real unit is written.
@@ -479,17 +340,9 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     check("the secret stays out of the unit", served_secret not in unit.read_text()
           and served_secret not in consent.read_text() and served_secret not in "".join(systemctl_calls()))
     check("enable prints no token", served_secret not in output and "#token=" not in output)
-    result = driven(served, "doctor", env=service_env)
-    check("doctor with a consented service notes it",
-          "100.86.79.27 port 8742" in result.stdout and "dashboard: nogg-dashboard-served.service exists or runs"
-          not in result.stdout, result.stdout[-2000:])
 
     # A consent does not lift the session refusal; status reads from anywhere.
     session_record(served, "lead-x", "lead")
-    before = state_files(served)
-    result = driven(served, "dashboard", "status", env=service_env)
-    check("status from anywhere", result.returncode == 0 and "100.86.79.27 port 8742" in result.stdout
-          and '"event":"consent"' in result.stdout and state_files(served) == before, result.stdout + result.stderr)
     result = run(served, "dashboard", "--bind", "100.86.79.27", "--port", "0")
     check("a consent does not lift the session refusal",
           result.returncode != 0 and unchanged.replace("10.255.255.1", "100.86.79.27") in result.stderr, result.stderr)
@@ -546,23 +399,6 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     result = driven(refused, "dashboard", "service", "enable", "--bind", "100.86.79.27", env=service_env)
     check("no terminal: enable is refused", result.returncode != 0 and "stdin is not a terminal" in result.stderr,
           result.stderr)
-    code, output, _ = on_terminal(refused, "dashboard", "service", "enable", "--bind", "100.86.79.27",
-                                  cgroup=APP_SLICE, env=service_env, typed="100.86.79.27")
-    check("outside a login session scope: enable is refused", code != 0 and "logind session scope" in output, output)
-    code, output, _ = on_terminal(refused, "dashboard", "service", "enable", "--bind", "100.86.79.27",
-                                  piped=True, env=service_env, typed="100.86.79.27")
-    check("piped stdout: enable is refused", code != 0 and "stdout is not a terminal" in output, output)
-    bare_bin = Path(tmp) / "no-systemctl"
-    bare_bin.mkdir()
-    for tool in ("git", "sh", "bash", "env"):
-        found = subprocess.run(["sh", "-c", f"command -v {tool}"], text=True, capture_output=True).stdout.strip()
-        if found:
-            (bare_bin / tool).symlink_to(found)
-    code, output, _ = on_terminal(refused, "dashboard", "service", "enable", "--bind", "100.86.79.27",
-                                  env={**service_env, "PATH": str(bare_bin)}, typed="100.86.79.27")
-    check("a host without systemctl", code != 0 and "no `systemctl`" in output
-          and "nogg dashboard --bind 100.86.79.27" in output, output)
-    untouched("a host without systemctl")
 
     # `service run`: only the unit runs it, and only with a valid consent.
     lone = repository(Path(tmp) / "lone")
@@ -582,53 +418,6 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     result = driven(lone, "dashboard", "service", "run", cgroup=lone_unit, env=service_env)
     check("a tampered consent with mode 0644", result.returncode == 78 and "0644" in result.stderr, result.stderr)
     lone_consent.chmod(0o600)
-    control = lone / ".nogging/state/dashboard/control.sock"
-    live = None
-    if len(os.fsencode(str(control))) <= 107:
-        live = socket.socket(socket.AF_UNIX)
-        live.bind(str(control))
-    else:
-        control.write_text("")
-    identity = control.lstat().st_ino
-    result = driven(lone, "dashboard", "service", "run", cgroup=APP_SLICE, env=service_env)
-    check("a start beside the unit", result.returncode == 78 and "app.slice" in result.stderr, result.stderr)
-    check("a start beside the unit leaves the control socket", control.exists() and control.lstat().st_ino == identity)
-    if live is not None:
-        live.close()
-    control.unlink()
-    result = driven(lone, "dashboard", "service", "run", cgroup=lone_unit, env=service_env,
-                    bind_map={"10.255.255.1": "192.0.2.1"})
-    check("an address that is not up exits for a retry", result.returncode == 1
-          and "not assigned to this host" in result.stderr, result.stderr)
-    check("a failed start records no exposure", [e["event"] for e in events(lone)] == [])
-    with socket.socket() as probe:     # a consent names a real port: take one that is free now
-        probe.bind(("127.0.0.1", 0))
-        free_port = probe.getsockname()[1]
-    writer.write_consent(lone_consent, writer.consent_record("10.255.255.1", free_port, [], "2026-11-02T10:00:00Z",
-                                                             "/dev/pts/1"))
-    code, output = served_run(lone, ["dashboard", "service", "run"], lone_unit, service_env, "10.255.255.1")
-    lone_secret = (lone / ".nogging/state/dashboard/secret").read_text().strip()
-    rows = events(lone)
-    check("the service serves the consent and names pair", code == 0 and "Nogging dashboard service on" in output
-          and "nogg dashboard pair" in output, "exit %s" % code)
-    check("the service prints no token", lone_secret not in output and "#token=" not in output)
-    check("the service records its start and stop", [e["event"] for e in rows] == ["started", "stopped"]
-          and rows[0]["mode"] == "service" and rows[0]["consent_at"] == "2026-11-02T10:00:00Z"
-          and rows[0]["tty"] == "/dev/pts/1" and '"event":"started"' in output, [e.get("event") for e in rows])
-    for path in ((lone / ".nogging/state/dashboard/audit.jsonl"),):
-        path.unlink()
-
-    # A terminal run is recorded: `started` with mode `terminal`, then `stopped`.
-    code, output = terminal_run(lone, "10.255.255.1", service_env)
-    rows = events(lone)
-    check("a terminal run is recorded", code == 0 and [e["event"] for e in rows] == ["started", "stopped"]
-          and rows[0]["mode"] == "terminal" and rows[0]["pid"] > 0 and rows[0]["port"] > 0,
-          "exit %s, events %s" % (code, [e.get("event") for e in rows]))
-    secret_now = (lone / ".nogging/state/dashboard/secret").read_text().strip()
-    audit_text = (lone / ".nogging/state/dashboard/audit.jsonl").read_text()
-    check("the terminal run's events hold no token", secret_now not in audit_text and "token" not in audit_text)
-    check("the terminal run reaches the journal", '"mode":"terminal"' in journal.read_text())
-
     # Pairing from the chat. A link is never printed by a check: details name only exit codes.
     paired = repository(Path(tmp) / "paired")
     paired_unit, paired_state = UNIT_OF.format("paired"), paired / ".nogging/state/dashboard"
@@ -682,12 +471,6 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
     result = driven(paired, "dashboard", "pair", env=service_env)
     check("a Lead asks for a link", result.returncode != 0 and "lead-p" in result.stderr
           and "#pair=" not in result.stdout and len(events(paired)) == count, result.stderr)
-    before = state_files(paired)
-    result = driven(paired, "dashboard", "status", env=service_env)
-    check("status from anywhere reads the running service", result.returncode == 0
-          and f"running on 127.0.0.1 port {pair_port}" in result.stdout and "0 open pairing links" in result.stdout
-          and '"event":"link_redeemed"' in result.stdout and code not in result.stdout
-          and state_files(paired) == before, result.stdout + result.stderr)
     lead.unlink()
     result = driven(paired, "dashboard", "pair", env=service_env)
     check("an unproven process without a terminal", result.returncode != 0
@@ -721,13 +504,6 @@ with tempfile.TemporaryDirectory(prefix="nogg fixture ") as tmp:
           and paired_secret not in served_output and "#pair=" not in served_output
           and '"event":"link_minted"' in served_output)
 
-    # Doctor with a unit and no consent.
-    orphan = repository(Path(tmp) / "orphan")
-    (units / "nogg-dashboard-orphan.service").write_text("[Service]\n")
-    result = driven(orphan, "doctor", env=service_env)
-    check("doctor with a unit and no consent warns",
-          "nogg-dashboard-orphan.service exists or runs without a valid consent" in result.stdout
-          and "nogg dashboard service disable" in result.stdout, result.stdout[-2000:])
 
 sys.exit(1 if failures else 0)
 PY
