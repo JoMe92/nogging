@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Focused checks for TASK-LHF-001 (#184): only blocking dependency edges
 # (dependency_type `blocks` or absent, status not closed) refuse a launch.
-# Drives unmet_dependencies() and the PreToolUse launch guard with the same
+# Drives unmet_dependencies() and the `session launch` refusal with the same
 # fixtures against a stubbed `bd`.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -41,11 +41,20 @@ m = SourceFileLoader("nogg_under_test", sys.argv[1]).load_module()
 print(",".join(m.unmet_dependencies("SPEC-x")))
 PY
 }
-hook_out() { # prints "<rc>|<stderr>" of the launch guard
-  local rc=0 out
-  out=$(printf '{"tool_input":{"command":"scripts/nogg session launch --role lead --bead SPEC-x"}}' \
-    | "$root/scripts/hooks/pre-tool-use-lead-launch-guard" 2>&1) || rc=$?
-  printf '%s|%s' "$rc" "$out"
+hook_out() { # prints "<rc>|<message>" of the `session launch` dependency refusal
+  NOGGING_ROOT="$scratch" python3 - "$root/scripts/nogg" <<'PY'
+import sys
+from importlib.machinery import SourceFileLoader
+from unittest.mock import patch
+m = SourceFileLoader("nogg_under_test", sys.argv[1]).load_module()
+with patch.object(m, "bead_records", return_value=[{"id": "SPEC-x", "labels": []}]), \
+     patch.object(m, "session_state_grants", return_value=[]):
+    try:
+        m.launch_bead_state("SPEC-x", None, False)
+        sys.stdout.write("0|")
+    except RuntimeError as exc:
+        sys.stdout.write(f"2|{exc}")
+PY
 }
 
 # check <desc> <json> <expected comma-joined blockers, "" for launchable>
@@ -58,10 +67,10 @@ check() {
     echo "FAIL - $desc: unmet_dependencies gave '$got', want '$want'"; fail=1; return
   fi
   if [[ -z "$want" ]]; then
-    [[ "$rc" == 0 ]] || { echo "FAIL - $desc: hook refused (rc=$rc)"; fail=1; return; }
+    [[ "$rc" == 0 ]] || { echo "FAIL - $desc: launch refused (rc=$rc)"; fail=1; return; }
   else
-    [[ "$rc" == 2 && "$hook" == *"$want"* ]] || { echo "FAIL - $desc: hook rc=$rc output: $hook"; fail=1; return; }
-    if [[ "$hook" == *SPEC-epic* ]]; then echo "FAIL - $desc: hook named the epic"; fail=1; return; fi
+    [[ "$rc" == 2 && "$hook" == *"$want"* ]] || { echo "FAIL - $desc: launch rc=$rc output: $hook"; fail=1; return; }
+    if [[ "$hook" == *SPEC-epic* ]]; then echo "FAIL - $desc: refusal named the epic"; fail=1; return; fi
   fi
   echo "ok   - $desc"
 }

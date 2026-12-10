@@ -119,7 +119,9 @@ function review(ctx) {
   const dry = ctx.dryRun;
   const lines = ['Needs your review'];
   for (const r of items) {
-    if (r.kind === 'preserve') {
+    if (r.kind === 'retired') {
+      lines.push(`  ${r.path} — retired upstream but you changed it; kept. Delete it when you no longer use it.`);
+    } else if (r.kind === 'preserve') {
       lines.push(dry
         ? `  ${r.path} — would keep your edit; upstream would go to ${r.path}.nogging-new`
         : `  ${r.path} — kept your edit; upstream in ${r.path}.nogging-new`);

@@ -6810,7 +6810,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     This function performs NO Beads mutation. The only `bd` call it makes is
     the read-only `bd show` inside bead_records(); it never claims, starts, or
     otherwise changes a Bead. Claiming stays a deliberate in-session action
-    the operator directs (see .nogging/session-launch-prompt.md)."""
+    the operator directs (see .nogging/launch-prompts/)."""
     loop = loop_launch_request(
         role, loop, bead=bead, cwd=cwd, profile=profile, prompt=prompt, full_access=full_access,
         resume=resume, planning_id=planning_id, description=description,

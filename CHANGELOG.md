@@ -24,6 +24,14 @@ and GitHub Releases for that history.
   confirmed, a banner after 30 seconds of silence, and reconnects by itself; polling pauses while
   live data flows. See `docs/console.md`. (SPEC-tbzg)
 
+### Removed
+
+- The Claude-only `pre-tool-use-lead-launch-guard` hook and its `Bash` `PreToolUse` entry, and the two
+  legacy files `.nogging/session-launch-profile.json` and `.nogging/session-launch-prompt.md`.
+  `session launch` still refuses a Lead or specialist launch for a Bead with an unmet blocking
+  dependency and names the blocking Bead IDs. `npx nogging update` removes the unmodified hook file
+  and only its settings entry, keeps a hook you changed and reports it. (SPEC-dqwc)
+
 ### Fixed
 
 - `nogg api version`, and with it `nogg console`, works in an installed repository: it
