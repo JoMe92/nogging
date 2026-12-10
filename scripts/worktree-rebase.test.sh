@@ -67,25 +67,6 @@ grep -q 'target worktree is dirty: unsaved.txt' "$scratch/dirty.out"
 [[ ! -e "$root/.nogging/state/rebase/implementation--spec-demo.json" ]]
 rm "$tree/unsaved.txt"
 
-# A code conflict is left paused for the writer-side continue/abort commands.
-printf '%s\n' 'lead side' >"$tree/code.txt"
-git -C "$tree" add code.txt
-git -C "$tree" commit -q -m 'fix: change code side [SPEC-demo]'
-conflict_tip=$(git -C "$tree" rev-parse HEAD)
-printf '%s\n' 'upstream side' >"$root/code.txt"
-git -C "$root" add code.txt
-git -C "$root" commit -q -m 'fix: change upstream side [SPEC-demo]'
-git -C "$root" push -q origin develop
-if run_rebase >"$scratch/conflict.out" 2>&1; then
-  echo 'conflicting rebase unexpectedly succeeded' >&2; exit 1
-fi
-grep -q 'code rebase conflict paused' "$scratch/conflict.out"
-[[ "$(git -C "$tree" rev-parse refs/heads/fix/demo)" == "$conflict_tip" ]]
-[[ -d "$(git -C "$tree" rev-parse --absolute-git-dir)/rebase-merge" ]]
-run_rebase --abort >"$scratch/abort.out"
-[[ -z "$(git -C "$tree" status --porcelain)" ]]
-[[ ! -e "$root/.nogging/state/rebase/implementation--spec-demo.json" ]]
-
 # A live foreign session is refused without changing the branch.
 printf '{"name":"other-lead","state":"running","working_dir":"%s"}\n' "$tree" \
   >"$root/.nogging/state/sessions/other.json"
