@@ -134,6 +134,28 @@ The v1 envelope and field contract are documented in
 [Nogging Console API](console-api.md). `routing` is reserved for a later
 implementation task.
 
+## ticket
+
+**Purpose.** The Console's write verbs: hand a ticket to a planner, release its plan, link it
+to its OpenSpec change.
+
+**Common forms.**
+
+```bash
+./scripts/nogg ticket plan <id> [--grant <g>]
+./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
+./scripts/nogg ticket link <id> --change <name>
+```
+
+The gate runs before anything is read. `plan` and `release` run for the operator at a login
+terminal, or for the Console service with a single-use grant it wrote for one confirmed
+browser action; every agent session, the Orchestration Agent included, is refused with
+`not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
+operator or the ticket's own planner. Each prints one JSON envelope like `nogg api` (exit 0
+with `data`, 1 with `error`, 2 for a usage error). Until the planning and release tasks land,
+a call that passes the gate answers `not_built`. See [Console](console.md#actions) and
+[Security model](security-model.md#console-actions).
+
 ## usage
 
 **Purpose.** Inspect read-only quota observations for an agent, and optionally
