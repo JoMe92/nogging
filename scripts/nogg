@@ -6001,6 +6001,54 @@ def installed_nogging_version():
     return recorded if isinstance(recorded, str) and recorded.strip() else "unknown"
 
 
+def console_caller_facts(records):
+    """The facts of the Console caller class (nogging-console Decision 12): the record
+    that process ancestry proved, the operator-terminal refusal, and whether the proof
+    failed. `nogg api caller` and the `nogg ticket` gate both decide from these, so the
+    two can never disagree about who is calling."""
+    proof_failed = False
+    try:
+        session = calling_session_record(records, purpose="Console API caller")
+        # More than one proven record in the ancestry (a session started inside
+        # another's process tree) is ambiguous: the class is not guessed from
+        # the store order.
+        if session is not None and len(ancestry_proven_records(records)) > 1:
+            session, proof_failed = None, True
+    except RuntimeError:
+        # An ambiguous proof, or a session name that ancestry does not confirm,
+        # is no identity: class `unknown`, never `operator` (design Decision 12).
+        session, proof_failed = None, True
+    return session, operator_terminal_refusal(records), proof_failed
+def console_ticket_command(args):
+    """`nogg ticket plan|release|link`: the write verbs of the Console (console-tickets
+    Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
+    from console_caller_facts(), and for the Console service (class `unknown`) a single-use
+    grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
+    `data`, 1 with `error`."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import console_ticket_grants as grants
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    def answer(data=None, error=None):
+        print(json.dumps(api.envelope(data, error=error, now=now_fn), ensure_ascii=False))
+        return 0 if error is None else 1
+    try:
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session, refusal, proof_failed = console_caller_facts(records)
+        klass = api.caller_class(None if proof_failed else session, refusal,
+                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
+        plan_commit = getattr(args, "plan_commit", None)
+        grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
+        claim = lambda: grants.claim_grant(grants_dir, args.grant, action=grants.ACTIONS[args.verb],
+                                           ticket=args.ticket, plan_commit=plan_commit, now=now_fn)
+        grants.check_gate(args.verb, klass, ticket=args.ticket,
+                          record=session if klass == "session" else None,
+                          grant_id=getattr(args, "grant", None),
+                          claim=claim if args.verb in grants.GRANT_VERBS else None)
+    except grants.GateRefused as refused:
+        return answer(error=refused.document())
+    # TASK-TKT-004 (plan, link) and TASK-TKT-005 (release) fill the verbs behind the gate.
+    return answer(error=grants.not_built(args.verb))
 def _console_api_command(verb, name=None, lines=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -6013,19 +6061,7 @@ def _console_api_command(verb, name=None, lines=None):
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
                                 installed_nogging_version(), redact, signals.scrub_secrets)
     elif verb == "caller":
-        proof_failed = False
-        try:
-            session = calling_session_record(records, purpose="Console API caller")
-            # More than one proven record in the ancestry (a session started inside
-            # another's process tree) is ambiguous: the class is not guessed from
-            # the store order.
-            if session is not None and len(ancestry_proven_records(records)) > 1:
-                session, proof_failed = None, True
-        except RuntimeError:
-            # An ambiguous proof, or a session name that ancestry does not confirm,
-            # is no identity: class `unknown`, never `operator` (design Decision 12).
-            session, proof_failed = None, True
-        refusal = operator_terminal_refusal(records)
+        session, refusal, proof_failed = console_caller_facts(records)
         data = api.caller_data(session, refusal, redact, signals.scrub_secrets,
                                orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
     elif verb in ("sessions", "watch"):
@@ -13576,6 +13612,18 @@ def main():
     api_parser.add_argument("verb")
     api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs, ticket id for the ticket verb")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
+    ticket_parser = sub.add_parser("ticket", help="Console ticket writes: the operator or a single-use Console grant")
+    ticket_sub = ticket_parser.add_subparsers(dest="verb", required=True)
+    tplan = ticket_sub.add_parser("plan", help="hand a human ticket to a planner")
+    tplan.add_argument("ticket")
+    tplan.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    trel = ticket_sub.add_parser("release", help="release a ticket's plan and start Leads within the cap")
+    trel.add_argument("ticket")
+    trel.add_argument("--plan-commit", dest="plan_commit", default=None, help="the plan commit the Product Owner saw")
+    trel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
+    tlink.add_argument("ticket")
+    tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
                        help="opt-in usage helpers (install-statusline, uninstall-statusline)")
@@ -13903,6 +13951,10 @@ def main():
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "api":
         code = console_api_command(args.verb, args.name, args.lines)
+        if code:
+            sys.exit(code)
+    elif args.command == "ticket":
+        code = console_ticket_command(args)
         if code:
             sys.exit(code)
     elif args.command == "console":

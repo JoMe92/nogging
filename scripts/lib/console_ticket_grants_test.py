@@ -1,0 +1,198 @@
+"""Tests for the `nogg ticket` write gate and the single-use grant (TASK-TKT-003).
+
+Small: the class, the grant directory and the clock are passed in; nothing outside a
+temporary directory is touched.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import console_ticket_grants as grants  # noqa: E402
+
+NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+GRANT = "0123456789abcdef0123456789abcdef"
+
+
+def stamp(moment):
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class GrantDir:
+    """A private grant directory with helpers to write grants the way the Console does."""
+
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "grants"
+        self.path.mkdir(mode=0o700)
+        os.chmod(self.path, 0o700)
+
+    def write(self, grant_id=GRANT, *, action="ticket.plan", ticket="SPEC-ab12", plan_commit=None,
+              created=NOW, ttl=120, mode=0o600, raw=None):
+        doc = {"action": action, "ticket": ticket, "created_at": stamp(created),
+               "expires_at": stamp(created + timedelta(seconds=ttl)), "action_id": "a1",
+               "session_hash": "h1"}
+        if plan_commit is not None:
+            doc["plan_commit"] = plan_commit
+        path = self.path / f"{grant_id}.json"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(raw if raw is not None else json.dumps(doc))
+        os.chmod(path, mode)
+        return path
+
+    def claim(self, grant_id=GRANT, *, action="ticket.plan", ticket="SPEC-ab12", plan_commit=None, at=NOW):
+        return grants.claim_grant(self.path, grant_id, action=action, ticket=ticket,
+                                  plan_commit=plan_commit, now=lambda: at)
+
+    def leftovers(self):
+        return sorted(p.name for p in self.path.iterdir())
+
+    def close(self):
+        self.tmp.cleanup()
+
+
+class GateTest(unittest.TestCase):
+    def refused(self, code, call):
+        with self.assertRaises(grants.GateRefused) as caught:
+            call()
+        self.assertEqual(caught.exception.code, code, caught.exception.message)
+        return caught.exception
+
+    def test_a_lead_cannot_release_a_ticket(self):
+        claimed = []
+        error = self.refused("not_allowed", lambda: grants.check_gate(
+            "release", "session", ticket="SPEC-ab12", record={"role": "lead"}, grant_id=GRANT,
+            claim=lambda: claimed.append(1)))
+        self.assertEqual(error.document()["class"], "session")
+        self.assertEqual(claimed, [], "a refused class never touches the grant")
+
+    def test_the_operator_needs_no_grant(self):
+        self.assertEqual(grants.check_gate("plan", "operator", ticket="SPEC-ab12"), "operator")
+        self.assertEqual(grants.check_gate("release", "operator", ticket="SPEC-ab12"), "operator")
+        self.assertEqual(grants.check_gate("link", "operator", ticket="SPEC-ab12"), "operator")
+
+    def test_the_service_class_needs_a_grant(self):
+        error = self.refused("not_allowed", lambda: grants.check_gate("plan", "unknown", ticket="SPEC-ab12"))
+        self.assertEqual(error.document()["class"], "unknown")
+        claimed = []
+        self.assertEqual(grants.check_gate("plan", "unknown", ticket="SPEC-ab12", grant_id=GRANT,
+                                           claim=lambda: claimed.append(1)), "grant")
+        self.assertEqual(claimed, [1])
+
+    def test_the_orchestrator_and_a_missing_class_are_refused_even_with_a_grant(self):
+        for klass, shown in (("orchestrator", "orchestrator"), ("", "unrecognised"), (None, "unrecognised"),
+                             ("root", "unrecognised")):
+            for verb in ("plan", "release", "link"):
+                error = self.refused("not_allowed", lambda: grants.check_gate(
+                    verb, klass, ticket="SPEC-ab12", grant_id=GRANT, claim=lambda: self.fail("claimed")))
+                self.assertEqual(error.document()["class"], shown)
+
+    def test_the_service_class_cannot_link(self):
+        self.refused("not_allowed", lambda: grants.check_gate("link", "unknown", ticket="SPEC-ab12", grant_id=GRANT))
+
+    def test_only_the_tickets_own_planner_links(self):
+        own = {"role": "planning", "planning_id": "ticket-SPEC-ab12"}
+        retry = {"role": "planning", "planning_id": "ticket-SPEC-ab12-r2"}
+        self.assertEqual(grants.check_gate("link", "session", ticket="SPEC-ab12", record=own), "planner")
+        self.assertEqual(grants.check_gate("link", "session", ticket="SPEC-ab12", record=retry), "planner")
+        for record in ({"role": "planning", "planning_id": "ticket-SPEC-cd34"},
+                       {"role": "planning", "planning_id": "ticket-SPEC-ab12x"},
+                       {"role": "planning", "planning_id": "ticket-SPEC-ab12-r0"},
+                       {"role": "lead", "planning_id": "ticket-SPEC-ab12"}, None):
+            self.refused("not_allowed", lambda: grants.check_gate("link", "session", ticket="SPEC-ab12", record=record))
+
+    def test_a_malformed_ticket_id_is_refused_before_the_class(self):
+        for ticket in ("../x", "", "x" * 65, "a b"):
+            self.refused("unknown_ticket", lambda: grants.check_gate("plan", "operator", ticket=ticket))
+
+
+class GrantTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = GrantDir()
+        self.addCleanup(self.dir.close)
+
+    def refused(self, call):
+        with self.assertRaises(grants.GateRefused) as caught:
+            call()
+        self.assertEqual(caught.exception.code, "bad_grant", caught.exception.message)
+
+    def test_a_grant_works_once(self):
+        self.dir.write()
+        self.assertEqual(self.dir.claim()["ticket"], "SPEC-ab12")
+        self.assertEqual(self.dir.leftovers(), [])
+        self.refused(self.dir.claim)
+
+    def test_an_expired_grant_is_refused(self):
+        self.dir.write()
+        self.refused(lambda: self.dir.claim(at=NOW + timedelta(seconds=121)))
+        self.assertEqual(self.dir.leftovers(), [], "the file is gone")
+
+    def test_a_grant_is_good_until_its_expiry(self):
+        self.dir.write()
+        self.assertEqual(self.dir.claim(at=NOW + timedelta(seconds=119))["action"], "ticket.plan")
+
+    def test_a_longer_expiry_field_does_not_extend_a_grant(self):
+        self.dir.write(ttl=3600)
+        self.refused(lambda: self.dir.claim(at=NOW + timedelta(seconds=121)))
+
+    def test_a_grant_from_the_future_is_refused(self):
+        self.dir.write(created=NOW + timedelta(seconds=60))
+        self.refused(self.dir.claim)
+
+    def test_a_grant_for_another_ticket_is_refused(self):
+        self.dir.write()
+        self.refused(lambda: self.dir.claim(ticket="SPEC-cd34"))
+        self.assertEqual(self.dir.leftovers(), [], "a refused grant is used up too")
+
+    def test_a_grant_for_another_action_is_refused(self):
+        self.dir.write(action="ticket.release", plan_commit="abc1234")
+        self.refused(lambda: self.dir.claim(action="ticket.plan"))
+
+    def test_a_release_grant_names_the_plan_commit(self):
+        self.dir.write(action="ticket.release", plan_commit="abc1234")
+        self.assertEqual(self.dir.claim(action="ticket.release", plan_commit="abc1234")["plan_commit"], "abc1234")
+        self.dir.write(action="ticket.release", plan_commit="abc1234")
+        self.refused(lambda: self.dir.claim(action="ticket.release", plan_commit="def5678"))
+
+    def test_a_symlinked_grant_is_refused(self):
+        target = self.dir.write("f" * 32)
+        os.symlink(target, self.dir.path / f"{GRANT}.json")
+        self.refused(self.dir.claim)
+        self.assertTrue(target.exists(), "the link target is never claimed")
+
+    def test_a_foreign_mode_grant_is_refused(self):
+        self.dir.write(mode=0o644)
+        self.refused(self.dir.claim)
+
+    def test_a_grant_of_another_user_is_refused(self):
+        self.dir.write()
+        self.refused(lambda: grants.claim_grant(self.dir.path, GRANT, action="ticket.plan", ticket="SPEC-ab12",
+                                                plan_commit=None, now=lambda: NOW, uid=os.getuid() + 1))
+
+    def test_an_open_grant_directory_is_refused(self):
+        self.dir.write()
+        os.chmod(self.dir.path, 0o755)
+        self.refused(self.dir.claim)
+
+    def test_a_malformed_grant_is_refused(self):
+        for grant_id in ("../../secret", "0123", GRANT.upper(), GRANT + "0", ""):
+            self.refused(lambda: self.dir.claim(grant_id))
+        for raw in ("{", "[]", '{"action": "ticket.plan", "ticket": "SPEC-ab12"}', "x" * 5000):
+            self.dir.write(raw=raw)
+            self.refused(self.dir.claim)
+            self.assertEqual(self.dir.leftovers(), [])
+
+    def test_a_missing_grant_directory_is_refused(self):
+        self.refused(lambda: grants.claim_grant(self.dir.path / "absent", GRANT, action="ticket.plan",
+                                                ticket="SPEC-ab12", plan_commit=None, now=lambda: NOW))
+
+
+if __name__ == "__main__":
+    unittest.main()
