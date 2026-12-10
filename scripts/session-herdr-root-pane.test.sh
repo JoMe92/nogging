@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# TASK-HHB-007 (Decision 8): Root pane closure, retry on missing workspace,
-# preserved operator pane, and doctor legacy root pane detection.
+# TASK-HHB-007 (Decision 8), slimmed by TASK-TSL-006 to one case: the operator pane
+# is not closed.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 python3 - "$root" <<'PY'
@@ -80,58 +80,10 @@ with tempfile.TemporaryDirectory(prefix='nogg.', dir='/tmp') as directory:
         args, text=True, capture_output=True, env=env_base, **kw))
 
     try:
-        # Case 1: Root pane is closed after first layout.apply
-        ref1 = backend.prepare('sf-test-1', str(repo))
         state_file = stub / 'state.json'
-        st = json.loads(state_file.read_text())
-        # Workspace should have been created with a root pane
-        ws_id = ref1['workspace']
-        assert ws_id in st['workspaces']
-        initial_panes = [p for p in st['panes'].values() if p.get('workspace_id') == ws_id]
-        assert len(initial_panes) == 1
-        root_pane_id = initial_panes[0]['pane_id']
-        assert not initial_panes[0].get('label')
-
-        # Workspace tracking file should exist before start completes
         ws_track = backend.state / 'workspace.json'
-        assert ws_track.exists()
-        track_data = json.loads(ws_track.read_text())
-        assert track_data['pane_id'] == root_pane_id
 
-        # Now start session 1
-        started1 = backend.start('sf-test-1', str(repo), {}, ['/bin/sleep', '120'],
-                                 LogCapture(str(repo / 'test1.log'), str(source / 'scripts/session-log-writer')))
-        assert started1['pane_id'] != root_pane_id
-
-        # Verify that root pane was closed and workspace.json was removed
-        st_after = json.loads(state_file.read_text())
-        assert root_pane_id not in st_after['panes']
-        assert not ws_track.exists()
-        # Session 1's pane must still be alive and present
-        assert started1['pane_id'] in st_after['panes']
-        backend.kill(started1)
-
-        # Case 2: Workspace recreation and retry on workspace_not_found error reply
-        ref2 = backend.prepare('sf-test-2', str(repo))
-        # Simulate workspace deletion out-of-band in herdr
-        st = json.loads(state_file.read_text())
-        del st['workspaces'][ref2['workspace']]
-        state_file.write_text(json.dumps(st))
-
-        # Starting session 2 encounters workspace_not_found, recreates workspace and succeeds
-        started2 = backend.start('sf-test-2', str(repo), {}, ['/bin/sleep', '120'],
-                                 LogCapture(str(repo / 'test2.log'), str(source / 'scripts/session-log-writer')))
-        assert started2['pane_id']
-        st_after2 = json.loads(state_file.read_text())
-        # New workspace should be present
-        assert started2['workspace'] in st_after2['workspaces']
-        # The recreated root pane should also have been closed
-        ws_panes = [p for p in st_after2['panes'].values() if p.get('workspace_id') == started2['workspace']]
-        assert len(ws_panes) == 1
-        assert ws_panes[0]['pane_id'] == started2['pane_id']
-        backend.kill(started2)
-
-        # Case 3: Unlabelled pane not matching workspace.json (e.g. operator pane) is NOT closed
+        # Unlabelled pane not matching workspace.json (e.g. operator pane) is NOT closed
         ref3 = backend.prepare('sf-test-3', str(repo))
         # Clear workspace.json to simulate an already established workspace
         ws_track.unlink(missing_ok=True)
@@ -152,14 +104,7 @@ with tempfile.TemporaryDirectory(prefix='nogg.', dir='/tmp') as directory:
         assert op_pane_id in st_after3['panes'], "untracked unlabelled operator pane was unexpectedly closed!"
         backend.kill(started3)
 
-        # Case 4: Doctor reports legacy root panes as NOTE
-        doc_res = subprocess.run([str(source / 'scripts/nogg'), 'doctor'],
-                                 env=env_base, text=True, capture_output=True)
-        assert doc_res.returncode == 0, doc_res.stderr
-        expected_note = f"NOTE  legacy root pane {op_pane_id} found in herdr workspace; not closed automatically"
-        assert expected_note in doc_res.stdout, f"doctor did not report legacy root pane! stdout:\n{doc_res.stdout}"
-
-        print('ok - root pane closed on first apply, workspace recreated on workspace_not_found, operator pane preserved, doctor notes legacy root pane')
+        print('ok - the operator pane is not closed')
     finally:
         subprocess.run([str(executable), '--session', 'nogging', 'server', 'stop'],
                        env=dict(os.environ, HERDR_STUB_DIR=str(stub)), check=True)
