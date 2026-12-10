@@ -43,6 +43,11 @@ export default {
       ctx.sendJson(503, { error: { code: 'unavailable', message: 'the ticket detail is not available' } });
       return;
     }
+    // HEAD asks for headers only: a well-formed id is answered without reading the Bead.
+    if (ctx.req.method === 'HEAD') {
+      ctx.sendJson(200, {});
+      return;
+    }
     if (inFlight >= MAX_IN_FLIGHT) {
       ctx.sendJson(429, { error: { code: 'busy', message: 'too many detail reads at once; try again' } }, { 'Retry-After': '1' });
       return;

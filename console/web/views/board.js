@@ -6,7 +6,7 @@
 import { registerView } from '../router.js';
 import { el, clear, emptyState } from '../dom.js';
 import {
-  DEFAULT_FILTERS, KINDS, boardColumns, cardFacts, filterOptions, ticketHref, plainText,
+  DEFAULT_FILTERS, KINDS, boardColumns, cardFacts, filterOptions, pruneFilters, ticketHref, plainText,
 } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 
@@ -139,17 +139,23 @@ registerView('board', {
         return;
       }
       const reply = result.body;
-      if (reply.error && !reply.data) {
-        answer = { failure: `${reply.error.message}.`, data: null };
-        status.textContent = reply.error.message;
+      if (!reply.data) {
+        // No data is "not available", never an empty board.
+        const message = reply.error?.message ?? 'The Console has no board to show yet';
+        answer = answer?.data ? { ...answer, stale: true } : { failure: `${message}.`, data: null };
+        status.textContent = message;
         paint(false);
         return;
       }
       const first = answer === null || !answer.data;
       answer = reply;
+      // A pick that left the menu would go on hiding cards the operator cannot account for.
+      const pruned = pruneFilters(filters, answer.data?.tickets);
+      const changed = Object.keys(pruned).some((key) => pruned[key] !== filters[key]);
+      filters = pruned;
       status.textContent = freshnessText(answer, Date.now(), 'board');
       status.className = answer.stale ? 'freshness freshness-stale' : 'freshness';
-      paint(first || !bar.contains(document.activeElement));
+      paint(first || changed || !bar.contains(document.activeElement));
     };
     load();
     timer = setInterval(load, POLL_MS);

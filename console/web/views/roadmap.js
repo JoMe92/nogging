@@ -30,7 +30,7 @@ export function changeSection(change, index) {
   const tasks = asArray(change.tasks);
   const linked = asArray(change.linked_tickets);
   const heading = `change-${index}`;
-  return el('section', { class: 'roadmap-change', 'aria-labelledby': heading },
+  return el('section', { class: 'roadmap-change', 'aria-labelledby': heading, 'data-change': plainText(String(change.name ?? ''), 120) },
     el('h2', { id: heading, class: 'group-title' }, plainText(String(change.name ?? ''), 120),
       el('span', { class: `chip chip-change-${change.state === 'done' ? 'done' : 'open'}` }, changeState(change))),
     el('p', { class: 'roadmap-progress' },
@@ -82,8 +82,9 @@ registerView('roadmap', {
       const result = await readJson('/api/v1/roadmap');
       if (closed) return;
       const reply = result.body;
-      if (result.failure || (reply.error && !reply.data)) {
-        const message = result.failure ?? `${reply.error.message}.`;
+      if (result.failure || !reply.data) {
+        // No data is "not available", never an empty roadmap.
+        const message = result.failure ?? `${reply.error?.message ?? 'The Console has no roadmap to show yet'}.`;
         status.className = 'freshness freshness-stale';
         status.textContent = good ? `${freshnessText(good, Date.now(), 'roadmap')} · ${message}` : message;
         if (!good) {
@@ -97,11 +98,11 @@ registerView('roadmap', {
       status.textContent = freshnessText(reply, Date.now(), 'roadmap');
       // Keep the expanded task lists open across a refresh: note them by change name, then restore.
       const open = new Set([...body.querySelectorAll('.roadmap-change')].filter((n) => n.querySelector('details[open]'))
-        .map((n) => n.querySelector('h2')?.firstChild?.textContent));
+        .map((n) => n.getAttribute('data-change')));
       clear(body);
       body.append(...roadmapNodes(reply.data));
       for (const section of body.querySelectorAll('.roadmap-change')) {
-        if (open.has(section.querySelector('h2')?.firstChild?.textContent)) section.querySelector('details')?.setAttribute('open', '');
+        if (open.has(section.getAttribute('data-change'))) section.querySelector('details')?.setAttribute('open', '');
       }
     };
     load();

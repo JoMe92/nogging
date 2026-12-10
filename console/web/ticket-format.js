@@ -66,11 +66,11 @@ export function cardFacts(ticket) {
   const stage = ticket?.kind === 'ticket' ? stageLabel(ticket.stage) : '';
   return {
     priority: priorityLabel(ticket?.priority),
-    type: typeof ticket?.type === 'string' ? ticket.type : '',
-    labels: asArray(ticket?.labels).filter((label) => typeof label === 'string'),
+    type: typeof ticket?.type === 'string' ? plainText(ticket.type, 80) : '',
+    labels: asArray(ticket?.labels).filter((label) => typeof label === 'string').map((label) => plainText(label, 80)),
     counts: countLabels(ticket),
     ready: ticket?.ready === true,
-    change: typeof ticket?.change === 'string' ? ticket.change : '',
+    change: typeof ticket?.change === 'string' ? plainText(ticket.change, 120) : '',
     stage,
     execution: ticket?.kind === 'execution',
   };
@@ -86,6 +86,21 @@ export function filterOptions(tickets) {
     priorities: sorted(all.map((t) => t.priority).filter(Number.isInteger)),
     types: sorted(all.map((t) => t.type).filter((v) => typeof v === 'string' && v)),
   };
+}
+
+/**
+ * The filters with every pick that is no longer on offer cleared: after a refresh a change,
+ * label, priority or type may have left the board, and a filter the operator can no longer see
+ * in its menu must not go on hiding cards. The kind and the text are the operator's own and stay.
+ */
+export function pruneFilters(filters, tickets) {
+  const options = filterOptions(tickets);
+  const next = { ...DEFAULT_FILTERS, ...filters };
+  if (next.change && !options.changes.includes(next.change)) next.change = '';
+  if (next.label && !options.labels.includes(next.label)) next.label = '';
+  if (next.type && !options.types.includes(next.type)) next.type = '';
+  if (next.priority !== '' && !options.priorities.map(String).includes(String(next.priority))) next.priority = '';
+  return next;
 }
 
 /** True when `ticket` passes every filter; an empty filter passes everything. */
@@ -135,9 +150,17 @@ export function ticketHref(id) {
 }
 
 /**
+ * Characters that change how text reads without showing: the bidirectional overrides, embeddings
+ * and isolates (U+202A-202E, U+2066-2069), the marks that set direction (U+061C, U+200E, U+200F),
+ * the zero-width characters (U+200B-200D, U+2060-2064, U+FEFF) and the soft hyphen. A title,
+ * an id or a label must not be able to reorder or hide what the operator reads.
+ */
+const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/**
  * Text from a Bead, an OpenSpec file or an agent, ready for a text node: control characters
  * other than the line break and the tab are dropped (an escape sequence must not reach a
- * terminal-like view), line endings are normalised, and nothing is interpreted. The view puts
+ * terminal-like view), so are invisible direction and zero-width characters, line endings are normalised, and nothing is interpreted. The view puts
  * the result in with `pre-wrap`, so line breaks stay.
  * @param {unknown} value
  * @param {number} [max] a hard cap on the characters kept
@@ -147,6 +170,7 @@ export function plainText(value, max = 64 * 1024) {
   return value
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+    .replace(INVISIBLE, '')
     .slice(0, max);
 }
 

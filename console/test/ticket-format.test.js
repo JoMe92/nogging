@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   COLUMNS, DEFAULT_FILTERS, boardColumns, cardFacts, countLabels, filterOptions, matches, plainText, priorityLabel,
-  progressOf, stageLabel, statusLabel, taskLine, ticketFields, ticketHref,
+  progressOf, pruneFilters, stageLabel, statusLabel, taskLine, ticketFields, ticketHref,
 } from '../web/ticket-format.js';
 import { REPO_DIR } from './helpers/root.js';
 
@@ -126,4 +126,24 @@ test('Markup in a description stays text', () => {
   assert.equal(plainText('x\ty\u0000\u001b[2Jz\u0085'), 'x\ty[2Jz', 'control characters never reach the page');
   assert.equal(plainText(null), '');
   assert.equal(plainText('abcdef', 3), 'abc');
+});
+
+test('a filter pick that left the menu is cleared, the operator\'s own kind and text stay', () => {
+  const picked = { kind: 'execution', change: 'board-filters', label: 'nogg:change:board-filters', priority: '2', type: 'task', text: 'abc' };
+  assert.deepEqual(pruneFilters(picked, TICKETS), picked, 'picks still on offer stay');
+  const after = TICKETS.filter((t) => t.change !== 'board-filters').map((t) => ({ ...t, priority: 1, type: 'bug' }));
+  const gone = pruneFilters({ ...picked, kind: 'all', text: '' }, after);
+  assert.deepEqual(gone, { kind: 'all', change: '', label: '', priority: '', type: '', text: '' });
+  assert.equal(boardColumns(after, gone).flatMap(ids).length, after.length, 'cards are no longer hidden by a filter nobody can see');
+  assert.deepEqual(pruneFilters(picked, after), { kind: 'execution', change: '', label: '', priority: '', type: '', text: 'abc' });
+  assert.deepEqual(pruneFilters(DEFAULT_FILTERS, []), DEFAULT_FILTERS);
+});
+
+test('direction overrides and zero-width characters never reach a title, id or label', () => {
+  const spoof = 'invoice\u202Etxt.exe\u2066x\u2069\u200b\u200d\u200e\u200f\u2060\ufeff\u00ad\u061c ok';
+  assert.equal(plainText(spoof), 'invoicetxt.exex ok');
+  assert.equal(plainText('naïve — "ok" 日本語\ttab\nline'), 'naïve — "ok" 日本語\ttab\nline', 'ordinary text is untouched');
+  const facts = cardFacts({ ...TICKETS[0], labels: ['a\u202Eb'], type: 'ta\u200bsk', change: 'c\u2067h' });
+  assert.deepEqual([facts.labels, facts.type, facts.change], [['ab'], 'task', 'ch']);
+  assert.equal(ticketFields({ status: 'open', type: 'x\u202Ey' }).find((f) => f.label === 'Type').value, 'xy');
 });

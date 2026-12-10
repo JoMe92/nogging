@@ -109,7 +109,7 @@ test('only a well-formed Bead id is an id', () => {
   assert.ok(BEAD_ID.test('a'.repeat(64)));
 });
 
-// Medium (four cases): the real server, a fixed login, a stub scripts/nogg that counts its calls.
+// Medium (four cases and the HEAD check): the real server, a fixed login, a stub scripts/nogg that counts its calls.
 const assets = loadAssets(join(CONSOLE_DIR, 'web'));
 const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };
 const cleanups = [];
@@ -126,7 +126,7 @@ async function startWith(stub) {
     await server.close();
     made.remove();
   });
-  const get = (path, headers = {}) => send({ port: bound.port, path, headers: { Host: `127.0.0.1:${bound.port}`, ...headers } });
+  const get = (path, headers = {}, method = 'GET') => send({ port: bound.port, method, path, headers: { Host: `127.0.0.1:${bound.port}`, ...headers } });
   return { get, calls: (verb) => made.calls().filter((line) => line.startsWith(`api ${verb}`)) };
 }
 
@@ -155,7 +155,9 @@ test('An invalid id starts no process', async () => {
   const { get, calls } = await startWith({});
   for (const path of ['/api/v1/tickets/..%2Fx', '/api/v1/tickets/-x', `/api/v1/tickets/${'a'.repeat(65)}`, '/api/v1/tickets/a%20b']) {
     const answer = await get(path);
-    assert.ok([400, 404].includes(answer.status), `${path} answered ${answer.status}`);
+    // `..` as a path segment is refused by the request policy; the rest reach the route.
+    assert.equal(answer.status, path.includes('..') ? 400 : 404, `${path} answered ${answer.status}`);
+    if (answer.status === 404) assert.equal(JSON.parse(answer.body).error.code, 'unknown_ticket', path);
   }
   assert.deepEqual(calls(''), [], 'no nogg process started');
   const good = await get('/api/v1/tickets/SPEC-ab12');
@@ -167,6 +169,17 @@ test('An invalid id starts no process', async () => {
   assert.equal(answer.status, 404);
   assert.equal(JSON.parse(answer.body).error.code, 'unknown_ticket');
   assert.doesNotMatch(answer.body, /home/);
+});
+
+test('A HEAD request starts no process', async () => {
+  const { get, calls } = await startWith({});
+  const head = (path) => get(path, {}, 'HEAD');
+  for (const path of ['/api/v1/tickets', '/api/v1/roadmap', '/api/v1/tickets/SPEC-ab12']) {
+    const answer = await head(path);
+    assert.equal(answer.status, 200, path);
+    assert.equal(answer.body, '', 'HEAD has no body');
+  }
+  assert.deepEqual(calls(''), [], 'no nogg process started');
 });
 
 test('The roadmap shows task progress', async () => {
