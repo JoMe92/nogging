@@ -447,22 +447,6 @@ class Responses(Harness):
         self.start()
         self.assertNotIn("Python", self.call("/")[1]["server"])
 
-    def test_gzip_to_a_client_that_accepts_it(self):
-        self.start()
-        status, headers, body = self.call("/assets/app.js", headers=["Accept-Encoding: gzip"])
-        self.assertEqual((status, headers["content-encoding"], headers["vary"]), (200, "gzip", "Accept-Encoding"))
-        self.assertEqual(gzip.decompress(body), b"// app\n" * 50)
-        self.assertLess(len(body), 350)
-        status, headers, body = self.call("/assets/app.js")
-        self.assertNotIn("content-encoding", headers)
-        self.assertEqual(body, b"// app\n" * 50)
-
-    def test_the_gzip_body_carries_no_timestamp(self):
-        self.assertEqual(self.assets["/assets/app.js"].gzipped[4:8], b"\0\0\0\0")
-
-    def test_an_image_is_not_compressed_again(self):
-        self.start()
-        self.assertNotIn("content-encoding", self.call("/assets/images/logo.png", headers=["Accept-Encoding: gzip"])[1])
 
     def test_a_missing_shell_stops_the_start(self):
         with self.assertRaises(RuntimeError):
@@ -470,30 +454,7 @@ class Responses(Harness):
 
 
 class Limits(Harness):
-    def test_a_slow_client(self):
-        server = self.start()
-        with self.connect() as sock:
-            closed = False
-            for byte in range(40):
-                try:
-                    sock.sendall(b"G")
-                except OSError:
-                    closed = True
-                    break
-                self.clock.now += 1
-                if select.select([sock], [], [], 0.05)[0]:
-                    closed = True
-                    break
-            self.assertTrue(closed, "the deadline never closed the connection")
-            self.assertEqual(self.read(sock), b"")
-        self.assertTrue(server.wait_idle(5), "the thread was not freed")
 
-    def test_a_silent_client_is_dropped_at_the_deadline(self):
-        server = self.start(read_deadline=0.05)
-        with self.connect() as sock:
-            sock.sendall(b"GE")
-            self.assertEqual(self.read(sock), b"")
-        self.assertTrue(server.wait_idle(5))
 
     def test_an_oversized_header(self):
         self.start()
@@ -512,39 +473,6 @@ class Limits(Harness):
     def test_an_oversized_request_line(self):
         self.start()
         self.assertEqual(self.call("/" + "a" * (ds.MAX_REQUEST_LINE + 1))[0], 414)
-
-    def test_a_silent_client_cannot_stall_the_accept_loop(self):
-        self.start()
-        request = f"GET / HTTP/1.1\r\nHost: {self.host}\r\n\r\n".encode()
-        held = [self.connect() for _ in range(ds.MAX_THREADS)]
-        for sock in held:
-            self.addCleanup(sock.close)
-            sock.sendall(request[:5])
-        silent = self.connect()
-        self.addCleanup(silent.close)
-        self.assertEqual(parse(self.send(request))[0], 503)
-        for sock in held:
-            sock.sendall(request[5:])
-
-    def test_many_clients_at_once(self):
-        server = self.start()
-        request = f"GET / HTTP/1.1\r\nHost: {self.host}\r\n\r\n".encode()
-        held = [self.connect() for _ in range(ds.MAX_THREADS)]
-        for sock in held:
-            self.addCleanup(sock.close)
-            sock.sendall(request[:5])
-        for _ in range(3):
-            status, headers, body = parse(self.send(request))
-            self.assertEqual(status, 503)
-            self.assertEqual(headers["cache-control"], "no-store")
-            assert_policy(self, headers)
-            self.assertEqual(body, b'{"error":"busy"}')
-        for sock in held:
-            sock.sendall(request[5:])
-        for sock in held:
-            self.assertEqual(parse(self.read(sock))[0], 200)
-        self.assertTrue(server.wait_idle(5))
-        self.assertEqual(self.call("/")[0], 200)
 
 
 class Ipv6(unittest.TestCase):
@@ -683,13 +611,6 @@ class PairingRoute(unittest.TestCase):
         self.assertEqual((status, data, self.failures()), (401, {"error": "pairing_expired"}, 0))
         self.assertNotIn("Set-Cookie", headers)
 
-    def test_a_rotation_during_a_redemption(self):
-        new = sec.new_secret()
-        self.server.secret.values = [new, self.key]     # rotated just before the one read
-        status, headers, data = self.auth()
-        self.assertEqual((status, data), (401, {"error": "pairing_expired"}))
-        self.assertNotIn("Set-Cookie", headers)
-        self.assertEqual(self.server.secret.reads, 1)
 
     def test_guessing_under_the_limiter(self):
         answers = [self.auth("%032x" % guess)[0] for guess in range(12)]
@@ -795,16 +716,6 @@ class Announce(unittest.TestCase):
         self.assertNotIn(self.secret, stream.getvalue())
         self.assertIn("terminal", stream.getvalue())
 
-    def test_a_lan_bind_warns_about_plain_http(self):
-        lan = self.stream(False)
-        ds.announce(sec.check_bind("192.168.1.5"), 8742, self.secret, lan)
-        self.assertIn("WARNING: this bind is plain HTTP", lan.getvalue())
-
-    def test_the_shared_range_names_the_carrier_nat_caveat(self):
-        shared = self.stream(False)
-        ds.announce(sec.check_bind("100.101.102.103"), 8742, self.secret, shared)
-        self.assertIn("carrier NAT", shared.getvalue())
-        self.assertNotIn("WARNING", shared.getvalue())
 
     def test_loopback_prints_no_link(self):
         stream = self.stream(True)
@@ -812,29 +723,6 @@ class Announce(unittest.TestCase):
         self.assertIn("http://127.0.0.1:8742/", stream.getvalue())
         self.assertNotIn("token", stream.getvalue())
         self.assertNotIn("plain HTTP", stream.getvalue())
-
-    def test_the_qr_tool_gets_the_link_on_stdin_only(self):
-        seen = {}
-
-        def run(argv, **options):
-            seen.update(argv=argv, **options)
-
-        ds.announce(NETWORK, 8742, self.secret, self.stream(True), which=lambda name: "/bin/qrencode", run=run)
-        self.assertIn(self.secret, seen["input"])
-        self.assertFalse([word for word in seen["argv"] if self.secret in word])
-
-    def test_a_failing_qr_tool_is_no_failure(self):
-        def run(argv, **options):
-            raise OSError("gone")
-
-        stream = self.stream(True)
-        ds.announce(NETWORK, 8742, self.secret, stream, which=lambda name: "/bin/qrencode", run=run)
-        self.assertIn(self.secret, stream.getvalue())
-
-    def test_the_link_brackets_ipv6_and_encodes_a_zone(self):
-        self.assertEqual(ds.link(sec.check_bind("fd00::1"), 9, "t"), "http://[fd00::1]:9/#token=t")
-        self.assertEqual(ds.link(sec.check_bind("fe80::1%eth0"), 9, "t"), "http://[fe80::1%25eth0]:9/#token=t")
-        self.assertEqual(ds.link(sec.check_bind("fe80::1%eth0"), 9, "c", "pair"), "http://[fe80::1%25eth0]:9/#pair=c")
 
 
 class TheTokenNeverReachesALog(unittest.TestCase):

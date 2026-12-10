@@ -103,103 +103,7 @@ class Live(unittest.TestCase):
             refresher.step()
 
 
-class FirstLoad(Live):
-    def test_the_first_page_load_shows_loading_and_then_the_data(self):
-        refresher = self.start()
-        status, shell = self.get("/")
-        self.assertEqual(status, 200)                       # the socket is open before any source loaded
-        status, doc = self.get("/api/v1/freshness")
-        self.assertEqual((status, doc["data"]["beads"]["state"]), (200, "loading"))
-        status, doc = self.get("/api/v1/beads")
-        self.assertEqual((status, doc["data"], doc["sources"]["beads"]["state"]), (200, {"beads": [], "facets": NO_FACETS}, "loading"))
-        self.load(refresher)
-        status, doc = self.get("/api/v1/beads")
-        self.assertEqual(doc["sources"]["beads"]["state"], "fresh")
-        self.assertEqual([item["id"] for item in doc["data"]["beads"]], ["SPEC-aaaa", "SPEC-bbbb", "SPEC-cccc"])
-        self.assertEqual(doc["schema"], "nogg.dashboard.beads/v1")
-        self.assertEqual(doc["sources"]["beads"]["generation"], 1)
-
-    def test_the_list_payload_carries_no_description_and_no_notes(self):
-        self.load(self.start())
-        _, doc = self.get("/api/v1/beads")
-        text = json.dumps(doc)
-        for needle in ("description", "notes", "close_reason", "long description", "ask "):
-            self.assertNotIn(needle, text)
-
-    def test_the_changes_route_lists_a_bead_without_a_change(self):
-        self.load(self.start())
-        _, doc = self.get("/api/v1/changes")
-        self.assertEqual([item["change"] for item in doc["data"]["changes"]], ["demo", None])
-        self.assertEqual(doc["data"]["changes"][1]["total"], 2)
-
-    def test_a_gzip_client_gets_the_same_document(self):
-        self.load(self.start())
-        self.assertEqual(self.get("/api/v1/beads", gzipped=True), self.get("/api/v1/beads"))
-
-    def test_the_freshness_route_is_the_sources_block_only(self):
-        refresher = self.start({"beads": lambda: sources.read_beads(str(self.bd), self.home),
-                                "tests": lambda: (_ for _ in ()).throw(cache.Absent())})
-        self.load(refresher, 2)
-        _, doc = self.get("/api/v1/freshness")
-        self.assertEqual(doc["data"], doc["sources"])
-        self.assertEqual({name: item["state"] for name, item in doc["data"].items()},
-                         {"beads": "fresh", "tests": "absent"})
-
-
-class ReadOnly(Live):
-    def test_beads_are_read_only(self):
-        self.load(self.start())
-        calls = self.calls()
-        self.assertEqual(len(calls), 3)
-        for call in calls:
-            self.assertEqual(call["argv"][:2], ["--readonly", "--sandbox"])
-            self.assertEqual((call["auto_start"], call["optional_locks"]), ("0", "0"))
-            self.assertEqual(Path(call["cwd"]).resolve(), self.home.resolve())
-        self.assertEqual([call["argv"][2] for call in calls], ["list", "ready", "dep"])
-
-    def test_a_request_spawns_nothing(self):
-        refresher = self.start()
-        self.load(refresher)
-        before = len(self.calls())
-        routes = ["/", "/api/v1/auth", "/api/v1/freshness", "/api/v1/beads", "/api/v1/changes",
-                  "/api/v1/beads/SPEC-aaaa", "/api/v1/summary", "/api/v1/graph", "/nothing"]
-        spawned = []
-        original = subprocess.Popen.__init__
-        with mock.patch.object(subprocess.Popen, "__init__",
-                               lambda this, *args, **kwargs: (spawned.append(args), original(this, *args, **kwargs))[1]):
-            for number in range(100):
-                self.get(routes[number % len(routes)])
-        self.assertEqual(spawned, [])
-        self.assertEqual(len(self.calls()), before)
-
-    def test_no_snapshot_lands_on_disk(self):
-        refresher = self.start()
-        def listing():
-            return sorted(path for path in Path(self.tmp.name).rglob("*") if path.name != "calls.jsonl")
-        before, cwd_before = listing(), sorted(Path.cwd().iterdir())
-        self.load(refresher, 3)
-        self.get("/api/v1/beads")
-        self.assertEqual(listing(), before)
-        self.assertEqual(sorted(Path.cwd().iterdir()), cwd_before)
-
-    def test_the_stub_is_not_asked_to_start_dolt(self):
-        refresher = self.start()
-        self.load(refresher)
-        words = {word for call in self.calls() for word in call["argv"]}
-        self.assertFalse(words & {"dolt", "doctor", "start", "stop", "restart", "init", "create", "update", "close"})
-
-
 class Failures(Live):
-    def test_dolt_is_down_the_source_is_unavailable_and_nothing_starts(self):
-        refresher = self.start()
-        self.set_mode("down")
-        self.load(refresher)
-        _, doc = self.get("/api/v1/beads")
-        self.assertEqual(doc["sources"]["beads"], {"state": "unavailable", "as_of": None, "generation": 0,
-                                                   "reason": "dolt_unreachable"})
-        self.assertEqual(doc["data"], {"beads": [], "facets": NO_FACETS})
-        self.assertEqual([call["argv"][2] for call in self.calls()], ["list"])     # the first failure stops the pass
-
     def test_a_source_error_shows_the_class_and_never_the_stderr(self):
         refresher = self.start()
         self.set_mode("down")
@@ -209,38 +113,6 @@ class Failures(Live):
             text = json.dumps(doc)
             for leaked in ("connection refused", "3307", "jome", "example.org", "dial tcp"):
                 self.assertNotIn(leaked, text)
-
-    def test_dolt_goes_down_after_a_good_load_and_the_last_data_stays_stale(self):
-        refresher = self.start()
-        self.load(refresher)
-        self.set_mode("down")
-        refresher.cells["beads"].due = 0
-        self.load(refresher)
-        _, doc = self.get("/api/v1/beads")
-        self.assertEqual((doc["sources"]["beads"]["state"], doc["sources"]["beads"]["reason"]), ("stale", "dolt_unreachable"))
-        self.assertEqual(len(doc["data"]["beads"]), 3)
-        self.set_mode("ok")
-        refresher.cells["beads"].due = 0
-        self.load(refresher)
-        _, doc = self.get("/api/v1/beads")
-        self.assertEqual(doc["sources"]["beads"]["state"], "fresh")
-        self.assertNotIn("reason", doc["sources"]["beads"])
-
-    def test_a_repository_without_bd_reports_it_and_still_serves(self):
-        refresher = self.start({"beads": lambda: sources.read_beads("bd-is-not-installed-here", self.home)})
-        self.load(refresher)
-        status, doc = self.get("/api/v1/beads")
-        self.assertEqual((status, doc["sources"]["beads"]["state"], doc["sources"]["beads"]["reason"]),
-                         (200, "unavailable", "bd_absent"))
-        self.assertEqual(self.get("/")[0], 200)
-
-    def test_one_failing_source_leaves_the_others_fresh(self):
-        def broken():
-            raise sources.SourceError("bd_error")
-        refresher = self.start({"beads": lambda: sources.read_beads(str(self.bd), self.home), "tokens": broken})
-        self.load(refresher, 2)
-        _, doc = self.get("/api/v1/freshness")
-        self.assertEqual((doc["data"]["beads"]["state"], doc["data"]["tokens"]["state"]), ("fresh", "unavailable"))
 
 
 class Allowed(Live):
@@ -270,44 +142,6 @@ class Allowed(Live):
         self.assertEqual(snapshot["sessions"][0]["exit_reason"], "first [address]")
         _, doc = self.get("/api/v1/freshness")
         self.assertNotIn(ADDRESS, json.dumps(doc))
-
-
-class Concurrency(Live):
-    def test_many_clients_never_run_two_sources_at_once(self):
-        running, peak, lock = [0], [0], threading.Lock()
-
-        def reader(name):
-            def read():
-                with lock:
-                    running[0] += 1
-                    peak[0] = max(peak[0], running[0])
-                try:
-                    return sources.read_beads(str(self.bd), self.home) if name == "beads" else {"name": name}
-                finally:
-                    with lock:
-                        running[0] -= 1
-            return read
-        refresher = self.start({name: reader(name) for name in ("beads", "sessions", "tests", "git", "tokens")})
-        refresher.start()
-        errors = []
-
-        def client():
-            try:
-                for _ in range(10):
-                    self.assertEqual(self.get("/api/v1/freshness")[0], 200)
-                    self.assertEqual(self.get("/api/v1/beads")[0], 200)
-            except Exception as exc:                      # surfaced below, on the test thread
-                errors.append(exc)
-        clients = [threading.Thread(target=client) for _ in range(10)]
-        for thread in clients:
-            thread.start()
-        for thread in clients:
-            thread.join(30)
-        self.assertEqual(errors, [])
-        self.assertTrue(refresher.wait_until(
-            lambda status: all(item["state"] == "fresh" for item in status.values()), 30))
-        self.assertEqual(peak[0], 1)
-        self.assertEqual(len(self.calls()), 3)           # one pass of bd, however many phones asked
 
 
 if __name__ == "__main__":

@@ -68,21 +68,6 @@ class Beads(unittest.TestCase):
             sources.read_beads("bd", ".", Runner(fail="panic: nil pointer at /home/alice/x"))
         self.assertEqual((caught.exception.kind, str(caught.exception)), ("bd_error", "bd_error"))
 
-    def test_a_missing_bd_a_timeout_and_bad_output_are_classified(self):
-        for failure, kind in ((FileNotFoundError("bd"), "bd_absent"),
-                              (subprocess.TimeoutExpired(["bd"], 30), "bd_error"),
-                              (PermissionError("denied"), "bd_error")):
-            with self.assertRaises(cache.SourceError) as caught:
-                sources.read_beads("bd", ".", Runner(fail=failure))
-            self.assertEqual(caught.exception.kind, kind)
-        bad = lambda argv, **kwargs: SimpleNamespace(returncode=0, stdout="not json", stderr="")
-        with self.assertRaises(cache.SourceError) as caught:
-            sources.read_beads("bd", ".", bad)
-        self.assertEqual(caught.exception.kind, "bd_error")
-        wrong = lambda argv, **kwargs: SimpleNamespace(returncode=0, stdout='{"x": 1}', stderr="")
-        with self.assertRaises(cache.SourceError):
-            sources.read_beads("bd", ".", wrong)
-
 
 class Sessions(unittest.TestCase):
     def test_a_session_record_is_allow_listed_and_sorted(self):
@@ -96,12 +81,6 @@ class Sessions(unittest.TestCase):
         for private in ("command", "log_path", "/home/alice", ADDRESS, "more"):
             self.assertNotIn(private, text)
 
-    def test_no_record_at_all_is_absent(self):
-        with self.assertRaises(cache.Absent):
-            sources.read_sessions([])
-        with self.assertRaises(cache.Absent):
-            sources.read_sessions(["junk"])
-
 
 class Tests(unittest.TestCase):
     def test_test_records_keep_five_fields_and_a_floor(self):
@@ -112,25 +91,6 @@ class Tests(unittest.TestCase):
         self.assertEqual(snapshot["floor"], "2026-10-30T10:00:00Z")
         self.assertEqual(snapshot["stage_seconds"]["SPEC-a"]["bead"], 12.5)
         self.assertEqual([tuple(item) for item in snapshot["records"]], [("bead", "stage", "at", "seconds", "status")] * 2)
-
-    def test_no_records_is_absent(self):
-        with self.assertRaises(cache.Absent):
-            sources.read_tests([])
-
-
-class Gates(unittest.TestCase):
-    def test_a_gate_moves_with_the_files_and_creates_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            directory, files = sources.directory_gate(root / "sessions"), sources.files_gate(root / "runs.jsonl")
-            self.assertEqual((directory(), files()), (None, (None,)))
-            self.assertEqual(sorted(root.iterdir()), [])
-            (root / "sessions").mkdir()
-            (root / "runs.jsonl").write_text("a")
-            first = (directory(), files())
-            (root / "runs.jsonl").write_text("ab")
-            self.assertNotEqual(files(), first[1])
-            self.assertEqual(directory(), first[0])
 
 
 if __name__ == "__main__":

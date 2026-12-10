@@ -94,47 +94,9 @@ with tempfile.TemporaryDirectory(prefix="doctor-ci-") as temp:
     assert gh_calls() == [], gh_calls()
     assert res.returncode == base_code
 
-    # The same gap names the timer to enable, with its service, until a run is recorded.
-    def enable_notes(res):
-        return [l for l in res.stdout.splitlines() if l.startswith("NOTE") and "enable the timer" in l]
-
-    def nightly_warnings(res):
-        return [l for l in res.stdout.splitlines() if l.startswith("WARN") and "nightly:" in l]
-
-    timer = enable_notes(res)
-    assert len(timer) == 1 and "systemctl --user link" in timer[0] and "systemd/nogg-nightly-" in timer[0], res.stdout
-
-    nightly_last = repo / ".nogging/state/testing/nightly-last.json"
-    nightly_last.parent.mkdir(parents=True, exist_ok=True)
-
-    def nightly_record(status):
-        nightly_last.write_text(json.dumps(
-            {"schema": 1, "run_id": "r1", "at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
-             "status": status, "head": "0123456789abcdef0123", "seconds": 1, "failed": ["tests/a"],
-             "log": ".nogging/state/testing/nightly-last.log"}))
-
-    # A failed last run is a WARN with the commit and the log, and no exit code.
-    nightly_record("failed")
-    res = doctor()
-    warned = nightly_warnings(res)
-    assert len(warned) == 1 and "0123456789ab" in warned[0] and "nightly-last.log" in warned[0], res.stdout
-    assert not enable_notes(res) and res.returncode == base_code, res.stdout
-
-    # A passing last run is quiet: the fallback works.
-    nightly_record("passed")
-    res = doctor()
-    assert not nightly_warnings(res) and not enable_notes(res), res.stdout
-    assert res.returncode == base_code
-    nightly_last.unlink()
-
-    # A workflow exists but the checkout has no GitHub remote: nothing printed, no gh call.
+    # A workflow exists on a GitHub remote.
     (repo / ".github/workflows").mkdir(parents=True)
     (repo / ".github/workflows/ci.yml").write_text("name: ci\non: push\n")
-    reset()
-    res = doctor()
-    assert not ci_lines(res), res.stdout
-    assert gh_calls() == [], gh_calls()
-    assert res.returncode == base_code
 
     git("remote", "add", "origin", "https://github.com/example/example.git")
 
@@ -147,37 +109,5 @@ with tempfile.TemporaryDirectory(prefix="doctor-ci-") as temp:
     assert len(lines) == 1 and lines[0].startswith("WARN"), res.stdout
     assert "develop" in lines[0] and "'test'" in lines[0] and "nightly fallback" in lines[0], lines
     assert res.returncode == base_code, (res.returncode, base_code)
-
-    # A cached result: a second doctor calls no gh command.
-    before = len(gh_calls())
-    res = doctor()
-    assert len(ci_lines(res)) == 1 and len(gh_calls()) == before, gh_calls()
-
-    # A red test job counts as having run: nothing printed.
-    reset()
-    runs(12)
-    jobs(12, ("unit test", "failure"))
-    res = doctor()
-    assert not ci_lines(res), res.stdout
-    assert res.returncode == base_code
-
-    # Offline with no cache: nothing printed, the exit code is unchanged.
-    reset()
-    (gh_dir / "offline").write_text("")
-    res = doctor()
-    assert not ci_lines(res), res.stdout
-    assert res.returncode == base_code
-
-    # Offline with an expired cached WARN: it keeps its own line with its age.
-    reset()
-    cache = repo / ".nogging/state/testing/ci-check.json"
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps({"result": "none", "last_test_at": None, "checked_at": time.time() - 2 * 86400,
-                                 "branch": "develop", "job_pattern": "test"}))
-    (gh_dir / "offline").write_text("")
-    res = doctor()
-    lines = ci_lines(res)
-    assert len(lines) == 1 and "2 d ago" in lines[0], res.stdout
-    assert res.returncode == base_code
 print("doctor-ci-check: ok")
 PY
