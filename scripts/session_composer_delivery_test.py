@@ -33,8 +33,11 @@ class Pane:
     def __init__(self, tokens=(), *, enter="accept", frame=True, busy=False):
         self.tokens, self.pastes, self.enter, self.frame, self.busy = list(tokens), 0, enter, frame, busy
         self.submitted, self.keys, self.texts = [], [], []
+        self.cut = None  # characters of the next paste that arrive; the rest is lost
 
     def paste(self, text):
+        if self.cut is not None:
+            text, self.cut = text[:self.cut], None
         if text.count("\n") > 3:
             self.pastes += 1
             self.tokens.append(f"[Pasted text #{self.pastes} +{text.count(chr(10))} lines]")
@@ -134,7 +137,7 @@ class Delivery(unittest.TestCase):
         # out with the message left behind, and the next send pasted onto it.
         self.assertEqual(self.send(LONG), "sent")
         self.assertEqual(self.pane.submitted, [LONG])
-        self.assertEqual(self.ledger(), {"entries": []})
+        self.assertEqual(self.ledger()["entries"], [])
 
     def test_a_leftover_of_ours_is_erased_with_paced_single_keys_before_the_send(self):
         self.pane.paste(LONG)
@@ -197,6 +200,70 @@ class Delivery(unittest.TestCase):
         self.assertIn("wake delivery has failed for 1h", warnings[0])
         self.assertIn("1 paste placeholder(s)", warnings[1])
         self.assertIn("blocked for 1h", warnings[1])
+
+
+    def test_the_fingerprint_is_on_disk_before_the_first_character_is_typed(self):
+        seen = []
+        original = self.pane.paste
+        self.pane.paste = lambda text: (seen.append(m.typed_ledger("s")["entries"]), original(text))
+        self.assertEqual(self.send(LONG), "sent")
+        self.assertEqual([e["sha256"] for e in seen[0]],
+                         [m.composer_module().fingerprint(LONG, "")["sha256"]])
+
+    def test_a_paste_that_stops_short_is_removed_again(self):
+        # Typing that stopped mid-sentence must not stay behind: a send is all or nothing.
+        self.pane.cut = 150
+        failure = self.send(LONG)
+        self.assertIn("nothing was submitted; the typed text was removed", failure)
+        self.assertEqual(self.pane.tokens, [])
+        self.assertEqual(self.ledger()["entries"], [])
+        self.assertEqual(self.send(LONG), "sent")
+        self.assertEqual(self.pane.submitted, [LONG])
+
+    def test_a_recorded_leftover_cut_short_is_erased_before_the_send(self):
+        self.pane.paste(LONG[:200])
+        self.remember(LONG)
+        self.assertEqual(self.send(WAKE), "sent")
+        self.assertEqual(self.pane.submitted, ["[Pasted text #1 +12 lines]"])
+
+    def test_an_unreadable_target_state_holds_the_send(self):
+        with patch.object(m, "classify_session", side_effect=RuntimeError("no events")):
+            result = self.send(WAKE, hold_when_working=True)
+        self.assertIn("target is unknown; held, nothing was typed", result)
+        self.assertEqual((self.pane.texts, self.pane.keys), ([], []))
+
+    def test_a_turn_that_starts_while_a_leftover_is_cleared_holds_the_send(self):
+        self.pane.paste(LONG)
+        self.remember(LONG)
+        with patch.object(m, "_target_hold", side_effect=[None, "working"]):
+            result = self.send(WAKE, hold_when_working=True)
+        self.assertIn("target is working; held, nothing was typed", result)
+        self.assertEqual(self.pane.texts, [])
+
+    def test_unrecorded_loop_copies_are_cleared_after_a_long_block(self):
+        # 2026-12-09: three runs of the old sender each left a full copy in the
+        # orchestrator composer and no record; every send was refused for hours.
+        prompt = "Entwickle die Console weiter. Frag mich nur bei Entscheidungen. Berichte in höchstens drei Sätzen."
+        for run in ("063000", "070000", "073000"):
+            self.pane.paste(f"[nogg loop console-progress run console-progress-20261209T{run}Z]\n{prompt}")
+        known = [m.composer_module().loop_message("console-progress", prompt)]
+        with patch.object(m, "_known_loop_messages", return_value=known):
+            self.assertIn("composer is other", self.send(WAKE))
+            self.assertEqual(self.pane.keys, [])
+            ledger = self.ledger()
+            ledger["blocked"]["since"] = "2026-12-09T23:00:00+00:00"
+            m._write_typed_ledger("s", ledger)
+            self.assertEqual(self.send(WAKE), "sent")
+        self.assertEqual(self.pane.submitted, ["[Pasted text #1 +12 lines]"])
+
+    def test_a_long_block_never_clears_what_a_person_typed(self):
+        self.pane.paste("[nogg loop console-progress run console-progress-20261209T063000Z]\nBerichte. and also fix CI")
+        m._write_typed_ledger("s", {"entries": [], "blocked": {"since": "2026-12-09T00:00:00+00:00",
+                                                               "reason": "other"}})
+        known = [m.composer_module().loop_message("console-progress", "Berichte.")]
+        with patch.object(m, "_known_loop_messages", return_value=known):
+            self.assertIn("composer is other", self.send(WAKE))
+        self.assertEqual(self.pane.keys, [])
 
 
 if __name__ == "__main__":
