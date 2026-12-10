@@ -68,7 +68,10 @@ the rest applies to every runtime — Claude Code, Codex, or another.
    `./scripts/nogg session signal done "PR #<n> open"`, or
    `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
    signal, because nobody reads it. A refused step means signal blocked at
-   once: never route around a refusal by switching runtime or retrying.
+   once: never route around a refusal by switching runtime or retrying. A
+   `restricted` session cannot push: it commits its work and ends with
+   `./scripts/nogg session signal done "branch <name> committed, not pushed"`,
+   and never tries to push or open a pull request.
 
 ## Feature freeze (this repository)
 

@@ -97,4 +97,6 @@ End every supervised run with a signal: a pushed pull request and
 `./scripts/nogg session signal done "PR #<n> open"`, or
 `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
 signal. A refused step means signal blocked at once: never route around a
-refusal by switching runtime or retrying.
+refusal by switching runtime or retrying. A `restricted` session cannot push: it commits, then
+signals `done "branch <name> committed, not pushed"`, and never tries to push
+or open a pull request.

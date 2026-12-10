@@ -441,8 +441,8 @@ resolves under `.nogging/launch-profiles/` / `.nogging/launch-prompts/`;
 anything else is a path.
 
 **The command floor always holds.** `rm -rf`/`rm -fr`, `sudo`, `dd`,
-`mkfs`/`mkfs.*`, `shutdown`, `reboot` and a fork bomb are denied in *every*
-session regardless of profile — including a profile file you supply yourself.
+`mkfs`/`mkfs.*`, `shutdown` and `reboot` are denied in *every* Claude
+session (the fork bomb only by the Codex rules and the Pi and Antigravity guards) regardless of profile — including a profile file you supply yourself.
 It is a guard rail against an accident or a prompt-injected `rm -rf ~`, not an
 OS sandbox: a `trusted` session genuinely can push and merge.
 

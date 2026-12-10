@@ -3079,10 +3079,18 @@ def multi_machine_enabled(): return bool(scfg("multi_machine", False))
 # effective settings file is written. No profile can grant these. It is a
 # guard rail against an accident or a prompt-injected `rm -rf ~`, not an
 # OS-level boundary; keep it short so a settings-schema change is a small edit.
-FLOOR_DENY = [
-    "Bash(rm -rf:*)", "Bash(rm -fr:*)", "Bash(sudo:*)", "Bash(dd:*)",
-    "Bash(mkfs:*)", "Bash(mkfs.*:*)", "Bash(shutdown:*)", "Bash(reboot:*)",
-]
+# The canonical command spellings (harness-refresh Decision 2): every runtime
+# covers this one list. Claude gets each as a `Bash(<cmd>:*)` deny entry, Codex
+# as `prefix_rule` lines, the Pi and Antigravity guards as matchers;
+# scripts/floor-parity.test.sh keeps them in step. The fork bomb is a separate
+# constant because Claude Code rejects a rule holding its parentheses, so only
+# the Codex rules and the two guards can carry it.
+FLOOR_COMMANDS = (
+    "rm -rf", "rm -fr", "rm -Rf", "rm -fR", "rm -r -f", "rm -f -r",
+    "rm --recursive --force", "sudo", "dd", "mkfs", "mkfs.*", "shutdown", "reboot",
+)
+FLOOR_FORK_BOMB = ":(){ :|:& };:"
+FLOOR_DENY = [f"Bash({cmd}:*)" for cmd in FLOOR_COMMANDS]
 def merge_floor(settings):
     """Return a deep copy of `settings` with FLOOR_DENY unioned into
     `permissions.deny`. Existing deny entries are kept and order is stable;
@@ -3188,6 +3196,119 @@ def supervised_launch_permission_notes():
         except (ValueError, OSError, TypeError, AttributeError):
             notes.append(f"session {record.get('name')}: cannot verify scoped child-control effective settings")
     return notes
+
+# --- Read-only audit of the operator's local permission rules (harness-refresh
+# Decision 4). The file belongs to the operator: doctor reports, never edits,
+# and shows at most three examples per kind with credential-looking rules masked.
+LOCAL_PERMISSION_EXAMPLES = 3
+LOCAL_PERMISSION_PATH_PREFIXES = ("./", "scripts/", "bin/", "docs/", "openspec/", ".nogging/", ".claude/", ".codex/", ".pi/")
+def _bash_rule_body(rule):
+    """The text between `Bash(` and the closing `)`, or None for another rule."""
+    if isinstance(rule, str) and rule.startswith("Bash(") and rule.endswith(")"):
+        return rule[5:-1]
+    return None
+def _bash_prefix(body):
+    """(prefix, is_wildcard) for a Bash rule body: `git:*` and `git*` are the
+    wildcard prefix `git`; `*` is the empty wildcard prefix; anything else is exact."""
+    for tail in (":*", "*"):
+        if body.endswith(tail):
+            return body[:-len(tail)].rstrip(), True
+    return body, False
+def _local_rule_shown(rule):
+    text = str(rule)
+    if SECRET_VALUE_RE.search(text) or re.search(r"[A-Za-z0-9+/_=-]{32,}", text) \
+            or re.search(r"(?i)(token|secret|passw(or)?d|api[_-]?key|credential|auth)\w*\s*=", text):
+        return "<rule with a credential-looking value>"
+    return text if len(text) <= 80 else text[:77] + "..."
+def local_permission_notes(tracked, local, root, label=".claude/settings.local.json"):
+    """NOTE lines for dead, malformed or stale rules in `local` (the parsed
+    settings.local.json) given `tracked` (the parsed tracked settings). Pure:
+    both documents and the repository root are passed in; nothing is written."""
+    perms = (local or {}).get("permissions")
+    if not isinstance(perms, dict):
+        return []
+    tracked_allow = [r for r in ((tracked or {}).get("permissions") or {}).get("allow") or [] if isinstance(r, str)]
+    broad = []
+    for rule in tracked_allow:
+        body = _bash_rule_body(rule) if rule != "Bash" else "*"
+        if body is not None:
+            broad.append(_bash_prefix(body))
+    found = {"shadowed": [], "malformed": [], "stale": [], "floor spelling": []}
+    allow = [r for r in perms.get("allow") or [] if isinstance(r, str)]
+    deny = [r for r in perms.get("deny") or [] if isinstance(r, str)]
+    for rule in allow + deny:
+        depth, bad = 0, False
+        for ch in rule:
+            depth += (ch == "(") - (ch == ")")
+            if depth < 0:
+                bad = True
+                break
+        body = _bash_rule_body(rule)
+        if not bad and depth != 0:
+            bad = True
+        if not bad and body is not None:
+            try:
+                shlex.split(body.rstrip("*").rstrip(":"))
+            except ValueError:
+                bad = True
+        if bad:
+            found["malformed"].append(rule)
+    for rule in allow:
+        if rule in found["malformed"]:
+            continue
+        body = _bash_rule_body(rule)
+        if body is not None:
+            prefix, wild = _bash_prefix(body)
+            if rule in tracked_allow or any(bwild and (bprefix == "" or prefix == bprefix or prefix.startswith(bprefix + " "))
+                                                for bprefix, bwild in broad):
+                found["shadowed"].append(rule)
+            try:
+                tokens = shlex.split(prefix)
+            except ValueError:
+                tokens = []
+            for token in tokens:
+                if token.startswith(LOCAL_PERMISSION_PATH_PREFIXES) and not any(c in token for c in "*?[") \
+                        and not (Path(root) / token).exists():
+                    found["stale"].append(rule)
+                    break
+        elif rule in tracked_allow:
+            found["shadowed"].append(rule)
+    canonical = {f"Bash({cmd}:*)" for cmd in FLOOR_COMMANDS}
+    for rule in deny:
+        body = _bash_rule_body(rule)
+        if body is None or rule in canonical:
+            continue
+        prefix, wild = _bash_prefix(body)
+        if wild and prefix in FLOOR_COMMANDS:
+            found["floor spelling"].append(rule)
+    notes = []
+    wording = {"shadowed": "rule(s) already covered by a tracked allow",
+               "malformed": "malformed rule(s) (unbalanced quote or parenthesis)",
+               "stale": "rule(s) naming a script or directory that no longer exists",
+               "floor spelling": "floor deny(ies) in a non-canonical spelling (canonical form: Bash(<command>:*))"}
+    for kind, rules in found.items():
+        rules = list(dict.fromkeys(rules))
+        if not rules:
+            continue
+        shown = "; ".join(_local_rule_shown(r) for r in rules[:LOCAL_PERMISSION_EXAMPLES])
+        more = f" (+{len(rules) - LOCAL_PERMISSION_EXAMPLES} more)" if len(rules) > LOCAL_PERMISSION_EXAMPLES else ""
+        notes.append(f"{label}: {len(rules)} {wording[kind]}, e.g. {shown}{more}; "
+                     "doctor does not edit this file, see docs/security-model.md Permission rule sets for the manual cleanup")
+    return notes
+def local_permission_audit_notes():
+    local_path = ROOT / ".claude/settings.local.json"
+    if not local_path.is_file():
+        return []
+    try:
+        local = json.loads(local_path.read_text())
+    except (OSError, ValueError):
+        return [".claude/settings.local.json: cannot be read as JSON; doctor does not edit it, "
+                "see docs/security-model.md Permission rule sets for the manual cleanup"]
+    try:
+        tracked = json.loads((ROOT / ".claude/settings.json").read_text())
+    except (OSError, ValueError):
+        tracked = {}
+    return local_permission_notes(tracked, local if isinstance(local, dict) else {}, ROOT)
 
 # Edit-tool deny rules that make openspec/ a read-only root in the effective
 # authority of a launched Claude execution session. The tool-agnostic sibling of
@@ -12425,6 +12546,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(persona_mismatch_notes())
     notes.extend(launch_profile_notes())
     notes.extend(supervised_launch_permission_notes())
+    notes.extend(local_permission_audit_notes())
     notes.extend(model_selection_notes())
     notes.extend(blocked_running_sessions_notes())
     notes.extend(usage_collection_notes())
