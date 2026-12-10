@@ -1,0 +1,191 @@
+// The board, roadmap and ticket views' pure model: columns, filters, card and stage text,
+// progress and text cleaning. No DOM here, so the node tests run it on the shared examples.
+// Every string is shown by a view with a text node; nothing in this file builds markup.
+
+/** The status columns of design Decision 1, in display order. */
+export const COLUMNS = Object.freeze([
+  { status: 'open', title: 'Open' },
+  { status: 'in_progress', title: 'In progress' },
+  { status: 'blocked', title: 'Blocked' },
+  { status: 'deferred', title: 'Deferred' },
+  { status: 'closed', title: 'Closed' },
+]);
+
+/** The kind filter: the value is what `nogg api tickets` calls the kind (`all` shows both). */
+export const KINDS = Object.freeze([
+  { value: 'ticket', label: 'Human tickets' },
+  { value: 'execution', label: 'Execution Beads' },
+  { value: 'all', label: 'All' },
+]);
+
+/** The filters the board opens with: human tickets only, nothing else narrowed. */
+export const DEFAULT_FILTERS = Object.freeze({ kind: 'ticket', change: '', label: '', priority: '', type: '', text: '' });
+
+const STAGES = Object.freeze({
+  none: 'No plan yet',
+  planning: 'Planning',
+  'planner-ended': 'Planner ended',
+  'plan-review': 'Plan review',
+  'in-work': 'In work',
+  review: 'Review',
+  done: 'Done',
+});
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+
+/** The label of a ticket stage; an unknown stage shows its own name (clipped) rather than nothing. */
+export function stageLabel(stage) {
+  if (typeof stage !== 'string' || stage === '') return '';
+  return STAGES[stage] ?? stage.slice(0, 24);
+}
+
+/** The label of a Bead status ("in_progress" -> "In progress"). */
+export function statusLabel(status) {
+  const known = COLUMNS.find((column) => column.status === status);
+  if (known) return known.title;
+  return typeof status === 'string' && status ? status.replace(/_/g, ' ').slice(0, 24) : 'Unknown';
+}
+
+/** "P2", or "" when the priority is missing. */
+export function priorityLabel(priority) {
+  return Number.isInteger(priority) ? `P${priority}` : '';
+}
+
+/** "2 blockers", "1 dependent": the counts a card shows, only when above zero. */
+export function countLabels(ticket) {
+  const blockers = Number(ticket?.blocker_count) || 0;
+  const dependents = Number(ticket?.dependent_count) || 0;
+  return [
+    blockers > 0 ? `${blockers} ${blockers === 1 ? 'blocker' : 'blockers'}` : null,
+    dependents > 0 ? `${dependents} ${dependents === 1 ? 'dependent' : 'dependents'}` : null,
+  ].filter(Boolean);
+}
+
+/** The text of a card, as lines: what the view shows besides the id and the title. */
+export function cardFacts(ticket) {
+  const stage = ticket?.kind === 'ticket' ? stageLabel(ticket.stage) : '';
+  return {
+    priority: priorityLabel(ticket?.priority),
+    type: typeof ticket?.type === 'string' ? ticket.type : '',
+    labels: asArray(ticket?.labels).filter((label) => typeof label === 'string'),
+    counts: countLabels(ticket),
+    ready: ticket?.ready === true,
+    change: typeof ticket?.change === 'string' ? ticket.change : '',
+    stage,
+    execution: ticket?.kind === 'execution',
+  };
+}
+
+/** The distinct values a filter can pick from, sorted. */
+export function filterOptions(tickets) {
+  const all = asArray(tickets);
+  const sorted = (values) => [...new Set(values)].sort((a, b) => String(a).localeCompare(String(b)));
+  return {
+    changes: sorted(all.map((t) => t.change).filter((v) => typeof v === 'string' && v)),
+    labels: sorted(all.flatMap((t) => asArray(t.labels)).filter((v) => typeof v === 'string' && v)),
+    priorities: sorted(all.map((t) => t.priority).filter(Number.isInteger)),
+    types: sorted(all.map((t) => t.type).filter((v) => typeof v === 'string' && v)),
+  };
+}
+
+/** True when `ticket` passes every filter; an empty filter passes everything. */
+export function matches(ticket, filters = DEFAULT_FILTERS) {
+  const f = { ...DEFAULT_FILTERS, ...filters };
+  if (f.kind === 'ticket' && ticket.kind !== 'ticket') return false;
+  if (f.kind === 'execution' && ticket.kind !== 'execution') return false;
+  if (f.change && ticket.change !== f.change) return false;
+  if (f.label && !asArray(ticket.labels).includes(f.label)) return false;
+  if (f.priority !== '' && String(ticket.priority) !== String(f.priority)) return false;
+  if (f.type && ticket.type !== f.type) return false;
+  const needle = String(f.text).trim().toLowerCase();
+  if (needle) {
+    const haystack = [ticket.id, ticket.title, ticket.change, ticket.task_id, ...asArray(ticket.labels)]
+      .filter((v) => typeof v === 'string').join('\n').toLowerCase();
+    if (!haystack.includes(needle)) return false;
+  }
+  return true;
+}
+
+const byPriorityThenId = (a, b) =>
+  (Number.isInteger(a.priority) ? a.priority : 99) - (Number.isInteger(b.priority) ? b.priority : 99)
+  || String(a.id).localeCompare(String(b.id));
+
+/**
+ * The board for the tickets of `nogg api tickets` and the filters: the five status columns in
+ * order (each with its cards, most urgent first; the closed column keeps the API's closed
+ * window and its order), and a trailing column for any other status the API reports, so a
+ * Bead is never hidden by a status the board does not know.
+ * @returns {Array<{status: string, title: string, tickets: any[]}>}
+ */
+export function boardColumns(tickets, filters = DEFAULT_FILTERS) {
+  const shown = asArray(tickets).filter((ticket) => ticket && typeof ticket === 'object' && matches(ticket, filters));
+  const known = new Set(COLUMNS.map((column) => column.status));
+  const columns = COLUMNS.map(({ status, title }) => {
+    const own = shown.filter((ticket) => ticket.status === status);
+    return { status, title, tickets: status === 'closed' ? own : own.sort(byPriorityThenId) };
+  });
+  const other = shown.filter((ticket) => !known.has(ticket.status)).sort(byPriorityThenId);
+  if (other.length) columns.push({ status: 'other', title: 'Other', tickets: other });
+  return columns;
+}
+
+/** The link of a ticket's detail view; the id is the Bead id pattern, encoded all the same. */
+export function ticketHref(id) {
+  return `#/ticket/${encodeURIComponent(String(id))}`;
+}
+
+/**
+ * Text from a Bead, an OpenSpec file or an agent, ready for a text node: control characters
+ * other than the line break and the tab are dropped (an escape sequence must not reach a
+ * terminal-like view), line endings are normalised, and nothing is interpreted. The view puts
+ * the result in with `pre-wrap`, so line breaks stay.
+ * @param {unknown} value
+ * @param {number} [max] a hard cap on the characters kept
+ */
+export function plainText(value, max = 64 * 1024) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+    .slice(0, max);
+}
+
+/** The fields of the detail view, in order; absent values are skipped. */
+export function ticketFields(ticket) {
+  const yesNo = (value) => (value === true ? 'yes' : value === false ? 'no' : null);
+  return [
+    ['Status', statusLabel(ticket.status)],
+    ['Priority', priorityLabel(ticket.priority)],
+    ['Type', ticket.type],
+    ['Kind', ticket.kind === 'execution' ? 'Execution Bead' : ticket.kind === 'ticket' ? 'Human ticket' : ticket.kind],
+    ['Stage', ticket.kind === 'ticket' ? stageLabel(ticket.stage) : ''],
+    ['Change', ticket.change],
+    ['Task', ticket.task_id],
+    ['Ready', yesNo(ticket.ready)],
+    ['Open blockers', Number(ticket.blocker_count) > 0 ? String(ticket.blocker_count) : null],
+    ['Open dependents', Number(ticket.dependent_count) > 0 ? String(ticket.dependent_count) : null],
+    ['Created', ticket.created_at],
+    ['Updated', ticket.updated_at],
+    ['Closed', ticket.closed_at],
+  ].filter(([, value]) => value !== null && value !== undefined && value !== '')
+    .map(([label, value]) => ({ label, value: plainText(String(value), 200) }));
+}
+
+/** "2 of 5" for a change or a plan, and the share done as a whole percent. */
+export function progressOf(change) {
+  const total = Number(change?.tasks_total) || 0;
+  const done = Math.min(Number(change?.tasks_done) || 0, total);
+  return { done, total, text: `${done} of ${total}`, percent: total === 0 ? 0 : Math.round((done / total) * 100) };
+}
+
+/** The line of one task: its id and text, and what it costs when the plan says. */
+export function taskLine(task) {
+  const facts = [task?.tier, task?.security ? 'security' : null, Number.isInteger(task?.size) ? `~${task.size} loc` : null].filter(Boolean);
+  return { id: task?.id ?? '', done: task?.done === true, text: plainText(task?.text ?? '', 400), facts: facts.join(' · '),
+    beadId: typeof task?.bead_id === 'string' ? task.bead_id : '', beadStatus: task?.bead_status ?? null };
+}
+
+/** The state of a change in words. */
+export function changeState(change) {
+  return change?.state === 'done' ? 'Done' : 'Open';
+}
