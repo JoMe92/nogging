@@ -217,6 +217,22 @@ unavailable, not as drift. Claude has no list command, so Claude entries are
 only format-checked. Launch never probes live: a drifted entry is revised in a
 planning session.
 
+## Review
+
+The table carries a `researched_at` date. `scripts/nogg doctor` prints one `NOTE
+model-selection:` line when that date is more than `model_selection.review_after_days`
+(default 42, see [Configuration](configuration.md)) in the past, naming the date and the
+age in days. A missing or unparsable date is reported as unknown, not as due. The note
+never fails `doctor` and `doctor` never changes the table.
+
+A review is a planning session task, not a launch-time probe:
+
+1. Compare each table model with the vendors' current model lists and `scripts/nogg
+   doctor`'s drift notes.
+2. Change the table in a planning session. Update `researched_at` and `table_version`
+   in `templates/model-selection.json` and in `.nogging/model-selection.json`.
+3. Run `scripts/nogg models check`, and record the sources under *Sources* below.
+
 ## Rationale
 
 The table was researched once and revised on 2026-10-19 (the `table_version`
