@@ -15,11 +15,29 @@ const root = dirname(dirname(__filename));   // <root>/scripts/nogg -> <root>
 const repo = process.env.CONSOLE_TEST_REPO ?? '';
 const [command, verb = '', ...rest] = process.argv.slice(2);
 appendFileSync(join(root, 'calls.log'), `${[command, verb, ...rest].join(' ')}\n`);
-if (command !== 'api') {
-  process.stderr.write('stub nogg: only `api` is stubbed\n');
-  process.exit(2);
-}
 const config = existsSync(join(root, 'stub.json')) ? JSON.parse(readFileSync(join(root, 'stub.json'), 'utf8')) : {};
+if (command === 'ticket') {
+  // `nogg ticket <verb> ... --grant <id>`: record the grant the Console wrote (from
+  // CONSOLE_TEST_STATE_DIR) in <root>/grants.log, then answer from stub.json's "ticket <verb>"
+  // entry, or with the gate's `not_built` while the verbs are unbuilt.
+  const at = rest.indexOf('--grant');
+  const id = at >= 0 ? rest[at + 1] : '';
+  const dir = process.env.CONSOLE_TEST_STATE_DIR ?? '';
+  const grant = dir && /^[0-9a-f]{32}$/.test(id) ? join(dir, 'grants', `${id}.json`) : '';
+  appendFileSync(join(root, 'grants.log'), `${grant && existsSync(grant) ? readFileSync(grant, 'utf8') : 'none'}\n`);
+  const answer = config[`ticket ${verb}`];
+  if (answer?.hang) {
+    setInterval(() => {}, 1000);
+  } else {
+    process.stdout.write(answer?.stdout ?? JSON.stringify({ api_version: 1, generated_at: '2026-12-08T12:00:00Z',
+      error: { code: 'not_built', message: `nogg ticket ${verb} passed the gate but is not built yet` } }));
+    process.exitCode = answer ? (answer.status ?? 0) : 1;
+  }
+} else if (command !== 'api') {
+  process.stderr.write('stub nogg: only `api` and `ticket` are stubbed\n');
+  process.exit(2);
+} else {
+
 const scripted = config[verb];
 if (scripted?.grandchild) {
   // Something nogg started that keeps its standard output open after nogg itself ends.
@@ -66,4 +84,5 @@ if (scripted?.follow) {
       error: { code: 'not_implemented', message: `stub nogg has no ${verb}` } }));
     process.exitCode = 1;
   }
+}
 }
