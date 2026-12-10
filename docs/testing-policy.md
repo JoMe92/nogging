@@ -82,3 +82,18 @@ short, and the test is flaky, or too long, and the suite is slow.
 Nogging runs tests in stages: the files you changed while you work, those plus
 lint before a commit, and the affected tests once per task. The full suite is
 for CI, releases and the nightly run, not for each task.
+
+## Parallel runs
+
+`scripts/test` runs the suites side by side, one per CPU by default. Each
+suite's output is buffered and printed whole when it ends, so a log still reads
+one suite at a time; the names, the `PASS`/`FAIL` lines, the summary and the
+exit code are the same as in a serial run. `--jobs <n>` or `NOGG_TEST_JOBS=<n>`
+sets the width, and `1` runs the suites one after another with live output.
+
+A suite must therefore not depend on running alone: make its own temporary
+directory, pick a free port instead of a fixed one, and touch no shared file
+outside it. Each suite gets its own `CODEX_HOME` and `XDG_CACHE_HOME`. A suite
+that truly cannot share the machine says so with a `# nogg-test: serial` line
+within its first ten lines; it then runs alone after the parallel batch. Keep
+that list short: every entry adds its whole run time to the suite's.
