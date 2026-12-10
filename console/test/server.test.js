@@ -232,10 +232,10 @@ test('A mismatched interface is refused, and nothing is served', async () => {
   }
 });
 
-test('a non-loopback bind is refused before anything is asked or bound', async () => {
+test('an address outside the private list is refused before anything is asked or bound', async () => {
   const made = makeRoot({});
   try {
-    for (const bind of ['0.0.0.0', '8.8.8.8', '192.168.1.10', 'localhost']) {
+    for (const bind of ['0.0.0.0', '8.8.8.8', '::', 'localhost']) {
       const run = io(made.root);
       assert.equal(await main(['--bind', bind, '--port', '0'], run), 1, bind);
       assert.deepEqual(run.lines.out, []);
@@ -246,14 +246,9 @@ test('a non-loopback bind is refused before anything is asked or bound', async (
   }
 });
 
-test('verbs not built yet fail plainly; a usage error exits 2', async () => {
+test('a usage error exits 2', async () => {
   const made = makeRoot({});
   try {
-    for (const argv of [['service', 'enable'], ['service', 'disable'], ['service', 'status']]) {
-      const run = io(made.root);
-      assert.equal(await main(argv, run), 1, argv.join(' '));
-      assert.match(run.lines.err.join('\n'), /not built yet/);
-    }
     const run = io(made.root);
     assert.equal(await main(['--nonsense'], run), 2);
     assert.match(run.lines.err.join('\n'), /usage: nogg console/);

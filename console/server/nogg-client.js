@@ -84,14 +84,16 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * settles within `timeoutMs + killGraceMs + drainMs`, whatever the child does.
    * @param {string} verb
    * @param {string[]} [args]
-   * @param {{anyVersion?: boolean}} [options] only `version` reads a document of any version
+   * @param {{anyVersion?: boolean, inheritStdin?: boolean}} [options] only `version` reads a
+   *   document of any version; `inheritStdin` hands the child this process's own standard input,
+   *   which `caller`'s operator-terminal test looks at (otherwise it sees no terminal at all)
    * @returns {Promise<unknown>}
    */
-  function call(verb, args = [], { anyVersion = false } = {}) {
+  function call(verb, args = [], { anyVersion = false, inheritStdin = false } = {}) {
     return new Promise((resolve, reject) => {
       let child;
       try {
-        child = start(verb, args, 'ignore');
+        child = start(verb, args, inheritStdin ? 'inherit' : 'ignore');
       } catch (error) {
         reject(new NoggError('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`));
         return;

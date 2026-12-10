@@ -16,7 +16,7 @@ import { loadAssets } from '../server/assets.js';
 import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { rotateSecret } from '../server/secret.js';
-import { checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/bind.js';
+import { authorizeBind, checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/bind.js';
 import { createSessionsSource } from '../server/sessions-source.js';
 import { createLive } from '../server/live.js';
 import * as service from '../server/service.js';
@@ -97,9 +97,10 @@ export function parsePort(text) {
  * Run one command. Returns the exit status; `serve` resolves only when the server stops.
  * @param {string[]} argv
  * @param {{root?: string, out?: (line: string) => void, err?: (line: string) => void,
- *          signals?: NodeJS.EventEmitter, isTTY?: boolean, now?: () => number}} [io]
+ *          signals?: NodeJS.EventEmitter, isTTY?: boolean, now?: () => number,
+ *          env?: NodeJS.ProcessEnv}} [io]
  *   `isTTY` says whether `out` is a terminal (default: process.stdout's answer); `now` is
- *   the clock in milliseconds.
+ *   the clock in milliseconds; `env` the environment of nogg (default: this process's).
  */
 export async function main(argv, io = {}) {
   const out = io.out ?? ((line) => process.stdout.write(`${line}\n`));
@@ -107,6 +108,7 @@ export async function main(argv, io = {}) {
   const root = io.root ?? process.cwd();
   const isTTY = io.isTTY ?? Boolean(process.stdout.isTTY);
   const now = io.now ?? Date.now;
+  const env = io.env ?? process.env;
   let command;
   try {
     command = parseArgs(argv);
@@ -122,9 +124,9 @@ export async function main(argv, io = {}) {
         out(USAGE);
         return 0;
       case 'serve':
-        return await serve(command, { root, out, err, isTTY, now, signals: io.signals ?? process });
+        return await serve(command, { root, out, err, isTTY, now, env, signals: io.signals ?? process });
       case 'login':
-        return await login(command, { root, out, err, isTTY, now });
+        return await login(command, { root, out, err, isTTY, now, env });
       case 'service':
         await service[command.action]({ bind: command.bind, port: command.port });
         return 0;
@@ -140,15 +142,21 @@ export async function main(argv, io = {}) {
   }
 }
 
-async function serve({ bind, port }, { root, out, err, isTTY, now, signals }) {
+async function serve({ bind, port }, { root, out, err, isTTY, now, env, signals }) {
   const allowed = checkBind(bind);
   if (!allowed.ok) {
     err(`nogg console: ${allowed.message}`);
     return 1;
   }
-  const nogg = createNoggClient({ root });
+  const nogg = createNoggClient({ root, env });
   const version = await nogg.checkVersion(); // refuses before anything is bound
   const stateDir = stateDirOf(version);
+  // A network bind is an operator act: nogg api caller, run from this very process.
+  const permitted = await authorizeBind(allowed, () => operatorVerdict(nogg));
+  if (!permitted.ok) {
+    err(`nogg console: ${permitted.message}`);
+    return 1;
+  }
   let auth;
   try {
     auth = createAuth({ stateDir, now });
@@ -197,7 +205,7 @@ async function serve({ bind, port }, { root, out, err, isTTY, now, signals }) {
  * terminal; then rotate the secret when asked, and print a fresh one-time link. Every check
  * comes before any effect, so a refused call creates no code and rotates nothing.
  */
-async function login({ bind, port, rotate }, { root, out, err, isTTY, now }) {
+async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }) {
   const allowed = checkBind(bind);
   if (!allowed.ok) {
     err(`nogg console: ${allowed.message}`);
@@ -207,7 +215,7 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now }) {
     err('nogg console: a login link is printed only to a terminal; run this at your own terminal');
     return 1;
   }
-  const nogg = createNoggClient({ root });
+  const nogg = createNoggClient({ root, env });
   const stateDir = stateDirOf(await nogg.checkVersion());
   const verdict = await operatorVerdict(nogg);
   if (!verdict.ok) {
@@ -258,7 +266,8 @@ async function firstLink({ nogg, stateDir, address, port }, { out, isTTY, now })
  * @returns {Promise<{ok: boolean, reason: string}>}
  */
 export async function operatorVerdict(nogg) {
-  const caller = /** @type {any} */ (await nogg.call('caller'));
+  // Its own standard input: the operator-terminal test asks whether that is a terminal.
+  const caller = /** @type {any} */ (await nogg.call('caller', [], { inheritStdin: true }));
   if (!caller || typeof caller !== 'object') return { ok: false, reason: 'nogg api caller gave no verdict' };
   if (caller.supervised !== false) return { ok: false, reason: 'this is a supervised session, not the operator' };
   if (caller.operator_terminal?.ok !== true) {
