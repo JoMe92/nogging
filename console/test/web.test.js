@@ -10,18 +10,22 @@ test('the routing table', () => {
   assert.deepEqual(parseRoute('#/'), { view: 'overview', params: {} });
   assert.deepEqual(parseRoute('#/agents'), { view: 'agents', params: {} });
   assert.deepEqual(parseRoute('#/session/sf-lead-spec-8s54-20261208t1'), { view: 'session', params: { name: 'sf-lead-spec-8s54-20261208t1' } });
+  assert.deepEqual(parseRoute('#/board'), { view: 'board', params: {} });
+  assert.deepEqual(parseRoute('#/roadmap'), { view: 'roadmap', params: {} });
+  assert.deepEqual(parseRoute('#/ticket/SPEC-ab12'), { view: 'ticket', params: { id: 'SPEC-ab12' } });
   assert.deepEqual(parseRoute('#/login'), { view: 'login', params: {} });
   assert.deepEqual(parseRoute('#login=abc123'), { view: 'login', params: {} });
 });
 
 test('an unknown or unsafe address is not found', () => {
-  for (const hash of ['#/nope', '#/session/', '#/session/..', '#/session/a%2Fb', '#/session/%zz', '#/session/<img>', '#/agents/x']) {
+  for (const hash of ['#/nope', '#/session/', '#/session/..', '#/session/a%2Fb', '#/session/%zz', '#/session/<img>', '#/agents/x',
+    '#/ticket/', '#/ticket/..', '#/ticket/..%2Fx', '#/ticket/-x', '#/ticket/a%2Fb', '#/ticket/%zz', '#/ticket/<img>', `#/ticket/${'a'.repeat(65)}`, '#/board/x']) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);
   }
 });
 
-test('the navigation names Overview and Agents', () => {
-  assert.deepEqual(NAV.map((entry) => entry.view), ['overview', 'agents']);
+test('the navigation names Overview, Agents, Board and Roadmap', () => {
+  assert.deepEqual(NAV.map((entry) => entry.view), ['overview', 'agents', 'board', 'roadmap']);
   for (const entry of NAV) assert.equal(parseRoute(entry.href).view, entry.view);
 });
 

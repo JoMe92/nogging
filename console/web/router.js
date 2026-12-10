@@ -2,15 +2,21 @@
 // the location's fragment to a view name and its parameters and asks that view to render.
 //   #/              overview        #/agents        agents
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
+//   #/board         board           #/roadmap       roadmap
+//   #/ticket/<id>   ticket {id}
 // parseRoute() is pure, so the routing table is tested without a browser.
 
 /** The navigation entries of the shell, in order. */
 export const NAV = Object.freeze([
   { view: 'overview', label: 'Overview', href: '#/' },
   { view: 'agents', label: 'Agents', href: '#/agents' },
+  { view: 'board', label: 'Board', href: '#/board' },
+  { view: 'roadmap', label: 'Roadmap', href: '#/roadmap' },
 ]);
 
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
+const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 /**
  * @param {string} hash the location's fragment, with or without its leading `#`
@@ -22,6 +28,18 @@ export function parseRoute(hash) {
   const path = fragment.split('?', 1)[0];
   if (path === '' || path === '/') return { view: 'overview', params: {} };
   if (path === '/agents') return { view: 'agents', params: {} };
+  if (path === '/board') return { view: 'board', params: {} };
+  if (path === '/roadmap') return { view: 'roadmap', params: {} };
+  const ticket = /^\/ticket\/(.+)$/.exec(path);
+  if (ticket) {
+    let id;
+    try {
+      id = decodeURIComponent(ticket[1]);
+    } catch {
+      id = '';
+    }
+    if (BEAD_ID.test(id)) return { view: 'ticket', params: { id } };
+  }
   const session = /^\/session\/(.+)$/.exec(path);
   if (session) {
     let name;
