@@ -251,6 +251,8 @@ def command(args, *, main_checkout, definitions_path, session_record, multi_mach
                 item.pop("suspended", None)
                 item.pop("suspend_reason", None)
                 item.pop("consecutive_failures", None)
+                item.pop("suspended_at", None)
+                item.pop("failing_since", None)
             loop_state.write_state(main_checkout, state)
         print(f"Loop {name} {action}d.")
     elif action == "remove":

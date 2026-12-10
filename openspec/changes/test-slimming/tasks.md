@@ -49,7 +49,7 @@
 
 ## 3. Cut to the keep list (parallel, after SPEC-uo7q is integrated)
 
-- [ ] TASK-TSL-004 [standard] [~0 loc: test removal; about 2,000 test lines] Model, effort, tier and routing keep their in-process unit tests, the injection-safe model argument per agent and the routing and usage refusals; the other launch suites go.
+- [x] TASK-TSL-004 [standard] [~0 loc: test removal; about 2,000 test lines] Model, effort, tier and routing keep their in-process unit tests, the injection-safe model argument per agent and the routing and usage refusals; the other launch suites go.
   Per design Decisions 2 (rule 5) and 11: not a main flow. Owns `session-effort`, `session-tier`, `session-tier-overrides`, `session-models`, `session-model-forwarding`, `session-model-record`, `session-routing`, `session-usage-collection`, `model-selection`, `model-selection-overrides` and `model-selection-drift` (all `.test.sh`).
   - Delete `session-tier`, `session-tier-overrides`, `session-models`, `session-model-record`, `session-usage-collection`, `model-selection-overrides` and `model-selection-drift`.
   - `session-effort`: keep only the in-process selection and validation block.
@@ -61,7 +61,7 @@
   Tests: small the selection, validation and routing unit blocks unchanged; medium the metacharacter model passed verbatim per agent, "stale helper refused", the routing refusals, the quota exit 75.
   Check: scripts/session-effort.test.sh; scripts/session-model-forwarding.test.sh; scripts/session-routing.test.sh; scripts/model-selection.test.sh; scripts/agent-routing.test.sh. Branch refactor/test-slimming.
 
-- [ ] TASK-TSL-005 [standard] [~0 loc: test removal; about 1,800 test lines] Prompt delivery keeps one end-to-end suite each for send, Codex queueing and kickoff, and its variant and detail files go.
+- [x] TASK-TSL-005 [standard] [~0 loc: test removal; about 1,800 test lines] Prompt delivery keeps one end-to-end suite each for send, Codex queueing and kickoff, and its variant and detail files go.
   Per design Decisions 2 (rules 4 and 5) and 11. Owns `session-submit-policy`, `session-codex-queue-delivery`, `session-kickoff-delivery`, `session-observability`, `session-input-ready`, `session-nudge-clear`, `session-nudge-placeholder`, `session-nudge-agents`, `session-codex-startup-turn`, `session-composer-clip`, `session-paste-placeholder`, `session-codex-queue-busy`, `session-codex-paste-placeholder` and `session-delivery-docs` (all `.test.sh`).
   - Fold into `session-submit-policy` one clipped-suffix accepted and "a pre-existing placeholder is foreign", and into `session-codex-queue-delivery` one busy refusal followed by one queued send. Then delete `session-composer-clip`, `session-paste-placeholder`, `session-codex-queue-busy`, `session-codex-paste-placeholder`, `session-delivery-docs`, `session-nudge-placeholder`, `session-nudge-agents` and `session-codex-startup-turn`.
   - `session-submit-policy`: one Enter, one owned retry, foreign text refused, a placeholder-only composer executes nothing.
@@ -91,7 +91,7 @@
   Tests: medium launch, stop, kill escalation and cleanup; "the profile floor denies the floor commands"; "a worktree cannot stop another session"; seeded secrets redacted; one UTF-8 split; "the operator pane is not closed".
   Check: scripts/session.test.sh; scripts/session-guard.test.sh; scripts/session-signals.test.sh; scripts/session-hooks.test.sh; scripts/session-log-writer.test.sh; scripts/session-pty-recorder.test.sh; scripts/session-herdr-root-pane.test.sh; scripts/session-backend-herdr.test.sh. Branch chore/test-slimming-session-lifecycle.
 
-- [ ] TASK-TSL-007 [standard] [~0 loc: test removal; about 2,000 test lines] Frozen features keep one end-to-end path (a Lead from kickoff to merged) plus their floor and privacy checks; their other command-level suites go.
+- [x] TASK-TSL-007 [standard] [~0 loc: test removal; about 2,000 test lines] Frozen features keep one end-to-end path (a Lead from kickoff to merged) plus their floor and privacy checks; their other command-level suites go.
   Per design Decisions 1 (K2, K3), 2 and 11. These are frozen features: this task adds nothing and changes no behaviour. Owns `session-pause`, `session-warm`, `session-dispatch`, `session-wake-digest`, `session-wake-integration`, `session-loop-role`, `loop-tick`, `loop-codex-launch`, `loop-config`, `loop-doctor`, `antigravity-usage`, `pi-usage`, `pi-lifecycle`, `pi-extensions-launch`, `pi-ext` and `pi-extensions-lint` (all `.test.sh`).
   - `session-pause`, `session-warm`, `session-dispatch` and `session-wake-digest`: reduce each to running its in-process unit file (no launches, no real socket); keep "secrets never reach the digest".
   - `session-wake-integration`: only "a Lead from kickoff to merged" on a private socket.
