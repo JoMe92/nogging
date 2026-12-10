@@ -115,6 +115,61 @@ including privilege escalation and destructive host operations. It cannot
 prevent equivalent actions through another executable, language runtime, API,
 or manually changed configuration. The orchestrator profile lifts that floor.
 
+## Permission rule sets
+
+Each row names where a session's rules come from, what enforces them, and the
+gap that remains. Permission rules guide an agent; the sandbox, the mount
+fence and the hooks are the boundaries.
+
+| Runtime and level | Rule source | Enforced by | Known gap |
+| --- | --- | --- | --- |
+| Claude `restricted` | Tracked `.claude/settings.json`, merged with the `restricted` profile and the command floor into the session's effective settings. The deny list holds `git push`, `git remote`, `bd sync`, Dolt remote commands, `git config`, `systemctl`, `chown`, `chmod -R`, `curl`, `wget`, `gh`, `WebFetch` and the floor. | Claude Code permission rules, the OpenSpec write hook and the OpenSpec mount fence (`scripts/openspec-sandbox`). | A tracked `Bash(*)` allow merges into this session too (see below) and makes the deny list the only command restriction in that repository. Prefix rules do not see every spelling. |
+| Claude `trusted` | The `trusted` profile (`bypassPermissions`) with an allow list for `git push`, `merge`, `rebase`, `bd`, `openspec`, `npx` and `scripts/*`, plus the command floor. | Claude Code permission rules and the OpenSpec write hook; there is no classifier in `bypassPermissions`. | A trusted session can push and merge by design. The floor is a guard rail, not a sandbox. |
+| Claude `orchestrator` | The `orchestrator` profile: `bypassPermissions`, an empty deny list, the floor and the OpenSpec boundary lifted. | The orchestrator prompt and the takeover rules only. | The one documented exception. It is host-level automation under the user's account. |
+| Codex `restricted` | `restricted.codex.toml` (workspace-write sandbox, network off, approval `on-request`) and `.codex/rules/nogging.rules`. | The Codex OS sandbox for files and network; the execution-policy rules for the floor. | The rules load only after Codex trusts the `.codex/` layer, and a user rule under `$CODEX_HOME/rules/` can leave the sandbox without a prompt. |
+| Codex `trusted` | `trusted.codex.toml` (workspace-write, approval `never`, network on) and the same rules file. | The Codex sandbox for files; the rules for the floor. | Network is on, so the floor does not stop an equivalent action through another executable. |
+| Pi `restricted` and `trusted` | `.pi/extensions/nogging-guard.ts` only. | The guard extension's command matchers and OpenSpec boundary. | Pi has no sandbox. Restricted is floor-only and no stronger than trusted for commands. |
+| Antigravity `restricted` and `trusted` | `scripts/hooks/agy-guard`. | The guard hook's matchers; restricted forces an approval prompt for allowed calls. | No validated filesystem or network sandbox. |
+
+The command floor is one list for every runtime: `rm -rf`, `rm -fr`,
+`rm -Rf`, `rm -fR`, `rm -r -f`, `rm -f -r`, `rm --recursive --force`, `sudo`,
+`dd`, `mkfs`, `mkfs.*`, `shutdown`, `reboot` and the fork bomb. It lives in
+`scripts/nogg`. The launch merge adds it to the Claude settings of every
+profile except `orchestrator`; the Codex rules file and the two guards carry
+the same list, and `scripts/floor-parity.test.sh` keeps them in step. Claude
+Code rejects a rule holding the fork bomb's parentheses, so the Claude rules
+cover every other spelling and the fork bomb is refused by the Codex rules and
+the Pi and Antigravity guards only.
+
+### The `Bash(*)` merge consequence
+
+This repository's tracked `.claude/settings.json` allows `Bash(*)` (a Product
+Owner decision to run Claude autonomously). Claude Code merges that allow into
+every session started in the repository, `restricted` ones included. A
+tracked `Bash(*)` allow therefore makes the deny list the only command
+restriction in that repository: a restricted Claude session runs every command
+its deny list does not name, without asking. The installer does not ship
+`Bash(*)`, so a consumer repository is unaffected unless it adds the rule.
+Removing the rule here is a one-line change that waits for a Product Owner
+decision.
+
+### Residual spelling gap
+
+Prefix rules cannot catch every spelling (`find -delete`, a command written
+into a script file and run). The floor guards against accidents and injected
+one-liners. Treat the OS sandbox and the mount fence as the boundaries.
+
+### Cleaning up a local permission file
+
+`.claude/settings.local.json` belongs to the operator; no Nogging session
+edits it. `./scripts/nogg doctor` reads it and prints NOTE lines, with a count
+and at most three examples each, for allow rules a broader tracked allow
+already covers, malformed rules (an unbalanced quote or parenthesis), rules
+naming a script or directory that no longer exists, and floor denies in a
+spelling other than `Bash(<command>:*)`. Clean it by hand: open the file,
+delete or correct the rules a NOTE names, and run `doctor` again. A rule whose
+value looks like a credential is shown as a placeholder, never printed.
+
 ## Supervised child launches from Claude auto mode
 
 Use one command at a time from the checkout, with the canonical `./scripts/nogg`

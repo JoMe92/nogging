@@ -41,3 +41,18 @@ if [[ -n "$security_enable" && "$security_link" -ge "$security_enable" ]]; then
 fi
 
 printf 'ok   - public security guide and entry-point routing\n'
+# Permission rule sets (harness-refresh TASK-HRF-001): document wording as contract.
+grep -Fq '## Permission rule sets' "$guide" || fail "security guide has the Permission rule sets section"
+for row in 'Claude `restricted`' 'Claude `trusted`' 'Claude `orchestrator`' 'Codex `restricted`' 'Codex `trusted`' 'Pi `restricted`' 'Antigravity `restricted`'; do
+  grep -Fq "| $row" "$guide" || fail "Permission rule sets has a row for $row"
+done
+grep -Fq 'makes the deny list the only command restriction in that repository' "$guide" \
+  || fail "the Bash(*) merge consequence is documented"
+grep -Fq 'allow merges into this session too' "$guide" || fail "the restricted row names the merge"
+prompt="$root/.nogging/launch-prompts/no-autonomous-claim.md"
+grep -Fq 'committed, not pushed' "$prompt" && grep -Fq 'never pushes' "$prompt" \
+  || fail "the restricted prompt states the hand-off"
+for file in AGENTS.md templates/agents-block.md templates/agents-block-lean.md; do
+  grep -Fq 'committed, not pushed' "$root/$file" || fail "$file states the restricted ending"
+done
+printf 'ok   - permission rule sets documented, restricted hand-off stated\n'
