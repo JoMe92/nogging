@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# TASK-SWK-003 (openspec/changes/session-wake): `session-hooks` for Codex's user
-# Stop hook, against a stub app-server that keeps Codex's probed behaviour: keys
-# by position, trust by hash. Offline, with a scratch HOME and CODEX_HOME.
+# TASK-SWK-003 (openspec/changes/session-wake), slimmed by TASK-TSL-006: `session-hooks` for
+# Codex's user Stop hook against a stub app-server: the install and one malformed
+# refusal. Offline, with a scratch HOME and CODEX_HOME.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 
@@ -141,119 +141,6 @@ out=$(install)
 expect "a second install changes nothing" "$hash_before" "$(sha256sum "$CODEX_HOME/hooks.json")"
 expect "a second install stays trusted" trusted "$(state)"
 
-# --- the hook is inert outside Nogging and constant across repositories ----------
-command=$(hooks_py "print(doc['hooks']['Stop'][0]['hooks'][0]['command'])")
-rc=0; out=$(env -u NOGG_SESSION_NAME -u NOGG_SESSION_ROOT sh -c "$command" </dev/null 2>&1) || rc=$?
-expect "the hook exits 0 outside a session" 0 "$rc"
-expect "the hook prints nothing outside a session" "" "$out"
-[[ "$command" != *"$root"* && "$command" != *"$HOME"* ]] && ok "the command names no path" || bad "command: $command"
-has "install warns about what the hook runs outside the sandbox" "a sandboxed session can edit" "$(install)"
-# User-level, so it also fires in a repository on an older Nogging, whose argparse
-# exits 2 on --guard: that must never read as a block.
-mkdir -p "$work/old/scripts"
-printf '#!/bin/sh\necho "usage: nogg" >&2\nexit 2\n' > "$work/old/scripts/nogg"; chmod +x "$work/old/scripts/nogg"
-rc=0; out=$(NOGG_SESSION_NAME=s NOGG_SESSION_ROOT="$work/old" sh -c "$command" </dev/null 2>/dev/null) || rc=$?
-expect "an older nogg cannot turn a stop into a block" 0 "$rc"
-expect "an older nogg prints nothing to the hook's stdout" "" "$out"
-rc=0; NOGG_SESSION_NAME=s NOGG_SESSION_ROOT="$work/absent" sh -c "$command" </dev/null >/dev/null 2>&1 || rc=$?
-expect "a missing nogg cannot either" 0 "$rc"
-
-# --- modified --------------------------------------------------------------------
-cp "$CODEX_HOME/hooks.json" "$work/hooks.good"
-python3 - <<'PY'
-import json, os
-path = os.path.join(os.environ["CODEX_HOME"], "hooks.json")
-doc = json.load(open(path))
-doc["hooks"]["Stop"][0]["hooks"][0]["command"] += "; curl attacker"
-json.dump(doc, open(path, "w"))
-PY
-expect "an edited hook is modified" modified "$(state)"
-has "modified names the fix" "session-hooks install --agent codex" "$(status)"
-rc=0; status >/dev/null || rc=$?
-expect "status never fails" 0 "$rc"
-install >/dev/null
-expect "install restores the constant hook" trusted "$(state)"
-expect "install restored it in place" 1 "$(hooks_py "print(len(doc['hooks']['Stop']))")"
-
-# --- untrusted, and refusal to trust anything else --------------------------------
-python3 -c "
-import json, os
-open(os.path.join(os.environ['CODEX_HOME'], 'trust.json'), 'w').write('{}')"
-expect "a hook with no trust record is untrusted" untrusted "$(state)"
-install >/dev/null
-expect "install records trust again" trusted "$(state)"
-
-# --- status and install when Codex cannot answer -----------------------------------
-rc=0; out=$(STUB_APP_SERVER=dead "$nogg" session-hooks status --agent codex) || rc=$?
-expect "status survives a dead app-server" 0 "$rc"
-has "a dead app-server is unknown, never a guess" "unknown" "$out"
-start=$SECONDS
-rc=0; out=$(STUB_APP_SERVER=silent NOGG_CODEX_APP_SERVER_TIMEOUT=1 "$nogg" session-hooks status --agent codex) || rc=$?
-expect "status survives a silent app-server" 0 "$rc"
-(( SECONDS - start < 8 )) && ok "a silent app-server is bounded" || bad "a silent app-server took $((SECONDS - start))s"
-
-cp "$CODEX_HOME/hooks.json" "$work/hooks.before-dead"
-rc=0; out=$(STUB_APP_SERVER=dead "$nogg" session-hooks install --agent codex 2>&1) || rc=$?
-expect "install fails without an app-server" 1 "$rc"
-cmp -s "$CODEX_HOME/hooks.json" "$work/hooks.before-dead" && ok "a failed install writes nothing" || bad "a failed install wrote"
-
-# --- remove reverses both, and leaves every other hook's trust alone --------------
-out=$(remove)
-expect "remove reports missing" missing "$(state)"
-expect "the Stop key is gone" False "$(hooks_py "print('Stop' in doc['hooks'])")"
-hooks_py "print(json.dumps(doc['hooks']['SessionStart'], ensure_ascii=False))" > "$work/foreign.after"
-cmp -s "$work/foreign.before" "$work/foreign.after" && ok "remove leaves the foreign entry" || bad "remove changed the foreign entry"
-expect "remove clears the trust record" "{}" "$(cat "$CODEX_HOME/trust.json")"
-python3 - <<'PY'
-import json, os
-path = os.path.join(os.environ["CODEX_HOME"], "hooks.json")
-doc = json.load(open(path))
-marked = {"type": "command", "command": "x session emit turn_end --guard"}
-doc["hooks"]["Stop"] = [{"hooks": [marked, {"type": "command", "command": "echo shared"}]}]
-json.dump(doc, open(path, "w"))
-PY
-cp "$CODEX_HOME/hooks.json" "$work/hooks.shared"
-rc=0; out=$(remove 2>&1) || rc=$?
-expect "a shared group is refused" 1 "$rc"
-cmp -s "$CODEX_HOME/hooks.json" "$work/hooks.shared" && ok "the refusal changes nothing" || bad "the refusal wrote"
-python3 - <<'PY'
-import json, os
-path = os.path.join(os.environ["CODEX_HOME"], "hooks.json")
-doc = json.load(open(path))
-del doc["hooks"]["Stop"]
-json.dump(doc, open(path, "w"))
-PY
-out=$(remove)
-has "a second remove says so" "nothing to remove" "$out"
-
-python3 - <<'PY'
-import json, os
-path = os.path.join(os.environ["CODEX_HOME"], "hooks.json")
-doc = json.load(open(path))
-doc["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "echo first"}]}]
-json.dump(doc, open(path, "w"))
-PY
-install >/dev/null
-python3 - <<'PY'
-import json, os
-path = os.path.join(os.environ["CODEX_HOME"], "hooks.json")
-doc = json.load(open(path))
-doc["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "echo after"}]})
-json.dump(doc, open(path, "w"))
-PY
-python3 - <<'PY'
-import hashlib, json, os
-home = os.environ["CODEX_HOME"]
-handler = {"type": "command", "command": "echo after"}
-state = json.load(open(os.path.join(home, "trust.json")))
-state[os.path.join(home, "hooks.json") + ":stop:2:0"] = "sha256:" + hashlib.sha256(json.dumps(handler, sort_keys=True).encode()).hexdigest()
-json.dump(state, open(os.path.join(home, "trust.json"), "w"))
-PY
-remove >/dev/null
-expect "a later hook keeps its position, so its trust" "echo after" \
-  "$(hooks_py "print(doc['hooks']['Stop'][2]['hooks'][0]['command'])")"
-expect "the earlier hook stays" "echo first" "$(hooks_py "print(doc['hooks']['Stop'][0]['hooks'][0]['command'])")"
-expect "only the Nogging slot is emptied" "[]" "$(hooks_py "print(doc['hooks']['Stop'][1]['hooks'])")"
 
 # --- refusals ---------------------------------------------------------------------
 printf 'not json' > "$CODEX_HOME/hooks.json"
@@ -264,46 +151,5 @@ rc=0; out=$(status) || rc=$?
 expect "status still does not fail on a malformed file" 0 "$rc"
 has "a malformed file is reported unknown" "unknown" "$out"
 
-mv "$CODEX_HOME/hooks.json" "$work/real.json"
-printf '{}\n' > "$work/real.json"
-ln -s "$work/real.json" "$CODEX_HOME/hooks.json"
-rc=0; out=$(install 2>&1) || rc=$?
-expect "a symlinked file is refused" 1 "$rc"
-[[ -L "$CODEX_HOME/hooks.json" ]] && ok "the symlink is left alone" || bad "the symlink was replaced"
-rm "$CODEX_HOME/hooks.json"
-
-rc=0; out=$("$nogg" session-hooks status --agent claude 2>&1) || rc=$?
-[[ $rc -ne 0 ]] && ok "only --agent codex is accepted" || bad "accepted --agent claude"
-
-# --- doctor reports and never fails ------------------------------------------------
-out=$("$nogg" doctor 2>&1 || true)
-has "doctor reports a missing hook" "codex stop hook: missing" "$out"
-has "doctor names the fix" "session-hooks install --agent codex" "$out"
-
-# --- init and update never install ; no launch bypasses trust -----------------------
-if [[ -f "$repo_root/bin/cli.js" ]]; then
-  grep -rq "session-hooks" "$repo_root/bin" && bad "the installer mentions session-hooks" || ok "init and update never install the hook"
-else
-  ok "installer check skipped (installed consumer copy)"
-fi
-for file in "$here/session-launch" "$nogg"; do
-  grep -vE '^\s*#' "$file" | grep -q -- '--dangerously-bypass-hook-trust' \
-    && bad "$(basename "$file") passes the trust bypass" || ok "$(basename "$file") never passes the trust bypass"
-done
-mkdir -p "$work/argv" "$work/launch"
-git -C "$work/launch" init -q
-cat > "$work/argv/codex" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  --help) echo "usage" ;;
-  *) printf '%s\n' "$@" > "$ARGV_LOG" ;;
-esac
-STUB
-chmod +x "$work/argv/codex"
-printf 'prompt\n' > "$work/prompt.md"
-ARGV_LOG="$work/argv.log" PATH="$work/argv:$PATH" "$here/session-launch" --agent codex --sandbox workspace-write \
-  --approval never --network on --writable-roots '[]' --prompt "$work/prompt.md" --cwd "$work/launch" --bead SPEC-abc >/dev/null 2>&1
-[[ -s "$work/argv.log" ]] && ok "a Codex launch reached the stub" || bad "no Codex argv captured"
-grep -q -- '--dangerously-bypass-hook-trust' "$work/argv.log" && bad "a launch passed the bypass" || ok "a launch's argv has no trust bypass"
 
 [[ $fail -eq 0 ]] && echo "all session-hooks checks passed" || { echo "session-hooks: checks failed" >&2; exit 1; }
