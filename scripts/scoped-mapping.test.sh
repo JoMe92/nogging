@@ -111,6 +111,14 @@ else:sys.exit(2)
     original_health=health_path.read_bytes();health_path.write_text('{broken health')
     frozen=head();assert nogg('sync','--now').returncode==1 and head()==frozen
     assert health_path.read_text()=='{broken health', 'sync overwrote corrupt health'
+    # Each damaged health shape is refused and left untouched (folded from sync-health).
+    for damaged in [json.dumps({'failures':{'beta':'not an entry'}}),json.dumps({'last_partial':{'at':True}})]:
+        health_path.write_text(damaged)
+        with patch.object(m,'MAPPING_HEALTH',health_path):
+            try:m.read_mapping_health()
+            except m.AuditError:pass
+            else:raise AssertionError('damaged health was accepted')
+        assert health_path.read_text()==damaged
     health_path.write_bytes(original_health)
     assert 'nogg:SPEC-bad:' not in (files['alpha'].parent/'execution-log.md').read_text()
     assert len(json.loads(tracker.read_text()))==before+1, 'followup invented a mapped Bead'

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Cut to the keep list by test-slimming TASK-TSL-008: a probe that hangs is
+# bounded, and one refusal (a missing required tool is named, install still exits 0).
 # Installer preflight (bin/lib/preflight.js): advisory host check run first by
 # init and update. Tools are PATH stubs in a temporary directory; no network, no
 # bd/Dolt, no tmux server, no real systemctl.
@@ -69,16 +71,6 @@ manifest() { # <repo>: sorted per-file hashes; the repo path (rendered into unit
   done)
 }
 
-# --- all tools present ------------------------------------------------------
-ok_bin="$work/ok-bin"; make_bin "$ok_bin"
-ok_repo="$work/ok/repo"; new_repo "$ok_repo"
-run "$ok_repo" "$ok_bin" init --no-beads
-check "all present: exits 0" test "$status" -eq 0
-check "all present: one summary line" \
-  grep -Eq '^Preflight: 7/7 required tools OK; optional: tmux, systemd, claude, codex$' <<<"$out"
-check "all present: no problem lines" bash -c "! grep -Eq 'MISSING|TOO OLD|UNKNOWN|WARN' <<<\"\$1\"" _ "$out"
-manifest "$ok_repo" >"$work/ok.manifest"
-
 # --- openspec missing -------------------------------------------------------
 miss_bin="$work/miss-bin"; make_bin "$miss_bin"; rm "$miss_bin/openspec"
 miss_repo="$work/miss/repo"; new_repo "$miss_repo"
@@ -86,21 +78,6 @@ run "$miss_repo" "$miss_bin" init --no-beads
 check "openspec missing: exits 0" test "$status" -eq 0
 check "openspec missing: named with the npm hint" \
   grep -Fq 'MISSING OpenSpec CLI (need >= 1.11) — fix: npm install -g @fission-ai/openspec@1.11' <<<"$out"
-check "openspec missing: install writes the same tree" \
-  diff -q "$work/ok.manifest" <(manifest "$miss_repo")
-
-# --- git too old ------------------------------------------------------------
-old_bin="$work/old-bin"; make_bin "$old_bin"
-stub "$old_bin" git "if [ \"\${1:-}\" = --version ]; then echo 'git version 2.25.0'; else exec '$real_git' \"\$@\"; fi"
-old_repo="$work/old/repo"; new_repo "$old_repo"
-run "$old_repo" "$old_bin" init --no-beads
-check "git too old: exits 0" test "$status" -eq 0
-check "git too old: found version and minimum" \
-  grep -Fq 'TOO OLD Git (2.25.0 < 2.30)' <<<"$out"
-check "git too old: bootstrap hint names the package version" \
-  grep -Fq "raw.githubusercontent.com/JoMe92/nogging/v$(node -p "require('$root/package.json').version")/scripts/bootstrap" <<<"$out"
-check "git too old: install writes the same tree" \
-  diff -q "$work/ok.manifest" <(manifest "$old_repo")
 
 # --- a probe that hangs -----------------------------------------------------
 slow_bin="$work/slow-bin"; make_bin "$slow_bin"
@@ -111,41 +88,6 @@ run "$slow_repo" "$slow_bin" init --no-beads
 check "hanging probe: returns well within the sleep" test $((SECONDS - start)) -lt 20
 check "hanging probe: exits 0" test "$status" -eq 0
 check "hanging probe: reported UNKNOWN" grep -Fq 'UNKNOWN Dolt (no answer within 500 ms' <<<"$out"
-check "hanging probe: install writes the same tree" \
-  diff -q "$work/ok.manifest" <(manifest "$slow_repo")
-
-# --- no agent CLI -----------------------------------------------------------
-noagent_bin="$work/noagent-bin"; make_bin "$noagent_bin"; rm "$noagent_bin/claude" "$noagent_bin/codex"
-noagent_repo="$work/noagent/repo"; new_repo "$noagent_repo"
-run "$noagent_repo" "$noagent_bin" init --no-beads
-check "no agent CLI: exits 0" test "$status" -eq 0
-check "no agent CLI: WARN with the compatibility link" \
-  grep -Eq 'WARN no agent CLI found .*docs/compatibility.md' <<<"$out"
-check "no agent CLI: required summary still passes" grep -Fq 'Preflight: 7/7 required tools OK' <<<"$out"
-check "no agent CLI: install writes the same tree" \
-  diff -q "$work/ok.manifest" <(manifest "$noagent_repo")
-
-# --- --no-systemd skips the systemd row -------------------------------------
-nosd_repo="$work/nosd/repo"; new_repo "$nosd_repo"
-rm "$ok_bin/systemctl"
-run "$nosd_repo" "$ok_bin" init --no-beads --no-systemd
-check "--no-systemd: no systemd warning" bash -c "! grep -Fq 'systemd user services' <<<\"\$1\"" _ "$out"
-
-# --- --dry-run prints the preflight and writes nothing ----------------------
-dry_repo="$work/dry/repo"; new_repo "$dry_repo"
-run "$dry_repo" "$miss_bin" init --no-beads --dry-run
-check "dry-run: exits 0" test "$status" -eq 0
-check "dry-run: prints the preflight" grep -Fq 'MISSING OpenSpec CLI' <<<"$out"
-check "dry-run: writes nothing" test -z "$(manifest "$dry_repo")"
-
-# --- update runs the preflight, remove and version do not -------------------
-run "$miss_repo" "$miss_bin" update --no-beads
-check "update: runs the preflight" grep -Fq 'MISSING OpenSpec CLI' <<<"$out"
-check "update: exits 0" test "$status" -eq 0
-run "$miss_repo" "$miss_bin" remove --dry-run
-check "remove: no preflight" bash -c "! grep -Fq Preflight <<<\"\$1\"" _ "$out"
-run "$miss_repo" "$miss_bin" version
-check "version: no preflight" bash -c "! grep -Fq Preflight <<<\"\$1\"" _ "$out"
 
 if [ "$fail" -ne 0 ]; then
   echo "installer preflight checks failed" >&2

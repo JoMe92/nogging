@@ -57,6 +57,36 @@ print(json.dumps([{"id": sys.argv[2], "status": "closed", "labels": labels}]))
     socket_dir.mkdir()
     address = socket_dir / 'b'
     assert len(str(address).encode()) < 108, f'Unix socket path too long: {address}'
+    # An old pre-update broker refuses: one request, a relaunch instruction,
+    # a non-zero exit and nothing ticked (no second request, no local fallback).
+    old_server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old_server.bind(str(address))
+    old_server.listen(1)
+    old_requests = []
+
+    def serve_old():
+        connection, _ = old_server.accept()
+        with connection:
+            raw = b''
+            while chunk := connection.recv(4096):
+                raw += chunk
+            old_requests.append(json.loads(raw))
+            connection.sendall(json.dumps({'ok': False, 'error': 'broker accepts only one closed Bead identifier'}).encode())
+
+    old_worker = threading.Thread(target=serve_old)
+    old_worker.start()
+    old_env = {**env, 'NOGGING_ROOT': str(main), 'NOGG_TASK_DONE_SOCKET': str(address)}
+    old_result = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'],
+                                cwd=checkout, env=old_env, text=True, capture_output=True, timeout=15)
+    old_worker.join(timeout=15)
+    old_server.close()
+    address.unlink()
+    assert old_result.returncode != 0, (old_result.stdout, old_result.stderr)
+    assert 'predates checkout-aware ticks; relaunch the session' in old_result.stderr + old_result.stdout, old_result
+    assert old_requests == [{'bead_id': 'SPEC-proof', 'checkout': str(checkout)}], old_requests
+    assert '- [ ] TASK-PROOF-001' in (checkout / 'openspec/changes/proof/tasks.md').read_text(), 'an old broker ticked a task'
+    assert '- [ ] TASK-PROOF-001' in task_file.read_text(), 'an old broker ticked the launch checkout'
+
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(address))
     server.listen(1)

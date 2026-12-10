@@ -44,6 +44,11 @@ and GitHub Releases for that history.
   heartbeat every 15 s. It resynchronises with a fresh snapshot whenever the herdr event
   stream ends, marks a snapshot taken without herdr, never starts a herdr server and
   exits 0 when its standard input closes. See `docs/console-api.md`. (SPEC-n1s3)
+- The Nogging Console overview shows every agent grouped by Orchestrator, Planning, Execution
+  and Loops, plus unmanaged herdr agents, with harness badge, model, tier, live status, Bead
+  or planning id, backend and age. One refresher reads `nogg api sessions` at most every 15
+  seconds while a browser looks, so browsers cause no extra processes. See `docs/console.md`.
+  (SPEC-cx4x)
 - The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
   default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
   minimum score. `nogg ceremony` prints the mode and limits in effect, and

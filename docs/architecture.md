@@ -402,7 +402,7 @@ claimed work or the writer exemption the boundary governs. The token is checked
 for shape only — the hook does not confirm the ID exists or is claimed — and
 only the subject line counts. `scripts/hooks/commit-msg.test.sh` (run by
 `scripts/test` and CI) covers the ID, the env exemption and the trailer
-exemption; `scripts/agents-boundary.test.sh` covers the `PreToolUse` guard
+exemption; the `twb-guard` section of `scripts/nogg.test.sh` covers the `PreToolUse` guard
 (openspec/ block, the sentinel, a stale planning lock, a path outside
 `openspec/`); `pre-commit` has no equivalent test.
 
