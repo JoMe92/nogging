@@ -221,7 +221,7 @@ planning session.
 
 The table carries a `researched_at` date. `scripts/nogg doctor` prints one `NOTE
 model-selection:` line when that date is more than `model_selection.review_after_days`
-(default 42, see [Configuration](configuration.md)) in the past, naming the date and the
+(default 42, set in `.nogging/config.json`) in the past, naming the date and the
 age in days. A missing or unparsable date is reported as unknown, not as due. The note
 never fails `doctor` and `doctor` never changes the table.
 
