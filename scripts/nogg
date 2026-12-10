@@ -3079,10 +3079,18 @@ def multi_machine_enabled(): return bool(scfg("multi_machine", False))
 # effective settings file is written. No profile can grant these. It is a
 # guard rail against an accident or a prompt-injected `rm -rf ~`, not an
 # OS-level boundary; keep it short so a settings-schema change is a small edit.
-FLOOR_DENY = [
-    "Bash(rm -rf:*)", "Bash(rm -fr:*)", "Bash(sudo:*)", "Bash(dd:*)",
-    "Bash(mkfs:*)", "Bash(mkfs.*:*)", "Bash(shutdown:*)", "Bash(reboot:*)",
-]
+# The canonical command spellings (harness-refresh Decision 2): every runtime
+# covers this one list. Claude gets each as a `Bash(<cmd>:*)` deny entry, Codex
+# as `prefix_rule` lines, the Pi and Antigravity guards as matchers;
+# scripts/floor-parity.test.sh keeps them in step. The fork bomb is a separate
+# constant because Claude Code rejects a rule holding its parentheses, so only
+# the Codex rules and the two guards can carry it.
+FLOOR_COMMANDS = (
+    "rm -rf", "rm -fr", "rm -Rf", "rm -fR", "rm -r -f", "rm -f -r",
+    "rm --recursive --force", "sudo", "dd", "mkfs", "mkfs.*", "shutdown", "reboot",
+)
+FLOOR_FORK_BOMB = ":(){ :|:& };:"
+FLOOR_DENY = [f"Bash({cmd}:*)" for cmd in FLOOR_COMMANDS]
 def merge_floor(settings):
     """Return a deep copy of `settings` with FLOOR_DENY unioned into
     `permissions.deny`. Existing deny entries are kept and order is stable;
