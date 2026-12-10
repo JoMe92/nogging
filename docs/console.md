@@ -242,14 +242,20 @@ with `nogg console login --bind <address> --port <port>` at your terminal on the
 the last five gated acts. It is read-only and open to every caller. `service disable`
 removes the record first (so a restart now refuses), runs `systemctl --user disable --now`,
 and deletes the unit file. Only the operator and the Orchestration Agent may enable or
-disable the service; every other session is refused.
+disable the service; every other session is refused. For the operator that means the full
+operator-terminal test, for `disable` too: a shell in a pane of the shared tmux server, a
+non-interactive `ssh` or a script is refused.
 
 Every gated act appends one line to `.nogging/state/console/audit.jsonl` (mode `0600`,
-append-only) before it takes effect, or, for a bind, once the socket is open: a
-non-loopback bind, `service enable`, `service disable`, a created login code and a secret
-rotation. A line names the time, the act, the caller class, the session name when there is
-one, and the address and port. No line holds a login code, a link or the secret. An act
-that cannot be recorded does not happen.
+created exclusively, append-only): a non-loopback bind, `service enable`, `service disable`,
+a created login code and a secret rotation. A line names the time, the act, the caller
+class, the session name when there is one, and the address and port. No line holds a login
+code, a link or the secret. An act that opens access (`service enable`, a login code) is
+recorded first and does not happen when it cannot be recorded; a bind is recorded once its
+socket is open and closed again when it cannot be. An act that closes access
+(`service disable`, `login --rotate`) is done first and recorded after, so a broken audit
+file never keeps the Console open; the command still fails when it cannot record, and a
+rotation then creates no new link.
 
 The installer also renders the same unit as `systemd/nogg-console-<slug>.service` in the
 checkout, for reference; its next steps never suggest it, and enabling that copy by hand
@@ -270,7 +276,9 @@ version, on loopback too.
   environment variable or a flag. Every other session is refused. The orchestrator runs
   without a command fence, so it could reach the secret anyway; what the caller class adds
   is visibility: every such act lands in `audit.jsonl` and `service status`, and
-  `service disable` and `login --rotate` undo it.
+  `service disable` and `login --rotate` undo it. The class is only as strong as the
+  session store it reads: a process running as the operator's user that can write a session
+  record could also write a code file directly, the residual risk stated above.
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are

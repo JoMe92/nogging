@@ -236,7 +236,8 @@ export async function enable({ bind, port }, ctx) {
 /**
  * `service disable`: stop and disable the unit, then remove it and the record. Allowed for the
  * caller classes `operator` and `orchestrator` only, as the caller gate decides. Nothing
- * enabled is success and changes nothing (and records nothing).
+ * enabled is success and changes nothing (and records nothing). The act is recorded after it
+ * is done: closing access never waits on the audit file.
  * @param {object} _options @param {ServiceContext} ctx
  */
 export async function disable(_options, ctx) {
@@ -254,12 +255,18 @@ export async function disable(_options, ctx) {
   try {
     recorded = readRecord(ctx.stateDir);
   } catch { /* a refused record still names no address worth recording */ }
-  appendAudit(ctx.stateDir, { act: 'service-disable', class: gate.class, session: gate.name, address: recorded?.bind, port: recorded?.port }, { now: ctx.now });
   if (existsSync(recordPath)) unlinkSync(recordPath); // first: a restart now refuses (exit 78)
   if (loaded) await mustRun(ctx, ['disable', '--now', unit], `the record is gone, so a restart refuses; stop it with \`systemctl --user stop ${unit}\``);
   if (existsSync(unitPath)) unlinkSync(unitPath);
   await ctx.systemctl(['daemon-reload']);
   ctx.out(`Disabled ${unit}: the unit and the recorded address are gone.`);
+  // An act that closes access is recorded after it is done, so a broken audit file never
+  // keeps the Console open; the failure to record is still an error.
+  try {
+    appendAudit(ctx.stateDir, { act: 'service-disable', class: gate.class, session: gate.name, address: recorded?.bind, port: recorded?.port }, { now: ctx.now });
+  } catch (error) {
+    throw new ServiceRefused(`the service is disabled, but the act cannot be recorded: ${error.message}`);
+  }
   return true;
 }
 

@@ -52,7 +52,7 @@ export function createLoginCode(stateDir, { now = Date.now, creator = 'operator'
   const dir = join(stateDir, CODES_DIR);
   ensurePrivateDir(dir);
   const time = now();
-  prune(dir, time, creator === 'orchestrator' ? 'orchestrator' : null);
+  prune(dir, time);
   const code = randomBytes(CODE_BYTES).toString('base64url');
   const ttlMs = codeTtl(creator);
   const expiresAt = time + ttlMs;
@@ -62,6 +62,7 @@ export function createLoginCode(stateDir, { now = Date.now, creator = 'operator'
   } finally {
     closeSync(fd);
   }
+  if (creator === 'orchestrator') supersede(dir, hashCode(code));
   return { code, expiresAt, ttlMs };
 }
 
@@ -107,8 +108,35 @@ function creatorOf(text) {
   }
 }
 
-/** Remove expired code files, and every code file of the class `superseded` when given. */
-function prune(dir, time, superseded) {
+/**
+ * After a new orchestrator code is written, remove every other orchestrator code. Running after
+ * the create, two concurrent calls can at worst leave none redeemable, never two. A code that
+ * cannot be removed fails the creation, and the new code is removed too.
+ */
+function supersede(dir, keep) {
+  for (const name of readdirSync(dir)) {
+    if (!HASH_PATTERN.test(name) || name === keep) continue;
+    const path = join(dir, name);
+    let text;
+    try {
+      text = readFileSync(path, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') continue; // redeemed or removed meanwhile
+      text = null;
+    }
+    if (text !== null && creatorOf(text) !== 'orchestrator') continue;
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      try { unlinkSync(join(dir, keep)); } catch { /* gone already */ }
+      throw new Error(`cannot remove an earlier orchestrator login code: ${error.code ?? error.message}`);
+    }
+  }
+}
+
+/** Remove expired code files. */
+function prune(dir, time) {
   let names;
   try {
     names = readdirSync(dir);
@@ -121,7 +149,7 @@ function prune(dir, time, superseded) {
     try {
       const text = readFileSync(path, 'utf8');
       const expiresAt = expiryOf(text);
-      if (expiresAt === null || expiresAt <= time || (superseded && creatorOf(text) === superseded)) unlinkSync(path);
+      if (expiresAt === null || expiresAt <= time) unlinkSync(path);
     } catch {
       // raced with a redemption, or unreadable: leave it
     }

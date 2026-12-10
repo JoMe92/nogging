@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callerGate, main } from '../bin/nogg-console.js';
 import { AUDIT_FILE } from '../server/audit.js';
@@ -247,6 +247,59 @@ test('the operator keeps the terminal rule for a link and for enable', async () 
     const got = await run(h, ['login'], { isTTY: true });
     assert.equal(got.link[1], '10');
     assert.deepEqual(auditLines(h.stateDir).map((line) => [line.act, line.class, line.session]), [['login-code', 'operator', null]]);
+  } finally {
+    h.remove();
+  }
+});
+
+/** An audit file Nogging refuses to append to: readable by others. */
+function breakAudit(h) {
+  mkdirSync(h.stateDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(h.stateDir, AUDIT_FILE), '', { mode: 0o644 });
+  chmodSync(join(h.stateDir, AUDIT_FILE), 0o644);
+}
+
+test('an act that opens access and cannot be recorded does not happen', async () => {
+  const h = host(ORCHESTRATOR);
+  try {
+    breakAudit(h);
+    const enabled = await run(h, ['service', 'enable', '--bind', '100.101.102.103']);
+    assert.equal(enabled.status, 1);
+    assert.match(enabled.err.join('\n'), /readable or writable by others/);
+    assert.equal(existsSync(h.unitPath), false, 'no unit is rendered');
+    assert.equal(existsSync(join(h.stateDir, 'service.json')), false, 'no address is recorded');
+    assert.deepEqual(h.systemctlCalls().filter((call) => !/is-(enabled|active)/.test(call)), [], 'nothing is enabled');
+    const login = await run(h, ['login']);
+    assert.equal(login.status, 1);
+    assert.equal(login.link, null);
+    assert.deepEqual(h.codes(), [], 'no code is created');
+  } finally {
+    h.remove();
+  }
+});
+
+test('disable and rotate close access even when the audit file is broken, and still fail', async () => {
+  const h = host(ORCHESTRATOR);
+  try {
+    assert.equal((await run(h, ['service', 'enable', '--bind', '100.101.102.103'])).status, 0);
+    assert.equal((await run(h, ['login', '--rotate'])).status, 0); // creates the secret
+    const before = readFileSync(join(h.stateDir, 'secret'), 'hex');
+    chmodSync(join(h.stateDir, AUDIT_FILE), 0o644);
+
+    const disabled = await run(h, ['service', 'disable']);
+    assert.equal(disabled.status, 1);
+    assert.match(disabled.err.join('\n'), /the service is disabled, but the act cannot be recorded/);
+    assert.equal(existsSync(h.unitPath), false, 'the unit is gone');
+    assert.equal(existsSync(join(h.stateDir, 'service.json')), false, 'the record is gone');
+    assert.ok(h.systemctlCalls().includes(`--user disable --now ${h.unit}`));
+
+    const codesBefore = h.codes();
+    const rotated = await run(h, ['login', '--rotate']);
+    assert.equal(rotated.status, 1);
+    assert.match(rotated.err.join('\n'), /the secret is rotated, but the act cannot be recorded/);
+    assert.notEqual(readFileSync(join(h.stateDir, 'secret'), 'hex'), before, 'the secret is rotated');
+    assert.equal(rotated.link, null, 'no new link');
+    assert.deepEqual(h.codes(), codesBefore, 'no new code');
   } finally {
     h.remove();
   }

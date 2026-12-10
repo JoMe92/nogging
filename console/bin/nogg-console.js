@@ -279,9 +279,17 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
   const actor = { class: gate.class, session: gate.name, address: allowed.address, port };
   try {
     if (rotate) {
-      appendAudit(stateDir, { act: 'rotate', ...actor }, { now });
+      // A rotation closes access, so it happens before it is recorded: a broken audit file
+      // never keeps stolen sessions alive. Failing to record it still fails the command, and
+      // no new code is created then.
       rotateSecret(stateDir);
       out('The Console secret is rotated: every browser session has ended, open streams included.');
+      try {
+        appendAudit(stateDir, { act: 'rotate', ...actor }, { now });
+      } catch (error) {
+        err(`nogg console: the secret is rotated, but the act cannot be recorded, so no link is created: ${error.message}`);
+        return 1;
+      }
     }
     appendAudit(stateDir, { act: 'login-code', ...actor }, { now });
     const { code, ttlMs } = createLoginCode(stateDir, { now, creator: gate.class });
@@ -310,8 +318,12 @@ async function firstLink({ nogg, stateDir, address, port }, { out, isTTY, now })
   } catch (error) {
     gate = { ok: false, reason: error.message };
   }
-  if (!gate.ok || gate.class !== 'operator') {
-    out(`No login link here (${gate.ok ? 'only the operator at a terminal gets a first link' : gate.reason}). ${hint}`);
+  if (gate.ok && gate.class === 'orchestrator') {
+    out('No login link here (only the operator at a terminal gets a first link). Create one on request with `nogg console login`.');
+    return;
+  }
+  if (!gate.ok) {
+    out(`No login link here (${gate.reason}). ${hint}`);
     return;
   }
   try {

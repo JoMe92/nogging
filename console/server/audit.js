@@ -5,7 +5,7 @@
 // class, the session name when there is one, and the address and port when there are any.
 // It never holds a login code, a link or the secret: the fields are an allow-list, so there
 // is no place for one. `service status` prints the last five lines.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDir } from './secret.js';
 
@@ -40,10 +40,18 @@ export function appendAudit(stateDir, entry, { now = Date.now } = {}) {
   };
   ensurePrivateDir(stateDir);
   const path = join(stateDir, AUDIT_FILE);
+  // eslint-disable-next-line no-bitwise
+  const append = constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW;
   let fd;
   try {
-    // eslint-disable-next-line no-bitwise
-    fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+    // Created exclusively the first time; after that opened append-only, never through a link.
+    try {
+      // eslint-disable-next-line no-bitwise
+      fd = openSync(path, append | constants.O_CREAT | constants.O_EXCL, 0o600);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      fd = openSync(path, append);
+    }
   } catch (error) {
     throw new AuditRefused(`cannot open ${path}: ${error.code ?? error.message}`);
   }
@@ -69,16 +77,35 @@ export function appendAudit(stateDir, entry, { now = Date.now } = {}) {
  */
 export function auditTail(stateDir, count = 5) {
   const path = join(stateDir, AUDIT_FILE);
-  let content;
+  let fd;
   try {
-    if (!lstatSync(path).isFile()) return [`${path} is not a regular file`];
-    content = readFileSync(path);
+    // Never through a link, never blocking on a FIFO; only the trailing bytes are read.
+    // eslint-disable-next-line no-bitwise
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     return [`cannot read ${path}: ${error.code ?? error.message}`];
   }
-  const lines = content.subarray(Math.max(0, content.length - TAIL_BYTES)).toString('utf8').split('\n').filter(Boolean);
-  if (content.length > TAIL_BYTES) lines.shift(); // the first one may be cut
+  let text;
+  let cut;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return [`${path} is not a regular file`];
+    const length = Math.min(stat.size, TAIL_BYTES);
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const got = readSync(fd, buffer, read, length - read, stat.size - length + read);
+      if (got === 0) break;
+      read += got;
+    }
+    text = buffer.subarray(0, read).toString('utf8');
+    cut = stat.size > TAIL_BYTES;
+  } finally {
+    closeSync(fd);
+  }
+  const lines = text.split('\n').filter(Boolean);
+  if (cut) lines.shift(); // the first one may be cut
   return lines.slice(-count).map(describe);
 }
 
