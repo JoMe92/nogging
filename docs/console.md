@@ -72,7 +72,22 @@ files, as for the dashboard; see Security.
 
 ## Overview
 
-Not available yet: the overview shows an empty state.
+The overview lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
+under their Lead) and Loops, then "Not managed by Nogging" for herdr agents of this repository
+that no session record owns. A card shows the session name (a link to its detail view), a
+harness badge (Claude Code, Codex, Pi, Antigravity, or the harness's own name), model and tier,
+the live status with where it came from, the Bead or planning id, the backend and the age. A
+usage limit shows when it resets. Active sessions come first; sessions that ended within the
+last 24 hours are folded below each group.
+
+The status is a hint taken from the screen or the session's events, not a promise; act on
+artefacts, not on it.
+
+The page asks the Console every 15 seconds while it is open. The Console itself reads
+`nogg api sessions` at most once every 15 seconds, from one refresher, and only while a browser
+looked within the last 5 minutes; any number of browsers share that one call and none starts a
+process. When a read fails the page keeps the last good list, marks it stale and says so; with no
+good list yet it shows the error and the command to try. Every agent string is shown as text.
 
 ## Live
 
