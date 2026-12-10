@@ -1,0 +1,99 @@
+/* The Board: status columns of cards. On a phone one column shows at a time, picked by the
+   strip above it; from 768 pixels all columns sit side by side and the row scrolls sideways
+   inside its own box. Chips are shared with the roadmap and ticket views. */
+
+.chip {
+  display: inline-block;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--type-1);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.chip-priority { color: var(--text); }
+.chip-ready { border-color: currentColor; background: transparent; color: var(--status-ready); }
+.chip-stage { border-color: currentColor; background: transparent; color: var(--status-open); }
+.chip-label { font-weight: 500; white-space: normal; }
+.chip-status { border-color: currentColor; background: transparent; }
+.chip-status-open { color: var(--status-open); }
+.chip-status-in_progress { color: var(--status-in_progress); }
+.chip-status-blocked { color: var(--status-blocked); }
+.chip-status-deferred { color: var(--status-deferred); }
+.chip-status-closed, .chip-status-unknown { color: var(--status-closed); }
+.chip-change-open, .chip-change-done { border-color: currentColor; background: transparent; margin-left: var(--space-2); }
+.chip-change-open { color: var(--status-open); }
+.chip-change-done { color: var(--status-closed); }
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.filter { display: grid; gap: var(--space-1); min-width: 0; }
+.filter-label { color: var(--text-2); font-size: var(--type-1); }
+.filter select, .filter input, .filter-reset {
+  min-height: var(--target);
+  min-width: 0;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-2);
+}
+.filter-text, .filter-reset { grid-column: 1 / -1; }
+.filter-reset { background: transparent; cursor: pointer; }
+.filter-reset:hover { background: var(--hover); }
+
+.board-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.board-tab {
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-2);
+  cursor: pointer;
+}
+.board-tab[aria-pressed="true"] { background: var(--btn); color: var(--on-btn); }
+
+.board-columns { display: grid; gap: var(--space-4); }
+.board-column { min-width: 0; }
+.board-column:not(.is-active) { display: none; }
+.ticket-cards { display: grid; gap: var(--space-3); }
+
+.ticket-card {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.ticket-card-execution { background: var(--bg); }
+.ticket-card p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.ticket-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ticket-id { display: inline-block; min-height: var(--target); line-height: var(--target); font-weight: 600; }
+.ticket-title { font-weight: 500; }
+.ticket-meta, .ticket-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.ticket-counts { color: var(--text-2); font-size: var(--type-2); }
+
+@media (min-width: 768px) {
+  .filters { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .filter-text { grid-column: 1 / 5; }
+  .filter-reset { grid-column: 5; align-self: end; }
+  .board-tabs { display: none; }
+  .board-columns { grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); overflow-x: auto; align-items: start; }
+  .board-column:not(.is-active) { display: block; }
+}

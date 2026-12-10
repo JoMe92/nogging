@@ -15,6 +15,6 @@ try:
     if not protected or allowed: sys.exit(0)
 except Exception:
     pass
-print("Nogging: OpenSpec write blocked by a boundary sentinel or a missing, stale, or foreign planning session lock; acquire your own active planning session lock before writing.",file=sys.stderr)
+print("Nogging write boundary: openspec/ opens only in your own active planning session (a boundary sentinel, or a missing, stale, or foreign planning session lock, blocked this write). Allowed instead: record the need as a discovery note on your Bead (bd update <id> --add-label discovery --append-notes \"<prose>\"); a planning session makes the change.",file=sys.stderr)
 sys.exit(2)
 ' "$helper" "$root"

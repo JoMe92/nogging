@@ -64,6 +64,23 @@ const FLOOR_PATTERNS: Array<{ name: string; test: (cmd: string) => boolean }> = 
 	{ name: "git filter-branch", test: (c) => /\bgit\s+filter-branch\b/.test(c) },
 ];
 
+// What to do instead, per floor rule, so a refusal always names an allowed way forward.
+const FLOOR_ADVICE: Record<string, string> = {
+	"rm -rf/-fr": "use `rm -r <path>` on a directory you created, or `./scripts/nogg worktree cleanup`",
+	"git push --force": "use a plain `git push` on your own feature branch; never rewrite shared history",
+	"git reset --hard": "use `git restore <path>` for a file, or `git switch -c <branch>` to set work aside",
+	"git clean -f": "list with `git clean -n`, then `rm <file>` for files you created",
+	"git filter-branch": "signal blocked; a history rewrite is operator work",
+	curl: "use `git fetch` or `bd` where your authority allows; otherwise signal blocked",
+	wget: "use `git fetch` or `bd` where your authority allows; otherwise signal blocked",
+};
+const FLOOR_ADVICE_DEFAULT =
+	"run the work as your own user inside your worktree; if it truly needs the host, signal blocked naming what is needed";
+
+export function floorRefusal(hit: string): string {
+	return `Nogging command floor refuses "${hit}"; allowed instead: ${FLOOR_ADVICE[hit] ?? FLOOR_ADVICE_DEFAULT}`;
+}
+
 export function matchesFloor(command: string): string | undefined {
 	return FLOOR_PATTERNS.find((p) => p.test(command))?.name;
 }
@@ -203,7 +220,7 @@ export default function (pi: ExtensionAPI) {
 			const hit = matchesFloor(event.input.command as string);
 			if (hit) {
 				if (ctx.hasUI) ctx.ui.notify(`Nogging floor blocked: ${hit}`, "warning");
-				return { block: true, reason: `Nogging floor: command matches "${hit}"` };
+				return { block: true, reason: floorRefusal(hit) };
 			}
 			return undefined;
 		}
@@ -220,7 +237,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (isUnderOpenspec(path, ctx.cwd) && !allowed) {
 				if (ctx.hasUI) ctx.ui.notify(`Blocked ${event.toolName} under openspec/: ${path}`, "warning");
-				return { block: true, reason: "openspec/ is read-only outside a planning session (Nogging write boundary)" };
+				return { block: true, reason: "Nogging write boundary: openspec/ is read-only outside a planning session; allowed instead: record a discovery note on your Bead" };
 			}
 			return undefined;
 		}

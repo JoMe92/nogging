@@ -1,0 +1,151 @@
+// The refreshers of the board and the roadmap (design Decisions 3 and 12), in the pattern of the
+// session list's refresher: one `nogg api tickets` call at most every 30 s and one
+// `nogg api roadmap` call at most every 60 s, each only while a browser looked within the last
+// five minutes, nothing otherwise. The last good answer is kept with the time it was taken; a
+// failing call keeps it and marks it stale. A browser request only reads this state (and notes
+// that it looked); it never starts a process of its own, and any number of browsers share one
+// call.
+
+export const TICKETS_MS = 30_000;
+export const ROADMAP_MS = 60_000;
+export const IDLE_MS = 5 * 60_000;
+
+/**
+ * @typedef {object} Snapshot
+ * @property {number | null} at when the data was read (ms since the epoch), null if never
+ * @property {unknown} data the document's data, null if never read
+ * @property {boolean} stale the last attempt failed
+ * @property {{code: string} | null} error the last failure
+ */
+
+/**
+ * One refresher of one `nogg api <verb>` document.
+ * @param {object} deps
+ * @param {{call: (verb: string, args?: string[]) => Promise<unknown>}} deps.nogg
+ * @param {string} deps.verb
+ * @param {number} deps.intervalMs
+ * @param {() => number} [deps.now]
+ * @param {number} [deps.idleMs]
+ * @param {{setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout}} [deps.timers]
+ */
+export function createRefresher({
+  nogg, verb, intervalMs, now = Date.now, idleMs = IDLE_MS, timers = { setTimeout, clearTimeout },
+}) {
+  let lastSeen = null;   // when a browser last asked
+  let good = null;       // {at, data}: the last successful read
+  let attempted = null;  // when the last read began, successful or not
+  let failure = null;    // {code} of the last attempt, null when it succeeded
+  let timer = null;
+  let inflight = null;   // the promise of the call in progress
+  let stopped = false;
+
+  const looking = () => lastSeen !== null && now() - lastSeen <= idleMs;
+  const due = () => attempted === null || now() - attempted >= intervalMs;
+
+  function schedule() {
+    timers.clearTimeout(timer);
+    timer = null;
+    if (stopped || !looking()) return; // idle until a browser looks again
+    timer = timers.setTimeout(() => {
+      timer = null;
+      if (looking()) refresh();
+    }, Math.max(0, attempted + intervalMs - now()));
+    timer.unref?.();
+  }
+
+  function refresh() {
+    if (inflight || stopped) return inflight;
+    attempted = now();
+    inflight = Promise.resolve()
+      .then(() => nogg.call(verb))
+      .then((data) => {
+        good = { at: now(), data };
+        failure = null;
+      }, (error) => {
+        failure = { code: typeof error?.code === 'string' ? error.code : 'failed' };
+      })
+      .finally(() => {
+        inflight = null;
+        schedule();
+      });
+    return inflight;
+  }
+
+  function snapshot() {
+    if (good === null && failure === null) return null;
+    return { at: good?.at ?? null, data: good?.data ?? null, stale: failure !== null, error: failure };
+  }
+
+  return {
+    snapshot,
+    /**
+     * A browser looks: note it, start a read when one is due, and answer with the best state
+     * there is, waiting for the read in progress when nothing has been read yet.
+     * @returns {Promise<Snapshot | null>}
+     */
+    async current() {
+      lastSeen = now();
+      if (!stopped && due()) refresh();
+      else if (!timer && !inflight) schedule();
+      if (good === null && inflight) await inflight;
+      return snapshot();
+    },
+    stop() {
+      stopped = true;
+      timers.clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
+export const createTicketsSource = (options) => createRefresher({ ...options, verb: 'tickets', intervalMs: options.intervalMs ?? TICKETS_MS });
+export const createRoadmapSource = (options) => createRefresher({ ...options, verb: 'roadmap', intervalMs: options.intervalMs ?? ROADMAP_MS });
+
+const created = new WeakMap();
+
+/**
+ * The two refreshers of a route's `deps`: the ones the server was started with, or else one
+ * pair per nogg client, made on first use. Their timers are unreferenced, so they never hold
+ * the process open.
+ * @returns {{tickets: ReturnType<typeof createRefresher> | null, roadmap: ReturnType<typeof createRefresher> | null}}
+ */
+export function sourcesOf(deps) {
+  if (deps.ticketsSource || deps.roadmapSource) {
+    return { tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null };
+  }
+  if (!deps.nogg) return { tickets: null, roadmap: null };
+  let pair = created.get(deps.nogg);
+  if (!pair) {
+    pair = { tickets: createTicketsSource({ nogg: deps.nogg }), roadmap: createRoadmapSource({ nogg: deps.nogg }) };
+    created.set(deps.nogg, pair);
+  }
+  return pair;
+}
+
+/** What the operator is told for a failed read; the raw error text stays out of the page. */
+export const ERROR_TEXT = Object.freeze({
+  timeout: 'nogg did not answer in time',
+  spawn_failed: 'nogg could not be started',
+  output_too_large: 'nogg printed more than the Console reads',
+  bad_output: 'nogg did not print a valid answer',
+  api_version_mismatch: 'nogg speaks another interface version than this Console',
+  beads_unavailable: 'the Beads database is not reachable',
+  unknown_ticket: 'no ticket has that id',
+});
+
+/**
+ * The route body for one snapshot: the time, the stale mark, the failure in words and the data.
+ * @param {Snapshot | null} snapshot
+ * @param {string} fallback what to say for a failure code with no text of its own
+ */
+export function snapshotBody(snapshot, fallback) {
+  const error = snapshot?.error
+    ? { code: snapshot.error.code, message: ERROR_TEXT[snapshot.error.code] ?? fallback }
+    : null;
+  return {
+    fetched_at: snapshot?.at == null ? null : new Date(snapshot.at).toISOString(),
+    stale: snapshot ? snapshot.stale : false,
+    error,
+    data: snapshot?.data ?? null,
+  };
+}

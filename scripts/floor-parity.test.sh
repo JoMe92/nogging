@@ -165,7 +165,7 @@ for name in ("restricted", "trusted"):
 # line counts, and the pattern must be exactly the spelling's words.
 forbidden = set()
 for line in rules.splitlines():
-    found = re.fullmatch(r'prefix_rule\(pattern=(\[.*\]), decision="forbidden"\)\s*', line)
+    found = re.fullmatch(r'prefix_rule\(pattern=(\[.*\]), decision="forbidden"(?:, justification="[^"]*")?\)\s*', line)
     if found:
         try:
             forbidden.add(json.dumps(json.loads(found.group(1))))

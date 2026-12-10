@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Added
 
+- The Console has a read-only Board page (every Bead in its status column, human tickets by
+  default, filters by kind, change, label, priority, type and text), a Roadmap page (OpenSpec
+  changes with task progress and the recently archived ones) and a ticket detail view
+  (`#/ticket/<id>`). They read `/api/v1/tickets`, `/api/v1/roadmap` and `/api/v1/tickets/<id>`,
+  answered from single refreshers (30 s and 60 s) so browsers start no process, and show every
+  Bead and repository text as text.
 - The Orchestration Agent can start, bind, log in to and switch off the Console for the
   Product Owner: `nogg api caller` reports a caller `class` proven from the session record,
   and the Console's gated acts admit only `operator` and `orchestrator`. An orchestrator

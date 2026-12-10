@@ -64,6 +64,11 @@ test('no module reads Nogging state, Beads or the herdr socket directly', () => 
 test('The sink scan passes', () => {
   const web = files(join(CONSOLE_DIR, 'web'), (f) => ['.js', '.html'].includes(extname(f)));
   assert.ok(web.length > 5, 'the scan sees the shell');
+  const scanned = web.map((f) => relative(join(CONSOLE_DIR, 'web'), f));
+  for (const name of ['board', 'roadmap', 'ticket']) {
+    assert.ok(scanned.includes(`views/${name}.js`), `the scan covers views/${name}.js`);
+  }
+  for (const name of ['ticket-format.js', 'ticket-read.js']) assert.ok(scanned.includes(name), `the scan covers ${name}`);
   const sinks = /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write(ln)?|eval\s*\(|new\s+Function\b|DOMParser|createContextualFragment|srcdoc)\b/;
   for (const file of web) assert.doesNotMatch(read(file), sinks, rel(file));
 });
@@ -103,7 +108,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'csrf', 'actions', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'csrf', 'actions', 'tickets', 'roadmap', 'ticket', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');
