@@ -9,6 +9,8 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-10
+
 ### Fixed
 
 - The Beads issue ID token in a commit subject accepts a prefix of either case, so a
@@ -38,6 +40,10 @@ and GitHub Releases for that history.
   as a hash; the session is a signed `HttpOnly`, `SameSite=Strict` cookie that guards every
   data route and event stream for 30 days; failed logins are rate-limited; and
   `nogg console login --rotate` logs every browser out. See `docs/console.md`. (SPEC-5ymu)
+- `nogg api routing` and the Console's Agents page: the routing order per role, the default
+  harness and backend, the model and effort per harness and tier with their source (model table
+  or project override), and what each running session actually uses. A missing or invalid
+  routing file is shown, not fatal; the page is read-only. See `docs/console.md`. (SPEC-akv3)
 - `nogg api watch` streams a snapshot of the sessions and then their changes as
   newline-delimited JSON, re-reading on herdr pane events through its own read-only
   client, on record and lifecycle-event changes every 2 s and fully every 60 s, with a
@@ -136,6 +142,12 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The test suite is slimmer. Of the 201 `scripts/*.test.sh` files at 3.6.0, 150 remain:
+  suites that only reran other suites, packed reruns, suites that never run in CI and
+  documentation wording tests are deleted, and the edge-case matrices of the session,
+  usage, routing, boundary and launch suites are cut to the rules they protect. The
+  pull-request CI workflow runs once per pull request and cancels a superseded run
+  (`push` runs only on `main` and `develop`). See `docs/testing-policy.md`. (SPEC-42sj)
 - `nogg dashboard --bind <non-loopback>` now runs only on an operator terminal:
   outside a supervised session it is refused, before any socket and before a secret,
   unless stdin is a terminal, no ancestor is the shared Nogging session server, and,

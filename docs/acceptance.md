@@ -30,8 +30,7 @@ change the other, and keep the step order and tags in step.
 
 The mechanical subset (`scripts/acceptance.sh --mechanical`) needs only `git`,
 `node`, `bash` and coreutils — it stubs `bd` and `dolt` and needs no backend and
-no network. That subset also runs from `scripts/test` (via
-`scripts/acceptance.test.sh`) and in the `checks` CI job.
+no network. That subset also runs in the `checks` CI job.
 
 ## Procedure
 

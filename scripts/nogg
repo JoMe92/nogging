@@ -5685,6 +5685,40 @@ def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
         return detail.read_log(path, int(scfg("session_log_rotation_depth", 3)))
     return detail.output_for(records, name, lines, live_text=live_text, log_text=log_text,
                              redact=redact, scrub_secrets=signals.scrub_secrets)
+def console_routing_data(api, records, signals):
+    """`nogg api routing` (TASK-CON-007): the routing file through the existing loader, the
+    configured defaults, the model table with project overrides, and the running sessions'
+    recorded choices. A missing or invalid file or table is data, never a failure."""
+    import console_api_routing as routing_view
+    location = agent_routing_path()
+    errors, loaded = [], None
+    try:
+        loaded, errors = load_agent_routing()
+    except Exception as exc:
+        errors = [f"{location}: {exc}"]
+    try:
+        main = Path(canonical_repository_state(ROOT)["main_checkout"])
+        display = str(location.relative_to(main))
+    except (ValueError, KeyError, OSError, RuntimeError):
+        display = location.name
+    entries = None
+    try:
+        table = load_model_selection()
+        overrides = CFG.get("tier_overrides", {})
+        if not tier_overrides_errors(overrides):
+            entries = [model_selection_entry(table, agent, tier, overrides)
+                       for agent in MODEL_SELECTION_AGENTS for tier in MODEL_SELECTION_TIERS]
+    except RuntimeError:
+        entries = None
+    try:
+        default_harness = resolve_agent(None)
+    except RuntimeError:
+        default_harness = str(scfg("session_agent", "claude"))
+    return routing_view.routing_data(
+        routing=loaded, errors=errors, exists=location.exists(), display_path=display,
+        location=str(location), default_harness=default_harness,
+        default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
+        records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
 def _console_api_command(verb, name=None, lines=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -5722,12 +5756,11 @@ def _console_api_command(verb, name=None, lines=None):
             return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn)
         data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
                                  redact, signals.scrub_secrets, now_fn)
-    elif verb in ("session", "output", "routing"):
-        if verb in ("session", "output") and not name:
+    elif verb == "routing":
+        data = console_routing_data(api, records, signals)
+    elif verb in ("session", "output"):
+        if not name:
             raise ValueError(f"nogg api {verb} requires a session name")
-        if verb == "routing":
-            print(json.dumps(api.not_implemented(verb), ensure_ascii=False))
-            return 1
         data = console_api_detail(api, verb, name, records, signals, now_fn, lines)
         if data is None:
             print(json.dumps(api.envelope(error={"code": "unknown_session",

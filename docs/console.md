@@ -108,7 +108,25 @@ Output, like every agent string, is shown as text.
 
 ## Agents
 
-Not available yet: the Agents page shows an empty state.
+The Agents page shows how launches are routed, read-only. It has four parts, each from one
+`nogg api routing` call:
+
+- **Routing order**: for each role (`lead`, `specialist`, `planning`) the entries of the routing
+  file in the order they are tried, with agent badge, backend (`default` when unset), eligible
+  tiers, model selections, allowed models and notes. With no routing file the page says
+  "No routing file: every launch uses" the default harness. An invalid file is shown with its
+  error and does not hide the rest of the page.
+- **Defaults**: the default harness and backend, used for a launch that is not routed.
+- **Model and effort per tier**: a table of harness by tier from the model-selection table. An
+  effort changed by a project `tier_overrides` entry is marked "project" and names the table's
+  value; the others are marked "table".
+- **Running sessions**: what each running session actually uses, from its record, linked to its
+  detail view.
+
+The page asks the Console every 30 seconds while it is open; the Console reads
+`nogg api routing` at most once every 15 seconds for all browsers together and keeps the last good
+answer when a read fails. Nothing here changes routing: edit `.nogging/agent-routing.json` in a
+planning session and check it with `nogg route check`. Every string is shown as text.
 
 ## Network
 

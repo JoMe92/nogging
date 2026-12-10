@@ -75,7 +75,6 @@ module.exports = {
     'scripts/nogg.test.sh',
     'scripts/loop-cli.test.sh',
     'scripts/agent-routing.test.sh',
-    'scripts/loop-docs.test.sh',
     'scripts/worktree-workflow.test.sh',
     'scripts/check-branch-name',
     'scripts/check-test-integrity',

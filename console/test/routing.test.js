@@ -1,0 +1,163 @@
+// TASK-CON-007: the Agents page. Small (pure): the table model from the shared example and the
+// route's cache; medium (real server, fixed login, stub scripts/nogg): the API answers.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { agentsNodes, entryRow, fileSummary, modelTable, roleRows, sessionRows } from '../web/views/agents.js';
+import { createRoutingReader, routingBody } from '../server/routes/routing.js';
+import { createConsoleServer } from '../server/server.js';
+import { createNoggClient } from '../server/nogg-client.js';
+import { loadAssets } from '../server/assets.js';
+import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
+
+const EXAMPLE = JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'routing.json'), 'utf8'));
+
+test('the table model follows the example: a row per harness, a cell per tier', () => {
+  const { tiers, rows } = modelTable(EXAMPLE.data.models);
+  assert.deepEqual(tiers, ['routine', 'standard', 'complex']);
+  assert.deepEqual(rows.map((r) => r.harness), ['claude', 'codex']);
+  assert.equal(rows[0].cells[0], null, 'a tier the table lacks is empty, not invented');
+  assert.equal(rows[0].cells[2].model, 'claude-opus-5-5');
+  assert.equal(rows[0].cells[2].source, 'project');
+  assert.match(rows[0].cells[2].sourceText, /table: xhigh/);
+  assert.equal(rows[1].cells[1].source, 'table');
+  assert.deepEqual(modelTable(null).rows, []);
+});
+
+test('roles keep their written order, lead first', () => {
+  const rows = roleRows({ planning: [{ agent: 'pi' }], zeta: [], lead: EXAMPLE.data.roles.lead });
+  assert.deepEqual(rows.map((r) => r.role), ['lead', 'planning', 'zeta']);
+  assert.deepEqual(rows[0].entries.map((e) => [e.position, e.agent]), [[1, 'codex'], [2, 'claude']]);
+  assert.equal(rows[0].entries[0].tiers, 'routine, standard');
+  assert.equal(rows[0].entries[0].backend, 'herdr');
+  assert.equal(rows[0].entries[1].backend, 'default');
+  assert.equal(rows[0].entries[1].tiers, 'all tiers');
+  assert.equal(rows[0].entries[1].models, 'complex: claude-opus-5-5 · high');
+});
+
+test('an entry with an allow list and a hostile note stays text', () => {
+  const row = entryRow({ agent: 'codex', allow: [{ model: 'm1', efforts: ['low', 'high'] }, { model: 'm2' }], note: '<img src=x onerror=alert(1)>' }, 1);
+  assert.equal(row.allow, 'm1 (low, high); m2');
+  assert.equal(row.note, '<img src=x onerror=alert(1)>');
+  const view = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'agents.js'), 'utf8');
+  assert.doesNotMatch(view, /innerHTML|insertAdjacentHTML|outerHTML/);
+});
+
+test('the file summary says no routing file, present, or invalid', () => {
+  assert.match(fileSummary({ routing_file: { status: 'absent' }, default_harness: 'codex' }).text, /No routing file: every launch uses codex/);
+  assert.equal(fileSummary(EXAMPLE.data).kind, 'present');
+  const invalid = fileSummary({ routing_file: { status: 'invalid', path: 'r.json', error: 'roles.lead: empty' } });
+  assert.deepEqual([invalid.kind, invalid.error], ['invalid', 'roles.lead: empty']);
+});
+
+test('running sessions show a dash for what is not recorded', () => {
+  assert.deepEqual(sessionRows([{ name: 'a', harness: 'pi', model: null, tier: null, profile_label: null }]),
+    [{ name: 'a', harness: 'pi', model: '—', tier: '—', profile: '—' }]);
+  assert.deepEqual(sessionRows(undefined), []);
+});
+
+test('the reader keeps the last good answer and marks it stale when a read fails', async () => {
+  let clock = 0;
+  const outcomes = [{ ok: EXAMPLE.data }, { fail: 'timeout' }, { fail: 'timeout' }];
+  let calls = 0;
+  const nogg = { call: async () => {
+    const next = outcomes[calls++];
+    if (next.fail) throw Object.assign(new Error('x'), { code: next.fail });
+    return next.ok;
+  } };
+  const reader = createRoutingReader(nogg, () => clock, 1000);
+  const first = await reader.current();
+  assert.equal(first.stale, false);
+  clock = 500;
+  await reader.current();
+  assert.equal(calls, 1, 'inside the interval nothing is read again');
+  clock = 2000;
+  const stale = routingBody(await reader.current());
+  assert.equal(stale.stale, true);
+  assert.equal(stale.error.message, 'nogg did not answer in time');
+  assert.equal(stale.data.default_harness, 'claude');
+});
+
+// Medium: the real server, a fixed login, a stub scripts/nogg that counts its calls.
+const assets = loadAssets(join(CONSOLE_DIR, 'web'));
+const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };
+const cleanups = [];
+after(async () => {
+  for (const fn of cleanups) await fn();
+});
+
+async function startWith(stub) {
+  const made = makeRoot(stub);
+  const nogg = createNoggClient({ root: made.root, env: stubEnv() });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, sessionCheck: fixedSession, deps: { nogg } });
+  const bound = await server.listen();
+  cleanups.push(async () => {
+    await server.close();
+    made.remove();
+  });
+  const get = (path = '/api/v1/routing', headers = {}) => send({ port: bound.port, path, headers: { Host: `127.0.0.1:${bound.port}`, ...headers } });
+  return { get, calls: () => made.calls().filter((line) => line.startsWith('api routing')) };
+}
+
+test('Routing is visible', async () => {
+  const { get, calls } = await startWith({});
+  const answers = await Promise.all(Array.from({ length: 5 }, () => get()));
+  assert.ok(answers.every((a) => a.status === 200));
+  assert.equal(calls().length, 1, 'many browsers, one process');
+  const body = JSON.parse(answers[0].body);
+  assert.equal(body.error, null);
+  assert.equal(body.stale, false);
+  assert.deepEqual(body.data, EXAMPLE.data);
+  assert.deepEqual(roleRows(body.data.roles).map((r) => r.role), ['lead']);
+});
+
+test('An invalid routing file is shown', async () => {
+  const doc = structuredClone(EXAMPLE);
+  doc.data.routing_file = { status: 'invalid', path: '.nogging/agent-routing.json', error: 'roles.lead: must be a non-empty list' };
+  doc.data.roles = {};
+  const { get } = await startWith({ routing: { stdout: JSON.stringify(doc) } });
+  const body = JSON.parse((await get()).body);
+  assert.equal(body.error, null, 'an invalid file is data, not a failure');
+  assert.equal(body.data.routing_file.status, 'invalid');
+  assert.equal(fileSummary(body.data).kind, 'invalid');
+  assert.equal(body.data.models.claude.standard.model, 'claude-sonnet-5-5', 'the rest of the page still shows');
+});
+
+test('No routing file is shown', async () => {
+  const doc = structuredClone(EXAMPLE);
+  doc.data.routing_file = { status: 'absent', path: null, error: null };
+  doc.data.roles = {};
+  const { get } = await startWith({ routing: { stdout: JSON.stringify(doc) } });
+  const body = JSON.parse((await get()).body);
+  assert.match(fileSummary(body.data).text, /No routing file: every launch uses claude/);
+});
+
+test('A failing nogg api routing is an error answer without its raw text', async () => {
+  const failure = { api_version: 1, generated_at: '2026-12-08T12:00:00Z', error: { code: 'source_error', message: 'secret path /home/x' } };
+  const { get } = await startWith({ routing: { status: 1, stdout: JSON.stringify(failure) } });
+  const answer = await get();
+  assert.equal(answer.status, 200);
+  const body = JSON.parse(answer.body);
+  assert.equal(body.data, null);
+  assert.ok(body.error.code);
+  assert.doesNotMatch(answer.body, /secret path/);
+});
+
+test('The routing route needs a login and has no write method', async () => {
+  const made = makeRoot({});
+  const nogg = createNoggClient({ root: made.root, env: stubEnv() });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, deps: { nogg } });
+  const bound = await server.listen();
+  cleanups.push(async () => {
+    await server.close();
+    made.remove();
+  });
+  const headers = { Host: `127.0.0.1:${bound.port}` };
+  assert.equal((await send({ port: bound.port, path: '/api/v1/routing', headers })).status, 401);
+  assert.deepEqual(made.calls(), [], 'a refused request starts no process');
+  const { get } = await startWith({});
+  const mutating = await send({ port: bound.port, method: 'POST', path: '/api/v1/routing', headers: { ...headers, 'Content-Length': '0' } });
+  assert.ok([404, 405].includes(mutating.status), `POST answered ${mutating.status}`);
+  assert.equal((await get()).status, 200);
+});

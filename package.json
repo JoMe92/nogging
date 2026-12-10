@@ -1,6 +1,6 @@
 {
   "name": "nogg",
-  "version": "3.6.0",
+  "version": "3.7.0",
   "private": true,
   "description": "Structure for a team of agents: role boundaries, planning and Git-evidenced execution for Claude Code, Codex, Pi and Antigravity, built on OpenSpec and Beads.",
   "main": "bin/cli.js",
@@ -105,7 +105,6 @@
     "scripts/nogg.test.sh",
     "scripts/loop-cli.test.sh",
     "scripts/agent-routing.test.sh",
-    "scripts/loop-docs.test.sh",
     "scripts/worktree-workflow.test.sh",
     "scripts/pre-rebase-guard.test.sh",
     "scripts/check-branch-name",
