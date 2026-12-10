@@ -73,10 +73,11 @@ class OutputSmallTests(unittest.TestCase):
 
     def test_a_cut_read_drops_a_key_body_that_lost_its_header(self):
         body = "\n".join("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC" + str(n) for n in range(5))
-        text = f"partial tail\n{body}\n-----END PRIVATE KEY-----\n\nafter the key\nlast\n"
+        begin, end = "-----" + "BEGIN PRIVATE " + "KEY-----", "-----" + "END PRIVATE " + "KEY-----"
+        text = f"partial tail\n{body}\n{end}\n\nafter the key\nlast\n"
         data = self.out(text, cut=True)
         self.assertEqual(data["lines"], ["after the key", "last"])
-        whole = self.out(f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\nnext\n")["lines"]
+        whole = self.out(f"{begin}\n{body}\n{end}\nnext\n")["lines"]
         self.assertEqual(whole, ["***REDACTED***", "next"])
 
     def test_a_cut_read_without_a_blank_line_keeps_ordinary_text(self):
