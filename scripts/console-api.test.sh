@@ -27,12 +27,15 @@ echo "ok   - console API CLI contract"
   cp "$here/../package.json" "$work/"
   printf '#!/bin/sh\nexport HERDR_STUB_DIR=%q\nexec %q "$@"\n' "$work/stub" "$here/fixtures/herdr/bin/herdr" >"$work/bin/herdr"
   chmod +x "$work/bin/herdr"
-  python3 - "$here/../.nogging/config.json" "$work" <<'PY'
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
 import json, sys
 from pathlib import Path
-source, work = sys.argv[1], Path(sys.argv[2])
-config = json.loads(Path(source).read_text())
-config.update({"session_backend": "tmux", "session_herdr_command": str(work / "bin/herdr"),
+work = Path(sys.argv[1])
+config = json.loads((work / ".nogging/config.json").read_text())
+config.update({"session_herdr_command": str(work / "bin/herdr"),
                "session_herdr_session": "cwatch", "session_repository_root": str(work),
                "session_state_dir": ".nogging/state/sessions"})
 (work / ".nogging/config.json").write_text(json.dumps(config))
