@@ -11,6 +11,7 @@ import { createAuth, cookieName } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { rotateSecret } from '../server/secret.js';
 import { makeRoot, send } from './helpers/root.js';
+import { openStream } from './helpers/sse.js';
 
 const T0 = Date.UTC(2026, 11, 8, 12, 0, 0);
 const DATA_PATHS = ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/sessions/a', '/api/v1/sessions/a/output'];
@@ -114,7 +115,8 @@ test('serve prints a first link on an operator terminal, and the link logs in', 
   try {
     const [, port, code] = await server.run.waitFor(LINK);
     assert.equal(Number(port), server.port);
-    assert.deepEqual(made.calls(), ['api version', 'api caller']);
+    // `serve` also starts its one watcher (TASK-CON-005); the login itself calls version and caller.
+    assert.deepEqual(made.calls().filter((line) => line !== 'api watch'), ['api version', 'api caller']);
     const answer = await postLogin(server, code);
     assert.equal(answer.status, 200);
     assert.deepEqual(JSON.parse(answer.body), { ok: true });
@@ -144,8 +146,15 @@ test('No cookie, no data, with the real session check', async () => {
         assert.equal(answer.status, 401, `${path} ${sent}`);
         assert.deepEqual(Object.keys(JSON.parse(answer.body)), ['error']);
       }
-      // With the session cookie the request passes the check (the unbuilt route answers 501).
-      assert.notEqual((await get(server, path, cookie)).status, 401, path);
+      // With the session cookie the request passes the check. The event stream never ends
+      // by itself, so it is read up to its first byte and closed.
+      if (path === '/api/v1/events') {
+        const stream = await openStream({ port: server.port, headers: { host: server.host, cookie } });
+        assert.equal(stream.status, 200);
+        stream.close();
+      } else {
+        assert.notEqual((await get(server, path, cookie)).status, 401, path);
+      }
     }
   } finally {
     await server.stop();
