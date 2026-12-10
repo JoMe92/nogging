@@ -11,6 +11,11 @@ and GitHub Releases for that history.
 
 ### Added
 
+- The Orchestration Agent can start, bind, log in to and switch off the Console for the
+  Product Owner: `nogg api caller` reports a caller `class` proven from the session record,
+  and the Console's gated acts admit only `operator` and `orchestrator`. An orchestrator
+  link is printed once, lives 5 minutes and kills the previous one; every gated act is
+  appended to `audit.jsonl` and shown by `nogg console service status`. (SPEC-rznf)
 - `nogg console --bind <address>` serves a literal private address (loopback, RFC 1918,
   `169.254.0.0/16`, `100.64.0.0/10`, IPv6 unique-local, link-local with a zone), and
   `nogg console service enable|disable|status` keeps the Console running as an always-on

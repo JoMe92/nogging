@@ -152,6 +152,21 @@ dashboard unit, never writes its consent or unit file, and never starts a networ
 orchestrator reads this from its launch prompt, so a change takes effect when the operator
 restarts it.
 
+## Starting the Console
+
+The orchestrator may start and configure the Nogging Console for the Product Owner (Product
+Owner decision of 2026-12-10): `./scripts/nogg console`, `console login [--rotate]`,
+`console service enable|disable|status` and `--bind` with one literal private address,
+preferably the Tailscale one from `tailscale ip -4`, never a wildcard or a public address. It
+starts the always-on Console with `./scripts/nogg console service enable --bind <Tailscale
+address>` and leaves no `nogg console` process running. It creates a login link with
+`./scripts/nogg console login --bind <address>` only when the Product Owner asks in the
+conversation, one link per request, and sends it once, only in its reply, never into a Bead, a
+commit, a file, a notification, a session message or another session. It runs `login --rotate`
+on request when a link was refused. It never reads the Console secret or a code file and
+never writes the service record or unit by hand. Every such act is recorded and shown by
+`./scripts/nogg console service status`. The dashboard rules above are unchanged.
+
 ## Not in this version
 
 There is no Codex or Pi orchestrator pendant in v1 — the always-on,
