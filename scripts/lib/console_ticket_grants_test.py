@@ -161,6 +161,16 @@ class GrantTest(unittest.TestCase):
         self.dir.write(action="ticket.release", plan_commit="abc1234")
         self.refused(lambda: self.dir.claim(action="ticket.release", plan_commit="def5678"))
 
+    def test_a_release_grant_cannot_be_replayed_without_its_commit(self):
+        # A grant made for a release of one plan commit is refused when the call names no
+        # commit, and a release grant without a commit is refused for a call that names one.
+        self.dir.write(action="ticket.release", plan_commit="abc1234")
+        self.refused(lambda: self.dir.claim(action="ticket.release", plan_commit=None))
+        self.assertEqual(self.dir.leftovers(), [], "the refused grant is used up")
+        self.refused(lambda: self.dir.claim(action="ticket.release", plan_commit="abc1234"))
+        self.dir.write(action="ticket.release")
+        self.refused(lambda: self.dir.claim(action="ticket.release", plan_commit="abc1234"))
+
     def test_a_symlinked_grant_is_refused(self):
         target = self.dir.write("f" * 32)
         os.symlink(target, self.dir.path / f"{GRANT}.json")

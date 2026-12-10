@@ -57,7 +57,7 @@ const request = (extra = {}) => ({ name: 'ticket.plan', ticket: 'SPEC-ab12', key
 
 test('an action body takes a ticket, a UUID key and an optional plan commit, nothing else', () => {
   const body = (doc) => Buffer.from(JSON.stringify(doc));
-  assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY })),
+  assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY }), 'ticket.plan'),
     { ok: true, ticket: 'SPEC-ab12', key: KEY, planCommit: null });
   assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'abc1234' }), 'ticket.release').planCommit, 'abc1234');
   assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'abc1234' }), 'ticket.plan').ok, false,
@@ -65,9 +65,13 @@ test('an action body takes a ticket, a UUID key and an optional plan commit, not
   for (const doc of [{ ticket: '../x', idempotency_key: KEY }, { ticket: 'SPEC-ab12', idempotency_key: 'x' },
     { ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'HEAD' }, { ticket: 'SPEC-ab12', idempotency_key: KEY, command: 'x' },
     [], null]) {
-    assert.equal(parseActionBody(body(doc)).ok, false, JSON.stringify(doc));
+    assert.equal(parseActionBody(body(doc), 'ticket.release').ok, false, JSON.stringify(doc));
   }
-  assert.equal(parseActionBody(Buffer.from('{')).ok, false);
+  assert.equal(parseActionBody(Buffer.from('{'), 'ticket.plan').ok, false);
+  for (const name of [undefined, '', 'Ticket.plan', 'run']) {
+    assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'abc1234' }), name).ok, false,
+      `no default name: ${name}`);
+  }
 });
 
 test('a repeated key within ten minutes returns the same action and calls nothing', () => {

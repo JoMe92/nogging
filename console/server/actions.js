@@ -39,12 +39,15 @@ export function sessionHash(sessionId) {
 }
 
 /**
- * The fields of an action request, or a refusal. Only the known keys are accepted.
+ * The fields of an action request, or a refusal. Only the known keys are accepted, and only
+ * `ticket.release` takes a plan commit. The action name is required: there is no default.
  * @param {Buffer | null} body
+ * @param {string} name the action name from the path
  * @returns {{ok: true, ticket: string, key: string, planCommit: string | null}
  *         | {ok: false, code: string, message: string}}
  */
-export function parseActionBody(body, name = 'ticket.release') {
+export function parseActionBody(body, name) {
+  if (typeof name !== 'string' || !ACTION_NAME.test(name)) return bad('an action needs its name');
   let doc;
   try {
     doc = JSON.parse(body ? body.toString('utf8') : '');
