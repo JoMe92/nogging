@@ -24,6 +24,17 @@ and GitHub Releases for that history.
   confirmed, a banner after 30 seconds of silence, and reconnects by itself; polling pauses while
   live data flows. See `docs/console.md`. (SPEC-tbzg)
 
+### Fixed
+
+- `nogg api version`, and with it `nogg console`, works in an installed repository: it
+  reported a `source_error` there because it read a `package.json` that only Nogging's own
+  checkout has, and in a repository with a `package.json` of its own it would have named
+  that project's version. It now names the version the installer recorded.
+  `scripts/packed-console.test.sh` packs Nogging, installs it with `init` and starts the
+  Console there without `node_modules`; `docs/console.md` opens with the path from a fresh
+  install to a phone, and README.md and the docs index link the Console and its API.
+  (SPEC-yxro)
+
 ## [3.7.0] - 2026-12-10
 
 ### Fixed

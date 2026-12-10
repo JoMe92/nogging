@@ -6,8 +6,20 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console arrives in steps. This page has one heading per part; a part that has not
-arrived yet says so.
+The Console is read-only: it shows sessions, their output and how launches are routed, and
+it cannot start, stop or type into anything. From a fresh install to a phone:
+
+1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
+   link it prints (Start, Login).
+2. Check the overview against `./scripts/nogg session list`; open a session and the
+   Agents page (Overview, Live, Session, Agents).
+3. To reach it from a phone, enable it once on a private address, such as the host's
+   Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
+   run `./scripts/nogg console login --bind <address>` and open that link on the phone
+   (Network, Service).
+
+The Console needs Node.js 18 or newer and nothing else: `init` and `update` install
+`console/` with the rest of Nogging, and no `npm install` is needed.
 
 ## Start
 
