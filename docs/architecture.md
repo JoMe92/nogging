@@ -395,7 +395,11 @@ fails). A commit is a writer commit when `NOGGING_WRITER` is `planning` or
 `Nogging-Writer: sync` trailer. The two forms are exact parity: the
 environment variable is convenient locally, the trailer travels inside the
 commit object so CI applies the identical rule from the pushed history alone. A
-writer commit still needs a Conventional subject. The rejection names the rule
+writer commit still needs a Conventional subject. A Dependabot dependency
+update is also exempt from the Beads-ID token: its subject starts with
+`chore(deps` and its body carries Dependabot's own
+`Signed-off-by: dependabot[bot] <support@github.com>` trailer (nothing else
+qualifies). The rejection names the rule
 and both exemption forms. This is proof at the result: execution work that
 touched `openspec/` cannot land without either a Beads ID that ties it to
 claimed work or the writer exemption the boundary governs. The token is checked

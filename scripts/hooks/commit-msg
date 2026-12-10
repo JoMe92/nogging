@@ -39,6 +39,18 @@ fi
 # too: commits made before the Nogging rename are immutable history, and a PR
 # range that crosses the rename point (e.g. develop -> main) must still
 # recognize them as the valid writer commits they were when made.
+#
+# Dependabot exemption: a dependency-update commit by dependabot[bot] cannot name
+# a Bead. It is recognised from the message alone (so CI needs no extra input):
+# the subject starts with `chore(deps` (covers `chore(deps)` and
+# `chore(deps-dev)`) and the body carries Dependabot's own
+# `Signed-off-by: dependabot[bot] <support@github.com>` trailer. The
+# Conventional subject requirement above still applies; nothing else is exempt.
+dependabot_trailer='(^|'$'\n'')Signed-off-by: dependabot\[bot\] <support@github\.com>[[:space:]]*($|'$'\n'')'
+if [[ "$message" == "chore(deps"* ]] && [[ "$body" =~ $dependabot_trailer ]]; then
+  exit 0
+fi
+
 writer="${NOGGING_WRITER:-${SPECFORGE_WRITER:-}}"
 trailer='(^|'$'\n'')[Nn]ogging-[Ww]riter:[[:space:]]*(planning|sync)[[:space:]]*($|'$'\n'')'
 legacy_trailer='(^|'$'\n'')[Ss]pec[Ff]orge-[Ww]riter:[[:space:]]*(planning|sync)[[:space:]]*($|'$'\n'')'
