@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/check-test-integrity on temporary repositories: the exit code and the
 # report for a deleted test, a move, a justified removal and an unresolvable base.
+# Also runs the per-language detection cases in lib/testing_diff_test.py.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -14,6 +15,8 @@ check() { # <description> <test-expr...>
   if "$@"; then echo "ok   - $desc"; else echo "FAIL - $desc"; fail=1; fi
 }
 git_() { git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
+
+check "the testing_diff unit cases pass" env PYTHONDONTWRITEBYTECODE=1 python3 "$root/scripts/lib/testing_diff_test.py"
 
 repo="$work/repo"
 git init -q -b main "$repo"
