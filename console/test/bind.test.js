@@ -88,7 +88,7 @@ test('only a link-local IPv6 address takes a zone', () => {
   refused('fd00::1%eth0', /zone/);
 });
 
-test('a non-loopback bind asks the caller gate; loopback never does', async () => {
+test('a non-loopback bind asks the verdict; loopback never does', async () => {
   let asked = 0;
   const verdict = (answer) => async () => { asked += 1; return answer; };
   assert.deepEqual(await authorizeBind(accepted('127.0.0.1'), verdict({ ok: false, reason: 'x' })), { ok: true, gate: null });
