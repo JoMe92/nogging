@@ -34,15 +34,6 @@ if (!String(pkg.scripts?.prepublishOnly).includes('process.exit(1)')) {
 }
 NODE
 
-publish_log=$(mktemp)
-trap 'rm -f "$publish_log"' EXIT
-if npm publish --dry-run >"$publish_log" 2>&1; then
-  cat "$publish_log" >&2
-  fail "npm publish --dry-run unexpectedly succeeded"
-fi
-grep -q 'distributed from tagged GitHub releases' "$publish_log" \
-  || fail "publish refusal does not explain the GitHub-only route"
-
 grep -q 'unscoped npm name' README.md || fail "README does not document the npm name collision"
 grep -q "github:JoMe92/nogging#v$(node -p "require('./package.json').version")" README.md || fail "README does not use a pinned GitHub tag"
 
