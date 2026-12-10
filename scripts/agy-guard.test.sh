@@ -25,6 +25,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (linked / 'openspec').mkdir()
     (linked / 'alias').symlink_to(main / 'openspec', target_is_directory=True)
     (linked / 'alias with spaces').symlink_to(main / 'openspec', target_is_directory=True)
+    (main / '.nogging/state/console/grants').mkdir(parents=True)
+    console_alias = linked / 'console-alias'
+    console_alias.symlink_to(main / '.nogging/state/console', target_is_directory=True)
     env = {k:v for k,v in os.environ.items() if not k.startswith(('NOGG_', 'NOGGING_'))}
     env['NOGG_SESSION_WORKING_DIR'] = str(linked)
     def run(name, args, expected, raw=None):
@@ -58,6 +61,17 @@ with tempfile.TemporaryDirectory() as tmp:
         run('multi_replace_file_content', {}, 'deny')
         run('unknown_tool', {}, 'deny')
         run('tool;reboot', {}, 'deny')  # a hostile tool name is denied (and sanitised in the reason)
+        # The Console state directory is closed to agents at both levels (console-tickets Decision 5).
+        run('write_to_file', {'TargetFile':'.nogging/state/console/grants/x.json', 'CodeContent':'{}'}, 'deny')
+        run('write_to_file', {'TargetFile':str(main / '.nogging/state/console/grants/x.json')}, 'deny')
+        run('view_file', {'AbsolutePath':str(main / '.nogging/state/console/secret')}, 'deny')
+        run('list_dir', {'DirectoryPath':str(console_alias)}, 'deny')
+        run('view_file', {'AbsolutePath':str(linked / 'normal')}, yes)
+        run('write_to_file', {'TargetFile':str(linked / 'notes.md'), 'CodeContent':'deny .nogging/state/console/'}, yes)
+        for command in ('cat .nogging/state/console/secret', 'cd .nogging && cat state/console/secret',
+                        'cat console-alias/secret', f'head -c 32 {main}/.nogging/state/console/secret'):
+            shell(command, 'deny')
+        shell('ls .nogging/state/sessions', yes)
         run('search_web', {'query': 'valid search query'}, yes)
         run('search_web', {'query': ''}, 'deny')
         run('read_url_content', {'Url':'https://example.com'}, yes)

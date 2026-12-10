@@ -19,7 +19,13 @@
       "Bash(curl:*)",
       "Bash(wget:*)",
       "Bash(gh:*)",
-      "WebFetch"
+      "WebFetch",
+      "Read(**/.nogging/state/console/**)",
+      "Read(//**/.nogging/state/console/**)",
+      "Edit(**/.nogging/state/console/**)",
+      "Edit(//**/.nogging/state/console/**)",
+      "Write(**/.nogging/state/console/**)",
+      "Write(//**/.nogging/state/console/**)"
     ],
     "additionalDirectories": []
   }
