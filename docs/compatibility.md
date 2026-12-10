@@ -60,7 +60,8 @@ level.
 ## Evidence policy
 
 Pull requests run the newest supported Node (22) with the runner's default
-Python 3. Pushes to `main` also run the oldest pair, Node 18 and Python 3.9. The
+Python 3. Pushes to `main` also run the oldest pair, Node 18 and Python 3.9, on
+an Ubuntu 24.04 runner (the newer default image ships no Python 3.9). The
 versions in between are not run in CI. The main workflow covers Ubuntu x86_64;
 the release-candidate acceptance report supplies real-backend,
 aarch64, tmux, systemd, and agent-path evidence. If that evidence is missing,

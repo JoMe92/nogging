@@ -1,8 +1,10 @@
 name: Nogging validation
+# A merge into develop was already validated as its pull request, so only main
+# runs again on push (that is also where the oldest-runtime job runs).
 on:
   pull_request:
   push:
-    branches: [main, develop]
+    branches: [main]
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,6 +25,7 @@ jobs:
       - run: npm ci
       - run: node bin/cli.js --help
       - run: npx openspec validate --all
+      # Runs the suites in parallel, one per CPU (NOGG_TEST_JOBS=1 for serial).
       - run: scripts/test
       - run: scripts/acceptance.sh --mechanical
       - name: Credential pattern scan
@@ -73,7 +76,8 @@ jobs:
         continue-on-error: true
 
   compatibility-oldest:
-    runs-on: ubuntu-latest
+    # Pinned: setup-python has no Python 3.9 build for ubuntu-26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     timeout-minutes: 15
     steps:

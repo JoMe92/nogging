@@ -34,6 +34,20 @@ and GitHub Releases for that history.
   Console there without `node_modules`; `docs/console.md` opens with the path from a fresh
   install to a phone, and README.md and the docs index link the Console and its API.
   (SPEC-yxro)
+### Changed
+
+- `scripts/test` runs the suites in parallel, one per CPU by default (`--jobs <n>` or
+  `NOGG_TEST_JOBS=<n>`; `1` is the old serial run). Each suite's output is printed whole when
+  it ends; names, `PASS`/`FAIL` lines, summary, exit code and `--timings` stay the same. A suite
+  that must run alone marks itself `# nogg-test: serial`. See `docs/testing-policy.md`.
+  (SPEC-kxky)
+- CI no longer runs a second time when a pull request merges into `develop`; pushes to `main`
+  still run. (SPEC-kxky)
+
+### Fixed
+
+- The CI oldest-runtime job (Node 18, Python 3.9) runs on `ubuntu-24.04`, since the newer
+  default runner image has no Python 3.9. (SPEC-kxky, SPEC-quj7)
 
 ## [3.7.0] - 2026-12-10
 

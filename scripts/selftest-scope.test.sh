@@ -158,6 +158,66 @@ check "and that is no failure" test "$rc" -eq 0
 in_only env NOGG_SELFTEST=1 scripts/test --only scripts/shipped.test.sh >/dev/null 2>&1
 check "NOGG_SELFTEST=1 still opts in" test "$(ran "$only")" = "shipped.test.sh "
 
+# --- parallel runs: --jobs / NOGG_TEST_JOBS ---------------------------------------
+par="$work/parallel"
+mkdir -p "$par/scripts/lib"
+cp "$root/scripts/test" "$par/scripts/test"
+cp "$root/scripts/lib/test-env.sh" "$par/scripts/lib/test-env.sh"
+git -C "$par" init -q
+# a and b each print a line, wait (bounded) until the other has started, then
+# print a second line: they pass only side by side, and unbuffered output would
+# interleave. c fails; z asks to run alone and checks nothing else still runs.
+pair() { # <self> <other>
+  cat >"$par/scripts/$1.test.sh" <<EOF
+#!/usr/bin/env bash
+cd "\$(dirname "\$0")/.."
+echo "$1 first"
+: >"started.$1"; echo "$1" >>ran.log
+for _ in \$(seq 1 "\${PAIR_TRIES:-200}"); do [[ -e started.$2 ]] && break; sleep 0.05; done
+[[ -e started.$2 ]] || { echo "$1 never saw $2"; exit 1; }
+echo "$1 second"
+EOF
+}
+pair a b
+pair b a
+printf '#!/usr/bin/env bash\necho c out\nexit 3\n' >"$par/scripts/c.test.sh"
+cat >"$par/scripts/z.test.sh" <<'EOF'
+#!/usr/bin/env bash
+# nogg-test: serial
+cd "$(dirname "$0")/.."
+echo z >>ran.log
+EOF
+in_par() { (cd "$par" && rm -f ran.log started.*; "$@"); }
+
+rc=0; out=$(in_par scripts/test --jobs 3 --timings "$work/par.tsv" 2>&1) || rc=$?
+check "--jobs runs tests side by side" grep -q "^PASS - scripts/a.test.sh" <<<"$out"
+check "and both of a pair pass" grep -q "^PASS - scripts/b.test.sh" <<<"$out"
+check "a parallel failure still fails the run" test "$rc" -eq 1
+check "with the failing test named" grep -q "^FAIL - scripts/c.test.sh" <<<"$out"
+check "and its output kept" grep -q "^c out$" <<<"$out"
+check "and the same summary" grep -q "^Nogging: script tests failed" <<<"$out"
+check "each test's output is printed whole" python3 - "$out" <<'PY2'
+import sys
+lines = sys.argv[1].splitlines()
+for name in "ab":
+    start = lines.index(f"=== scripts/{name}.test.sh")
+    assert lines[start + 1:start + 4] == [f"{name} first", f"{name} second", f"PASS - scripts/{name}.test.sh"], lines
+PY2
+check "a serial test runs after the parallel batch" test "$(tail -n 1 "$par/ran.log")" = z
+check "--timings writes every test once, in name order" \
+  test "$(cut -f2 "$work/par.tsv" | tr '\n' ' ')" = "scripts/a.test.sh scripts/b.test.sh scripts/c.test.sh scripts/z.test.sh "
+rm "$par/scripts/c.test.sh"
+rc=0; out=$(in_par env NOGG_TEST_JOBS=2 scripts/test 2>&1) || rc=$?
+check "NOGG_TEST_JOBS sets the width" test "$rc" -eq 0
+check "and a green parallel run says so" grep -q "^Nogging: all script tests passed" <<<"$out"
+rc=0; out=$(in_par env NOGG_TEST_JOBS=1 PAIR_TRIES=1 scripts/test 2>&1) || rc=$?
+check "NOGG_TEST_JOBS=1 runs one test at a time" grep -q "a never saw b" <<<"$out"
+check "so a test that needs a partner fails there" test "$rc" -eq 1
+rc=0; out=$(in_par scripts/test --jobs 0 2>&1) || rc=$?
+check "--jobs 0 is a usage error" test "$rc" -eq 2
+rc=0; out=$(in_par env NOGG_TEST_JOBS=many scripts/test 2>&1) || rc=$?
+check "a non-numeric NOGG_TEST_JOBS is a usage error" test "$rc" -eq 2
+
 if [[ $fail -ne 0 ]]; then
   echo "selftest scope checks failed" >&2
   exit 1

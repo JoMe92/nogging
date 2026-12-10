@@ -16,7 +16,8 @@ a release candidate or a final release.
 ## Steps
 
 1. **Confirm `develop` is ready.** Every change intended for this release is
-   merged, `scripts/test` is green, and CI is green on `develop`.
+   merged, `scripts/test` is green, and CI was green on the pull request of
+   each merge (a push to `develop` runs no second CI pass).
 
 2. **Move `CHANGELOG.md`'s `[Unreleased]` section under the new version.**
    Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (or
