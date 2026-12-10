@@ -82,6 +82,23 @@ assert want_wt not in bare and want_res not in bare, bare
 m.prepare_codex_bead_roots('SPEC-abc1')
 assert Path(want_wt).is_dir() and Path(want_res).is_dir()
 print('ok - roots are created empty for the sandbox to bind, and absent without a Bead')
+# two Beads get disjoint roots; a traversal-shaped id or a symlinked root is refused
+one = set(m.codex_bead_roots('SPEC-abc1')) - set(m.codex_bead_roots('SPEC-abc2'))
+assert one == {want_wt}, one
+for bad in ('../x', 'a/b', '..', '', '.hidden'):
+    try: m.codex_writable_roots(linked, (), bad) if bad else m.codex_bead_roots(bad)
+    except RuntimeError as exc: assert 'plain Bead ID' in str(exc), exc
+    else: raise AssertionError(f'bead id accepted: {bad!r}')
+(work / 'elsewhere').mkdir()
+(root.parent / f'{root.name}-spec-link').symlink_to(work / 'elsewhere', target_is_directory=True)
+try: m.codex_bead_roots('SPEC-link')
+except RuntimeError as exc: assert 'symlink' in str(exc), exc
+else: raise AssertionError('symlinked root accepted')
+try: m.implementation_worktree('SPEC-link', 'fix/x', str(root.parent / f'{root.name}-spec-link'))
+except RuntimeError as exc: assert 'symlink' in str(exc), exc
+else: raise AssertionError('symlinked worktree location accepted')
+print('ok - disjoint roots per Bead; traversal ids and symlinked roots are refused')
+(root.parent / f'{root.name}-spec-link').unlink()
 # a read-only state write is explained, with the path, the sandbox and the next step
 import errno
 class ReadOnlyDir:
@@ -94,6 +111,7 @@ except RuntimeError as exc:
 else: raise AssertionError('EROFS not explained')
 assert m.read_only_error(OSError(errno.ENOENT, 'x')) is None
 spec = str(m.read_only_message(root / 'openspec/changes/x/tasks.md'))
+assert str(root / 'openspec') in spec, spec
 assert 'planning session' in spec and 'discovery' in spec, spec
 print('ok - a read-only state write is explained')
 PY

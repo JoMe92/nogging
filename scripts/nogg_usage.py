@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -1362,10 +1363,10 @@ class Reservations:
                 if exc.errno != errno.EROFS:
                     raise
                 raise RuntimeError(
-                    f'cannot write {exc.filename or self.root}: the file system is read-only here, so this '
+                    f'cannot write {shlex.quote(str(exc.filename or self.root))}: the file system is read-only here, so this '
                     "path lies outside the session's writable roots (its sandbox). Next step: ask the "
                     'operator to run the command or to grant the path, or signal blocked naming it: '
-                    f'`./scripts/nogg session signal blocked "read-only file system: {exc.filename or self.root}"`.'
+                    f'`./scripts/nogg session signal blocked "read-only file system: {shlex.quote(str(exc.filename or self.root))}"`.'
                 ) from exc
         with os.fdopen(lock_fd, 'r' if readonly else 'a+') as lock:
             if not readonly:

@@ -294,6 +294,12 @@ read-only message that names the path, says it lies outside the sandbox and
 gives the next step (ask the operator, or signal blocked naming the path).
 Antigravity has no validated sandbox and gets no new root.
 
+The shared Git common directory stays writable in every sandboxed Codex
+session, because a linked worktree cannot commit without it. That means such a
+session can also change other worktrees' refs, hooks and config. The roots
+above narrow the working files, not the repository metadata; the mount fence
+for `openspec/` and the commit hooks remain the boundaries for that metadata.
+
 ## The dashboard
 
 `nogg dashboard` is optional and read-only. It binds to a literal private address,
