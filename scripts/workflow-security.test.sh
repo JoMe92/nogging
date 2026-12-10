@@ -21,7 +21,7 @@ for gate in 'Credential pattern scan' 'Markdown relative-link validation' \
 done
 
 # Job shape of the workflow. Protects the CI requirements: one run per
-# pull-request push, one required job, advisory dependency findings, the
+# pull-request push and none again for the develop merge, one required job, advisory dependency findings, the
 # mechanical acceptance subset, and the oldest runtimes on main.
 python3 - "$workflow" <<'PY' || fail "workflow shape is wrong"
 import re, sys
@@ -32,8 +32,8 @@ def need(ok, message):
         raise SystemExit(f"workflow: {message}")
 
 head, jobs_text = text.split("\njobs:\n", 1)
-need("\non:\n  pull_request:\n  push:\n    branches: [main, develop]\n" in head,
-     "triggers are not pull_request plus push to main and develop")
+need("\non:\n  pull_request:\n  push:\n    branches: [main]\n" in head,
+     "triggers are not pull_request plus push to main (a develop push repeats its pull request)")
 need("\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
      "  cancel-in-progress: true\n" in head, "superseded runs are not cancelled")
 need("matrix" not in text, "a version matrix is back")
@@ -70,6 +70,8 @@ for needle in ("scripts/check-branch-name", "scripts/hooks/commit-msg",
     need(advisory not in step("invariants", needle), f"{needle!r} must fail the build")
 need("if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"
      in jobs["compatibility-oldest"], "the oldest pair must run on pushes to main only")
+need("\n    runs-on: ubuntu-24.04\n" in "\n" + jobs["compatibility-oldest"],
+     "the oldest pair needs an image that still has Python 3.9 (not ubuntu-latest)")
 for needle in ("node-version: 18", "python-version: '3.9'", "run: npm ci",
                "scripts/cli.test.sh", "scripts/nogg.test.sh"):
     step("compatibility-oldest", needle)
