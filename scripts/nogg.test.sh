@@ -1099,6 +1099,10 @@ grep -qF 'sentinel' "$work/twb-guard.err" \
   && echo "ok   - twb-guard: the block names the sentinel" \
   || { echo "FAIL - twb-guard: block reason did not mention the sentinel"; cat "$work/twb-guard.err"; fail=1; }
 
+run_guard "$root/openspec/project.md" || true; [[ "$grc" -eq 2 ]] \
+  && echo "ok   - twb-guard: guard blocks an absolute openspec/ path too" \
+  || { echo "FAIL - twb-guard: guard allowed an absolute openspec/ path (rc=$grc)"; cat "$work/twb-guard.err"; fail=1; }
+
 run_guard "scripts/whatever.sh" || true; [[ "$grc" -eq 0 ]] \
   && echo "ok   - twb-guard: a write outside openspec/ is never touched" \
   || { echo "FAIL - twb-guard: guard blocked a non-openspec write (rc=$grc)"; fail=1; }

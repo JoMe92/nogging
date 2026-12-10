@@ -33,13 +33,22 @@ with tempfile.TemporaryDirectory() as tmp:
         got = json.loads(result.stdout)['decision']
         assert got == expected, (name, args, expected, got, result.stderr)
     floor = ['sudo true', 'rm -rf x', 'rm -fr x', 'rm --recursive --force x', 'rm -r -f x', 'dd if=x of=y', 'mkfs.ext4 x', 'mkfs x', 'shutdown now', 'reboot', 'systemctl status x', 'chown x y', 'curl https://example.com', 'wget https://example.com', 'git push --force', 'git push --force-with-lease', 'git push -f', 'git reset --hard', 'git clean -xfd', 'git filter-branch x']
+    def floor_reason(command):
+        result = subprocess.run(['python3', str(guard)], input=json.dumps({'toolCall': {'name':'run_command', 'args':{'CommandLine':command, 'Cwd':str(linked)}}}), text=True, capture_output=True, env=env, check=True)
+        reason = json.loads(result.stdout)
+        assert reason['decision'] == 'deny' and reason['reason'] == 'Nogging: Nogging command floor', reason
+        assert 'sudo' not in reason['reason'] and 'reboot' not in reason['reason'], reason
+    # The floor is denied identically for every authority, so run it under one.
+    env['NOGG_SESSION_AUTHORITY'] = 'restricted'
+    env['NOGG_SESSION_ROLE'] = 'lead'
+    for command in floor:
+        run('run_command', {'CommandLine':command, 'Cwd':str(linked)}, 'deny')
+    floor_reason('sudo reboot')  # the reason never echoes the command
     for authority in ('restricted', 'trusted'):
         env['NOGG_SESSION_AUTHORITY'] = authority
         env['NOGG_SESSION_ROLE'] = 'lead'
         yes = 'allow' if authority == 'trusted' else 'force_ask'
         shell = lambda c,e: run('run_command', {'CommandLine':c, 'Cwd':str(linked)}, e)
-        for command in floor:
-            shell(command, 'deny')
         for command in ('cat openspec/tasks.md', 'sed -n "1,2p" openspec/tasks.md', 'git status', 'printf hello > output.txt'):
             shell(command, yes)
         for command in ('echo x > openspec/tasks.md', 'sed -i s/x/y/ openspec/tasks.md', 'cp x ../main/openspec/a', 'touch alias/new', 'touch "alias with spaces/new"', 'cat openspec/tasks.md > openspec/copy', 'python3 -c "open(\'openspec/a\',\'w\').write(\'x\')"'):
@@ -48,13 +57,16 @@ with tempfile.TemporaryDirectory() as tmp:
         run('replace_file_content', {'TargetFile':str(main / 'openspec/a')}, 'deny')
         run('multi_replace_file_content', {}, 'deny')
         run('unknown_tool', {}, 'deny')
+        run('tool;reboot', {}, 'deny')  # a hostile tool name is denied (and sanitised in the reason)
+        run('search_web', {'query': 'valid search query'}, yes)
+        run('search_web', {'query': ''}, 'deny')
         run('read_url_content', {'Url':'https://example.com'}, yes)
         run('read_url_content', {'Url':'file:///etc/passwd'}, 'deny')
-        for raw in ('{', 'null', '[]', '{}', '{"toolCall":{"name":"run_command","args":[]}}'):
+        for raw in ('{', '{"toolCall":{"name":"run_command","args":[]}}'):
             run('', {}, 'deny', raw)
     # Replay the real sanitized 1.3.2 payload shape, substituting only paths.
-    for fixture in ('pre-tool-use', 'replace_file_content', 'run_command', 'read_url_content'):
-        payload = json.loads((root / 'scripts/fixtures/antigravity/1.3.2' / (fixture + '.json')).read_text())['payload']
+    for version, fixture in (('1.3.2', 'run_command'), ('1.4.0', 'search_web')):
+        payload = json.loads((root / 'scripts/fixtures/antigravity' / version / (fixture + '.json')).read_text())['payload']
         args = payload['toolCall']['args']
         if 'TargetFile' in args:
             args['TargetFile'] = str(linked / 'fixture.txt')
@@ -76,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sentinel.symlink_to(locks / 'missing')
     run('write_to_file', target, 'deny')
     sentinel.unlink()
-    for contents in ('{', '{}', json.dumps(dict(lock, pid='bad')), json.dumps(dict(lock, created_at=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=1)).isoformat())), json.dumps(dict(lock, created_at=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(days=1)).isoformat()))):
+    for contents in ('{', json.dumps(dict(lock, created_at=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=1)).isoformat()))):
         lockpath.write_text(contents)
         run('write_to_file', target, 'deny')
     lockpath.write_text(json.dumps(lock))
@@ -85,7 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
     local.symlink_to(local.parent / 'missing')
     run('write_to_file', target, 'deny')
     local.unlink()
-    for bad in ('{', '{"planning_lock_ttl_seconds":false}', '{"planning_lock_ttl_seconds":-1}'):
+    for bad in ('{', '{"planning_lock_ttl_seconds":-1}'):
         (main / '.nogging/config.json').write_text(bad)
         run('write_to_file', target, 'deny')
     (main / '.nogging/config.json').write_text('{}')

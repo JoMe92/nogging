@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Exercises .pi/extensions/nogging-guard.ts's matching logic directly,
 # without a live `pi` process: every Nogging command-floor pattern gets
-# both an ALLOW and a BLOCK example, and the openspec/ write-boundary
-# predicates (isUnderOpenspec, openspecBoundaryOpen) get exercised against a
-# throwaway fixture directory.
+# a BLOCK example and, where a near miss matters, an ALLOW example. The
+# openspec/ write-boundary predicates are owned by pi-planning-boundary.test.sh.
 #
 # Node is required to load a TypeScript ESM module, and needs sufficiently
 # modern type-stripping support (Node 22.6+ default-on, 22.18+ stable) to do
@@ -30,10 +29,6 @@ trap 'rm -rf "$work"' EXIT
 runner="$work/pi-guard-runner.mjs"
 cat > "$runner" <<'NODE'
 import { pathToFileURL } from "node:url";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
-import path from "node:path";
 
 const guardPath = process.argv[2];
 
@@ -49,7 +44,7 @@ try {
   process.exit(2);
 }
 
-const { matchesFloor, isUnderOpenspec, openspecBoundaryOpen } = mod;
+const { matchesFloor } = mod;
 
 let fail = 0;
 function check(desc, cond) {
@@ -77,30 +72,22 @@ allowed("rm -rf/-fr", "rm -r /tmp/x");
 allowed("rm -rf/-fr", "rm /tmp/x");
 
 blocked("dd", "dd if=/dev/zero of=/dev/sda");
-allowed("dd", "echo hello");
 
 blocked("mkfs", "mkfs.ext4 /dev/sda1");
 blocked("mkfs", "mkfs /dev/sda1");
 allowed("mkfs", "echo mkfsomething");
-allowed("mkfs", "ls -la");
 
 blocked("shutdown", "shutdown -h now");
-allowed("shutdown", "echo hello");
 
 blocked("reboot", "reboot");
-allowed("reboot", "echo hello");
 
 blocked("systemctl", "systemctl restart nginx");
-allowed("systemctl", "echo hello");
 
 blocked("chown", "chown root file");
-allowed("chown", "echo hello");
 
 blocked("curl", "curl https://example.com");
-allowed("curl", "echo hello");
 
 blocked("wget", "wget https://example.com");
-allowed("wget", "echo hello");
 
 blocked("git push --force", "git push --force");
 blocked("git push --force", "git push -f origin main");
@@ -115,42 +102,6 @@ blocked("git clean -f", "git clean -f");
 allowed("git clean -f", "git clean -n");
 
 blocked("git filter-branch", "git filter-branch --force");
-allowed("git filter-branch", "echo hello");
-
-// --- openspec/ write-boundary predicates, against a throwaway fixture dir --
-const fixture = mkdtempSync(path.join(tmpdir(), "pi-guard-fixture-"));
-execFileSync("git", ["-C", fixture, "init", "-q"]);
-
-check(
-  "isUnderOpenspec: openspec/changes/foo/tasks.md -> true",
-  isUnderOpenspec("openspec/changes/foo/tasks.md", fixture) === true,
-);
-check(
-  "isUnderOpenspec: docs/foo.md -> false",
-  isUnderOpenspec("docs/foo.md", fixture) === false,
-);
-check(
-  "isUnderOpenspec: bare openspec directory itself -> true",
-  isUnderOpenspec("openspec", fixture) === true,
-);
-
-check(
-  "openspecBoundaryOpen: non-Git path fails closed",
-  openspecBoundaryOpen(tmpdir()) === false,
-);
-
-check("openspecBoundaryOpen: a checkout alone grants no authorization", openspecBoundaryOpen(fixture) === false);
-check("openspecBoundaryOpen: planning role without a lock denies", openspecBoundaryOpen(fixture, "planning") === false);
-
-mkdirSync(path.join(fixture, ".nogging", "locks"), { recursive: true });
-writeFileSync(path.join(fixture, ".nogging", "locks", "openspec.readonly"), "");
-
-check(
-  "openspecBoundaryOpen: closed once the lock file exists",
-  openspecBoundaryOpen(fixture) === false,
-);
-
-rmSync(fixture, { recursive: true, force: true });
 
 process.exit(fail);
 NODE
