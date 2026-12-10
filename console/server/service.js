@@ -1,10 +1,13 @@
-// The always-on user service (design Decision 4, TASK-CON-008):
+// The always-on user service (design Decisions 4 and 12, TASK-CON-008 and TASK-CON-011):
 //
-//   service enable [--bind <addr>] [--port N]   an operator act at a login terminal: checks the
-//                                               address, records it in the Console state, writes
-//                                               the unit and runs `systemctl --user enable --now`
-//   service disable                             stops and disables the unit, removes it and the record
-//   service status                              the unit state and the recorded address
+//   service enable [--bind <addr>] [--port N]   an act of the operator at a login terminal or of
+//                                               the Orchestration Agent: checks the address,
+//                                               records it in the Console state, writes the unit
+//                                               and runs `systemctl --user enable --now`
+//   service disable                             the same two classes: stops and disables the
+//                                               unit, removes it and the record
+//   service status                              open to every caller, read-only: the unit state,
+//                                               the recorded address, the last five audit lines
 //   service run                                 what the unit starts: serves exactly the recorded
 //                                               address, only inside the unit's own cgroup
 //
@@ -16,6 +19,7 @@ import {
 import { basename, isAbsolute, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { checkBind } from './bind.js';
+import { appendAudit, auditTail } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
 
 export const RECORD_FILE = 'service.json';
@@ -155,7 +159,8 @@ function writeUnit(dir, name, text) {
  * @property {NodeJS.ProcessEnv} env
  * @property {(line: string) => void} out
  * @property {boolean} isTTY whether standard output is a terminal
- * @property {() => Promise<{ok: boolean, reason: string}>} verdict the operator-terminal verdict
+ * @property {() => Promise<{ok: boolean, reason: string, class: string, name: string | null}>} gate
+ *   the caller gate (bin/nogg-console.js callerGate): admits `operator` and `orchestrator`
  * @property {() => Promise<any>} caller `nogg api caller`'s data
  * @property {(args: string[]) => Promise<{status: number | null, stdout: string, stderr: string}>} systemctl
  * @property {() => number} now
@@ -179,17 +184,30 @@ async function unitState(ctx, unit) {
   return { enabled: await word('is-enabled'), active: await word('is-active') };
 }
 
+/** The caller gate's answer, or a ServiceRefused naming the refused class. */
+async function admit(ctx, command) {
+  let gate;
+  try {
+    gate = await ctx.gate();
+  } catch (error) {
+    gate = { ok: false, reason: error.message };
+  }
+  if (!gate.ok) throw new ServiceRefused(`refusing ${command}: ${gate.reason}`);
+  return gate;
+}
+
 /**
- * `service enable`: refuse unless standard output is a terminal and `nogg api caller` reports an
- * operator terminal, and unless the address is in the private list; then record the address,
- * write the unit and enable it now.
+ * `service enable`: refuse unless the caller gate admits the caller class `operator` with
+ * standard output a terminal, or `orchestrator`; and unless the address is in the private list.
+ * Then record the act in the audit file, record the address, write the unit and enable it now.
  * @param {{bind: string, port: number}} options @param {ServiceContext} ctx
  */
 export async function enable({ bind, port }, ctx) {
   const command = '`nogg console service enable`';
-  if (!ctx.isTTY) throw new ServiceRefused(`refusing ${command}: standard output is not a terminal; run it at your own login terminal`);
-  const verdict = await ctx.verdict();
-  if (!verdict.ok) throw new ServiceRefused(`refusing ${command}: ${verdict.reason}; enabling the service is an operator act at a login terminal`);
+  const gate = await admit(ctx, command);
+  if (gate.class === 'operator' && !ctx.isTTY) {
+    throw new ServiceRefused(`refusing ${command}: standard output is not a terminal; run it at your own login terminal`);
+  }
   const allowed = checkBind(bind);
   if (!allowed.ok) throw new ServiceRefused(allowed.message);
   if (port === 0) throw new ServiceRefused(`refusing ${command} --port 0: a service needs a fixed port`);
@@ -198,6 +216,8 @@ export async function enable({ bind, port }, ctx) {
   const dir = unitDir(ctx.env);
   const before = await unitState(ctx, unit);
   const record = { schema: RECORD_SCHEMA, bind: allowed.address, port, unit, at: new Date(ctx.now()).toISOString() };
+  // Recorded before any effect: an act that cannot be recorded does not happen.
+  appendAudit(ctx.stateDir, { act: 'service-enable', class: gate.class, session: gate.name, address: allowed.address, port }, { now: ctx.now });
   writeRecord(ctx.stateDir, record);
   writeUnit(dir, unit, text);
   const hint = `the address is recorded; fix the cause and run \`nogg console service enable\` again, or end it with \`nogg console service disable\``;
@@ -206,7 +226,7 @@ export async function enable({ bind, port }, ctx) {
   if (before.active === 'active') await mustRun(ctx, ['restart', unit], hint);
   const host = allowed.family === 6 ? `[${allowed.address}]` : allowed.address;
   ctx.out(`Enabled ${unit}: the Console serves http://${host}:${port}/ whenever you are logged in, and systemd restarts it when it ends.`);
-  ctx.out(`Log in with a link from \`nogg console login --bind ${allowed.address} --port ${port}\`, run at your own terminal.`);
+  ctx.out(`Log in with a link from \`nogg console login --bind ${allowed.address} --port ${port}\`${gate.class === 'operator' ? ', run at your own terminal' : ''}.`);
   if (!allowed.loopback && !allowed.address.startsWith('100.')) {
     ctx.out('WARNING: this is plain HTTP; anyone who can read this network can read the pages. Prefer a Tailscale address.');
   }
@@ -215,15 +235,12 @@ export async function enable({ bind, port }, ctx) {
 
 /**
  * `service disable`: stop and disable the unit, then remove it and the record. Allowed for the
- * operator and for the Orchestration Agent, never for another supervised session. Nothing
- * enabled is success and changes nothing.
+ * caller classes `operator` and `orchestrator` only, as the caller gate decides. Nothing
+ * enabled is success and changes nothing (and records nothing).
  * @param {object} _options @param {ServiceContext} ctx
  */
 export async function disable(_options, ctx) {
-  const caller = await ctx.caller();
-  if (caller?.supervised !== false && caller?.role !== 'orchestrator') {
-    throw new ServiceRefused('refusing `nogg console service disable` inside a supervised session: only the operator or the Orchestration Agent ends the service');
-  }
+  const gate = await admit(ctx, '`nogg console service disable`');
   const unit = unitName(ctx.root);
   const unitPath = join(unitDir(ctx.env), unit);
   const recordPath = join(ctx.stateDir, RECORD_FILE);
@@ -233,6 +250,11 @@ export async function disable(_options, ctx) {
     ctx.out('The Console service is not enabled; nothing to disable.');
     return false;
   }
+  let recorded = null;
+  try {
+    recorded = readRecord(ctx.stateDir);
+  } catch { /* a refused record still names no address worth recording */ }
+  appendAudit(ctx.stateDir, { act: 'service-disable', class: gate.class, session: gate.name, address: recorded?.bind, port: recorded?.port }, { now: ctx.now });
   if (existsSync(recordPath)) unlinkSync(recordPath); // first: a restart now refuses (exit 78)
   if (loaded) await mustRun(ctx, ['disable', '--now', unit], `the record is gone, so a restart refuses; stop it with \`systemctl --user stop ${unit}\``);
   if (existsSync(unitPath)) unlinkSync(unitPath);
@@ -242,7 +264,8 @@ export async function disable(_options, ctx) {
 }
 
 /**
- * `service status`: the unit's state and the recorded address. Read-only.
+ * `service status`: the unit's state, the recorded address and the last five gated Console acts
+ * of the audit file. Read-only and open to every caller.
  * @param {object} _options @param {ServiceContext} ctx
  */
 export async function status(_options, ctx) {
@@ -256,6 +279,13 @@ export async function status(_options, ctx) {
     where = `the recorded address is refused: ${error.message}`;
   }
   ctx.out(`${unit}: ${state.enabled}, ${state.active}; ${where}`);
+  const acts = auditTail(ctx.stateDir, 5);
+  if (acts.length) {
+    ctx.out('Last gated Console acts (audit.jsonl):');
+    for (const line of acts) ctx.out(`  ${line}`);
+  } else {
+    ctx.out('No gated Console act is recorded.');
+  }
   return { ...state, unit };
 }
 

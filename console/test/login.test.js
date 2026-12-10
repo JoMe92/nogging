@@ -15,9 +15,9 @@ import { openStream } from './helpers/sse.js';
 
 const T0 = Date.UTC(2026, 11, 8, 12, 0, 0);
 const DATA_PATHS = ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/sessions/a', '/api/v1/sessions/a/output'];
-const OPERATOR = { supervised: false, operator_terminal: { ok: true, reason: 'login terminal' } };
-const SUPERVISED = { supervised: true, name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
-const NOT_A_TERMINAL = { supervised: false, operator_terminal: { ok: false, reason: 'not a login terminal' } };
+const OPERATOR = { supervised: false, class: 'operator', operator_terminal: { ok: true, reason: 'login terminal' } };
+const SUPERVISED = { supervised: true, class: 'session', name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
+const NOT_A_TERMINAL = { supervised: false, class: 'unknown', operator_terminal: { ok: false, reason: 'not a login terminal' } };
 
 /** A root whose stub nogg reports `caller` and a state directory inside the root. */
 function rootWith(caller) {
@@ -205,7 +205,7 @@ test('A supervised session gets no link', async () => {
       assert.equal(status, 1);
       assert.equal(code, null);
       assert.doesNotMatch(run.lines.out.join('\n'), /#login=/);
-      assert.match(run.lines.err.join('\n'), /supervised session/);
+      assert.match(run.lines.err.join('\n'), /the caller class is session \(sf-lead-spec-x-1\)/);
     }
     assert.deepEqual(made.codes(), [], 'no code is created');
     assert.equal(existsSync(join(made.stateDir, 'secret')), false, 'nothing is rotated');
@@ -220,7 +220,7 @@ test('a terminal the operator-terminal test refuses gets no link', async () => {
     const { status, code, run } = await login(made, 7480);
     assert.equal(status, 1);
     assert.equal(code, null);
-    assert.match(run.lines.err.join('\n'), /not an operator terminal \(not a login terminal\)/);
+    assert.match(run.lines.err.join('\n'), /the caller class is unknown \(not a login terminal\)/);
     assert.deepEqual(made.codes(), []);
     // serve still starts, prints no link and creates no code.
     const server = await serve(made);
@@ -243,7 +243,7 @@ test('the link never appears when standard output is not a terminal', async () =
     assert.equal(status, 1);
     assert.equal(code, null);
     assert.match(run.lines.err.join('\n'), /only to a terminal/);
-    assert.deepEqual(made.calls(), [], 'nothing is asked before the terminal check');
+    assert.deepEqual(made.codes(), [], 'no code is created for the operator class without a terminal');
     const server = await serve(made, { isTTY: false });
     try {
       await server.run.waitFor(/^Log in with a link from `nogg console login`/);

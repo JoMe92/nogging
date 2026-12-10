@@ -1,5 +1,7 @@
-// The bind policy (design Decision 4): loopback by default; any other bind takes one literal
-// address from the private list of the dashboard spec, and only from an operator terminal.
+// The bind policy (design Decisions 4 and 12): loopback by default; any other bind takes one
+// literal address from the private list of the dashboard spec, and only for the caller class
+// `operator` (a login terminal) or `orchestrator` (the proven Orchestration Agent). The address
+// rules are the same for both classes.
 //
 //   IPv4: 127.0.0.0/8 (loopback), 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16,
 //         100.64.0.0/10 (carrier-grade NAT, which Tailscale uses)
@@ -63,25 +65,27 @@ export function checkBind(text) {
 }
 
 /**
- * Whether this command may bind `bind`: loopback always; any other address only when
- * `verdict()` (the operator-terminal verdict of `nogg api caller`, run from this command's own
- * process) says so. Nothing is bound or written before this answers.
+ * Whether this command may bind `bind`: loopback always; any other address only when `gate()`
+ * (the caller gate over `nogg api caller`, run from this command's own process) admits the
+ * caller class. Nothing is bound or written before this answers.
  * @param {{address: string, loopback: boolean}} bind an accepted checkBind() result
- * @param {() => Promise<{ok: boolean, reason: string}>} verdict
- * @returns {Promise<{ok: true} | {ok: false, message: string}>}
+ * @param {() => Promise<{ok: boolean, reason: string, class?: string, name?: string | null}>} gate
+ * @returns {Promise<{ok: true, gate: {ok: true, reason: string, class?: string, name?: string | null} | null}
+ *         | {ok: false, message: string}>} `gate` is the admitting answer, null for loopback
  */
-export async function authorizeBind(bind, verdict) {
-  if (bind.loopback) return { ok: true };
+export async function authorizeBind(bind, gate) {
+  if (bind.loopback) return { ok: true, gate: null };
   let answer;
   try {
-    answer = await verdict();
+    answer = await gate();
   } catch (error) {
     answer = { ok: false, reason: error.message };
   }
-  if (answer.ok) return { ok: true };
+  if (answer.ok) return { ok: true, gate: answer };
   return {
     ok: false,
-    message: `refusing --bind ${bind.address}: ${answer.reason}; a network bind is an operator act at a login terminal`,
+    message: `refusing --bind ${bind.address}: ${answer.reason}; a network bind is an act of the operator at a login ` +
+      'terminal or of the Orchestration Agent',
   };
 }
 
