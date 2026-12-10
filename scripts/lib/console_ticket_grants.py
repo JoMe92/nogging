@@ -51,14 +51,13 @@ class GateRefused(Exception):
 
 def planning_id_owns_ticket(planning_id: Any, ticket: str) -> bool:
     """True when a planning id is the one `nogg ticket plan` gives this ticket:
-    `ticket-<id>`, or `ticket-<id>-r<N>` for a retry (Decision 7)."""
+    `ticket-<id>`, or `ticket-<id>-r<N>` for a retry (Decision 7), with the id in kebab
+    case as every planning id is (`SPEC-ab12` -> `ticket-spec-ab12`). The same rule as
+    the board's stage (console_api_tickets.is_planner_of), so the two never disagree."""
     if not isinstance(planning_id, str) or not BEAD_ID.match(ticket):
         return False
-    base = f"ticket-{ticket}"
-    if planning_id == base:
-        return True
-    rest = planning_id[len(base):] if planning_id.startswith(base) else ""
-    return bool(re.fullmatch(r"-r[1-9][0-9]{0,3}", rest))
+    from console_api_tickets import is_planner_of
+    return is_planner_of({"role": "planning", "planning_id": planning_id}, ticket)
 
 
 def check_gate(verb: str, caller_class: str, *, ticket: str, record: dict[str, Any] | None = None,
