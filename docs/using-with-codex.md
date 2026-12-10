@@ -449,6 +449,33 @@ discovered automatically or invoked by name (`$openspec-propose`).
 - **Codex CI job** — there is none, and none is needed: the mechanical CI
   subset (`invariants`, `acceptance`) is already agent-neutral.
 
+## Agent notes
+
+The per-runtime notes that `AGENTS.md` points here for.
+
+- **Write boundary.** Codex has no per-tool hook. `openspec/` stays read-only
+  through the filesystem write guard (the `.nogging/locks/openspec.readonly`
+  sentinel + the commit hooks); `plan-begin` / `plan-end` toggle it. The
+  command floor is `.codex/rules/nogging.rules` (execpolicy `prefix_rule`
+  lines), loaded once the project's `.codex/` layer is trusted.
+- **Specialists.** Codex has no in-process subagent mechanism. A specialist run
+  is a **separate supervised session**:
+  `scripts/nogg session launch --agent codex --role specialist:<type>
+  --bead <id>`, under every specialist boundary rule of `AGENTS.md`. The six
+  `.claude/agents/*.md` are Claude-Code-only and are not ported to Codex; there
+  is no MCP bridge. Where a separate session is overkill, the Lead Agent does
+  the work inline under the same constraints.
+- **Operator entry points.** `.codex/prompts/{plan,discovery-review,sync-now}.md`
+  (same persona and steps as the Claude commands). On a Codex build that reads
+  custom prompts only from `~/.codex/prompts/`, symlink or copy them there, or
+  run the `scripts/nogg` steps directly. Codex auto-loads the repo's
+  `.agents/skills/**/SKILL.md`, so the OpenSpec skills are available as-is.
+- **Long commands.** Give `exec_command` a `yield_time_ms` that covers the
+  run. If it still returns before the command ends, wait with one
+  `write_stdin` call with empty input and a yield of several minutes — never
+  a loop of one-second polls. Every poll re-sends the whole context: in one
+  consumer project half of all Codex tool calls were such polls.
+
 ## See also
 
 - `AGENTS.md` — the canonical, tool-neutral instruction file (its *Tool notes*
