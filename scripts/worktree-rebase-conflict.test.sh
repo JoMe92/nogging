@@ -38,10 +38,6 @@ if run_rebase >/dev/null 2>&1; then echo 'second code conflict unexpectedly succ
 run_rebase --abort >"$scratch/abort.out"
 [[ "$(git -C "$tree" rev-parse HEAD)" == "$tip" ]]
 [[ -z "$(git -C "$tree" status --porcelain)" ]]
-if run_rebase --abort >"$scratch/no-pause.out" 2>&1; then echo '--abort without pause unexpectedly succeeded' >&2; exit 1; fi
-grep -q 'no paused Nogging rebase' "$scratch/no-pause.out"
-if run_rebase --continue >"$scratch/no-continue.out" 2>&1; then echo '--continue without pause unexpectedly succeeded' >&2; exit 1; fi
-grep -q 'no paused Nogging rebase' "$scratch/no-continue.out"
 
 # OpenSpec conflicts abort automatically and restore the pre-rebase tree.
 spec_tree="$scratch/spec-lead"

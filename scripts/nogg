@@ -459,11 +459,29 @@ def claimed_bead(bead_id):
     if not matches or matches[0].get("status") != "in_progress":
         raise RuntimeError(f"implementation worktree requires an in_progress claimed Bead: {bead_id}")
     return matches[0]
+def fast_lane_branch_gate(bead_id, branch, issue):
+    """A `ceremony:fast` Bead takes the branch `<type>/fast-<bead-id>`, and only
+    while the ceremony switch is on (adaptive-ceremony, design Decision 3).
+    Every other Bead, and every branch under `always-full` but that one form,
+    passes as before."""
+    module = ceremony_module()
+    if not module.is_fast_bead(issue):
+        return
+    slug, mode = module.fast_branch_slug(bead_id), ceremony_mode()
+    if mode == "always-full":
+        if branch.split("/", 1)[1] == slug:
+            raise RuntimeError(f"implementation worktree refused: {branch} is a fast-lane branch, but "
+                               "ceremony.mode is always-full; set ceremony.mode to adaptive or "
+                               "always-fast in .nogging/config.json, or plan the task in a planning session")
+        return
+    if branch.split("/", 1)[1] != slug:
+        raise RuntimeError(f"implementation worktree refused: {bead_id} is a fast-lane Bead "
+                           f"(ceremony:fast); its branch is <type>/{slug}, for example fix/{slug}")
 def implementation_worktree(bead_id, branch, location=None):
     """Allocate a per-Bead implementation checkout without touching develop."""
     if not IMPLEMENT_BRANCH_RE.fullmatch(branch or ""):
         raise RuntimeError("implementation branch must use a conventional <type>/<kebab-slug> form")
-    claimed_bead(bead_id)
+    fast_lane_branch_gate(bead_id, branch, claimed_bead(bead_id))
     owner = bead_owners(strict=True).get(bead_id)
     if owner:
         raise RuntimeError(f"implementation worktree refused: {bead_id} {owner[0]}")
@@ -1066,6 +1084,14 @@ def task_done(bead_id):
         raise RuntimeError(f"task-done: {bead_id} is not closed (status: "
                             f"{issue.get('status')!r}); run `bd close {bead_id}` first")
     _change, task = mapping(issue)
+    if not task and fast_lane_bead(issue):
+        # A fast-lane Bead (adaptive-ceremony, design Decision 3) has no change and
+        # no tasks.md line, so there is nothing to tick.
+        # TASK-CER-003: the escalation limit check of design Decision 4 goes here,
+        # before the success line: refuse with `needs-spec` when the branch is over
+        # a fast-lane limit.
+        print(f"task-done: {bead_id} is a fast-lane Bead (ceremony:fast); there is no task to tick")
+        return
     if not task:
         raise RuntimeError(f"task-done: {bead_id} carries no openspec:task: label")
     tasks, duplicates = task_map()
@@ -1862,7 +1888,7 @@ def acquire_orchestrator_lock(force=False):
 def release_orchestrator_lock():
     (ORCHESTRATOR_LOCKS / "orchestrator.lock").unlink(missing_ok=True)
 
-LIMBO_TOKEN_RE = re.compile(r"\[([A-Z][A-Z0-9]*-[0-9a-z]+)\]")
+LIMBO_TOKEN_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9]*-[0-9a-z]+)\]")
 def token_commit_shas():
     """Bead ID token `[<id>]` -> every non-merge commit SHA on HEAD's history
     whose subject carries it, newest first (the `[SPEC-xxx]` token the
@@ -2316,6 +2342,241 @@ def task_sizing_cmd():
     for problem in problems:
         print(f"WARN  {problem}", file=sys.stderr)
 
+# The ceremony switch (`ceremony` in .nogging/config.json, change
+# adaptive-ceremony). The block, the lanes and the triage rules live in the pure
+# scripts/lib/ceremony.py; `ceremony_settings` is the one accessor that reads the
+# block. The default `always-full` leaves every other behaviour as it is.
+def ceremony_module():
+    """Import the pure ceremony module, with the shipped scripts/lib importable."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import ceremony
+    return ceremony
+
+def ceremony_settings(cfg=None):
+    """Return (settings, configured keys, problems); a malformed key keeps its default.
+
+    `settings` holds `mode`, `fast_lane.max_files`, `fast_lane.max_lines` and
+    `lite.min_score`."""
+    return ceremony_module().parse(CFG if cfg is None else cfg)
+
+def ceremony_mode():
+    """The ceremony mode in effect: `always-full`, `adaptive` or `always-fast`."""
+    return ceremony_settings()[0]["mode"]
+
+def ceremony_cmd():
+    settings, configured, problems = ceremony_settings()
+    for key, value in settings.items():
+        print(f"{key}: {value} ({'configured' if key in configured else 'default'})")
+    for problem in problems:
+        print(f"WARN  {problem}", file=sys.stderr)
+
+def triage_cmd(args):
+    """`nogg triage`: the rules' lane from the stated facts, mapped through the mode."""
+    module = ceremony_module()
+    settings, configured, _problems = ceremony_settings()
+    description = " ".join(args.description.split())
+    if not description:
+        raise RuntimeError("triage needs a description")
+    bead = args.bead
+    if bead is not None and (not bead or bead.startswith("-") or any(c.isspace() for c in bead)):
+        raise RuntimeError(f"--bead {bead!r} is not a Bead ID")
+    result = module.triage(settings["mode"], description, kind=args.kind, files=args.files,
+                           public_interface=args.public_interface, security=args.security,
+                           unclear=args.unclear)
+    result["mode_source"] = "configured" if "mode" in configured else "default"
+    if bead:
+        run(CFG["beads_command"], "update", bead, "--append-notes", module.triage_line(result))
+        result["bead"] = bead
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return
+    print(f"mode: {result['mode']} ({result['mode_source']})")
+    print(f"rules' lane: {result['rules_lane']}")
+    print(f"effective lane: {result['effective_lane']}")
+    for reason in result["reasons"]:
+        print(f"fired: {reason}")
+    if bead:
+        print(f"recorded on {bead}")
+
+# The fast lane (adaptive-ceremony, design Decision 3): a Bead with the label
+# `ceremony:fast` and no `openspec:` label, which the mapping layer already
+# treats as unmapped. Every helper is inactive under `always-full`.
+def fast_lane_bead(issue):
+    """True for a valid unmapped `ceremony:fast` Bead while the fast lane is on."""
+    return (ceremony_mode() != "always-full" and ceremony_module().is_fast_bead(issue)
+            and classify_mapping(issue).kind == "unmapped")
+
+def bead_record(bead_id):
+    """The one `bd show --json` record of `bead_id`, or None. Read-only."""
+    result = run(CFG["beads_command"], "show", bead_id, "--json", check=False)
+    if result.returncode:
+        return None
+    try:
+        decoded = json.loads(result.stdout.strip() or "[]")
+    except ValueError:
+        return None
+    records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
+    if isinstance(records, dict): records = [records]
+    if not isinstance(records, list):
+        return None
+    records = [row for row in records if isinstance(row, dict) and str(issue_id(row)) == bead_id]
+    return records[0] if len(records) == 1 else None
+
+def fast_kickoff_message(bead_id):
+    """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
+    if ceremony_mode() == "always-full":
+        return None
+    issue = bead_record(bead_id)
+    if issue is None or not fast_lane_bead(issue):
+        return None
+    module, settings = ceremony_module(), ceremony_settings()[0]
+    criteria = module.acceptance_criteria(issue.get("acceptance_criteria") or issue.get("acceptance"))
+    return module.fast_kickoff(bead_id, issue.get("title"), criteria,
+                               settings["fast_lane.max_files"], settings["fast_lane.max_lines"])
+
+def quick_cmd(args):
+    """`nogg quick`: triage the title, then create one fast-lane Bead or refuse."""
+    module = ceremony_module()
+    settings, configured, _problems = ceremony_settings()
+    title = module.one_line(args.title)
+    if not title:
+        raise RuntimeError("quick needs a title")
+    criteria = [module.one_line(criterion) for criterion in args.accept or []]
+    if any(not criterion for criterion in criteria):
+        raise RuntimeError("quick: an --accept criterion is empty; no Bead was created")
+    result = module.triage(settings["mode"], title, kind=args.kind, files=args.files,
+                           public_interface=args.public_interface, security=args.security,
+                           unclear=args.unclear)
+    refusal = module.quick_refusal(result, criteria)
+    if refusal:
+        raise RuntimeError(f"quick: {refusal}")
+    created = run(CFG["beads_command"], "create", "--title", title,
+                  "--type", "bug" if args.kind == "bug" else "task",
+                  "--labels", module.FAST_LABEL,
+                  "--acceptance", module.acceptance_text(criteria),
+                  "--notes", module.triage_line(result), "--silent")
+    bead = created.stdout.strip().splitlines()[-1].strip() if created.stdout.strip() else ""
+    if not bead:
+        raise RuntimeError("quick: bd create printed no Bead ID; check `bd list --label "
+                           f"{module.FAST_LABEL}` before running quick again")
+    print(bead)
+    mode_source = "configured" if "mode" in configured else "default"
+    print(f"quick: created fast-lane Bead {bead} ({module.FAST_LABEL}; mode {result['mode']}, "
+          f"{mode_source}) with {len(criteria)} acceptance criteria", file=sys.stderr)
+    print(f"quick: next: bd update {bead} --claim, then ./scripts/nogg worktree implement {bead} "
+          f"<type>/{module.fast_branch_slug(bead)}", file=sys.stderr)
+
+# Lite specs (adaptive-ceremony, design Decision 5). A lite change carries
+# `x-nogging-ceremony: lite` in its `.openspec.yaml`; the recognition, the score
+# and the scaffold's text are the pure scripts/lib/ceremony_lite.py. Nothing here
+# runs unless a live change carries the key, so a full change is never scored
+# and `openspec` is never asked for its version on a repository without one.
+LITE_TEMPLATES = Path(__file__).resolve().parents[1] / "templates/lite"
+
+def ceremony_lite_module():
+    """Import the pure lite-spec module, with the shipped scripts/lib importable."""
+    ceremony_module()
+    import ceremony_lite
+    return ceremony_lite
+
+def openspec_version_text():
+    """The output of `openspec --version`, or None when OpenSpec is not installed."""
+    exe = shutil.which("openspec")
+    if not exe:
+        return None
+    try:
+        res = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=30,
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return res.stdout.strip() if res.returncode == 0 else None
+
+def lite_changes():
+    """The live changes whose `.openspec.yaml` marks them lite, by name."""
+    module, found = ceremony_lite_module(), []
+    for change in sorted(changes(), key=lambda path: path.name):
+        marker = change / ".openspec.yaml"
+        if marker.is_file() and module.is_lite(marker.read_text()):
+            found.append(change)
+    return found
+
+def lite_spec_findings():
+    """(refusals, notes) for the live lite changes: refused under `always-full`,
+    on an OpenSpec that cannot validate one, and under `ceremony.lite.min_score`.
+
+    Only `validate` turns a refusal into a failure; `doctor` prints it as a NOTE.
+    """
+    lite = lite_changes()
+    if not lite:
+        return [], []
+    module = ceremony_lite_module()
+    settings = ceremony_settings()[0]
+    if settings["mode"] == "always-full":
+        return [f"lite spec {change.name}: ceremony.mode is always-full, which takes full specs only; "
+                f"set ceremony.mode to adaptive in .nogging/config.json or write the full spec"
+                for change in lite], []
+    refusals, notes = [], []
+    problem = module.version_problem(openspec_version_text())
+    for change in lite:
+        if problem:
+            refusals.append(f"lite spec {change.name}: {problem}")
+        proposal = change / "proposal.md"
+        if not proposal.is_file():
+            refusals.append(f"lite spec {change.name}: proposal.md is missing")
+            continue
+        found = module.findings(change.name, proposal.read_text(), settings["lite.min_score"])
+        refusals.extend(found[0])
+        notes.extend(found[1])
+    return refusals, notes
+
+def lite_spec_diagnostics(refuse):
+    """(failed checks, notes) for `doctor` (`refuse` false) and `validate` (true)."""
+    try:
+        refusals, notes = lite_spec_findings()
+    except (OSError, ValueError) as exc:
+        return [], [f"lite spec check unavailable: {exc}"]
+    if refuse:
+        return [(refusal, False) for refusal in refusals], notes
+    return [], [f"{refusal} (validate refuses it)" for refusal in refusals] + notes
+
+def lite_cmd(args):
+    """`nogg lite <change>`: write a lite change from the shipped template.
+
+    Only while a planning session holds the lock, only when `ceremony.mode` is
+    not `always-full`, and only on an OpenSpec that can validate the result.
+    """
+    module = ceremony_lite_module()
+    name = args.change
+    if ceremony_mode() == "always-full":
+        raise RuntimeError("lite: ceremony.mode is always-full, which takes full specs only; "
+                           "set ceremony.mode to adaptive in .nogging/config.json to write a lite spec")
+    if fresh_lock("planning", CFG["planning_lock_ttl_seconds"]) is None:
+        raise RuntimeError("lite: no planning session holds the lock; a lite change is written "
+                           "during a planning session only (./scripts/nogg plan-begin)")
+    problem = module.version_problem(openspec_version_text())
+    if problem:
+        raise RuntimeError(f"lite: {problem}")
+    if not module.valid_change_name(name):
+        raise RuntimeError(f"lite: {name!r} is not a change name; use lower-case words joined by hyphens")
+    target = ROOT / "openspec/changes" / name
+    if os.path.lexists(target):
+        raise RuntimeError(f"lite: openspec/changes/{name} already exists")
+    try:
+        texts = [(dest, module.render((LITE_TEMPLATES / source).read_text(), name, dt.date.today().isoformat()))
+                 for source, dest in module.TEMPLATE_FILES]
+    except OSError as exc:
+        raise RuntimeError(f"lite: the lite template is unreadable ({exc}); run the installer's update") from exc
+    target.mkdir(parents=True)
+    for dest, text in texts:
+        (target / dest).write_text(text)
+        print(f"wrote openspec/changes/{name}/{dest}")
+    minimum = ceremony_settings()[0]["lite.min_score"]
+    print(f"next: replace every {module.PLACEHOLDER} line (validate needs {minimum} of the "
+          f"{module.TOTAL} completeness sections), then run "
+          f"openspec validate {name} --strict --no-interactive and ./scripts/nogg validate")
+
 def open_task_blocks(text):
     """Every unticked task of a tasks.md as (task ID, text): wrapped continuation
     lines are joined; a nested list item or a blank line ends the task."""
@@ -2371,7 +2632,8 @@ def task_sizing_notes():
 
 def task_format_findings(issues=None, only_changes=None):
     """(refusals, notes) for the open tasks of live changes: a `Check:` that
-    demands the full suite, and a missing or sizeless `Tests:` field.
+    demands the full suite, a missing or sizeless `Tests:` field and, when the
+    ceremony mode is not `always-full`, a code identifier in the task text.
 
     Deliberately outside `mapping_audit`: `doctor`, `recover` and `sync` read
     that audit, and an old plan must never stall them. Only `validate` and
@@ -2383,11 +2645,14 @@ def task_format_findings(issues=None, only_changes=None):
         if classified.kind == "mapped":
             mapped.add(classified.task)
     refusals, notes = [], []
+    # Code identifiers in task text are noted only when the ceremony switch is on.
+    code_notes = ceremony_mode() != "always-full"
     for change in sorted(changes(), key=lambda path: path.name):
         file = change / "tasks.md"
         if not file.exists() or (only_changes is not None and change.name not in only_changes):
             continue
-        found = tasks_module().task_format_findings(open_task_blocks(file.read_text()), mapped, change.name)
+        found = tasks_module().task_format_findings(open_task_blocks(file.read_text()), mapped,
+                                                    change.name, code_notes=code_notes)
         refusals.extend(found[0])
         notes.extend(found[1])
     return refusals, notes
@@ -5143,6 +5408,509 @@ def render_usage_session(doc):
 def collect_store():
     collect = usage_collection_module()
     return collect.Store(ROOT, canonical_repository_state)
+def dashboard_secret_path():
+    return ORCHESTRATOR_HOME / ".nogging/state/dashboard/secret"
+def dashboard_secret_diagnostics():
+    """Silent on an install that never used the dashboard: no module, no port probe."""
+    path = dashboard_secret_path()
+    if not os.path.lexists(path):
+        return []
+    problem = dashboard_modules()[0].mode_problem(path)
+    return [f"dashboard secret: {problem}; fix it with `chmod 600 {path}` or `nogg dashboard --rotate-token`"] if problem else []
+def dashboard_modules():
+    """The dashboard's own modules, from scripts/lib beside this script."""
+    sys.dont_write_bytecode = True
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import dashboard_security, dashboard_server
+    return dashboard_security, dashboard_server
+def dashboard_service_module():
+    dashboard_modules()                # puts scripts/lib on sys.path
+    import dashboard_service
+    return dashboard_service
+def dashboard_service_paths():
+    """The service's files, all from the canonical checkout, so a linked worktree names
+    the same consent, unit and audit trail."""
+    service = dashboard_service_module()
+    return service.Paths(state=dashboard_secret_path().parent, unit_dir=service.user_unit_dir(),
+                         slug=orchestrator_slug(), workdir=ORCHESTRATOR_HOME, name=ORCHESTRATOR_HOME.name)
+def dashboard_caller(purpose, *, terminal=True):
+    """What this process proves about itself for a dashboard service step. The
+    operator-terminal test runs only when no session claims the caller."""
+    service = dashboard_service_module()
+    records = [rec for _, rec in session_records(orchestrator_sessions_dir())]
+    try:
+        session, error = calling_session_record(records, purpose=purpose), None
+    except RuntimeError as exc:
+        session, error = None, str(exc)
+    refusal = None
+    if terminal and session is None and error is None:
+        refusal = operator_terminal_refusal(records)
+    try:
+        stdout_tty = os.isatty(1)
+    except OSError:
+        stdout_tty = False
+    return service.Caller(refusal=refusal or error or (f"it runs inside supervised session {session.get('name')}"
+                                                       if session else None),
+                          session=session, session_error=error, stdout_tty=stdout_tty)
+def dashboard_diagnostics():
+    """`(warnings, notes)` for doctor: the secret's mode and the consented service.
+    Silent on an install that never used the dashboard: no module, no port probe."""
+    warnings = dashboard_secret_diagnostics()
+    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    used = (dashboard_secret_path(), dashboard_secret_path().parent / "consent.json",
+            Path(config) / f"systemd/user/nogg-dashboard-{orchestrator_slug()}.service")
+    if not any(os.path.lexists(path) for path in used):
+        return warnings, []
+    service = dashboard_service_module()
+    more, notes = service.doctor_lines(dashboard_service_paths(), service.Host())
+    return warnings + more, notes
+def read_terminal_line():
+    """One line typed at the controlling terminal, never from a pipe on stdin; and the
+    terminal's device name, from stdin, which the operator-terminal test has proven to
+    be a terminal (a descriptor opened through /dev/tty only names /dev/tty)."""
+    refused = dashboard_service_module().ServiceRefused
+    try:
+        name = os.ttyname(0)
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except OSError as exc:
+        raise refused(f"refusing `nogg dashboard service enable`: no controlling terminal to read the "
+                      f"confirmation from ({exc.strerror}); nothing was written") from None
+    line = b""
+    try:
+        with os.fdopen(fd, "r+b", buffering=0) as tty:
+            while not line.endswith(b"\n") and len(line) < 512:
+                chunk = tty.read(1)
+                if not chunk:
+                    break
+                line += chunk
+    except KeyboardInterrupt:
+        raise refused("aborted at the confirmation; nothing was written") from None
+    return line.decode("utf-8", "replace"), name
+def dashboard_readers():
+    """Every reader of the dashboard's data contract, resolved against the canonical
+    checkout. Each one is a call for the refresher, so a request never runs one, and
+    the loaders are looked up late: their modules fill in as the change lands."""
+    import dashboard_slow_sources as slow, dashboard_sources as sources
+    home = ORCHESTRATOR_HOME
+    return {"beads": lambda: sources.read_beads(CFG["beads_command"], home),
+            "sessions": lambda: sources.read_sessions(
+                [rec for _, rec in session_records(orchestrator_sessions_dir())]),
+            "tests": lambda: sources.read_tests(testing_modules()[1].read_records(TEST_STATE)),
+            "git": lambda: slow.read_git(home),
+            "tokens": lambda: slow.read_tokens(collect_store, usage_report_module)}
+def dashboard_gates():
+    """Change gates: a token that moves when the data does, so the refresher skips a
+    reload that would read the same bytes. They only stat, read a status file or list
+    the refs, and each runs on the refresher thread."""
+    import dashboard_slow_sources as slow, dashboard_sources as sources
+    return {"sessions": sources.directory_gate(orchestrator_sessions_dir()),
+            "tests": sources.files_gate(TEST_STATE / "runs.jsonl", TEST_STATE / "runs.jsonl.1"),
+            "git": slow.git_gate(ORCHESTRATOR_HOME),
+            "tokens": slow.tokens_gate(collect_store)}
+def read_login_cgroup(path=Path("/proc/self/cgroup"), systemd=Path("/run/systemd/system")):
+    """This process's cgroup text, or None where the operator-terminal test skips the
+    cgroup condition: no /proc/self/cgroup, or a host that does not run systemd. A
+    hidden /run/systemd does not skip it while the cgroup path itself shows systemd's
+    slices. An unreadable file reads as empty, which fails the condition."""
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text()
+    except OSError:
+        return ""
+    if systemd.is_dir() or ".slice/" in (dashboard_modules()[0].systemd_cgroup(text) or ""):
+        return text
+    return None
+def tmux_server_ancestors(socket_name, ancestry):
+    """`(label, pid, start)` for each ancestor whose command line is a tmux on `socket_name`
+    (`-L <socket>`): found from /proc alone, whatever socket directory the caller names."""
+    found = []
+    for pid, start in ancestry:
+        try:
+            comm = Path(f"/proc/{pid}/comm").read_text().strip()
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        if not comm.startswith("tmux") and not Path(argv[0]).name.startswith("tmux"):
+            continue
+        if any(arg == f"-L{socket_name}" or (arg == "-L" and nxt == socket_name)
+               for arg, nxt in zip(argv, argv[1:] + [""])):
+            found.append((f"tmux -L {socket_name}, by its command line", pid, start))
+    return found
+def tmux_socket_server(socket_name, directory):
+    """The class and pid of the process behind `<directory>/tmux-<uid>/<socket_name>`."""
+    session_backend_module()           # puts scripts/lib on sys.path
+    import session_backend_tmux
+    return session_backend_tmux.server_namespace({**CFG, "session_tmux_socket": socket_name}, socket_dir=directory)
+def session_server_processes():
+    """`(label, pid, start)` of each shared Nogging session server, asked without starting
+    one. The tmux server is read from the configured socket's kernel peer credentials
+    (which, like `tmux -N`, never start a server and give a pid of this namespace), at
+    `TMUX_TMPDIR` and at the default /tmp, so a changed variable cannot hide it, and from
+    any ancestor's command line; the herdr server comes from its backend's receipt in
+    the shared state. A str says why one cannot be identified."""
+    socket_name = scfg("session_tmux_socket", "nogging")
+    servers = list(tmux_server_ancestors(socket_name, process_ancestors()))
+    for directory in dict.fromkeys((os.environ.get("TMUX_TMPDIR") or "/tmp", "/tmp")):
+        found = tmux_socket_server(socket_name, directory)
+        if found["class"] in ("host", "sandboxed") and type(found["pid"]) is int and found["pid"] > 0:
+            servers.append((f"tmux server -L {socket_name}", found["pid"], process_start(found["pid"])))
+        elif found["class"] != "down":
+            return f"the tmux server -L {socket_name} in {directory} is {found['class']} from this process"
+    try:
+        canonical_repository_state(ROOT)
+        herdr = session_backend("herdr").server_process()
+    except Exception as exc:
+        return f"the herdr server cannot be identified: {exc}"
+    if herdr:
+        servers.append(("herdr server", *herdr))
+    return servers
+def operator_terminal_refusal(records=None, *, stdin_tty=None, read_cgroup=None, server_pids=None, ancestry=None):
+    """Why this process is not a person at a login terminal (design Decision 4), or None
+    when it is: no proven session and no unproven session name, stdin a terminal, no
+    ancestor that is the shared session server, and, where the host has cgroups and
+    systemd, a logind session scope. Every fact can be injected; the defaults read this
+    host, looked up at call time."""
+    records = [rec for _, rec in session_records(orchestrator_sessions_dir())] if records is None else records
+    try:
+        proven = calling_session_record(records, purpose="an operator-terminal act")
+        problem = f"it runs inside supervised session {proven.get('name')}" if proven is not None else None
+    except RuntimeError as exc:
+        problem = str(exc)
+    if stdin_tty is None:
+        try:
+            stdin_tty = os.isatty(0)
+        except OSError:
+            stdin_tty = False
+    return dashboard_modules()[0].terminal_refusal(
+        session_problem=problem, stdin_tty=stdin_tty,
+        servers=server_pids or (lambda: session_server_processes()),
+        ancestry=ancestry or (lambda: process_ancestors()),
+        cgroup=read_cgroup or (lambda: read_login_cgroup()))
+def operator_terminal(records=None, **facts):
+    """Whether a person at a login terminal runs this process; see operator_terminal_refusal."""
+    return operator_terminal_refusal(records, **facts) is None
+def console_api_modules():
+    sys.dont_write_bytecode = True
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import console_api
+    return console_api
+def console_unmanaged_agents(managed_names):
+    """Read agents from this checkout's dedicated herdr workspace only."""
+    substrate = session_backend("herdr")
+    ref = {"herdr_session": scfg("session_herdr_session", "nogging")}
+    workspaces = substrate._json("workspace", "list", ref=ref).get("workspaces", [])
+    panes = substrate._panes(ref)
+    return console_api_modules().unmanaged_from_workspace(workspaces, panes, repo_slug(), managed_names)
+def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
+    """`nogg api watch` (TASK-CON-004): wire this checkout's readers into the
+    read-only watcher. herdr is reached only through an existing server whose
+    socket matches its receipt; the receipt is read, never rewritten."""
+    import console_api_watch as watch
+    store = canonical_sessions_dir()
+    try:
+        substrate = session_backend("herdr")
+    except Exception:
+        substrate = None
+    def herdr_target(records):
+        if substrate is None:
+            return None
+        try:
+            receipt = json.loads((substrate.state / "server.json").read_text()).get("socket")
+        except (OSError, ValueError, AttributeError):
+            return None
+        if not isinstance(receipt, dict):
+            return None
+        named = [rec.get("backend_ref", {}).get("socket_path") for rec in records
+                 if rec.get("backend") == "herdr" and isinstance(rec.get("backend_ref"), dict)
+                 and rec["backend_ref"].get("herdr_session", substrate.session) == substrate.session]
+        named = [path for path in named if isinstance(path, str)]
+        try:
+            path = named[-1] if named else substrate._reported_socket()
+        except Exception:
+            return None
+        return path, receipt
+    def known_panes(records):
+        panes = set(watch.record_panes(records, getattr(substrate, "session", None)))
+        if substrate is not None:
+            try:
+                ref = {"herdr_session": substrate.session}
+                ours = {w.get("workspace_id") for w in substrate._json("workspace", "list", ref=ref).get("workspaces", [])
+                        if isinstance(w, dict) and w.get("label") == repo_slug()}
+                panes |= {p["pane_id"] for p in substrate._panes(ref)
+                          if isinstance(p, dict) and p.get("workspace_id") in ours and isinstance(p.get("pane_id"), str)}
+            except Exception:
+                pass
+        return sorted(panes)
+    sources = watch.Sources(
+        records=lambda: [rec for _, rec in session_records(store)],
+        classify=classify, latest_signal=latest_signal, unmanaged=console_unmanaged_agents,
+        fingerprint=lambda records: watch.stat_fingerprint(store, session_events_path, records),
+        herdr_target=herdr_target, known_panes=known_panes,
+        redact=redact, scrub_secrets=scrub_secrets, now=now_fn)
+    return watch.run(api, sources)
+def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
+    """`nogg api session` and `nogg api output` (TASK-CON-006): wire this checkout's
+    records, classifier, event files and backends into the read-only detail module.
+    Records are found by name in the store, so a name never becomes a path."""
+    import console_api_detail as detail
+    def classify_api(rec):
+        try:
+            return classify_session_detail(rec)
+        except Exception:
+            return {"state": rec.get("state", "unknown"), "source": "record"}
+    def events_of(rec):
+        return signals.read_events(session_events_path(rec["name"]))
+    def signal_api(rec):
+        try:
+            return signals.current_signal(events_of(rec))
+        except Exception:
+            return None
+    if verb == "session":
+        return detail.session_data(records, name, entry=api.session_entry, classify=classify_api,
+                                   latest_signal=signal_api, read_events=events_of,
+                                   state_of=signals.event_state, redact=redact,
+                                   scrub_secrets=signals.scrub_secrets)
+    def live_text(rec):
+        if rec.get("name") not in tmux_sessions():
+            return None
+        substrate, ref = backend_for_record(rec)
+        return substrate.capture(ref)
+    def log_text(rec):
+        path = str(canonical_sessions_dir() / f"{rec['name']}.log")
+        return detail.read_log(path, int(scfg("session_log_rotation_depth", 3)))
+    return detail.output_for(records, name, lines, live_text=live_text, log_text=log_text,
+                             redact=redact, scrub_secrets=signals.scrub_secrets)
+def console_routing_data(api, records, signals):
+    """`nogg api routing` (TASK-CON-007): the routing file through the existing loader, the
+    configured defaults, the model table with project overrides, and the running sessions'
+    recorded choices. A missing or invalid file or table is data, never a failure."""
+    import console_api_routing as routing_view
+    location = agent_routing_path()
+    errors, loaded = [], None
+    try:
+        loaded, errors = load_agent_routing()
+    except Exception as exc:
+        errors = [f"{location}: {exc}"]
+    try:
+        main = Path(canonical_repository_state(ROOT)["main_checkout"])
+        display = str(location.relative_to(main))
+    except (ValueError, KeyError, OSError, RuntimeError):
+        display = location.name
+    entries = None
+    try:
+        table = load_model_selection()
+        overrides = CFG.get("tier_overrides", {})
+        if not tier_overrides_errors(overrides):
+            entries = [model_selection_entry(table, agent, tier, overrides)
+                       for agent in MODEL_SELECTION_AGENTS for tier in MODEL_SELECTION_TIERS]
+    except RuntimeError:
+        entries = None
+    try:
+        default_harness = resolve_agent(None)
+    except RuntimeError:
+        default_harness = str(scfg("session_agent", "claude"))
+    return routing_view.routing_data(
+        routing=loaded, errors=errors, exists=location.exists(), display_path=display,
+        location=str(location), default_harness=default_harness,
+        default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
+        records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
+def _console_api_command(verb, name=None, lines=None):
+    """Read-only console API adapter. The contract module has no CLI imports."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import session_signals as signals
+    records = [rec for _, rec in session_records(canonical_sessions_dir())]
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    if verb == "version":
+        version_file = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text())["version"]
+        data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
+                                str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
+                                version_file, redact, signals.scrub_secrets)
+    elif verb == "caller":
+        try:
+            session = calling_session_record(records, purpose="Console API caller")
+        except RuntimeError as exc:
+            # An ambiguous proof is not a supervised identity; the reason is not
+            # exposed as a caller failure because the API remains informational.
+            session = None
+        refusal = operator_terminal_refusal(records)
+        data = api.caller_data(session, refusal, redact, signals.scrub_secrets)
+    elif verb in ("sessions", "watch"):
+        def classify_api(rec):
+            try:
+                detail = classify_session_detail(rec)
+                return detail
+            except Exception:
+                return {"state": rec.get("state", "unknown"), "source": "record"}
+        def signal_api(rec):
+            try:
+                return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
+            except Exception:
+                return None
+        if verb == "watch":
+            return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn)
+        data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
+                                 redact, signals.scrub_secrets, now_fn)
+    elif verb == "routing":
+        data = console_routing_data(api, records, signals)
+    elif verb in ("session", "output"):
+        if not name:
+            raise ValueError(f"nogg api {verb} requires a session name")
+        data = console_api_detail(api, verb, name, records, signals, now_fn, lines)
+        if data is None:
+            print(json.dumps(api.envelope(error={"code": "unknown_session",
+                                                 "message": "no managed session has that name"}, now=now_fn),
+                             ensure_ascii=False))
+            return 1
+    else:
+        raise ValueError(f"unknown API verb: {verb}")
+    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
+    return 0
+def console_api_command(verb, name=None, lines=None):
+    """Convert source failures to the API's one-document error contract."""
+    try:
+        return _console_api_command(verb, name, lines)
+    except Exception as exc:
+        api = console_api_modules()
+        import session_signals as signals
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the API source failed"
+        print(json.dumps(api.envelope(error={"code": "source_error", "message": message}), ensure_ascii=False))
+        return 1
+def console_command(argv):
+    """`nogg console [args]`: exec the Nogging Console, a separate Node.js component, with the
+    canonical checkout as working directory; the Console asks that checkout's `nogg api` for
+    everything it shows. Every argument is the Console's own; this is only a passthrough."""
+    entry = Path(__file__).resolve().parents[1] / "console/bin/nogg-console.js"
+    if not entry.is_file():
+        raise RuntimeError(f"nogg console: {entry} is missing; reinstall with the Nogging installer's `update`")
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("nogg console needs Node.js 18 or newer on PATH")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.chdir(ORCHESTRATOR_HOME)
+    os.execv(node, [node, str(entry), *argv])
+def dashboard_command(args):
+    """`nogg dashboard`: the foreground read-only web server."""
+    # Set before any reader runs: a plain `bd` call could otherwise start Dolt, and
+    # Git and the Dolt CLI write lock and event files on a read.
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    security, server = dashboard_modules()
+    if getattr(args, "dashboard_command", None):
+        if args.bind != "127.0.0.1" or args.port is not None or args.allow_host or args.list_binds or args.rotate_token:
+            raise RuntimeError(f"`nogg dashboard {args.dashboard_command}` takes none of --bind, --port, "
+                               "--allow-host, --list-binds or --rotate-token before it; pass `service enable` "
+                               "its own --bind")
+        service = dashboard_service_module()
+        try:
+            return dashboard_service_command(args, service)
+        except service.ServiceRefused as exc:
+            print(f"nogg: {exc}", file=sys.stderr)
+            sys.exit(exc.code)
+    if args.list_binds:
+        return dashboard_list_binds(security)
+    if args.rotate_token:
+        return dashboard_rotate(security)
+    bind = security.check_bind(args.bind)
+    hosts = [security.check_allow_host(value) for value in args.allow_host]
+    if not bind.loopback:
+        records = [rec for _, rec in session_records(orchestrator_sessions_dir())]
+        if calling_session_record(records, purpose="a network dashboard bind") is not None:
+            raise RuntimeError(f"refusing --bind {args.bind} inside a supervised session: the token would "
+                               "reach the session log, and network exposure stays an operator act")
+        refusal = operator_terminal_refusal(records)
+        if refusal:
+            raise RuntimeError(security.terminal_refusal_message(args.bind, refusal))
+    hooks = {} if bind.loopback else dashboard_terminal_audit(bind)
+    server.serve(bind, server.DEFAULT_PORT if args.port is None else args.port, dashboard_readers(),
+                 static_dir=Path(__file__).resolve().parent / "dashboard",
+                 secret_path=dashboard_secret_path(), allow_hosts=hosts, gates=dashboard_gates(), **hooks)
+def dashboard_terminal_audit(bind):
+    """`started` (mode `terminal`) once the socket is bound, and `stopped` when it closes.
+    An exposure that cannot be recorded does not start."""
+    service = dashboard_service_module()
+    paths = dashboard_service_paths()
+    audit = service.Audit(paths.audit, journal=service.journal_sender(service.Host()))
+    def started(port):
+        try:
+            audit.append("started", mode="terminal", bind=service.bind_text(bind), port=port, pid=os.getpid())
+        except OSError as exc:
+            raise RuntimeError(f"refusing the network bind: the exposure cannot be recorded in {paths.audit} "
+                               f"({exc.__class__.__name__})") from None
+    def stopped():
+        try:
+            audit.append("stopped")
+        except OSError as exc:
+            print(f"WARNING: cannot append `stopped` to {paths.audit}: {exc.__class__.__name__}", file=sys.stderr)
+    return {"on_start": started, "on_stop": stopped}
+def dashboard_rotate(security):
+    """`--rotate-token`: from anywhere, since it can only reduce access. It appends
+    `rotated` and names the next step that fits."""
+    service = dashboard_service_module()
+    paths, host = dashboard_service_paths(), service.Host()
+    security.rotate_secret(dashboard_secret_path())
+    try:
+        service.Audit(paths.audit, journal=service.journal_sender(host)).append("rotated")
+    except OSError as exc:
+        print(f"WARNING: cannot append `rotated` to {paths.audit}: {exc.__class__.__name__}", file=sys.stderr)
+    running = service.service_answers(paths) or (
+        paths.unit_path.exists() and service.unit_state(paths, host)[1] == "active")
+    step = ("The consented service uses the new secret at once; every phone signs in again with a new link "
+            "from `nogg dashboard pair`." if running
+            else "Run `nogg dashboard --bind <address>` on a terminal to print a new link.")
+    print(f"rotated the dashboard secret in {dashboard_secret_path()}: every browser session has ended, "
+          f"and a running dashboard uses the new secret at once. {step}")
+def dashboard_service_command(args, service):
+    """`nogg dashboard service {enable,disable,run}`, `nogg dashboard pair` and `nogg dashboard status`."""
+    paths, host = dashboard_service_paths(), service.Host()
+    if args.dashboard_command == "pair":
+        return service.pair(paths, dashboard_caller("a dashboard pairing link"), out=sys.stdout)
+    if args.dashboard_command == "status":
+        return service.status(paths, host, out=sys.stdout, cgroup_applies=read_login_cgroup() is not None,
+                              journal_is_persistent=service.journal_persistent())
+    action = args.service_action
+    if action == "enable":
+        security = dashboard_modules()[0]
+        caller = dashboard_caller("enabling the dashboard service")
+        nat = None
+        if caller.refusal is None:
+            nat = next((warning for address, warning in dashboard_eligible_binds(security) or ()
+                        if address == args.service_bind and warning), None)
+        port = dashboard_modules()[1].DEFAULT_PORT if args.service_port is None else args.service_port
+        return service.enable(paths, host, caller, address=args.service_bind, port=port,
+                              allow_hosts=args.service_allow_host, confirm=read_terminal_line,
+                              out=sys.stdout, nat_warning=f"WARNING: {nat}" if nat else None)
+    if action == "disable":
+        caller = dashboard_caller("disabling the dashboard service")
+        return service.disable(paths, host, caller, out=sys.stdout)
+    caller = dashboard_caller("the dashboard service", terminal=False)
+    server = dashboard_modules()[1]
+    def serve(bind, port, allow_hosts, on_start, on_stop, audit, control):
+        server.serve(bind, port, dashboard_readers(), static_dir=Path(__file__).resolve().parent / "dashboard",
+                     secret_path=dashboard_secret_path(), allow_hosts=allow_hosts, gates=dashboard_gates(),
+                     service=True, on_start=on_start, on_stop=on_stop, audit=audit, control=control)
+    return service.run(paths, caller, cgroup=read_login_cgroup, serve=serve, out=sys.stdout)
+def dashboard_eligible_binds(security):
+    """`(address, warning)` rows from `ip -j addr`, or None where it is unavailable. A
+    hint for the operator: its output never feeds the bind decision."""
+    try:
+        listed = subprocess.run(["ip", "-j", "addr"], text=True, capture_output=True, timeout=5)
+        return security.eligible_binds(json.loads(listed.stdout))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+def dashboard_list_binds(security):
+    """A hint for the operator: its output never feeds the bind decision."""
+    rows = dashboard_eligible_binds(security)
+    if rows is None:
+        print("cannot list addresses here: `ip -j addr` is unavailable. Pass a literal private address to --bind.")
+        return
+    for address, warning in rows:
+        print(f"{address}  (WARNING: {warning})" if warning else address)
 COMPLEXITY_VOCABULARY_VERSION = "1"   # routine/standard/complex + unknown, Product Owner confirmed
 def complexity_snapshot(tier, explicit):
     """(complexity, source) for usage attribution. An explicit --complexity that
@@ -5436,14 +6204,14 @@ def orchestrator_target():
     return record, classify_session(record, live)[0]
 
 def orchestrator_send(record, message):
-    """The verified send. The composer refusal protects typed input, and `transient`
-    says whether a retry can help."""
+    """The verified send. The composer refusal protects typed input, a running turn
+    holds the send with nothing typed, and `transient` says whether a retry can help."""
     try:
-        session_send(record["name"], message, verify=True)
+        session_send(record["name"], message, verify=True, hold_when_working=True)
     except Exception as exc:
         detail = str(exc).lower()
         exc.transient = any(token in detail for token in
-                            ("timeout", "deadline", "refused", "not live", "not running"))
+                            ("timeout", "deadline", "refused", "not live", "not running", "is working", "held"))
         raise
 
 def loop_runner_for_main():
@@ -7701,6 +8469,8 @@ _SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _PROMPT_RULE_RE = re.compile(r"^\s*─{10,}\s*$")
 _CLAUDE_PROMPT_RE = re.compile(r"^❯[ \u00a0]?")
+_CLAUDE_QUEUED_MESSAGES_RE = re.compile(r"^❯\s*Press up to edit queued messages$")
+_CLAUDE_CLIPPED_RULE_RE = re.compile(r"^\s*─+\s*([↑↓])\s*(\d+)\s+more\s*─*\s*$")
 _CODEX_PROMPT_RE = re.compile(r"^›[ \u00a0]?")
 def _dim_segments(line):
     """Split one SGR-attributed line into (text, dim) runs."""
@@ -7714,23 +8484,44 @@ def _dim_segments(line):
         pos = match.end()
     runs.append((line[pos:], dim))
     return [(_ANSI_RE.sub("", text), d) for text, d in runs]
-def _claude_prompt_input(pane):
-    """Classify Claude's input box: ("input", text), ("empty", ""),
-    ("placeholder", "") or ("unknown", ""). The box is the `❯` line framed
-    by horizontal rules. Claude renders a suggested next instruction dim;
-    that is a placeholder, never input. Anything that cannot be positively
-    identified (no framed box, mixed attributes) is unknown (#42)."""
-    lines = pane.splitlines()
+def _claude_composer_frame(pane):
+    """`(lines, plain, body rows, rows hidden above, rows hidden below)` of Claude's
+    composer, or None when it is unclear. The composer is the last pair of frame
+    rules. A composer holding more rows than it shows replaces its top rule with
+    `── ↑ N more ──` (and its bottom one with `↓ N more` when the cursor is not at
+    the end); its first visible row then has no `❯`, which scrolled out with the
+    rest. Reading that rule as text left a long pending message unidentified, and
+    reading the blank row under the bottom rule as the composer called it empty,
+    so every later send pasted onto it (SPEC-hgwg)."""
+    lines = (pane or "").splitlines()
     plain = [_ANSI_RE.sub("", ln) for ln in lines]
-    rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
-    if len(rules) < 2:
-        return "unknown", ""
-    top, bottom = rules[-2], rules[-1]
+    frame = []
+    for i, ln in enumerate(plain):
+        clipped = _CLAUDE_CLIPPED_RULE_RE.match(ln)
+        if clipped or _PROMPT_RULE_RE.match(ln):
+            frame.append((i, clipped))
+    if len(frame) < 2:
+        return None
+    (top, top_clip), (bottom, bottom_clip) = frame[-2], frame[-1]
+    if (top_clip and top_clip.group(1) != "↑") or (bottom_clip and bottom_clip.group(1) != "↓"):
+        return None
+    above = int(top_clip.group(2)) if top_clip else 0
+    below = int(bottom_clip.group(2)) if bottom_clip else 0
     body = list(range(top + 1, bottom))
-    if not body or not _CLAUDE_PROMPT_RE.match(plain[body[0]]):
-        return "unknown", ""
+    if not body or (not above and not _CLAUDE_PROMPT_RE.match(plain[body[0]])):
+        return None
+    return lines, plain, body, above, below
+
+def _claude_composer_view(pane):
+    """`(kind, text, rows hidden above)` of Claude's input box; kind as in
+    `_claude_prompt_input`."""
+    frame = _claude_composer_frame(pane)
+    if frame is None:
+        return "unknown", "", 0
+    lines, plain, body, above, below = frame
     first = lines[body[0]]
-    first = first[first.index("❯") + 1:]
+    if _CLAUDE_PROMPT_RE.match(plain[body[0]]):
+        first = first[first.index("❯") + 1:]
     texts, dims = [], set()
     for raw in [first] + [lines[i] for i in body[1:]]:
         segments = _dim_segments(raw)
@@ -7738,12 +8529,21 @@ def _claude_prompt_input(pane):
         texts.append("".join(text for text, _d in segments).replace("\u00a0", " ").rstrip())
     text = "\n".join(texts).strip()
     if not text:
-        return "empty", ""
+        return ("unknown", "", above) if above or below else ("empty", "", 0)
+    if dims == {False} or ((above or below) and dims != {True}):
+        return "input", text, above
     if dims == {True}:
-        return "placeholder", ""
-    if dims == {False}:
-        return "input", text
-    return "unknown", ""
+        return "placeholder", "", 0
+    return "unknown", "", above
+
+def _claude_prompt_input(pane):
+    """Classify Claude's input box: ("input", text), ("empty", ""),
+    ("placeholder", "") or ("unknown", ""). The box is the `❯` line framed
+    by horizontal rules. Claude renders a suggested next instruction dim;
+    that is a placeholder, never input. Anything that cannot be positively
+    identified (no framed box, mixed attributes) is unknown (#42)."""
+    kind, text, _above = _claude_composer_view(pane)
+    return kind, text
 def _attributed_prompt_input(pane, marker_re, rule_re=None):
     """Classify a CLI composer from its prompt marker and SGR dim attribute."""
     lines = pane.splitlines()
@@ -7924,26 +8724,53 @@ def pane_input(name, agent):
     return "unknown", ""
 
 def _claude_prompt_input_without_attributes(pane):
-    """Without SGR, only an empty framed Claude box is distinguishable."""
+    """Without SGR, only an empty framed Claude box is distinguishable, and a
+    scrolled one: a dim suggestion never fills more rows than the box shows."""
     text = _claude_prompt_box_text(pane)
     if text is None:
         return "unknown", ""
+    if text.strip() and _claude_composer_frame(pane)[3]:
+        return "input", text.strip()
     return ("unknown", "") if text else ("empty", "")
+
+def composer_view(name, agent):
+    """`(kind, text, rows hidden above)` of a session's composer; only Claude's
+    box reports hidden rows."""
+    if agent == "claude":
+        substrate, _ref = backend_for_name(name)
+        if getattr(substrate.capabilities, "capture_attributes", False):
+            return _claude_composer_view(session_pane_text(name, escapes=True))
+        pane = session_pane_text(name, escapes=False)
+        kind, text = _claude_prompt_input_without_attributes(pane)
+        frame = _claude_composer_frame(pane)
+        return kind, text, (frame[3] if frame else 0)
+    kind, text = pane_input(name, agent)
+    return kind, text, 0
 
 def _claude_prompt_box_text(pane):
     """Return framed Claude box contents, or None when the box is unclear."""
-    lines = pane.splitlines()
-    plain = [_ANSI_RE.sub("", ln) for ln in lines]
-    rules = [i for i, ln in enumerate(plain) if _PROMPT_RULE_RE.match(ln)]
-    if len(rules) < 2:
+    frame = _claude_composer_frame(pane)
+    if frame is None:
         return None
-    top, bottom = rules[-2], rules[-1]
-    body = list(range(top + 1, bottom))
-    if not body or not _CLAUDE_PROMPT_RE.match(plain[body[0]]):
-        return None
-    content = [plain[body[0]][plain[body[0]].index("❯") + 1:]]
+    _lines, plain, body, _above, _below = frame
+    content = [plain[body[0]]]
+    if _CLAUDE_PROMPT_RE.match(content[0]):
+        content[0] = content[0][content[0].index("❯") + 1:]
     content.extend(plain[i] for i in body[1:])
     return "\n".join(content).replace("\u00a0", " ").rstrip()
+
+def _claude_queued_messages_notice(pane):
+    """Whether Claude's live busy footer says queued messages can be edited.
+
+    This exact prompt replaces the normal composer after an Enter has queued
+    input while Claude is busy. It is delivery evidence only when paired with
+    the separate `esc to interrupt` busy marker; callers still require proof
+    that this operation had the exact message pending before submitting.
+    """
+    tail = [_ANSI_RE.sub("", line).strip() for line in (pane or "").splitlines()]
+    tail = [line for line in tail if line][-8:]
+    return (any(_CLAUDE_QUEUED_MESSAGES_RE.fullmatch(line) for line in tail)
+            and any(re.search(r"esc to interrupt", line, re.I) for line in tail))
 def pending_input_text(name, agent):
     """The positively identified text sitting unsubmitted at a session's
     prompt, or '' when there is none, it is only a placeholder suggestion,
@@ -8156,17 +8983,18 @@ def _wait_for_owned_composer(name, agent, message, deadline, timing, *, clean_ba
     if _is_legacy_mock():
         return
     interval = timing["session_submit_verify_delay_seconds"]
+    reasons = {"other": "the composer did not hold exactly the message",
+               "unknown": "composer could not be identified",
+               "empty": "timed out waiting for the exact message in the composer"}
     while True:
+        # A long paste renders over several frames, so a partial or unreadable
+        # view is waited out until the deadline rather than refused at once.
         state = _delivery_composer_state(name, agent, message, clean_baseline=clean_baseline)
         if state == "pending":
             return
-        if state == "other":
-            raise RuntimeError(f"{name}: the composer did not hold exactly the message; nothing was submitted")
-        if state == "unknown":
-            raise RuntimeError(f"{name}: composer could not be identified; nothing was submitted")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError(f"{name}: timed out waiting for the exact message in the composer; nothing was submitted")
+            raise RuntimeError(f"{name}: {reasons.get(state, reasons['unknown'])}; nothing was submitted")
         time.sleep(min(interval, remaining))
 
 def _submission_observation(name, agent, message, baseline_status, was_pending, clean_baseline=False):
@@ -8176,6 +9004,9 @@ def _submission_observation(name, agent, message, baseline_status, was_pending, 
         status = "unknown"
     if (status in ("working", "done") and status != baseline_status
             and agent != "codex"):
+        return "submitted"
+    if (agent == "claude" and was_pending
+            and _claude_queued_messages_notice(session_pane_text(name))):
         return "submitted"
     state = _delivery_composer_state(name, agent, message, clean_baseline=clean_baseline)
     if was_pending and state == "empty":
@@ -8261,37 +9092,252 @@ def _capture_backend_status(name):
     except Exception:
         return "unknown"
 
-def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, baseline_status=None, attempt=None):
-    """Perform an already-serialized pane delivery with owned-input verification."""
+def composer_module():
+    """Load the pure composer ownership rules from scripts/lib beside this script."""
+    dispatch_module()
+    import session_composer
+    return session_composer
+
+def _typed_ledger_path(name, store=None):
+    return (store or sessions_dir()) / f"{name}.typed.json"
+
+def typed_ledger(name, store=None):
+    """What this host pasted into `name`'s composer and has not seen submitted or
+    removed (`entries`, fingerprints from `session_composer`), and since when
+    sends have been refused against foreign text (`blocked`). For the orchestrator
+    it also keeps the last messages sent (`sent`), which stay ours after their
+    record is gone. Unreadable is empty:
+    an unknown record proves nothing is ours, so nothing is erased."""
+    try:
+        data = json.loads(_typed_ledger_path(name, store).read_text())
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    ledger = {"entries": [e for e in data.get("entries") or [] if isinstance(e, dict)]}
+    sent = [e for e in data.get("sent") or [] if isinstance(e, dict)]
+    if sent:
+        ledger["sent"] = sent[-SENT_KEPT:]
+    if isinstance(data.get("blocked"), dict):
+        ledger["blocked"] = data["blocked"]
+    return ledger
+
+SENT_KEPT = 16
+# An orchestrator composer refused against for this long is cleared when it holds
+# only messages this host sends, though no record of that copy survived.
+KNOWN_CLEAR_SECONDS = 30 * 60
+
+def _write_typed_ledger(name, ledger):
+    path = _typed_ledger_path(name)
+    if not ledger.get("entries") and not ledger.get("blocked") and not ledger.get("sent"):
+        path.unlink(missing_ok=True)
+        return
+    atomic_json_state(path, ledger)
+
+def _forget_typed(name, message):
+    ledger = typed_ledger(name)
+    ledger["entries"] = composer_module().forget(ledger["entries"], message)
+    _write_typed_ledger(name, ledger)
+
+def _note_composer_blocked(name, ledger, state):
+    blocked = ledger.get("blocked") or {}
+    ledger["blocked"] = {"since": blocked.get("since") or now(), "reason": state, "at": now()}
+    _write_typed_ledger(name, ledger)
+
+def _key_pace(timing):
+    """The pause between two single keys. A burst of keys reaches the TUI as one
+    paste, and Claude ignores it: `send-keys -N 500 BSpace` erased nothing."""
+    return float((timing or {}).get("session_clear_key_delay_seconds", 0.05))
+
+def _press(name, key, timing):
+    session_action(name, "send_keys", key)
+    time.sleep(_key_pace(timing))
+
+CLEAR_KEYS_MAX = 4096
+
+def _erase_keys(name, agent, count, timing):
+    """Exactly `count` paced Backspaces, then the composer's new view."""
+    for _ in range(count):
+        _press(name, "backspace", timing)
+    return composer_view(name, agent)
+
+def _is_orchestrator(name):
+    try:
+        return load_session(name)[1].get("role") == "orchestrator"
+    except Exception:
+        return False
+
+def _known_loop_messages():
+    """The fingerprint of every send loop's message, any run: what the scheduler
+    types into the orchestrator. Unreadable definitions know nothing."""
+    try:
+        loop_runner_module()
+        import loop_config, loop_state
+        definitions = ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json")
+        loops = (loop_config.load(definitions) or {}).get("loops") or {}
+        module = composer_module()
+        return [module.loop_message(name, loop_state.prompt_path(ORCHESTRATOR_HOME, definitions, name)
+                                    .read_text(encoding="utf-8"))
+                for name, loop in loops.items() if (loop.get("run") or {}).get("mode") == "send"]
+    except Exception:
+        return []
+
+def _blocked_for(ledger):
+    """Seconds sends have been refused against this composer, or None."""
+    since = (ledger.get("blocked") or {}).get("since")
+    try:
+        return (dt.datetime.now(dt.timezone.utc) - parse_iso(since)).total_seconds() if since else None
+    except (TypeError, ValueError):
+        return None
+
+def _clear_owned_leftover(name, agent, ledger, timing, known=()):
+    """Erase what earlier sends of ours left in the composer, and nothing else.
+    The composer must consist only of recorded messages, messages recently sent
+    (`sent`), `known` ones, and at its end at most the head of one of them whose
+    typing stopped short (`session_composer.owned_tail`). A fully visible one is
+    cleared whole, a scrolled one message by message from the end, rechecking
+    what scrolls into view. Returns the composer state afterwards; text not
+    accounted for stays."""
+    reusable = list(ledger.get("sent") or []) + list(known)
+    if agent != "claude" or not (ledger.get("entries") or reusable):
+        return _delivery_composer_state(name, agent, "")
+    module, keys = composer_module(), 0
+    prefix_min = module.PREFIX_MIN
+    while keys < CLEAR_KEYS_MAX:
+        kind, text, above = composer_view(name, agent)
+        if kind in ("empty", "placeholder"):
+            ledger["entries"] = []
+            _write_typed_ledger(name, ledger)
+            return "empty"
+        owned = (module.owned_tail(text, bool(above), ledger["entries"], reusable, prefix_min)
+                 if kind == "input" else None)
+        if owned is None:
+            return "other" if kind == "input" else "unknown"
+        if owned["whole"]:
+            _clear_composer(name, agent, timing)
+            ledger["entries"] = []
+            _write_typed_ledger(name, ledger)
+            return _delivery_composer_state(name, agent, "")
+        erase = min(max(owned["erase"], 1), CLEAR_KEYS_MAX - keys)
+        _erase_keys(name, agent, erase, timing)
+        keys += erase
+        if owned["partial"]:
+            # What remains of that head is ours, however short it has become.
+            prefix_min = 1
+        consumed = set(owned["consumed"])
+        ledger["entries"] = [e for i, e in enumerate(ledger["entries"]) if i not in consumed]
+        _write_typed_ledger(name, ledger)
+    return _delivery_composer_state(name, agent, "")
+
+def _remove_own_input(name, agent, message, timing):
+    """After a send that typed `message` but did not see it submitted, take it
+    out again: a send is all or nothing. The exact message, in a composer that
+    was empty before the paste, is erased; so is any part of it, such as a paste
+    that stopped short, since its fingerprint was recorded before the first
+    character. Returns the note for the error the caller raises."""
+    try:
+        state = _delivery_composer_state(name, agent, message, clean_baseline=True)
+        if state == "empty":
+            _forget_typed(name, message)
+            return None
+        if state == "pending":
+            _clear_composer(name, agent, timing)
+            state = _delivery_composer_state(name, agent, message, clean_baseline=True)
+        else:
+            state = _clear_owned_leftover(name, agent, typed_ledger(name), timing)
+        if state == "empty":
+            _forget_typed(name, message)
+            return "nothing was submitted; the typed text was removed"
+    except Exception as exc:
+        return f"the typed text may still be in the composer ({exc}); see `nogg doctor`"
+    return f"the typed text may still be in the composer (composer is {state}); see `nogg doctor`"
+
+def _target_hold(name):
+    """Why nothing may be typed into `name` now, or None at its prompt. Only a
+    state in `loop_runner.SEND_STATES` is at the prompt: a running turn, one
+    awaiting input, and a state that cannot be read all hold the send."""
+    try:
+        state = classify_session(load_session(name)[1])[0]
+    except Exception:
+        state = "unknown"
+    return None if state in loop_runner_module().SEND_STATES else state
+
+def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, baseline_status=None,
+                         attempt=None, hold_when_working=False):
+    """Perform an already-serialized pane delivery with owned-input verification.
+
+    Before the paste the message's fingerprint is recorded; a send that then
+    fails removes its own text, and the next send recognises and erases what an
+    earlier failure could not, so no failure leaves text for the next one to be
+    refused against or to paste onto (SPEC-hgwg)."""
     timing = timing or validate_session_timing_config()
     deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
+    def hold():
+        held = _target_hold(name) if hold_when_working else None
+        if held:
+            raise RuntimeError(f"{name}: target is {held}; held, nothing was typed or submitted")
+    hold()
     if baseline_status is None:
         baseline_status = _capture_backend_status(name)
+    legacy = _is_legacy_mock()
+    ledger = {"entries": []} if legacy else typed_ledger(name)
     if mode == "send":
         state = _delivery_composer_state(name, agent, message)
+        # `pending` here is an earlier, failed copy of this same message.
+        if state in ("other", "unknown", "pending") and not legacy:
+            state = _clear_owned_leftover(name, agent, ledger, timing)
+        if (state == "other" and not legacy and (_blocked_for(ledger) or 0) >= KNOWN_CLEAR_SECONDS
+                and _is_orchestrator(name)):
+            # No record survived, but a long block of nothing but loop messages
+            # is a leftover of this host's own sends.
+            state = _clear_owned_leftover(name, agent, ledger, timing, _known_loop_messages())
         if state != "empty":
+            if not legacy:
+                _note_composer_blocked(name, ledger, state)
             raise RuntimeError(f"{name}: composer is {state}; nothing was typed or submitted; use nudge --message to replace input")
     elif mode == "nudge":
-        _clear_composer(name, agent)
+        _clear_composer(name, agent, timing)
+    deadline = max(deadline, time.monotonic() + timing["session_delivery_timeout_seconds"])
+    # Clearing a leftover takes time: the target may have started a turn since.
+    hold()
+    if not legacy:
+        module = composer_module()
+        entry = module.fingerprint(message, now())
+        ledger.pop("blocked", None)
+        ledger["entries"] = module.remember([], entry)
+        if _is_orchestrator(name):
+            ledger["sent"] = module.remember(ledger.get("sent") or [], entry)[-SENT_KEPT:]
+        # Written before the first character is typed: whatever of it stays
+        # behind is recognised as ours.
+        _write_typed_ledger(name, ledger)
     if attempt:
         attempt.begin()
-    session_action(name, "send_text", message)
-    _wait_for_owned_composer(name, agent, message, deadline, timing, clean_baseline=True)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
-    if remaining < timing["session_submit_delay_seconds"]:
-        raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
-    time.sleep(timing["session_submit_delay_seconds"])
-    if not _is_legacy_mock() and _delivery_composer_state(name, agent, message, clean_baseline=True) != "pending":
-        raise RuntimeError(f"{name}: exact pending message was lost before submit; nothing was submitted")
-    if agent == "codex":
-        _wait_for_codex_turn_before_enter(name, deadline, timing)
-    _submit_pane_input(name, agent)
-    _verify_submitted(name, agent, message, baseline_status=baseline_status,
-                      deadline=deadline, timing=timing, clean_baseline=True)
+    try:
+        session_action(name, "send_text", message)
+        _wait_for_owned_composer(name, agent, message, deadline, timing, clean_baseline=True)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
+        if remaining < timing["session_submit_delay_seconds"]:
+            raise RuntimeError(f"{name}: delivery deadline expired before submit; nothing was submitted")
+        time.sleep(timing["session_submit_delay_seconds"])
+        if not legacy and _delivery_composer_state(name, agent, message, clean_baseline=True) != "pending":
+            raise RuntimeError(f"{name}: exact pending message was lost before submit; nothing was submitted")
+        if agent == "codex":
+            _wait_for_codex_turn_before_enter(name, deadline, timing)
+        _submit_pane_input(name, agent)
+        _verify_submitted(name, agent, message, baseline_status=baseline_status,
+                          deadline=deadline, timing=timing, clean_baseline=True)
+    except Exception as exc:
+        if legacy:
+            raise
+        note = _remove_own_input(name, agent, message, timing)
+        if note:
+            raise RuntimeError(f"{exc}; {note}") from exc
+        raise
+    if not legacy:
+        _forget_typed(name, message)
 
-def _session_send_locked(name, message, agent, verify, timing, attempt=None):
+def _session_send_locked(name, message, agent, verify, timing, attempt=None, hold_when_working=False):
     if agent == "codex" and _codex_queue_deliver_locked(
             name, load_session(name)[1], message, timing, attempt) == "submitted":
         return "codex queue"
@@ -8303,7 +9349,8 @@ def _session_send_locked(name, message, agent, verify, timing, attempt=None):
         if verify:
             _verify_submitted(name, agent, message, timing=timing)
         return "pane"
-    _deliver_pane_locked(name, agent, message, timing=timing, attempt=attempt)
+    _deliver_pane_locked(name, agent, message, timing=timing, attempt=attempt,
+                         hold_when_working=hold_when_working)
     return "pane"
 
 def _require_running(name):
@@ -8529,14 +9576,15 @@ def _codex_queue_deliver_locked(name, rec, message, timing, attempt=None):
             name, thread_id, "its text is still unsubmitted after one retry Enter", scan_outcome)
     raise _codex_unverified_error(
         name, thread_id, "no fresh submission receipt or pending composer text appeared", scan_outcome)
-def session_send(name, message, verify=False):
-    """Send one message through the serialized, verified delivery path."""
+def session_send(name, message, verify=False, hold_when_working=False):
+    """Send one message through the serialized, verified delivery path.
+    `hold_when_working` refuses, typing nothing, while the target's turn runs."""
     _, rec = load_session(name)
     if (rec.get("agent") or "claude") == "antigravity":
         await_antigravity_first_turn(name)
-    _send_serialized(name, message, verify)
+    _send_serialized(name, message, verify, hold_when_working=hold_when_working)
 
-def _send_serialized(name, message, verify=False, attempt=None):
+def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False):
     """The delivery half of `session_send`: take the delivery lock and send.
     Callers have already established readiness (once per operation)."""
     if not tmux_has_session(name):
@@ -8546,30 +9594,19 @@ def _send_serialized(name, message, verify=False, attempt=None):
     with _locked_delivery(name, deadline):
         _, rec = _require_running(name)
         agent = rec.get("agent") or "claude"
-        route = _session_send_locked(name, message, agent, verify, timing, attempt)
+        route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working)
     print(f"sent to {name} (codex queue)" if route == "codex queue" else f"sent to {name}")
 
-def _clear_composer(name, agent):
+def _clear_composer(name, agent, timing=None):
+    """Erase the composer with single, paced keys until it reads empty: Ctrl-U
+    while it removes something, else one Backspace (a line start, a collapsed
+    paste). Bounded by key count; refuses when the composer cannot be read or
+    stops changing."""
     if _is_legacy_mock():
         session_action(name, "send_keys", "ctrl+u")
         return
-    kind, text = pane_input(name, agent)
-    if kind == "unknown":
-        substrate, _ref = backend_for_name(name)
-        if not getattr(substrate.capabilities, "capture_attributes", False) and agent in ("claude", "antigravity"):
-            pane = session_pane_text(name, escapes=False)
-            box = (_claude_prompt_box_text(pane) if agent == "claude"
-                   else _antigravity_prompt_box_text(pane))
-            if box is not None:
-                kind, text = ("input", box) if box.strip() else ("empty", "")
-        if kind == "unknown":
-            raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-    presses = 0
-    while kind == "input" and presses < 8:
-        session_action(name, "send_keys", "ctrl+u")
-        presses += 1
-        prev_len = len(text)
-        kind, text = pane_input(name, agent)
+    def view():
+        kind, text, above = composer_view(name, agent)
         if kind == "unknown":
             substrate, _ref = backend_for_name(name)
             if not getattr(substrate.capabilities, "capture_attributes", False) and agent in ("claude", "antigravity"):
@@ -8578,24 +9615,23 @@ def _clear_composer(name, agent):
                        else _antigravity_prompt_box_text(pane))
                 if box is not None:
                     kind, text = ("input", box) if box.strip() else ("empty", "")
-            if kind == "unknown":
-                raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-        if kind != "input":
-            break
-        if len(text) >= prev_len:
-            break
-
-    if kind == "input":
-        rows = max(1, len(text.splitlines()))
-        needed = len(text) + rows
-        if needed > 4096:
-            raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-        for _ in range(needed):
-            session_action(name, "send_keys", "backspace")
-        kind, text = pane_input(name, agent)
         if kind == "unknown":
             raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
-
+        return kind, text, above
+    kind, text, above = view()
+    keys, stalls = 0, 0
+    while kind == "input" and keys < CLEAR_KEYS_MAX and stalls < 3:
+        before = (text, above)
+        _press(name, "ctrl+u", timing)
+        keys += 1
+        kind, text, above = view()
+        if kind != "input" or (text, above) != before:
+            stalls = 0
+            continue
+        _press(name, "backspace", timing)
+        keys += 1
+        kind, text, above = view()
+        stalls = 0 if kind != "input" or (text, above) != before else stalls + 1
     if kind not in ("empty", "placeholder"):
         raise RuntimeError(f"{name}: pending input could not be cleared; nothing was typed or submitted")
 
@@ -8896,6 +9932,9 @@ def _kickoff_message(name, rec, message=None):
         return specialist_kickoff_message(bead_id)
     change = bead_change(bead_id)
     if not change:
+        fast = fast_kickoff_message(bead_id)   # None under always-full and for every other Bead
+        if fast:
+            return fast
         raise RuntimeError(f"kickoff: Bead {bead_id} carries no openspec:change: label; pass --message explicitly")
     return _compose_kickoff_message(bead_id, change)
 # --- session observability: sweep --------------------------------------
@@ -10846,6 +11885,35 @@ def installer_artifact_diagnostics():
     return warnings, notes
 
 
+# The lean install (adaptive-ceremony, design Decision 7): the installer writes the
+# lean block pair, marked by this line, when `ceremony.mode` is not `always-full`.
+# A mode change takes effect at the next `update`; until then doctor says so.
+CEREMONY_LEAN_SIGNATURE = "<!-- nogging:instructions lean -->"
+
+def ceremony_install_mode(cfg=None):
+    """The mode the installer acts on. An absent block or an unknown mode is `always-full`.
+
+    Read through `ceremony_settings`, the one accessor of the block."""
+    return ceremony_settings(cfg)[0]["mode"]
+
+def ceremony_install_diagnostics(root=None, cfg=None):
+    """WARN lines when the installed Nogging block in AGENTS.md does not match the mode.
+    A file without the managed markers (never installed, or removed) is not checked."""
+    try:
+        text = ((ROOT if root is None else root) / "AGENTS.md").read_text()
+    except (OSError, ValueError):
+        return []
+    begin, end = text.find("<!-- nogging:begin -->"), text.find("<!-- nogging:end -->")
+    if begin < 0 or end < begin:
+        return []
+    mode = ceremony_install_mode(cfg)
+    installed = "lean" if CEREMONY_LEAN_SIGNATURE in text[begin:end] else "full"
+    wanted = "full" if mode == "always-full" else "lean"
+    if installed == wanted:
+        return []
+    return [f"AGENTS.md carries the {installed} Nogging block, but ceremony.mode is {mode}, which installs "
+            f"the {wanted} one; run `npx github:JoMe92/nogging update` to switch the blocks and the skills"]
+
 def loops_file_path():
     """The repository-relative path of the loop definitions file."""
     return ROOT / scfg("loops_file", ".nogging/loops.json")
@@ -10957,6 +12025,10 @@ def loop_health_diagnostics(now=None):
         if item.get("suspended"):
             warnings.append(f"loop {name} is suspended after repeated failures; "
                             f"check `nogg loop log {name}`, then `nogg loop resume {name}`")
+        elif (item.get("consecutive_failures") and item.get("failing_since")
+                and (now - parse_iso(item["failing_since"])).total_seconds() > STUCK_DELIVERY_SECONDS):
+            warnings.append(f"loop {name} has failed {item['consecutive_failures']} time(s) in a row for "
+                            f"{humanize_age(item['failing_since'], now)}; check `nogg loop log {name}`")
     timer, timer_state = loop_timer_state()
     last_tick = state.get("last_tick")
     if timer_state == "unknown":
@@ -11023,6 +12095,55 @@ def dispatch_health_diagnostics(moment=None):
                  for name, budget in module.spent_budgets(memory, policy))
     return warnings, notes
 
+STUCK_DELIVERY_SECONDS = 30 * 60
+
+def orchestrator_delivery_diagnostics(moment=None):
+    """`(warnings, notes)` on what reaches the orchestrator, never a FAIL: unsent
+    text in its composer, and a wake delivery that has kept failing for over 30
+    minutes. Text a failed send of ours left, or text a send was refused against,
+    blocks every loop and wake, so it is a WARN; other unsent text is a NOTE,
+    because a person may be typing it. Reads the pane, never keys it."""
+    moment = moment or dt.datetime.now(dt.timezone.utc)
+    warnings, notes = [], []
+    queue = wake_module().normalized(_read_dispatch_state("queue.json"))
+    since = queue.get("failing_since")
+    failed_for = dispatch_module().seconds_since(since, moment) if since else None
+    if failed_for is not None and failed_for > STUCK_DELIVERY_SECONDS:
+        warnings.append(f"orchestrator: wake delivery has failed for {humanize_age(since, moment)} "
+                        f"({len(queue.get('items') or [])} item(s) waiting); last error: "
+                        f"{queue.get('last_error') or 'unknown'}; see `nogg session inbox`")
+    record, _state = orchestrator_target()
+    if record is None:
+        return warnings, notes
+    name, agent = record["name"], record.get("agent") or "claude"
+    ledger = typed_ledger(name, orchestrator_sessions_dir())
+    kind, text, above = composer_view(name, agent)
+    blocked, ours = ledger.get("blocked"), ledger.get("entries")
+    if kind == "input":
+        module = composer_module()
+        pastes = module.placeholders(text)
+        owned = module.owned_tail(text, bool(above), ours or [], ledger.get("sent") or [])
+        known = (None if owned else
+                 module.owned_tail(text, bool(above), ours or [],
+                                   (ledger.get("sent") or []) + _known_loop_messages()))
+        origin = ("left by a failed send of ours; the next send erases it" if owned
+                  else "only loop messages, though not from a recorded send; a send erases it once "
+                       f"sends have been refused for {KNOWN_CLEAR_SECONDS // 60} min" if known
+                  else "not from a recorded send (a person may have typed it)")
+        stamp = (blocked or {}).get("since") or (ours[0].get("at") if ours else None)
+        line = (f"orchestrator composer holds unsent text: {len(text)} visible chars, {pastes} paste "
+                f"placeholder(s), {above} more row(s) scrolled out; {origin}"
+                + (f"; blocked for {humanize_age(stamp, moment)}" if stamp else ""))
+        if blocked or ours:
+            warnings.append(line + f"; send it or clear it (`nogg session attach {name}`)")
+        else:
+            notes.append(line)
+    elif kind == "unknown" and blocked:
+        warnings.append(f"orchestrator composer cannot be read and sends have been refused against it for "
+                        f"{humanize_age(blocked.get('since'), moment)} ({blocked.get('reason')}); "
+                        f"check `nogg session attach {name}`")
+    return warnings, notes
+
 def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
@@ -11056,6 +12177,11 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         checks.extend((refusal, False) for refusal in task_refusals)
     else:
         task_notes = [f"{refusal} (validate and materialize refuse it)" for refusal in task_refusals] + task_notes
+    # Lite specs (adaptive-ceremony): `validate` fails on a refused one, `doctor`
+    # prints the same as a NOTE; the score of a passing one is a NOTE in both.
+    lite_checks, lite_notes = lite_spec_diagnostics(refuse_task_format)
+    checks.extend(lite_checks)
+    task_notes = task_notes + lite_notes
     checks.extend(loop_config_diagnostics())
     checks.extend(session_dispatch_diagnostics())
     checks.extend(pi_extensions_diagnostics())
@@ -11071,6 +12197,14 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     except Exception as exc:
         dispatch_warnings, dispatch_notes = [], [f"dispatcher: health unavailable: {exc}"]
     warnings.extend(dispatch_warnings)
+    try:
+        delivery_warnings, delivery_notes = orchestrator_delivery_diagnostics()
+    except Exception as exc:
+        delivery_warnings, delivery_notes = [], [f"orchestrator: delivery health unavailable: {exc}"]
+    warnings.extend(delivery_warnings)
+    dispatch_notes = dispatch_notes + delivery_notes
+    dash_warnings, dash_notes = dashboard_diagnostics()
+    warnings.extend(dash_warnings)
     if FAILURE_RECORD.exists():
         try: rec = json.loads(FAILURE_RECORD.read_text())
         except (ValueError, OSError): rec = {}
@@ -11087,6 +12221,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     herdr_checks, herdr_warnings, herdr_notes = herdr_doctor_diagnostics()
     checks.extend(herdr_checks)
     warnings.extend(herdr_warnings)
+    warnings.extend(ceremony_install_diagnostics())
     # Agent routing: an invalid file is a FAIL (every routed launch would
     # refuse); per-entry caveats are NOTEs (design decision 8).
     routing_checks, routing_notes = agent_routing_diagnostics()
@@ -11094,6 +12229,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     artifact_warnings, artifact_notes = installer_artifact_diagnostics()
     warnings.extend(artifact_warnings)
     warnings.extend(task_sizing()[2])
+    warnings.extend(ceremony_settings()[2])
     warnings.extend(testing_config_warnings())
     ci_line = test_ci_diagnostics()
     if ci_line and ci_line[0] == "WARN":
@@ -11115,6 +12251,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(loop_notes)
     notes.extend(pause_notes)
     notes.extend(dispatch_notes)
+    notes.extend(dash_notes)
     notes.extend(warm_diagnostics())
     notes.extend(mapping_health_lines())
     try:
@@ -12104,6 +13241,36 @@ def main():
     tusy.add_argument("--json", action="store_true")
     tust = tusub.add_parser("status", help="usage store, collection and sync freshness")
     tust.add_argument("--json", action="store_true")
+    con = sub.add_parser("console", add_help=False, prefix_chars="\0",
+                         help="run the Nogging Console (console/bin/nogg-console.js); every argument is its own")
+    con.add_argument("console_args", nargs=argparse.REMAINDER)
+    dash = sub.add_parser("dashboard", help="serve the read-only web dashboard in the foreground")
+    dash.add_argument("--bind", default="127.0.0.1",
+                      help="literal private address to listen on (default: 127.0.0.1); see --list-binds")
+    dash.add_argument("--port", type=int, default=None, help="TCP port (default: 8742); never chosen silently")
+    dash.add_argument("--allow-host", action="append", default=[], metavar="HOST[:PORT]",
+                      help="also answer this exact Host value (repeatable)")
+    dash.add_argument("--list-binds", action="store_true", help="print this host's eligible addresses and exit")
+    dash.add_argument("--rotate-token", action="store_true",
+                      help="replace the access secret, ending every browser session, and exit")
+    dash_sub = dash.add_subparsers(dest="dashboard_command")
+    dash_sub.add_parser("status", help="print the consent, the unit's state, the running service and the last "
+                        "audit events; writes nothing")
+    dash_sub.add_parser("pair", help="print a one-time pairing link from the running service (the operator on a "
+                        "terminal, or the Orchestration Agent)")
+    dsvc = dash_sub.add_parser("service", help="the consented user service (enable once on a login terminal)")
+    dsvc_sub = dsvc.add_subparsers(dest="service_action", required=True)
+    dse = dsvc_sub.add_parser("enable", help="record the operator's consent and enable the user unit")
+    dse.add_argument("--bind", dest="service_bind", required=True, help="literal private address to serve on")
+    dse.add_argument("--port", dest="service_port", type=int, default=None, help="TCP port (default: 8742)")
+    dse.add_argument("--allow-host", dest="service_allow_host", action="append", default=[], metavar="HOST[:PORT]",
+                     help="also answer this exact Host value (repeatable)")
+    dsvc_sub.add_parser("disable", help="stop, disable and remove the unit and the consent")
+    dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
+    api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
+    api_parser.add_argument("verb")
+    api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs")
+    api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
                        help="opt-in usage helpers (install-statusline, uninstall-statusline)")
@@ -12133,6 +13300,41 @@ def main():
     td.add_argument("bead_id")
     sub.add_parser("task-sizing",
         help="print the configured Bead and commit line ranges (task_sizing)")
+    sub.add_parser("ceremony",
+        help="print the ceremony mode in effect and its limits (ceremony)")
+    tr = sub.add_parser("triage",
+        help="pick a lane (full, lite, fast) for a description by fixed rules",
+        description="Pick the rules' lane from the description and the stated facts, map it "
+                    "through ceremony.mode to the effective lane, and print every rule that fired.")
+    tr.add_argument("description")
+    tr.add_argument("--kind", choices=("bug", "refactor", "test", "config", "feature", "pipeline"))
+    tr.add_argument("--files", type=int, metavar="N", help="estimated number of production files")
+    tr.add_argument("--public-interface", action="store_true", help="a public interface changes")
+    tr.add_argument("--security", action="store_true", help="the task touches security")
+    tr.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
+    tr.add_argument("--bead", metavar="BEAD_ID", help="append the triage line to this Bead's note")
+    tr.add_argument("--json", action="store_true")
+    qk = sub.add_parser("quick",
+        help="create one fast-lane Bead (ceremony:fast) without an OpenSpec change",
+        description="Run the triage on the title and the stated facts and, when the effective lane "
+                    "is fast, create one Bead labelled ceremony:fast with the acceptance criteria and "
+                    "the triage line. Refuses under ceremony.mode always-full, for another lane, and "
+                    "with fewer than 3 or more than 5 criteria. Prints the Bead ID.")
+    qk.add_argument("title")
+    qk.add_argument("--accept", action="append", metavar="CRITERION",
+                    help="one acceptance criterion; give 3 to 5")
+    qk.add_argument("--kind", choices=("bug", "refactor", "test", "config", "feature", "pipeline"))
+    qk.add_argument("--files", type=int, metavar="N", help="estimated number of production files")
+    qk.add_argument("--public-interface", action="store_true", help="a public interface changes")
+    qk.add_argument("--security", action="store_true", help="the task touches security")
+    qk.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
+
+    li = sub.add_parser("lite",
+        help="write a lite change from the shipped template (planning session only)",
+        description="Write openspec/changes/<change>/ with a lite proposal.md, .openspec.yaml and "
+                    "tasks.md. Refuses under ceremony.mode always-full, without the planning lock "
+                    "and on an OpenSpec that cannot validate a lite change.")
+    li.add_argument("change", help="the change name: lower-case words joined by hyphens")
     rq = sub.add_parser("run-quiet", usage=RUN_QUIET_USAGE,
         help="run one long command blocking; print one summary line (plus the log tail on failure)",
         description="Run <command> as one blocking call (no shell, stdin from /dev/null), its stdout "
@@ -12359,6 +13561,8 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing"):
+        sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
     elif args.command == "token-usage":
@@ -12391,6 +13595,14 @@ def main():
                 raise RuntimeError(f"invalid usage_gate in .nogging/config.json: {exc}") from exc
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
+    elif args.command == "api":
+        code = console_api_command(args.verb, args.name, args.lines)
+        if code:
+            sys.exit(code)
+    elif args.command == "console":
+        console_command(args.console_args)
+    elif args.command == "dashboard":
+        dashboard_command(args)
     elif args.command == "loop":
         lib = str(ROOT / "scripts/lib")
         if lib not in sys.path:
@@ -12437,6 +13649,15 @@ def main():
     elif args.command == "materialize": materialize(args.change)
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-sizing": task_sizing_cmd()
+    elif args.command == "ceremony": ceremony_cmd()
+    elif args.command == "triage":
+        try: triage_cmd(args)
+        except ValueError as exc: tr.error(str(exc))
+    elif args.command == "quick":
+        try: quick_cmd(args)
+        except ValueError as exc: qk.error(str(exc))
+
+    elif args.command == "lite": lite_cmd(args)
     elif args.command == "run-quiet":
         if args.stray or run_quiet_command is None:
             rq.error("separate the command with --, e.g. nogg run-quiet -- scripts/test")

@@ -1,0 +1,177 @@
+import importlib.util
+import json
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+import unittest
+
+MODULE = Path(__file__).with_name("console_api.py")
+spec = importlib.util.spec_from_file_location("console_api", MODULE)
+api = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(api)
+
+
+def identity(value):
+    return value
+
+
+def validate_subset(value, schema, root):
+    if "$ref" in schema:
+        target = root
+        for part in schema["$ref"].removeprefix("#/").split("/"):
+            target = target[part]
+        return validate_subset(value, target, root)
+    if "const" in schema and value != schema["const"]:
+        return False
+    if "enum" in schema and value not in schema["enum"]:
+        return False
+    if "not" in schema and validate_subset(value, schema["not"], root):
+        return False
+    if "oneOf" in schema and sum(validate_subset(value, item, root) for item in schema["oneOf"]) != 1:
+        return False
+    expected = schema.get("type")
+    if expected:
+        expected = [expected] if isinstance(expected, str) else expected
+        matches = {"object": isinstance(value, dict), "array": isinstance(value, list),
+                   "string": isinstance(value, str), "integer": type(value) is int,
+                   "boolean": type(value) is bool, "null": value is None}
+        if not any(matches.get(kind, False) for kind in expected):
+            return False
+    if isinstance(value, dict):
+        if not set(schema.get("required", ())) <= value.keys():
+            return False
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False and value.keys() - props.keys():
+            return False
+        return all(validate_subset(item, props[key], root) for key, item in value.items() if key in props)
+    if isinstance(value, list) and "items" in schema:
+        return all(validate_subset(item, schema["items"], root) for item in value)
+    return True
+
+
+class ConsoleApiTests(unittest.TestCase):
+    def setUp(self):
+        self.now = lambda: datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
+        self.records = [
+            {"name": "lead-a", "role": "lead", "bead_id": "SPEC-1", "state": "running",
+             "started_at": "2026-12-08T10:00:00Z", "agent": "codex", "backend": "tmux",
+             "cwd": "/tmp/work", "command": "never expose"},
+            {"name": "specialist-a", "role": "specialist:backend-engineer", "bead_id": "SPEC-1",
+             "state": "running", "started_at": "2026-12-08T10:00:00Z"},
+            {"name": "old", "role": "lead", "state": "stopped", "ended_at": "2026-12-07T05:00:00Z"},
+        ]
+
+    def result(self, classification=None, signals=None, unmanaged=None):
+        return api.sessions_data(
+            self.records,
+            lambda record: (classification or {}).get(record["name"], {"state": "working", "source": "event"}),
+            lambda record: (signals or {}).get(record["name"]),
+            lambda names: unmanaged or [], identity, identity, self.now)
+
+    def test_sessions_are_grouped_and_specialist_names_its_lead(self):
+        data = self.result()
+        self.assertEqual([x["name"] for x in data["groups"]["execution"]], ["lead-a", "specialist-a"])
+        self.assertEqual(data["groups"]["execution"][1]["parent"], "lead-a")
+        self.assertEqual(data["groups"]["orchestrator"], [])
+
+    def test_old_sessions_are_left_out(self):
+        data = self.result()
+        self.assertNotIn("old", [x["name"] for group in data["groups"].values() for x in group])
+
+    def test_secrets_and_control_characters_never_leave(self):
+        record = dict(self.records[0], exit_reason="token=abc123\nnext\x1b[31m")
+        scrub = lambda value: value.replace("abc123", "***REDACTED***")
+        data = api.sessions_data([record], lambda _: {"state": "failed", "source": "record"},
+                                 lambda _: None, lambda _: [], identity, scrub, self.now)
+        row = data["groups"]["execution"][0]
+        self.assertNotIn("command", row)
+        self.assertIn("***REDACTED***", row["exit_reason"])
+        self.assertNotRegex(row["exit_reason"], r"[\x00-\x1f\x7f-\x9f]")
+
+    def test_herdr_status_is_preserved(self):
+        data = self.result({"lead-a": {"state": "working", "source": "herdr"}})
+        row = data["groups"]["execution"][0]
+        self.assertEqual((row["status"], row["status_source"]), ("working", "herdr"))
+
+    def test_tmux_session_shows_lifecycle_event_status(self):
+        data = self.result({"lead-a": {"state": "idle", "source": "event"}})
+        row = data["groups"]["execution"][0]
+        self.assertEqual((row["status"], row["status_source"]), ("idle", "event"))
+
+    def test_usage_limit_keeps_its_reset_time(self):
+        data = self.result({"lead-a": {"state": "limit", "source": "rollout", "until": "2026-12-08T13:00:00Z"}})
+        row = data["groups"]["execution"][0]
+        self.assertEqual(row["limit_reset_at"], "2026-12-08T13:00:00Z")
+
+    def test_latest_signal_overrides_classification(self):
+        data = self.result(signals={"lead-a": {"event": "blocked", "excerpt": "waiting"}})
+        self.assertEqual(data["groups"]["execution"][0]["status"], "blocked")
+
+    def test_unmanaged_agents_are_separate_and_scrubbed(self):
+        data = self.result(unmanaged=[{"harness": "codex", "status": "working", "working_directory": "/tmp/agent",
+                                      "terminal_title": "manual token=abc"}])
+        self.assertEqual(data["unmanaged"][0]["harness"], "codex")
+        self.assertEqual(data["unmanaged"][0]["working_directory"], "agent")
+
+    def test_agents_from_another_repository_are_not_selected(self):
+        workspaces = [{"workspace_id": "here", "label": "nogging"},
+                      {"workspace_id": "there", "label": "other-repo"}]
+        panes = [{"workspace_id": "here", "agent": "codex", "label": "manual"},
+                 {"workspace_id": "there", "agent": "claude", "label": "manual-other"}]
+        agents = api.unmanaged_from_workspace(workspaces, panes, "nogging", set())
+        self.assertEqual([agent["harness"] for agent in agents], ["codex"])
+
+    def test_herdr_failure_does_not_break_managed_sessions(self):
+        def down(_):
+            raise OSError("herdr is down")
+        data = api.sessions_data(self.records[:1], lambda _: {"state": "idle", "source": "event"},
+                                 lambda _: None, down, identity, identity, self.now)
+        self.assertEqual(data["groups"]["execution"][0]["status"], "idle")
+        self.assertEqual(data["unmanaged"], [])
+
+    def test_caller_reports_session_proof_and_operator_verdict(self):
+        data = api.caller_data({"name": "lead", "role": "lead"}, "inside pane", identity, identity)
+        self.assertTrue(data["supervised"])
+        self.assertFalse(data["operator_terminal"]["ok"])
+        self.assertEqual(data["operator_terminal"]["reason"], "inside pane")
+
+    def test_operator_shell_is_not_a_supervised_session(self):
+        data = api.caller_data(None, None, identity, identity)
+        self.assertFalse(data["supervised"])
+        self.assertTrue(data["operator_terminal"]["ok"])
+
+    def test_version_envelope_is_utc_and_versioned(self):
+        data = api.envelope(api.version_data("/repo", "/repo/.nogging/state/console", "3.6.0"), now=self.now)
+        self.assertEqual(data["api_version"], 1)
+        self.assertEqual(data["generated_at"], "2026-12-08T12:00:00Z")
+        self.assertEqual(data["data"]["supported"], [1])
+
+    def test_examples_satisfy_their_published_schema_subset(self):
+        root = MODULE.parents[2] / "schemas/console-api/v1"
+        for path in sorted((root / "examples").glob("*.json")):
+            schema = json.loads((root / path.name.replace(".json", ".schema.json")).read_text())
+            value = json.loads(path.read_text())
+            self.assertTrue(validate_subset(value, schema, schema), path.name)
+
+    def test_session_output_matches_the_published_schema(self):
+        root = MODULE.parents[2] / "schemas/console-api/v1"
+        schema = json.loads((root / "sessions.schema.json").read_text())
+        value = api.envelope(self.result(), now=self.now)
+        self.assertTrue(validate_subset(value, schema, schema))
+
+    def test_session_output_matches_the_published_schema(self):
+        root = MODULE.parents[2] / "schemas/console-api/v1"
+        schema = json.loads((root / "sessions.schema.json").read_text())
+        value = api.envelope(self.result(), now=self.now)
+        self.assertTrue(validate_subset(value, schema, schema))
+
+    def test_examples_satisfy_their_published_schema_subset(self):
+        root = MODULE.parents[2] / "schemas/console-api/v1"
+        for path in sorted((root / "examples").glob("*.json")):
+            schema = json.loads((root / path.name.replace(".json", ".schema.json")).read_text())
+            value = json.loads(path.read_text())
+            self.assertTrue(validate_subset(value, schema, schema), path.name)
+
+
+if __name__ == "__main__":
+    unittest.main()

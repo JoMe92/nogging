@@ -1,0 +1,15 @@
+{
+  "api_version": 1,
+  "type": "snapshot",
+  "generated_at": "2026-12-08T12:00:00Z",
+  "data": {
+    "groups": {
+      "orchestrator": [],
+      "planning": [],
+      "execution": [],
+      "loop": []
+    },
+    "unmanaged": [],
+    "herdr_down": false
+  }
+}

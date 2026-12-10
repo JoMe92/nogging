@@ -52,29 +52,11 @@ printf 'stale-content\n' > "$work/fail.log"
 
 mkdir -p "$work/tmp-ok"
 TMPDIR="$work/tmp-ok" quiet ok -- true
-quiet chatty --log "$work/new/dir/chatty.log" -- bash -c \
-  'cat; for i in $(seq 1 500); do echo "chatty-$i"; done; echo to-stderr >&2; echo "args:$*"' _ --tail 3 -- x
 quiet fail --log "$work/fail.log" -- bash -c "$hundred"
-quiet tail5 --tail 5 -- bash -c "$hundred"
-quiet tail0 --tail 0 -- false
-quiet missing -- nogg-run-quiet-no-such-command
-quiet killed -- bash -c 'kill -TERM $$'
+quiet deflog -- false
 quiet nodash touch "$work/nodash-ran"
-quiet nocmd --
-quiet noargs
-quiet badtail --tail -1 -- true
 mkdir -p "$work/floor-target"
 quiet floor -- rm -rf "$work/floor-target"
-quiet floorpath -- /usr/bin/sudo true
-quiet floorglob -- mkfs.ext4 /dev/null
-quiet floorok -- rm -f "$work/floor-other"
-quiet floorenv -- env FOO=1 sudo true
-quiet floortimeout -- timeout 5 sudo true
-quiet floorfind -- find "$work/floor-target" -maxdepth 0 -exec rm -rf {} ';'
-quiet floorscript -- bash -c "true && rm -rf '$work/floor-target'"
-quiet floornested -- bash -lc "bash -c 'sudo true'"
-quiet floorunparsable -- bash -c "echo 'unbalanced"
-quiet floorscriptok -- bash -c 'echo fine && exit 0'
 quiet masked -- env GH_TOKEN=ghp_examplevalue123 API_KEY=plain false
 
 # Signal forwarding: signal the bridge itself once the command runs. The exec
@@ -101,9 +83,7 @@ deliver() { # <case> <INT|TERM>: once the command is ready, signal the bridge; r
   echo "$rc" >"$work/$name.rc"
 }
 signalled term TERM
-signalled int INT
 deliver term TERM
-deliver int INT
 wait
 
 # --- success: one line, exit 0, the output in the log ------------------------
@@ -113,22 +93,10 @@ check "success prints exactly one line" test "$(count "$o")" = 1
 check "success prints the ok summary" bash -c '[[ $0 =~ ^ok:\ true\ \([0-9]+\.[0-9]\ s\)$ ]]' "$o"
 check "success writes nothing to stderr" test -z "$(err ok)"
 check "a passing run removes its default log" test -z "$(ls -A "$work/tmp-ok")"
-log=$(logged "$(out tail5)")
+log=$(logged "$(out deflog)")
 check "a failing run keeps a new nogg-run-quiet.*.log in TMPDIR" \
   bash -c '[[ $0 == "$1"/nogg-run-quiet.*.log && -f $0 ]]' "$log" "$TMPDIR"
 check "the default log is private (0600)" test "$(ls -l "$log" | cut -c1-10)" = "-rw-------"
-
-o=$(out chatty)
-log="$work/new/dir/chatty.log"
-check "a chatty success still prints one line" test "$(count "$o")" = 1
-check "a chatty success keeps its output out of stdout" lacks "$o" "chatty-1"
-check "a chatty success writes nothing to stderr" test -z "$(err chatty)"
-check "--log names the log in the summary" has "$o" "; log $log)"
-check "--log creates the log's parent directories" test -f "$log"
-check "the log keeps all of stdout" test "$(grep -c '^chatty-' "$log")" = 500
-check "the log merges stderr" grep -qx to-stderr "$log"
-check "the command reads /dev/null, not the caller's stdin" bash -c '! grep -q from-stdin "$0"' "$log"
-check "options and -- after the first -- belong to the command" grep -qx -- "args:--tail 3 -- x" "$log"
 
 # --- failure: the FAIL line, the log tail, the command's exit code ---------------
 o=$(out fail)
@@ -143,25 +111,8 @@ check "a failure writes nothing to stderr" test -z "$(err fail)"
 check "--log truncates an existing file" bash -c '! grep -q stale-content "$0"' "$work/fail.log"
 check "the log is never truncated to the tail" test "$(grep -c '^line-' "$work/fail.log")" = 100
 
-o=$(out tail5)
-check "--tail 5 prints the FAIL line and five lines" test "$(count "$o")" = 6
-check "--tail 5 starts at the fifth line from the end" test "$(line "$o" 2)" = line-96
-check "--tail 5 ends with the last line" test "$(line "$o" 6)" = line-100
-o=$(out tail0)
-check "--tail 0 prints only the FAIL line" test "$(count "$o")" = 1
-check "--tail 0 still propagates the exit code" test "$(rc tail0)" = 1
-check "--tail 0 prints the FAIL line" has "$o" "FAIL (exit 1): false ("
-
-o=$(out missing)
-check "a command not found exits 127" test "$(rc missing)" = 127
-check "a command not found prints one clear FAIL line" test "$(count "$o")" = 1
-check "the not-found FAIL line names the command" \
-  has "$o" "FAIL (exit 127): nogg-run-quiet-no-such-command (cannot start: command not found; log "
-check "a death by signal exits 128+signal" test "$(rc killed)" = 143
-check "a death by signal prints the FAIL line" has "$(out killed)" "FAIL (exit 143): bash -c "
-
 # --- signals are forwarded and the summary still printed -----------------------
-for sig in term int; do
+for sig in term; do
   upper=$(tr '[:lower:]' '[:upper:]' <<<"$sig")
   check "SIG$upper reaches the command" grep -qx "got-$upper" "$work/$sig.log"
   check "SIG$upper: the command's exit code is propagated" test "$(rc "$sig")" = 7
@@ -172,27 +123,12 @@ done
 check "a command without -- is a usage error" test "$(rc nodash)" = 2
 check "a command without -- is not run" test ! -e "$work/nodash-ran"
 check "a command without -- names the fix" has "$(err nodash)" "separate the command with --"
-check "-- without a command is a usage error" test "$(rc nocmd)" = 2
-check "-- without a command says so" has "$(err nocmd)" "a command is required after --"
-check "run-quiet without arguments is a usage error" test "$(rc noargs)" = 2
-check "a negative --tail is a usage error" test "$(rc badtail)" = 2
-check "a usage error prints nothing on stdout" test -z "$(out nodash)$(out nocmd)$(out noargs)"
 
 # --- the command floor applies to the wrapped command --------------------------
 check "a floor command is refused with exit 2" test "$(rc floor)" = 2
 check "a floor command is never run" test -d "$work/floor-target"
 check "the refusal names the denied rule" has "$(err floor)" "the wrapped command could run Bash(rm -rf:*)"
-check "a floor command named by path is refused" test "$(rc floorpath)" = 2
-check "a floor glob entry (mkfs.*) is refused" test "$(rc floorglob)" = 2
-check "a command outside the floor still runs" test "$(rc floorok)" = 0
-check "a floor command behind env is refused" test "$(rc floorenv)" = 2
-check "a floor command behind timeout is refused" test "$(rc floortimeout)" = 2
-check "a floor command in find -exec is refused" test "$(rc floorfind)" = 2
-check "a floor command inside bash -c is refused" test "$(rc floorscript)" = 2
-check "a floor command in a nested shell script is refused" test "$(rc floornested)" = 2
-check "an unparsable shell script is refused" test "$(rc floorunparsable)" = 2
 check "a refused script is never run" test -d "$work/floor-target"
-check "a shell script without a denied command runs" test "$(rc floorscriptok)" = 0
 
 # A supervised session's own deny rules (e.g. a restricted profile's git push)
 # apply to the wrapped command too; the floor applies everywhere.

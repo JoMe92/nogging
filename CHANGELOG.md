@@ -9,6 +9,159 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-10
+
+### Fixed
+
+- The Beads issue ID token in a commit subject accepts a prefix of either case, so a
+  project whose Beads IDs use a lower-case prefix (`[myproject-5nql]`) can commit past
+  the `commit-msg` hook and is seen by the LIMBO check in `doctor` and `recover`.
+  Placeholders such as `[BEAD-XXX]` and an empty `[]` stay refused. (SPEC-3bne)
+
+### Added
+
+- `nogg api version`, `caller` and `sessions`: a versioned, read-only JSON
+  contract for the Nogging Console, with allow-listed session data, grouped
+  live status, operator-terminal proof and this repository's unmanaged herdr
+  agents. The API schemas and examples ship with Nogging. (SPEC-jd1n)
+
+- `nogg console` starts the Nogging Console, a separate Node.js component in `console/`
+  with no runtime dependency and no build step, in the foreground on `127.0.0.1:7480`. It
+  refuses a `nogg api` that does not speak its version, checks `Host`, `Origin`, method,
+  size, header count, connections and time on every request, sends a strict
+  Content-Security-Policy, refuses every data route until a login exists, and serves an
+  app shell with navigation, a theme switch and empty states. The installer ships
+  `console/` and `docs/console.md`, and `scripts/test --only` runs a changed
+  `console/test/*.test.js` through `scripts/console.test.sh`. See `docs/console.md`.
+  (SPEC-8s54)
+- The Nogging Console login: a browser logs in only with a one-time link that
+  `nogg console` or `nogg console login` prints on an operator terminal (never to a pipe,
+  never in a supervised session). A code works once and for 10 minutes and is stored only
+  as a hash; the session is a signed `HttpOnly`, `SameSite=Strict` cookie that guards every
+  data route and event stream for 30 days; failed logins are rate-limited; and
+  `nogg console login --rotate` logs every browser out. See `docs/console.md`. (SPEC-5ymu)
+- `nogg api routing` and the Console's Agents page: the routing order per role, the default
+  harness and backend, the model and effort per harness and tier with their source (model table
+  or project override), and what each running session actually uses. A missing or invalid
+  routing file is shown, not fatal; the page is read-only. See `docs/console.md`. (SPEC-akv3)
+- `nogg api watch` streams a snapshot of the sessions and then their changes as
+  newline-delimited JSON, re-reading on herdr pane events through its own read-only
+  client, on record and lifecycle-event changes every 2 s and fully every 60 s, with a
+  heartbeat every 15 s. It resynchronises with a fresh snapshot whenever the herdr event
+  stream ends, marks a snapshot taken without herdr, never starts a herdr server and
+  exits 0 when its standard input closes. See `docs/console-api.md`. (SPEC-n1s3)
+- The Nogging Console overview shows every agent grouped by Orchestrator, Planning, Execution
+  and Loops, plus unmanaged herdr agents, with harness badge, model, tier, live status, Bead
+  or planning id, backend and age. One refresher reads `nogg api sessions` at most every 15
+  seconds while a browser looks, so browsers cause no extra processes. See `docs/console.md`.
+  (SPEC-cx4x)
+- `nogg api session <name>` and `nogg api output <name> [--lines N]` return one session's
+  fields, lifecycle history and latest signal, and its recent output as plain text (live
+  pane or the end of the log across rotations, at most 1000 lines and 64 KiB, escape and
+  control characters removed, secrets and email addresses scrubbed, lines clipped to 2000 characters). The Console's session page at
+  `#/session/<name>` shows them read-only with a refresh button and no input control. See
+  `docs/console.md` and `docs/console-api.md`. (SPEC-ii80)
+- The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
+  default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
+  minimum score. `nogg ceremony` prints the mode and limits in effect, and
+  `nogg triage <description>` picks a lane (full, lite or fast) by fixed rules from the
+  description and the stated facts, prints every rule that fired, and with `--bead <id>`
+  appends the result to that Bead's note. A bad value is a WARN in `doctor` and keeps
+  the default. With the block unset nothing changes. See `docs/configuration.md`.
+  (SPEC-olgu)
+- The fast lane: `nogg quick "<title>" --accept "<criterion>"` (3 to 5 criteria, the
+  triage flags) creates one Bead labelled `ceremony:fast` without an OpenSpec change,
+  or refuses under `always-full`, for a lite or full lane, and for a wrong number of
+  criteria. A Lead takes such a Bead from its kickoff, which names the title, the
+  criteria and the fast-lane rules, to `nogg task-done`, which ticks nothing for it,
+  on a branch `<type>/fast-<bead-id>`. The branch rule and `nogg worktree implement`
+  accept that branch only when `ceremony.mode` is not `always-full`. With the default
+  mode nothing changes. See `docs/operating-model.md`. (SPEC-x7l9)
+- When `ceremony.mode` is not `always-full`, `nogg validate` and `doctor` print a NOTE
+  for each open task whose text, outside its `Tests:` and `Check:` fields, names a code
+  identifier: a call such as `parse_config()`, a `snake_case` or `CamelCase` name in
+  backticks, or an `UPPER_CASE` constant. Paths, command lines, flags and dotted
+  lower-case configuration keys are not noted. The NOTE never changes the exit code,
+  and under the default mode nothing is printed. See `docs/operating-model.md`.
+  (SPEC-zynl)
+- The `/plan` prompts for Claude Code, Codex and Pi and the planning launch prompt carry
+  a *Ceremony lanes* section. It applies only when `nogg ceremony` reports a mode other
+  than `always-full`: the planner then starts with `nogg triage` and routes the fast
+  lane to `nogg quick`, the lite lane to the lite scaffold and the full lane to the
+  flow as before, and writes task text as behaviour and how it is checked, never
+  function names, internal identifiers or constants. Under the default mode the
+  planning flow is unchanged. The Antigravity plan skill is not changed. (SPEC-zynl)
+- Lite specs, for `ceremony.mode` `adaptive` or `always-fast`. `nogg lite <change>`
+  writes a lite change from the shipped template (`templates/lite/`): a `proposal.md`
+  with why, what and eight completeness sections, an `.openspec.yaml` that marks the
+  change lite and needs no spec deltas, and a one-task `tasks.md`. It runs only while a
+  planning session holds the lock and needs OpenSpec 1.17.0 or newer. `nogg validate`
+  refuses a lite change under `always-full`, and one that fills fewer than
+  `ceremony.lite.min_score` (default 6) of its eight sections, naming the missing ones;
+  `doctor` prints the same as a NOTE. Full changes are not scored, and with the block
+  unset nothing changes. See `docs/operating-model.md`. (SPEC-3uit)
+- `nogg dashboard pair`: the operator at a terminal, or the Orchestration Agent from
+  the chat, gets a one-time pairing link from the running consented service, which
+  signs a phone in with the same 30-day cookie as the token. A link is good for one
+  sign-in within five minutes, on that server process and under the current secret;
+  only a hash of its code is kept in memory, at most three are open at once, and a
+  used link never yields a second cookie. The page says when a link was already used
+  (from this address or another) or has expired. The service answers `pair` and
+  `status` over `.nogging/state/dashboard/control.sock` (mode `0600`, same user only),
+  every mint, sign-in and replay is appended to the audit trail, and `status` and
+  `--rotate-token` now read the running service. See `docs/dashboard.md`. (SPEC-4sl7)
+- `nogg dashboard service enable --bind <address>`: the operator enables the dashboard
+  once as a user service, at a login terminal, by typing the address. The consent is
+  recorded in `.nogging/state/dashboard/consent.json` (mode `0600`), the user unit
+  `nogg-dashboard-<slug>.service` serves exactly that address and never prints a token
+  or a link, and refuses to run outside its own cgroup or on a tampered consent.
+  `service disable` (operator or Orchestration Agent) ends it, and `nogg dashboard
+  status` shows the consent, the unit and the last events. Every consent, revocation,
+  network start and stop, and rotation is appended to `.nogging/state/dashboard/audit.jsonl`
+  and copied to the journal. `doctor` notes or warns about the service and stays silent
+  when the dashboard is unused; `remove` names `service disable` while the unit is
+  enabled. The installer never writes the unit. See `docs/dashboard.md`. (SPEC-c6p9)
+- `nogg dashboard`, an optional foreground read-only web dashboard for desktop and
+  phone. The start page shows Bead progress, project age, activity, agent-hours,
+  known tokens, commits and test cost, with gaps shown as gaps and never as zero. A
+  table filters, sorts and searches every Bead, one detail view holds a Bead's
+  evidence, and a dependency graph covers a change, a Bead's neighbourhood and the
+  ready frontier. It binds to a private address only, needs a token for every network
+  bind, answers GET and HEAD with a strict response policy, and adds no state: it
+  ships with `init` and `update`, and needs no configuration key. The checks on a
+  real phone, by touch and over a network bind are still open in its acceptance
+  report. See `docs/dashboard.md`.
+- The lean install: when `.nogging/config.json` sets `ceremony.mode` to `adaptive` or
+  `always-fast`, `init` and `update` write a lean `AGENTS.md` block under 150 lines
+  (the hard rules, the roles, and a list of skills), a `CLAUDE.md` block that only points
+  to `AGENTS.md`, and five on-demand skills (`nogging-lead-workflow`, `nogging-planning`,
+  `nogging-sessions`, `nogging-specialists`, `nogging-recovery`) under `.claude/skills/`
+  and `.agents/skills/`. A mode change takes effect at the next `update`, both ways, and
+  `doctor` warns until then. Under the default `always-full` an install is unchanged.
+  See `docs/installation.md`. (SPEC-bok8)
+
+### Changed
+
+- The test suite is slimmer. Of the 201 `scripts/*.test.sh` files at 3.6.0, 150 remain:
+  suites that only reran other suites, packed reruns, suites that never run in CI and
+  documentation wording tests are deleted, and the edge-case matrices of the session,
+  usage, routing, boundary and launch suites are cut to the rules they protect. The
+  pull-request CI workflow runs once per pull request and cancels a superseded run
+  (`push` runs only on `main` and `develop`). See `docs/testing-policy.md`. (SPEC-42sj)
+- `nogg dashboard --bind <non-loopback>` now runs only on an operator terminal:
+  outside a supervised session it is refused, before any socket and before a secret,
+  unless stdin is a terminal, no ancestor is the shared Nogging session server, and,
+  where the host runs systemd, the cgroup is a logind session scope. This closes the
+  plain bypass through `nohup`, `systemd-run` (also with `--pty`), `setsid`, a
+  detached pane on the shared tmux server or a dropped session variable. The
+  refusal inside a supervised session and its message are unchanged. For a remote
+  command use `ssh -t`. See `docs/dashboard.md`. (SPEC-kjkk)
+- Shipped files carry neutral placeholders only: the usage author is now
+  `Nogging Usage <usage@nogging.bot>` (it was a `nogging.local` address), three test
+  suites use a `nogging.bot` fixture identity, and the orchestrator permissions
+  template no longer shows a concrete home directory. A release scan in a consumer
+  project no longer reports them.
+
 ## [3.6.0] - 2026-11-01
 
 The headline is the test policy and test control: a repository that uses Nogging no

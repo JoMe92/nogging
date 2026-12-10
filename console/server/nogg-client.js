@@ -1,0 +1,254 @@
+// The Console's only way to learn Nogging state (design Decision 2), and the only module of
+// the Console that starts a process: it runs `<root>/scripts/nogg api <verb> ...` with an
+// argument vector (never a shell), the environment the Console was started with (so nogg's
+// redactor and session proof work), a timeout and an output cap. A contract test checks that
+// no other module imports node:child_process.
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+
+/** The `nogg api` version this Console speaks. */
+export const API_VERSION = 1;
+
+export const DEFAULTS = Object.freeze({
+  timeoutMs: 20_000,
+  maxBytes: 4 * 1024 * 1024,
+  maxLineBytes: 1024 * 1024,
+  killGraceMs: 2_000,
+  drainMs: 500,     // how long the pipes may stay open after nogg itself has exited
+});
+
+/** A failed call: `code` is the API's error code or one of the client's own. */
+export class NoggError extends Error {
+  /** @param {string} code @param {string} message */
+  constructor(code, message) {
+    super(message);
+    this.name = 'NoggError';
+    this.code = code;
+  }
+}
+
+/**
+ * @param {object} options
+ * @param {string} options.root the canonical checkout; `scripts/nogg` lives under it
+ * @param {string} [options.nogg] the nogg executable (tests point it at a stub)
+ * @param {NodeJS.ProcessEnv} [options.env] defaults to the Console's own environment
+ * @param {number} [options.timeoutMs]
+ * @param {number} [options.maxBytes]
+ */
+export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), env = process.env, ...limits }) {
+  const settings = { ...DEFAULTS, ...limits };
+
+  function start(verb, args, stdin) {
+    return spawn(nogg, ['api', verb, ...args], {
+      cwd: root,
+      env,
+      shell: false,
+      windowsHide: true,
+      stdio: [stdin, 'pipe', 'pipe'],
+    });
+  }
+
+  function stop(child) {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGTERM');
+    const timer = setTimeout(() => child.kill('SIGKILL'), settings.killGraceMs);
+    timer.unref();
+    child.once('exit', () => clearTimeout(timer));
+  }
+
+  /**
+   * Call `done(status)` once the child is finished: on 'close', or `drainMs` after its 'exit'
+   * when something it started still holds its pipes. Then the pipes are destroyed, so a
+   * grandchild can delay an answer by at most `drainMs`, never hold it forever.
+   */
+  function whenFinished(child, done) {
+    let finished = false;
+    let drain = null;
+    const finish = (status) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(drain);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      done(status);
+    };
+    child.on('exit', (status) => {
+      drain = setTimeout(() => finish(status), settings.drainMs);
+    });
+    child.on('close', (status) => finish(status));
+    return finish;
+  }
+
+  /**
+   * One one-shot verb: resolves with the envelope's `data`, rejects with a NoggError. It
+   * settles within `timeoutMs + killGraceMs + drainMs`, whatever the child does.
+   * @param {string} verb
+   * @param {string[]} [args]
+   * @param {{anyVersion?: boolean}} [options] only `version` reads a document of any version
+   * @returns {Promise<unknown>}
+   */
+  function call(verb, args = [], { anyVersion = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = start(verb, args, 'ignore');
+      } catch (error) {
+        reject(new NoggError('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`));
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      let failure = null;
+      const fail = (code, message) => {
+        if (failure) return;
+        failure = new NoggError(code, message);
+        stop(child);
+      };
+      const timer = setTimeout(() => fail('timeout', `nogg api ${verb} gave no answer within ${settings.timeoutMs} ms`),
+        settings.timeoutMs);
+      child.stdout.on('data', (chunk) => {
+        if (failure) return;
+        size += chunk.length;
+        if (size > settings.maxBytes) {
+          chunks.length = 0;
+          fail('output_too_large', `nogg api ${verb} printed more than ${settings.maxBytes} bytes`);
+        } else {
+          chunks.push(chunk);
+        }
+      });
+      child.stderr.resume(); // diagnostics are not part of the contract; never let the pipe fill
+      const finish = whenFinished(child, (status) => {
+        clearTimeout(timer);
+        if (failure) {
+          reject(failure);
+          return;
+        }
+        try {
+          resolve(unwrap(verb, status, Buffer.concat(chunks).toString('utf8'), anyVersion));
+        } catch (error) {
+          reject(error);
+        }
+      });
+      child.on('error', (error) => {
+        fail('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`);
+        finish(null);
+      });
+    });
+  }
+
+  /**
+   * A long-lived verb (`watch`): every newline-delimited JSON document goes to `onEvent`.
+   * Closing its standard input is how the child is asked to end; stop() does that first.
+   * After `onEnd` no further event is delivered.
+   * @param {string} verb
+   * @param {string[]} args
+   * @param {{onEvent: (event: unknown) => void, onEnd?: (error: NoggError | null) => void}} handlers
+   */
+  function stream(verb, args, { onEvent, onEnd = () => {} }) {
+    const child = start(verb, args, 'pipe');
+    let buffered = '';
+    let ended = false;
+    let failure = null;
+    const end = (error) => {
+      if (ended) return;
+      ended = true;
+      buffered = '';
+      onEnd(error);
+    };
+    const fail = (code, message) => {
+      if (failure || ended) return;
+      failure = new NoggError(code, message);
+      buffered = '';
+      child.stdout.pause();
+      end(failure);
+      stop(child);
+    };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (text) => {
+      if (failure || ended) return;
+      buffered += text;
+      let newline;
+      while ((newline = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        if (line.trim() === '') continue;
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          fail('bad_output', `nogg api ${verb} printed a line that is not JSON`);
+          return;
+        }
+        if (!event || event.api_version !== API_VERSION) {
+          fail('api_version_mismatch', `nogg api ${verb} speaks version ${event?.api_version}, the Console ${API_VERSION}`);
+          return;
+        }
+        onEvent(event);
+        if (ended) return;
+      }
+      if (Buffer.byteLength(buffered) > settings.maxLineBytes) {
+        fail('output_too_large', `nogg api ${verb} printed a line longer than ${settings.maxLineBytes} bytes`);
+      }
+    });
+    child.stderr.resume();
+    child.stdin.on('error', () => {}); // a child that ended before reading its input is not a crash
+    const finish = whenFinished(child, (status) =>
+      end(status === 0 ? null : new NoggError('exited', `nogg api ${verb} ended with status ${status}`)));
+    child.on('error', (error) => {
+      fail('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`);
+      finish(null);
+    });
+    return {
+      stop() {
+        child.stdin.end();
+        stop(child);
+      },
+    };
+  }
+
+  /**
+   * `nogg api version`, refusing a nogg that does not speak this Console's version.
+   * @returns {Promise<{supported: number[], console_state_dir?: string}>}
+   */
+  async function checkVersion() {
+    const data = /** @type {any} */ (await call('version', [], { anyVersion: true }));
+    const supported = Array.isArray(data?.supported) ? data.supported : [];
+    if (!supported.includes(API_VERSION)) {
+      throw new NoggError('api_version_mismatch', versionMismatch(supported));
+    }
+    return data;
+  }
+
+  return { call, stream, checkVersion };
+}
+
+/** The refusal line of a version mismatch, naming both sides. */
+export function versionMismatch(supported) {
+  const theirs = supported.length ? supported.join(', ') : 'none';
+  return `this Console speaks nogg api version ${API_VERSION}, but nogg supports version ${theirs}; ` +
+    'update Nogging so both match';
+}
+
+/**
+ * The `data` of an envelope, or a NoggError: exit 0 carries `data`, 1 an `error` document,
+ * 2 a usage error. Anything else, or a different API version, is refused.
+ * @param {string} verb @param {number | null} status @param {string} text
+ * @param {boolean} [anyVersion] accept another envelope version (for `version` alone)
+ */
+export function unwrap(verb, status, text, anyVersion = false) {
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new NoggError('bad_output', `nogg api ${verb} exited ${status} without a JSON document`);
+  }
+  if (!doc || typeof doc !== 'object' || (!anyVersion && doc.api_version !== API_VERSION)) {
+    throw new NoggError('api_version_mismatch',
+      `nogg api ${verb} answered in version ${doc?.api_version}, the Console speaks ${API_VERSION}`);
+  }
+  if (status === 0 && 'data' in doc) return doc.data;
+  if (doc.error && typeof doc.error.code === 'string') {
+    throw new NoggError(doc.error.code, String(doc.error.message ?? ''));
+  }
+  throw new NoggError(status === 2 ? 'usage' : 'bad_output', `nogg api ${verb} exited ${status}`);
+}

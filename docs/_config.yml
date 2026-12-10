@@ -233,6 +233,18 @@ defaults:
       nav_order: 11
       description: Run tests through nogg test - one stage per testing moment, with budgets, the full-suite lock, host-wide heavy slots and a record of every run.
   - scope:
+      path: "dashboard.md"
+    values:
+      parent: Guides
+      nav_order: 12
+      description: An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests, on a private address, with a token for every network bind.
+  - scope:
+      path: "console.md"
+    values:
+      parent: Guides
+      nav_order: 14
+      description: The Nogging Console - a browser view of every agent in this repository, on loopback, behind a login, reading Nogging only through nogg api.
+  - scope:
       path: "pi-extensions.md"
     values:
       parent: Guides
@@ -306,6 +318,12 @@ defaults:
       parent: Reference
       nav_order: 4
       description: Detailed Nogging architecture reference - component contracts, session and worktree boundaries, state files and the safety gates that guard agents.
+  - scope:
+      path: "console-api.md"
+    values:
+      parent: Reference
+      nav_order: 5
+      description: The versioned read-only JSON contract of nogg api - the response envelope, error codes and the schema of each call that the Nogging Console reads.
   - scope:
       path: "project.md"
     values:

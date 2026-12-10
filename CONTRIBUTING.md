@@ -51,18 +51,17 @@ Nogging was installed into, the same runner skips Nogging's shipped self-tests
 unless `NOGG_SELFTEST=1` is set; here, with no installed manifest, every test
 runs.
 
-[Nogging validation](.github/workflows/nogging-validate.yml) runs this suite,
-plus the following, on every push and pull request:
+[Nogging validation](.github/workflows/nogging-validate.yml) runs on every pull
+request and on every push to `main` and `develop`; a newer run cancels the one
+it supersedes. The required checks are `checks` and `invariants`.
 
 | Job | Checks |
 | --- | --- |
-| `compatibility` | The tool-version matrix from [docs/compatibility.md](docs/compatibility.md) |
-| `script-tests` | `scripts/test` — every `scripts/**/*.test.sh` |
-| `installer` | `nogg init` / `update` against a scratch repository |
-| `validate` | strict, non-interactive OpenSpec validation of the committed changes (`openspec validate <change> --strict --no-interactive`) |
-| `acceptance` | The mechanical subset of [docs/acceptance.md](docs/acceptance.md) |
-| `invariants` | The `openspec/` write boundary and archived-change consistency |
-| `public-release-gates` | Release-readiness checks from [docs/releasing.md](docs/releasing.md) |
-| `dependency-review` | `npm audit`-based dependency scanning |
+| `checks` | `npm ci`, the CLI help, `openspec validate --all`, `scripts/test`, the mechanical subset of [docs/acceptance.md](docs/acceptance.md), and the secret, link and package gates |
+| `invariants` | Pull requests only: branch name, commit messages and [test integrity](docs/operating-model.md) |
+| `compatibility-oldest` | Pushes to `main` only: installer and core command tests on the oldest [supported runtimes](docs/compatibility.md) |
+
+The dependency steps (`npm audit` in `checks`, dependency review in
+`invariants`) are advisory: a finding is shown but does not fail the build.
 
 The badge at the top of this file tracks the `main` branch.

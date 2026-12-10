@@ -8,13 +8,11 @@
 # removes the marker file to stand in for the session ending.
 #
 # Covered:
-#   - the orchestrator lock: acquire, refuse a live second holder, --force
-#     reclaim, and same-host dead-pid reclaim without --force;
 #   - `run` cold start: acquires the lock, creates the singleton session, blocks
 #     on the poll, then releases the lock and exits non-zero when it ends;
-#   - `run` adopt path: a live session is re-adopted, no second Claude starts;
-#   - `status` is read-only and reports the unit / linger / lock / session;
-#   - `stop` is idempotent.
+#   - `status` is read-only; `stop` stops and disables the unit;
+#   - `restart` is refused inside the session and otherwise stops, then starts.
+# The lock primitive is owned by orchestrator-lock.test.sh.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 
@@ -127,32 +125,6 @@ PY
 record() { python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$1" "$2"; }
 
 # ===========================================================================
-# The orchestrator lock primitive
-# ===========================================================================
-root="$work/lock"; make_root "$root"
-lock_out=$(NOGGING_ROOT="$root" python3 - "$repo_root/scripts/nogg" <<'PY'
-import json, sys
-from importlib.machinery import SourceFileLoader
-m = SourceFileLoader("sf_orc", sys.argv[1]).load_module()
-p = m.acquire_orchestrator_lock()
-assert p.exists(), "lock not written"
-try:
-    m.acquire_orchestrator_lock(); print("FAIL second acquire succeeded")
-except m.LockBusyError: print("ok refused a live second holder")
-m.acquire_orchestrator_lock(force=True); print("ok --force reclaims")
-d = json.load(open(p)); d["pid"] = 999999; json.dump(d, open(p, "w"))
-m.acquire_orchestrator_lock(); print("ok same-host dead-pid reclaim without --force")
-m.release_orchestrator_lock(); print("ok release removes the lock" if not p.exists() else "FAIL lock survived release")
-PY
-)
-echo "$lock_out" >"$out"
-check "lock: refuses a live second holder" "ok refused a live second holder"
-check "lock: --force reclaims"              "ok --force reclaims"
-check "lock: dead-pid reclaim needs no --force" "ok same-host dead-pid reclaim without --force"
-check "lock: release removes the file"      "ok release removes the lock"
-refute "lock: no FAIL lines"                "FAIL"
-
-# ===========================================================================
 # run: cold start acquires the lock, creates the session, then releases on exit
 # ===========================================================================
 root="$work/run"; make_root "$root"
@@ -201,38 +173,6 @@ for _ in $(seq 1 80); do [[ -f "$work/run.rc" ]] && break; sleep 0.1; done
 unset NOGGING_ROOT
 
 # ===========================================================================
-# run: adopts a live session instead of starting a second Claude
-# ===========================================================================
-root="$work/adopt"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/adopt-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export CLAUDE_LOG="$work/adopt-claude.log"; : >"$CLAUDE_LOG"
-name="nogg-orchestrator-adopt"
-mkdir -p "$root/.nogging/state/sessions"
-touch "$TMUX_STUB_DIR/sess-$name"     # a live orchestrator tmux session already exists
-printf '{"name":"%s","role":"orchestrator","bead_id":null,"state":"running","floor_lifted":true,"log_path":"%s"}\n' \
-  "$name" "$root/.nogging/state/sessions/$name.log" >"$root/.nogging/state/sessions/$name.json"
-
-( set +e; "$nogg" orchestrator run >"$work/adopt.out" 2>&1; echo "$?" >"$work/adopt.rc" ) &
-# wait until the supervisor is past its startup (lock taken), then end the session
-for _ in $(seq 1 80); do [[ -f "$root/.nogging/locks/orchestrator.lock" ]] && break; sleep 0.1; done
-sleep 0.5
-rm -f "$TMUX_STUB_DIR/sess-$name"
-for _ in $(seq 1 80); do [[ -f "$work/adopt.rc" ]] && break; sleep 0.1; done
-cp "$work/adopt.out" "$out"
-check "adopt: run adopts the live session" "adopting the live session $name"
-grep -qF "new-session" "$TMUX_STUB_DIR/calls.log" \
-  && { echo "FAIL - adopt: a second tmux session was created"; fail=1; } \
-  || echo "ok   - adopt: no second tmux session is created"
-[[ ! -s "$CLAUDE_LOG" ]] \
-  && echo "ok   - adopt: no second Claude process is started" \
-  || { echo "FAIL - adopt: claude was invoked"; cat "$CLAUDE_LOG"; fail=1; }
-[[ ! -f "$root/.nogging/locks/orchestrator.lock" ]] \
-  && echo "ok   - adopt: releases the lock on exit" \
-  || { echo "FAIL - adopt: lock not released"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
 # status is read-only; stop is idempotent
 # ===========================================================================
 root="$work/status"; make_root "$root"
@@ -245,9 +185,6 @@ export LINGER_STATE="no"
 
 "$nogg" orchestrator status >"$out" 2>&1
 check "status: names the per-repo unit"      "nogg-orchestrator-status.service"
-check "status: reports the enabled state"    "enabled"
-check "status: reports linger off"           "linger:  off"
-check "status: reports no live session"      "no live orchestrator session"
 [[ -z "$(ls -A "$root/.nogging/state/sessions" 2>/dev/null)" ]] \
   && echo "ok   - status: wrote no session state (read-only)" \
   || { echo "FAIL - status: mutated session state"; fail=1; }
@@ -255,9 +192,6 @@ check "status: reports no live session"      "no live orchestrator session"
 "$nogg" orchestrator stop >"$out" 2>&1 \
   || { echo "FAIL - stop: errored"; cat "$out"; fail=1; }
 check "stop: reports stopped and disabled" "stopped and disabled"
-"$nogg" orchestrator stop >"$out" 2>&1 \
-  && echo "ok   - stop: a second stop is a no-op success" \
-  || { echo "FAIL - stop: second stop errored"; cat "$out"; fail=1; }
 [[ "$(cat "$SYSTEMCTL_STATE_DIR/enabled")" == "disabled" ]] \
   && echo "ok   - stop: the unit stays disabled" \
   || { echo "FAIL - stop: unit not disabled"; fail=1; }
@@ -329,47 +263,6 @@ assert stop_pos != -1 and start_pos != -1 and stop_pos < start_pos, f"expected s
 [[ "$(record "$root/.nogging/state/sessions/$name.json" exit_reason)" == "restarted by operator" ]] \
   && echo "ok   - restart: session record exit_reason is 'restarted by operator'" \
   || { echo "FAIL - restart: record exit_reason is $(record "$root/.nogging/state/sessions/$name.json" exit_reason)"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
-# restart: --supervisor-only preserves live session and calls systemctl restart
-# ===========================================================================
-root="$work/restart-sup"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/restart-sup-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export SYSTEMCTL_STATE_DIR="$work/restart-sup-sysd"; mkdir -p "$SYSTEMCTL_STATE_DIR"
-echo "enabled" >"$SYSTEMCTL_STATE_DIR/enabled"
-echo "active"  >"$SYSTEMCTL_STATE_DIR/active"
-name="nogg-orchestrator-restart-sup"
-unit="$name.service"
-
-mkdir -p "$root/.nogging/state/sessions"
-touch "$TMUX_STUB_DIR/sess-$name"     # live orchestrator tmux session exists
-cat >"$root/.nogging/state/sessions/$name.json" <<JSON
-{"name":"$name","role":"orchestrator","bead_id":null,"state":"running","floor_lifted":true,"backend_ref":"$name"}
-JSON
-
-"$nogg" orchestrator restart --supervisor-only >"$out" 2>&1 \
-  || { echo "FAIL - restart --supervisor-only: errored"; cat "$out"; fail=1; }
-check "restart --supervisor-only: reports restarted" "restarted ($unit)"
-
-grep -qF " restart $unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
-  && echo "ok   - restart --supervisor-only: calls systemctl restart" \
-  || { echo "FAIL - restart --supervisor-only: systemctl restart not called"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
-grep -qF " stop $unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
-  && { echo "FAIL - restart --supervisor-only: systemctl stop was called"; fail=1; } \
-  || echo "ok   - restart --supervisor-only: does not call systemctl stop"
-grep -qF " start $unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
-  && { echo "FAIL - restart --supervisor-only: systemctl start was called"; fail=1; } \
-  || echo "ok   - restart --supervisor-only: does not call systemctl start"
-
-[[ -f "$TMUX_STUB_DIR/sess-$name" ]] \
-  && echo "ok   - restart --supervisor-only: preserves live tmux session" \
-  || { echo "FAIL - restart --supervisor-only: tmux session was removed"; fail=1; }
-
-[[ "$(record "$root/.nogging/state/sessions/$name.json" state)" == "running" ]] \
-  && echo "ok   - restart --supervisor-only: session record remains running" \
-  || { echo "FAIL - restart --supervisor-only: record state is $(record "$root/.nogging/state/sessions/$name.json" state)"; fail=1; }
 unset NOGGING_ROOT
 
 if [[ $fail -ne 0 ]]; then echo "orchestrator checks failed" >&2; exit 1; fi

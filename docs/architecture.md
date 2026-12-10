@@ -389,20 +389,24 @@ and `git commit --no-verify` skips it.
 `scripts/hooks/commit-msg` checks the subject line: Conventional Commit shape
 (every commit, planning and sync included), and — unless the commit is a writer
 commit — a real Beads issue-ID token
-(`\[[A-Z][A-Z0-9]*-[0-9a-z]+\]`, e.g. `[SPEC-xxx]`; a bare `[]` or `[BEAD-XXX]`
+(`\[[A-Za-z][A-Za-z0-9]*-[0-9a-z]+\]`, e.g. `[SPEC-xxx]` or `[myproject-5nql]`; a bare `[]` or `[BEAD-XXX]`
 fails). A commit is a writer commit when `NOGGING_WRITER` is `planning` or
 `sync` **or** its message body carries a `Nogging-Writer: planning` /
 `Nogging-Writer: sync` trailer. The two forms are exact parity: the
 environment variable is convenient locally, the trailer travels inside the
 commit object so CI applies the identical rule from the pushed history alone. A
-writer commit still needs a Conventional subject. The rejection names the rule
+writer commit still needs a Conventional subject. A Dependabot dependency
+update is also exempt from the Beads-ID token: its subject starts with
+`chore(deps` and its body carries Dependabot's own
+`Signed-off-by` trailer naming `dependabot[bot]` (nothing else
+qualifies). The rejection names the rule
 and both exemption forms. This is proof at the result: execution work that
 touched `openspec/` cannot land without either a Beads ID that ties it to
 claimed work or the writer exemption the boundary governs. The token is checked
 for shape only — the hook does not confirm the ID exists or is claimed — and
 only the subject line counts. `scripts/hooks/commit-msg.test.sh` (run by
 `scripts/test` and CI) covers the ID, the env exemption and the trailer
-exemption; `scripts/agents-boundary.test.sh` covers the `PreToolUse` guard
+exemption; the `twb-guard` section of `scripts/nogg.test.sh` covers the `PreToolUse` guard
 (openspec/ block, the sentinel, a stale planning lock, a path outside
 `openspec/`); `pre-commit` has no equivalent test.
 

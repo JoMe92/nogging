@@ -61,6 +61,79 @@ operator or orchestrator only.
 
 **Read more.** [Token usage](token-usage.md).
 
+## console
+
+**Purpose.** Run the Nogging Console, a separate Node.js component in `console/`, in the
+foreground on `127.0.0.1:7480`. Every argument after `console` is the Console's own; `nogg`
+only passes them on, with the canonical checkout as working directory.
+
+**Common forms.**
+
+```bash
+./scripts/nogg console
+./scripts/nogg console --port 7500
+./scripts/nogg console --help
+```
+
+The Console refuses to start when `nogg api version` does not speak its API version. The
+verbs `login`, `login --rotate` and `service enable|disable|status` are parsed and answer
+that they are not built yet.
+
+**Used by.** The operator.
+
+**Read more.** [Console](console.md).
+
+## dashboard
+
+**Purpose.** Serve the optional read-only web dashboard in the foreground, on
+`127.0.0.1` by default. It adds no Beads, facts, commits or configuration.
+
+**Common forms.**
+
+```bash
+./scripts/nogg dashboard
+./scripts/nogg dashboard --port 9000
+./scripts/nogg dashboard --list-binds
+./scripts/nogg dashboard --bind <private-address> [--allow-host <host[:port]>]
+./scripts/nogg dashboard --rotate-token
+./scripts/nogg dashboard status
+./scripts/nogg dashboard pair
+./scripts/nogg dashboard service enable --bind <private-address> [--port <n>] [--allow-host <host[:port]>]
+./scripts/nogg dashboard service disable
+```
+
+`service enable` records the operator's consent at a login terminal and enables the
+user unit `nogg-dashboard-<slug>.service`, which runs `nogg dashboard service run`.
+`status` prints the consent, the unit's state, what the running service reports and
+the last audit events. `pair` prints a one-time pairing link from the running service.
+
+**Used by.** The operator. A supervised session may use loopback only: a network
+bind is refused there. `status` and `--rotate-token` work from anywhere, and
+`pair` and `service disable` also from the Orchestration Agent; `service enable` is
+the operator's alone.
+
+**Read more.** [Dashboard](dashboard.md).
+
+## api
+
+**Purpose.** Read the versioned, read-only JSON interface used by the Nogging
+Console.
+
+**Common forms.**
+
+```bash
+./scripts/nogg api version
+./scripts/nogg api caller
+./scripts/nogg api sessions
+./scripts/nogg api watch
+./scripts/nogg api session <name>
+./scripts/nogg api output <name> [--lines N]
+```
+
+The v1 envelope and field contract are documented in
+[Nogging Console API](console-api.md). `routing` is reserved for a later
+implementation task.
+
 ## usage
 
 **Purpose.** Inspect read-only quota observations for an agent, and optionally
@@ -95,6 +168,17 @@ agree. It exits non-zero on any defect.
 It also adds a task sizing NOTE for open tasks whose `[~N loc]` estimate is
 below the configured minimum without a reason, or that mostly carry no estimate
 (see [task-sizing](#task-sizing)). A NOTE never changes the exit code.
+When the ceremony mode is not `always-full` (see [ceremony](#ceremony)), it
+adds a NOTE for each open task whose text, outside its `Tests:` and `Check:`
+fields, names a code identifier: a call such as `parse_config()`, a
+`snake_case` or `CamelCase` name in backticks, or an `UPPER_CASE` constant.
+Paths, command lines, flags and dotted lower-case configuration keys are not
+noted. See [Operating model](operating-model.md#task-sizing).
+A lite change is checked as well: it is refused while `ceremony.mode` is
+`always-full`, on an OpenSpec older than 1.17.0, and when it fills fewer than
+`ceremony.lite.min_score` of its eight completeness sections; the refusal names
+the missing sections. A lite change that passes gets a NOTE with its score. A
+full change is never scored (see [lite](#lite)).
 
 **Common forms.**
 
@@ -251,6 +335,10 @@ step of the Lead close protocol.
 ./scripts/nogg task-done <bead-id>
 ```
 
+For a closed fast-lane Bead (label `ceremony:fast`) there is no task line: the
+command ticks nothing, says so and exits zero. That applies only while
+`ceremony.mode` is not `always-full`.
+
 **Used by.** A Lead Agent, after `bd close`.
 
 **Read more.** [Operating model](operating-model.md) and
@@ -273,6 +361,113 @@ splits a Bead into commits.
 
 **Read more.** [Configuration](configuration.md#task_sizing) and
 [Operating model](operating-model.md#task-sizing).
+
+## ceremony
+
+**Purpose.** Print the ceremony mode in effect and its limits: the `ceremony`
+block of `.nogging/config.json`, or its defaults (`always-full`, a fast lane of
+2 production files and 200 lines, a lite minimum score of 6). Each line says
+whether the value is configured or the default; a bad value is a WARN on
+stderr and keeps the default.
+
+**Common forms.**
+
+```bash
+./scripts/nogg ceremony
+```
+
+**Used by.** An operator who checks the switch, and the planning prompts and
+hooks that ask for the mode instead of parsing the file.
+
+**Read more.** [Configuration](configuration.md#ceremony).
+
+## triage
+
+**Purpose.** Pick a lane for a piece of work by fixed rules, from its
+description and the facts you state. The rules, in order: the full spec for
+`--kind feature` or `pipeline`, `--public-interface`, `--security`, `--unclear`
+or a trigger word in the description (security, credential, token, permission,
+authentication, migration, schema, public API, pipeline, new command); a lite
+spec for `--files` 3 or more; the fast lane for `--kind bug`, `refactor`,
+`test` or `config` with `--files` 1 or 2; a lite spec otherwise, so a missing
+kind or file estimate never gives the fast lane. The output names the mode,
+the rules' lane, the effective lane and every rule that fired. Under
+`always-full` the effective lane is always full, under `adaptive` it is the
+rules' lane, under `always-fast` it is always fast. The same input always
+gives the same output.
+
+**Common forms.**
+
+```bash
+./scripts/nogg triage "Off-by-one in the page counter" --kind bug --files 2
+./scripts/nogg triage "Rotate the API token on expiry" --kind bug --files 1 --json
+./scripts/nogg triage "Tidy the help text" --bead <bead-id>
+```
+
+`--bead <id>` appends one line, `triage: <effective lane> (mode <mode>; rules:
+<lane>): <reasons>`, to that Bead's note.
+
+**Used by.** An operator or the Planning Agent, before deciding how much
+specification a piece of work gets.
+
+**Read more.** [Configuration](configuration.md#ceremony).
+
+## quick
+
+**Purpose.** Create one fast-lane Bead for a small task, without an OpenSpec
+change. The command runs the [triage](#triage) on the title and the facts you
+state, and creates the Bead only when the effective lane is fast. The Bead
+carries the label `ceremony:fast`, your acceptance criteria in its acceptance
+field and the triage line in its note, and no `openspec:` label. The command
+prints the Bead ID on standard output.
+
+It refuses, and creates nothing, in three cases, checked in this order:
+
+- `ceremony.mode` is `always-full`, the default;
+- you gave fewer than 3 or more than 5 `--accept` criteria;
+- the triage puts the task in the lite or the full lane. The refusal names the
+  lane and the rule that decided, and points to a planning session.
+
+**Common forms.**
+
+```bash
+./scripts/nogg quick "Off-by-one in the page counter" --kind bug --files 1 \
+  --accept "The counter shows 10 on page 10" \
+  --accept "A test reproduces the bug" \
+  --accept "No other page changes"
+```
+
+The flags `--kind`, `--files`, `--public-interface`, `--security` and
+`--unclear` are those of `triage`.
+
+**Used by.** An operator or the Planning Agent, for a small bug fix, refactor,
+test or configuration change.
+
+**Read more.** [Operating model](operating-model.md#the-fast-lane) and
+[Configuration](configuration.md#ceremony).
+
+## lite
+
+**Purpose.** Write a lite change, `openspec/changes/<change>/`, from the shipped
+template: a `proposal.md` with `## Why`, `## What` and the eight completeness
+sections, an `.openspec.yaml` that marks the change lite and needs no spec
+deltas, and a `tasks.md` with one task line. Every line to fill in starts with
+`TODO(lite)`. The command refuses, and writes nothing, when `ceremony.mode` is
+`always-full`, when no planning session holds the lock, when the installed
+OpenSpec is older than 1.17.0 (or missing), when the name is not lower-case
+words joined by hyphens, and when the change already exists.
+
+**Common forms.**
+
+```bash
+./scripts/nogg lite <change>
+```
+
+**Used by.** The Planning Agent, between `plan-begin` and `plan-end`, for a
+piece of work that triage puts in the lite lane.
+
+**Read more.** [Operating model](operating-model.md#lite-specs) and
+[Configuration](configuration.md#ceremony).
 
 ## run-quiet
 
@@ -482,6 +677,11 @@ tell.
 ```bash
 ./scripts/nogg worktree implement <bead-id> <branch>
 ```
+
+A fast-lane Bead (label `ceremony:fast`) takes the branch
+`<type>/fast-<bead-id>`, with the Bead ID in lower case, for example
+`fix/fast-<bead-id>`. The command refuses another branch for it, and it
+refuses the fast-lane branch while `ceremony.mode` is `always-full`.
 
 **Used by.** A Lead Agent, before it writes any code.
 

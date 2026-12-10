@@ -46,5 +46,19 @@ After kickoff:
    by the operator or the Orchestration Agent. For a Codex planner this is the
    normal end.
 
+Ceremony lanes. This paragraph applies only when `./scripts/nogg ceremony`
+reports a mode other than `always-full`; under `always-full`, the default,
+ignore it and plan exactly as above. Otherwise start with triage, before
+step 2: run `./scripts/nogg triage "<description>"` with the facts you know
+(`--kind`, `--files <n>`, `--public-interface`, `--security`, `--unclear`) and
+route by the effective lane it prints. Fast lane: `./scripts/nogg quick
+"<title>" --accept "<criterion>" …` with three to five acceptance criteria
+creates one fast-lane Bead; write no change folder for it. Lite lane: run the
+lite scaffold, `./scripts/nogg lite <change>`, while you hold the
+planning lock, fill in every section, and continue with step 4. Full lane:
+today's flow, the steps above unchanged. Write task text as behaviour and how
+it is checked, never function names, internal identifiers or constants; file
+paths, command lines, flags and configuration keys stay allowed.
+
 Keep the command floor. Do not print credentials, sign human acceptance,
 launch an unsupervised fallback agent, or install persistent services.

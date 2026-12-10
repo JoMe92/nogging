@@ -12,6 +12,15 @@ Complies with design Decision 14 (TASK-HDR-014):
 - Socket faults: no server, dropped reply, workspace_not_found, permissions, symlink, non-socket.
 - Short path enforcement: socket paths >= 108 bytes fail to bind.
 - Redacted env in socket call log.
+- `events.subscribe` (protocol 22): validates every pane-scoped subscription
+  against the panes it knows (one unknown pane rejects the whole request with
+  `pane_not_found`, as real herdr does), answers `subscription_started`, then
+  streams the frames scripted in `$HERDR_STUB_DIR/events.jsonl` that match the
+  subscription. `layout.apply` and `pane close` append the matching lifecycle
+  frame there. A `{"control": "drop"}` line closes every open subscription; a
+  `{"control": "lost"}` line sends one non-event frame (real herdr's
+  lost-events notice shape is unpublished; consumers treat any non-event frame
+  as lost events).
 - Test controls off the CLI via control files or herdr-stub-control.
 """
 
@@ -23,6 +32,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 SPIKE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "spike"))
@@ -518,7 +528,105 @@ def run_server(stub_dir, session_name):
         sys.exit(0)
 
 
+EVENTS_FILE = "events.jsonl"
+LIFECYCLE_SUBSCRIPTIONS = {"pane.created", "pane.closed", "pane.updated", "pane.focused",
+                           "pane.moved", "pane.exited", "pane.agent_detected"}
+PANE_SUBSCRIPTIONS = {"pane.agent_status_changed", "pane.scroll_changed", "pane.output_matched"}
+
+
+def append_event(stub_dir, frame):
+    """Append one scripted frame for every open subscription to consider."""
+    with open(os.path.join(stub_dir, EVENTS_FILE), "a", encoding="utf-8") as f:
+        f.write(json.dumps(frame, sort_keys=True) + "\n")
+
+
+def pane_event_frame(kind, pane):
+    """A lifecycle frame in real herdr's EventEnvelope shape."""
+    return {"event": kind, "data": {"type": kind, "pane": pane}}
+
+
+def subscription_name(frame):
+    name = frame.get("event") if isinstance(frame, dict) else None
+    if isinstance(name, str) and name.startswith("pane_"):
+        return "pane." + name[len("pane_"):]
+    return name
+
+
+def subscription_matches(subscriptions, frame):
+    name = subscription_name(frame)
+    data = frame.get("data") if isinstance(frame.get("data"), dict) else {}
+    pane_id = data.get("pane_id") or (data.get("pane") or {}).get("pane_id")
+    for sub in subscriptions:
+        if sub.get("type") != name:
+            continue
+        if "pane_id" in sub and sub["pane_id"] != pane_id:
+            continue
+        return True
+    return False
+
+
+def validate_subscriptions(state, params):
+    """None when accepted, else the error body real herdr would send."""
+    subs = params.get("subscriptions") if isinstance(params, dict) else None
+    if not isinstance(subs, list):
+        return {"code": "invalid_params", "message": "subscriptions must be an array"}
+    for sub in subs:
+        kind = sub.get("type") if isinstance(sub, dict) else None
+        if kind in LIFECYCLE_SUBSCRIPTIONS:
+            continue
+        if kind in PANE_SUBSCRIPTIONS:
+            pane_id = sub.get("pane_id")
+            if not isinstance(pane_id, str):
+                return {"code": "invalid_params", "message": f"{kind} requires pane_id"}
+            if pane_id not in state.get("panes", {}):
+                return {"code": "pane_not_found", "message": f"pane {pane_id} not found"}
+            continue
+        return {"code": "invalid_params", "message": f"unknown subscription type {kind}"}
+    return None
+
+
+def stream_subscription(stub_dir, client_sock, subscriptions, offset):
+    """Serve one subscription until the client leaves, the server stops or a drop."""
+    path = os.path.join(stub_dir, EVENTS_FILE)
+    pending = b""
+    try:
+        while not os.path.exists(os.path.join(stub_dir, "server_stopped")):
+            readable, _, _ = select.select([client_sock], [], [], 0.05)
+            if readable and not client_sock.recv(4096):
+                return
+            try:
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    chunk = f.read()
+            except FileNotFoundError:
+                continue
+            offset += len(chunk)
+            pending += chunk
+            *lines, pending = pending.split(b"\n")
+            for raw in lines:
+                try:
+                    frame = json.loads(raw)
+                except ValueError:
+                    continue
+                control = frame.get("control") if isinstance(frame, dict) else None
+                if control == "drop":
+                    return
+                if control == "lost":
+                    client_sock.sendall(b'{"type":"events_lost"}\n')
+                    continue
+                if isinstance(frame, dict) and subscription_matches(subscriptions, frame):
+                    client_sock.sendall((json.dumps(frame) + "\n").encode("utf-8"))
+    except OSError:
+        return
+    finally:
+        try:
+            client_sock.close()
+        except OSError:
+            pass
+
+
 def handle_socket_client(stub_dir, session_name, client_sock):
+    detached = False
     try:
         f = client_sock.makefile("r", encoding="utf-8")
         line = f.readline()
@@ -610,6 +718,7 @@ def handle_socket_client(stub_dir, session_name, client_sock):
 
             state.setdefault("panes", {})[p_id] = pane_obj
             save_state(stub_dir, state)
+            append_event(stub_dir, pane_event_frame("pane_created", pane_obj))
 
             reply = {
                 "id": req_id,
@@ -631,6 +740,18 @@ def handle_socket_client(stub_dir, session_name, client_sock):
                 }
             }
             client_sock.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+        elif method == "events.subscribe":
+            events_path = os.path.join(stub_dir, EVENTS_FILE)
+            offset = os.path.getsize(events_path) if os.path.exists(events_path) else 0
+            problem = validate_subscriptions(load_state(stub_dir), params)
+            if problem:
+                client_sock.sendall((json.dumps({"id": req_id, "error": problem}) + "\n").encode("utf-8"))
+                return
+            client_sock.sendall((json.dumps({"id": req_id, "result": {"type": "subscription_started"}})
+                                 + "\n").encode("utf-8"))
+            detached = True
+            threading.Thread(target=stream_subscription, daemon=True,
+                             args=(stub_dir, client_sock, params["subscriptions"], offset)).start()
         else:
             err_resp = {
                 "id": req_id,
@@ -641,10 +762,11 @@ def handle_socket_client(stub_dir, session_name, client_sock):
             }
             client_sock.sendall((json.dumps(err_resp) + "\n").encode("utf-8"))
     finally:
-        try:
-            client_sock.close()
-        except OSError:
-            pass
+        if not detached:
+            try:
+                client_sock.close()
+            except OSError:
+                pass
 
 
 def main():
@@ -1274,6 +1396,9 @@ update:
                 if p_id in state.get("panes", {}):
                     del state["panes"][p_id]
                     save_state(stub_dir, state)
+                    append_event(stub_dir, {"event": "pane_closed",
+                                            "data": {"type": "pane_closed", "pane_id": p_id,
+                                                     "workspace_id": pane.get("workspace_id")}})
             sys.stdout.write(json.dumps({"id": "cli:pane:close", "result": {"type": "ok"}}) + "\n")
             sys.exit(0)
 

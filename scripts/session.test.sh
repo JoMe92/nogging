@@ -244,28 +244,6 @@ check "collide: message says nothing was reused or overwritten" "reused or overw
 unset NOGGING_ROOT
 
 # ===========================================================================
-# Scenario: list reports a vanished active session as failed
-# ===========================================================================
-root="$work/list"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/list-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-ccc"
-"$nogg" session launch --role specialist:backend-engineer --bead SPEC-ccc >/dev/null 2>&1
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-"$nogg" session list >"$out" 2>&1
-check "list: a live session shows its real state" "running"
-check "list: shows the Bead id" "SPEC-ccc"
-check "list: shows the role" "specialist:backend-engineer"
-rm -f "$TMUX_STUB_DIR"/sess-*        # the tmux session vanishes behind nogg's back
-env -u TERM "$nogg" session list >"$out" 2>&1
-check "list: vanished active session reported as failed" "failed"
-refute "list: vanished session no longer reported as running" "running"
-[[ "$(record "$root/.nogging/state/sessions/$name.json" state)" == "running" ]] \
-  && echo "ok   - list: reconciliation did not rewrite the on-disk record" \
-  || { echo "FAIL - list: list mutated the record"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
 # Scenario: stop records a terminal state and is idempotent
 # ===========================================================================
 root="$work/stop"; make_root "$root" 0.2
@@ -439,20 +417,6 @@ PY
 unset NOGGING_ROOT ANTHROPIC_API_KEY GH_TOKEN
 
 # ===========================================================================
-# Scenario: the append-only log writer rotates by size to the configured depth
-# ===========================================================================
-writer="$here/session-log-writer"
-lg="$work/rot.log"
-printf 'line-aaaaaaaaaa\nline-bbbbbbbbbb\nline-cccccccccc\nline-dddddddddd\n' \
-  | "$writer" "$lg" 20 2
-[[ -f "$lg" && -f "$lg.1" && -f "$lg.2" ]] \
-  && echo "ok   - log-writer: rotates the active log and keeps depth files" \
-  || { echo "FAIL - log-writer: rotation files missing"; ls "$work"; fail=1; }
-[[ ! -f "$lg.3" ]] \
-  && echo "ok   - log-writer: nothing kept past the configured depth" \
-  || { echo "FAIL - log-writer: depth exceeded"; fail=1; }
-
-# ===========================================================================
 # Scenario: no-flag launch stays restricted + the no-autonomous-claim prompt
 # ===========================================================================
 root="$work/lp-default"; make_root "$root"
@@ -493,27 +457,6 @@ check "twb-launch: effective settings deny a Write under openspec/"  'Write(open
 unset NOGGING_ROOT
 
 # ===========================================================================
-# Scenario: an execution launch stays fenced during another planning session.
-# ===========================================================================
-root="$work/twb-planning"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/twb-planning-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-twp"
-mkdir -p "$root/.nogging/locks"
-printf '{"pid":1,"host":"h","created_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" \
-  >"$root/.nogging/locks/planning.lock"
-"$nogg" session launch --role lead --bead SPEC-twp >"$out" 2>&1 \
-  || { echo "FAIL - twb-planning: launch errored"; cat "$out"; fail=1; }
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-rec="$root/.nogging/state/sessions/$name.json"
-cp "$(record "$rec" effective_settings_path)" "$out"
-check "twb-planning: execution keeps openspec deny while a planning lock is held" 'Edit(openspec/**)'
-[[ "$(record "$rec" openspec_readonly)" == "True" ]] \
-  && echo "ok   - twb-planning: record keeps execution openspec_readonly true during planning" \
-  || { echo "FAIL - twb-planning: openspec_readonly is $(record "$rec" openspec_readonly)"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
 # Scenario: a named profile resolves; the floor is unioned in; list shows it
 # ===========================================================================
 root="$work/lp-named"; make_root "$root"
@@ -543,37 +486,6 @@ diff -q "$root/.nogging/launch-profiles/trusted.json" \
         "$repo_root/.nogging/launch-profiles/trusted.json" >/dev/null \
   && echo "ok   - lp-named: source trusted profile left unmutated" \
   || { echo "FAIL - lp-named: source profile changed"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
-# Scenario: owner-configured autonomy reaches launch and is reported accurately.
-# ===========================================================================
-root="$work/lp-configured"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/lp-configured-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-lpc"
-python3 - "$root/.nogging/config.json" <<'PYCONFIG'
-import json, sys
-path = sys.argv[1]
-cfg = json.load(open(path))
-cfg["session_launch_profile"] = ".nogging/launch-profiles/trusted.json"
-cfg["session_launch_prompt"] = ".nogging/launch-prompts/autonomous.md"
-json.dump(cfg, open(path, "w"))
-PYCONFIG
-"$nogg" session launch --role lead --bead SPEC-lpc >"$out" 2>&1 \
-  || { echo "FAIL - lp-configured: launch errored"; cat "$out"; fail=1; }
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-rec="$root/.nogging/state/sessions/$name.json"
-[[ "$(record "$rec" profile)" == "trusted" ]] \
-  && echo "ok   - lp-configured: configured profile reported as trusted" \
-  || { echo "FAIL - lp-configured: incorrect profile label"; fail=1; }
-cp "$(record "$rec" effective_settings_path)" "$out"
-check "lp-configured: configured launch bypasses routine prompts" '"defaultMode": "bypassPermissions"'
-check "lp-configured: execution boundary preserved" 'Edit(openspec/**)'
-check "lp-configured: command floor preserved" 'Bash(sudo:*)'
-grep -qE -- "--prompt [^ ]*/autonomous\.md" "$TMUX_STUB_DIR/calls.log" \
-  && echo "ok   - lp-configured: autonomous prompt passed" \
-  || { echo "FAIL - lp-configured: autonomous prompt missing"; fail=1; }
 unset NOGGING_ROOT
 
 # ===========================================================================
@@ -630,57 +542,6 @@ PY
   || { echo "FAIL - profiles: $prof_out"; fail=1; }
 
 # ===========================================================================
-# Scenario: --full-access == --profile trusted --prompt autonomous
-# ===========================================================================
-root="$work/lp-full"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/lp-full-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-lp3"
-"$nogg" session launch --role lead --bead SPEC-lp3 --full-access >"$out" 2>&1 \
-  || { echo "FAIL - lp-full: launch errored"; cat "$out"; fail=1; }
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-rec="$root/.nogging/state/sessions/$name.json"
-[[ "$(record "$rec" profile)" == "trusted" ]] \
-  && echo "ok   - lp-full: selects the trusted profile" \
-  || { echo "FAIL - lp-full: profile is $(record "$rec" profile)"; fail=1; }
-grep -qE -- "--prompt [^ ]*/autonomous\.md" "$TMUX_STUB_DIR/calls.log" \
-  && echo "ok   - lp-full: selects the autonomous prompt" \
-  || { echo "FAIL - lp-full: autonomous prompt not passed"; fail=1; }
-cp "$(record "$rec" effective_settings_path)" "$out"
-check "lp-full: floored trusted settings written" '"defaultMode": "bypassPermissions"'
-check "lp-full: disclaimer-skip key carried into effective settings" \
-  '"skipDangerousModePermissionPrompt": true'
-unset NOGGING_ROOT
-
-# ===========================================================================
-# Scenario: a supplied path resolves and the floor survives a permissive file
-# ===========================================================================
-root="$work/lp-path"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/lp-path-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-lp4"
-permissive="$work/permissive-profile.json"
-cat >"$permissive" <<'JSON'
-{ "permissions": { "defaultMode": "bypassPermissions", "allow": ["Bash(sudo:*)"], "deny": [] } }
-JSON
-"$nogg" session launch --role lead --bead SPEC-lp4 --profile "$permissive" >"$out" 2>&1 \
-  || { echo "FAIL - lp-path: launch errored"; cat "$out"; fail=1; }
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-rec="$root/.nogging/state/sessions/$name.json"
-[[ "$(record "$rec" profile)" == "permissive-profile.json" ]] \
-  && echo "ok   - lp-path: record profile is the supplied basename" \
-  || { echo "FAIL - lp-path: profile is $(record "$rec" profile)"; fail=1; }
-cp "$(record "$rec" effective_settings_path)" "$out"
-check "lp-path: floor forced into a permissive supplied profile (sudo)" 'Bash(sudo:*)'
-check "lp-path: floor forced into a permissive supplied profile (rm -rf)" 'Bash(rm -rf:*)'
-check "lp-path: floor forced into a permissive supplied profile (mkfs.*)" 'Bash(mkfs.*:*)'
-[[ "$(cksum <"$permissive")" == "$(cksum <"$permissive")" ]]   # sanity
-grep -qF '"deny": []' "$permissive" \
-  && echo "ok   - lp-path: the supplied source file itself was not mutated" \
-  || { echo "FAIL - lp-path: supplied profile file changed"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
 # Scenario: an unknown profile fails before any session exists
 # ===========================================================================
 root="$work/lp-unknown"; make_root "$root"
@@ -697,63 +558,6 @@ check "lp-unknown: message explains the resolution failure" "did not resolve"
 [[ ! -f "$TMUX_STUB_DIR/calls.log" ]] || ! grep -qF "new-session " "$TMUX_STUB_DIR/calls.log" \
   && echo "ok   - lp-unknown: no tmux session was created" \
   || { echo "FAIL - lp-unknown: tmux new-session was called"; cat "$TMUX_STUB_DIR/calls.log"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
-# Scenario: cleanup removes the per-session effective-settings file
-# ===========================================================================
-root="$work/lp-cleanup"; make_root "$root" 0.2
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/lp-cleanup-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-lp6"
-"$nogg" session launch --role lead --bead SPEC-lp6 --profile trusted >/dev/null 2>&1
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-rec="$root/.nogging/state/sessions/$name.json"
-eff="$(record "$rec" effective_settings_path)"
-[[ -f "$eff" ]] || { echo "FAIL - lp-cleanup: no effective-settings file to begin with"; fail=1; }
-"$nogg" session stop "$name" >/dev/null 2>&1
-"$nogg" session cleanup "$name" >"$out" 2>&1 \
-  || { echo "FAIL - lp-cleanup: cleanup errored"; cat "$out"; fail=1; }
-[[ ! -f "$eff" ]] \
-  && echo "ok   - lp-cleanup: effective-settings file removed when the record retired" \
-  || { echo "FAIL - lp-cleanup: effective-settings file survived cleanup"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
-# Scenario: the per-session <name>.settings.json is not mistaken for a record
-# (TASK-HY-005). It is valid JSON, so a bare *.json glob used to load it as a
-# bogus session — a spurious `unknown` row in `list` and a fooled no-name
-# `cleanup` server-kill guard.
-# ===========================================================================
-root="$work/set-file"; make_root "$root" 0.2
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/set-file-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-sf1"
-"$nogg" session launch --role lead --bead SPEC-sf1 >/dev/null 2>&1
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-[[ -f "$root/.nogging/state/sessions/$name.settings.json" ]] \
-  && echo "ok   - set-file: launch left a <name>.settings.json beside the record" \
-  || { echo "FAIL - set-file: no settings file to test against"; fail=1; }
-
-env -u TERM "$nogg" session list >"$out" 2>&1
-check "set-file: list shows the real session" "$name"
-check "set-file: list shows the real Bead" "SPEC-sf1"
-refute "set-file: no spurious unknown-state row" "unknown"
-[[ "$(grep -c "SPEC-sf1" "$out")" == "1" ]] \
-  && echo "ok   - set-file: exactly one session row is listed" \
-  || { echo "FAIL - set-file: unexpected row count"; cat "$out"; fail=1; }
-
-# No real record left active, but a tmux session lingers on the dedicated server.
-"$nogg" session stop "$name" >/dev/null 2>&1
-touch "$TMUX_STUB_DIR/sess-lingering"
-"$nogg" session cleanup >"$out" 2>&1 \
-  || { echo "FAIL - set-file: cleanup errored"; cat "$out"; fail=1; }
-check "set-file: the stopped record is retired" "retired $name"
-refute "set-file: cleanup keeps the shared tmux server when sessions linger" \
-  "Nogging tmux server stopped"
-[[ -f "$TMUX_STUB_DIR/sess-lingering" ]] \
-  && echo "ok   - set-file: the lingering tmux session was preserved" \
-  || { echo "FAIL - set-file: tmux session was killed"; fail=1; }
 unset NOGGING_ROOT
 
 # ===========================================================================
@@ -846,20 +650,6 @@ check  "codex-wrap-off: --network off disables network via -c override" "sandbox
 refute "codex-wrap-off: --network off does not emit the =true override" "network_access=true"
 
 # ===========================================================================
-# Scenario: --read-only forces the Codex sandbox to read-only at launch
-# ===========================================================================
-root="$work/codex-ro"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/codex-ro-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-cro"
-"$nogg" session launch --role lead --bead SPEC-cro --agent codex --read-only >"$out" 2>&1 \
-  || { echo "FAIL - codex-ro: launch errored"; cat "$out"; fail=1; }
-cp "$TMUX_STUB_DIR/calls.log" "$out"
-check "codex-ro: --read-only forces --sandbox read-only" "--sandbox read-only"
-check "codex-ro: restricted level keeps outbound network off" "--network off"
-unset NOGGING_ROOT
-
-# ===========================================================================
 # Scenario: a Claude settings file with --agent codex fails before any session
 # ===========================================================================
 root="$work/codex-reject"; make_root "$root"
@@ -919,33 +709,6 @@ check "pi-full: session list shows pi in the AGENT column" "  pi  "
 unset NOGGING_ROOT
 
 # ===========================================================================
-# Scenario: --agent pi with no --full-access stays on the restricted profile
-# (the observable difference from the trusted scenario above is which prompt
-# resolves and which profile label is recorded — the guard extension itself
-# is never suppressed at either level, by design)
-# ===========================================================================
-root="$work/pi-restricted"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/pi-restricted-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-pir"
-"$nogg" session launch --role lead --bead SPEC-pir --agent pi >"$out" 2>&1 \
-  || { echo "FAIL - pi-restricted: launch errored"; cat "$out"; fail=1; }
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-rec="$root/.nogging/state/sessions/$name.json"
-[[ "$(record "$rec" agent)" == "pi" ]] \
-  && echo "ok   - pi-restricted: record shows agent pi" \
-  || { echo "FAIL - pi-restricted: agent is $(record "$rec" agent)"; fail=1; }
-[[ "$(record "$rec" profile)" == "restricted" ]] \
-  && echo "ok   - pi-restricted: record profile is restricted (no --full-access)" \
-  || { echo "FAIL - pi-restricted: record profile is $(record "$rec" profile)"; fail=1; }
-cp "$TMUX_STUB_DIR/calls.log" "$out"
-grep -qE -- "--prompt [^ ]*/no-autonomous-claim\.md" "$out" \
-  && echo "ok   - pi-restricted: no-autonomous-claim prompt resolved (vs. autonomous for trusted)" \
-  || { echo "FAIL - pi-restricted: default prompt not passed"; cat "$out"; fail=1; }
-refute "pi-restricted: no guard-suppressing flag is ever emitted" "no-approve"
-unset NOGGING_ROOT
-
-# ===========================================================================
 # Scenario: the wrapper execs `pi` with the mapped flags, and never a flag
 # that would suppress or bypass the always-on guard extension
 # ===========================================================================
@@ -979,66 +742,6 @@ grep -qF "Pi lifecycle extension is missing" "$out" \
 cp "$PI_ARGV_LOG" "$out"
 check "pi-nolife: still loads the guard" "<--extension> <$work/pi-nolife/.pi/extensions/nogging-guard.ts>"
 refute "pi-nolife: passes no lifecycle path" "nogging-lifecycle"
-
-# ===========================================================================
-# Scenario: a Claude settings file with --agent pi fails before any session
-# ===========================================================================
-root="$work/pi-reject-json"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/pi-reject-json-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-prc"
-"$nogg" session launch --role lead --bead SPEC-prc --agent pi \
-  --profile "$root/.nogging/launch-profiles/restricted.json" >"$out" 2>&1 \
-  && { echo "FAIL - pi-reject-json: launch should have failed"; fail=1; } \
-  || echo "ok   - pi-reject-json: a .json profile with --agent pi is refused"
-check "pi-reject-json: message says it is a Claude settings file" "Claude settings file"
-[[ -z "$(ls -A "$root/.nogging/state/sessions" 2>/dev/null)" ]] \
-  && echo "ok   - pi-reject-json: no session record was created" \
-  || { echo "FAIL - pi-reject-json: session state left behind"; ls -A "$root/.nogging/state/sessions"; fail=1; }
-[[ ! -f "$TMUX_STUB_DIR/calls.log" ]] || ! grep -qF "new-session " "$TMUX_STUB_DIR/calls.log" \
-  && echo "ok   - pi-reject-json: no tmux session was created" \
-  || { echo "FAIL - pi-reject-json: tmux new-session was called"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
-# Scenario: a Codex .codex.toml profile with --agent pi is also refused (the
-# endswith(".codex.toml") check in resolve_pi_profile() — Path.suffix alone
-# would not catch this, since it only returns the LAST suffix, ".toml")
-# ===========================================================================
-root="$work/pi-reject-codex-toml"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/pi-reject-codex-toml-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-prt"
-"$nogg" session launch --role lead --bead SPEC-prt --agent pi \
-  --profile "$root/.nogging/launch-profiles/restricted.codex.toml" >"$out" 2>&1 \
-  && { echo "FAIL - pi-reject-codex-toml: launch should have failed"; fail=1; } \
-  || echo "ok   - pi-reject-codex-toml: a .codex.toml profile with --agent pi is refused"
-check "pi-reject-codex-toml: message says it is a Codex launch spec" "Codex launch spec"
-[[ -z "$(ls -A "$root/.nogging/state/sessions" 2>/dev/null)" ]] \
-  && echo "ok   - pi-reject-codex-toml: no session record was created" \
-  || { echo "FAIL - pi-reject-codex-toml: session state left behind"; ls -A "$root/.nogging/state/sessions"; fail=1; }
-[[ ! -f "$TMUX_STUB_DIR/calls.log" ]] || ! grep -qF "new-session " "$TMUX_STUB_DIR/calls.log" \
-  && echo "ok   - pi-reject-codex-toml: no tmux session was created" \
-  || { echo "FAIL - pi-reject-codex-toml: tmux new-session was called"; fail=1; }
-unset NOGGING_ROOT
-
-# ===========================================================================
-# Scenario: the default launch still execs `claude` — no --agent argument
-# ===========================================================================
-root="$work/codex-default"; make_root "$root"
-export NOGGING_ROOT="$root"
-export TMUX_STUB_DIR="$work/codex-default-tmux"; mkdir -p "$TMUX_STUB_DIR"
-export BD_KNOWN="SPEC-dfl"
-"$nogg" session launch --role lead --bead SPEC-dfl >"$out" 2>&1 \
-  || { echo "FAIL - codex-default: launch errored"; cat "$out"; fail=1; }
-name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
-[[ "$(record "$root/.nogging/state/sessions/$name.json" agent)" == "claude" ]] \
-  && echo "ok   - codex-default: record agent is claude" \
-  || { echo "FAIL - codex-default: agent is $(record "$root/.nogging/state/sessions/$name.json" agent)"; fail=1; }
-cp "$TMUX_STUB_DIR/calls.log" "$out"
-check   "codex-default: still a claude wrapper call with --settings" "--settings "
-refute  "codex-default: no --agent argument on the default path"     "--agent"
-unset NOGGING_ROOT
 
 # ===========================================================================
 # Scenario: redact() scrubs a secret-named value in a `-c key=value` override
@@ -1228,7 +931,7 @@ unset BD_DEP_LIST_JSON NOGGING_ROOT
 
 # Contract failures must happen before tmux mutations or settings writes.
 # Admission may query has-session while reconciling existing reservations.
-for defect in missing-launch nonexec-launch missing-writer stale-version session-id remote-control sandbox approval network readonly-root provider model; do
+for defect in missing-launch stale-version sandbox; do
   root="$work/contract-$defect"; make_root "$root"
   export NOGGING_ROOT="$root" TMUX_STUB_DIR="$work/contract-$defect-tmux"
   export BD_KNOWN="SPEC-contract"

@@ -20,6 +20,13 @@ cp "$here/nogg" "$here/session-launch" "$here/session-log-writer" "$here/openspe
 cp -R "$here/../.nogging/launch-profiles/." "$root/.nogging/launch-profiles/"
 cp -R "$here/../.nogging/launch-prompts/." "$root/.nogging/launch-prompts/"
 copy_host_config "$here/../.nogging/config.json" "$root/.nogging/config.json"
+# Stub sessions never exit; session.test.sh covers the grace/kill escalation.
+python3 - "$root/.nogging/config.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+cfg["session_stop_grace_seconds"] = 0.5
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+PY
 git -C "$root" init -q
 git init --bare -q "$work/origin.git"
 git -C "$root" config user.email test@example.invalid

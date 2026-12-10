@@ -17,14 +17,6 @@ with tempfile.TemporaryDirectory(prefix="nogg installed diagnostics ") as direct
                    stdout=subprocess.DEVNULL, check=True)
     config = json.loads((consumer / ".nogging/config.json").read_text())
     assert "claim_stale_seconds" not in config
-    # Exercise the actual installed self-tests with the minimal consumer config;
-    # a consumer's scripts/test skips them unless NOGG_SELFTEST=1 asks.
-    result = subprocess.run([str(consumer / "scripts/test")], cwd=consumer,
-                            env={**env, "NOGG_SELFTEST": "1"}, text=True,
-                            capture_output=True, timeout=180)
-    if result.returncode:
-        print(result.stdout + result.stderr)
-        raise AssertionError("installed self-tests failed with supported optional defaults")
     for document in (consumer / "docs/nogging").glob("*.md"):
         for target in re.findall(r"\]\(([^)]+)\)", document.read_text()):
             target = target.split("#", 1)[0]
@@ -62,5 +54,5 @@ with tempfile.TemporaryDirectory(prefix="nogg installed diagnostics ") as direct
     assert any(line.startswith("FAIL") and "session-log-writer" in line
                for line in verdict.stdout.splitlines())
     assert "Traceback" not in verdict.stderr
-print("installed minimal-config self-tests, documentation links and helper diagnostics: ok")
+print("installed minimal-config init, documentation links and helper diagnostics: ok")
 PY

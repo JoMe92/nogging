@@ -143,6 +143,100 @@ Bead also has a test budget, `task_sizing.bead_test_lines`, the added plus
 deleted lines in test files it should stay within. What to test, and at which
 level, is in the [testing policy](testing-policy.md).
 
+Task text describes behaviour and how it is checked, not the code that will
+carry it. When the ceremony mode is not `always-full` (see
+[Configuration](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#ceremony); `./scripts/nogg ceremony` prints
+the mode), `./scripts/nogg validate` prints a NOTE for each open task whose
+text names a code identifier: a call such as `parse_config()`, a `snake_case`
+or `CamelCase` name in backticks, or an `UPPER_CASE` constant. File paths,
+command lines, flags and dotted lower-case configuration keys such as
+`ceremony.mode` are what a user sees and are not noted, and the `Tests:` and
+`Check:` fields are not read. The NOTE never fails `validate`. Under the
+default `always-full` nothing is noted.
+
+## Lite specs
+
+A lite spec is a smaller change format for work that needs a written
+agreement but not a design document and spec deltas. It exists only while
+`ceremony.mode` in `.nogging/config.json` is `adaptive` or `always-fast`; under
+the default, `always-full`, every change is a full change and a lite one is
+refused. See
+[Configuration](https://jome92.github.io/nogging/configuration/#ceremony).
+
+`./scripts/nogg lite <change>` writes the change from the shipped template,
+during a planning session only:
+
+| File | Content |
+| --- | --- |
+| `proposal.md` | `## Why`, `## What` and the eight completeness sections below. |
+| `.openspec.yaml` | `schema: spec-driven`, `skip_specs: true` and `x-nogging-ceremony: lite`. The last key is what marks the change lite. |
+| `tasks.md` | One task line, `TASK-<CHANGE-NAME>-001`, with its `Tests:` and `Check:` fields. Add task lines or change the ID before `materialize` if you need to. |
+
+There is no `design.md` and no `specs/` directory. `skip_specs: true` lets
+`openspec validate <change> --strict --no-interactive` accept a change without
+spec deltas. That needs OpenSpec 1.17.0 or newer; `lite` and `validate` refuse a
+lite change on an older OpenSpec and name the version.
+
+The eight completeness sections, one point each:
+
+| Section | What it holds |
+| --- | --- |
+| `## Goal` | The one outcome that makes the change done. |
+| `## Non-goals` | What the change leaves out on purpose. |
+| `## Acceptance criteria` | Scenarios, each with a WHEN and a THEN. |
+| `## Edge cases` | Inputs or states that could break the behaviour. |
+| `## Constraints` | Limits the solution must keep. |
+| `## Affected areas` | The parts of the product that change. |
+| `## Validation` | The tests or commands that show it works. |
+| `## Risks` | What could go wrong, and how it is noticed or undone. |
+
+The template puts one placeholder line, starting with `TODO(lite)`, in every
+section. A section earns its point when it holds at least one line that is
+neither empty nor such a placeholder. `./scripts/nogg validate` refuses a lite
+change with fewer points than `ceremony.lite.min_score` (default 6 of 8) and
+names the missing sections, so the spec goes back to the planner; it also
+refuses one whose `## Why` or `## What` is missing or unfilled. A lite change
+that passes gets a NOTE with its score. `./scripts/nogg doctor` prints the same
+findings as NOTEs and never fails on them. A full change is not scored.
+
+After that a lite change is handled like any other change: `materialize`
+creates a Bead for each task line and a Lead implements it.
+
+## The fast lane
+
+The fast lane is for a small task that needs no specification: a bug fix, a
+refactor, a test or a configuration change in one or two production files. It
+is off by default. It exists only when `ceremony.mode` in
+`.nogging/config.json` is `adaptive` or `always-fast` (see
+[Configuration](https://jome92.github.io/nogging/configuration/#ceremony)); with `always-full` nothing in this
+section applies.
+
+A fast-lane Bead has no OpenSpec change and no `tasks.md` line. It carries the
+label `ceremony:fast`, 3 to 5 acceptance criteria and the triage line that says
+why it is fast. The steps:
+
+1. The operator or the Planning Agent runs `./scripts/nogg quick "<title>"`
+   with one `--accept "<criterion>"` per criterion and the triage facts
+   (`--kind`, `--files`). The command creates the Bead and prints its ID, or it
+   refuses and names the lane the task belongs in.
+2. A Lead claims the Bead and allocates its worktree with
+   `./scripts/nogg worktree implement <bead-id> <type>/fast-<bead-id>`.
+3. The Lead kickoff names the Bead's title, its acceptance criteria and the
+   fast-lane rules instead of a task and a change. The rules: for a bug, write
+   a test that reproduces it and fails before the fix; stay within the
+   configured limits (by default 2 production files and 200 changed production
+   lines over the whole branch; test files do not count); when the work
+   outgrows a limit, stop and hand the task back with `needs-spec`.
+4. The Lead validates, commits and closes as for every Bead: each commit
+   carries the `[<bead-id>]` token and the Bead's note lists every commit SHA.
+   `./scripts/nogg task-done <bead-id>` ticks nothing for a fast-lane Bead and
+   exits zero. There is no execution-log entry, because there is no change to
+   mirror into.
+
+`validate`, `materialize`, `sync`, the completion check and the archive
+readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for
+it and never write for it.
+
 ## Orchestration
 
 The **Orchestration Agent** is a third session persona, above the Planning Agent
@@ -178,6 +272,12 @@ work itself, and the sub-sessions it launches keep their normal
 planning session to run `/plan`'s archive step for that change — starting one
 if none is running, or naming the change to one already running — and never
 runs `openspec archive` itself.
+
+**Phone access is on request.** The Orchestration Agent mints a one-time dashboard link with
+`nogg dashboard pair` only when the Product Owner asks for it in the conversation, sends it to
+them alone, and never reads the dashboard secret or enables the service; switching the
+dashboard on stays a one-time step the Product Owner takes at a login terminal. See
+[Dashboard](dashboard.md).
 
 **Recurring work is a loop.** Durable recurring work lives in an approved
 `nogg loop` definition, never in a session-only schedule. One minutely tick in
@@ -298,10 +398,17 @@ named `plan/<planning-id>/<description>`:
   free kebab slug and needs no `openspec/changes/` match. `plan` is reserved
   for an isolated planning worktree: both `<planning-id>` and `<description>`
   are kebab-case, such as `plan/agent-runtime/parallel-execution`.
+- A **fast-lane branch** is `<type>/fast-<bead-id>`, with the Bead ID in lower
+  case. It needs no change directory. The rule accepts it only when
+  `ceremony.mode` in `.nogging/config.json` is `adaptive` or `always-fast`; with
+  the default `always-full` it is refused like any other branch without a
+  change. See [The fast lane](#the-fast-lane).
 
 `scripts/check-branch-name <ref>` is the one implementation of this rule; the
 `pre-push` hook and the CI `invariants` job both call it and neither re-encodes
-it. A branch that does not match fails CI.
+it. A branch that does not match fails CI. For a fast-lane branch the script
+asks `scripts/nogg ceremony` for the mode. That reads the configuration file
+and needs no `bd`, so CI applies the same rule.
 
 Use Conventional Commits, for example
 `feat(ui): add dark mode toggle [SPEC-abc123]`. A Bead normally spans several

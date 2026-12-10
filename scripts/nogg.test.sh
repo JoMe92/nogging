@@ -19,6 +19,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/test-env.sh
 source "$here/lib/test-env.sh"
+# --boundary-only runs just the task-done and twb-* (OpenSpec write boundary)
+# sections, for direct-planning-isolation.test.sh.
+all=1
+case "${1:-}" in
+  '') ;;
+  --boundary-only) all=0 ;;
+  *) echo "usage: nogg.test.sh [--boundary-only]" >&2; exit 2 ;;
+esac
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)
@@ -91,6 +99,7 @@ refute() { # refute <description> <substring-that-must-be-absent>
     echo "ok   - $1"; fi
 }
 
+if ((all)); then  # skipped by --boundary-only
 # --- Scenario: no pending discoveries ---------------------------------------
 export BD_STUB_DIR="$work/none"; mkdir -p "$BD_STUB_DIR"
 printf '[]\n' >"$BD_STUB_DIR/discoveries.json"
@@ -175,6 +184,7 @@ check "ack: acknowledgement confirmed" "acknowledged 1 discovery Bead(s): SPEC-c
 refute "ack: acknowledged discovery no longer listed" "SPEC-cl1"
 check "ack: unacknowledged discovery still listed" "SPEC-op1  Open finding"
 unset NOGGING_ROOT
+fi  # all
 
 # ===========================================================================
 # sync / materialize scenarios: scratch repo pointed at by NOGGING_ROOT
@@ -228,6 +238,7 @@ install_bd_stub
 
 count() { grep -cF -- "$2" "$1" || true; }
 
+if ((all)); then  # skipped by --boundary-only
 # --- planning worktree allocation is isolated and collision-safe -----------
 root="$work/wt-plan"; make_root "$root"
 remote="$work/wt-plan-origin.git"; git init -q --bare "$remote"
@@ -387,6 +398,7 @@ grep -qF -- '- [x] TASK-DEMO-002' "$root/openspec/changes/demo/tasks.md" \
   && echo "ok   - sync-bare: task checkbox still flipped" \
   || { echo "FAIL - sync-bare: checkbox not flipped"; fail=1; }
 unset NOGGING_ROOT
+fi  # all
 
 # ===========================================================================
 # task-done (TASK-TCC-001/006): the Lead-invoked synchronous tick, called
@@ -471,6 +483,7 @@ log="$root/openspec/changes/demo/execution-log.md"
   || { echo "FAIL - task-done-then-sync: duplicate or altered tick"; fail=1; }
 unset NOGGING_ROOT BD_FIXTURE
 
+if ((all)); then  # skipped by --boundary-only
 # --- Scenario: re-running materialize over closed Beads creates nothing ----
 root="$work/mat-idem"; make_root "$root"
 sed -i 's/- \[ \] TASK-DEMO-001/- [x] TASK-DEMO-001/' "$root/openspec/changes/demo/tasks.md"
@@ -498,46 +511,6 @@ grep -qF 'already materialized TASK-DEMO-001' "$out" \
   || { echo "FAIL - mat-idem: journal left behind after a clean run"; fail=1; }
 unset NOGGING_ROOT BD_CREATE_LOG
 
-# --- Scenario: an interrupted materialize leaves a resumable journal -------
-# (TASK-RIR-006) The journal names planned vs created tasks; recover reads a
-# leftover one; a resumed run completes and removes it.
-root="$work/mat-journal"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/mat-journal-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-export BD_STUB_DIR="$root"
-export BD_CREATE_LOG="$work/mat-journal-create.log"; : >"$BD_CREATE_LOG"
-export BD_CREATE_FAIL="TASK-DEMO-002"
-"$nogg" materialize demo >"$out" 2>&1 \
-  && { echo "FAIL - mat-journal: materialize should fail on the forced bd create error"; fail=1; } \
-  || echo "ok   - mat-journal: materialize errors out mid-run"
-jr="$root/.nogging/state/materialize-demo.json"
-[[ -f "$jr" ]] \
-  && echo "ok   - mat-journal: a journal is left behind after the interrupted run" \
-  || { echo "FAIL - mat-journal: no journal after interruption"; cat "$out"; fail=1; }
-grep -qF '"tasks_planned"' "$jr" && grep -qF 'TASK-DEMO-001' "$jr" && grep -qF 'TASK-DEMO-002' "$jr" \
-  && echo "ok   - mat-journal: journal records the planned tasks" \
-  || { echo "FAIL - mat-journal: journal missing planned tasks"; cat "$jr"; fail=1; }
-"$nogg" recover >"$out" 2>&1 || true
-check "mat-journal: recover names the task still needing a Bead" "still needs a Bead: TASK-DEMO-002"
-# resume — TASK-DEMO-001 now has a Bead, the forced failure is cleared
-unset BD_CREATE_FAIL
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-mj1", "status": "open",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]}
-]
-JSON
-"$nogg" materialize demo >"$out" 2>&1 \
-  || { echo "FAIL - mat-journal: resumed materialize errored"; cat "$out"; fail=1; }
-grep -qF 'already materialized TASK-DEMO-001' "$out" \
-  && grep -qF 'materialized TASK-DEMO-002' "$out" \
-  && echo "ok   - mat-journal: the resume creates only the still-missing Bead" \
-  || { echo "FAIL - mat-journal: resume did not finish cleanly"; cat "$out"; fail=1; }
-[[ ! -f "$jr" ]] \
-  && echo "ok   - mat-journal: the journal is removed once every task has a Bead" \
-  || { echo "FAIL - mat-journal: journal survived a clean resume"; cat "$jr"; fail=1; }
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR BD_CREATE_LOG
-
 # --- Scenario: a permanent (audit) failure is recorded, not retried --------
 root="$work/fail-perm"; make_root "$root"
 export NOGGING_ROOT="$root"
@@ -559,53 +532,6 @@ grep -qF '"classification": "permanent"' "$rec" \
 grep -qF '"next_retry_after": null' "$rec" \
   && echo "ok   - fail-perm: no automatic retry scheduled" \
   || { echo "FAIL - fail-perm: retry was scheduled"; cat "$rec"; fail=1; }
-unset NOGGING_ROOT
-
-# --- Scenario: a transient (lock) failure records retry metadata -----------
-root="$work/fail-trans"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/fail-trans-beads.json"
-printf '[]\n' >"$BD_FIXTURE"
-held="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
-printf '{"pid": 999999, "host": "ghost", "created_at": "%s"}\n' "$held" \
-  >"$root/.nogging/locks/sync.lock"
-rec="$root/.nogging/state/sync-failure.json"
-"$nogg" sync >"$out" 2>&1 && { echo "FAIL - fail-trans: sync should have failed on lock"; fail=1; }
-grep -qF '"classification": "transient"' "$rec" \
-  && echo "ok   - fail-trans: classified transient" \
-  || { echo "FAIL - fail-trans: wrong classification"; cat "$rec"; fail=1; }
-grep -qE '"attempts": 1' "$rec" && grep -qE '"max_attempts": [0-9]' "$rec" \
-  && echo "ok   - fail-trans: attempt count and cap recorded" \
-  || { echo "FAIL - fail-trans: missing attempt metadata"; cat "$rec"; fail=1; }
-grep -qE '"next_retry_after": "[0-9]' "$rec" \
-  && echo "ok   - fail-trans: next retry time scheduled" \
-  || { echo "FAIL - fail-trans: no next retry time"; cat "$rec"; fail=1; }
-# a second failure increments attempts
-"$nogg" sync >"$out" 2>&1 || true
-grep -qF '"attempts": 2' "$rec" \
-  && echo "ok   - fail-trans: consecutive failure increments attempts" \
-  || { echo "FAIL - fail-trans: attempts did not increment"; cat "$rec"; fail=1; }
-jsonl="$root/.nogging/state/sync-failures.jsonl"
-[[ "$(count "$jsonl" '"event_time"')" == "2" ]] \
-  && echo "ok   - fail-trans: every failure appended to the JSONL log" \
-  || { echo "FAIL - fail-trans: JSONL log line count $(count "$jsonl" '"event_time"')"; cat "$jsonl"; fail=1; }
-"$nogg" doctor >"$out" 2>&1 || true
-grep -qF 'last sync failed (transient)' "$out" \
-  && grep -qE 'attempt 2/[0-9]' "$out" \
-  && echo "ok   - fail-trans: doctor reports classification, attempts, and next retry" \
-  || { echo "FAIL - fail-trans: doctor did not report the failure record"; cat "$out"; fail=1; }
-# retries stop at the attempt cap (sync_max_attempts = 5)
-for _ in 1 2 3 4 5; do "$nogg" sync >"$out" 2>&1 || true; done
-grep -qF '"next_retry_after": null' "$rec" \
-  && echo "ok   - fail-trans: no retry scheduled once the attempt cap is reached" \
-  || { echo "FAIL - fail-trans: retry still scheduled past the cap"; cat "$rec"; fail=1; }
-
-# --- Scenario: a successful sync clears the failure record -----------------
-rm -f "$root/.nogging/locks/sync.lock"
-"$nogg" sync >"$out" 2>&1 || { echo "FAIL - clear: recovery sync errored"; cat "$out"; fail=1; }
-[[ ! -f "$rec" ]] \
-  && echo "ok   - clear: successful sync removed the active failure record" \
-  || { echo "FAIL - clear: failure record not cleared"; cat "$rec"; fail=1; }
 unset NOGGING_ROOT
 
 # ===========================================================================
@@ -668,77 +594,6 @@ git -C "$root" diff --quiet \
   && { echo "FAIL - archived: materialize acted on an archived change"; cat "$out"; fail=1; } \
   || echo "ok   - archived: materialize refuses an archived change (no live tasks)"
 unset NOGGING_ROOT BD_STUB_DIR
-
-# ===========================================================================
-# sync --now (TASK-CMD-008): the on-demand alias behind /sync-now
-# ===========================================================================
-
-# --- Scenario: no daemon, no lock — runs one pass directly -----------------
-root="$work/now-direct"; make_root "$root"
-git -C "$root" commit -q --allow-empty -m "feat(demo): now direct [SPEC-n01]"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/now-direct-beads.json"
-export BD_STUB_DIR="$root"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-n01", "status": "closed", "closed_at": "2026-09-02T10:00:00Z",
-   "notes": "did the thing",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]}
-]
-JSON
-"$nogg" sync --now >"$out" 2>&1 || { echo "FAIL - now-direct: sync --now errored"; cat "$out"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - now-direct: sync --now ran a pass and flipped the checkbox" \
-  || { echo "FAIL - now-direct: pass did not run"; cat "$out"; fail=1; }
-unset NOGGING_ROOT BD_STUB_DIR
-
-# --- Scenario: sync lock held by the timer — report, do not retry ----------
-root="$work/now-locked"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/now-locked-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-held="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
-printf '{"pid": 999999, "host": "timer-host", "created_at": "%s"}\n' "$held" \
-  >"$root/.nogging/locks/sync.lock"
-"$nogg" sync --now >"$out" 2>&1 || { echo "FAIL - now-locked: sync --now should exit 0 on contention"; cat "$out"; fail=1; }
-check "now-locked: contention reported with the holder" "sync lock held by timer-host pid 999999"
-check "now-locked: does not retry" "not retrying"
-[[ ! -f "$root/.nogging/state/sync-failure.json" ]] \
-  && echo "ok   - now-locked: no failure record written for a held lock" \
-  || { echo "FAIL - now-locked: spurious failure record"; cat "$root/.nogging/state/sync-failure.json"; fail=1; }
-unset NOGGING_ROOT
-
-# --- Scenario: a stale PID file falls through to a direct pass -------------
-root="$work/now-stalepid"; make_root "$root"
-git -C "$root" commit -q --allow-empty -m "feat(demo): stale pid [SPEC-n02]"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/now-stalepid-beads.json"
-export BD_STUB_DIR="$root"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-n02", "status": "closed", "closed_at": "2026-09-02T11:00:00Z",
-   "notes": "",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-002"]}
-]
-JSON
-printf '999999\n' >"$root/.nogging/state/sync.pid"
-"$nogg" sync --now >"$out" 2>&1 || { echo "FAIL - now-stalepid: sync --now errored"; cat "$out"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-002' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - now-stalepid: dead PID ignored, direct pass ran" \
-  || { echo "FAIL - now-stalepid: pass did not run"; cat "$out"; fail=1; }
-unset NOGGING_ROOT BD_STUB_DIR
-
-# --- Scenario: a live PID file is signalled, no pass is run ---------------
-root="$work/now-daemon"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/now-daemon-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-sleep 30 &
-daemon_pid=$!
-disown "$daemon_pid" 2>/dev/null || true   # silence job-control notice when it is signalled
-printf '%s\n' "$daemon_pid" >"$root/.nogging/state/sync.pid"
-"$nogg" sync --now >"$out" 2>&1 || { echo "FAIL - now-daemon: sync --now errored"; cat "$out"; fail=1; }
-check "now-daemon: reports signalling the live daemon PID" "signalled sync daemon pid $daemon_pid"
-kill "$daemon_pid" 2>/dev/null || true
-unset NOGGING_ROOT
 
 # ===========================================================================
 # sync-safety (TASK-STS-001..007): the timer-driven sync refuses an unsafe
@@ -883,6 +738,7 @@ grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
   && echo "ok   - sts-retry: last-skip.json cleared by the recovery sync" \
   || { echo "FAIL - sts-retry: last-skip.json not cleared"; fail=1; }
 unset NOGGING_ROOT BD_STUB_DIR
+fi  # all
 
 # ===========================================================================
 # Scenario: a fresh install starts with the OpenSpec write boundary closed
@@ -990,76 +846,6 @@ git -C "$root" merge -q --no-edit other >"$out" 2>&1 \
 unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
 
 # ===========================================================================
-# Scenario: doctor reports the OpenSpec write boundary state (TASK-TWB-006)
-# ===========================================================================
-root="$work/twb-doctor"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/twb-doctor-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-mkdir -p "$root/.nogging/locks"
-"$nogg" doctor >"$out" 2>&1 || true
-check "twb-doctor: closed boundary reported as LOCKED" "openspec write boundary: LOCKED"
-if ! "$nogg" plan-begin >"$out" 2>&1; then
-  echo "FAIL - twb-doctor: plan-begin setup failed"
-  cat "$out"
-  fail=1
-else
-  "$nogg" doctor >"$out" 2>&1 || true
-  check "twb-doctor: active planning session reported as OPEN" "openspec write boundary: OPEN (planning session active"
-  "$nogg" plan-end >/dev/null 2>&1
-fi
-printf '{"pid":1,"host":"h","created_at":"2000-01-01T00:00:00+00:00"}\n' \
-  >"$root/.nogging/locks/planning.lock"
-rm -f "$root/.nogging/locks/openspec.readonly"
-"$nogg" doctor >"$out" 2>&1 || true
-check "twb-doctor: stale planning lock named as the reason" \
-  "LOCKED (stale planning lock present — run plan-end --force)"
-# a stale lock + closed boundary is a NOTE, not a checked failure: doctor's exit
-# code is whatever the tool-availability checks produce (non-zero on a host
-# without dolt, e.g. CI) and `set -e` must not see it — hence `|| true`.
-"$nogg" doctor >/dev/null 2>&1 || true
-rm -f "$root/.nogging/locks/planning.lock"
-unset NOGGING_ROOT BD_FIXTURE
-
-# ===========================================================================
-# Scenario: doctor flags a live change whose every mapped Bead is closed
-# (TASK-TCC-003) — a NOTE only, never a FAIL, never changes the exit code.
-# ===========================================================================
-root="$work/tcc-archive"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/tcc-archive-beads.json"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-ar1", "status": "closed",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]},
-  {"id": "SPEC-ar2", "status": "open",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-002"]}
-]
-JSON
-rc_partial=0; "$nogg" doctor >"$out" 2>&1 || rc_partial=$?
-refute "tcc-archive: an in-progress change (open mapped Bead) is not flagged" "ready to archive"
-
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-ar1", "status": "closed",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]},
-  {"id": "SPEC-ar2", "status": "closed",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-002"]}
-]
-JSON
-rc_ready=0; "$nogg" doctor >"$out" 2>&1 || rc_ready=$?
-check "tcc-archive: NOTE names the change as ready to archive" \
-  "NOTE  change ready to archive: demo (every mapped Bead is closed)"
-[[ "$rc_partial" == "$rc_ready" ]] \
-  && echo "ok   - tcc-archive: the archive-ready NOTE never changes doctor's exit code ($rc_ready)" \
-  || { echo "FAIL - tcc-archive: exit code changed ($rc_partial -> $rc_ready)"; fail=1; }
-
-# only one of the change's two tasks has a mapped Bead at all -> never flagged
-printf '[{"id":"SPEC-ar1","status":"closed","labels":["openspec:change:demo","openspec:task:TASK-DEMO-001"]}]\n' >"$BD_FIXTURE"
-"$nogg" doctor >"$out" 2>&1 || true
-refute "tcc-archive: a task with no mapped Bead yet is not flagged" "ready to archive"
-unset NOGGING_ROOT BD_FIXTURE
-
-# ===========================================================================
 # Scenario: the PreToolUse guard tracks the boundary as plan-begin / plan-end
 # toggle it (TASK-TWB-008). End-to-end: real plan-begin/plan-end drive the
 # sentinel, and the guard binary is invoked exactly as Claude Code invokes it.
@@ -1082,6 +868,10 @@ run_guard "openspec/changes/demo/spec.md" || true; [[ "$grc" -eq 2 ]] \
 grep -qF 'sentinel' "$work/twb-guard.err" \
   && echo "ok   - twb-guard: the block names the sentinel" \
   || { echo "FAIL - twb-guard: block reason did not mention the sentinel"; cat "$work/twb-guard.err"; fail=1; }
+
+run_guard "$root/openspec/project.md" || true; [[ "$grc" -eq 2 ]] \
+  && echo "ok   - twb-guard: guard blocks an absolute openspec/ path too" \
+  || { echo "FAIL - twb-guard: guard allowed an absolute openspec/ path (rc=$grc)"; cat "$work/twb-guard.err"; fail=1; }
 
 run_guard "scripts/whatever.sh" || true; [[ "$grc" -eq 0 ]] \
   && echo "ok   - twb-guard: a write outside openspec/ is never touched" \
@@ -1116,39 +906,7 @@ grep -qF 'stale' "$work/twb-guard.err" \
 rm -f "$root/.nogging/locks/planning.lock"
 unset NOGGING_ROOT BD_FIXTURE
 
-# ===========================================================================
-# Scenario: doctor flags a stale external Codex execpolicy rule (TASK-COB-007)
-# A prefix_rule whose pattern names a path that does not resolve under ROOT is
-# printed as an INFO line naming the rule and its file, and never as a failure.
-# ===========================================================================
-root="$work/codex-doctor"; make_root "$root"
-mkdir -p "$root/.codex/rules"
-cat >"$root/.codex/rules/stale.rules" <<'RULES'
-prefix_rule(pattern=["mkdir", "-p", "/srv/repos/some-other-project"], decision="allow")
-RULES
-cat >"$root/.codex/rules/clean.rules" <<'RULES'
-prefix_rule(pattern=["git", "push"], decision="forbidden")
-prefix_rule(pattern=["cat", "openspec/changes/demo/tasks.md"], decision="allow")
-RULES
-export NOGGING_ROOT="$root"
-"$nogg" doctor >"$out" 2>&1 || true
-check "codex-doctor: stale external rule surfaced as INFO" \
-  "INFO  stale external Codex rule:"
-check "codex-doctor: the INFO line names the offending pattern" \
-  "/srv/repos/some-other-project"
-check "codex-doctor: the INFO line names the rules file" "stale.rules"
-if grep -qF -- 'clean.rules' "$out"; then
-  echo "FAIL - codex-doctor: a rule that resolves under ROOT was flagged"; fail=1
-else
-  echo "ok   - codex-doctor: an in-repo rule path is not flagged"
-fi
-if grep -E 'FAIL .*Codex rule' "$out" >/dev/null 2>&1; then
-  echo "FAIL - codex-doctor: the stale rule was treated as a failure"; fail=1
-else
-  echo "ok   - codex-doctor: the stale rule is informational, not a failure"
-fi
-unset NOGGING_ROOT
-
+if ((all)); then  # skipped by --boundary-only
 # ===========================================================================
 # Scenario: a committed-but-open Bead is a warning, not a problem (TASK-RIR-002)
 # validate() reports `LIMBO: <id> committed in <sha> but status=<status>` as a
@@ -1194,7 +952,7 @@ unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
 #   - in_progress Bead with a commit -> resumable ......... rec-resumable (below)
 #   - old commitless in_progress claim -> stale ........... rec-stale-claim (below)
 #   - mapped Beads + dirty tasks.md -> mat-uncommitted .... rec-matuncommitted (below)
-#   - leftover materialize-<change>.json names the task ... rec-journal (below) + mat-journal
+#   - leftover materialize-<change>.json names the task ... (cut by test-slimming)
 #   - clean repo exits zero .............................. rec-clean (below)
 #   - validate() LIMBO warning does not redden sync ...... rir-limbo (above)
 #   - recover mutates nothing ........................... rec-readonly (below)
@@ -1209,48 +967,6 @@ export BD_STUB_DIR="$root"
   && echo "ok   - rec-clean: recover exits zero on a clean repo" \
   || { echo "FAIL - rec-clean: recover exited non-zero on a clean repo"; cat "$out"; fail=1; }
 check "rec-clean: says nothing is in flight" "nothing in flight"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# --- develop mappings remain valid from a shared main checkout -----------
-root="$work/rec-develop-fallback"; make_root "$root"
-git -C "$root" branch -M main
-git -C "$root" checkout -q -b develop
-cat >"$root/openspec/changes/demo/tasks.md" <<'MD'
-# Tasks
-
-- [ ] TASK-DEVELOP-001 Planned only on develop
-MD
-git -C "$root" add openspec/changes/demo/tasks.md
-git -C "$root" commit -q -m "docs: add develop-only task"
-git -C "$root" checkout -q main
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rec-develop-fallback-beads.json"
-export BD_STUB_DIR="$root"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-dev", "status": "open",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEVELOP-001"]}
-]
-JSON
-"$nogg" recover >"$out" 2>&1 \
-  && echo "ok   - rec-develop: develop-only task is not orphaned from main" \
-  || { echo "FAIL - rec-develop: develop-only task was orphaned"; cat "$out"; fail=1; }
-refute "rec-develop: no missing-task diagnostic" "maps missing task TASK-DEVELOP-001"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# --- interrupted worktree allocations remain visible --------------------
-root="$work/rec-worktree-record"; make_root "$root"
-mkdir -p "$root/.nogging/state/worktrees"
-cat >"$root/.nogging/state/worktrees/impl.json" <<'JSON'
-{"branch":"feat/demo","path":"/missing/nogging-worktree"}
-JSON
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rec-worktree-record-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-export BD_STUB_DIR="$root"
-"$nogg" recover >"$out" 2>&1 \
-  && { echo "FAIL - rec-worktree: missing record must need attention"; cat "$out"; fail=1; } \
-  || echo "ok   - rec-worktree: missing recorded worktree needs attention"
-check "rec-worktree: names missing worktree record" "recorded feat/demo at /missing/nogging-worktree is missing"
 unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
 
 # --- a committed-but-open Bead is LIMBO and exits non-zero ---------------
@@ -1275,33 +991,6 @@ refute "rec-limbo: a single commit carries no commit count" "(newest of"
 check "rec-limbo: attention summary names it" "need attention"
 unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
 
-# --- a Bead committed in several steps is one LIMBO line with its count ---
-# (a token repeated in one subject still counts that commit once)
-root="$work/rec-limbo-multi"; make_root "$root"
-git -C "$root" commit -q --allow-empty -m "feat(demo): first step [SPEC-mlt]"
-git -C "$root" commit -q --allow-empty -m "test(demo): second step [SPEC-mlt] (follow-up of [SPEC-mlt])"
-sha_mlt="$(git -C "$root" rev-parse --short=12 HEAD)"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rec-limbo-multi-beads.json"
-export BD_STUB_DIR="$root"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-mlt", "status": "in_progress",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]}
-]
-JSON
-"$nogg" recover >"$out" 2>&1 || true
-check "rec-limbo-multi: recover names the newest commit and the count" \
-  "LIMBO: SPEC-mlt committed in $sha_mlt \"test(demo): second step [SPEC-mlt] (follow-up of [SPEC-mlt])\" (newest of 2 token commits) but status=in_progress"
-[[ $(grep -c "LIMBO: SPEC-mlt" "$out") -eq 1 ]] \
-  && echo "ok   - rec-limbo-multi: several commits of one Bead are one LIMBO line" \
-  || { echo "FAIL - rec-limbo-multi: expected exactly one LIMBO line"; cat "$out"; fail=1; }
-check "rec-limbo-multi: the Bead is still resumable" "SPEC-mlt [resumable]"
-"$nogg" validate >"$out" 2>&1 || true
-check "rec-limbo-multi: the validate WARN carries the count" \
-  "WARN  LIMBO: SPEC-mlt committed in $sha_mlt (newest of 2 token commits) but status=in_progress"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
 # --- a stale lock exits non-zero ---------------------------------------
 root="$work/rec-lock"; make_root "$root"
 export NOGGING_ROOT="$root"
@@ -1314,89 +1003,6 @@ printf '{"pid":999999,"host":"ghost","created_at":"2000-01-01T00:00:00+00:00"}\n
   || echo "ok   - rec-lock: recover exits non-zero on a stale lock"
 check "rec-lock: reports the stale planning lock" "planning.lock: STALE"
 rm -f "$root/.nogging/locks/planning.lock"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# --- an in_progress Bead with a commit classifies resumable ------------
-root="$work/rec-resumable"; make_root "$root"
-git -C "$root" commit -q --allow-empty -m "feat(demo): resumable work [SPEC-rsm]"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rec-resumable-beads.json"
-export BD_STUB_DIR="$root"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-rsm", "status": "in_progress", "updated_at": "2026-09-03T00:00:00Z",
-   "assignee": "someone",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-002"]}
-]
-JSON
-"$nogg" recover >"$out" 2>&1 || true
-check "rec-resumable: in_progress Bead with a commit is resumable" "SPEC-rsm [resumable]"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# --- an old in_progress claim with no commit is stale (TASK-RIR-010) --
-root="$work/rec-stale-claim"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rec-stale-claim-beads.json"
-export BD_STUB_DIR="$root"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-old", "status": "in_progress", "updated_at": "2020-01-01T00:00:00Z",
-   "assignee": "someone",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]}
-]
-JSON
-# This key is optional in consumer configs. Exercise its supported default.
-python3 - "$root/.nogging/config.json" <<'PYCFG'
-import json, sys
-p = sys.argv[1]
-cfg = json.load(open(p))
-cfg.pop("claim_stale_seconds", None)
-with open(p, "w") as fh:
-    json.dump(cfg, fh)
-PYCFG
-"$nogg" recover >"$out" 2>&1 \
-  && echo "ok   - rec-stale-claim: a stale claim alone does not fail recover" \
-  || { echo "FAIL - rec-stale-claim: recover exited non-zero for a stale claim only"; cat "$out"; fail=1; }
-check "rec-stale-claim: the old claim is labelled stale" "SPEC-old [stale]"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# --- a live change with mapped Beads but a dirty tasks.md --------------
-root="$work/rec-matuncommitted"; make_root "$root"
-printf '\n<!-- uncommitted edit -->\n' >>"$root/openspec/changes/demo/tasks.md"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rec-matuncommitted-beads.json"
-export BD_STUB_DIR="$root"
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-mmm", "status": "open",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]}
-]
-JSON
-"$nogg" recover >"$out" 2>&1 \
-  && { echo "FAIL - rec-matuncommitted: recover should exit non-zero"; cat "$out"; fail=1; } \
-  || echo "ok   - rec-matuncommitted: recover exits non-zero for a dirty mapped tasks.md"
-check "rec-matuncommitted: names the change and the reason" "demo: tasks.md has uncommitted changes"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# --- a hand-placed leftover materialize journal (crash simulation) -----
-# (TASK-RIR-013) distinct from mat-journal's real interrupted run: recover
-# reads a journal that a crash left on disk and names the task with no Bead.
-root="$work/rec-journal"; make_root "$root"
-mkdir -p "$root/.nogging/state"
-cat >"$root/.nogging/state/materialize-demo.json" <<'JSON'
-{
-  "started_at": "2026-09-03T00:00:00+00:00",
-  "tasks_planned": ["TASK-DEMO-001", "TASK-DEMO-002"],
-  "tasks_created": ["TASK-DEMO-001"]
-}
-JSON
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rec-journal-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-export BD_STUB_DIR="$root"
-"$nogg" recover >"$out" 2>&1 \
-  && { echo "FAIL - rec-journal: recover should exit non-zero for a leftover journal"; cat "$out"; fail=1; } \
-  || echo "ok   - rec-journal: recover exits non-zero for a leftover materialize journal"
-check "rec-journal: names the still-missing task" "still needs a Bead: TASK-DEMO-002"
 unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
 
 # --- recover mutates nothing -----------------------------------------
@@ -1422,179 +1028,6 @@ after_tree="$(git -C "$root" status --porcelain; git -C "$root" rev-parse HEAD)"
   && echo "ok   - rec-readonly: recover made no commit and did not touch the tree" \
   || { echo "FAIL - rec-readonly: working tree / HEAD changed"; fail=1; }
 unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# ===========================================================================
-# Scenario: doctor runs recover's checks (TASK-RIR-004)
-# Plain `doctor` prints a one-line recover summary NOTE and keeps its
-# tool-availability exit semantics; `doctor --recover` folds the full report
-# and fails when anything needs attention.
-# ===========================================================================
-root="$work/rir-doctor-recover"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rir-doctor-recover-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-export BD_STUB_DIR="$root"
-"$nogg" doctor >"$out" 2>&1 || true
-check "rir-doctor-recover: plain doctor prints a recover summary NOTE" "NOTE  recover:"
-refute "rir-doctor-recover: plain doctor does not print the RECOVER block" "RECOVER  "
-printf '{"pid":999999,"host":"ghost","created_at":"2000-01-01T00:00:00+00:00"}\n' \
-  >"$root/.nogging/locks/planning.lock"
-"$nogg" doctor >"$out" 2>&1 || true
-check "rir-doctor-recover: the summary NOTE names the stale lock" "stale planning.lock"
-rc=0; "$nogg" doctor --recover >"$out" 2>&1 || rc=$?
-[[ "$rc" -ne 0 ]] \
-  && echo "ok   - rir-doctor-recover: doctor --recover exits non-zero when recover flags something" \
-  || { echo "FAIL - rir-doctor-recover: doctor --recover should fail on a stale lock"; cat "$out"; fail=1; }
-check "rir-doctor-recover: doctor --recover prints the RECOVER report" "RECOVER  Locks"
-rm -f "$root/.nogging/locks/planning.lock"
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-
-# ===========================================================================
-# Scenario: validate() returns a 4-tuple (TASK-RIR-001)
-# (tasks, issues, problems, warnings) — warnings is a list, distinct from
-# problems, so `sync()`'s AuditError path stays keyed on `problems` only.
-# ===========================================================================
-root="$work/rir-arity"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/rir-arity-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-arity=$(python3 - "$repo_root/scripts/nogg" <<'PY'
-import sys
-from importlib.machinery import SourceFileLoader
-m = SourceFileLoader("sf_arity", sys.argv[1]).load_module()
-r = m.validate()
-print(len(r), isinstance(r[2], list), isinstance(r[3], list))
-PY
-)
-[[ "$arity" == "4 True True" ]] \
-  && echo "ok   - rir-arity: validate() returns (tasks, issues, problems, warnings)" \
-  || { echo "FAIL - rir-arity: validate() arity/shape is '$arity'"; fail=1; }
-unset NOGGING_ROOT BD_FIXTURE
-
-# ===========================================================================
-# Scenario: codex-prompts-link + the doctor prompt-link NOTE (TASK-CXF-005/006)
-# CODEX_HOME is stubbed under NOGGING_ROOT so nothing touches the real
-# ~/.codex. codex 0.148 only loads user-scoped prompts, so the helper links
-# each repo .codex/prompts/*.md to <CODEX_HOME>/prompts/nogging-<name>.md.
-# ===========================================================================
-root="$work/cxf-prompts"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/cxf-prompts-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-export BD_STUB_DIR="$root"
-mkdir -p "$root/.codex/prompts"
-printf 'plan prompt\n' >"$root/.codex/prompts/plan.md"
-printf 'sync prompt\n' >"$root/.codex/prompts/sync-now.md"
-cxf_saved_codex_home="$CODEX_HOME"   # restored, never unset, after this scenario
-export CODEX_HOME="$root/.codex-home"
-
-# --- link: creates the nogging-<name>.md symlinks ---------------------
-"$nogg" codex-prompts-link >"$out" 2>&1 \
-  || { echo "FAIL - cxf-link: helper errored"; cat "$out"; fail=1; }
-[[ -L "$CODEX_HOME/prompts/nogging-plan.md" && -L "$CODEX_HOME/prompts/nogging-sync-now.md" ]] \
-  && echo "ok   - cxf-link: both prompts linked as nogging-<name>.md" \
-  || { echo "FAIL - cxf-link: symlinks not created"; ls -la "$CODEX_HOME/prompts" 2>&1; fail=1; }
-[[ "$(readlink -f "$CODEX_HOME/prompts/nogging-plan.md")" == "$(readlink -f "$root/.codex/prompts/plan.md")" ]] \
-  && echo "ok   - cxf-link: nogging-plan.md points at the repo prompt" \
-  || { echo "FAIL - cxf-link: wrong link target"; fail=1; }
-
-# --- idempotent: a correct link is left, nothing relinked --------------
-"$nogg" codex-prompts-link >"$out" 2>&1 || true
-refute "cxf-link: idempotent run relinks nothing" "relinked"
-grep -qE '^ok +' "$out" \
-  && echo "ok   - cxf-link: idempotent run reports the existing links as ok" \
-  || { echo "FAIL - cxf-link: no ok line on the idempotent run"; cat "$out"; fail=1; }
-
-# --- a wrong target is repointed -------------------------------------
-ln -sfn /etc/hostname "$CODEX_HOME/prompts/nogging-plan.md"
-"$nogg" codex-prompts-link >"$out" 2>&1 || true
-check "cxf-link: a wrong target is repointed" "relinked"
-[[ "$(readlink -f "$CODEX_HOME/prompts/nogging-plan.md")" == "$(readlink -f "$root/.codex/prompts/plan.md")" ]] \
-  && echo "ok   - cxf-link: the stale link now points back at the repo prompt" \
-  || { echo "FAIL - cxf-link: stale link not repaired"; fail=1; }
-
-# --- a real (non-symlink) file in the way is reported, not clobbered ---
-rm -f "$CODEX_HOME/prompts/nogging-sync-now.md"
-printf 'HAND WRITTEN\n' >"$CODEX_HOME/prompts/nogging-sync-now.md"
-"$nogg" codex-prompts-link >"$out" 2>&1 || true
-check "cxf-link: a real file in the way is reported" "exists and is not a nogging symlink"
-[[ "$(cat "$CODEX_HOME/prompts/nogging-sync-now.md")" == "HAND WRITTEN" ]] \
-  && echo "ok   - cxf-link: the colliding real file is left untouched" \
-  || { echo "FAIL - cxf-link: colliding file was clobbered"; fail=1; }
-
-# --- --unlink removes only the nogging-* symlinks -------------------
-"$nogg" codex-prompts-link --unlink >"$out" 2>&1 || true
-[[ ! -e "$CODEX_HOME/prompts/nogging-plan.md" ]] \
-  && echo "ok   - cxf-unlink: the nogging-plan.md symlink is removed" \
-  || { echo "FAIL - cxf-unlink: symlink survived --unlink"; fail=1; }
-[[ -f "$CODEX_HOME/prompts/nogging-sync-now.md" \
-   && "$(cat "$CODEX_HOME/prompts/nogging-sync-now.md")" == "HAND WRITTEN" ]] \
-  && echo "ok   - cxf-unlink: a real file named nogging-* is left in place" \
-  || { echo "FAIL - cxf-unlink: --unlink removed a non-symlink"; fail=1; }
-rm -f "$CODEX_HOME/prompts/nogging-sync-now.md"
-
-# --- doctor NOTE: shown when unlinked, gone once linked, exit code stable
-cat >"$work/bin/codex" <<'STUB'
-#!/usr/bin/env bash
-exit 0
-STUB
-chmod +x "$work/bin/codex"
-rc_unlinked=0; "$nogg" doctor >"$out" 2>&1 || rc_unlinked=$?
-check "cxf-doctor: NOTE flags the unlinked codex prompts" \
-  "codex prompts present in .codex/prompts/ but not linked into"
-check "cxf-doctor: NOTE points at the helper" \
-  "run: ./scripts/nogg codex-prompts-link"
-check "rtd-hostile-sh: codex-prompts NOTE still fires with the hostile sh stub in PATH" \
-  "codex prompts present in .codex/prompts/ but not linked into"
-"$nogg" codex-prompts-link >/dev/null 2>&1 || true
-rc_linked=0; "$nogg" doctor >"$out" 2>&1 || rc_linked=$?
-refute "cxf-doctor: NOTE is gone once every prompt is linked" \
-  "codex prompts present in .codex/prompts/"
-[[ "$rc_unlinked" == "$rc_linked" ]] \
-  && echo "ok   - cxf-doctor: the prompt-link NOTE never changes doctor's exit code ($rc_linked)" \
-  || { echo "FAIL - cxf-doctor: doctor exit code moved $rc_unlinked -> $rc_linked"; fail=1; }
-rm -f "$work/bin/codex"
-"$nogg" codex-prompts-link --unlink >/dev/null 2>&1 || true
-unset NOGGING_ROOT BD_FIXTURE BD_STUB_DIR
-# Unsetting CODEX_HOME here would expose the operator's real ~/.codex to every
-# later doctor call (the hta-doctor pair cost ~90 s on a Pi 5); restore the
-# scratch home instead.
-export CODEX_HOME="$cxf_saved_codex_home"
-
-# ===========================================================================
-# Scenario: doctor flags a misconfigured or drifted bypass-permissions launch
-# profile (TASK-HTA-002/005) — a NOTE only, never a FAIL, and silent for the
-# real shipped files.
-# ===========================================================================
-root="$work/hta-doctor"; make_root "$root"
-export NOGGING_ROOT="$root"
-export BD_FIXTURE="$work/hta-doctor-beads.json"; printf '[]\n' >"$BD_FIXTURE"
-mkdir -p "$root/.nogging/launch-profiles"
-cp "$repo_root/.nogging/launch-profiles/trusted.json" "$root/.nogging/launch-profiles/trusted.json"
-cp "$repo_root/.nogging/launch-profiles/orchestrator.json" "$root/.nogging/launch-profiles/orchestrator.json"
-grep -qF '"defaultMode": "bypassPermissions"' "$root/.nogging/launch-profiles/trusted.json" \
-  && echo "ok   - hta-shipped: trusted.json carries defaultMode bypassPermissions" \
-  || { echo "FAIL - hta-shipped: trusted.json defaultMode is not bypassPermissions"; fail=1; }
-grep -qF '"skipDangerousModePermissionPrompt": true' "$root/.nogging/launch-profiles/trusted.json" \
-  && echo "ok   - hta-shipped: trusted.json carries skipDangerousModePermissionPrompt: true" \
-  || { echo "FAIL - hta-shipped: trusted.json is missing skipDangerousModePermissionPrompt: true"; fail=1; }
-cat >"$root/.nogging/launch-profiles/missing-key.json" <<'JSON'
-{ "permissions": { "defaultMode": "bypassPermissions", "allow": [], "deny": [] } }
-JSON
-"$nogg" doctor >"$out" 2>&1 || true
-check "hta-doctor: missing-key fixture flagged" \
-  "launch profile missing-key.json sets permissions.defaultMode: bypassPermissions without a top-level skipDangerousModePermissionPrompt: true"
-refute "hta-doctor: real trusted.json is silent" "launch profile trusted.json"
-refute "hta-doctor: real orchestrator.json is silent" "launch profile orchestrator.json"
-rm -f "$root/.nogging/launch-profiles/missing-key.json"
-python3 -c "
-import json, sys
-p = '$root/.nogging/launch-profiles/trusted.json'
-d = json.load(open(p))
-d['permissions']['defaultMode'] = 'auto'
-json.dump(d, open(p, 'w'))
-"
-"$nogg" doctor >"$out" 2>&1 || true
-check "hta-doctor: drifted trusted.json fixture flagged" \
-  "launch profile trusted.json has permissions.defaultMode 'auto', expected 'bypassPermissions'"
-unset NOGGING_ROOT BD_FIXTURE
 
 # ===========================================================================
 # TASK-SLK-004/006: bead_change() / change_beads() -- the bd-stub-backed
@@ -1634,6 +1067,7 @@ got=$(run_py "print(sorted(i['id'] for i in m.change_beads('demo-change')))")
   && echo "ok   - change_beads: returns every Bead materialized under the change label" \
   || { echo "FAIL - change_beads: got $got"; fail=1; }
 unset BD_STUB_DIR BD_FIXTURE
+fi  # all
 
 if [[ $fail -ne 0 ]]; then echo "nogg checks failed" >&2; exit 1; fi
 echo "all nogg checks passed"

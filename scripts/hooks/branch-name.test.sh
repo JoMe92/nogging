@@ -71,6 +71,42 @@ else
   fail=1
 fi
 
+# TASK-CER-002 (adaptive-ceremony): "A fast-lane branch needs the switch". The
+# rule reads ceremony.mode from .nogging/config.json through `nogg ceremony` and
+# needs no `bd`: the fixture's beads_command does not exist.
+set_mode() { # <mode or empty for no ceremony block>
+  local extra=""
+  [[ -n "$1" ]] && extra=", \"ceremony\": {\"mode\": \"$1\"}"
+  mkdir -p "$repo/.nogging"
+  printf '{"name": "fixture", "beads_command": "/nonexistent/bd"%s}\n' "$extra" > "$repo/.nogging/config.json"
+}
+run fail "fast-lane branch rejected without a configuration file" "fix/fast-spec-ab12"
+set_mode ""
+run fail "fast-lane branch rejected with no ceremony block"       "fix/fast-spec-ab12"
+set_mode "always-full"
+run fail "fast-lane branch rejected under always-full"            "fix/fast-spec-ab12"
+out=$(cd "$repo" && "$script" "fix/fast-spec-ab12" 2>&1) || true
+if [[ "$out" == *"ceremony.mode"*"the mode in effect is always-full"* ]]; then
+  echo "ok   - the always-full refusal names the mode"
+else
+  echo "FAIL - the always-full refusal names the mode (got: $out)"
+  fail=1
+fi
+set_mode "sometimes"
+run fail "an unknown mode falls back to always-full"              "fix/fast-spec-ab12"
+set_mode "adaptive"
+run pass "fast-lane branch accepted under adaptive"               "fix/fast-spec-ab12"
+run pass "fast-lane branch accepts every change type"             "refactor/fast-spec-ab12"
+run fail "a bare fast- slug is not a fast-lane branch"            "fix/fast-"
+run fail "another missing change stays rejected under adaptive"   "feat/no-such-change-here"
+run pass "a live change stays accepted under adaptive"            "feat/example-feature"
+set_mode "always-fast"
+run pass "fast-lane branch accepted under always-fast"            "fix/fast-spec-ab12"
+mkdir -p "$repo/openspec/changes/fast-startup"
+set_mode "always-full"
+run pass "a change named fast-<x> stays a change branch under always-full" "perf/fast-startup"
+rm -rf "$repo/.nogging"
+
 if [[ $fail -ne 0 ]]; then
   echo "check-branch-name checks failed" >&2
   exit 1

@@ -1,0 +1,71 @@
+/* The overview: groups of cards, one column on a phone, more columns when there is room. */
+
+.freshness { margin: 0 0 var(--space-4); color: var(--text-2); font-size: var(--type-2); }
+.freshness-stale { color: var(--warn-text); }
+
+.group { margin: 0 0 var(--space-5); }
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-4);
+}
+.group-count {
+  min-width: 1.6em;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--type-2);
+  font-weight: 500;
+  text-align: center;
+}
+.group-empty { margin: 0; color: var(--text-2); }
+
+.cards { display: grid; grid-template-columns: 1fr; gap: var(--space-3); }
+
+.card {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.card p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.card-nested { background: var(--bg); }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.card-name { font-weight: 600; overflow-wrap: anywhere; }
+a.card-name { display: inline-block; min-height: var(--target); line-height: var(--target); }
+.card-status { font-weight: 500; }
+.card-model, .card-facts { color: var(--text-2); font-size: var(--type-2); }
+.card-children { margin-top: var(--space-3); display: grid; gap: var(--space-2); }
+.card-children-title { color: var(--text-2); font-size: var(--type-1); text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* A badge is a coloured outline in the harness's token colour, never colour alone: it carries the name. */
+.badge {
+  padding: 2px var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: var(--type-1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge-claude { color: var(--agent-claude); }
+.badge-codex { color: var(--agent-codex); }
+.badge-pi { color: var(--agent-pi); }
+.badge-agy { color: var(--agent-agy); }
+.badge-unknown { color: var(--agent-unknown); }
+
+.status-working { color: var(--status-ready); }
+.status-idle, .status-done, .status-stopped, .status-unknown { color: var(--text-2); }
+.status-limit { color: var(--warn-text); }
+.status-blocked, .status-failed { color: var(--status-blocked); }
+.status-needs_input { color: var(--status-deferred); }
+
+.ended { margin-top: var(--space-3); }
+.ended summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--text-2); }
+.ended .cards { margin-top: var(--space-2); }
+
+@media (min-width: 640px) { .cards { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } }

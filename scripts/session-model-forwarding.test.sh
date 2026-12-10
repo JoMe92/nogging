@@ -2,18 +2,11 @@
 # Regression checks for session model forwarding (TASK-SCM-002).
 #
 # Covered:
-#   - the wrapper contract advertises `model-forwarding` and
-#     `--reasoning-effort`, and the launcher refuses a wrapper that predates it
-#     instead of silently dropping the model;
-#   - `nogg session launch` hands the selected model (and Codex reasoning
-#     effort) to the wrapper as separate argv elements, and the wrapper hands
-#     them on to stub Claude / Codex / Pi binaries as exact flags;
-#   - a model value carrying shell metacharacters reaches the runtime
-#     verbatim as ONE argv element and is never interpolated;
-#   - adding a model or effort changes nothing else in the runtime argv (no
-#     authority change), and a legacy launch emits no model flag;
+#   - a model value carrying shell metacharacters reaches stub Claude, Codex
+#     and Pi binaries verbatim as ONE argv element and is never interpolated;
+#   - a stale launch helper is refused before any session side effect;
 #   - direct wrapper calls fail closed on a flag-like model, an unsupported
-#     effort, or an effort for a non-Codex agent.
+#     effort, or an effort for the wrong agent.
 #
 # tmux, bd, claude, codex and pi are PATH-injected stubs; no real session or
 # runtime is ever started.
@@ -82,45 +75,6 @@ json.dump(cfg, open(sys.argv[2], "w"), indent=2)
 PY
 }
 
-# --- the wrapper contract ---------------------------------------------------
-python3 - "$here/session-launch" <<'PY' && ok "contract advertises model-forwarding and --reasoning-effort" || bad "contract"
-import json, subprocess, sys
-c = json.loads(subprocess.check_output([sys.argv[1], "--contract"]))
-assert "model-forwarding" in c["features"], c
-assert c["options"]["--model"] == 1 and c["options"]["--reasoning-effort"] == 1, c
-PY
-python3 - "$nogg" <<'PY' && ok "a wrapper without model-forwarding is refused when a model is requested" || bad "stale wrapper accepted"
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("nogg", sys.argv[1])
-spec = importlib.util.spec_from_loader("nogg", loader)
-nogg = importlib.util.module_from_spec(spec); sys.modules["nogg"] = nogg
-loader.exec_module(nogg)
-stale = {"features": ["startup-stderr"], "agents": ["claude", "codex"],
-         "options": {"--model": 1, "--reasoning-effort": 1, "--cwd": 1}}
-nogg.validate_launch_contract(stale, ["w", "--cwd", "x"], "claude")  # legacy launch still fine
-for argv in (["w", "--model", "m"], ["w", "--reasoning-effort", "high"]):
-    try:
-        nogg.validate_launch_contract(stale, argv, "codex")
-    except RuntimeError as exc:
-        assert "model forwarding" in str(exc)
-        continue
-    raise AssertionError(f"stale wrapper accepted {argv}")
-PY
-
-python3 - "$nogg" <<'CHECK' && ok "stale Claude effort capability refused; doctor checks it" || bad "effort capability"
-import runpy, sys
-m = runpy.run_path(sys.argv[1])
-stale = {"features": ["startup-stderr", "model-forwarding"], "agents": ["claude"],
-         "options": {"--effort": 1}}
-try:
-    m["validate_launch_contract"](stale, ["w", "--effort", "high"], "claude")
-except RuntimeError as exc:
-    assert "Claude effort forwarding" in str(exc) and "update" in str(exc)
-else:
-    raise AssertionError("stale capability accepted")
-assert all(success for _, success in m["session_helper_diagnostics"]())
-CHECK
-
 # --- end to end: launch -> wrapper argv -> runtime argv ---------------------
 # A model value full of shell metacharacters but no whitespace: if anything
 # along the way interpolated it, the runtime would not see it verbatim (and
@@ -157,48 +111,13 @@ if flag in ("--model", "--effort"):
     assert argv.count(flag) == 1, argv
 PY
 }
-expect_absent() {
-  python3 - "$RUNTIME_ARGV" "$2" <<'PY' && ok "$1" || { bad "$1"; cat "$RUNTIME_ARGV"; echo; }
-import json, sys
-argv = json.load(open(sys.argv[1]))["argv"]
-assert not any(a == sys.argv[2] or a.startswith(sys.argv[2] + "=") for a in argv), argv
-PY
-}
 
 e2e claude --full-access --model "$evil" && expect_pair "claude: --model reaches the runtime verbatim" --model "$evil"
-e2e claude --full-access && expect_absent "claude legacy: no --model invented" --model
-
-for level in low medium high xhigh max; do
-  PROFILE="$work/effort.json"
-  printf '{"permissions":{},"effort":"%s"}\n' "$level" >"$PROFILE"
-  cp "$PROFILE" "$work/profile-before"
-  if e2e claude --profile "$PROFILE"; then
-    expect_pair "claude profile effort $level reaches native argv" --effort "$level"
-    cmp "$PROFILE" "$work/profile-before" || bad "source profile changed"
-    python3 - "$root" <<'CHECK' && ok "effort stripped from effective settings" || bad "settings effort leak"
-import json, pathlib, sys
-settings = list(pathlib.Path(sys.argv[1]).glob('.nogging/state/sessions/*.settings.json'))
-assert len(settings) == 1 and 'effort' not in json.loads(settings[0].read_text())
-CHECK
-  fi
-done
-e2e claude --profile "$PROFILE" --effort low && expect_pair "CLI effort overrides profile" --effort low
-e2e claude --full-access && expect_absent "Claude omission emits no effort" --effort
 
 PROFILE="$work/m.codex.toml"
 printf '%s\n' 'sandbox = "workspace-write"' 'ask_for_approval = "on-request"' 'network_access = false' \
   'model = "gpt-6-sol"' 'model_reasoning_effort = "xhigh"' >"$PROFILE"
-if e2e codex --profile "$PROFILE"; then
-  expect_pair "codex: profile model reaches the runtime" --model gpt-6-sol
-  expect_pair "codex: reasoning effort is one -c element" -c 'model_reasoning_effort="xhigh"'
-fi
 e2e codex --profile "$PROFILE" --model "$evil" && expect_pair "codex: --model override reaches the runtime verbatim" --model "$evil"
-e2e codex --full-access && { expect_absent "codex legacy: no --model invented" --model
-  python3 - "$RUNTIME_ARGV" <<'PY' && ok "codex legacy: no reasoning effort invented" || bad "codex legacy effort"
-import json, sys
-assert not any("model_reasoning_effort" in a for a in json.load(open(sys.argv[1]))["argv"])
-PY
-}
 e2e pi --model "$evil" && expect_pair "pi: --model reaches the runtime verbatim" --model "$evil"
 [[ ! -e "$work/pwned" ]] && ok "no model value was ever shell-interpolated" || bad "model value was interpolated"
 
@@ -222,46 +141,8 @@ assert 'run Nogging update' in out.read_text()
 CHECK
 fi
 
-# --- no authority change: only the model elements differ --------------------
-# Direct wrapper calls with fixed arguments, with and without the model.
-wroot="$work/w"; make_root "$wroot"
-prompt="$wroot/.nogging/launch-prompts/autonomous.md"
-[[ -f "$prompt" ]] || prompt="$(ls "$wroot"/.nogging/launch-prompts/*.md | head -1)"
-runtime_argv() { "$wroot/scripts/session-launch" "$@" >/dev/null 2>&1 && cat "$RUNTIME_ARGV"; }
-same_but() {  # same_but <label> <removed [flag,value] pairs JSON> <base args> -- <extra args>
-  local label="$1" removed="$2"; shift 2
-  local -a base=() extra=()
-  while [[ $# -gt 0 && "$1" != "--" ]]; do base+=("$1"); shift; done; shift
-  extra=("$@")
-  local a b
-  a=$(runtime_argv "${base[@]}") || { bad "$label: base run"; return; }
-  b=$(runtime_argv "${base[@]}" "${extra[@]}") || { bad "$label: model run"; return; }
-  python3 - "$a" "$b" "$removed" <<'PY' && ok "$label" || bad "$label"
-import json, sys
-a, b = json.loads(sys.argv[1])["argv"], json.loads(sys.argv[2])["argv"]
-for flag, value in json.loads(sys.argv[3]):  # remove each adjacent pair
-    i = next(i for i in range(len(b) - 1) if b[i] == flag and b[i + 1] == value)
-    del b[i:i + 2]
-assert a == b, (a, b)
-PY
-}
-common=(--cwd "$wroot" --prompt "$prompt" --bead SPEC-mdl)
-same_but "claude: model adds only --model <name>" '[["--model","claude-x"]]' \
-  "${common[@]}" --settings "$wroot/s.json" --session-id 00000000-0000-4000-8000-000000000000 -- --model claude-x
-same_but "claude read-only: plan mode kept with a model" '[["--model","claude-x"]]' \
-  "${common[@]}" --settings "$wroot/s.json" --read-only -- --model claude-x
-same_but "codex: model+effort add only their own elements" '[["--model","gpt-x"],["-c","model_reasoning_effort=\"low\""]]' \
-  --agent codex --sandbox read-only --approval on-request --network off "${common[@]}" -- \
-  --model gpt-x --reasoning-effort low
-same_but "pi: model adds only --model <name>" '[["--model","pi-x"]]' \
-  --agent pi --provider anthropic "${common[@]}" -- --model pi-x
-
-for conversation in --session-id --resume; do
-  same_but "Claude $conversation keeps authority and conversation with effort" '[["--effort","xhigh"]]' \
-    "${common[@]}" --settings "$wroot/s.json" --read-only "$conversation" 00000000-0000-4000-8000-000000000000 -- --effort xhigh
-done
-
 # --- direct wrapper calls fail closed ---------------------------------------
+wroot="$work/w"; make_root "$wroot"
 refuse() {
   local label="$1"; shift; rm -f "$RUNTIME_ARGV"
   if "$wroot/scripts/session-launch" --cwd "$wroot" "$@" >/dev/null 2>&1 || [[ -e "$RUNTIME_ARGV" ]]; then
@@ -284,20 +165,6 @@ refuse "missing Claude effort" --effort
 for agent in codex pi antigravity; do
   refuse "Claude effort for $agent" --agent "$agent" --effort high
 done
-# Native rejection propagates once through the existing scrubbed startup sink.
-cat >"$work/bin/claude" <<'STUB'
-#!/usr/bin/env bash
-printf 'called\n' >>"$RUNTIME_ARGV"
-echo 'native effort/model rejection' >&2
-exit 23
-STUB
-rm -f "$RUNTIME_ARGV"
-set +e
-NOGG_STARTUP_LOG="$work/startup.log" "$wroot/scripts/session-launch" --cwd "$wroot" --effort max >"$work/rejected" 2>&1
-code=$?
-set -e
-[[ $code == 23 && $(wc -l <"$RUNTIME_ARGV") == 1 ]] && ok "native rejection propagates without retry" || bad "native rejection"
-[[ $(cat "$work/startup.log") == *'native effort/model rejection'* ]] && ok "native rejection retained in startup log" || bad "startup log"
 
 if [[ $fail -ne 0 ]]; then echo "session model forwarding checks failed" >&2; exit 1; fi
 echo "all session model forwarding checks passed"

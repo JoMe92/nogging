@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Focused checks for scripts/hooks/commit-msg (TASK-BOUNDARY-003).
 # Covers: valid Beads ID accepted, missing ID rejected, planning exemption,
-# sync exemption, and that Conventional Commit validation still applies.
+# sync exemption, dependabot exemption, and that Conventional Commit validation still applies.
 set -euo pipefail
 
 hook="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/commit-msg"
@@ -32,6 +32,9 @@ run() {
 run pass "valid Beads ID accepted"            -                        "feat: harden commit-msg hook [SPEC-gjw]"
 run fail "missing Beads ID rejected"           -                        "feat: harden commit-msg hook"
 run fail "placeholder [BEAD-XXX] rejected"     -                        "feat: harden commit-msg hook [BEAD-XXX]"
+run pass "lower-case prefix [myproject-5nql] accepted" -                 "fix(x): y [myproject-5nql]"
+run fail "placeholder [bead-XXX] rejected"     -                        "feat: harden commit-msg hook [bead-XXX]"
+run fail "empty [] rejected"                   -                        "feat: harden commit-msg hook []"
 run pass "planning exemption accepted"         NOGGING_WRITER=planning "docs: revise openspec change"
 run pass "sync exemption accepted"             NOGGING_WRITER=sync     "chore(sync): mirror Beads execution evidence"
 run fail "non-conventional subject rejected"   -                        "harden commit-msg hook [SPEC-gjw]"
@@ -79,6 +82,21 @@ historic2='plan(session-wake): add user pause mode, keep-warm rule and quiet hou
 run pass "historic 4de5a99 subject exempt"                      - "$historic2"
 run fail "one-character variant of 4de5a99 subject rejected"    - "${historic2%s}S"
 run fail "ordinary non-Conventional subject still rejected"     - "plan(other): do a thing"
+
+# Dependabot exemption: chore(deps*) subject AND Dependabot's Signed-off-by trailer.
+dep_trailer=$'\n\nBumps x.\n\nSigned-off-by: dependabot[bot] <support@github.com>'
+run_msg pass "dependabot chore(deps) commit exempt" \
+  "chore(deps): bump actions/foo from 1 to 2${dep_trailer}"
+run_msg pass "dependabot chore(deps-dev) commit exempt" \
+  "chore(deps-dev): bump foo from 1 to 2${dep_trailer}"
+run_msg fail "chore(deps) without the dependabot trailer still needs a Bead" \
+  "chore(deps): bump foo from 1 to 2"
+run_msg fail "dependabot trailer on a non-deps subject still needs a Bead" \
+  "feat: sneak in a feature${dep_trailer}"
+run_msg fail "dependabot trailer on a non-Conventional subject rejected" \
+  "bump foo from 1 to 2${dep_trailer}"
+run_msg fail "look-alike Signed-off-by does not exempt" \
+  $'chore(deps): bump foo\n\nSigned-off-by: dependabot[bot] <evil@example.com>'
 
 if [[ $fail -ne 0 ]]; then
   echo "commit-msg checks failed" >&2

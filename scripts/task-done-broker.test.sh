@@ -27,8 +27,9 @@ with tempfile.TemporaryDirectory(prefix='nogg.') as temporary:
     bd = main / 'bd-stub'
     bd.write_text('''#!/usr/bin/env python3
 import json, sys
-print(json.dumps([{"id": sys.argv[2], "status": "closed",
-  "labels": ["openspec:change:proof", "openspec:task:TASK-PROOF-001"]}]))
+labels = (["ceremony:fast"] if sys.argv[2] == "SPEC-fast" else
+          ["openspec:change:proof", "openspec:task:TASK-PROOF-001"])
+print(json.dumps([{"id": sys.argv[2], "status": "closed", "labels": labels}]))
 ''')
     bd.chmod(0o755)
     (main / '.nogging/config.json').write_text(json.dumps({'beads_command': str(bd)}))
@@ -56,6 +57,36 @@ print(json.dumps([{"id": sys.argv[2], "status": "closed",
     socket_dir.mkdir()
     address = socket_dir / 'b'
     assert len(str(address).encode()) < 108, f'Unix socket path too long: {address}'
+    # An old pre-update broker refuses: one request, a relaunch instruction,
+    # a non-zero exit and nothing ticked (no second request, no local fallback).
+    old_server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old_server.bind(str(address))
+    old_server.listen(1)
+    old_requests = []
+
+    def serve_old():
+        connection, _ = old_server.accept()
+        with connection:
+            raw = b''
+            while chunk := connection.recv(4096):
+                raw += chunk
+            old_requests.append(json.loads(raw))
+            connection.sendall(json.dumps({'ok': False, 'error': 'broker accepts only one closed Bead identifier'}).encode())
+
+    old_worker = threading.Thread(target=serve_old)
+    old_worker.start()
+    old_env = {**env, 'NOGGING_ROOT': str(main), 'NOGG_TASK_DONE_SOCKET': str(address)}
+    old_result = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'],
+                                cwd=checkout, env=old_env, text=True, capture_output=True, timeout=15)
+    old_worker.join(timeout=15)
+    old_server.close()
+    address.unlink()
+    assert old_result.returncode != 0, (old_result.stdout, old_result.stderr)
+    assert 'predates checkout-aware ticks; relaunch the session' in old_result.stderr + old_result.stdout, old_result
+    assert old_requests == [{'bead_id': 'SPEC-proof', 'checkout': str(checkout)}], old_requests
+    assert '- [ ] TASK-PROOF-001' in (checkout / 'openspec/changes/proof/tasks.md').read_text(), 'an old broker ticked a task'
+    assert '- [ ] TASK-PROOF-001' in task_file.read_text(), 'an old broker ticked the launch checkout'
+
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(address))
     server.listen(1)
@@ -99,8 +130,26 @@ print(json.dumps([{"id": sys.argv[2], "status": "closed",
     subprocess.run(['git', '-C', str(other), 'init', '-q'], check=True, env=env)
     refused({'bead_id': 'SPEC-proof', 'checkout': str(other)}, 'different repository')
 
+    # TASK-CER-002 (adaptive-ceremony): "task-done finishes a fast-lane Bead"
+    # through the broker. Under the default mode the unmapped Bead is refused as
+    # before; with the switch on the broker ticks nothing and reports success.
+    fast_request = {'bead_id': 'SPEC-fast', 'checkout': str(checkout)}
+    ticked = (checkout / 'openspec/changes/proof/tasks.md').read_text()
+    assert bridge.ceremony_mode() == 'always-full'
+    refused(fast_request, 'carries no openspec:task: label')
+    bridge.CFG['ceremony'] = {'mode': 'adaptive'}
+    try:
+        response = broker.handle_task_done_request(bridge, fast_request, repository)
+    finally:
+        del bridge.CFG['ceremony']
+    assert response.get('ok'), response
+    assert 'SPEC-fast is a fast-lane Bead (ceremony:fast); there is no task to tick' in response['output'], response
+    assert (checkout / 'openspec/changes/proof/tasks.md').read_text() == ticked, 'a fast-lane Bead ticked a task'
+    assert '- [ ] TASK-PROOF-001' in task_file.read_text(), 'a fast-lane Bead ticked the launch checkout'
+
     contract = subprocess.run([str(source / 'scripts/openspec-sandbox'), '--contract'],
                               check=True, capture_output=True, text=True, env=env)
     assert 'checkout-task-broker' in json.loads(contract.stdout)['features']
-    print('task-done broker: caller checkout is ticked; malformed, unregistered, and foreign paths are refused')
+    print('task-done broker: caller checkout is ticked; malformed, unregistered, and foreign paths are refused; '
+          'a fast-lane Bead finishes with nothing to tick only while the ceremony switch is on')
 PY

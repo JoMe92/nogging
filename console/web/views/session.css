@@ -1,0 +1,62 @@
+/* The session detail view: a header with Refresh, labelled sections and the output as a
+   scrollable monospace block that wraps, so a phone never scrolls sideways. */
+
+.detail-back { margin: 0; }
+.detail-back a { display: inline-block; min-height: var(--target); line-height: var(--target); }
+.detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.detail-refresh {
+  min-height: var(--target);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--btn);
+  color: var(--on-btn);
+  font: inherit;
+  font-size: var(--type-2);
+  cursor: pointer;
+}
+.detail-refresh:disabled { opacity: 0.6; cursor: progress; }
+
+.detail-lead { margin: 0 0 var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: 500; }
+.detail-section { margin: 0 0 var(--space-5); }
+.detail-section h2 { margin: 0 0 var(--space-3); font-size: var(--type-4); }
+.detail-none { margin: var(--space-2) 0 0; color: var(--text-2); }
+
+.detail-fields {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.detail-fields dt { color: var(--text-2); }
+.detail-fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.detail-history { margin: 0; padding-left: var(--space-5); }
+.detail-history li { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.history-state { font-weight: 500; }
+.signal-excerpt { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+
+.detail-output {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  max-height: 70vh;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--type-2);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .detail-fields { grid-template-columns: 1fr; }
+  .detail-fields dd { margin-bottom: var(--space-2); }
+}

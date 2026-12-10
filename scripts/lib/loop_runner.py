@@ -379,7 +379,7 @@ class LoopRunner:
                 _emit(self.root, instant, base, name, "completed")
                 item["active_run"] = None
                 item["last_outcome"] = "completed"
-                item["consecutive_failures"] = 0
+                self._succeeded(instant, base, name, item)
         else:
             active["idle_ticks"] = 0
         # The state is persisted by the enclosing tick.
@@ -429,7 +429,7 @@ class LoopRunner:
         item["active_run"] = None
         if event == "completed":
             item["last_outcome"] = event
-            item["consecutive_failures"] = 0
+            self._succeeded(instant, base, name, item)
         else:
             self._failure(item, name, base, instant, reason, outcome=event,
                           threshold=(active.get("run") or {}).get("suspend_after_failures"))
@@ -441,7 +441,7 @@ class LoopRunner:
         reason = None
         if not loop["enabled"]: reason = "disabled"
         elif item.get("paused"): reason = "suspended" if item.get("suspended") else "paused"
-        elif item.get("suspended"): reason = "suspended"
+        elif item.get("suspended") and not self._probe_due(instant, config, item): reason = "suspended"
         elif not approved: reason = "unapproved"
         if reason:
             self._skip(instant, name, loop, item, base, reason)
@@ -533,6 +533,10 @@ class LoopRunner:
         item.get("retry", {}).pop(run_id, None)
         item.pop("deferred", None)
         item["last_outcome"] = event
+        if not launch:
+            # A verified delivery is the send's success; the run's completion
+            # only follows from the target going idle.
+            self._succeeded(instant, base, name, item)
         if launch:
             self._save()
 
@@ -581,10 +585,31 @@ class LoopRunner:
         item.get("retry", {}).pop(base["run_id"], None)
         self._failure(item, name, base, instant, reason)
 
+    def _probe_due(self, instant, config, item):
+        """Whether an automatic suspension has cooled down, so that this slot runs
+        once as a probe. An operator's pause never ends by itself. A suspension
+        recorded before its time was kept is due at once."""
+        if item.get("suspend_reason") != "consecutive-failures":
+            return False
+        if not item.get("suspended_at"):
+            return True
+        cooldown = config.get("scheduler", {}).get("suspend_cooldown_minutes", 120)
+        return instant - parse_time(item["suspended_at"]) >= timedelta(minutes=cooldown)
+
+    def _succeeded(self, instant, base, name, item):
+        """A success ends the failure streak, and with it an automatic suspension."""
+        item["consecutive_failures"] = 0
+        item.pop("failing_since", None)
+        if item.get("suspended") and item.get("suspend_reason") == "consecutive-failures":
+            for field in ("suspended", "suspend_reason", "suspended_at"):
+                item.pop(field, None)
+            _emit(self.root, instant, base, name, "resumed", reason="recovered")
+
     def _failure(self, item, name, base, instant, reason, outcome="failed", threshold=None):
         item["active_run"] = None
         count = item.get("consecutive_failures", 0) + 1
         item["consecutive_failures"] = count
+        item.setdefault("failing_since", iso(instant))
         item["last_outcome"] = outcome
         if threshold is None:
             try:
@@ -596,6 +621,7 @@ class LoopRunner:
         if count >= threshold:
             item["suspended"] = True
             item["suspend_reason"] = "consecutive-failures"
+            item["suspended_at"] = iso(instant)
             item["last_outcome"] = "suspended"
             _emit(self.root, instant, base, name, "suspended", reason="consecutive-failures")
 

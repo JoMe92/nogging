@@ -1,0 +1,43 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-08T12:00:00Z",
+  "data": {
+    "routing_file": {
+      "status": "present",
+      "path": ".nogging/agent-routing.json",
+      "error": null
+    },
+    "default_harness": "claude",
+    "default_backend": "tmux",
+    "roles": {
+      "lead": [
+        {
+          "agent": "codex",
+          "backend": "herdr",
+          "tiers": ["routine", "standard"],
+          "on_unknown": "warn",
+          "note": "Cheap tiers first"
+        },
+        {
+          "agent": "claude",
+          "backend": null,
+          "models": {"complex": {"model": "claude-opus-5-5", "effort": "high"}},
+          "on_unknown": null,
+          "note": null
+        }
+      ]
+    },
+    "models": {
+      "claude": {
+        "standard": {"model": "claude-sonnet-5-5", "effort": "high", "effort_source": "table", "table_effort": "high"},
+        "complex": {"model": "claude-opus-5-5", "effort": "high", "effort_source": "project", "table_effort": "xhigh"}
+      },
+      "codex": {
+        "standard": {"model": "gpt-6-luna", "effort": "medium", "effort_source": "table", "table_effort": "medium"}
+      }
+    },
+    "sessions": [
+      {"name": "lead-spec-0001", "harness": "codex", "model": "gpt-6-luna", "tier": "standard", "profile_label": "restricted"}
+    ]
+  }
+}

@@ -20,6 +20,21 @@ module.exports = {
     'scripts/nogg_usage_zai.py',
     'scripts/lib/session_backend.py',
     'scripts/lib/agent_routing.py',
+    'scripts/lib/console_api.py',
+    'scripts/lib/console_api_watch.py',
+    'scripts/lib/console_api_detail.py',
+    'scripts/lib/console_api_routing.py',
+    'scripts/lib/ceremony.py',
+    'scripts/lib/ceremony_lite.py',
+    'scripts/lib/dashboard_cache.py',
+    'scripts/lib/dashboard_graph.py',
+    'scripts/lib/dashboard_metrics.py',
+    'scripts/lib/dashboard_model.py',
+    'scripts/lib/dashboard_security.py',
+    'scripts/lib/dashboard_server.py',
+    'scripts/lib/dashboard_service.py',
+    'scripts/lib/dashboard_slow_sources.py',
+    'scripts/lib/dashboard_sources.py',
     'scripts/lib/loop_schedule.py',
     'scripts/lib/loop_config.py',
     'scripts/lib/loop_state.py',
@@ -28,6 +43,7 @@ module.exports = {
     'scripts/lib/session_backend_tmux.py',
     'scripts/lib/session_backend_herdr.py',
     'scripts/lib/session_codex_delivery.py',
+    'scripts/lib/session_composer.py',
     'scripts/lib/session_signals.py',
     'scripts/lib/session_hooks.py',
     'scripts/lib/session_dispatch.py',
@@ -59,8 +75,6 @@ module.exports = {
     'scripts/nogg.test.sh',
     'scripts/loop-cli.test.sh',
     'scripts/agent-routing.test.sh',
-    'scripts/loop-tick.test.sh',
-    'scripts/loop-docs.test.sh',
     'scripts/worktree-workflow.test.sh',
     'scripts/check-branch-name',
     'scripts/check-test-integrity',
@@ -78,6 +92,11 @@ module.exports = {
     'scripts/hooks/pre-tool-use-lead-launch-guard.test.sh',
     'scripts/hooks/session-start-cloud-bootstrap.test.sh',
     'templates/claude/orchestrator-permissions.example.json',
+    // The lite spec template `nogg lite` renders (adaptive-ceremony): read from
+    // templates/lite/ beside scripts/, in this repository and in a target alike.
+    'templates/lite/proposal.md',
+    'templates/lite/openspec.yaml',
+    'templates/lite/tasks.md',
   ],
 
   // Directories copied verbatim (recursive).
@@ -104,6 +123,13 @@ module.exports = {
     // glm-usage, enabled per repository through `pi_extensions`. Shipping the
     // tree enables nothing; templates/nogging-config.json scaffolds [].
     { from: '.pi/nogging', to: '.pi/nogging' },
+    // The dashboard's shell and assets. They are copied as bytes, so the fonts stay
+    // intact, and the fonts and logo are copies because docs/assets is not packaged.
+    { from: 'scripts/dashboard', to: 'scripts/dashboard' },
+    { from: 'schemas', to: 'schemas' },
+    // The Nogging Console: a separate Node.js component with no runtime dependency and no
+    // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
+    { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
     // the Codex launch specs (<level>.codex.toml); the whole directory rides
     // along, and package.json "files" lists it.
@@ -126,6 +152,9 @@ module.exports = {
     { from: 'docs/worktree-workflow.md', to: 'docs/nogging/worktree-workflow.md' },
     { from: 'docs/model-selection.md', to: 'docs/nogging/model-selection.md' },
     { from: 'docs/token-usage.md', to: 'docs/nogging/token-usage.md' },
+    { from: 'docs/dashboard.md', to: 'docs/nogging/dashboard.md' },
+    { from: 'docs/console-api.md', to: 'docs/nogging/console-api.md' },
+    { from: 'docs/console.md', to: 'docs/nogging/console.md' },
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },
     { from: 'docs/test-control.md', to: 'docs/nogging/test-control.md' },
@@ -182,6 +211,18 @@ module.exports = {
   markerBegin: '<!-- nogging:begin -->',
   markerEnd: '<!-- nogging:end -->',
 
+  // The block pair per `ceremony.mode` (full under `always-full`, lean otherwise)
+  // and the skills of the lean install: one source, copied under every skill
+  // root only while the mode is lean (see lib/ceremony.js).
+  ceremony: {
+    blocks: {
+      full: { 'CLAUDE.md': 'templates/claude-block.md', 'AGENTS.md': 'templates/agents-block.md' },
+      lean: { 'CLAUDE.md': 'templates/claude-block-lean.md', 'AGENTS.md': 'templates/agents-block-lean.md' },
+    },
+    skillsFrom: 'templates/skills',
+    skillRoots: ['.claude/skills', '.agents/skills'],
+  },
+
   // Rendered systemd units: template -> target basename pattern ({slug} filled in).
   systemd: [
     {
@@ -211,6 +252,12 @@ module.exports = {
     {
       from: 'templates/systemd/nogg-nightly.timer.tmpl',
       to: 'systemd/nogg-nightly-{slug}.timer',
+    },
+    // A stub until `nogg console service enable` renders the real unit. systemd.js names
+    // only timers and the orchestrator in the next steps, so nothing suggests enabling it.
+    {
+      from: 'templates/systemd/nogg-console.service.tmpl',
+      to: 'systemd/nogg-console-{slug}.service',
     },
   ],
 };

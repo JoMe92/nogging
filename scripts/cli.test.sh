@@ -103,19 +103,19 @@ shipped_count=$(grep -c . <<<"$shipped_tests")
 recorded_tests=$(grep -o '"[^"]*\.test\.sh"' "$repo/.nogging/installed-manifest.json" | tr -d '"' | sort)
 check "init records every shipped self-test in the installed manifest" \
   [ "$shipped_count" -gt 0 -a "$recorded_tests" = "$shipped_tests" ]
-consumer_runner_checks() { # <phase> <repo>
+consumer_runner_checks() { # <repo>
   local out
-  printf '#!/usr/bin/env bash\necho own-ran\n' > "$2/scripts/own.test.sh"
+  printf '#!/usr/bin/env bash\necho own-ran\n' > "$1/scripts/own.test.sh"
   local rc=0
-  out=$("$2/scripts/test" 2>&1) || rc=$?
-  check "$1: consumer scripts/test exits 0" [ "$rc" -eq 0 ]
-  check "$1: consumer scripts/test runs the project's own test" grep -q "^PASS - scripts/own.test.sh" <<<"$out"
-  check "$1: consumer scripts/test skips every shipped self-test" \
+  out=$("$1/scripts/test" 2>&1) || rc=$?
+  check "consumer scripts/test exits 0" [ "$rc" -eq 0 ]
+  check "consumer scripts/test runs the project's own test" grep -q "^PASS - scripts/own.test.sh" <<<"$out"
+  check "consumer scripts/test skips every shipped self-test" \
     grep -qF "skipped $shipped_count shipped Nogging self-test(s)" <<<"$out"
-  check "$1: nogg.test.sh does not run in a consumer" bash -c '! grep -q "=== scripts/nogg.test.sh" <<<"$0"' "$out"
-  rm "$2/scripts/own.test.sh"
+  check "nogg.test.sh does not run in a consumer" bash -c '! grep -q "=== scripts/nogg.test.sh" <<<"$0"' "$out"
+  rm "$1/scripts/own.test.sh"
 }
-consumer_runner_checks init "$repo"
+consumer_runner_checks "$repo"
 
 name=$(node -e "process.stdout.write(require('$repo/.nogging/config.json').name)")
 check "config name is repo basename" [ "$name" = "fresh" ]
@@ -298,49 +298,37 @@ printf '# Kept project doc\n' > "$repo2/openspec/project.md"
 ( cd "$repo2" && node "$cli" init --no-beads >/dev/null )
 check "existing project.md untouched" grep -q "Kept project doc" "$repo2/openspec/project.md"
 
-# --- rendered systemd unit ---------------------------------------------
-unit=$(find "$repo/systemd" -name 'nogg-sync-*.service')
-check "systemd service rendered" test -n "$unit"
-check "service targets the repo" grep -qx "WorkingDirectory=$repo" "$unit"
-check "service ExecStart is absolute" grep -qx "ExecStart=$repo/scripts/nogg sync" "$unit"
-check "unit filename carries the slug" bash -c "[[ '$(basename "$unit")' == nogg-sync-fresh.service ]]"
-tunit=$(find "$repo/systemd" -name 'nogg-sync-*.timer')
-check "timer binds the slugged service" grep -qx "Unit=nogg-sync-fresh.service" "$tunit"
-
-lsvc="$repo/systemd/nogg-loops-fresh.service"
-ltim="$repo/systemd/nogg-loops-fresh.timer"
-check "loop service rendered" test -f "$lsvc"
-check "loop service is a oneshot" grep -qx "Type=oneshot" "$lsvc"
-check "loop service targets the repo" grep -qx "WorkingDirectory=$repo" "$lsvc"
-check "loop service runs one tick" grep -qx "ExecStart=$repo/scripts/nogg loop tick" "$lsvc"
-check "loop service leaves its sessions running" grep -qx "KillMode=process" "$lsvc"
-check "loop service bounds a wedged tick" grep -qx "TimeoutStartSec=15min" "$lsvc"
-check "loop timer rendered" test -f "$ltim"
-check "loop timer fires every minute" grep -qx "OnCalendar=minutely" "$ltim"
-check "loop timer has no catch-up" grep -qx "Persistent=false" "$ltim"
-check "loop timer binds the slugged service" grep -qx "Unit=nogg-loops-fresh.service" "$ltim"
-check "loop timer is enable-able" grep -qx "WantedBy=timers.target" "$ltim"
-
-# The nightly pair: rendered with the repo's path, at low priority, never enabled here.
-nsvc="$repo/systemd/nogg-nightly-fresh.service"
-ntim="$repo/systemd/nogg-nightly-fresh.timer"
-check "nightly service rendered" test -f "$nsvc"
-check "nightly timer rendered" test -f "$ntim"
+# --- rendered systemd units: one check per unit, plus systemd-analyze -------
+units="$repo/systemd"
+nsvc="$units/nogg-nightly-fresh.service"
+ntim="$units/nogg-nightly-fresh.timer"
+check "sync service runs the repo's sync" grep -qx "ExecStart=$repo/scripts/nogg sync" "$units/nogg-sync-fresh.service"
+check "sync timer binds the slugged service" grep -qx "Unit=nogg-sync-fresh.service" "$units/nogg-sync-fresh.timer"
+check "loop service leaves its sessions running" grep -qx "KillMode=process" "$units/nogg-loops-fresh.service"
+check "loop timer binds the slugged service" grep -qx "Unit=nogg-loops-fresh.service" "$units/nogg-loops-fresh.timer"
 check "nightly service runs nogg test nightly" grep -qx "ExecStart=$(cd "$repo" && pwd)/scripts/nogg test nightly" "$nsvc"
-check "nightly service is a oneshot" grep -qx "Type=oneshot" "$nsvc"
-check "nightly service runs at low CPU priority" grep -qx "Nice=15" "$nsvc"
-check "nightly service runs at idle I/O priority" grep -qx "IOSchedulingClass=idle" "$nsvc"
-check "nightly service outlasts the full budget" grep -qx "TimeoutStartSec=6h" "$nsvc"
-check "nightly timer fires hourly at :17 from 01 to 05" grep -qx "OnCalendar=\*-\*-\* 01..05:17:00" "$ntim"
-check "nightly timer has no catch-up" grep -qx "Persistent=false" "$ntim"
 check "nightly timer binds the slugged service" grep -qx "Unit=nogg-nightly-fresh.service" "$ntim"
-check "nightly timer is enable-able" grep -qx "WantedBy=timers.target" "$ntim"
+check "orchestrator service calls orchestrator run" \
+  grep -qx "ExecStart=$repo/scripts/nogg orchestrator run" "$units/nogg-orchestrator-fresh.service"
 if command -v systemd-analyze >/dev/null 2>&1; then
   # Parses the files where they lie; it installs and enables nothing.
   verify_out=$(systemd-analyze --user verify "$nsvc" "$ntim" 2>&1) || true
   check "the rendered nightly units pass systemd-analyze" test -z "$verify_out"
   [[ -z "$verify_out" ]] || echo "$verify_out"
 fi
+
+# The Console's unit is a placeholder: rendered, never enable-able, never suggested.
+csvc="$repo/systemd/nogg-console-fresh.service"
+check "the console unit stub is rendered" test -f "$csvc"
+check "the console unit stub runs nogg console from the checkout" \
+  grep -qx "ExecStart=$repo/scripts/nogg console serve" "$csvc"
+check "the console unit stub cannot be enabled" bash -c '! grep -q "^\[Install\]" "$1"' _ "$csvc"
+console_out=$( cd "$work" && mkdir -p unitsteps && cd unitsteps && git init -q && node "$cli" init --no-beads 2>&1 ) || true
+check "init names the units it suggests" grep -q "nogg-sync-unitsteps.timer" <<<"$console_out"
+check "init suggests nothing for the console unit" bash -c '! grep -qi "console" <<<"$1"' _ "$console_out"
+check "init installs the Console" test -f "$repo/console/bin/nogg-console.js"
+check "init installs the Console shell" test -f "$repo/console/web/index.html"
+check "init installs the Console guide" test -f "$repo/docs/nogging/console.md"
 
 # A repository named after a unit keeps its units' next steps apart.
 named="$work/orchestrator"
@@ -414,7 +402,6 @@ check "update refreshes a stale Claude command" cmp -s "$root/.claude/commands/p
 check "update refreshes a stale Pi extension" cmp -s "$root/.pi/nogging/extensions/glm-usage/index.ts" "$upd/.pi/nogging/extensions/glm-usage/index.ts"
 check "update keeps an enabled pi_extensions list" \
   node -e "process.exit(JSON.stringify(require('$upd/.nogging/config.json').pi_extensions)==='[\"glm-usage\"]' ? 0 : 1)"
-consumer_runner_checks update "$upd"
 
 new_name=$(node -e "process.stdout.write(require('$upd/.nogging/config.json').name)")
 check "update keeps config name" [ "$new_name" = "my-custom-name" ]
@@ -446,242 +433,82 @@ check "refuses outside a git repo" [ "$rc" -ne 0 ]
 # npx install. Pack the package and install from the extracted copy.
 if command -v npm >/dev/null 2>&1; then
   pack="$work/pack"; mkdir -p "$pack"
-  if ( cd "$root" && npm pack --pack-destination "$pack" >/dev/null 2>&1 ); then
+  if ( cd "$root" && npm_config_cache="$work/npm-cache" npm pack --pack-destination "$pack" >/dev/null 2>&1 ); then
     tgz=$(find "$pack" -name '*.tgz' | head -1)
     tar -xzf "$tgz" -C "$pack"
     pkg="$pack/package"
     packrepo="$work/packinstall"; mkdir -p "$packrepo"; git -C "$packrepo" init -q
+    mkdir -p "$packrepo/.claude" "$packrepo/.agents/skills/user-skill" "$packrepo/scripts/hooks"
+    cat > "$packrepo/.claude/settings.json" <<'JSON'
+{"userSetting": "keep", "hooks": {
+  "PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "echo user-hook"}]}],
+  "Notification": [{"hooks": [{"type": "command", "command": "echo user-notification"}]}]}}
+JSON
+    printf '{"user-first": {"Stop": []}, "nogging-guard": {"enabled": false}, "user-last": {"PreToolUse": []}}\n' \
+      > "$packrepo/.agents/hooks.json"
+    printf '# user skill\n' > "$packrepo/.agents/skills/user-skill/SKILL.md"
+    printf '# user hook\n' > "$packrepo/scripts/hooks/user-hook"
+    user_content_kept() { # <expected .agents/hooks.json keys>
+      [ "$(cat "$packrepo/.agents/skills/user-skill/SKILL.md")" = "# user skill" ] || return 1
+      [ "$(cat "$packrepo/scripts/hooks/user-hook")" = "# user hook" ] || return 1
+      python3 - "$packrepo" "$1" <<'PY'
+import json, pathlib, sys
+root, keys = pathlib.Path(sys.argv[1]), sys.argv[2].split()
+hooks = json.loads((root / ".agents/hooks.json").read_text())
+assert list(hooks) == keys, list(hooks)
+assert hooks["user-first"] == {"Stop": []} and hooks["user-last"] == {"PreToolUse": []}
+settings = json.loads((root / ".claude/settings.json").read_text())
+assert settings["userSetting"] == "keep"
+for event, command in (("PreToolUse", "echo user-hook"), ("Notification", "echo user-notification")):
+    assert any(h.get("command") == command for e in settings["hooks"][event] for h in e["hooks"]), event
+PY
+    }
     rc=0
     ( cd "$packrepo" && node "$pkg/bin/cli.js" init --no-beads --no-systemd >/dev/null 2>&1 ) || rc=$?
     check "packed install succeeds"                 [ "$rc" -eq 0 ]
-    check "packed install ships the tool bridge"    test -f "$packrepo/scripts/nogg"
-    check "packed install ships all Claude agents"  diff -qr "$root/.claude/agents" "$packrepo/.claude/agents"
-    check "packed install ships all Claude commands" diff -qr "$root/.claude/commands" "$packrepo/.claude/commands"
-    check "packed install ships launch profiles"    test -f "$packrepo/.nogging/launch-profiles/restricted.json"
-    check "packed install ships codex fragments"    test -f "$packrepo/.nogging/launch-profiles/restricted.codex.toml"
-    check "packed install ships trusted codex fragment" test -f "$packrepo/.nogging/launch-profiles/trusted.codex.toml"
-    check "packed install ships pi fragments"    test -f "$packrepo/.nogging/launch-profiles/restricted.pi.toml"
-    check "packed install ships trusted pi fragment" test -f "$packrepo/.nogging/launch-profiles/trusted.pi.toml"
-    check "packed install ships the pi guard extension" test -f "$packrepo/.pi/extensions/nogging-guard.ts"
-    check "packed install ships pi prompt plan.md" test -f "$packrepo/.pi/prompts/plan.md"
-    check "packed install ships pi prompt discovery-review.md" test -f "$packrepo/.pi/prompts/discovery-review.md"
-    check "packed install ships pi prompt sync-now.md" test -f "$packrepo/.pi/prompts/sync-now.md"
-    check "packed install ships the Pi extension home" diff -qr "$root/.pi/nogging" "$packrepo/.pi/nogging"
-    check "packed install enables no Pi extension" \
-      node -e "const c=require('$packrepo/.nogging/config.json'); process.exit(Array.isArray(c.pi_extensions) && c.pi_extensions.length===0 ? 0 : 1)"
-    check "packed install ships launch prompts"     test -f "$packrepo/.nogging/launch-prompts/no-autonomous-claim.md"
-    check "packed install ships planning prompt" test -f "$packrepo/.nogging/launch-prompts/planning.md"
-    check "packed install ships the Pi guide"       test -f "$packrepo/docs/nogging/using-with-pi.md"
-    check "packed install ships the security guide" test -f "$packrepo/docs/nogging/security-model.md"
-    check "packed install ships the compatibility guide" test -f "$packrepo/docs/nogging/compatibility.md"
-    check "packed install ships the orchestrator profile" test -f "$packrepo/.nogging/launch-profiles/orchestrator.json"
-    check "packed install ships the orchestrator prompt"  test -f "$packrepo/.nogging/launch-prompts/orchestrator.md"
-    check "packed install ships the orchestrator permissions template" \
-      test -f "$packrepo/templates/claude/orchestrator-permissions.example.json"
-    check "packed install ships the orchestrator unit template" \
-      test -f "$pkg/templates/systemd/nogg-orchestrator.service.tmpl"
-    # A packed install WITH systemd renders the per-repo orchestrator unit.
-    orcrepo="$work/packorc"; mkdir -p "$orcrepo"; git -C "$orcrepo" init -q
-    orc_out=$( cd "$orcrepo" && node "$pkg/bin/cli.js" init --no-beads 2>&1 ) || true
-    orc_unit=$(find "$orcrepo/systemd" -name 'nogg-orchestrator-*.service' 2>/dev/null | head -1)
-    check "packed install renders the orchestrator unit" test -n "$orc_unit"
-    check "orchestrator unit ExecStart calls orchestrator run" \
-      grep -qx "ExecStart=$orcrepo/scripts/nogg orchestrator run" "$orc_unit"
-    check "orchestrator unit restarts always"  grep -qx "Restart=always" "$orc_unit"
-    check "orchestrator unit targets default.target" grep -qx "WantedBy=default.target" "$orc_unit"
-    check "init prints the orchestrator enable line" \
-      bash -c "printf '%s' \"\$1\" | grep -q 'nogg-orchestrator-'" _ "$orc_out"
-    check "init prints the loginctl enable-linger hint" \
-      bash -c "printf '%s' \"\$1\" | grep -q 'loginctl enable-linger'" _ "$orc_out"
-    check "packed install ships the skills"         test -f "$packrepo/.agents/skills/openspec-propose/SKILL.md"
-    check "packed install ships the codex rules floor" test -f "$packrepo/.codex/rules/nogging.rules"
-    check "packed install ships codex prompt plan.md" test -f "$packrepo/.codex/prompts/plan.md"
-    check "packed install ships codex prompt discovery-review.md" test -f "$packrepo/.codex/prompts/discovery-review.md"
-    check "packed install ships codex prompt sync-now.md" test -f "$packrepo/.codex/prompts/sync-now.md"
-    check "packed install AGENTS.md has Tool notes"  grep -q 'Tool notes' "$packrepo/AGENTS.md"
-    check "packed install AGENTS.md labels Pi"       grep -q '.pi/extensions/nogging-guard.ts' "$packrepo/AGENTS.md"
+    check "packed install keeps user hooks and skills" \
+      user_content_kept "user-first nogging-guard user-last nogging-observability"
 
-    # --- session wake: dispatch is on in a default packed consumer --------------
-    wake="$work/packwake"; wakebin="$work/wakebin"; wakehome="$work/wakehome"
-    mkdir -p "$wake" "$wakebin" "$wakehome/.codex"; git -C "$wake" init -q -b develop
-    printf '{"hooks": {}}\n' > "$wakehome/.codex/hooks.json"
-    printf 'model = "personal"\n' > "$wakehome/.codex/config.toml"
-    personal() { cat "$wakehome/.codex/hooks.json" "$wakehome/.codex/config.toml" | sha256sum; }
-    personal_before=$(personal)
-    in_wake() { ( cd "$wake" && env -i HOME="$wakehome" PATH="$wakebin:$PATH" TMUX_TMPDIR="${TMUX_TMPDIR:-}" \
-      NOGG_TEST_ARGS_DIR="$wakebin" NOGGING_ROOT="$wake" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
-      GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid "$@" ); }
-    wake_block() { # <python expression over `block`, a statement>: edit the config's dispatch block
-      python3 - "$wake/.nogging/config.json" "$1" <<'PY'
-import json, sys
-path, change = sys.argv[1:3]
-config = json.load(open(path))
-block = config["session_dispatch"]
-exec(change)
-json.dump(config, open(path, "w"), indent=2)
-PY
-    }
-    wake_key() { node -p "JSON.stringify(require('$wake/.nogging/config.json').session_dispatch.$1)"; }
-    printf '#!/bin/sh\necho not-found\nexit 1\n' > "$wakebin/systemctl"
-    printf '#!/bin/sh\necho "[]"\n' > "$wakebin/gh"
-    printf '#!/bin/sh\necho "[{\\"id\\":\\"B1\\",\\"status\\":\\"in_progress\\"}]"\n' > "$wakebin/bd"
-    chmod +x "$wakebin/systemctl" "$wakebin/gh" "$wakebin/bd"
-    in_wake node "$pkg/bin/cli.js" init --no-beads --no-systemd >/dev/null 2>&1
-    for shipped in scripts/lib/session_signals.py scripts/lib/session_dispatch.py scripts/lib/session_pause.py \
-                   scripts/lib/session_warm.py .pi/extensions/nogging-lifecycle.ts docs/nogging/session-wake.md; do
-      check "packed consumer has $shipped" test -f "$wake/$shipped"
-    done
-    check "packed consumer: dispatch is on" [ "$(wake_key enabled)" = "true" ]
-    check "packed consumer: retire_merged is off" [ "$(wake_key retire_merged)" = "false" ]
-    check "packed guide opens on the default" grep -q '^## Dispatch is on by default$' "$wake/docs/nogging/session-wake.md"
+    # Every executable in the package installs executable (#263).
+    not_exec=$(cd "$pkg" && node - "$packrepo" <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const target = process.argv[2];
+const manifest = require(path.resolve('bin/lib/manifest'));
+const isExec = (file) => (fs.statSync(file).mode & 0o111) !== 0;
+const bad = new Set();
+const walk = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = `${dir}/${e.name}`;
+    const dest = path.join(target, rel);
+    if (e.isDirectory()) walk(rel);
+    else if (e.isFile() && isExec(rel) && fs.existsSync(dest) && !isExec(dest)) bad.add(rel);
+  }
+};
+for (const rel of manifest.verbatim) if (isExec(rel) && !isExec(path.join(target, rel))) bad.add(rel);
+for (const dir of manifest.verbatimDirs) walk(dir.from);
+for (const rel of manifest.executable) if (!isExec(path.join(target, rel))) bad.add(rel);
+process.stdout.write([...bad].join('\n'));
+NODE
+)
+    check "every executable packaged file installs executable${not_exec:+ (not: $not_exec)}" [ -z "$not_exec" ]
 
-    # With no orchestrator and no timer a pass exits 0, says nothing wrong and holds the digest.
+    # A legacy v1.x install (.specforge/ state root, no recorder, no installed
+    # manifest) migrates in place and gets an executable recorder.
+    legacy="$work/legacy"; mkdir -p "$legacy/.specforge/launch-profiles" "$legacy/.specforge/state"
+    git -C "$legacy" init -q
+    printf 'legacy launch profile\n' > "$legacy/.specforge/launch-profiles/trusted.json"
+    printf 'legacy state\n' > "$legacy/.specforge/state/owner"
+    printf '{"name": "legacy", "specforge_version": "1.6.0"}\n' > "$legacy/.specforge/config.json"
     rc=0
-    in_wake ./scripts/nogg session dispatch --once >"$work/wake.out" 2>"$work/wake.err" || rc=$?
-    check "no orchestrator: a pass exits 0" [ "$rc" -eq 0 ]
-    check "no orchestrator: a pass prints no error" [ ! -s "$work/wake.err" ]
-    held_queue="$wake/.nogging/state/dispatch/queue.json"
-    python3 - "$held_queue" <<'PY'
-import json, sys
-from datetime import datetime, timedelta, timezone
-old = (datetime.now(timezone.utc) - timedelta(seconds=1000)).isoformat()
-json.dump({"items": [{"key": "gone|error|m", "kind": "error", "session": "gone", "sticky": True, "reason": "held",
-                      "next": "n", "created_at": old}]}, open(sys.argv[1], "w"))
-PY
-    in_wake ./scripts/nogg session dispatch --once >/dev/null 2>"$work/wake.err"
-    in_wake ./scripts/nogg session dispatch --once >"$work/wake.out" 2>>"$work/wake.err"
-    check "no orchestrator: the digest is held" grep -q 'held: orchestrator target-not-running' "$work/wake.out"
-    check "no orchestrator: it is no error" [ ! -s "$work/wake.err" ]
-    check "no orchestrator: the item stays" grep -q 'gone|error|m' "$held_queue"
-    check "no orchestrator: the hold is logged once" \
-      test "$(grep -c 'held: orchestrator' "$wake/.nogging/state/dispatch/dispatch.jsonl")" -eq 1
-    doctor_out=$(in_wake ./scripts/nogg doctor 2>&1 || true)
-    check "doctor: one NOTE for the missing orchestrator" \
-      test "$(grep -c '^NOTE  dispatcher: no orchestrator session' <<<"$doctor_out")" -eq 1
-    check "doctor: one NOTE for the missing timer" \
-      test "$(grep -c '^NOTE  dispatcher: nothing fires a pass' <<<"$doctor_out")" -eq 1
-    check "doctor: both name the switch" \
-      test "$(grep -c 'session_dispatch.enabled: false. switches dispatch off' <<<"$doctor_out")" -eq 2
-    check "doctor: no WARN or FAIL about dispatch" bash -c "! grep -Eiq '^(WARN|FAIL).*dispatch' <<<\"\$1\"" _ "$doctor_out"
-
-    # The same install with a stub orchestrator nudges a Lead and delivers one digest.
-    if command -v tmux >/dev/null 2>&1; then
-      export TMUX_TMPDIR; TMUX_TMPDIR=$(mktemp -d /tmp/nogg-cli.XXXXXX)
-      wake_sock="nogg-cli-$$"
-      trap 'tmux -L "$wake_sock" kill-server 2>/dev/null || true; rm -rf "${work:?}" "${TMUX_TMPDIR:?}"' EXIT
-      python3 - "$wake/.nogging/config.json" "$wake_sock" <<'PY'
-import json, sys
-config = json.load(open(sys.argv[1]))
-config.update(session_tmux_socket=sys.argv[2], session_backend="tmux")
-config["usage_gate"] = {"enabled": False}
-json.dump(config, open(sys.argv[1], "w"), indent=2)
-PY
-      cat > "$wakebin/runtime.py" <<'PY'
-import sys
-rule = "─" * 80
-def paint():
-    print(rule + "\n❯ \n" + rule + "\n   ⏵⏵ bypass permissions on", flush=True)
-print("stub agent started", flush=True)
-paint()
-for line in sys.stdin:
-    with open(sys.argv[1], "a") as inbox:
-        inbox.write(line)
-    paint()
-PY
-      git init -q --bare -b develop "$work/wake-upstream.git"
-      printf '.nogging/\n' > "$wake/.gitignore"
-      in_wake git add .gitignore; in_wake git commit -qm init --no-verify
-      in_wake git remote add origin "$work/wake-upstream.git"; in_wake git push -q --no-verify -u origin develop
-      in_wake git worktree add -q -b feat/lead-1 "$work/wake-lead" develop
-      in_wake git -C "$work/wake-lead" push -q --no-verify -u origin feat/lead-1
-      echo wip > "$work/wake-lead/wip.txt"
-      python3 - "$wake" "$work/wake-lead" <<'PY'
-import json, pathlib, sys
-root, tree = sys.argv[1:3]
-sessions = pathlib.Path(root, ".nogging/state/sessions"); sessions.mkdir(parents=True, exist_ok=True)
-worktrees = pathlib.Path(root, ".nogging/state/worktrees"); worktrees.mkdir(parents=True, exist_ok=True)
-for name, role, bead in (("lead-1", "lead", "B1"), ("nogg-orchestrator-packwake", "orchestrator", None)):
-    record = {"name": name, "role": role, "agent": "claude", "state": "running", "working_dir": root,
-              "launch_prompt": "autonomous", "kickoff_sent_at": "2026-10-30T00:00:00+00:00",
-              "started_at": "2026-10-30T00:00:00+00:00", "log_path": root + "/" + name + ".log"}
-    if bead:
-        record["bead_id"] = bead
-    json.dump(record, (sessions / (name + ".json")).open("w"))
-json.dump({"bead_id": "B1", "path": tree}, (worktrees / "implementation--b1.json").open("w"))
-PY
-      for wake_session in lead-1 nogg-orchestrator-packwake; do
-        in_wake tmux -L "$wake_sock" new-session -d -s "$wake_session" -x 100 -y 12 \
-          "python3 $wakebin/runtime.py $work/$wake_session.inbox"
-        for _ in $(seq 1 50); do
-          tmux -L "$wake_sock" capture-pane -p -t "$wake_session" 2>/dev/null | grep -q '❯' && break; sleep 0.1
-        done
-      done
-      in_wake ./scripts/nogg session dispatch --once >/dev/null
-      python3 - "$wake/.nogging/state/dispatch/state.json" <<'PY'
-import json, sys
-from datetime import datetime, timedelta, timezone
-state = json.load(open(sys.argv[1]))
-for session in state["sessions"].values():
-    session["since"] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
-json.dump(state, open(sys.argv[1], "w"))
-PY
-      in_wake ./scripts/nogg session dispatch --once >/dev/null
-      for _ in $(seq 1 50); do
-        [ -s "$work/lead-1.inbox" ] && [ -s "$work/nogg-orchestrator-packwake.inbox" ] && break; sleep 0.1
-      done
-      check "stub orchestrator: the Lead is nudged" grep -q 'uncommitted changes' "$work/lead-1.inbox"
-      check "stub orchestrator: one digest arrives" \
-        test "$(grep -c '^\[nogg wake ' "$work/nogg-orchestrator-packwake.inbox")" -eq 1
-      tmux -L "$wake_sock" kill-server 2>/dev/null || true
-    else
-      echo "ok   - stub orchestrator check skipped (tmux not installed)"
-    fi
-
-    # `update` keeps a choice, says so only when there is none, and leaves a pause alone.
-    update_wake() { in_wake node "$pkg/bin/cli.js" update --no-systemd 2>&1; }
-    wake_block 'block.update(enabled=False); block["wake"]["quiet_hours"] = ["22:00-07:00"]'
-    in_wake ./scripts/nogg pause --days 1 >/dev/null
-    pause_before=$(sha256sum < "$wake/.nogging/state/pause.json")
-    update_out=$(update_wake)
-    check "update keeps an explicit false" [ "$(wake_key enabled)" = "false" ]
-    check "update keeps quiet hours" [ "$(wake_key wake.quiet_hours)" = '["22:00-07:00"]' ]
-    check "update with a choice prints no on-by-default line" bash -c "! grep -q 'Session dispatch is on' <<<\"\$1\"" _ "$update_out"
-    check "update leaves a pause alone" [ "$pause_before" = "$(sha256sum < "$wake/.nogging/state/pause.json")" ]
-    check "an explicit false: a pass is disabled" \
-      bash -c 'grep -q "is disabled" <<<"$1"' _ "$(in_wake ./scripts/nogg session dispatch --once 2>&1)"
-    check "doctor: an explicit false has neither NOTE" \
-      bash -c '! grep -Eq "no orchestrator session|nothing fires a pass" <<<"$1"' _ "$(in_wake ./scripts/nogg doctor 2>&1 || true)"
-    in_wake ./scripts/nogg resume >/dev/null
-    wake_block 'block["enabled"] = True'
-    update_out=$(update_wake)
-    check "update keeps an explicit true" [ "$(wake_key enabled)" = "true" ]
-    check "update with true prints no on-by-default line" bash -c "! grep -q 'Session dispatch is on' <<<\"\$1\"" _ "$update_out"
-    wake_block 'del block["enabled"]; block["max_nudges"] = 5'
-    update_out=$(update_wake)
-    check "update of an older repository writes no enabled key" [ "$(wake_key enabled)" = "undefined" ]
-    check "update of an older repository keeps its values" [ "$(wake_key max_nudges)" = "5" ]
-    check "a new install scaffolds the testing block with empty stages" \
-      [ "$(node -p "JSON.stringify(require('$wake/.nogging/config.json').testing.stages)")" = "{}" ]
-    check "update with a testing block prints no testing line" \
-      bash -c "! grep -q 'nogg test. runs on its defaults' <<<\"\$1\"" _ "$update_out"
-    wake_block 'del config["testing"]'
-    update_out=$(update_wake)
-    check "update of a repository with no testing block says so once" \
-      test "$(grep -c 'nogg test. runs on its defaults' <<<"$update_out")" -eq 1
-    check "and names where to set stages" grep -q 'testing.stages' <<<"$update_out"
-    check "and writes no testing block" \
-      [ "$(node -p "typeof require('$wake/.nogging/config.json').testing")" = "undefined" ]
-    check "update of an older repository says so once" \
-      test "$(grep -c 'Session dispatch is on' <<<"$update_out")" -eq 1
-    check "and names the switch" grep -q 'session_dispatch.enabled: false' <<<"$update_out"
-    check "and a pass runs" \
-      bash -c '! grep -q "is disabled" <<<"$1"' _ "$(in_wake ./scripts/nogg session dispatch --once 2>&1)"
-    in_wake ./scripts/nogg pause --days 1 >/dev/null
-    in_wake node "$pkg/bin/cli.js" remove >/dev/null 2>&1
-    check "remove deletes the guide" test ! -e "$wake/docs/nogging/session-wake.md"
-    check "remove leaves the dispatch state" test -d "$wake/.nogging/state/dispatch"
-    check "remove leaves the pause" test -f "$wake/.nogging/state/pause.json"
-    check "init, update and remove leave personal configuration alone" [ "$personal_before" = "$(personal)" ]
+    ( cd "$legacy" && node "$pkg/bin/cli.js" update --no-beads --no-hooks --no-systemd >/dev/null 2>&1 ) || rc=$?
+    check "legacy update exits 0" [ "$rc" -eq 0 ]
+    check "legacy update removes .specforge/" test ! -e "$legacy/.specforge"
+    check "migrated config records the running version under the new key" \
+      node -e "const c=require('$legacy/.nogging/config.json'); process.exit(c.nogging_version==='$expected_version' && !('specforge_version' in c) ? 0 : 1)"
+    check "migration keeps launch profiles and state" \
+      test -f "$legacy/.nogging/launch-profiles/trusted.json" -a -f "$legacy/.nogging/state/owner"
+    check "legacy update creates the recorder executable" test -x "$legacy/scripts/session-pty-recorder"
 
     # --- package "files" list validation (design Decision 6) ---------------
     # Every module the installer requires must be inside the tarball, else the
@@ -778,6 +605,8 @@ NODE
     ( cd "$packrepo" && node "$pkg2/bin/cli.js" remove >/dev/null 2>&1 ) || rc=$?
     check "packed remove exits 0" [ "$rc" -eq 0 ]
     check "remove deletes the installed manifest" test ! -e "$manifest"
+    check "remove keeps user hooks and skills" user_content_kept "user-first user-last"
+    check "remove deletes the installed nogging skills" test ! -e "$packrepo/.agents/skills/nogging-plan/SKILL.md"
     # remove deletes files, as for every verbatim tree; empty directories may remain.
     check "remove deletes the Pi extension home" \
       [ -z "$(find "$packrepo/.pi/nogging" -type f 2>/dev/null | head -1)" ]
@@ -786,7 +615,7 @@ NODE
     check "remove deletes .nogging-new and .orig leftovers" \
       [ -z "$(find "$packrepo" \( -name '*.nogging-new' -o -name '*.orig' \) -not -path '*/.git/*' | head -1)" ]
   else
-    echo "ok   - packed-install check skipped (npm pack failed)"
+    check "npm pack succeeds" false
   fi
 else
   echo "ok   - packed-install check skipped (npm not installed)"

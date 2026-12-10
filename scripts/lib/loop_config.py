@@ -23,7 +23,8 @@ PROMPT_MAX_BYTES = 16 * 1024
 DEFAULT_MAX_RUNTIME = "1h"
 MIN_RUNTIME_MINUTES = 5
 MAX_RUNTIME_MINUTES = 12 * 60
-SCHEDULER_DEFAULTS = {"max_active_launch_runs": 2, "suspend_after_failures": 3}
+SCHEDULER_DEFAULTS = {"max_active_launch_runs": 2, "suspend_after_failures": 3,
+                      "suspend_cooldown_minutes": 120}
 
 _TOP_KEYS = {"schema_version", "timezone", "scheduler", "loops"}
 _SCHEDULER_KEYS = set(SCHEDULER_DEFAULTS)
