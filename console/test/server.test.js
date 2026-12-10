@@ -76,7 +76,7 @@ test('the answers Node writes itself carry the policy too', async () => {
 });
 
 test('No cookie, no data', async () => {
-  for (const path of ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/session/a', '/api/v1/session/a/output']) {
+  for (const path of ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/sessions/a', '/api/v1/sessions/a/output']) {
     const answer = await send({ port: refusing.port, path, headers: { host: refusing.host } });
     assert.equal(answer.status, 401, path);
     assert.deepEqual(Object.keys(JSON.parse(answer.body)), ['error'], path);
@@ -85,7 +85,7 @@ test('No cookie, no data', async () => {
 });
 
 test('the session check is pluggable: a fixed session reaches the unbuilt data routes', async () => {
-  for (const path of ['/api/v1/session/a']) {
+  for (const path of ['/api/v1/events']) {
     const answer = await send({ port: open.port, path, headers: { host: open.host } });
     assert.equal(answer.status, 501, path);
     assert.equal(JSON.parse(answer.body).error.code, 'not_implemented');

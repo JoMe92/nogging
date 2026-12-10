@@ -55,6 +55,12 @@ and GitHub Releases for that history.
   or planning id, backend and age. One refresher reads `nogg api sessions` at most every 15
   seconds while a browser looks, so browsers cause no extra processes. See `docs/console.md`.
   (SPEC-cx4x)
+- `nogg api session <name>` and `nogg api output <name> [--lines N]` return one session's
+  fields, lifecycle history and latest signal, and its recent output as plain text (live
+  pane or the end of the log across rotations, at most 1000 lines and 64 KiB, escape and
+  control characters removed, secrets and email addresses scrubbed, lines clipped to 2000 characters). The Console's session page at
+  `#/session/<name>` shows them read-only with a refresh button and no input control. See
+  `docs/console.md` and `docs/console-api.md`. (SPEC-ii80)
 - The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
   default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
   minimum score. `nogg ceremony` prints the mode and limits in effect, and

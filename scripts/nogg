@@ -5653,6 +5653,38 @@ def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
         herdr_target=herdr_target, known_panes=known_panes,
         redact=redact, scrub_secrets=scrub_secrets, now=now_fn)
     return watch.run(api, sources)
+def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
+    """`nogg api session` and `nogg api output` (TASK-CON-006): wire this checkout's
+    records, classifier, event files and backends into the read-only detail module.
+    Records are found by name in the store, so a name never becomes a path."""
+    import console_api_detail as detail
+    def classify_api(rec):
+        try:
+            return classify_session_detail(rec)
+        except Exception:
+            return {"state": rec.get("state", "unknown"), "source": "record"}
+    def events_of(rec):
+        return signals.read_events(session_events_path(rec["name"]))
+    def signal_api(rec):
+        try:
+            return signals.current_signal(events_of(rec))
+        except Exception:
+            return None
+    if verb == "session":
+        return detail.session_data(records, name, entry=api.session_entry, classify=classify_api,
+                                   latest_signal=signal_api, read_events=events_of,
+                                   state_of=signals.event_state, redact=redact,
+                                   scrub_secrets=signals.scrub_secrets)
+    def live_text(rec):
+        if rec.get("name") not in tmux_sessions():
+            return None
+        substrate, ref = backend_for_record(rec)
+        return substrate.capture(ref)
+    def log_text(rec):
+        path = str(canonical_sessions_dir() / f"{rec['name']}.log")
+        return detail.read_log(path, int(scfg("session_log_rotation_depth", 3)))
+    return detail.output_for(records, name, lines, live_text=live_text, log_text=log_text,
+                             redact=redact, scrub_secrets=signals.scrub_secrets)
 def console_routing_data(api, records, signals):
     """`nogg api routing` (TASK-CON-007): the routing file through the existing loader, the
     configured defaults, the model table with project overrides, and the running sessions'
@@ -5687,7 +5719,7 @@ def console_routing_data(api, records, signals):
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
         records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
-def _console_api_command(verb, name=None):
+def _console_api_command(verb, name=None, lines=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
     api = console_api_modules()
@@ -5729,16 +5761,20 @@ def _console_api_command(verb, name=None):
     elif verb in ("session", "output"):
         if not name:
             raise ValueError(f"nogg api {verb} requires a session name")
-        print(json.dumps(api.not_implemented(verb), ensure_ascii=False))
-        return 1
+        data = console_api_detail(api, verb, name, records, signals, now_fn, lines)
+        if data is None:
+            print(json.dumps(api.envelope(error={"code": "unknown_session",
+                                                 "message": "no managed session has that name"}, now=now_fn),
+                             ensure_ascii=False))
+            return 1
     else:
         raise ValueError(f"unknown API verb: {verb}")
     print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
     return 0
-def console_api_command(verb, name=None):
+def console_api_command(verb, name=None, lines=None):
     """Convert source failures to the API's one-document error contract."""
     try:
-        return _console_api_command(verb, name)
+        return _console_api_command(verb, name, lines)
     except Exception as exc:
         api = console_api_modules()
         import session_signals as signals
@@ -13234,6 +13270,7 @@ def main():
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
     api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs")
+    api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
                        help="opt-in usage helpers (install-statusline, uninstall-statusline)")
@@ -13559,7 +13596,7 @@ def main():
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "api":
-        code = console_api_command(args.verb, args.name)
+        code = console_api_command(args.verb, args.name, args.lines)
         if code:
             sys.exit(code)
     elif args.command == "console":

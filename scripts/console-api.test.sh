@@ -3,6 +3,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_watch_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_detail_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"

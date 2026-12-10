@@ -125,11 +125,14 @@ Console.
 ./scripts/nogg api version
 ./scripts/nogg api caller
 ./scripts/nogg api sessions
+./scripts/nogg api watch
+./scripts/nogg api session <name>
+./scripts/nogg api output <name> [--lines N]
 ```
 
 The v1 envelope and field contract are documented in
-[Nogging Console API](console-api.md). Detail and streaming verbs are reserved
-for later implementation tasks.
+[Nogging Console API](console-api.md). `routing` is reserved for a later
+implementation task.
 
 ## usage
 

@@ -95,7 +95,16 @@ Not available yet.
 
 ## Session
 
-Not available yet.
+Selecting a session in the overview opens `#/session/<name>`, an address that can
+be bookmarked. The page shows the session's fields, its lifecycle history, its
+latest `done` or `blocked` signal and its recent output as plain monospace text,
+from `nogg api session` and `nogg api output` (the last 200 lines). The Refresh
+button reads both again; nothing refreshes by itself. The page has no input
+control and the Console has no route that sends text or keys to a session: the
+session routes accept GET and HEAD only. The name in the address must match the
+session-name pattern (letters, digits, `.`, `_`, `-`, at most 128 characters, no
+leading punctuation) or the Console answers 404 without starting a process.
+Output, like every agent string, is shown as text.
 
 ## Agents
 

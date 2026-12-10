@@ -13,7 +13,7 @@ import { rotateSecret } from '../server/secret.js';
 import { makeRoot, send } from './helpers/root.js';
 
 const T0 = Date.UTC(2026, 11, 8, 12, 0, 0);
-const DATA_PATHS = ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/session/a', '/api/v1/session/a/output'];
+const DATA_PATHS = ['/api/v1/sessions', '/api/v1/events', '/api/v1/routing', '/api/v1/sessions/a', '/api/v1/sessions/a/output'];
 const OPERATOR = { supervised: false, operator_terminal: { ok: true, reason: 'login terminal' } };
 const SUPERVISED = { supervised: true, name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
 const NOT_A_TERMINAL = { supervised: false, operator_terminal: { ok: false, reason: 'not a login terminal' } };
