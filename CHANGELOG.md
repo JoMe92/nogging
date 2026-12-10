@@ -9,6 +9,15 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- `nogg console --bind <address>` serves a literal private address (loopback, RFC 1918,
+  `169.254.0.0/16`, `100.64.0.0/10`, IPv6 unique-local, link-local with a zone), and
+  `nogg console service enable|disable|status` keeps the Console running as an always-on
+  user service (`Restart=always`) on the recorded address. Both are operator acts at a
+  login terminal: a supervised session is refused and binds, writes and enables nothing.
+  (SPEC-5hkm)
+
 ## [3.7.0] - 2026-12-10
 
 ### Fixed

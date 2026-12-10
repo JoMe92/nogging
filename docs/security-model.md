@@ -387,6 +387,32 @@ The residual risks are these:
 - **The secret file.** Any process running as the operator can read it, including
   an agent session with host access. Rotate it after any doubt.
 
+## The Console
+
+`nogg console` is optional and, in this version, read-only. It needs a login on every
+bind, loopback included: a browser trades a one-time code, printed only on the operator's
+terminal, for a signed cookie. It checks `Host` and `Origin`, answers `GET` and `HEAD`
+plus the login `POST`, sends a strict content security policy, and learns Nogging's state
+only through `nogg api`. See [Console](console.md).
+
+Who can do what:
+
+| Who | Login link, network bind, always-on service |
+|---|---|
+| The operator at a login terminal (console or SSH) | May print a login link, bind a literal private address with `--bind`, and enable the service once (`nogg console service enable`), which records the address and runs `systemctl --user enable --now` |
+| A proven supervised session (Lead, planner, specialist, loop) | Refused for all three: nothing is bound, no code or secret is created, no unit is rendered and `systemctl` is never called. May not disable the service |
+| The Orchestration Agent | Refused for all three, like any supervised session; may disable the service |
+| A process that is not at a login terminal (a pipe for standard input, `nohup`, `setsid`, a pane of the shared tmux or herdr server) | Refused by the operator-terminal test of `nogg api caller`, which the command runs from its own process |
+| A process running as the operator's user that opens its own login session, reads the secret or writes the state files | Can do anything the operator can. Nogging cannot stop this |
+
+The service's unit starts `nogg console service run`, which serves only the address that
+`service enable` recorded in `.nogging/state/console/service.json`, a `0600` file in a
+`0700` directory, and refuses inside a supervised session or outside the unit's own
+cgroup. As for the dashboard, a same-user process can still write that file or start the
+unit. Before any state-changing Console action ships, every non-orchestrator launch
+profile will deny reading the Console state directory, so an agent cannot take the
+operator's session.
+
 ## Beads data and privacy
 
 Beads keeps every Bead — titles, descriptions, notes, `bd remember` memories,

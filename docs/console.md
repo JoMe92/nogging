@@ -130,14 +130,71 @@ planning session and check it with `nogg route check`. Every string is shown as 
 
 ## Network
 
-Not available yet. The Console binds `127.0.0.1` only; any other `--bind` is refused and
-nothing is bound.
+```bash
+./scripts/nogg console --bind 100.101.102.103          # a Tailscale address
+./scripts/nogg console --bind 192.168.1.10 --port 7500
+```
+
+`--bind` takes one **literal** private address: `127.0.0.0/8`, `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `::1`,
+`fc00::/7`, or `fe80::/10` with a zone, as in `fe80::1%eth0`. Everything else is refused
+before anything is bound: a public address, a wildcard such as `0.0.0.0` or `::`, an
+IPv4-mapped address such as `::ffff:192.168.1.10`, and any hostname, `localhost` included.
+An IPv6 address is written back in its short lower-case form, the form a browser sends in
+`Host`. Most browsers cannot open a link-local IPv6 address, so prefer another one for a
+phone.
+
+Any address other than loopback is an **operator act**. `nogg console --bind` runs
+`nogg api caller` from its own process, with its own standard input and environment, and
+binds nothing, and creates no secret, unless the answer is "operator terminal". A
+supervised agent session is refused, and so is anything else that is not a login terminal
+(a pipe for standard input, a pane of the shared tmux or herdr server). Start a network
+bind from your own login shell or an `ssh -t` session.
+
+The traffic is plain HTTP. On a Tailscale address (`100.64.0.0/10`) Tailscale encrypts it;
+on any other network address anyone who can read that network can read the pages. Get a
+login link for the address the Console serves with
+`nogg console login --bind <address> --port <port>`.
 
 ## Service
 
-Not available yet. `nogg console service enable`, `disable` and `status` are parsed and
-answer that they are not built yet. The installer renders `systemd/nogg-console-<slug>.service`
-as a placeholder that cannot be enabled, and its next steps never suggest it.
+```bash
+./scripts/nogg console service enable --bind 100.101.102.103   # port 7480
+./scripts/nogg console service enable --bind 192.168.1.10 --port 7500
+./scripts/nogg console service status
+./scripts/nogg console service disable
+```
+
+`service enable` keeps the Console running whenever you are logged in, without a terminal.
+It is an operator act, once: it refuses unless standard output is a terminal and
+`nogg api caller` reports an operator terminal, and then checks the address as `--bind`
+does (loopback is allowed too, for a Console reached through a tunnel). Only then does it:
+
+1. record the address and port in `.nogging/state/console/service.json` (mode `0600`);
+2. write `nogg-console-<slug>.service` into `~/.config/systemd/user/` (or
+   `$XDG_CONFIG_HOME/systemd/user/`), with the canonical checkout as working directory;
+3. run `systemctl --user daemon-reload` and `systemctl --user enable --now` on it, and
+   `restart` when it was already running, so a second `enable` moves it to the new address.
+
+A refusal writes nothing and calls no `systemctl`. The unit has `Restart=always`: when the
+Console process ends or is killed, systemd starts it again on the recorded address. Without
+user lingering (`loginctl enable-linger`) the service stops when you log out.
+
+The unit starts `nogg console service run`, which serves exactly the recorded address and
+port. It refuses, with exit status 78 on which systemd does not restart it, when it runs
+inside a supervised session, outside the unit's own cgroup, or without a valid record (a
+`0600` file of yours holding a private address). The service prints no login link: get one
+with `nogg console login --bind <address> --port <port>` at your terminal on the host.
+
+`service status` prints whether the unit is enabled and active, and the recorded address.
+`service disable` removes the record first (so a restart now refuses), runs
+`systemctl --user disable --now`, and deletes the unit file. The operator and the
+Orchestration Agent may disable the service; another supervised session may not, and no
+agent can enable it.
+
+The installer also renders the same unit as `systemd/nogg-console-<slug>.service` in the
+checkout, for reference; its next steps never suggest it, and enabling that copy by hand
+serves nothing until `service enable` has recorded an address.
 
 ## Security
 
@@ -165,7 +222,8 @@ version, on loopback too.
   redacts secrets before anything leaves it. The browser renders every agent-originated
   string as text, and a test scans `console/web/` for HTML sinks.
 - **One process boundary.** Only `console/server/nogg-client.js` starts processes: it runs
-  `scripts/nogg api <verb>` with an argument vector (never a shell), the environment the
+  `scripts/nogg api <verb>`, and `systemctl --user` for the service, with an argument
+  vector (never a shell), the environment the
   Console was started with, a timeout and an output cap. A test checks that no other
   module imports `node:child_process` and that none reads `.nogging/`, `.beads/` or the
   herdr socket.
