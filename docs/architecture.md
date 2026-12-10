@@ -398,7 +398,7 @@ commit object so CI applies the identical rule from the pushed history alone. A
 writer commit still needs a Conventional subject. A Dependabot dependency
 update is also exempt from the Beads-ID token: its subject starts with
 `chore(deps` and its body carries Dependabot's own
-`Signed-off-by: dependabot[bot] <support@github.com>` trailer (nothing else
+`Signed-off-by` trailer naming `dependabot[bot]` (nothing else
 qualifies). The rejection names the rule
 and both exemption forms. This is proof at the result: execution work that
 touched `openspec/` cannot land without either a Beads ID that ties it to
