@@ -36,6 +36,9 @@ alone:
 `NOGG_SESSION_NAME` alone never yields a class. A consumer treats a missing or
 unrecognised class as a refusal, so an older `nogg` without the field fails
 closed. The Console's gated acts accept only `operator` and `orchestrator`.
+`nogg console service status` prints the last five gated acts from the Console's
+audit file, each with its caller class and, for a session, the session name (for example
+the orchestrator's); it never prints a code, a link or the secret.
 
 ## sessions
 

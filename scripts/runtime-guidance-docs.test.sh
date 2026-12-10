@@ -43,6 +43,12 @@ require(".nogging/launch-prompts/orchestrator.md", *console_rules,
         "the Console secret or a login-code file", "neither listed nor stoppable",
         "./scripts/nogg dashboard pair", "start a network bind, with `--bind` or any other way",
         "the rule against installing a persistent service to make a launch succeed still holds")
+# The Console section of the security model states the orchestrator trade-off and the
+# missing state deny plainly (PR 482 review).
+require("docs/security-model.md", "The Orchestration Agent: caller class `orchestrator`",
+        "a compromised orchestrator session", "every descendant of the orchestrator's session process",
+        "prompt rule, not a technical one", "Not yet in place: agents are not kept out of the Console state",
+        "do not treat the Console secret as hidden from agents")
 require(".claude/commands/orchestrate.md", *console_rules, "never reads the Console secret or a code file",
         "leaves no `nogg console` process running", "./scripts/nogg dashboard pair",
         "dashboard rules above are unchanged")

@@ -72,6 +72,11 @@ its caller class (see [Console API](console-api.md#caller)). Only two classes pa
   every earlier unredeemed orchestrator code: at most one orchestrator link works at a time.
   It creates a link only when the Product Owner asks for one, and puts it only into its
   reply (see [Orchestration](operating-model.md#orchestration)). A Console it starts prints no link.
+  "Only on request, one per request, only in the reply" is a rule of its prompt; the Console
+  enforces the 5 minutes, the single use and the replacement, not the request.
+  The link stays readable in its tool output, its transcript, the Remote Control relay and
+  its pane log (so `nogg session log` and this Console's session view can show it) until it
+  is used or expires. After a doubt, `nogg console login --rotate` signs every browser out.
 
 Every other caller is refused, naming its class, and no code is created: a Lead, planning,
 specialist or loop session (`session`), and anything without a proof (`unknown`), including a
@@ -273,12 +278,20 @@ version, on loopback too.
 - **Two callers may open it.** A network bind, a login link, a rotation and the service are
   acts of the operator or the Orchestration Agent (Product Owner decision of 2026-12-10),
   decided in `nogg` from the session record proven by process ancestry, never from an
-  environment variable or a flag. Every other session is refused. The orchestrator runs
+  environment variable or a flag. Every other session is refused. The class follows the
+  process tree: every descendant of the orchestrator's session process, its subagents and
+  any command that injected content made it run included, is `orchestrator`; a process
+  inside two sessions' trees is `unknown`. A compromised orchestrator can therefore open the
+  Console on a private address; see [Security model](security-model.md#the-console). The orchestrator runs
   without a command fence, so it could reach the secret anyway; what the caller class adds
   is visibility: every such act lands in `audit.jsonl` and `service status`, and
   `service disable` and `login --rotate` undo it. The class is only as strong as the
   session store it reads: a process running as the operator's user that can write a session
   record could also write a code file directly, the residual risk stated above.
+- **Agents can still read the Console state.** No launch profile denies reading
+  `.nogging/state/console/` yet, so an agent session can read the secret and forge a cookie
+  for this read-only Console. The deny is planned in the Console actions work of `console-tickets`,
+  before the first state-changing action.
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are
