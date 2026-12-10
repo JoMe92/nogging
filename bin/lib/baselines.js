@@ -128,8 +128,6 @@ const BASELINES = {
   "scripts/hooks/commit-msg.test.sh": "2095dc8b97a19a4bdff749bd85d4f800ab4c8f1225ef494fe5bf57d162dded22",
   "scripts/hooks/pre-commit": "0a1625b240ddc158e2c751035343ac9280fca5aec1a65aca4a501c65049d160c",
   "scripts/hooks/pre-push": "83a78f679a3ec64f78f62f076b26622ad8a3c5d2896a429ac21505719c114a4c",
-  "scripts/hooks/pre-tool-use-lead-launch-guard": "8e8fc47f85d8283bd5509ee864d50b98d065a08906ec072793f1a7a3085beaa8",
-  "scripts/hooks/pre-tool-use-lead-launch-guard.test.sh": "c5c38b147b497427889b185174b8b6965859fc3b3f67e788e6de4be87d38ec3f",
   "scripts/hooks/pre-tool-use-openspec-guard": "c011fb7bcfaaac92b309c91b936b63560d4dfe61b104b967ed134decfa270862",
   "scripts/hooks/session-start-cloud-bootstrap": "d876e0a8905b3e53989090718f1f211caa901c134a8740d2ee485444f30f870c",
   "scripts/hooks/session-start-cloud-bootstrap.test.sh": "618d818c5df3c12c0ae35be5ddc72b5251757d11de3f7d4e69bb2eca4a4ff297",

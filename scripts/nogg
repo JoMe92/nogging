@@ -4548,6 +4548,63 @@ def agy_listed_models():
         except OSError:
             pass   # only the cache is lost; the next doctor probes again
     return names, None
+MODEL_REVIEW_AFTER_DAYS = 42
+def model_review_note(researched_at, today, review_after_days=MODEL_REVIEW_AFTER_DAYS):
+    """The doctor NOTE for a model table that is due for review, or None. Pure: the date
+    and the clock come in. An absent or unparsable `researched_at` is reported as
+    unknown, never as due. The table is never changed here."""
+    if isinstance(review_after_days, bool) or not isinstance(review_after_days, int) or review_after_days < 1:
+        review_after_days = MODEL_REVIEW_AFTER_DAYS
+    try:
+        researched = dt.date.fromisoformat(str(researched_at))
+    except ValueError:
+        return ("model-selection: the installed table's researched_at is missing or not a date, "
+                "so its age is unknown; set it when the table is reviewed (docs/nogging/model-selection.md)")
+    age = (today - researched).days
+    if age <= review_after_days:
+        return None
+    return (f"model-selection: the installed table was researched on {researched_at}, {age} days ago "
+            f"(review after {review_after_days}); review it in a planning session against the vendors' "
+            "current model lists (docs/nogging/model-selection.md). doctor changes nothing")
+# Top-level names under .nogging/state/ that a Nogging command writes. Keep this beside
+# the writers: a new top-level state entry is added here, or `doctor` lists it as unowned.
+OWNED_STATE_ENTRIES = frozenset({
+    "acknowledged-discoveries.backups", "acknowledged-discoveries.json", "acknowledged-discoveries.lock",
+    "bootstrap-doctor.log", "canary", "checkouts", "console", "dashboard", "dispatch", "herdr",
+    "incoming", "last-skip.json", "last-success.json", "loops", "loops.json", "pause.json",
+    "pull-requests", "rebase", "sessions", "sync-failure.json", "sync-failures.jsonl",
+    "sync-mapping-health.json", "sync.pid", "testing", "token-usage", "worktrees"})
+UNOWNED_STATE_LISTED = 20
+def unowned_state_note(entries, now):
+    """The doctor NOTE listing top-level state entries no command owns, with their ages,
+    or None. `entries` is [(name, mtime)] as a directory listing gives it; nothing is read
+    or deleted here."""
+    # A resume journal `recover` consumes is owned too, whatever the change name.
+    unowned = sorted((name, mtime) for name, mtime in entries
+                     if name not in OWNED_STATE_ENTRIES and not MATERIALIZE_JOURNAL_RE.match(name))
+    if not unowned: return None
+    shown = [f"{name} ({max(0, int((now - mtime) // 86400))} days)" for name, mtime in unowned[:UNOWNED_STATE_LISTED]]
+    more = f", and {len(unowned) - UNOWNED_STATE_LISTED} more" if len(unowned) > UNOWNED_STATE_LISTED else ""
+    return (f"state: {len(unowned)} top-level entr{'y' if len(unowned) == 1 else 'ies'} under .nogging/state/ "
+            f"that no Nogging command owns: {', '.join(shown)}{more}; doctor deletes nothing, "
+            "the manual cleanup is in docs/nogging/failure-recovery.md")
+def host_state_notes():
+    """Read the canonical checkout's state directory once and apply unowned_state_note."""
+    try:
+        entries = [(path.name, path.lstat().st_mtime) for path in (ORCHESTRATOR_HOME / ".nogging/state").iterdir()]
+    except OSError:
+        return []
+    note = unowned_state_note(entries, time.time())
+    return [note] if note else []
+def model_review_notes():
+    try:
+        table = load_model_selection()
+    except RuntimeError:
+        return []   # model_selection_notes already reports an unusable table
+    block = CFG.get("model_selection")
+    days = block.get("review_after_days", MODEL_REVIEW_AFTER_DAYS) if isinstance(block, dict) else MODEL_REVIEW_AFTER_DAYS
+    note = model_review_note(table.get("researched_at"), dt.date.today(), days)
+    return [note] if note else []
 def model_selection_notes():
     """Doctor NOTEs for model-selection table drift (design decision 8). Never a
     FAIL and never a launch-time probe: a Codex table model absent from the
@@ -6931,7 +6988,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     This function performs NO Beads mutation. The only `bd` call it makes is
     the read-only `bd show` inside bead_records(); it never claims, starts, or
     otherwise changes a Bead. Claiming stays a deliberate in-session action
-    the operator directs (see .nogging/session-launch-prompt.md)."""
+    the operator directs (see .nogging/launch-prompts/)."""
     loop = loop_launch_request(
         role, loop, bead=bead, cwd=cwd, profile=profile, prompt=prompt, full_access=full_access,
         resume=resume, planning_id=planning_id, description=description,
@@ -12548,6 +12605,8 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(supervised_launch_permission_notes())
     notes.extend(local_permission_audit_notes())
     notes.extend(model_selection_notes())
+    notes.extend(model_review_notes())
+    notes.extend(host_state_notes())
     notes.extend(blocked_running_sessions_notes())
     notes.extend(usage_collection_notes())
     try:

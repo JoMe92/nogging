@@ -18,20 +18,6 @@ const GUARD_ENTRY = {
   ],
 };
 
-// A second, independent PreToolUse layer (TASK-DAL-002): the Bash-matcher
-// backstop for a blocked Lead/specialist `session launch`. Own marker, own
-// entry, inserted once, the Edit|Write guard entry above left untouched.
-const LAUNCH_GUARD_MARKER = 'pre-tool-use-lead-launch-guard';
-const LAUNCH_GUARD_ENTRY = {
-  matcher: 'Bash',
-  hooks: [
-    {
-      type: 'command',
-      command: '"$CLAUDE_PROJECT_DIR"/scripts/hooks/pre-tool-use-lead-launch-guard',
-    },
-  ],
-};
-
 function parseJsonOr(raw, fallback) {
   if (raw == null || raw.trim() === '') return fallback;
   try {
@@ -41,9 +27,22 @@ function parseJsonOr(raw, fallback) {
   }
 }
 
-// Ensure .claude/settings.json wires the PreToolUse OpenSpec guard and the
-// Lead-launch guard exactly once each, leaving every other setting and hook
-// untouched.
+// True when `command` runs the hook script `marker` itself: the name ends the path, so a
+// user's own `<marker>-custom` is not mistaken for it.
+function namesHook(command, marker) {
+  return new RegExp(`/scripts/hooks/${marker}(?=$|[\\s"'])`).test(command);
+}
+
+// Markers of retired hooks whose file `update` removed or found already gone. A kept,
+// modified hook keeps its entry: the operator still uses it.
+function retiredHookMarkers(ctx) {
+  const gone = ctx.retiredGone || new Set();
+  return manifest.retired.filter((r) => r.hookMarker && gone.has(r.path)).map((r) => r.hookMarker);
+}
+
+// Ensure .claude/settings.json wires the PreToolUse OpenSpec guard exactly once and
+// drops the entry of every retired hook whose file is gone, leaving every other
+// setting and hook untouched.
 function mergeClaudeSettings(ctx) {
   const rel = '.claude/settings.json';
   const cur = fsops.readTarget(rel, ctx);
@@ -57,15 +56,29 @@ function mergeClaudeSettings(ctx) {
       Array.isArray(entry && entry.hooks) &&
       entry.hooks.some((h) => h && typeof h.command === 'string' && h.command.includes(marker)),
     );
+  const hasRetired = (marker) =>
+    pre.some((entry) =>
+      Array.isArray(entry && entry.hooks) &&
+      entry.hooks.some((h) => h && typeof h.command === 'string' && namesHook(h.command, marker)),
+    );
 
   let changed = false;
   if (!hasMarker(GUARD_MARKER)) {
     pre.push(JSON.parse(JSON.stringify(GUARD_ENTRY)));
     changed = true;
   }
-  if (!hasMarker(LAUNCH_GUARD_MARKER)) {
-    pre.push(JSON.parse(JSON.stringify(LAUNCH_GUARD_ENTRY)));
-    changed = true;
+  for (const marker of retiredHookMarkers(ctx)) {
+    if (!hasRetired(marker)) continue;
+    // Remove only the hook that names the marker; an entry left with no hook goes too.
+    for (let i = pre.length - 1; i >= 0; i--) {
+      const hooks = pre[i] && pre[i].hooks;
+      if (!Array.isArray(hooks)) continue;
+      const kept = hooks.filter((h) => !(h && typeof h.command === 'string' && namesHook(h.command, marker)));
+      if (kept.length === hooks.length) continue;
+      if (kept.length === 0) pre.splice(i, 1);
+      else pre[i] = { ...pre[i], hooks: kept };
+      changed = true;
+    }
   }
 
   if (!changed) {
@@ -233,8 +246,6 @@ function applyMerges(ctx) {
 module.exports = {
   GUARD_MARKER,
   GUARD_ENTRY,
-  LAUNCH_GUARD_MARKER,
-  LAUNCH_GUARD_ENTRY,
   mergeClaudeSettings,
   mergeCodex,
   mergeGitignore,

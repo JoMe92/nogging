@@ -107,6 +107,35 @@ function copyVerbatim(ctx) {
   }
 }
 
+// Remove the shipped files a release has retired. An unmodified one (it matches the
+// digest recorded when it was installed) is deleted and leaves the manifest; a
+// modified one is kept and reported once. `ctx.retiredGone` records the paths that
+// are gone afterwards, which is what lets the settings merge drop a hook entry.
+function retireFiles(ctx) {
+  prepareInstalledManifest(ctx);
+  ctx.log.setClass('tools');
+  ctx.retiredGone = new Set();
+  for (const { path: rel } of manifest.retired) {
+    const abs = path.join(ctx.targetRoot, rel);
+    if (!fs.existsSync(abs)) {
+      delete ctx.nextInstalledManifest.files[rel];
+      ctx.retiredGone.add(rel);
+      continue;
+    }
+    const curDigest = manifestStore.hashFile(abs);
+    const recorded = manifestStore.getRecordedDigest(ctx.installedManifest, rel);
+    if (recorded && curDigest === recorded) {
+      if (!ctx.dryRun) fs.unlinkSync(abs);
+      delete ctx.nextInstalledManifest.files[rel];
+      ctx.retiredGone.add(rel);
+      ctx.log.add('remove', rel, 'retired');
+      continue;
+    }
+    ctx.log.add('keep', rel, 'retired, modified');
+    (ctx.review ||= []).push({ kind: 'retired', path: rel });
+  }
+}
+
 function copyDocs(ctx) {
   prepareInstalledManifest(ctx);
   ctx.log.setClass('docs');
@@ -309,6 +338,7 @@ module.exports = {
   dispatchDefaultNotice,
   testingDefaultNotice,
   copyVerbatim,
+  retireFiles,
   copyDocs,
   writeScaffold,
   recordVersion,

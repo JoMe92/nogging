@@ -732,3 +732,16 @@ Archiving a completed change is supported and keeps the audit clean; `sync` and
 `materialize` continue to ignore the archive directory. If `validate` ever
 reports "maps missing task" for a Bead whose change directory now lives under
 `archive/`, check that the archived `tasks.md` still contains the task line.
+
+## Leftover files under `.nogging/state/`
+
+`scripts/nogg doctor` prints one `NOTE state:` line naming the top-level entries of the
+canonical checkout's `.nogging/state/` that no Nogging command owns, each with its age in
+days. Typical entries are a branch list saved before a manual cleanup, an old log or a
+file copied there by hand. `doctor` never deletes, moves or rewrites any of them, and
+session records stay with `scripts/nogg session cleanup`.
+
+To clean up, an operator reads the entry, keeps what is still wanted somewhere else, and
+removes the rest by hand. The state directory is git-ignored, so a removed entry cannot
+come back from the repository. Never remove an owned entry (for example `sessions`,
+`worktrees`, `testing`, `loops` or `dispatch`) by hand; use the command that owns it.
