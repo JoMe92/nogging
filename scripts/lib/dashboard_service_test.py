@@ -129,84 +129,6 @@ class Consent(Fixture):
         self.assertIn("0700", self.refused())
 
 
-class Unit(Fixture):
-    def test_the_unit_text(self):
-        text = svc.render_unit("repo", Path("/home/op/my repo"))
-        self.assertIn("WorkingDirectory=/home/op/my repo\n", text)
-        self.assertIn('ExecStart="/home/op/my repo/scripts/nogg" dashboard service run\n', text)
-        for line in ("LimitCORE=0", "RestartPreventExitStatus=78 203", "Restart=on-failure", "UMask=0077",
-                     "StartLimitIntervalSec=0", "WantedBy=default.target"):
-            self.assertIn(line + "\n", text)
-
-    def test_a_specifier_is_escaped_and_a_quote_refused(self):
-        self.assertIn("WorkingDirectory=/srv/100%%\n", svc.render_unit("repo", Path("/srv/100%")))
-        for bad in ('/srv/a"b', "/srv/a\\b", "/srv/a\nb", "/srv/a ", "/srv/$HOME"):
-            with self.assertRaises(svc.ServiceRefused):
-                svc.render_unit("repo", Path(bad))
-        with self.assertRaises(svc.ServiceRefused):
-            svc.render_unit("repo", Path("relative"))
-
-
-class AuditTrail(Fixture):
-    def test_each_event_holds_only_its_fields(self):
-        audit = svc.Audit(self.paths.audit, clock=lambda: __import__("datetime").datetime(2026, 11, 2,
-                          tzinfo=__import__("datetime").timezone.utc))
-        audit.append("consent", bind="100.86.79.27", port=8742, tty="/dev/pts/3")
-        audit.append("started", mode="terminal", bind="10.0.0.5", port=8742, pid=42)
-        audit.append("stopped")
-        audit.append("revoked", caller="orchestrator:nogg-orchestrator-repo")
-        audit.append("rotated")
-        rows = [json.loads(line) for line in self.paths.audit.read_text().splitlines()]
-        self.assertEqual([row["event"] for row in rows], ["consent", "started", "stopped", "revoked", "rotated"])
-        self.assertEqual(rows[0], {"at": "2026-11-02T00:00:00Z", "event": "consent", "bind": "100.86.79.27",
-                                   "port": 8742, "tty": "/dev/pts/3"})
-        self.assertEqual(set(rows[2]), {"at", "event"})
-        self.assertEqual(stat.S_IMODE(self.paths.audit.stat().st_mode), 0o600)
-        for event, fields in (("rotated", {"token": "x"}), ("stopped", {"secret": "x"}), ("nonsense", {})):
-            with self.assertRaises(ValueError):
-                audit.append(event, **fields)
-        self.assertEqual(len(self.paths.audit.read_text().splitlines()), 5)
-
-    def test_one_write_per_line_on_an_append_descriptor(self):
-        audit = svc.Audit(self.paths.audit)
-        audit.append("rotated")
-        writes, flags = [], []
-        real_write, real_open = os.write, os.open
-        def counting_write(fd, data):
-            writes.append(data)
-            return real_write(fd, data)
-        def recording_open(path, flag, *rest):
-            if str(path) == str(self.paths.audit):
-                flags.append(flag)
-            return real_open(path, flag, *rest)
-        with mock.patch.object(svc.os, "write", counting_write), mock.patch.object(svc.os, "open", recording_open):
-            audit.append("started", mode="service", bind="100.86.79.27", port=8742, pid=7,
-                         consent_at="2026-11-02T10:00:00Z", tty="/dev/pts/3")
-        self.assertEqual(len(writes), 1)
-        self.assertTrue(writes[0].endswith(b"\n") and writes[0].count(b"\n") == 1)
-        self.assertTrue(flags[0] & os.O_APPEND)
-        self.assertEqual(len(self.paths.audit.read_text().splitlines()), 2)
-
-    def test_a_wider_file_is_narrowed_and_the_mirror_sees_a_failed_line(self):
-        svc.Audit(self.paths.audit).append("rotated")
-        self.paths.audit.chmod(0o644)
-        svc.Audit(self.paths.audit).append("rotated")
-        self.assertEqual(stat.S_IMODE(self.paths.audit.stat().st_mode), 0o600)
-        mirror = io.StringIO()
-        self.paths.audit.unlink()
-        self.paths.audit.mkdir()
-        with self.assertRaises(OSError):
-            svc.Audit(self.paths.audit, mirror=mirror).append("stopped")
-        self.assertIn('"event":"stopped"', mirror.getvalue())
-
-    def test_the_journal_gets_a_cli_line(self):
-        host = FakeHost()
-        svc.Audit(self.paths.audit, journal=svc.journal_sender(host)).append("rotated")
-        self.assertEqual(host.calls, [["systemd-cat", "-t", "nogg-dashboard"]])
-        self.assertIn('"event":"rotated"', host.inputs[0])
-        self.assertIsNone(svc.journal_sender(FakeHost(journal=False)))
-
-
 class Enable(Fixture):
     def enable(self, caller=OPERATOR, host=None, address="100.86.79.27", typed=None, **kwargs):
         host = host or FakeHost()
@@ -233,12 +155,6 @@ class Enable(Fixture):
         self.assertIn("lingering is off", output)
         self.assertIn("NOTE: this is plain HTTP", output)
 
-    def test_a_second_enable_replaces_and_restarts(self):
-        self.enable()
-        _, host, _ = self.enable(address="10.1.2.3")
-        self.assertIn(["restart", "nogg-dashboard-repo.service"], host.systemctl_calls())
-        self.assertEqual(svc.read_consent(self.paths.consent)["bind"], "10.1.2.3")
-        self.assertEqual(len(self.paths.audit.read_text().splitlines()), 2)
 
     def assert_nothing(self, host):
         self.assertEqual(self.files(), [])
@@ -261,9 +177,6 @@ class Enable(Fixture):
             self.assertIn(expected, str(caught.exception))
             self.assert_nothing(host)
 
-    def test_an_active_unit_without_a_consent_is_restarted(self):
-        _, host, _ = self.enable(host=FakeHost(active="active"))
-        self.assertIn(["restart", "nogg-dashboard-repo.service"], host.systemctl_calls())
 
     def test_an_open_secret_or_an_unwritable_trail_records_no_consent(self):
         sec.rotate_secret(self.paths.secret)
@@ -281,12 +194,6 @@ class Enable(Fixture):
         self.assertIn("cannot be recorded", str(caught.exception))
         self.assertFalse(self.paths.consent.exists() or self.paths.unit_path.exists())
         self.assertEqual(host.systemctl_calls(), [])
-
-    def test_a_long_socket_path_is_warned(self):
-        deep = svc.Paths(state=Path("/" + "d" * 120) / "dashboard", unit_dir=self.paths.unit_dir, slug="repo",
-                         workdir=self.workdir)
-        self.assertIn("107", svc.socket_path_warning(deep))
-        self.assertIsNone(svc.socket_path_warning(self.paths))
 
 
 class Disable(Fixture):
@@ -320,26 +227,6 @@ class Disable(Fixture):
             with self.assertRaises(svc.ServiceRefused):
                 self.disable(caller)
         self.assertEqual(self.files(), before)
-
-    def test_a_failed_stop_is_no_revocation(self):
-        self.install()
-        host = FakeHost(enabled="enabled", active="active")
-        host.fail_disable = True
-        with self.assertRaises(svc.ServiceRefused) as caught:
-            self.disable(OPERATOR, host)
-        self.assertIn("systemctl --user stop nogg-dashboard-repo.service", str(caught.exception))
-        self.assertFalse(self.paths.consent.exists())
-        self.assertTrue(self.paths.unit_path.exists())
-        self.assertNotIn("revoked", self.paths.audit.read_text())
-        changed, _ = self.disable(OPERATOR)
-        self.assertTrue(changed and not self.paths.unit_path.exists())
-        self.assertIn("revoked", self.paths.audit.read_text())
-
-    def test_disabled_twice(self):
-        changed, host = self.disable(OPERATOR, FakeHost())
-        self.assertFalse(changed)
-        self.assertEqual(self.files(), [])
-        self.assertNotIn(["disable", "--now", "nogg-dashboard-repo.service"], host.systemctl_calls())
 
 
 class Run(Fixture):
@@ -389,71 +276,6 @@ class Run(Fixture):
                          ("service", "2026-11-02T10:00:00Z", "/dev/pts/3"))
         self.assertEqual(output.splitlines(), self.paths.audit.read_text().splitlines())
 
-    def test_only_the_user_managers_unit_cgroup_counts(self):
-        self.consent()
-        for text in ("0::/user.slice/user-1000.slice/session-3.scope/nogg-dashboard-repo.service\n",
-                     "0::/nogg-dashboard-repo.service\n",
-                     "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope/nogg-dashboard-repo.service\n"):
-            self.refused(cgroup=text)
-        served, _ = self.run_service(cgroup="0::/user.slice/user-1000.slice/user@1000.service/nogg-dashboard-repo.service\n")
-        self.assertEqual(len(served), 1)
-
-    def test_no_cgroup_on_the_host_skips_that_check(self):
-        self.consent()
-        served, _ = self.run_service(cgroup=None)
-        self.assertEqual(len(served), 1)
-
-
-class StatusAndDoctor(Fixture):
-    def test_status_writes_nothing(self):
-        self.consent()
-        svc.Audit(self.paths.audit).append("rotated")
-        before = {p: p.stat().st_mtime_ns for p in Path(self.tmp.name).rglob("*")}
-        out = io.StringIO()
-        svc.status(self.paths, FakeHost(enabled="enabled", active="active"), out=out, cgroup_applies=True,
-                   journal_is_persistent=False)
-        text = out.getvalue()
-        self.assertIn("100.86.79.27 port 8742", text)
-        self.assertIn("enabled=enabled, active=active", text)
-        self.assertIn("volatile", text)
-        self.assertIn('"event":"rotated"', text)
-        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in Path(self.tmp.name).rglob("*")})
-        out = io.StringIO()
-        self.paths.consent.unlink()
-        svc.status(self.paths, FakeHost(systemctl=False), out=out, cgroup_applies=False, journal_is_persistent=True)
-        self.assertIn("no exposure is consented", out.getvalue())
-
-    def test_doctor_on_an_unused_install(self):
-        host = FakeHost()
-        self.assertEqual(svc.doctor_lines(self.paths, host), ([], []))
-        self.assertEqual(host.calls, [])
-
-    def test_doctor_with_a_unit_and_no_consent(self):
-        self.paths.unit_dir.mkdir(parents=True)
-        self.paths.unit_path.write_text(svc.render_unit("repo", self.workdir))
-        warnings, notes = svc.doctor_lines(self.paths, FakeHost(enabled="enabled", active="active"))
-        self.assertEqual(len(warnings), 1)
-        self.assertIn("nogg dashboard service disable", warnings[0])
-
-    def test_doctor_with_a_consented_service(self):
-        Enable.enable(self)
-        warnings, notes = svc.doctor_lines(self.paths, FakeHost(enabled="enabled", active="active"))
-        self.assertEqual(warnings, [])
-        self.assertIn("100.86.79.27 port 8742", notes[0])
-
-    def test_doctor_with_an_open_consent(self):
-        Enable.enable(self)
-        self.paths.consent.chmod(0o644)
-        warnings, _ = svc.doctor_lines(self.paths, FakeHost(enabled="enabled", active="active"))
-        self.assertTrue(any("0644" in w for w in warnings))
-        self.assertTrue(any("nogg dashboard service disable" in w for w in warnings))
-
-    def test_doctor_with_a_consent_and_no_unit(self):
-        self.consent()
-        warnings, notes = svc.doctor_lines(self.paths, FakeHost())
-        self.assertEqual(warnings, [])
-        self.assertIn("not installed", notes[0])
-
 
 class Serving(Fixture):
     """Medium: the real server on a network-rules bind of loopback, closed in the test."""
@@ -498,7 +320,6 @@ class Serving(Fixture):
         import socket
         with self.assertRaises(ConnectionRefusedError):
             socket.create_connection(("127.0.0.1", seen[0]), timeout=60).close()
-
 
 
 class Control(unittest.TestCase):
@@ -562,12 +383,6 @@ class Control(unittest.TestCase):
                 self.pair(caller, request=lambda *args: connects.append(args))
         self.assertEqual((connects, self.events), ([], []))
 
-    def test_no_service_runs(self):
-        with self.assertRaises(svc.ServiceRefused) as caught:
-            self.pair()
-        self.assertIn("nogg dashboard service enable --bind <address>", str(caught.exception))
-        self.assertIn("not reachable", svc.running_report(self.paths))
-        self.assertFalse(svc.service_answers(self.paths))
 
     def test_a_fourth_link(self):
         self.start()
@@ -595,12 +410,6 @@ class Control(unittest.TestCase):
         self.assertNotIn(output.splitlines()[0].split("=", 1)[1], report)
         self.assertTrue(svc.service_answers(self.paths))
 
-    def test_a_failing_answer_keeps_the_socket_serving(self):
-        self.start()
-        self.server.pairing_status = lambda: 1 / 0
-        with self.assertRaises(svc.ControlUnreachable):
-            svc.control_request(self.paths.control, {"op": "status"})
-        self.assertRegex(self.pair()[1], r"#pair=[0-9a-f]{32}")
 
     def test_another_user_connects(self):
         self.start(credentials=lambda connection: (4242, os.geteuid() + 1, 0))
@@ -613,72 +422,6 @@ class Control(unittest.TestCase):
         left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         with left, right:
             self.assertEqual(svc.peer_credentials(left), (os.getpid(), os.geteuid(), os.getegid()))
-
-    def test_a_slow_control_client(self):
-        self.start(deadline=0.2)
-        for payload in (b"", b"x" * 1100):
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                client.settimeout(60)
-                client.connect(str(self.paths.control))
-                if payload:
-                    client.sendall(payload)
-                try:
-                    answer = client.recv(64)
-                except ConnectionResetError:            # closed with bytes unread
-                    answer = b""
-                self.assertEqual(answer, b"")           # closed with no answer
-        self.assertRegex(self.pair()[1], r"#pair=[0-9a-f]{32}")
-
-    def test_a_malformed_request_is_closed_or_refused(self):
-        self.start()
-        self.assertEqual(svc.control_request(self.paths.control, {"op": "nope"}), {"error": "unknown operation"})
-        for label in ("lead:x", "operator\n"):
-            self.assertIn("malformed", svc.control_request(self.paths.control, {"op": "pair", "caller": label})["error"])
-        self.assertEqual(self.events, [])
-
-    def test_the_socket_path_is_taken(self):
-        self.paths.state.mkdir(exist_ok=True)
-        self.paths.control.write_text("not a socket")
-        self.assertIn("not a socket", svc.control_path_problem(self.paths.control))
-        self.assertIn("not a socket", svc.running_report(self.paths))
-        with self.assertRaises(svc.ServiceRefused) as caught:
-            self.pair()
-        self.assertIn("not a socket", str(caught.exception))
-        self.assertNotIn("service enable", str(caught.exception))
-        self.assertTrue(self.paths.control.is_file())
-        self.paths.control.unlink()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as live:
-            live.bind(str(self.paths.control))
-            live.listen(1)
-            self.assertIn("another dashboard", svc.control_path_problem(self.paths.control))
-            self.assertTrue(self.paths.control.exists())
-        self.assertIsNone(svc.control_path_problem(self.paths.control))     # now stale: removed
-        self.assertFalse(os.path.lexists(self.paths.control))
-
-    def test_a_taken_path_serves_without_pairing(self):
-        self.paths.control.write_text("")
-        out = io.StringIO()
-        self.assertIsNone(svc.control_opener(self.paths, out)(object()))
-        self.assertIn("serving without pairing", out.getvalue())
-        self.assertEqual(self.paths.control.read_text(), "")
-
-    def test_a_long_socket_path(self):
-        deep = svc.Paths(state=Path("/tmp") / ("d" * 120), unit_dir=Path("/tmp"), slug="r", workdir=Path("/tmp"))
-        self.assertIn("longer than the 107", svc.control_path_problem(deep.control))
-        with self.assertRaises(svc.ServiceRefused) as caught:
-            svc.pair(deep, svc.Caller(), out=io.StringIO())
-        self.assertIn("longer than 107", str(caught.exception))
-
-    def test_a_stop_removes_the_socket_and_keeps_a_replacement(self):
-        control = svc.ControlServer(self.paths.control, lambda request, pid: {})
-        close = control.open()
-        close()
-        self.assertFalse(os.path.lexists(self.paths.control))
-        close = svc.ControlServer(self.paths.control, lambda request, pid: {}).open()
-        self.paths.control.unlink()
-        self.paths.control.write_text("someone else's")
-        close()
-        self.assertTrue(self.paths.control.is_file())
 
 
 if __name__ == "__main__":

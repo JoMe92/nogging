@@ -7,7 +7,7 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 source "$root/scripts/lib/test-env.sh"
-if [[ ! -f "$root/scripts/lib/dashboard_usage_test.py" ]]; then
+if [[ ! -f "$root/scripts/lib/dashboard_server_test.py" ]]; then
   echo "ok   - dashboard-usage skipped (installed consumer copy)"
   exit 0
 fi
