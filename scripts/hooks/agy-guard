@@ -14,20 +14,36 @@ from importlib.machinery import SourceFileLoader
 from functools import lru_cache
 
 
+FLOOR_ADVICE = {
+    'delete': ('forced recursive delete', 'use `rm -r <path>` on a directory you created, or `./scripts/nogg worktree cleanup`'),
+    'host': ('privilege or host control', 'run the work as your own user inside your worktree; if it truly needs the host, signal blocked naming what is needed'),
+    'network': ('network fetch', 'use `git fetch` or `bd` where your authority allows; otherwise signal blocked'),
+    'push': ('forced push', 'use a plain `git push` on your own feature branch; never rewrite shared history'),
+    'reset': ('hard reset', 'use `git restore <path>` for a file, or `git switch -c <branch>` to set work aside'),
+    'clean': ('forced clean', 'list with `git clean -n`, then `rm <file>` for files you created'),
+    'history': ('history rewrite', 'signal blocked; a history rewrite is operator work'),
+}
+
+
 def floor(command):
-    for pattern in (r'\bsudo\b', r'\bdd\b', r'\bmkfs(?:\.\w+)?\b',
-                    r'\bshutdown\b', r'\breboot\b', r'\bsystemctl\b',
-                    r'\bchown\b', r'\bcurl\b', r'\bwget\b',
-                    r'\bgit\s+filter-branch\b'):
+    """The FLOOR_ADVICE key of the first floor rule the command meets, else None."""
+    for kind, pattern in (('host', r'\bsudo\b'), ('host', r'\bdd\b'), ('host', r'\bmkfs(?:\.\w+)?\b'),
+                          ('host', r'\bshutdown\b'), ('host', r'\breboot\b'), ('host', r'\bsystemctl\b'),
+                          ('host', r'\bchown\b'), ('network', r'\bcurl\b'), ('network', r'\bwget\b'),
+                          ('history', r'\bgit\s+filter-branch\b')):
         if re.search(pattern, command):
-            return True
+            return kind
     short = lambda char: bool(re.search(r'(^|\s)-[a-zA-Z]*' + char + r'[a-zA-Z]*(\s|$)', command, re.I))
     if re.search(r'\brm\b', command) and (short('r') or '--recursive' in command) and (short('f') or '--force' in command):
-        return True
-    return bool(re.search(r'\bgit\b', command) and (
-        ('push' in command and (short('f') or '--force' in command)) or
-        ('reset' in command and '--hard' in command) or
-        (re.search(r'\bgit\s+clean\b', command) and (short('f') or '--force' in command))))
+        return 'delete'
+    if re.search(r'\bgit\b', command):
+        if 'push' in command and (short('f') or '--force' in command):
+            return 'push'
+        if 'reset' in command and '--hard' in command:
+            return 'reset'
+        if re.search(r'\bgit\s+clean\b', command) and (short('f') or '--force' in command):
+            return 'clean'
+    return None
 
 
 class GuardDenied(ValueError):
@@ -55,7 +71,7 @@ def decide(payload):
         # Standalone calls never acquire an implicit planning role.
         if protected:
             if os.environ.get('NOGG_SESSION_ROLE') != 'planning' or not allowed:
-                raise GuardDenied('OpenSpec write requires own fresh planning lock')
+                raise GuardDenied('OpenSpec write boundary: openspec/ opens only in your own planning session; allowed instead: record a discovery note on your Bead')
             local = Path(state['checkout_root']) / '.nogging/locks/openspec.readonly'
             if local.exists() or local.is_symlink():
                 raise GuardDenied('local closed sentinel')
@@ -70,8 +86,10 @@ def decide(payload):
         command = args['CommandLine']
         if not isinstance(command, str) or not command.strip():
             raise GuardDenied('invalid command')
-        if floor(command):
-            raise GuardDenied('Nogging command floor')
+        kind = floor(command)
+        if kind:
+            label, advice = FLOOR_ADVICE[kind]
+            raise GuardDenied(f'Nogging command floor refuses a {label}; allowed instead: {advice}')
         if not isinstance(args.get('Cwd'), str) or not Path(args['Cwd']).is_absolute():
             raise GuardDenied('missing absolute shell cwd')
         base = Path(args['Cwd']).resolve()

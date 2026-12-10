@@ -21,7 +21,10 @@ Rules for this session:
 - The shared Dolt server is host-owned; never start, stop or restart it from
   this session; if `bd` cannot reach it, stop and report the exact error.
 - You have a restricted permission profile: no `git push`, no remote Dolt
-  sync, no destructive shell. Do not attempt to work around it.
+  sync, no destructive shell. Do not attempt to work around it. A refusal that
+  names an allowed alternative means use that alternative once; a refusal that
+  names none means signal blocked at once. Never switch runtime or retry the
+  same command.
 - Never echo a credential or token value; never pass one on a command line.
 
 Wait for the operator's direction before acting on any Bead.

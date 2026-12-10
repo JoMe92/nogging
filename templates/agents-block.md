@@ -38,6 +38,10 @@ are confined to *Tool notes* at the end.
    `progress: <next step>` to the Bead note
    (`bd update <id> --append-notes "progress: …"`). On resume, in any tool, it
    is the primary "where was I" signal.
+6. A refusal that names an allowed alternative means use that alternative
+   once; a refusal that names none means signal blocked at once
+   (`./scripts/nogg session signal blocked "<why>"`). Never route around a
+   refusal by switching runtime or retrying the same command.
 
 ### The write boundary
 

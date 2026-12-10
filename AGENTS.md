@@ -67,8 +67,10 @@ the rest applies to every runtime — Claude Code, Codex, or another.
 6. End every supervised run with a signal: a pushed pull request and
    `./scripts/nogg session signal done "PR #<n> open"`, or
    `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
-   signal, because nobody reads it. A refused step means signal blocked at
-   once: never route around a refusal by switching runtime or retrying.
+   signal, because nobody reads it. A refusal that names an allowed alternative
+   means use that alternative once; a refusal that names none means signal
+   blocked at once. Never route around a refusal by switching runtime or
+   retrying the same command.
 
 ## Feature freeze (this repository)
 

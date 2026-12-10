@@ -86,5 +86,7 @@ with tempfile.TemporaryDirectory(prefix="nogg shared state ") as directory:
                              env=guard_env, input=json.dumps({"tool_input": {"file_path": "openspec/project.md"}}),
                              text=True, capture_output=True)
     assert blocked.returncode == 2 and "sentinel" in blocked.stderr
+    # SPEC-lmju: the refusal names the write boundary and a discovery note as the way forward.
+    assert "write boundary" in blocked.stderr and "discovery note" in blocked.stderr, blocked.stderr
 print("canonical main/linked/nested/relative Git state, unsupported layouts and shared boundary: ok")
 PY

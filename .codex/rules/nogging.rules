@@ -23,24 +23,28 @@
 # `forbidden` refuses the command outright. Check a command against this file
 # with:  codex execpolicy check --rules .codex/rules/nogging.rules -- <cmd...>
 #
+# `justification` is the refusal text the agent reads; each one names the rule and an
+# allowed way forward (accepted by codex-cli 0.169.0; an older build that rejects the
+# argument needs the justification removed, see docs/using-with-codex.md).
+#
 # `session-launch` never passes `--ignore-rules`; this floor always applies.
 
 # --- no privilege escalation --------------------------------------------
-prefix_rule(pattern=["sudo"], decision="forbidden")
+prefix_rule(pattern=["sudo"], decision="forbidden", justification="Nogging command floor: no privilege escalation. Allowed instead: run the work as your own user inside your worktree, or signal blocked naming what is needed.")
 
 # --- no destructive host commands ----------------------------------------
-prefix_rule(pattern=["rm", "-rf"], decision="forbidden")
-prefix_rule(pattern=["rm", "-fr"], decision="forbidden")
-prefix_rule(pattern=["dd"], decision="forbidden")
+prefix_rule(pattern=["rm", "-rf"], decision="forbidden", justification="Nogging command floor: no forced recursive delete. Allowed instead: rm -r <path> on a directory you created, or ./scripts/nogg worktree cleanup.")
+prefix_rule(pattern=["rm", "-fr"], decision="forbidden", justification="Nogging command floor: no forced recursive delete. Allowed instead: rm -r <path> on a directory you created, or ./scripts/nogg worktree cleanup.")
+prefix_rule(pattern=["dd"], decision="forbidden", justification="Nogging command floor: no raw device writes. Allowed instead: write files with your editor tools inside your worktree.")
 # `mkfs` and its filesystem-specific variants (`mkfs.ext4`, `mkfs.xfs`, …).
 # A prefix token matches whole words only, so each variant is listed as an
 # alternative — codex-cli 0.148.0 has no regex rule form.
-prefix_rule(pattern=[["mkfs", "mkfs.ext2", "mkfs.ext3", "mkfs.ext4", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat", "mkfs.fat", "mkfs.f2fs", "mkfs.ntfs", "mkfs.exfat", "mkfs.minix"]], decision="forbidden")
-prefix_rule(pattern=["shutdown"], decision="forbidden")
-prefix_rule(pattern=["reboot"], decision="forbidden")
-prefix_rule(pattern=["systemctl"], decision="forbidden")
-prefix_rule(pattern=["chown"], decision="forbidden")
+prefix_rule(pattern=[["mkfs", "mkfs.ext2", "mkfs.ext3", "mkfs.ext4", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat", "mkfs.fat", "mkfs.f2fs", "mkfs.ntfs", "mkfs.exfat", "mkfs.minix"]], decision="forbidden", justification="Nogging command floor: no filesystem creation. Allowed instead: signal blocked naming what is needed.")
+prefix_rule(pattern=["shutdown"], decision="forbidden", justification="Nogging command floor: no host control. Allowed instead: signal blocked naming what is needed.")
+prefix_rule(pattern=["reboot"], decision="forbidden", justification="Nogging command floor: no host control. Allowed instead: signal blocked naming what is needed.")
+prefix_rule(pattern=["systemctl"], decision="forbidden", justification="Nogging command floor: no host service control. Allowed instead: signal blocked naming what is needed.")
+prefix_rule(pattern=["chown"], decision="forbidden", justification="Nogging command floor: no ownership changes. Allowed instead: work with files you created, or signal blocked.")
 
 # --- no outbound network fetch ------------------------------------------
-prefix_rule(pattern=["curl"], decision="forbidden")
-prefix_rule(pattern=["wget"], decision="forbidden")
+prefix_rule(pattern=["curl"], decision="forbidden", justification="Nogging command floor: no outbound fetch. Allowed instead: git fetch or bd where your authority allows, otherwise signal blocked.")
+prefix_rule(pattern=["wget"], decision="forbidden", justification="Nogging command floor: no outbound fetch. Allowed instead: git fetch or bd where your authority allows, otherwise signal blocked.")
