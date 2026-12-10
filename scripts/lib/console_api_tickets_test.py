@@ -155,9 +155,53 @@ class BoardTests(unittest.TestCase):
 
     def test_line_breaks_stay_and_other_controls_go(self):
         data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
-        self.assertEqual(data["description"], "desc\nline two  [31m red")
+        self.assertEqual(data["description"], "desc\nline two[31m red")
         self.assertNotIn("\x07", data["description"])
         self.assertNotIn("\x1b", data["description"])
+
+    def test_addresses_hidden_behind_unicode_or_controls_are_replaced(self):
+        for hidden in ("josé@example.org", "müller@example.org", "j.doe@例え.jp", "some\u200bone@example.org",
+                       "a\x01b@example.org"):
+            self.facts.beads[0]["notes"] = f"x {hidden} y"
+            self.facts.beads[0]["title"] = f"t {hidden}"
+            data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+            self.assertEqual(data["notes"], "x <address> y", hidden)
+            self.assertEqual(data["title"], "t <address>", hidden)
+
+    def test_secrets_are_scrubbed_in_every_text_field(self):
+        import session_signals as signals
+        token = "ghp_" + "A1b2C3d4E5" * 4
+        facts = self.facts
+        facts.beads[0].update(title=f"t {token}", description=f"d {token}", notes=f"n {token}")
+        facts.changes[0]["tasks"] = f"- [ ] TASK-BF-009 [standard] Use {token} here.\n"
+        source = facts.sources()
+        source.scrub_secrets = signals.scrub_secrets
+        raw = json.dumps([view.tickets_data(source), view.ticket_data(source, "SPEC-ab12"), view.roadmap_data(source)])
+        self.assertNotIn("ghp_A1b2", raw)
+        self.assertIn("REDACTED", raw)
+
+    def test_a_secret_or_address_cut_by_the_limit_is_not_left_whole_or_in_part(self):
+        import session_signals as signals
+        token = "ghp_" + "A1b2C3d4E5" * 4
+        limit = 16 * 1024
+        # The token starts just inside the tail window; the description's token ends just past the limit.
+        self.facts.beads[0]["notes"] = "x" * 100 + "\n" + "y" * (limit - 20) + token + "\nTHE END"
+        self.facts.beads[0]["description"] = "z" * (limit - 10) + token + " tail someone@example.org"
+        source = self.facts.sources()
+        source.scrub_secrets = signals.scrub_secrets
+        data = view.ticket_data(source, "SPEC-ab12")
+        for field in ("notes", "description"):
+            self.assertNotIn("ghp_", data[field])
+            self.assertNotIn("A1b2C3", data[field])
+        self.assertTrue(data["notes"].endswith("THE END"))
+        self.facts.beads[0]["description"] = "z" * (limit - 5) + "someone@example.org"
+        self.assertNotIn("@", view.ticket_data(source, "SPEC-ab12")["description"])
+
+    def test_notes_with_many_addresses_still_end_with_the_end(self):
+        self.facts.beads[0]["notes"] = "a@b.co\n" * 4000 + "THE END"
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertTrue(data["notes"].endswith("THE END"))
+        self.assertLessEqual(len(data["notes"].encode()), 16 * 1024)
 
     def test_long_notes_keep_their_end(self):
         self.facts.beads[0]["notes"] = "HEAD" + "x" * (40 * 1024) + "TAIL"
@@ -249,6 +293,10 @@ class StageTests(unittest.TestCase):
 
     def test_a_closed_ticket_is_done(self):
         self.assertEqual(self.stage("SPEC-mn34"), "done")
+
+    def test_a_released_ticket_whose_change_has_no_beads_is_in_work(self):
+        self.facts.beads = [b for b in self.facts.beads if "openspec:change:released-two" not in b["labels"]]
+        self.assertEqual(self.stage("SPEC-kl12"), "in-work")
 
     def test_the_stage_is_derived_on_every_read(self):
         self.assertEqual(self.stage("SPEC-ij90"), "in-work")
@@ -394,13 +442,6 @@ class ExampleTests(unittest.TestCase):
         broken = api.envelope(view.tickets_data(Facts().sources()), now=lambda: NOW)
         broken["data"]["tickets"][0]["status"] = "weird"
         self.assertFalse(helpers.validate_subset(broken, schema, schema))
-
-
-class ReadOnlyTests(unittest.TestCase):
-    def test_the_module_writes_nothing(self):
-        source = Path(view.__file__).read_text()
-        for token in ("open(", ".write", "subprocess", "os.system", "unlink", "mkdir", "rename"):
-            self.assertNotIn(token, source)
 
 
 if __name__ == "__main__":

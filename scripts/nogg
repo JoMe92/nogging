@@ -5750,13 +5750,17 @@ def console_ticket_sources(api, records, signals, now_fn):
         except OSError:
             return ""
     def changes():
-        if not changes_dir.is_dir():
+        try:
+            return [{"name": path.name, "proposal": read(path / "proposal.md"), "tasks": read(path / "tasks.md")}
+                    for path in sorted(changes_dir.iterdir()) if path.is_dir() and path.name != "archive"]
+        except OSError:
             return []
-        return [{"name": path.name, "proposal": read(path / "proposal.md"), "tasks": read(path / "tasks.md")}
-                for path in sorted(changes_dir.iterdir()) if path.is_dir() and path.name != "archive"]
     def archived():
         folder = changes_dir / "archive"
-        return sorted(path.name for path in folder.iterdir() if path.is_dir()) if folder.is_dir() else []
+        try:
+            return sorted(path.name for path in folder.iterdir() if path.is_dir())
+        except OSError:
+            return []
     def planned_at(name):
         out = git_text("log", "-1", "--format=%cI", "--", f"openspec/changes/{name}")
         return out.strip() or None if out is not None else None
@@ -5769,7 +5773,7 @@ def console_ticket_sources(api, records, signals, now_fn):
             ttl = float(CFG.get("planning_lock_ttl_seconds", 7200))
             created = dt.datetime.fromisoformat(str(record["created_at"]).replace("Z", "+00:00"))
             age = (now_fn() - created).total_seconds()
-            held = isinstance(record, dict) and (planning_lock_live(record) if age < ttl else False)
+            held = isinstance(record, dict) and 0 <= age < ttl and planning_lock_live(record)
             return {"held": bool(held), "owner": record.get("session_name") if held else None}
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             return {"held": False, "owner": None}

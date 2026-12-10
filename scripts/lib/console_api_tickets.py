@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from console_api import clean, session_entry as _session_entry
+from console_api import session_entry as _session_entry
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# The look-behind keeps a long run of word characters linear: a match cannot restart inside it.
+EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 LINE_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f  ]")
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
 ACTIVE_STATES = frozenset({"starting", "running", "idle"})
@@ -74,40 +76,68 @@ class Sources:
 
 # --- text ---------------------------------------------------------------------------------
 
+def _plain(value: str, keep_newlines: bool) -> str:
+    """Drop control and invisible format characters (a name or an address can hide behind them)."""
+    value = value.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    return "".join(ch for ch in value
+                   if (ch == "\n" and keep_newlines) or
+                   (unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp") and ch != "\x7f"))
+
+
+def _guard(value: str, src: Sources) -> str:
+    """Addresses replaced, then the redactor and the secret scrubber, on text that is already plain."""
+    return src.scrub_secrets(src.redact(EMAIL.sub("<address>", value)))
+
+
 def line(value: Any, src: Sources, limit: int = 300) -> str | None:
-    """One line: addresses replaced, redacted, scrubbed, whitespace and controls flattened."""
+    """One line: controls removed, addresses replaced, redacted, scrubbed, whitespace flattened."""
     if not isinstance(value, str):
         return None
-    return clean(EMAIL.sub("<address>", value[:limit * 4]), src.redact, src.scrub_secrets, limit=limit)
+    flat = _plain(value[:limit * 4].replace("\n", " "), False)
+    return " ".join(_guard(flat, src).split())[:limit]
+
+
+def _fit(value: str, limit: int, tail: bool) -> str:
+    raw = value.encode("utf-8", "replace")
+    if len(raw) <= limit:
+        return value
+    return (raw[-limit:].decode("utf-8", "ignore") if tail else raw[:limit].decode("utf-8", "ignore"))
 
 
 def text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> str | None:
     """Multi-line text: line breaks stay, every other control character goes."""
     if not isinstance(value, str):
         return None
-    value = EMAIL.sub("<address>", value[:limit * 4].replace("\r\n", "\n").replace("\r", "\n"))
-    value = src.scrub_secrets(src.redact(value))
-    value = LINE_CONTROL.sub(" ", value.replace("\t", " "))
-    return value[:limit]
+    return _fit(_guard(_plain(value[:limit * 4], True), src), limit, False)
 
 
 def tail_text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> tuple[str | None, bool]:
-    """The last `limit` bytes of `value`, cleaned; the flag says that something was cut."""
+    """The last `limit` bytes of `value`, cleaned; the flag says that something was cut.
+
+    A window twice the limit is cleaned and scrubbed first and the cut is made afterwards, so a
+    secret or address that straddles the cut is judged whole. The window's first, possibly partial,
+    line is dropped."""
     if not isinstance(value, str):
         return None, False
     raw = value.encode("utf-8", "replace")
     cut = len(raw) > limit
     if cut:
-        raw = raw[-limit:]
-    return text(raw.decode("utf-8", "ignore"), src, limit), cut
+        window = raw[-limit * 2:].decode("utf-8", "ignore")
+        if len(raw) > limit * 2:
+            newline = window.find("\n", 0, 4096)
+            window = window[newline + 1:] if newline >= 0 else window[512:]
+    else:
+        window = value
+    return _fit(_guard(_plain(window, True), src), limit, True), cut
 
 
 def head_text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> tuple[str | None, bool]:
+    """The first `limit` bytes of `value`, cleaned from a window twice as long."""
     if not isinstance(value, str):
         return None, False
     raw = value.encode("utf-8", "replace")
-    cut = len(raw) > limit
-    return text(raw[:limit].decode("utf-8", "ignore"), src, limit), cut
+    window = raw[:limit * 2].decode("utf-8", "ignore")
+    return _fit(_guard(_plain(window, True), src), limit, False), len(raw) > limit
 
 
 # --- Beads --------------------------------------------------------------------------------
@@ -268,7 +298,7 @@ def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Call
     link = link_of(bead)
     members = graph.by_change.get(link, []) if link else []
     if has_release and link:
-        return "in-work" if graph.open_count(members) else "review"
+        return "review" if members and not graph.open_count(members) else "in-work"
     if link and members and on_develop(link):
         return "plan-review"
     planners = [rec for rec in records if isinstance(rec, dict) and is_planner_of(rec, identifier)]
@@ -329,7 +359,7 @@ def _settings(config: dict) -> tuple[dict[str, Any], list[str]]:
     return settings, invalid
 
 
-def _stages(graph: Graph, records: list[dict], src: Sources) -> dict[str, str | None]:
+def _stages(graph: Graph, records: list[dict], src: Sources, only: str | None = None) -> dict[str, str | None]:
     cache: dict[str, bool] = {}
 
     def developed(name: str) -> bool:
@@ -342,7 +372,7 @@ def _stages(graph: Graph, records: list[dict], src: Sources) -> dict[str, str | 
 
     stages = {}
     for identifier, bead in graph.beads.items():
-        if kind_of(bead) == "ticket":
+        if kind_of(bead) == "ticket" and only in (None, identifier):
             stages[identifier] = derive_stage(bead, graph, records, developed,
                                               release_record(bead, src) is not None)
     return stages
@@ -556,7 +586,7 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
         raise UnknownTicket(identifier)
     bead = graph.beads[identifier]
     records = _records(src)
-    stages = _stages(graph, records, src)
+    stages = _stages(graph, records, src, only=identifier)
     data = _entry(identifier, graph, stages, src)
     data["description"], data["description_truncated"] = head_text(bead.get("description"), src)
     data["notes"], data["notes_truncated"] = tail_text(bead.get("notes"), src)

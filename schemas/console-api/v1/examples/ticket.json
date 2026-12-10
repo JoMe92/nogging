@@ -18,7 +18,7 @@
     "change": "board-filters",
     "task_id": null,
     "stage": "plan-review",
-    "description": "desc\nline two  [31m red",
+    "description": "desc\nline two[31m red",
     "description_truncated": false,
     "notes": "A note mentioning <address> and more.",
     "notes_truncated": false,

@@ -229,7 +229,8 @@
             "release": {
               "$ref": "#/$defs/release"
             }
-          }
+          },
+          "additionalProperties": false
         },
         "progress": {
           "type": "object",
@@ -287,17 +288,21 @@
                   "signal": {
                     "$ref": "#/$defs/signal"
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "error": {
       "$ref": "#/$defs/error"
     }
   },
+  "additionalProperties": false,
   "$defs": {
     "error": {
       "type": "object",
@@ -312,7 +317,8 @@
         "message": {
           "type": "string"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "entry": {
       "type": "object",
@@ -420,7 +426,8 @@
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "related": {
       "type": "object",
@@ -448,7 +455,8 @@
             "closed"
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "session": {
       "type": "object",
@@ -497,7 +505,8 @@
             "null"
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "task": {
       "type": "object",
@@ -561,7 +570,8 @@
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "release": {
       "oneOf": [
@@ -584,7 +594,8 @@
                 "null"
               ]
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "null"
@@ -626,7 +637,8 @@
                 "null"
               ]
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "null"
