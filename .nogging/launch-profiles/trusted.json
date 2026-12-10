@@ -11,16 +11,7 @@
       "Bash(npx:*)",
       "Bash(scripts/*)"
     ],
-    "deny": [
-      "Bash(rm -rf:*)",
-      "Bash(rm -fr:*)",
-      "Bash(sudo:*)",
-      "Bash(dd:*)",
-      "Bash(mkfs:*)",
-      "Bash(mkfs.*:*)",
-      "Bash(shutdown:*)",
-      "Bash(reboot:*)"
-    ],
+    "deny": [],
     "additionalDirectories": []
   },
   "skipDangerousModePermissionPrompt": true

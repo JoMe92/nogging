@@ -46,7 +46,10 @@ end, read when the situation calls for one. The block is tool-neutral;
    `./scripts/nogg session signal done "PR #<n> open"`, or
    `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
    signal, because nobody reads it. A refused step means signal blocked at
-   once: never route around a refusal by switching runtime or retrying.
+   once: never route around a refusal by switching runtime or retrying. A
+   `restricted` session cannot push: it commits its work and ends with
+   `./scripts/nogg session signal done "branch <name> committed, not pushed"`,
+   and never tries to push or open a pull request.
 7. On every session start — fresh, resumed or after a tool switch — run
    `./scripts/nogg recover` before selecting work with `bd ready`, and resolve
    what it reports first. Never re-implement committed work, and leave a Bead

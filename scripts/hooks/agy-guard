@@ -15,7 +15,7 @@ from functools import lru_cache
 
 
 def floor(command):
-    for pattern in (r'\bsudo\b', r'\bdd\b', r'\bmkfs(?:\.\w+)?\b',
+    for pattern in (r':\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:', r'\bsudo\b', r'\bdd\b', r'\bmkfs(?:\.\w+)?\b',
                     r'\bshutdown\b', r'\breboot\b', r'\bsystemctl\b',
                     r'\bchown\b', r'\bcurl\b', r'\bwget\b',
                     r'\bgit\s+filter-branch\b'):

@@ -122,8 +122,6 @@ make_root() {
   # which this file's dal-doctor scenario exercises via a real `doctor` call.
   git init -q "$r"
   # the launch profile / prompt files the bridge resolves and now reads
-  cp "$repo_root/.nogging/session-launch-profile.json" "$r/.nogging/" 2>/dev/null || true
-  cp "$repo_root/.nogging/session-launch-prompt.md" "$r/.nogging/" 2>/dev/null || true
   cp -r "$repo_root/.nogging/launch-profiles" "$r/.nogging/" 2>/dev/null || true
   cp -r "$repo_root/.nogging/launch-prompts" "$r/.nogging/" 2>/dev/null || true
   copy_host_config "$repo_root/.nogging/config.json" "$r/.nogging/config.json"

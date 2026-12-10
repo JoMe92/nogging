@@ -6,6 +6,9 @@
 # `.nogging/launch-profiles/*.json`): the always-on command classes that are
 # refused for *every* Nogging-supervised Codex session, trusted or restricted.
 #
+# The canonical spellings come from `FLOOR_COMMANDS` in `scripts/nogg`;
+# scripts/floor-parity.test.sh fails when this file stops holding one of them.
+#
 # It carries the floor and nothing else. Remote/network operations
 # (`git push`, `bd sync`, `bd dolt push|pull|clone`, `dolt push|pull|remote`)
 # are a *restricted-profile* boundary, not a floor: they are enforced by the
@@ -31,6 +34,11 @@ prefix_rule(pattern=["sudo"], decision="forbidden")
 # --- no destructive host commands ----------------------------------------
 prefix_rule(pattern=["rm", "-rf"], decision="forbidden")
 prefix_rule(pattern=["rm", "-fr"], decision="forbidden")
+prefix_rule(pattern=["rm", "-Rf"], decision="forbidden")
+prefix_rule(pattern=["rm", "-fR"], decision="forbidden")
+prefix_rule(pattern=["rm", "-r", "-f"], decision="forbidden")
+prefix_rule(pattern=["rm", "-f", "-r"], decision="forbidden")
+prefix_rule(pattern=["rm", "--recursive", "--force"], decision="forbidden")
 prefix_rule(pattern=["dd"], decision="forbidden")
 # `mkfs` and its filesystem-specific variants (`mkfs.ext4`, `mkfs.xfs`, …).
 # A prefix token matches whole words only, so each variant is listed as an
@@ -40,6 +48,8 @@ prefix_rule(pattern=["shutdown"], decision="forbidden")
 prefix_rule(pattern=["reboot"], decision="forbidden")
 prefix_rule(pattern=["systemctl"], decision="forbidden")
 prefix_rule(pattern=["chown"], decision="forbidden")
+# The fork bomb, as the shell words a one-liner splits into.
+prefix_rule(pattern=[":(){", ":|:&", "};:"], decision="forbidden")
 
 # --- no outbound network fetch ------------------------------------------
 prefix_rule(pattern=["curl"], decision="forbidden")

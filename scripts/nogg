@@ -3079,10 +3079,18 @@ def multi_machine_enabled(): return bool(scfg("multi_machine", False))
 # effective settings file is written. No profile can grant these. It is a
 # guard rail against an accident or a prompt-injected `rm -rf ~`, not an
 # OS-level boundary; keep it short so a settings-schema change is a small edit.
-FLOOR_DENY = [
-    "Bash(rm -rf:*)", "Bash(rm -fr:*)", "Bash(sudo:*)", "Bash(dd:*)",
-    "Bash(mkfs:*)", "Bash(mkfs.*:*)", "Bash(shutdown:*)", "Bash(reboot:*)",
-]
+# The canonical command spellings (harness-refresh Decision 2): every runtime
+# covers this one list. Claude gets each as a `Bash(<cmd>:*)` deny entry, Codex
+# as `prefix_rule` lines, the Pi and Antigravity guards as matchers;
+# scripts/floor-parity.test.sh keeps them in step. The fork bomb is a separate
+# constant because Claude Code rejects a rule holding its parentheses, so only
+# the Codex rules and the two guards can carry it.
+FLOOR_COMMANDS = (
+    "rm -rf", "rm -fr", "rm -Rf", "rm -fR", "rm -r -f", "rm -f -r",
+    "rm --recursive --force", "sudo", "dd", "mkfs", "mkfs.*", "shutdown", "reboot",
+)
+FLOOR_FORK_BOMB = ":(){ :|:& };:"
+FLOOR_DENY = [f"Bash({cmd}:*)" for cmd in FLOOR_COMMANDS]
 def merge_floor(settings):
     """Return a deep copy of `settings` with FLOOR_DENY unioned into
     `permissions.deny`. Existing deny entries are kept and order is stable;
@@ -3188,6 +3196,119 @@ def supervised_launch_permission_notes():
         except (ValueError, OSError, TypeError, AttributeError):
             notes.append(f"session {record.get('name')}: cannot verify scoped child-control effective settings")
     return notes
+
+# --- Read-only audit of the operator's local permission rules (harness-refresh
+# Decision 4). The file belongs to the operator: doctor reports, never edits,
+# and shows at most three examples per kind with credential-looking rules masked.
+LOCAL_PERMISSION_EXAMPLES = 3
+LOCAL_PERMISSION_PATH_PREFIXES = ("./", "scripts/", "bin/", "docs/", "openspec/", ".nogging/", ".claude/", ".codex/", ".pi/")
+def _bash_rule_body(rule):
+    """The text between `Bash(` and the closing `)`, or None for another rule."""
+    if isinstance(rule, str) and rule.startswith("Bash(") and rule.endswith(")"):
+        return rule[5:-1]
+    return None
+def _bash_prefix(body):
+    """(prefix, is_wildcard) for a Bash rule body: `git:*` and `git*` are the
+    wildcard prefix `git`; `*` is the empty wildcard prefix; anything else is exact."""
+    for tail in (":*", "*"):
+        if body.endswith(tail):
+            return body[:-len(tail)].rstrip(), True
+    return body, False
+def _local_rule_shown(rule):
+    text = str(rule)
+    if SECRET_VALUE_RE.search(text) or re.search(r"[A-Za-z0-9+/_=-]{32,}", text) \
+            or re.search(r"(?i)(token|secret|passw(or)?d|api[_-]?key|credential|auth)\w*\s*=", text):
+        return "<rule with a credential-looking value>"
+    return text if len(text) <= 80 else text[:77] + "..."
+def local_permission_notes(tracked, local, root, label=".claude/settings.local.json"):
+    """NOTE lines for dead, malformed or stale rules in `local` (the parsed
+    settings.local.json) given `tracked` (the parsed tracked settings). Pure:
+    both documents and the repository root are passed in; nothing is written."""
+    perms = (local or {}).get("permissions")
+    if not isinstance(perms, dict):
+        return []
+    tracked_allow = [r for r in ((tracked or {}).get("permissions") or {}).get("allow") or [] if isinstance(r, str)]
+    broad = []
+    for rule in tracked_allow:
+        body = _bash_rule_body(rule) if rule != "Bash" else "*"
+        if body is not None:
+            broad.append(_bash_prefix(body))
+    found = {"shadowed": [], "malformed": [], "stale": [], "floor spelling": []}
+    allow = [r for r in perms.get("allow") or [] if isinstance(r, str)]
+    deny = [r for r in perms.get("deny") or [] if isinstance(r, str)]
+    for rule in allow + deny:
+        depth, bad = 0, False
+        for ch in rule:
+            depth += (ch == "(") - (ch == ")")
+            if depth < 0:
+                bad = True
+                break
+        body = _bash_rule_body(rule)
+        if not bad and depth != 0:
+            bad = True
+        if not bad and body is not None:
+            try:
+                shlex.split(body.rstrip("*").rstrip(":"))
+            except ValueError:
+                bad = True
+        if bad:
+            found["malformed"].append(rule)
+    for rule in allow:
+        if rule in found["malformed"]:
+            continue
+        body = _bash_rule_body(rule)
+        if body is not None:
+            prefix, wild = _bash_prefix(body)
+            if rule in tracked_allow or any(bwild and (bprefix == "" or prefix == bprefix or prefix.startswith(bprefix + " "))
+                                                for bprefix, bwild in broad):
+                found["shadowed"].append(rule)
+            try:
+                tokens = shlex.split(prefix)
+            except ValueError:
+                tokens = []
+            for token in tokens:
+                if token.startswith(LOCAL_PERMISSION_PATH_PREFIXES) and not any(c in token for c in "*?[") \
+                        and not (Path(root) / token).exists():
+                    found["stale"].append(rule)
+                    break
+        elif rule in tracked_allow:
+            found["shadowed"].append(rule)
+    canonical = {f"Bash({cmd}:*)" for cmd in FLOOR_COMMANDS}
+    for rule in deny:
+        body = _bash_rule_body(rule)
+        if body is None or rule in canonical:
+            continue
+        prefix, wild = _bash_prefix(body)
+        if wild and prefix in FLOOR_COMMANDS:
+            found["floor spelling"].append(rule)
+    notes = []
+    wording = {"shadowed": "rule(s) already covered by a tracked allow",
+               "malformed": "malformed rule(s) (unbalanced quote or parenthesis)",
+               "stale": "rule(s) naming a script or directory that no longer exists",
+               "floor spelling": "floor deny(ies) in a non-canonical spelling (canonical form: Bash(<command>:*))"}
+    for kind, rules in found.items():
+        rules = list(dict.fromkeys(rules))
+        if not rules:
+            continue
+        shown = "; ".join(_local_rule_shown(r) for r in rules[:LOCAL_PERMISSION_EXAMPLES])
+        more = f" (+{len(rules) - LOCAL_PERMISSION_EXAMPLES} more)" if len(rules) > LOCAL_PERMISSION_EXAMPLES else ""
+        notes.append(f"{label}: {len(rules)} {wording[kind]}, e.g. {shown}{more}; "
+                     "doctor does not edit this file, see docs/security-model.md Permission rule sets for the manual cleanup")
+    return notes
+def local_permission_audit_notes():
+    local_path = ROOT / ".claude/settings.local.json"
+    if not local_path.is_file():
+        return []
+    try:
+        local = json.loads(local_path.read_text())
+    except (OSError, ValueError):
+        return [".claude/settings.local.json: cannot be read as JSON; doctor does not edit it, "
+                "see docs/security-model.md Permission rule sets for the manual cleanup"]
+    try:
+        tracked = json.loads((ROOT / ".claude/settings.json").read_text())
+    except (OSError, ValueError):
+        tracked = {}
+    return local_permission_notes(tracked, local if isinstance(local, dict) else {}, ROOT)
 
 # Edit-tool deny rules that make openspec/ a read-only root in the effective
 # authority of a launched Claude execution session. The tool-agnostic sibling of
@@ -4427,6 +4548,63 @@ def agy_listed_models():
         except OSError:
             pass   # only the cache is lost; the next doctor probes again
     return names, None
+MODEL_REVIEW_AFTER_DAYS = 42
+def model_review_note(researched_at, today, review_after_days=MODEL_REVIEW_AFTER_DAYS):
+    """The doctor NOTE for a model table that is due for review, or None. Pure: the date
+    and the clock come in. An absent or unparsable `researched_at` is reported as
+    unknown, never as due. The table is never changed here."""
+    if isinstance(review_after_days, bool) or not isinstance(review_after_days, int) or review_after_days < 1:
+        review_after_days = MODEL_REVIEW_AFTER_DAYS
+    try:
+        researched = dt.date.fromisoformat(str(researched_at))
+    except ValueError:
+        return ("model-selection: the installed table's researched_at is missing or not a date, "
+                "so its age is unknown; set it when the table is reviewed (docs/nogging/model-selection.md)")
+    age = (today - researched).days
+    if age <= review_after_days:
+        return None
+    return (f"model-selection: the installed table was researched on {researched_at}, {age} days ago "
+            f"(review after {review_after_days}); review it in a planning session against the vendors' "
+            "current model lists (docs/nogging/model-selection.md). doctor changes nothing")
+# Top-level names under .nogging/state/ that a Nogging command writes. Keep this beside
+# the writers: a new top-level state entry is added here, or `doctor` lists it as unowned.
+OWNED_STATE_ENTRIES = frozenset({
+    "acknowledged-discoveries.backups", "acknowledged-discoveries.json", "acknowledged-discoveries.lock",
+    "bootstrap-doctor.log", "canary", "checkouts", "console", "dashboard", "dispatch", "herdr",
+    "incoming", "last-skip.json", "last-success.json", "loops", "loops.json", "pause.json",
+    "pull-requests", "rebase", "sessions", "sync-failure.json", "sync-failures.jsonl",
+    "sync-mapping-health.json", "sync.pid", "testing", "token-usage", "worktrees"})
+UNOWNED_STATE_LISTED = 20
+def unowned_state_note(entries, now):
+    """The doctor NOTE listing top-level state entries no command owns, with their ages,
+    or None. `entries` is [(name, mtime)] as a directory listing gives it; nothing is read
+    or deleted here."""
+    # A resume journal `recover` consumes is owned too, whatever the change name.
+    unowned = sorted((name, mtime) for name, mtime in entries
+                     if name not in OWNED_STATE_ENTRIES and not MATERIALIZE_JOURNAL_RE.match(name))
+    if not unowned: return None
+    shown = [f"{name} ({max(0, int((now - mtime) // 86400))} days)" for name, mtime in unowned[:UNOWNED_STATE_LISTED]]
+    more = f", and {len(unowned) - UNOWNED_STATE_LISTED} more" if len(unowned) > UNOWNED_STATE_LISTED else ""
+    return (f"state: {len(unowned)} top-level entr{'y' if len(unowned) == 1 else 'ies'} under .nogging/state/ "
+            f"that no Nogging command owns: {', '.join(shown)}{more}; doctor deletes nothing, "
+            "the manual cleanup is in docs/nogging/failure-recovery.md")
+def host_state_notes():
+    """Read the canonical checkout's state directory once and apply unowned_state_note."""
+    try:
+        entries = [(path.name, path.lstat().st_mtime) for path in (ORCHESTRATOR_HOME / ".nogging/state").iterdir()]
+    except OSError:
+        return []
+    note = unowned_state_note(entries, time.time())
+    return [note] if note else []
+def model_review_notes():
+    try:
+        table = load_model_selection()
+    except RuntimeError:
+        return []   # model_selection_notes already reports an unusable table
+    block = CFG.get("model_selection")
+    days = block.get("review_after_days", MODEL_REVIEW_AFTER_DAYS) if isinstance(block, dict) else MODEL_REVIEW_AFTER_DAYS
+    note = model_review_note(table.get("researched_at"), dt.date.today(), days)
+    return [note] if note else []
 def model_selection_notes():
     """Doctor NOTEs for model-selection table drift (design decision 8). Never a
     FAIL and never a launch-time probe: a Codex table model absent from the
@@ -5725,6 +5903,90 @@ def console_routing_data(api, records, signals):
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
         records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
+def console_ticket_sources(api, records, signals, now_fn):
+    """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
+    ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
+    (a failing call is `beads_unavailable`, never a started server); OpenSpec and `develop` are read
+    from the canonical checkout; nothing here writes."""
+    import console_api_tickets as tickets
+    home = ORCHESTRATOR_HOME
+    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    def bd_json(*args):
+        command = CFG["beads_command"]
+        command = shlex.split(command) if isinstance(command, str) else list(command)
+        argv = [*command, "--readonly", "--sandbox", *args]
+        try:
+            done = subprocess.run(argv, cwd=home, env=env, encoding="utf-8", errors="replace",
+                                  capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            if done.returncode:
+                raise tickets.BeadsUnavailable("bd failed")
+            return json.loads(done.stdout or "null")
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            raise tickets.BeadsUnavailable("bd did not answer") from exc
+    def git_text(*args):
+        done = subprocess.run(["git", "-C", str(home), *args], env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        return done.stdout if done.returncode == 0 else None
+    changes_dir = home / "openspec/changes"
+    def read(path):
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    def changes():
+        try:
+            return [{"name": path.name, "proposal": read(path / "proposal.md"), "tasks": read(path / "tasks.md")}
+                    for path in sorted(changes_dir.iterdir()) if path.is_dir() and path.name != "archive"]
+        except OSError:
+            return []
+    def archived():
+        folder = changes_dir / "archive"
+        try:
+            return sorted(path.name for path in folder.iterdir() if path.is_dir())
+        except OSError:
+            return []
+    def planned_at(name):
+        out = git_text("log", "-1", "--format=%cI", "--", f"openspec/changes/{name}")
+        return out.strip() or None if out is not None else None
+    def on_develop(name):
+        return git_text("cat-file", "-t", f"develop:openspec/changes/{name}/tasks.md") is not None
+    def planning_lock():
+        try:
+            path = Path(canonical_repository_state(ROOT)["locks_dir"]) / "planning.lock"
+            record = json.loads(path.read_text())
+            ttl = float(CFG.get("planning_lock_ttl_seconds", 7200))
+            created = dt.datetime.fromisoformat(str(record["created_at"]).replace("Z", "+00:00"))
+            age = (now_fn() - created).total_seconds()
+            held = isinstance(record, dict) and 0 <= age < ttl and planning_lock_live(record)
+            return {"held": bool(held), "session": record.get("session_name") if held else None}
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            return {"held": False, "session": None}
+    def classify_api(rec):
+        try:
+            return classify_session_detail(rec)
+        except Exception:
+            return {"state": rec.get("state", "unknown"), "source": "record"}
+    def signal_api(rec):
+        try:
+            return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
+        except Exception:
+            return None
+    console = CFG.get("console")
+    return tickets.Sources(
+        beads=lambda: bd_json("list", "--status", "all", "--limit", "0", "--json"),
+        ready=lambda: bd_json("ready", "--limit", "0", "--json"),
+        records=lambda: records, classify=classify_api, latest_signal=signal_api,
+        planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
+        changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
+        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry)
+def console_ticket_data(api, verb, name, records, signals, now_fn):
+    import console_api_tickets as tickets
+    src = console_ticket_sources(api, records, signals, now_fn)
+    if verb == "tickets":
+        return tickets.tickets_data(src)
+    if verb == "ticket":
+        return tickets.ticket_data(src, name)
+    return tickets.roadmap_data(src)
 def installed_nogging_version():
     """Nogging's version: its own package.json in Nogging's checkout, else the version the
     installer recorded in .nogging/config.json. An installed repository has no Nogging
@@ -5784,6 +6046,20 @@ def _console_api_command(verb, name=None, lines=None):
                                  redact, signals.scrub_secrets, now_fn)
     elif verb == "routing":
         data = console_routing_data(api, records, signals)
+    elif verb in ("tickets", "ticket", "roadmap"):
+        import console_api_tickets as tickets
+        if verb == "ticket" and not name:
+            raise ValueError("nogg api ticket requires a ticket id")
+        try:
+            data = console_ticket_data(api, verb, name, records, signals, now_fn)
+        except tickets.UnknownTicket:
+            print(json.dumps(api.envelope(error=tickets.error_document("unknown_ticket", "no ticket has that id"),
+                                          now=now_fn), ensure_ascii=False))
+            return 1
+        except tickets.BeadsUnavailable:
+            print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb in ("session", "output"):
         if not name:
             raise ValueError(f"nogg api {verb} requires a session name")
@@ -6823,7 +7099,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     This function performs NO Beads mutation. The only `bd` call it makes is
     the read-only `bd show` inside bead_records(); it never claims, starts, or
     otherwise changes a Bead. Claiming stays a deliberate in-session action
-    the operator directs (see .nogging/session-launch-prompt.md)."""
+    the operator directs (see .nogging/launch-prompts/)."""
     loop = loop_launch_request(
         role, loop, bead=bead, cwd=cwd, profile=profile, prompt=prompt, full_access=full_access,
         resume=resume, planning_id=planning_id, description=description,
@@ -12438,7 +12714,10 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(persona_mismatch_notes())
     notes.extend(launch_profile_notes())
     notes.extend(supervised_launch_permission_notes())
+    notes.extend(local_permission_audit_notes())
     notes.extend(model_selection_notes())
+    notes.extend(model_review_notes())
+    notes.extend(host_state_notes())
     notes.extend(blocked_running_sessions_notes())
     notes.extend(usage_collection_notes())
     try:
@@ -13295,7 +13574,7 @@ def main():
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs")
+    api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs, ticket id for the ticket verb")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
@@ -13587,7 +13866,8 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing"):
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
+                                                  "tickets", "ticket", "roadmap"):
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
