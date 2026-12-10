@@ -158,7 +158,7 @@
   Tests: small the dashboard security, model and shell unit files unchanged; "no token is ever printed or logged"; "a wrong host or origin is refused" (relates to the open `chore/dashboard-host-test` fix: do not change that case); medium the CLI bind refusals, pairing mint, redeem and replay refused, "a Lead cannot mint or disable", one test stage with its record, the nightly failure.
   Check: scripts/dashboard.test.sh; scripts/dashboard-server.test.sh; scripts/nogg-test.test.sh; scripts/nogg-test-nightly.test.sh; scripts/nogg-test-report.test.sh; scripts/doctor-ci-check.test.sh; scripts/herdr-stub.test.sh. Branch feat/test-slimming.
 
-- [ ] TASK-TSL-011 [standard] [~0 loc: test removal; about 1,800 test lines] Documentation tests check only the planning order, the launch prompts and the security statements; other wording tests go.
+- [x] TASK-TSL-011 [standard] [~0 loc: test removal; about 1,800 test lines] Documentation tests check only the planning order, the launch prompts and the security statements; other wording tests go.
   Per design Decisions 2 (rule 4), 7 and 11. Owns:
   - to delete: `acceptance.test.sh` (the CI `acceptance` job runs the same command), `installation-docs`, `readme-structure`, `changelog-format`, `docs-herdr-foreign-note`, `cutover-checklist`, `loop-docs`, `install-surface-consistency`, `planning-docs` and `nogging-identity`;
   - to trim: `commands`, `docs-site`, `runtime-guidance-docs`, `legal`, `public-tree`, `package-publication`, `ci-security-gates`, `task-sizing`, `run-quiet` and `release-check` (all `.test.sh`).
