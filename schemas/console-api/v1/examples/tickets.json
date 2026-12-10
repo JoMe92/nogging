@@ -1,0 +1,106 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-10T12:00:00Z",
+  "data": {
+    "tickets": [
+      {
+        "id": "SPEC-ab12",
+        "title": "Title of SPEC-ab12",
+        "status": "open",
+        "priority": 2,
+        "type": "task",
+        "labels": [
+          "nogg:change:board-filters"
+        ],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": "board-filters",
+        "task_id": null,
+        "stage": "plan-review"
+      },
+      {
+        "id": "SPEC-e002",
+        "title": "Title of SPEC-e002",
+        "status": "in_progress",
+        "priority": 2,
+        "type": "task",
+        "labels": [
+          "openspec:change:board-filters",
+          "openspec:task:TASK-BF-002"
+        ],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 1,
+        "kind": "execution",
+        "change": "board-filters",
+        "task_id": "TASK-BF-002",
+        "stage": null
+      },
+      {
+        "id": "SPEC-ef56",
+        "title": "Title of SPEC-ef56",
+        "status": "open",
+        "priority": 2,
+        "type": "task",
+        "labels": [],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": null,
+        "task_id": null,
+        "stage": "planning"
+      },
+      {
+        "id": "SPEC-kl12",
+        "title": "Title of SPEC-kl12",
+        "status": "open",
+        "priority": 2,
+        "type": "task",
+        "labels": [
+          "nogg:change:released-two"
+        ],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": "released-two",
+        "task_id": null,
+        "stage": "review"
+      },
+      {
+        "id": "SPEC-mn34",
+        "title": "Title of SPEC-mn34",
+        "status": "closed",
+        "priority": 2,
+        "type": "task",
+        "labels": [],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": null,
+        "task_id": null,
+        "stage": "done"
+      }
+    ],
+    "planning_lock": {
+      "held": true,
+      "owner": "plan-console-stage-two"
+    },
+    "settings": {
+      "max_leads": 5,
+      "lead_access": "default",
+      "planning_access": "default"
+    },
+    "settings_invalid": [],
+    "live_leads": 1
+  }
+}

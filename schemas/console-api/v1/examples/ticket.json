@@ -1,0 +1,111 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-10T12:00:00Z",
+  "data": {
+    "id": "SPEC-ab12",
+    "title": "Title of SPEC-ab12",
+    "status": "open",
+    "priority": 2,
+    "type": "task",
+    "labels": [
+      "nogg:change:board-filters"
+    ],
+    "parent": null,
+    "ready": false,
+    "blocker_count": 0,
+    "dependent_count": 0,
+    "kind": "ticket",
+    "change": "board-filters",
+    "task_id": null,
+    "stage": "plan-review",
+    "description": "desc\nline two  [31m red",
+    "description_truncated": false,
+    "notes": "A note mentioning <address> and more.",
+    "notes_truncated": false,
+    "created_at": "2026-11-10T12:00:00Z",
+    "updated_at": "2026-12-09T12:00:00Z",
+    "closed_at": null,
+    "dependencies": [],
+    "dependents": [],
+    "parent_ticket": null,
+    "children": [],
+    "plan": {
+      "change": "board-filters",
+      "on_develop": true,
+      "tasks": [
+        {
+          "id": "TASK-BF-001",
+          "done": true,
+          "text": "Filters narrow the board.",
+          "tier": "standard",
+          "security": true,
+          "size": 750,
+          "bead_id": "SPEC-e001",
+          "bead_status": "closed"
+        },
+        {
+          "id": "TASK-BF-002",
+          "done": false,
+          "text": "A saved filter survives a reload.",
+          "tier": "complex",
+          "security": false,
+          "size": 800,
+          "bead_id": "SPEC-e002",
+          "bead_status": "in_progress"
+        },
+        {
+          "id": "TASK-BF-003",
+          "done": false,
+          "text": "A third task.",
+          "tier": "fast",
+          "security": false,
+          "size": null,
+          "bead_id": "SPEC-e003",
+          "bead_status": "open"
+        }
+      ],
+      "planners": [],
+      "release": null
+    },
+    "progress": {
+      "beads": [
+        {
+          "bead_id": "SPEC-e001",
+          "task_id": "TASK-BF-001",
+          "title": "Title of SPEC-e001",
+          "status": "closed",
+          "ready": false,
+          "sessions": [],
+          "signal": null
+        },
+        {
+          "bead_id": "SPEC-e002",
+          "task_id": "TASK-BF-002",
+          "title": "Title of SPEC-e002",
+          "status": "in_progress",
+          "ready": false,
+          "sessions": [
+            {
+              "name": "lead-spec-e002",
+              "role": "lead",
+              "status": "working",
+              "lifecycle_state": "running",
+              "started_at": "2026-12-09T12:00:00Z",
+              "ended_at": null
+            }
+          ],
+          "signal": null
+        },
+        {
+          "bead_id": "SPEC-e003",
+          "task_id": "TASK-BF-003",
+          "title": "Title of SPEC-e003",
+          "status": "open",
+          "ready": true,
+          "sessions": [],
+          "signal": null
+        }
+      ]
+    }
+  }
+}

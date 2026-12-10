@@ -5,6 +5,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_watch_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_detail_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -101,3 +102,78 @@ PY
   python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["models"] == {} and d["routing_file"]["status"] == "invalid", d' "$(routing)"
 )
 echo "ok   - nogg api routing: absent, present and invalid routing files, missing model table"
+
+# `nogg api tickets|ticket|roadmap` in a temporary repository with a stub `bd` (TASK-TKT-001): the
+# documents satisfy their schemas, every `bd` call is read-only with Dolt auto-start off, a Dolt that is
+# down is `beads_unavailable` and changes nothing, and an unknown ticket is an error.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/ctickets.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin" "$work/openspec/changes/board-filters"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  printf '## Why\n\nThe board needs filters. More.\n' >"$work/openspec/changes/board-filters/proposal.md"
+  printf -- '- [ ] TASK-BF-001 [standard] Filters narrow the board.\n' >"$work/openspec/changes/board-filters/tasks.md"
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "${BEADS_DOLT_AUTO_START-unset}" "$*" >>"$STUB_LOG"
+[[ -z "${STUB_DOWN-}" ]] || { echo "dial tcp 127.0.0.1:3307: connect: connection refused" >&2; exit 1; }
+[[ "$1" == "--readonly" && "$2" == "--sandbox" ]] || { echo "unexpected: $*" >&2; exit 3; }
+case "$3" in
+  list) cat "$STUB_BEADS" ;;
+  ready) echo '[{"id":"SPEC-ab12"}]' ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd"
+  cat >"$work/beads.json" <<'JSON'
+[{"id":"SPEC-ab12","title":"A human ticket","status":"open","priority":2,"issue_type":"feature","owner":"someone@example.org","created_by":"Some Person","notes":"mail someone@example.org","labels":["nogg:change:board-filters"]},
+ {"id":"SPEC-e001","title":"TASK-BF-001: first","status":"in_progress","priority":2,"issue_type":"task","assignee":"Some Person","labels":["openspec:change:board-filters","openspec:task:TASK-BF-001"]}]
+JSON
+  git init -q "$work"
+  export STUB_LOG="$work/bd.log" STUB_BEADS="$work/beads.json" PATH="$work/bin:$PATH"
+  api() { (cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api "$@"); }
+  python3 - "$here" "$(api tickets)" "$(api ticket SPEC-ab12)" "$(api roadmap)" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+for verb, raw in zip(("tickets", "ticket", "roadmap"), sys.argv[2:]):
+    schema = json.loads((here.parent / f"schemas/console-api/v1/{verb}.schema.json").read_text())
+    doc = json.loads(raw)
+    assert "error" not in doc, doc
+    assert helpers.validate_subset(doc, schema, schema), (verb, raw)
+    assert "someone@example.org" not in raw and "Some Person" not in raw, raw
+ticket = json.loads(sys.argv[3])["data"]
+assert ticket["stage"] == "none" and "<address>" in ticket["notes"], ticket
+assert [c["name"] for c in json.loads(sys.argv[4])["data"]["changes"]] == ["board-filters"]
+PY
+  grep -q . "$work/bd.log"
+  ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
+  : >"$work/bd.log"
+  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  set +e
+  out="$(STUB_DOWN=1 api tickets)"
+  code=$?
+  set -e
+  [[ "$code" -eq 1 ]]
+  python3 -c 'import json,sys; assert json.loads(sys.argv[1])["error"]["code"] == "beads_unavailable", sys.argv[1]' "$out"
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)" == "$before" ]]
+  ! grep -q -e 'dolt' "$work/bd.log"
+  set +e
+  out="$(api ticket SPEC-nope)"
+  code=$?
+  set -e
+  [[ "$code" -eq 1 ]]
+  python3 -c 'import json,sys; assert json.loads(sys.argv[1])["error"]["code"] == "unknown_ticket", sys.argv[1]' "$out"
+)
+echo "ok   - nogg api tickets, ticket, roadmap: schemas, read-only bd, beads_unavailable, unknown ticket"

@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api roadmap",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "changes",
+        "archived"
+      ],
+      "properties": {
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "summary",
+              "state",
+              "tasks_done",
+              "tasks_total",
+              "linked_tickets",
+              "planned_at",
+              "tasks"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "done"
+                ]
+              },
+              "tasks_done": {
+                "type": "integer"
+              },
+              "tasks_total": {
+                "type": "integer"
+              },
+              "linked_tickets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "planned_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/task"
+                }
+              }
+            }
+          }
+        },
+        "archived": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "date"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "done",
+        "text",
+        "tier",
+        "security",
+        "size",
+        "bead_id",
+        "bead_status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "security": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bead_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bead_status": {
+          "oneOf": [
+            {
+              "enum": [
+                "open",
+                "in_progress",
+                "blocked",
+                "deferred",
+                "closed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -24,6 +24,7 @@ module.exports = {
     'scripts/lib/console_api_watch.py',
     'scripts/lib/console_api_detail.py',
     'scripts/lib/console_api_routing.py',
+    'scripts/lib/console_api_tickets.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/dashboard_cache.py',

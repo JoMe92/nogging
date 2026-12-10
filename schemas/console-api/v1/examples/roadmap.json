@@ -1,0 +1,121 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-10T12:00:00Z",
+  "data": {
+    "changes": [
+      {
+        "name": "board-filters",
+        "summary": "The board needs filters so that a person finds work fast.",
+        "state": "open",
+        "tasks_done": 1,
+        "tasks_total": 3,
+        "linked_tickets": [
+          "SPEC-ab12"
+        ],
+        "planned_at": "2026-12-10T09:00:00Z",
+        "tasks": [
+          {
+            "id": "TASK-BF-001",
+            "done": true,
+            "text": "Filters narrow the board.",
+            "tier": "standard",
+            "security": true,
+            "size": 750,
+            "bead_id": "SPEC-e001",
+            "bead_status": "closed"
+          },
+          {
+            "id": "TASK-BF-002",
+            "done": false,
+            "text": "A saved filter survives a reload.",
+            "tier": "complex",
+            "security": false,
+            "size": 800,
+            "bead_id": "SPEC-e002",
+            "bead_status": "in_progress"
+          },
+          {
+            "id": "TASK-BF-003",
+            "done": false,
+            "text": "A third task.",
+            "tier": "fast",
+            "security": false,
+            "size": null,
+            "bead_id": "SPEC-e003",
+            "bead_status": "open"
+          }
+        ]
+      },
+      {
+        "name": "released-one",
+        "summary": "One.",
+        "state": "open",
+        "tasks_done": 1,
+        "tasks_total": 2,
+        "linked_tickets": [
+          "SPEC-ij90"
+        ],
+        "planned_at": "2026-12-08T10:00:00Z",
+        "tasks": [
+          {
+            "id": "TASK-RL-001",
+            "done": true,
+            "text": "Done one.",
+            "tier": "standard",
+            "security": false,
+            "size": null,
+            "bead_id": "SPEC-r001",
+            "bead_status": "closed"
+          },
+          {
+            "id": "TASK-RL-002",
+            "done": false,
+            "text": "Open two.",
+            "tier": "standard",
+            "security": false,
+            "size": null,
+            "bead_id": "SPEC-r002",
+            "bead_status": "open"
+          }
+        ]
+      },
+      {
+        "name": "released-two",
+        "summary": "Two.",
+        "state": "done",
+        "tasks_done": 1,
+        "tasks_total": 1,
+        "linked_tickets": [
+          "SPEC-kl12"
+        ],
+        "planned_at": "2026-12-09T10:00:00Z",
+        "tasks": [
+          {
+            "id": "TASK-RT-001",
+            "done": true,
+            "text": "Done.",
+            "tier": "standard",
+            "security": false,
+            "size": null,
+            "bead_id": "SPEC-r003",
+            "bead_status": "closed"
+          }
+        ]
+      }
+    ],
+    "archived": [
+      {
+        "name": "old-13",
+        "date": "2026-11-13"
+      },
+      {
+        "name": "old-12",
+        "date": "2026-11-12"
+      },
+      {
+        "name": "old-11",
+        "date": "2026-11-11"
+      }
+    ]
+  }
+}

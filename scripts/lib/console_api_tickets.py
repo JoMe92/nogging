@@ -1,0 +1,577 @@
+"""`nogg api tickets`, `ticket` and `roadmap`: the read-only board, one ticket and the roadmap.
+
+Design Decisions 1 to 3 of `console-tickets`. Like the other `console_api_*` modules this one
+imports nothing from scripts/nogg: the CLI hands in every reader (the Beads answers, the session
+records with their live status, the planning lock, the configuration, the OpenSpec tree, the
+`develop` ref and the clock), so the data contract stays testable and nothing here can write.
+
+Privacy: no answer carries a field that names a person (owner, creator, assignee, closer or any
+actor); every free-text field goes through the redactor and the secret scrubber, loses its control
+characters except line breaks, and has every email address replaced by `<address>`.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from console_api import clean, session_entry as _session_entry
+
+BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+LINE_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f  ]")
+STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
+ACTIVE_STATES = frozenset({"starting", "running", "idle"})
+CLOSED_WINDOW = timedelta(days=14)
+CLOSED_LIMIT = 100
+FIELD_LIMIT = 16 * 1024
+ARCHIVED_LIMIT = 10
+SUMMARY_LIMIT = 300
+TASK_LIMIT = 200
+DEFAULT_MAX_LEADS = 5
+ACCESS_VALUES = ("default", "full-access")
+LINK_PREFIX = "nogg:change:"
+CHANGE_PREFIX = "openspec:change:"
+TASK_PREFIX = "openspec:task:"
+FOLLOWUP = "openspec:followup"
+TASK_LINE = re.compile(r"^- \[(?P<mark>[ xX])\] (?P<id>TASK-[A-Z0-9]+-\d+)\b(?P<rest>.*)$")
+TAG = re.compile(r"\[([^\]\n]{1,40})\]")
+SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")
+TIERS = frozenset({"fast", "routine", "standard", "complex"})
+ARCHIVE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+)$")
+
+
+class BeadsUnavailable(Exception):
+    """Beads did not answer (Dolt down, `bd` missing or failing). Never starts anything."""
+
+
+class UnknownTicket(Exception):
+    """An unknown or malformed ticket id."""
+
+
+@dataclass
+class Sources:
+    """Everything the verbs read. A reader that cannot answer raises; nothing here writes."""
+    beads: Callable[[], list]                       # `bd list --status all --limit 0 --json`
+    ready: Callable[[], list]                       # `bd ready --json`
+    records: Callable[[], list]                     # session records of this checkout
+    classify: Callable[[dict], dict]                # live classification of one record
+    latest_signal: Callable[[dict], dict | None]    # newest done/blocked signal of one record
+    planning_lock: Callable[[], dict]               # {"held": bool, "owner": str | None}
+    console_config: Callable[[], dict]              # the `console` object of the configuration
+    changes: Callable[[], list]                     # [{name, proposal, tasks}] without archive/
+    planned_at: Callable[[str], str | None]         # newest planning commit time of a change
+    on_develop: Callable[[str], bool]               # the change exists on local `develop`
+    archived: Callable[[], list]                    # archive directory names
+    redact: Callable[[str], str]
+    scrub_secrets: Callable[[str], str]
+    now: Callable[[], datetime] = field(default_factory=lambda: (lambda: datetime.now(timezone.utc)))
+    session_entry: Callable[..., dict] = field(default_factory=lambda: _session_entry)
+
+
+# --- text ---------------------------------------------------------------------------------
+
+def line(value: Any, src: Sources, limit: int = 300) -> str | None:
+    """One line: addresses replaced, redacted, scrubbed, whitespace and controls flattened."""
+    if not isinstance(value, str):
+        return None
+    return clean(EMAIL.sub("<address>", value[:limit * 4]), src.redact, src.scrub_secrets, limit=limit)
+
+
+def text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> str | None:
+    """Multi-line text: line breaks stay, every other control character goes."""
+    if not isinstance(value, str):
+        return None
+    value = EMAIL.sub("<address>", value[:limit * 4].replace("\r\n", "\n").replace("\r", "\n"))
+    value = src.scrub_secrets(src.redact(value))
+    value = LINE_CONTROL.sub(" ", value.replace("\t", " "))
+    return value[:limit]
+
+
+def tail_text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> tuple[str | None, bool]:
+    """The last `limit` bytes of `value`, cleaned; the flag says that something was cut."""
+    if not isinstance(value, str):
+        return None, False
+    raw = value.encode("utf-8", "replace")
+    cut = len(raw) > limit
+    if cut:
+        raw = raw[-limit:]
+    return text(raw.decode("utf-8", "ignore"), src, limit), cut
+
+
+def head_text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> tuple[str | None, bool]:
+    if not isinstance(value, str):
+        return None, False
+    raw = value.encode("utf-8", "replace")
+    cut = len(raw) > limit
+    return text(raw[:limit].decode("utf-8", "ignore"), src, limit), cut
+
+
+# --- Beads --------------------------------------------------------------------------------
+
+def _labels(bead: dict) -> list[str]:
+    raw = bead.get("labels")
+    return [item for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
+
+
+def kind_of(bead: dict) -> str:
+    """`execution` for a Bead that carries a planned task, else a human `ticket`."""
+    for label in _labels(bead):
+        if label.startswith(TASK_PREFIX) or label == FOLLOWUP or label.startswith(FOLLOWUP + ":"):
+            return "execution"
+    return "ticket"
+
+
+def task_id_of(bead: dict) -> str | None:
+    for label in _labels(bead):
+        if label.startswith(TASK_PREFIX):
+            return label[len(TASK_PREFIX):] or None
+    return None
+
+
+def link_of(bead: dict) -> str | None:
+    """The change a human ticket is linked to (label `nogg:change:<change>`)."""
+    found = [label[len(LINK_PREFIX):] for label in _labels(bead) if label.startswith(LINK_PREFIX)]
+    found = [name for name in found if CHANGE_NAME.fullmatch(name)]
+    return sorted(found)[-1] if found else None
+
+
+def change_of(bead: dict) -> str | None:
+    """The change of an execution Bead (label `openspec:change:<change>`)."""
+    for label in _labels(bead):
+        if label.startswith(CHANGE_PREFIX):
+            return label[len(CHANGE_PREFIX):] or None
+    return None
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if moment else None
+
+
+@dataclass
+class Graph:
+    """The Beads of one read, indexed once."""
+    beads: dict[str, dict] = field(default_factory=dict)
+    ready: set[str] = field(default_factory=set)
+    blockers: dict[str, list[str]] = field(default_factory=dict)    # id -> ids it waits on
+    dependents: dict[str, list[str]] = field(default_factory=dict)  # id -> ids waiting on it
+    children: dict[str, list[str]] = field(default_factory=dict)
+    by_change: dict[str, list[str]] = field(default_factory=dict)
+    by_task: dict[str, list[str]] = field(default_factory=dict)
+    linked: dict[str, list[str]] = field(default_factory=dict)      # change -> human tickets
+
+    def status(self, identifier: str) -> str | None:
+        bead = self.beads.get(identifier)
+        return bead.get("status") if bead else None
+
+    def open_count(self, identifiers: list[str]) -> int:
+        return sum(1 for item in identifiers if self.status(item) not in (None, "closed"))
+
+
+def build_graph(beads: Any, ready: Any) -> Graph:
+    if not isinstance(beads, list):
+        raise BeadsUnavailable("beads answered with something other than a list")
+    graph = Graph()
+    for bead in beads:
+        if isinstance(bead, dict) and isinstance(bead.get("id"), str) and BEAD_ID.fullmatch(bead["id"]):
+            graph.beads[bead["id"]] = bead
+    for item in ready if isinstance(ready, list) else ():
+        identifier = item.get("id") if isinstance(item, dict) else item
+        if isinstance(identifier, str):
+            graph.ready.add(identifier)
+    for identifier, bead in graph.beads.items():
+        for dep in bead.get("dependencies") or ():
+            if not isinstance(dep, dict) or dep.get("type", "blocks") != "blocks":
+                continue
+            target = dep.get("depends_on_id")
+            if isinstance(target, str) and target in graph.beads:
+                graph.blockers.setdefault(identifier, []).append(target)
+                graph.dependents.setdefault(target, []).append(identifier)
+        parent = bead.get("parent")
+        if isinstance(parent, str) and parent in graph.beads:
+            graph.children.setdefault(parent, []).append(identifier)
+        if kind_of(bead) == "execution":
+            change = change_of(bead)
+            if change:
+                graph.by_change.setdefault(change, []).append(identifier)
+            task = task_id_of(bead)
+            if task:
+                graph.by_task.setdefault(task, []).append(identifier)
+        else:
+            link = link_of(bead)
+            if link:
+                graph.linked.setdefault(link, []).append(identifier)
+    for table in (graph.by_change, graph.by_task, graph.linked):
+        for ids in table.values():
+            ids.sort()
+    return graph
+
+
+def planner_prefix(identifier: str) -> str:
+    return f"ticket-{identifier.lower()}"
+
+
+def is_planner_of(record: dict, identifier: str) -> bool:
+    planning = record.get("planning_id")
+    if record.get("role") != "planning" or not isinstance(planning, str):
+        return False
+    base = planner_prefix(identifier)
+    return planning == base or re.fullmatch(re.escape(base) + r"-r\d+", planning) is not None
+
+
+def _live(record: dict) -> bool:
+    return record.get("state") in ACTIVE_STATES
+
+
+def release_record(bead: dict, src: Sources) -> dict | None:
+    """The release record `nogg ticket release` writes into the Bead's `nogg_release` metadata."""
+    metadata = bead.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            metadata = None
+    raw = metadata.get("nogg_release") if isinstance(metadata, dict) else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = {"at": raw}
+    if not isinstance(raw, dict):
+        return None
+    # `who` names an actor: it is never returned.
+    return {"at": line(raw.get("at") or raw.get("time"), src, 50),
+            "plan_commit": line(raw.get("plan_commit") or raw.get("commit"), src, 64)}
+
+
+def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Callable[[str], bool],
+                 has_release: bool) -> str | None:
+    """The stage of a human ticket, derived from facts on every read (design Decision 1)."""
+    if kind_of(bead) == "execution":
+        return None
+    if bead.get("status") == "closed":
+        return "done"
+    identifier = bead["id"]
+    link = link_of(bead)
+    members = graph.by_change.get(link, []) if link else []
+    if has_release and link:
+        return "in-work" if graph.open_count(members) else "review"
+    if link and members and on_develop(link):
+        return "plan-review"
+    planners = [rec for rec in records if isinstance(rec, dict) and is_planner_of(rec, identifier)]
+    if any(_live(rec) for rec in planners):
+        return "planning"
+    return "planner-ended" if planners else "none"
+
+
+def _entry(identifier: str, graph: Graph, stages: dict[str, str | None], src: Sources) -> dict[str, Any]:
+    bead = graph.beads[identifier]
+    kind = kind_of(bead)
+    return {
+        "id": identifier,
+        "title": line(bead.get("title"), src, 300),
+        "status": bead.get("status") if bead.get("status") in STATUSES else "open",
+        "priority": bead.get("priority") if isinstance(bead.get("priority"), int) and not isinstance(bead.get("priority"), bool) else None,
+        "type": line(bead.get("issue_type"), src, 40),
+        "labels": [item for item in (line(label, src, 120) for label in _labels(bead)) if item][:40],
+        "parent": bead.get("parent") if isinstance(bead.get("parent"), str) and bead["parent"] in graph.beads else None,
+        "ready": identifier in graph.ready,
+        "blocker_count": graph.open_count(graph.blockers.get(identifier, [])),
+        "dependent_count": graph.open_count(graph.dependents.get(identifier, [])),
+        "kind": kind,
+        "change": line(change_of(bead) if kind == "execution" else link_of(bead), src, 120),
+        "task_id": line(task_id_of(bead), src, 80),
+        "stage": stages.get(identifier),
+    }
+
+
+def _listed(graph: Graph, now: datetime) -> list[str]:
+    """Every Bead that is not closed plus the newest closed within the window, at most 100."""
+    open_ids = sorted(i for i, b in graph.beads.items() if b.get("status") != "closed")
+    closed = []
+    for identifier, bead in graph.beads.items():
+        if bead.get("status") != "closed":
+            continue
+        moment = _parse_time(bead.get("closed_at")) or _parse_time(bead.get("updated_at"))
+        if moment is not None and now - moment <= CLOSED_WINDOW:
+            closed.append((moment, identifier))
+    closed.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return open_ids + [identifier for _, identifier in closed[:CLOSED_LIMIT]]
+
+
+def _settings(config: dict) -> tuple[dict[str, Any], list[str]]:
+    config = config if isinstance(config, dict) else {}
+    invalid = []
+    leads = config.get("max_leads", DEFAULT_MAX_LEADS)
+    if isinstance(leads, bool) or not isinstance(leads, int) or not 1 <= leads <= 5:
+        invalid.append("max_leads")
+        leads = DEFAULT_MAX_LEADS
+    settings = {"max_leads": leads}
+    for key in ("lead_access", "planning_access"):
+        value = config.get(key, "default")
+        if value not in ACCESS_VALUES:
+            invalid.append(key)
+            value = "default"
+        settings[key] = value
+    return settings, invalid
+
+
+def _stages(graph: Graph, records: list[dict], src: Sources) -> dict[str, str | None]:
+    cache: dict[str, bool] = {}
+
+    def developed(name: str) -> bool:
+        if name not in cache:
+            try:
+                cache[name] = bool(src.on_develop(name))
+            except Exception:
+                cache[name] = False
+        return cache[name]
+
+    stages = {}
+    for identifier, bead in graph.beads.items():
+        if kind_of(bead) == "ticket":
+            stages[identifier] = derive_stage(bead, graph, records, developed,
+                                              release_record(bead, src) is not None)
+    return stages
+
+
+def _records(src: Sources) -> list[dict]:
+    return [rec for rec in src.records() if isinstance(rec, dict) and rec.get("name")]
+
+
+def tickets_data(src: Sources) -> dict[str, Any]:
+    """The `data` of `nogg api tickets`."""
+    graph = build_graph(src.beads(), src.ready())
+    records = _records(src)
+    stages = _stages(graph, records, src)
+    now = src.now().astimezone(timezone.utc)
+    lock = src.planning_lock() or {}
+    settings, invalid = _settings(src.console_config())
+    return {
+        "tickets": [_entry(identifier, graph, stages, src) for identifier in _listed(graph, now)],
+        "planning_lock": {"held": bool(lock.get("held")),
+                          "owner": line(lock.get("owner"), src, 120) if lock.get("held") else None},
+        "settings": settings,
+        "settings_invalid": invalid,
+        "live_leads": sum(1 for rec in records if rec.get("role") == "lead" and _live(rec)),
+    }
+
+
+# --- roadmap ------------------------------------------------------------------------------
+
+def first_sentence(value: str, limit: int) -> str:
+    value = " ".join(value.split())
+    match = re.search(r"(?<=[.!?])\s", value)
+    if match:
+        value = value[:match.start()]
+    return value[:limit].rstrip()
+
+
+def proposal_summary(proposal: Any) -> str:
+    """The first sentence of the proposal's `## Why`, at most 300 characters."""
+    if not isinstance(proposal, str):
+        return ""
+    found = re.search(r"^##\s+Why\s*$", proposal, re.M)
+    if not found:
+        return ""
+    body = proposal[found.end():]
+    following = re.search(r"^##\s", body, re.M)
+    body = body[:following.start()] if following else body
+    paragraph = next((p for p in re.split(r"\n\s*\n", body.strip()) if p.strip()), "")
+    return first_sentence(paragraph, SUMMARY_LIMIT)
+
+
+def parse_tasks(tasks_md: Any) -> list[dict[str, Any]]:
+    """Task lines of tasks.md: id, done mark, tags and the first sentence of the text."""
+    if not isinstance(tasks_md, str):
+        return []
+    tasks = []
+    for raw in tasks_md.splitlines():
+        match = TASK_LINE.match(raw)
+        if not match:
+            continue
+        rest, tags, size, tier, security = match.group("rest").strip(), [], None, None, False
+        while True:
+            tag = re.match(r"^\[([^\]\n]{1,40})\]\s*", rest)
+            if not tag:
+                break
+            label = tag.group(1).strip()
+            sized = SIZE_TAG.match(label)
+            if sized:
+                size = int(sized.group(1))
+            elif label == "security":
+                security = True
+            elif label in TIERS:
+                tier = label
+            tags.append(label)
+            rest = rest[tag.end():]
+        tasks.append({"id": match.group("id"), "done": match.group("mark") != " ",
+                      "text": first_sentence(rest, TASK_LIMIT), "tier": tier, "security": security,
+                      "size": size})
+    return tasks
+
+
+def _task_bead(graph: Graph, task_id: str, change: str) -> str | None:
+    candidates = graph.by_task.get(task_id, [])
+    exact = [i for i in candidates if change_of(graph.beads[i]) == change]
+    pick = exact or candidates
+    return pick[0] if pick else None
+
+
+def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True) -> dict[str, Any]:
+    name = item["name"]
+    tasks, mapped = [], []
+    for task in parse_tasks(item.get("tasks")):
+        bead_id = _task_bead(graph, task["id"], name)
+        bead = graph.beads.get(bead_id) if bead_id else None
+        if bead_id:
+            mapped.append(bead_id)
+        tasks.append({"id": task["id"], "done": task["done"] or (bead or {}).get("status") == "closed",
+                      "text": line(task["text"], src, TASK_LIMIT), "tier": task["tier"],
+                      "security": task["security"], "size": task["size"],
+                      "bead_id": bead_id, "bead_status": (bead or {}).get("status")})
+    done = bool(mapped) and all(graph.status(i) == "closed" for i in mapped)
+    entry = {"name": line(name, src, 120), "summary": line(proposal_summary(item.get("proposal")), src, SUMMARY_LIMIT) or "",
+             "state": "done" if done else "open",
+             "tasks_done": sum(1 for t in tasks if t["done"]), "tasks_total": len(tasks),
+             "linked_tickets": [identifier for identifier in graph.linked.get(name, [])
+                                if graph.status(identifier) is not None],
+             "planned_at": None}
+    if with_tasks:
+        entry["tasks"] = tasks
+    return entry
+
+
+def roadmap_data(src: Sources) -> dict[str, Any]:
+    """The `data` of `nogg api roadmap`."""
+    graph = build_graph(src.beads(), src.ready())
+    entries = []
+    for item in src.changes():
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
+            continue
+        entry = change_entry(item, graph, src)
+        try:
+            planned = _parse_time(src.planned_at(item["name"]))
+            entry["planned_at"] = _iso(planned)
+        except Exception:
+            entry["planned_at"] = None
+        entries.append(entry)
+    entries.sort(key=lambda e: e["planned_at"] or "", reverse=True)
+    entries.sort(key=lambda e: e["state"] == "done")
+    archived = []
+    for name in src.archived():
+        match = ARCHIVE_NAME.match(name) if isinstance(name, str) else None
+        if match:
+            archived.append({"name": line(match.group(2), src, 120), "date": match.group(1)})
+    archived.sort(key=lambda a: (a["date"], a["name"]), reverse=True)
+    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT]}
+
+
+# --- one ticket ---------------------------------------------------------------------------
+
+def _related(identifiers: list[str], graph: Graph, src: Sources) -> list[dict[str, Any]]:
+    return [{"id": i, "title": line(graph.beads[i].get("title"), src, 300),
+             "status": graph.status(i) if graph.status(i) in STATUSES else "open"}
+            for i in sorted(set(identifiers)) if i in graph.beads]
+
+
+def _live_entry(rec: dict, src: Sources) -> dict[str, Any]:
+    try:
+        classification = src.classify(rec) or {}
+    except Exception:
+        classification = {"state": rec.get("state", "unknown"), "source": "record"}
+    try:
+        signal = src.latest_signal(rec)
+    except Exception:
+        signal = None
+    full = src.session_entry(rec, classification, signal, src.redact, src.scrub_secrets)
+    return {"name": full.get("name"), "role": full.get("role"), "status": full.get("status"),
+            "lifecycle_state": full.get("lifecycle_state"), "started_at": full.get("started_at"),
+            "ended_at": full.get("ended_at")}
+
+
+def _signal(rec: dict, src: Sources) -> dict[str, Any] | None:
+    try:
+        signal = src.latest_signal(rec)
+    except Exception:
+        signal = None
+    if not isinstance(signal, dict) or signal.get("event") not in ("done", "blocked"):
+        return None
+    return {"event": signal["event"], "session": line(rec.get("name"), src, 120),
+            "excerpt": line((signal.get("excerpt") or "").splitlines()[0] if signal.get("excerpt") else None, src, 300),
+            "at": line(signal.get("ts") or signal.get("at"), src, 50)}
+
+
+def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Sources) -> tuple[dict, dict]:
+    identifier = bead["id"]
+    link = link_of(bead)
+    planners = sorted((rec for rec in records if is_planner_of(rec, identifier)),
+                      key=lambda rec: (rec.get("started_at") or "", rec["name"]))
+    release = release_record(bead, src)
+    tasks, change_beads = [], []
+    if link:
+        item = next((c for c in src.changes() if isinstance(c, dict) and c.get("name") == link), None)
+        if item is not None:
+            tasks = change_entry(item, graph, src)["tasks"]
+        change_beads = graph.by_change.get(link, [])
+    try:
+        developed = bool(link and src.on_develop(link))
+    except Exception:
+        developed = False
+    plan = {"change": link, "on_develop": developed, "tasks": tasks,
+            "planners": [_live_entry(rec, src) for rec in planners], "release": release}
+    progress = []
+    for bead_id in change_beads:
+        member = graph.beads[bead_id]
+        leads = sorted((rec for rec in records if rec.get("role") == "lead" and rec.get("bead_id") == bead_id),
+                       key=lambda rec: (rec.get("started_at") or "", rec["name"]))
+        progress.append({"bead_id": bead_id, "task_id": line(task_id_of(member), src, 80),
+                         "title": line(member.get("title"), src, 300),
+                         "status": member.get("status") if member.get("status") in STATUSES else "open",
+                         "ready": bead_id in graph.ready,
+                         "sessions": [_live_entry(rec, src) for rec in leads],
+                         "signal": _signal(leads[-1], src) if leads else None})
+    return plan, {"beads": progress}
+
+
+def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
+    """The `data` of `nogg api ticket <id>`; `UnknownTicket` for an unknown or malformed id."""
+    if not isinstance(identifier, str) or not BEAD_ID.fullmatch(identifier):
+        raise UnknownTicket(identifier)
+    graph = build_graph(src.beads(), src.ready())
+    if identifier not in graph.beads:
+        raise UnknownTicket(identifier)
+    bead = graph.beads[identifier]
+    records = _records(src)
+    stages = _stages(graph, records, src)
+    data = _entry(identifier, graph, stages, src)
+    data["description"], data["description_truncated"] = head_text(bead.get("description"), src)
+    data["notes"], data["notes_truncated"] = tail_text(bead.get("notes"), src)
+    data["created_at"] = line(bead.get("created_at"), src, 50)
+    data["updated_at"] = line(bead.get("updated_at"), src, 50)
+    data["closed_at"] = line(bead.get("closed_at"), src, 50)
+    data["dependencies"] = _related(graph.blockers.get(identifier, []), graph, src)
+    data["dependents"] = _related(graph.dependents.get(identifier, []), graph, src)
+    parent = bead.get("parent")
+    data["parent_ticket"] = (_related([parent], graph, src) or [None])[0] if isinstance(parent, str) else None
+    data["children"] = _related(graph.children.get(identifier, []), graph, src)
+    if data["kind"] == "ticket":
+        data["plan"], data["progress"] = plan_and_progress(bead, graph, records, src)
+    return data
+
+
+def error_document(code: str, message: str) -> dict[str, str]:
+    return {"code": code, "message": message}
