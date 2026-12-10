@@ -339,6 +339,24 @@ HOME-contained directories as sandbox writable roots. Records and listings
 show the source and paths. Treat granting credential-bearing state as write
 access to those credentials. See [Codex runtime state grants](using-with-codex.md).
 
+### Sandbox writable roots
+
+A sandboxed Codex Lead (`workspace-write`, launched with `--bead`) adds two
+roots to the Git directories and agent-state grants above: the implementation
+worktree for its Bead (including its `.nogging/state`) and
+`$XDG_CACHE_HOME/nogging/usage/reservations`. Nothing else of the usage cache
+and no other sibling worktree becomes writable. The launch output and the
+session record list every writable root. A write outside them fails with a
+read-only message that names the path, says it lies outside the sandbox and
+gives the next step (ask the operator, or signal blocked naming the path).
+Antigravity has no validated sandbox and gets no new root.
+
+The shared Git common directory stays writable in every sandboxed Codex
+session, because a linked worktree cannot commit without it. That means such a
+session can also change other worktrees' refs, hooks and config. The roots
+above narrow the working files, not the repository metadata; the mount fence
+for `openspec/` and the commit hooks remain the boundaries for that metadata.
+
 ## The dashboard
 
 `nogg dashboard` is optional and read-only. It binds to a literal private address,
@@ -456,19 +474,70 @@ Who can do what:
 
 | Who | Login link, network bind, always-on service |
 |---|---|
-| The operator at a login terminal (console or SSH) | May print a login link, bind a literal private address with `--bind`, and enable the service once (`nogg console service enable`), which records the address and runs `systemctl --user enable --now` |
-| A proven supervised session (Lead, planner, specialist, loop) | Refused for all three: nothing is bound, no code or secret is created, no unit is rendered and `systemctl` is never called. May not disable the service |
-| The Orchestration Agent | Refused for all three, like any supervised session; may disable the service |
-| A process that is not at a login terminal (a pipe for standard input, `nohup`, `setsid`, a pane of the shared tmux or herdr server) | Refused by the operator-terminal test of `nogg api caller`, which the command runs from its own process |
+| The operator at a login terminal (console or SSH): caller class `operator` | May print a login link (valid 10 minutes, only to a terminal), bind a literal private address with `--bind`, rotate the secret, and enable or disable the service (`nogg console service enable`), which records the address and runs `systemctl --user enable --now` |
+| The Orchestration Agent: caller class `orchestrator` | Allowed all of it since the Product Owner decision of 2026-12-10, on the same private addresses. Its link is printed once on standard output, terminal or not, lives 5 minutes, and replaces its previous one. Every act lands in the audit file |
+| A proven supervised session (Lead, planner, specialist, loop): caller class `session` | Refused for all of it: nothing is bound, no code or secret is created, no unit is rendered and `systemctl` is never called. May not disable the service |
+| A process without a proof (a pipe for standard input, `nohup`, `setsid`, a pane of the shared tmux or herdr server outside the orchestrator, a session name set in the environment, a process inside two sessions' trees): caller class `unknown` | Refused. `nogg api caller`, which the command runs from its own process, decides the class from the ancestry-proven session record, never from an environment variable or a flag |
 | A process running as the operator's user that opens its own login session, reads the secret or writes the state files | Can do anything the operator can. Nogging cannot stop this |
 
 The service's unit starts `nogg console service run`, which serves only the address that
 `service enable` recorded in `.nogging/state/console/service.json`, a `0600` file in a
 `0700` directory, and refuses inside a supervised session or outside the unit's own
 cgroup. As for the dashboard, a same-user process can still write that file or start the
-unit. Before any state-changing Console action ships, every non-orchestrator launch
-profile will deny reading the Console state directory, so an agent cannot take the
-operator's session.
+unit.
+
+**The Orchestration Agent may open the Console (accepted trade-off).** The Product Owner
+decided on 2026-12-10 that the Orchestration Agent may start and configure the Console
+itself, so they can ask for it on the phone. Before, every act that opens the Console to a
+browser demanded an operator terminal, which the orchestrator, in a pane of the shared tmux
+server, can never pass. The consequence, stated plainly: **a compromised orchestrator
+session, for example one steered by injected text in a Bead, a log or a page it read, can
+now open the Console on a local or Tailscale address and create a working login link
+through Nogging's own path.** The class belongs to the process tree, not to the agent's
+intent: every descendant of the orchestrator's session process (its subagents, its tools,
+a command that injected content made it run) gets the class `orchestrator`. The Product
+Owner accepted this because:
+
+- the Console is read-only in this version, and the private address list keeps it off
+  public networks;
+- the orchestrator already runs as the operator's user without a command fence, so it could
+  already read the secret or write a code file; the gate only closed Nogging's own path;
+- every act lands in `.nogging/state/console/audit.jsonl` and `nogg console service status`,
+  and `service disable` and `login --rotate` undo it;
+- every other session stays refused, and so does any process whose ancestry does not prove
+  the orchestrator.
+
+The rule that the orchestrator creates a link only on request, one per request, and puts it
+only into its conversation reply is a **prompt rule, not a technical one**: nothing in the
+Console counts requests. What is technical is that a link lives 5 minutes, dies on first use
+and replaces the previous orchestrator link. The link also passes through places Nogging
+cannot clear: the orchestrator's tool output and transcript, the Remote Control relay and
+the session's pane log, which `nogg session log` and the Console's session view can show
+while it is still valid. That is the dashboard's accepted trade-off for its pairing link.
+After a doubt, `nogg console login --rotate` ends every browser session. Before the first
+state-changing Console action, its planning decides again whether an orchestrator-opened
+Console may serve actions.
+
+**Not yet in place: agents are not kept out of the Console state.** No launch profile
+denies reading `.nogging/state/console/` today. A restricted or trusted session can read
+`secret` with an ordinary file read and forge a cookie for the read-only Console, or write
+a code file. This is the same-user residual of the table above, and the Console shows
+nothing that `nogg api` does not already show such a session.
+
+The follow-up that closes this is the task of the `console-tickets` change that keeps agents
+out of the Console state. It denies `Read`, `Edit` and `Write` on `.nogging/state/console/`
+for every non-orchestrator launch profile:
+
+| Runtime | Planned rule |
+|---|---|
+| Claude Code | `deny` rules on `**/.nogging/state/console/**` in the restricted and trusted profiles |
+| Pi | the guard extension refuses file tools and shell commands that reach that directory |
+| Antigravity | the same rule in `agy-guard` |
+| Codex | no path rule exists: a restricted Codex writes only in its worktree and has no network, so it cannot reach the Console; a trusted Codex stays a stated residual risk |
+| Orchestrator | unchanged |
+
+**Hard gate:** no state-changing Console action may ship before that deny is merged.
+Until it is merged, do not treat the Console secret as hidden from agents.
 
 ## Beads data and privacy
 

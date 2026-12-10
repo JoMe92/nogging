@@ -41,7 +41,8 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 ## Login
 
 Every data request and event stream needs a login, on loopback too. A browser logs in
-only with a one-time link printed on the operator's own terminal:
+only with a one-time link printed on the operator's own terminal, or handed over by the
+Orchestration Agent in its conversation reply:
 
 ```bash
 ./scripts/nogg console                 # prints a first link after the address it serves
@@ -56,14 +57,30 @@ opens the overview. A code works **once** and for **10 minutes**; after that the
 the link does not work and names the command for a fresh one. The code rides in the
 fragment, so it never reaches a server log or a `Referer`.
 
-Who gets a link:
+Who gets a link: `nogg console login` runs `nogg api caller` from its own process and reads
+its caller class (see [Console API](console-api.md#caller)). Only two classes pass:
 
-- `nogg console login`, and `nogg console` when it prints its first link, run
-  `nogg api caller` from their own process and print a link only when it reports an
-  **operator terminal**: a login terminal, not inside a supervised session or the shared
-  tmux or herdr server. A supervised agent session is refused and no code is created.
-- The link is printed only when standard output is a terminal. Piped or redirected, `login`
-  refuses and creates no code, and `serve` prints only how to get a link.
+- **`operator`**: no supervised session is proven and the operator-terminal test passes (a
+  login terminal, not inside a supervised session or the shared tmux or herdr server). The
+  link is printed only when standard output is a terminal; piped or redirected, `login`
+  refuses and creates no code. The code works for **10 minutes**. `nogg console` prints a
+  first link only for this class at a terminal; otherwise it prints how to get one.
+- **`orchestrator`**: the process runs inside this checkout's Orchestration Agent session,
+  proven by process ancestry from its session record (role and profile `orchestrator`,
+  command floor lifted). Its tool output is never a terminal, so the link is printed once
+  to standard output either way. The code works for **5 minutes**, and creating it deletes
+  every earlier unredeemed orchestrator code: at most one orchestrator link works at a time.
+  It creates a link only when the Product Owner asks for one, and puts it only into its
+  reply (see [Orchestration](operating-model.md#orchestration)). A Console it starts prints no link.
+  "Only on request, one per request, only in the reply" is a rule of its prompt; the Console
+  enforces the 5 minutes, the single use and the replacement, not the request.
+  The link stays readable in its tool output, its transcript, the Remote Control relay and
+  its pane log (so `nogg session log` and this Console's session view can show it) until it
+  is used or expires. After a doubt, `nogg console login --rotate` signs every browser out.
+
+Every other caller is refused, naming its class, and no code is created: a Lead, planning,
+specialist or loop session (`session`), and anything without a proof (`unknown`), including a
+process that sets the orchestrator's session name in its environment.
 
 The session is a cookie named `nogg-console-<port>`, `HttpOnly`, `SameSite=Strict`,
 `Path=/`, valid for 30 days, and signed with the Console secret. `--rotate` replaces that
@@ -76,7 +93,8 @@ Files, all in the Console state directory (`.nogging/state/console/`, mode `0700
 | File | What it holds |
 |---|---|
 | `secret` | 32 random bytes that sign every cookie, mode `0600`. A copy with wider access is refused, not used. |
-| `login-codes/<sha256>` | One file per unused code, named by the code's hash and holding its expiry; deleted when the code is redeemed or found expired. The plain code is never stored. |
+| `login-codes/<sha256>` | One file per unused code, named by the code's hash and holding its expiry and the caller class that created it; deleted when the code is redeemed, found expired, or superseded by a newer orchestrator code. The plain code is never stored. |
+| `audit.jsonl` | One line per gated act (see Service), mode `0600`, append-only. |
 
 There is no control socket: `nogg console login` writes the code's hash itself, and the
 server deletes it on redemption. Any process running as the operator's user can read these
@@ -227,12 +245,14 @@ An IPv6 address is written back in its short lower-case form, the form a browser
 `Host`. Most browsers cannot open a link-local IPv6 address, so prefer another one for a
 phone.
 
-Any address other than loopback is an **operator act**. `nogg console --bind` runs
-`nogg api caller` from its own process, with its own standard input and environment, and
-binds nothing, and creates no secret, unless the answer is "operator terminal". A
-supervised agent session is refused, and so is anything else that is not a login terminal
-(a pipe for standard input, a pane of the shared tmux or herdr server). Start a network
-bind from your own login shell or an `ssh -t` session.
+Any address other than loopback is an act of the **operator** or the **Orchestration
+Agent**. `nogg console --bind` runs `nogg api caller` from its own process, with its own
+standard input and environment, and binds nothing, and creates no secret, unless the caller
+class is `operator` or `orchestrator`. Every other supervised session is refused, and so is
+anything else without a proof (a pipe for standard input, a pane of the shared tmux or herdr
+server outside the orchestrator). The address rules are the same for both classes. Start a
+network bind from your own login shell or an `ssh -t` session, or ask the Orchestration
+Agent. A bind that opens is recorded in `audit.jsonl`.
 
 The traffic is plain HTTP. On a Tailscale address (`100.64.0.0/10`) Tailscale encrypts it;
 on any other network address anyone who can read that network can read the pages. Get a
@@ -249,9 +269,10 @@ login link for the address the Console serves with
 ```
 
 `service enable` keeps the Console running whenever you are logged in, without a terminal.
-It is an operator act, once: it refuses unless standard output is a terminal and
-`nogg api caller` reports an operator terminal, and then checks the address as `--bind`
-does (loopback is allowed too, for a Console reached through a tunnel). Only then does it:
+It is an act of the operator or the Orchestration Agent, once: it refuses unless
+`nogg api caller` reports the caller class `operator` with standard output a terminal, or
+the class `orchestrator`; then it checks the address as `--bind` does (loopback is allowed
+too, for a Console reached through a tunnel). Only then does it:
 
 1. record the address and port in `.nogging/state/console/service.json` (mode `0600`);
 2. write `nogg-console-<slug>.service` into `~/.config/systemd/user/` (or
@@ -269,11 +290,24 @@ inside a supervised session, outside the unit's own cgroup, or without a valid r
 `0600` file of yours holding a private address). The service prints no login link: get one
 with `nogg console login --bind <address> --port <port>` at your terminal on the host.
 
-`service status` prints whether the unit is enabled and active, and the recorded address.
-`service disable` removes the record first (so a restart now refuses), runs
-`systemctl --user disable --now`, and deletes the unit file. The operator and the
-Orchestration Agent may disable the service; another supervised session may not, and no
-agent can enable it.
+`service status` prints whether the unit is enabled and active, the recorded address, and
+the last five gated acts. It is read-only and open to every caller. `service disable`
+removes the record first (so a restart now refuses), runs `systemctl --user disable --now`,
+and deletes the unit file. Only the operator and the Orchestration Agent may enable or
+disable the service; every other session is refused. For the operator that means the full
+operator-terminal test, for `disable` too: a shell in a pane of the shared tmux server, a
+non-interactive `ssh` or a script is refused.
+
+Every gated act appends one line to `.nogging/state/console/audit.jsonl` (mode `0600`,
+created exclusively, append-only): a non-loopback bind, `service enable`, `service disable`,
+a created login code and a secret rotation. A line names the time, the act, the caller
+class, the session name when there is one, and the address and port. No line holds a login
+code, a link or the secret. An act that opens access (`service enable`, a login code) is
+recorded first and does not happen when it cannot be recorded; a bind is recorded once its
+socket is open and closed again when it cannot be. An act that closes access
+(`service disable`, `login --rotate`) is done first and recorded after, so a broken audit
+file never keeps the Console open; the command still fails when it cannot record, and a
+rotation then creates no new link.
 
 The installer also renders the same unit as `systemd/nogg-console-<slug>.service` in the
 checkout, for reference; its next steps never suggest it, and enabling that copy by hand
@@ -288,6 +322,26 @@ version, on loopback too.
   first: a signed cookie from a one-time login link (see Login). Without a valid cookie
   the answer is `401` and holds no session data. A process running as the operator's
   user can still read the secret or write a code file: Nogging uses no second user.
+- **Two callers may open it.** A network bind, a login link, a rotation and the service are
+  acts of the operator or the Orchestration Agent (Product Owner decision of 2026-12-10),
+  decided in `nogg` from the session record proven by process ancestry, never from an
+  environment variable or a flag. Every other session is refused. The class follows the
+  process tree: every descendant of the orchestrator's session process, its subagents and
+  any command that injected content made it run included, is `orchestrator`; a process
+  inside two sessions' trees is `unknown`. A compromised orchestrator can therefore open the
+  Console on a private address; see [Security model](security-model.md#the-console). The orchestrator runs
+  without a command fence, so it could reach the secret anyway; what the caller class adds
+  is visibility: every such act lands in `audit.jsonl` and `service status`, and
+  `service disable` and `login --rotate` undo it. The class is only as strong as the
+  session store it reads: a process running as the operator's user that can write a session
+  record could also write a code file directly, the residual risk stated above.
+- **Agents can still read the Console state.** No launch profile denies reading
+  `.nogging/state/console/` yet, so an agent session can read the secret and forge a cookie
+  for this read-only Console. The follow-up is the `console-tickets` task that keeps agents
+  out of the Console state: it denies `Read`, `Edit` and `Write` on that directory for every
+  non-orchestrator profile (Codex has no path rule; see
+  [Security model](security-model.md#the-console)). No state-changing Console action may ship
+  before it is merged.
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are

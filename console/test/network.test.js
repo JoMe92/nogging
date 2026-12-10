@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import { main } from '../bin/nogg-console.js';
 import { makeRoot } from './helpers/root.js';
 
-const SUPERVISED = { supervised: true, name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
-const NOT_A_TERMINAL = { supervised: false, operator_terminal: { ok: false, reason: 'not a login terminal' } };
+const SUPERVISED = { supervised: true, class: 'session', name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
+const NOT_A_TERMINAL = { supervised: false, class: 'unknown', operator_terminal: { ok: false, reason: 'not a login terminal' } };
 
 function rootWith(caller) {
   const made = makeRoot({});
@@ -36,7 +36,7 @@ test('An agent cannot open the network', async () => {
     for (const argv of [['--bind', '192.168.1.10'], ['serve', '--bind', '100.64.0.7'], ['--bind', 'fd00::1']]) {
       const run = io(made.root);
       assert.equal(await main([...argv, '--port', '0'], run), 1, argv.join(' '));
-      assert.match(run.lines.err.join('\n'), /refusing --bind .*: this is a supervised session, not the operator/);
+      assert.match(run.lines.err.join('\n'), /refusing --bind .*: the caller class is session/);
       assert.deepEqual(run.lines.out, [], 'nothing listens');
     }
     assert.equal(existsSync(made.stateDir), false, 'no secret is created');
@@ -51,7 +51,7 @@ test('a non-loopback bind outside an operator terminal is refused', async () => 
   try {
     const run = io(made.root);
     assert.equal(await main(['--bind', '192.168.1.10', '--port', '0'], run), 1);
-    assert.match(run.lines.err.join('\n'), /refusing --bind 192\.168\.1\.10: not an operator terminal \(not a login terminal\)/);
+    assert.match(run.lines.err.join('\n'), /refusing --bind 192\.168\.1\.10: the caller class is unknown \(not a login terminal\)/);
     assert.deepEqual(run.lines.out, []);
     assert.equal(existsSync(made.stateDir), false);
   } finally {

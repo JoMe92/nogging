@@ -71,6 +71,10 @@ Orchestrator on tmux. Running Leads will do. Otherwise launch short-lived ones, 
 | P8 | `./scripts/nogg console login --bind <address>` at your terminal, open the link on the phone: the overview renders and updates live | open | Phone and browser: <br> Overview on the phone (yes/no): <br> Live indicator (yes/no): |
 | P9 | Kill the Console process: `systemctl --user kill nogg-console-nogging.service` (or `kill` its main PID from `systemctl --user show -p MainPID nogg-console-nogging.service`). systemd starts it again on the same address; the phone shows the reconnect banner, then live data, without a new login | open | Main PID before / after: <br> `service status` after: <br> Phone reconnected without a new login (yes/no): |
 | P10 | Keep or remove the service, your choice: `./scripts/nogg console service disable` removes the record, the unit and the running process | open | Kept / disabled: |
+| P11 | TASK-CON-011, the Orchestration Agent: with no Console service enabled, ask the Orchestration Agent in its conversation for the Console on your phone. It runs `./scripts/nogg console service enable --bind <Tailscale address>` itself and sends one link in its reply, and nowhere else | open | Commands it reported running: <br> One link in the reply (yes/no): <br> Link anywhere else (Bead, commit, file, notification) (yes/no): |
+| P12 | Open that link on the phone within 5 minutes: the overview opens | open | Phone and browser: <br> Overview opened (yes/no): |
+| P13 | Ask the Orchestration Agent for a link twice, and open only the first one: it is refused, and the second one logs in | open | First link refused (yes/no): <br> Second link worked (yes/no): |
+| P14 | `./scripts/nogg console service status` at your terminal: the last lines name `service-enable` and `login-code` with class `orchestrator` and the orchestrator's session name, and no line holds a code or a link | open | Lines shown (acts and classes only): <br> Code or link in any line (yes/no): |
 
 ## Deviations
 
@@ -94,12 +98,12 @@ Orchestrator on tmux. Running Leads will do. Otherwise launch short-lived ones, 
   Console, serves the login page on loopback and guards its data. The host has never run the
   Console, refuses a login link to a supervised shell and stays silent in `doctor`. Nothing here
   shows the overview, the live updates, the detail and Agents views, the network service or the
-  phone working on the real host; P1 to P10 do, once the Product Owner runs them. One
+  phone working on the real host; P1 to P14 do, once the Product Owner runs them. One
   discrepancy in the session status needs an answer in P3.
 
 ## Sign-off
 
 A signed report marks the Console accepted on this host. This commit leaves the line blank;
-the Product Owner fills it in a later commit, after P1 to P10.
+the Product Owner fills it in a later commit, after P1 to P14.
 
 Signed-off-by:

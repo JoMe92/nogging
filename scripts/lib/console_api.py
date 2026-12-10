@@ -43,10 +43,36 @@ def version_data(root: str, state_dir: str, nogging_version: str,
             "console_state_dir": clean(state_dir, redact, scrub_secrets)}
 
 
+CALLER_CLASSES = ("orchestrator", "session", "operator", "unknown")
+
+
+def caller_class(session: dict[str, Any] | None, operator_refusal: str | None, *,
+                 orchestrator_name: str | None, proof_failed: bool = False) -> str:
+    """The caller class of design Decision 12, decided only from the proven record.
+
+    `session` is the record that process ancestry proved, or None; `proof_failed`
+    is true when the proof was ambiguous or a session name in the environment was
+    not confirmed by ancestry. A claimed name therefore never makes a class.
+    """
+    if proof_failed:
+        return "unknown"
+    if isinstance(session, dict):
+        if (session.get("role") == "orchestrator" and session.get("profile") == "orchestrator"
+                and session.get("floor_lifted") is True and isinstance(orchestrator_name, str)
+                and orchestrator_name and session.get("name") == orchestrator_name):
+            return "orchestrator"
+        return "session"
+    return "operator" if operator_refusal is None else "unknown"
+
+
 def caller_data(session: dict[str, Any] | None, operator_refusal: str | None,
-                redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict[str, Any]:
-    supervised = isinstance(session, dict)
-    data: dict[str, Any] = {"supervised": supervised}
+                redact: Callable[[str], str], scrub_secrets: Callable[[str], str], *,
+                orchestrator_name: str | None = None, proof_failed: bool = False) -> dict[str, Any]:
+    supervised = isinstance(session, dict) and not proof_failed
+    data: dict[str, Any] = {"supervised": supervised,
+                            "class": caller_class(session if supervised else None, operator_refusal,
+                                                  orchestrator_name=orchestrator_name,
+                                                  proof_failed=proof_failed)}
     if supervised:
         data.update(name=clean(session.get("name"), redact, scrub_secrets, limit=120),
                     role=clean(session.get("role"), redact, scrub_secrets, limit=80))

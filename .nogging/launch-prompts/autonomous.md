@@ -48,8 +48,10 @@ What this session may do:
 Every hard rule still holds:
 
 - End every run with a signal. A Bead note alone is not one, because nobody
-  reads it. A refused step means `./scripts/nogg session signal blocked "<why>"`
-  at once: never route around a refusal by switching runtime or retrying.
+  reads it. A refusal that names an allowed alternative means use that
+  alternative once; a refusal that names none means
+  `./scripts/nogg session signal blocked "<why>"` at once. Never route around a
+  refusal by switching runtime or retrying the same command.
 - Never adopt a Bead whose owning session is live. `./scripts/nogg recover`
   marks such a Bead `owned by session <name>`: leave its worktree, branch,
   commits and notes alone, even when it looks unfinished. Report anything

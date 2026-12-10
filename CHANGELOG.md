@@ -17,6 +17,15 @@ and GitHub Releases for that history.
   (`#/ticket/<id>`). They read `/api/v1/tickets`, `/api/v1/roadmap` and `/api/v1/tickets/<id>`,
   answered from single refreshers (30 s and 60 s) so browsers start no process, and show every
   Bead and repository text as text.
+- The Orchestration Agent can start, bind, log in to and switch off the Console for the
+  Product Owner: `nogg api caller` reports a caller `class` proven from the session record,
+  and the Console's gated acts admit only `operator` and `orchestrator`. An orchestrator
+  link is printed once, lives 5 minutes and kills the previous one; every gated act is
+  appended to `audit.jsonl` and shown by `nogg console service status`. A process inside
+  two sessions' trees gets no class. Agents are not yet denied the Console state: the deny
+  of `Read`, `Edit` and `Write` on `.nogging/state/console/` for every non-orchestrator
+  profile is follow-up SPEC-wgph (TASK-TKT-003), and no state-changing Console action ships
+  before it. See `docs/security-model.md`. (SPEC-rznf, SPEC-gtlq)
 - `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
   (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
   `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket
