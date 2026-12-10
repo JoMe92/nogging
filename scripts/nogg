@@ -5182,6 +5182,20 @@ def process_ancestors(pid=None):
         except (OSError, IndexError, ValueError):
             break
     return out
+def ancestry_proven_records(records, ancestry=None):
+    """Every active record whose session PID and start time are among this
+    process's ancestors, in store order. `calling_session_record()` takes the
+    first; a caller that must not guess (the Console caller class) refuses
+    more than one."""
+    ancestry = set(process_ancestors()) if ancestry is None else ancestry
+    return [rec for rec in records
+            if rec.get("state") in SESSION_ACTIVE_STATES and type(rec.get("session_pid")) is int
+            and (record_backend_name(rec) != "herdr"
+                 or (rec.get("session_pid_ns") is not None
+                     and rec["session_pid_ns"] == pid_namespace())
+                 or (rec.get("session_pid_ns") is None
+                     and os.environ.get("NOGG_OPENSPEC_FENCED") != "1"))
+            and (rec["session_pid"], rec.get("session_pid_start")) in ancestry]
 def calling_session_record(records=None, purpose="remote usage operations"):
     """The supervised session this process runs inside, proven by process
     ancestry (session PID plus start time); None for an operator shell. A
@@ -5190,15 +5204,7 @@ def calling_session_record(records=None, purpose="remote usage operations"):
     `records` defaults to this checkout's session store."""
     records = [r for _, r in session_records()] if records is None else records
     name = os.environ.get("NOGG_SESSION_NAME")
-    ancestry = set(process_ancestors())
-    proven = next((rec for rec in records
-                   if rec.get("state") in SESSION_ACTIVE_STATES and type(rec.get("session_pid")) is int
-                   and (record_backend_name(rec) != "herdr"
-                        or (rec.get("session_pid_ns") is not None
-                            and rec["session_pid_ns"] == pid_namespace())
-                        or (rec.get("session_pid_ns") is None
-                            and os.environ.get("NOGG_OPENSPEC_FENCED") != "1"))
-                   and (rec["session_pid"], rec.get("session_pid_start")) in ancestry), None)
+    proven = next(iter(ancestry_proven_records(records)), None)
     if proven is not None:
         if name and name != proven.get("name"):
             raise RuntimeError(f"session environment names {name} but this process runs inside "
@@ -5748,6 +5754,11 @@ def _console_api_command(verb, name=None, lines=None):
         proof_failed = False
         try:
             session = calling_session_record(records, purpose="Console API caller")
+            # More than one proven record in the ancestry (a session started inside
+            # another's process tree) is ambiguous: the class is not guessed from
+            # the store order.
+            if session is not None and len(ancestry_proven_records(records)) > 1:
+                session, proof_failed = None, True
         except RuntimeError:
             # An ambiguous proof, or a session name that ancestry does not confirm,
             # is no identity: class `unknown`, never `operator` (design Decision 12).
