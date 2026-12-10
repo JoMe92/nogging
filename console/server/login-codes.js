@@ -4,9 +4,12 @@
 // channel from the operator's terminal to the server, and the plain code exists only in the
 // link printed to that terminal.
 //
-// A code is single use and valid for 10 minutes. Its file is named by the SHA-256 of the
-// code, so a redemption looks up exactly one name and never lists or parses foreign input
-// into a path. The file holds the time the code expires.
+// A code is single use and valid for 10 minutes, or 5 when the Orchestration Agent created it
+// (design Decision 12). Its file is named by the SHA-256 of the code, so a redemption looks
+// up exactly one name and never lists or parses foreign input into a path. The file holds the
+// time the code expires and the caller class that created it. Creating an `orchestrator` code
+// first deletes every earlier unredeemed `orchestrator` code, so at most one orchestrator link
+// is redeemable; the server ignores the class when it redeems.
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,6 +17,13 @@ import { ensurePrivateDir } from './secret.js';
 
 export const CODES_DIR = 'login-codes';
 export const CODE_TTL_MS = 10 * 60 * 1000;
+export const ORCHESTRATOR_CODE_TTL_MS = 5 * 60 * 1000;
+const CREATORS = ['operator', 'orchestrator'];
+
+/** How long a code of the caller class `creator` stays valid, in milliseconds. */
+export function codeTtl(creator) {
+  return creator === 'orchestrator' ? ORCHESTRATOR_CODE_TTL_MS : CODE_TTL_MS;
+}
 const CODE_BYTES = 32;
 /** A code as createLoginCode() makes it: 32 bytes in unpadded base64url. */
 const CODE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -31,25 +41,28 @@ export function isCodeShaped(code) {
 
 /**
  * Create a fresh code, store its hash, and return the plain code for the link. Expired code
- * files left behind are removed on the way.
+ * files left behind are removed on the way; for the `orchestrator` creator, so is every
+ * earlier code of that class.
  * @param {string} stateDir
- * @param {{now?: () => number}} [options]
- * @returns {{code: string, expiresAt: number}}
+ * @param {{now?: () => number, creator?: 'operator' | 'orchestrator'}} [options]
+ * @returns {{code: string, expiresAt: number, ttlMs: number}}
  */
-export function createLoginCode(stateDir, { now = Date.now } = {}) {
+export function createLoginCode(stateDir, { now = Date.now, creator = 'operator' } = {}) {
+  if (!CREATORS.includes(creator)) throw new Error(`no login code for the caller class ${creator}`);
   const dir = join(stateDir, CODES_DIR);
   ensurePrivateDir(dir);
   const time = now();
-  pruneExpired(dir, time);
+  prune(dir, time, creator === 'orchestrator' ? 'orchestrator' : null);
   const code = randomBytes(CODE_BYTES).toString('base64url');
-  const expiresAt = time + CODE_TTL_MS;
+  const ttlMs = codeTtl(creator);
+  const expiresAt = time + ttlMs;
   const fd = openSync(join(dir, hashCode(code)), 'wx', 0o600);
   try {
-    writeSync(fd, JSON.stringify({ expires_at: expiresAt }));
+    writeSync(fd, JSON.stringify({ expires_at: expiresAt, creator }));
   } finally {
     closeSync(fd);
   }
-  return { code, expiresAt };
+  return { code, expiresAt, ttlMs };
 }
 
 /**
@@ -86,7 +99,16 @@ function expiryOf(text) {
   }
 }
 
-function pruneExpired(dir, time) {
+function creatorOf(text) {
+  try {
+    return JSON.parse(text)?.creator ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remove expired code files, and every code file of the class `superseded` when given. */
+function prune(dir, time, superseded) {
   let names;
   try {
     names = readdirSync(dir);
@@ -97,8 +119,9 @@ function pruneExpired(dir, time) {
     if (!HASH_PATTERN.test(name)) continue;
     const path = join(dir, name);
     try {
-      const expiresAt = expiryOf(readFileSync(path, 'utf8'));
-      if (expiresAt === null || expiresAt <= time) unlinkSync(path);
+      const text = readFileSync(path, 'utf8');
+      const expiresAt = expiryOf(text);
+      if (expiresAt === null || expiresAt <= time || (superseded && creatorOf(text) === superseded)) unlinkSync(path);
     } catch {
       // raced with a redemption, or unreadable: leave it
     }
