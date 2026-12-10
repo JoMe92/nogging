@@ -8,6 +8,7 @@
 #     --seed-spike, --simulate-restart) fail with usage, exit 2
 #   - Test controls off the CLI ($HERDR_STUB_DIR control files)
 #   - Real local 0600 Unix socket server (layout.apply on shared state)
+#   - events.subscribe with scripted frames, unknown-pane rejection, drop on cue
 #   - Opt-in real pane process and termination on pane close
 #   - Socket faults (refused, drop reply, workspace_not_found, permissions,
 #     symlink, non-socket)
@@ -410,6 +411,48 @@ if grep -q "socket layout.apply" "$HERDR_STUB_DIR/calls.log" && \
   ok "socket calls.log: logged method layout.apply and redacted env SECRET_TOKEN"
 else
   bad "socket calls.log: call log did not properly redact env values"
+fi
+
+# --- 6b. events.subscribe: scripted frames, unknown-pane rejection, drop on cue ---
+if python3 - "$socket_path" "$socket_pane_id" "$control_bin" "$herdr_bin" >"$out" 2>"$err" <<'PY'
+import json, socket, subprocess, sys
+path, pane, control, herdr = sys.argv[1:5]
+
+def subscribe(subs):
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.settimeout(3)
+    client.connect(path)
+    client.sendall((json.dumps({"id": "sub", "method": "events.subscribe",
+                                "params": {"subscriptions": subs}}) + "\n").encode())
+    return client, client.makefile("r", encoding="utf-8")
+
+client, reader = subscribe([{"type": "pane.agent_status_changed", "pane_id": "w9:p404"}])
+reply = json.loads(reader.readline())
+assert reply["error"]["code"] == "pane_not_found", reply
+client.close()
+
+client, reader = subscribe([{"type": "pane.created"}, {"type": "pane.closed"},
+                            {"type": "pane.agent_status_changed", "pane_id": pane}])
+reply = json.loads(reader.readline())
+assert reply == {"id": "sub", "result": {"type": "subscription_started"}}, reply
+subprocess.run([control, "set-agent-status", pane, "working"], check=True)
+frame = json.loads(reader.readline())
+assert frame["event"] == "pane.agent_status_changed", frame
+assert frame["data"]["pane_id"] == pane and frame["data"]["agent_status"] == "working", frame
+subprocess.run([control, "emit-event", json.dumps({"event": "pane_focused", "data": {"pane_id": pane}})], check=True)
+subprocess.run([herdr, "pane", "close", pane], check=True, capture_output=True)
+frame = json.loads(reader.readline())
+assert frame["event"] == "pane_closed" and frame["data"]["pane_id"] == pane, frame
+subprocess.run([control, "lose-events"], check=True)
+assert "event" not in json.loads(reader.readline())
+subprocess.run([control, "drop-events"], check=True)
+assert reader.readline() == "", "drop-events did not close the subscription"
+print("subscription ok")
+PY
+then
+  ok "socket events.subscribe: rejects an unknown pane, streams matching frames, drops on cue"
+else
+  bad "socket events.subscribe: subscription contract broken"
 fi
 
 # --- 7. Opt-in real pane process and pane close termination ---
