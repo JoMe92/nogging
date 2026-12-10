@@ -224,6 +224,48 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   return { call, stream, checkVersion };
 }
 
+/**
+ * `systemctl --user <args>` for the always-on service (server/service.js, TASK-CON-008): the
+ * one other command the Console runs, here so that this module stays the only one that starts
+ * processes. An argument vector, never a shell; a timeout and an output cap. `env` carries the
+ * user bus (`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`) and the `PATH` that finds systemctl.
+ * @param {{env?: NodeJS.ProcessEnv, timeoutMs?: number, maxBytes?: number}} [options]
+ * @returns {(args: string[]) => Promise<{status: number | null, stdout: string, stderr: string}>}
+ */
+export function createSystemctl({ env = process.env, timeoutMs = 30_000, maxBytes = 64 * 1024 } = {}) {
+  return (args) => new Promise((resolve) => {
+    const out = { stdout: [], stderr: [] };
+    let size = 0;
+    let settled = false;
+    const done = (status, extra = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const text = (name) => Buffer.concat(out[name]).toString('utf8');
+      resolve({ status, stdout: text('stdout'), stderr: `${text('stderr')}${extra}` });
+    };
+    let child;
+    try {
+      child = spawn('systemctl', ['--user', ...args], { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolve({ status: null, stdout: '', stderr: `cannot run systemctl: ${error.message}` });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      done(null, `systemctl --user ${args.join(' ')} gave no answer within ${timeoutMs} ms`);
+    }, timeoutMs);
+    for (const name of ['stdout', 'stderr']) {
+      child[name].on('data', (chunk) => {
+        size += chunk.length;
+        if (size <= maxBytes) out[name].push(chunk);
+      });
+    }
+    child.on('error', (error) => done(null, `cannot run systemctl: ${error.message}`));
+    child.on('close', (status) => done(status));
+  });
+}
+
 /** The refusal line of a version mismatch, naming both sides. */
 export function versionMismatch(supported) {
   const theirs = supported.length ? supported.join(', ') : 'none';
