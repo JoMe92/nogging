@@ -41,8 +41,32 @@ empty.
 
 ## watch
 
-Reserved for the streaming API. The initial implementation returns the
-`not_implemented` error until the watch task is delivered.
+`nogg api watch` is one long-lived process that prints newline-delimited JSON
+events, each with `api_version` and `type`:
+
+- `snapshot` first, with `generated_at` and the full `sessions` data, plus
+  `herdr_down`: `true` while watch has no herdr event stream and reads only
+  session records and lifecycle events (a tmux-only install always shows it);
+- `session.changed` with one session entry, in the `sessions` shape, whenever
+  that entry differs from what was last sent, including a new session;
+- `session.removed` with the `name` of a session that left the list;
+- `agent.changed` with a new unmanaged herdr agent. Unmanaged agents carry no
+  identity, so an agent that vanished or changed is sent as a fresh `snapshot`;
+- `heartbeat` with `generated_at`, every 15 seconds.
+
+Every event is built from state re-read through the `sessions` code, never from a
+raw herdr event. The inputs are herdr pane lifecycle and agent-status events,
+read through watch's own read-only client (the socket must be owned by the
+user, mode `0600`, not a symlink, under 108 bytes, and the same socket the
+server receipt records); a stat check every 2 seconds of the records directory
+and each active session's events file, re-reading only the changed sessions;
+and a full re-read every 60 seconds. A new pane renews the subscription; a
+subscription refused because a pane vanished is renewed without it. Any end of
+the herdr stream (end of file, an error, a lost-events notice, a server restart)
+counts as lost events: watch reconnects with backoff (0.5 s doubling to 30 s)
+and prints a new `snapshot`. watch never starts a herdr server and writes no
+state. It exits 0 when its standard input closes or on SIGTERM; a reader should
+treat any other end as a reason to restart it.
 
 ## session
 

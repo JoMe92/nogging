@@ -38,6 +38,12 @@ and GitHub Releases for that history.
   as a hash; the session is a signed `HttpOnly`, `SameSite=Strict` cookie that guards every
   data route and event stream for 30 days; failed logins are rate-limited; and
   `nogg console login --rotate` logs every browser out. See `docs/console.md`. (SPEC-5ymu)
+- `nogg api watch` streams a snapshot of the sessions and then their changes as
+  newline-delimited JSON, re-reading on herdr pane events through its own read-only
+  client, on record and lifecycle-event changes every 2 s and fully every 60 s, with a
+  heartbeat every 15 s. It resynchronises with a fresh snapshot whenever the herdr event
+  stream ends, marks a snapshot taken without herdr, never starts a herdr server and
+  exits 0 when its standard input closes. See `docs/console-api.md`. (SPEC-n1s3)
 - The Nogging Console overview shows every agent grouped by Orchestrator, Planning, Execution
   and Loops, plus unmanaged herdr agents, with harness badge, model, tier, live status, Bead
   or planning id, backend and age. One refresher reads `nogg api sessions` at most every 15

@@ -5606,6 +5606,53 @@ def console_unmanaged_agents(managed_names):
     workspaces = substrate._json("workspace", "list", ref=ref).get("workspaces", [])
     panes = substrate._panes(ref)
     return console_api_modules().unmanaged_from_workspace(workspaces, panes, repo_slug(), managed_names)
+def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
+    """`nogg api watch` (TASK-CON-004): wire this checkout's readers into the
+    read-only watcher. herdr is reached only through an existing server whose
+    socket matches its receipt; the receipt is read, never rewritten."""
+    import console_api_watch as watch
+    store = canonical_sessions_dir()
+    try:
+        substrate = session_backend("herdr")
+    except Exception:
+        substrate = None
+    def herdr_target(records):
+        if substrate is None:
+            return None
+        try:
+            receipt = json.loads((substrate.state / "server.json").read_text()).get("socket")
+        except (OSError, ValueError, AttributeError):
+            return None
+        if not isinstance(receipt, dict):
+            return None
+        named = [rec.get("backend_ref", {}).get("socket_path") for rec in records
+                 if rec.get("backend") == "herdr" and isinstance(rec.get("backend_ref"), dict)
+                 and rec["backend_ref"].get("herdr_session", substrate.session) == substrate.session]
+        named = [path for path in named if isinstance(path, str)]
+        try:
+            path = named[-1] if named else substrate._reported_socket()
+        except Exception:
+            return None
+        return path, receipt
+    def known_panes(records):
+        panes = set(watch.record_panes(records, getattr(substrate, "session", None)))
+        if substrate is not None:
+            try:
+                ref = {"herdr_session": substrate.session}
+                ours = {w.get("workspace_id") for w in substrate._json("workspace", "list", ref=ref).get("workspaces", [])
+                        if isinstance(w, dict) and w.get("label") == repo_slug()}
+                panes |= {p["pane_id"] for p in substrate._panes(ref)
+                          if isinstance(p, dict) and p.get("workspace_id") in ours and isinstance(p.get("pane_id"), str)}
+            except Exception:
+                pass
+        return sorted(panes)
+    sources = watch.Sources(
+        records=lambda: [rec for _, rec in session_records(store)],
+        classify=classify, latest_signal=latest_signal, unmanaged=console_unmanaged_agents,
+        fingerprint=lambda records: watch.stat_fingerprint(store, session_events_path, records),
+        herdr_target=herdr_target, known_panes=known_panes,
+        redact=redact, scrub_secrets=scrub_secrets, now=now_fn)
+    return watch.run(api, sources)
 def _console_api_command(verb, name=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -5627,7 +5674,7 @@ def _console_api_command(verb, name=None):
             session = None
         refusal = operator_terminal_refusal(records)
         data = api.caller_data(session, refusal, redact, signals.scrub_secrets)
-    elif verb == "sessions":
+    elif verb in ("sessions", "watch"):
         def classify_api(rec):
             try:
                 detail = classify_session_detail(rec)
@@ -5639,9 +5686,11 @@ def _console_api_command(verb, name=None):
                 return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
             except Exception:
                 return None
+        if verb == "watch":
+            return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn)
         data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
                                  redact, signals.scrub_secrets, now_fn)
-    elif verb in ("watch", "session", "output", "routing"):
+    elif verb in ("session", "output", "routing"):
         if verb in ("session", "output") and not name:
             raise ValueError(f"nogg api {verb} requires a session name")
         print(json.dumps(api.not_implemented(verb), ensure_ascii=False))
