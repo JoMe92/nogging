@@ -5719,6 +5719,20 @@ def console_routing_data(api, records, signals):
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
         records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
+def installed_nogging_version():
+    """Nogging's version: its own package.json in Nogging's checkout, else the version the
+    installer recorded in .nogging/config.json. An installed repository has no Nogging
+    package.json, and its own package.json, if any, names another project."""
+    try:
+        package = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text())
+        if package.get("name") == "nogg" and isinstance(package.get("version"), str):
+            return package["version"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    recorded = CFG.get("nogging_version")
+    return recorded if isinstance(recorded, str) and recorded.strip() else "unknown"
+
+
 def _console_api_command(verb, name=None, lines=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -5727,10 +5741,9 @@ def _console_api_command(verb, name=None, lines=None):
     records = [rec for _, rec in session_records(canonical_sessions_dir())]
     now_fn = lambda: dt.datetime.now(dt.timezone.utc)
     if verb == "version":
-        version_file = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text())["version"]
         data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
-                                version_file, redact, signals.scrub_secrets)
+                                installed_nogging_version(), redact, signals.scrub_secrets)
     elif verb == "caller":
         try:
             session = calling_session_record(records, purpose="Console API caller")
