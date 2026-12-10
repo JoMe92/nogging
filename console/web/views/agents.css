@@ -1,1 +1,26 @@
-/* The agents view's own styles (filled by the task that builds the view). */
+/* The Agents page: tables that scroll sideways on a phone instead of squeezing their columns. */
+
+.table-scroll { margin: 0 0 var(--space-4); overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: var(--type-2);
+}
+.table-caption { padding: var(--space-2) 0; color: var(--text-2); font-size: var(--type-2); text-align: left; }
+.table th, .table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.table thead th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+.table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: 0; }
+.table td { min-width: 7em; }
+.cell-model { font-weight: 500; }
+.cell-effort { color: var(--text-2); }
+.source { color: var(--text-2); font-size: var(--type-1); }
+.source-project { color: var(--warn-text); font-weight: 600; }
+.routing-error { margin: 0 0 var(--space-3); color: var(--warn-text); overflow-wrap: anywhere; }
