@@ -158,6 +158,9 @@ Full access removes that restriction. Read the
 - `./scripts/nogg session watch` reports progress and stalls across sessions.
 - `./scripts/nogg session send <name> "<message>"` and `session nudge <name>` steer a session.
 - `./scripts/nogg session stop <name>` ends it.
+- `./scripts/nogg console` shows every session live in a browser, also on a phone, behind
+  a one-time login; see the [Console](docs/console.md). It reads Nogging only through the
+  read-only [`nogg api`](docs/console-api.md).
 
 An optional always-on Orchestration Agent can drive these for you; see
 [Orchestration](docs/operating-model.md#orchestration). Session dispatch is on by

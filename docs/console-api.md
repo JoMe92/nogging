@@ -11,7 +11,10 @@ fields. A field removal or changed meaning requires a new API version.
 
 `nogg api version` reports `supported` API versions, the Nogging package
 version, canonical repository `root`, and `console_state_dir`. The Console
-stores its own state only under that directory.
+stores its own state only under that directory. In an installed repository the
+version is the one the installer recorded as `nogging_version` in
+`.nogging/config.json` (`unknown` when none is recorded); a `package.json` of
+the repository itself is never read as Nogging's.
 
 ## caller
 
