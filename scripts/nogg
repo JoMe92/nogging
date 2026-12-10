@@ -114,7 +114,30 @@ def run(*args, check=True, env=None, timeout=None, input=None):
     if check and result.returncode:
         raise ToolError(f"{' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
     return result
-def data_dir(path): path.mkdir(parents=True, exist_ok=True); return path
+def read_only_message(path):
+    """One explanation for a write that met a read-only file system: the path, the
+    sandbox, and the next step. An `openspec/` path points to a discovery note."""
+    path = str(path)
+    quoted = shlex.quote(path)
+    if "/openspec/" in path or path.endswith("/openspec") or path.startswith("openspec/"):
+        return (f"cannot write {quoted}: the file system is read-only here, and openspec/ opens only in a "
+                "planning session. Record the need as a discovery note on your Bead "
+                "(`bd update <id> --add-label discovery --append-notes \"<prose>\"`) instead.")
+    return (f"cannot write {quoted}: the file system is read-only here, so this path lies outside the "
+            "session's writable roots (its sandbox). Next step: ask the operator to run the command "
+            "or to grant the path, or signal blocked naming it: "
+            f"`./scripts/nogg session signal blocked \"read-only file system: {quoted}\"`.")
+def read_only_error(exc):
+    """A RuntimeError carrying `read_only_message` for an EROFS OSError, else None."""
+    if isinstance(exc, OSError) and exc.errno == errno.EROFS:
+        return RuntimeError(read_only_message(exc.filename or exc.filename2 or "(unknown path)"))
+    return None
+def data_dir(path):
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise (read_only_error(exc) or exc) from exc
+    return path
 KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 def require_kebab(value, label):
     if not KEBAB_RE.fullmatch(value or ""):
@@ -477,20 +500,36 @@ def fast_lane_branch_gate(bead_id, branch, issue):
     if branch.split("/", 1)[1] != slug:
         raise RuntimeError(f"implementation worktree refused: {bead_id} is a fast-lane Bead "
                            f"(ceremony:fast); its branch is <type>/{slug}, for example fix/{slug}")
+def implementation_worktree_path(bead_id):
+    """The predictable sibling path `worktree implement` allocates for a Bead."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id or "") or ".." in bead_id:
+        raise RuntimeError(f"implementation worktree path refused: {bead_id!r} is not a plain Bead ID; "
+                           "use the ID `bd show` prints, or signal blocked")
+    safe_id = re.sub(r"[^a-z0-9-]", "-", bead_id.lower())
+    path = ROOT.parent / f"{ROOT.name}-{safe_id}"
+    if path.is_symlink() or path.resolve().parent != ROOT.parent.resolve():
+        raise RuntimeError(f"implementation worktree path refused: {path} is a symlink or leaves {ROOT.parent}; "
+                           "remove the link yourself, or signal blocked naming it")
+    return path
 def implementation_worktree(bead_id, branch, location=None):
     """Allocate a per-Bead implementation checkout without touching develop."""
     if not IMPLEMENT_BRANCH_RE.fullmatch(branch or ""):
         raise RuntimeError("implementation branch must use a conventional <type>/<kebab-slug> form")
+    if location and Path(location).expanduser().is_symlink():
+        raise RuntimeError(f"implementation worktree path refused: {location} is a symlink; use a real directory")
     fast_lane_branch_gate(bead_id, branch, claimed_bead(bead_id))
     owner = bead_owners(strict=True).get(bead_id)
     if owner:
         raise RuntimeError(f"implementation worktree refused: {bead_id} {owner[0]}")
     safe_id = re.sub(r"[^a-z0-9-]", "-", bead_id.lower())
-    location = Path(location).expanduser().resolve() if location else ROOT.parent / f"{ROOT.name}-{safe_id}"
+    location = Path(location).expanduser().resolve() if location else implementation_worktree_path(bead_id)
     record_path = WORKTREE_STATE / f"implementation--{safe_id}.json"
     if record_path.exists():
         raise RuntimeError(f"implementation allocation record already exists: {record_path.relative_to(ROOT)}")
-    if location.exists() or str(location) in git_worktree_paths():
+    # A sandboxed Codex launch grants the predictable path and creates it empty;
+    # `git worktree add` accepts an empty directory, so only a populated path is refused.
+    if (location.exists() and (not location.is_dir() or any(location.iterdir()))) \
+            or str(location) in git_worktree_paths():
         raise RuntimeError(f"implementation worktree path already exists: {location}")
     if branch_exists(branch):
         raise RuntimeError(f"implementation branch already exists: {branch}")
@@ -880,7 +919,9 @@ def worktree_repair(record_name, apply=False):
             and any(path == "openspec" or path.startswith("openspec/") for path in result["paths"])):
         paths = [path for path in result["paths"]
                  if path == "openspec" or path.startswith("openspec/")]
-        raise RuntimeError("fenced repair refuses OpenSpec paths: " + ", ".join(paths))
+        raise RuntimeError("fenced repair refuses OpenSpec paths: " + ", ".join(paths)
+                           + "; openspec/ opens only in a planning session. Allowed instead: repair the other paths, "
+                           "and record the openspec/ need as a discovery note on your Bead")
 
     # Snapshot the complete working tree with a private index, preserving the
     # real index and recording tracked edits plus untracked files.
@@ -5198,13 +5239,37 @@ def resolve_agent_state_roots(requests=()):
     return grants
 
 
-def codex_writable_roots(workdir, grants=()):
-    """Shared launch/doctor resolver for Git metadata and authorized state."""
+def usage_reservations_dir():
+    """The usage reservation directory, and nothing else of the usage cache."""
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "nogging" / "usage" / "reservations"
+
+
+def codex_bead_roots(bead_id):
+    """The two extra writable roots a sandboxed Codex Lead gets for its Bead: the
+    implementation worktree `nogg worktree implement` allocates for it (its
+    `.nogging/state` lives inside) and the usage reservation directory. The
+    worktree is the predictable sibling path, not allocated at launch: the
+    branch name is known only after the Lead claims the Bead."""
+    return [str(implementation_worktree_path(bead_id)), str(usage_reservations_dir())]
+
+
+def prepare_codex_bead_roots(bead_id):
+    """Create the two roots empty when absent, so the sandbox binds a real path."""
+    for root in codex_bead_roots(bead_id):
+        Path(root).mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+def codex_writable_roots(workdir, grants=(), bead=None):
+    """Shared launch/doctor resolver for Git metadata, authorized state and, for
+    a Bead launch, that Bead's worktree and the usage reservations."""
     roots = []
     for args in (("--path-format=absolute", "--git-common-dir"), ("--absolute-git-dir",)):
         result = run("git", "-C", str(workdir), "rev-parse", *args)
         roots.append(str(Path(result.stdout.strip()).resolve()))
     roots.extend(g["path"] for g in grants)
+    if bead:
+        roots.extend(codex_bead_roots(bead))
     return list(dict.fromkeys(roots))
 
 
@@ -7151,6 +7216,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if route:
         route["block"]["chosen"]["backend"] = backend_name
     allocate_planning = False
+    launch_writable_roots = None
     if is_planning:
         planning_id = require_kebab(planning_id, "planning ID")
         description = require_kebab(description, "planning description")
@@ -7300,7 +7366,11 @@ def _session_launch(role, bead, cwd, read_only, owner,
         inner[1:1] = ["--agent", "codex", "--sandbox", sandbox,
                       "--approval", codex_spec["ask_for_approval"],
                       "--network", "on" if codex_spec["network_access"] else "off"]
-        inner += ["--writable-roots", json.dumps(codex_writable_roots(ROOT if allocate_planning else workdir, grants))]
+        bead_roots_for = bead if (bead and not is_planning and sandbox == "workspace-write") else None
+        if bead_roots_for:
+            prepare_codex_bead_roots(bead_roots_for)
+        launch_writable_roots = codex_writable_roots(ROOT if allocate_planning else workdir, grants, bead_roots_for)
+        inner += ["--writable-roots", json.dumps(launch_writable_roots)]
         # Codex has no per-session permissions file, so openspec/ read-only is
         # requested at the wrapper: it maps to codex's readable-root flag where
         # the installed build exposes it on a plain launch, and otherwise falls
@@ -7356,7 +7426,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
         planning_worktree(planning_id, description, location=workdir)
         planning_launch_workdir(planning_id, description, workdir)
         if agent == "codex":
-            inner[inner.index("--writable-roots") + 1] = json.dumps(codex_writable_roots(workdir, grants))
+            launch_writable_roots = codex_writable_roots(workdir, grants)
+            inner[inner.index("--writable-roots") + 1] = json.dumps(launch_writable_roots)
     if agent == "antigravity":
         prepare_antigravity_trust(workdir, agy_spec["approval"])
     # Name collision checks themselves call tmux: defer them until the full
@@ -7427,6 +7498,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
         "planning_id": planning_id, "description": description,
         "loop_name": loop and loop["name"], "loop_run_id": loop and loop["run_id"],
         "agent_state_grants": grants,
+        "writable_roots": launch_writable_roots if agent == "codex" else None,
         # Requested model and where it came from (`launch`, `profile`, or
         # `runtime-default` with a null model: the runtime picks, and Nogging
         # does not guess which model that is).
@@ -7537,6 +7609,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
         _USAGE_PENDING.pop(token).finish(token)
     print(f"launched {name}")
     print(f"  bead={bead or '-'} role={role_meta} cwd={workdir}")
+    if agent == "codex" and launch_writable_roots:
+        print(f"  writable-roots={', '.join(launch_writable_roots)}")
     if pi_extensions:
         print(f"  pi-extensions={','.join(pi_extensions)}")
     print(f"  log={log_path}")
@@ -7768,6 +7842,8 @@ def session_list():
               f"{rec.get('working_dir','')}")
         for grant in rec.get("agent_state_grants", []):
             print(f"  agent-state:{grant['agent']} {grant['path']} source={grant['source']}")
+        for root in rec.get("writable_roots") or []:
+            print(f"  writable-root {root}")
     orphans, foreign_count = herdr_orphans(recs)
     for substrate, ref in orphans:
         print(f"NOTE: orphan herdr pane {ref['pane_id']} labelled {ref['label']}; "
@@ -13313,7 +13389,7 @@ def test_stage(args):
         denied = next(filter(None, (run_quiet_denied(step["argv"], rules) for step in steps)), None)
         if denied:
             print(f"refusing: the wrapped command could run {denied}, which this session's deny rules or the "
-                  "command floor deny; a wrapper never lifts them", file=sys.stderr)
+                  "command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it", file=sys.stderr)
             finish("refused", TEST_EXIT_REFUSED)
         slot, waited = test_slot(slots, settings, stage, finish) if stage in settings["heavy_stages"] else (None, 0.0)
         logs, ran, code = test_log_dir(), [], 0
@@ -13444,7 +13520,7 @@ def test_nightly_run(nightly, runs, settings, head, offline):
         argv = shlex.split(command)
         denied = run_quiet_denied(argv, run_quiet_deny_rules())
         if denied:
-            return refuse(f"testing.nightly.setup could run {denied}, which the command floor denies",
+            return refuse(f"testing.nightly.setup could run {denied}, which the command floor denies; allowed instead: replace that setup step with a command the floor allows, or run it by hand",
                           nightly.SETUP_STEP)
         code = run_quiet(argv, str(log))
         if code:
@@ -13972,7 +14048,7 @@ def main():
         denied = run_quiet_denied(run_quiet_command, run_quiet_deny_rules(run_quiet_session_record()))
         if denied:
             rq.error(f"refusing: the wrapped command could run {denied}, which this session's deny "
-                     "rules or the command floor deny; a wrapper never lifts them")
+                     "rules or the command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it")
         sys.exit(run_quiet(run_quiet_command, args.log, args.tail))
     elif args.command == "test":
         if args.stage != "full" and (args.release or args.nightly or args.allow_full is not None):
@@ -14085,4 +14161,6 @@ if __name__ == "__main__":
     try: main()
     except PartialSyncError as exc: print(f"nogg: {exc}", file=sys.stderr); sys.exit(3)
     except UsageGateDenied as exc: print(f"nogg: {exc}", file=sys.stderr); sys.exit(75)
-    except Exception as exc: print(f"nogg: {exc}", file=sys.stderr); sys.exit(1)
+    except Exception as exc:
+        explained = read_only_error(exc)
+        print(f"nogg: {explained or exc}", file=sys.stderr); sys.exit(1)

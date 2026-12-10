@@ -36,14 +36,22 @@ with tempfile.TemporaryDirectory() as tmp:
     def floor_reason(command):
         result = subprocess.run(['python3', str(guard)], input=json.dumps({'toolCall': {'name':'run_command', 'args':{'CommandLine':command, 'Cwd':str(linked)}}}), text=True, capture_output=True, env=env, check=True)
         reason = json.loads(result.stdout)
-        assert reason['decision'] == 'deny' and reason['reason'] == 'Nogging: Nogging command floor', reason
-        assert 'sudo' not in reason['reason'] and 'reboot' not in reason['reason'], reason
+        assert reason['decision'] == 'deny' and reason['reason'].startswith('Nogging: Nogging command floor refuses'), reason
+        assert 'allowed instead:' in reason['reason'], reason          # every refusal names an allowed way forward
+        assert command not in reason['reason'], reason                 # and never echoes the command
+        return reason['reason']
     # The floor is denied identically for every authority, so run it under one.
     env['NOGG_SESSION_AUTHORITY'] = 'restricted'
     env['NOGG_SESSION_ROLE'] = 'lead'
     for command in floor:
         run('run_command', {'CommandLine':command, 'Cwd':str(linked)}, 'deny')
     floor_reason('sudo reboot')  # the reason never echoes the command
+    assert 'rm -r <path>' in floor_reason('rm -rf build/') and 'worktree cleanup' in floor_reason('rm -rf build/')
+    for command in floor:
+        floor_reason(command)
+    spec = subprocess.run(['python3', str(guard)], input=json.dumps({'toolCall': {'name':'write_to_file', 'args':{'TargetFile':str(main / 'openspec/a')}}}), text=True, capture_output=True, env=env, check=True)
+    spec = json.loads(spec.stdout)['reason']
+    assert 'planning session' in spec and 'discovery note' in spec, spec
     for authority in ('restricted', 'trusted'):
         env['NOGG_SESSION_AUTHORITY'] = authority
         env['NOGG_SESSION_ROLE'] = 'lead'

@@ -44,7 +44,7 @@ try {
   process.exit(2);
 }
 
-const { matchesFloor } = mod;
+const { matchesFloor, floorRefusal } = mod;
 
 let fail = 0;
 function check(desc, cond) {
@@ -103,6 +103,13 @@ allowed("git clean -f", "git clean -n");
 
 blocked("git filter-branch", "git filter-branch --force");
 
+// Every refusal names the rule and an allowed way forward.
+{
+  const text = floorRefusal(matchesFloor("rm -rf build/"));
+  check("floor refusal names the command floor", text.startsWith("Nogging command floor refuses"));
+  check("floor refusal suggests an allowed alternative", text.includes("allowed instead:") && text.includes("rm -r <path>") && text.includes("worktree cleanup"));
+  check("every floor rule has allowed-instead text", ["sudo", "curl", "git push --force", "git reset --hard", "git clean -f", "git filter-branch", "mkfs"].every((n) => floorRefusal(n).includes("allowed instead:")));
+}
 process.exit(fail);
 NODE
 

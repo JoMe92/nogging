@@ -298,6 +298,25 @@ no file, branch or record. Do not retry it, force it or delete files by hand.
    `git -C <worktree> restore --source=HEAD --worktree -- .`, then run the
    cleanup again.
 
+## Read-only file system
+
+A Nogging command run in a sandboxed Codex session, or behind the mount fence,
+that cannot write because the file system is read-only prints one message and
+exits non-zero, with no traceback:
+
+```
+nogg: cannot write <path>: the file system is read-only here, so this path lies
+outside the session's writable roots (its sandbox). Next step: …
+```
+
+The path is outside the session's writable roots (see *Writable roots of a
+sandboxed Lead* in [using Nogging with Codex](using-with-codex.md)). Ask the
+operator to run the command or grant the path, or run
+`./scripts/nogg session signal blocked "read-only file system: <path>"`. For a
+path under `openspec/` the message says `openspec/` opens only in a planning
+session and points to a discovery note on the Bead. Do not retry the same
+command or switch runtime.
+
 ## A crashed or stuck supervised session
 
 `scripts/nogg session list` shows every Nogging-managed session and

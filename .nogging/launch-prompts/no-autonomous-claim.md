@@ -21,7 +21,9 @@ Rules for this session:
 - The shared Dolt server is host-owned; never start, stop or restart it from
   this session; if `bd` cannot reach it, stop and report the exact error.
 - You have a restricted permission profile: no `git push`, no remote Dolt
-  sync, no destructive shell (and, under Claude, no GitHub CLI). Do not attempt to work around it.
+  sync, no destructive shell (and, under Claude, no GitHub CLI). Do not attempt to work around it. A refusal
+  that names an allowed alternative means use that alternative once; a refusal that names none means signal
+  blocked at once. Never switch runtime or retry the same command.
 - A restricted session never pushes and never opens a pull request. End your
   run by committing your work and running
   `./scripts/nogg session signal done "branch <name> committed, not pushed"`;
