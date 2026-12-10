@@ -38,6 +38,11 @@ and GitHub Releases for that history.
   as a hash; the session is a signed `HttpOnly`, `SameSite=Strict` cookie that guards every
   data route and event stream for 30 days; failed logins are rate-limited; and
   `nogg console login --rotate` logs every browser out. See `docs/console.md`. (SPEC-5ymu)
+- The Nogging Console overview shows every agent grouped by Orchestrator, Planning, Execution
+  and Loops, plus unmanaged herdr agents, with harness badge, model, tier, live status, Bead
+  or planning id, backend and age. One refresher reads `nogg api sessions` at most every 15
+  seconds while a browser looks, so browsers cause no extra processes. See `docs/console.md`.
+  (SPEC-cx4x)
 - The `ceremony` block of `.nogging/config.json`: `ceremony.mode` (`always-full`, the
   default, `adaptive` or `always-fast`), the fast-lane file and line limits and the lite
   minimum score. `nogg ceremony` prints the mode and limits in effect, and

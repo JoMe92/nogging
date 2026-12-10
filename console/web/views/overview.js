@@ -1,15 +1,152 @@
-// The Overview (TASK-CON-003 fills it): every agent grouped by Orchestrator, Planning,
-// Execution and Loops, plus agents not managed by Nogging.
+// The Overview: every agent grouped by Orchestrator, Planning, Execution and Loops, plus the
+// agents Nogging does not manage. It reads /api/v1/sessions every 15 seconds while it is
+// open and visible; the server answers from its own single refresher, so a browser never
+// causes a process. Every agent string goes in as text (dom.js), never as markup.
 import { registerView } from '../router.js';
-import { emptyState } from '../dom.js';
+import { el, clear, emptyState } from '../dom.js';
+import {
+  formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, modelText, sessionHref, statusText, workId,
+} from '../format.js';
+
+export const POLL_MS = 15_000;
+
+function card(session, nowMs, { nested = false } = {}) {
+  const badge = harnessBadge(session.harness);
+  const ended = Boolean(session.ended_at);
+  const age = formatAge(ended ? session.ended_at : session.started_at, nowMs);
+  const facts = [
+    session.backend ? `on ${session.backend}` : null,
+    workId(session) || null,
+    age ? (ended ? `ended ${age} ago` : `up ${age}`) : null,
+  ].filter(Boolean);
+  return el('div', { class: nested ? 'card card-nested' : 'card' },
+    el('div', { class: 'card-head' },
+      el('a', { class: 'card-name', href: sessionHref(session.name) }, session.name ?? '(unnamed)'),
+      el('span', { class: `badge badge-${badge.key}` }, badge.label)),
+    el('p', { class: `card-status status-${knownStatus(session.status)}` }, statusText(session)),
+    modelText(session) ? el('p', { class: 'card-model' }, modelText(session)) : null,
+    el('p', { class: 'card-facts' }, facts.join(' · ')));
+}
+
+function activeCard({ session, children }, nowMs) {
+  const node = card(session, nowMs);
+  if (children.length) {
+    node.appendChild(el('div', { class: 'card-children' },
+      el('p', { class: 'card-children-title' }, children.length === 1 ? 'Specialist' : 'Specialists'),
+      children.map((child) => card(child, nowMs, { nested: true }))));
+  }
+  return node;
+}
+
+function group(entry, nowMs) {
+  return el('section', { class: 'group', 'aria-labelledby': `group-${entry.key}` },
+    el('h2', { id: `group-${entry.key}`, class: 'group-title' }, entry.title,
+      el('span', { class: 'group-count' }, String(entry.count))),
+    entry.active.length === 0 && entry.ended.length === 0
+      ? el('p', { class: 'group-empty' }, 'None.')
+      : el('div', { class: 'cards' }, entry.active.map((item) => activeCard(item, nowMs))),
+    entry.ended.length > 0
+      ? el('details', { class: 'ended' },
+        el('summary', null, `Ended in the last 24 hours (${entry.ended.length})`),
+        el('div', { class: 'cards' }, entry.ended.map((session) => card(session, nowMs))))
+      : null);
+}
+
+function unmanaged(list) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  return el('section', { class: 'group', 'aria-labelledby': 'group-unmanaged' },
+    el('h2', { id: 'group-unmanaged', class: 'group-title' }, 'Not managed by Nogging',
+      el('span', { class: 'group-count' }, String(list.length))),
+    el('div', { class: 'cards' }, list.map((agent) => {
+      const badge = harnessBadge(agent.harness);
+      return el('div', { class: 'card' },
+        el('div', { class: 'card-head' },
+          el('span', { class: 'card-name' }, agent.working_directory ?? '(unknown directory)'),
+          el('span', { class: `badge badge-${badge.key}` }, badge.label)),
+        el('p', { class: `card-status status-${knownStatus(agent.status)}` }, agent.status ?? 'unknown'),
+        agent.terminal_title ? el('p', { class: 'card-facts' }, agent.terminal_title) : null);
+    })));
+}
+
+/** The freshness line: when the data was read, and whether the last refresh failed. */
+function freshness(answer, nowMs) {
+  const age = formatAge(answer.fetched_at, nowMs);
+  const parts = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
+  if (answer.stale) parts.push('the last refresh failed; showing the last good list');
+  return parts.join(' · ');
+}
+
+/** The whole overview for one answer of /api/v1/sessions. */
+export function overviewNodes(answer, nowMs) {
+  if (answer.error && !answer.data) {
+    return [emptyState({
+      title: 'The session list is not available',
+      text: `${answer.error.message}. The Console tries again every 15 seconds.`,
+      hint: 'nogg api sessions',
+    })];
+  }
+  const nodes = [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status' },
+    freshness(answer, nowMs))];
+  if (isEmpty(answer.data)) {
+    nodes.push(emptyState({
+      title: 'No agent is running',
+      text: 'Nothing is listed yet. Start an agent with',
+      hint: 'nogg session launch',
+    }));
+    return nodes;
+  }
+  nodes.push(...groupSessions(answer.data).map((entry) => group(entry, nowMs)), unmanaged(answer.data?.unmanaged));
+  return nodes.filter(Boolean);
+}
+
+let stopPolling = null;
 
 registerView('overview', {
   title: 'Overview',
   render(container) {
-    container.appendChild(emptyState({
-      title: 'No agents to show yet',
-      text: 'The session overview arrives in a later release of the Console. Start an agent with',
-      hint: 'nogg session launch',
-    }));
+    const body = el('div', { class: 'overview' });
+    container.append(el('h1', { class: 'view-title' }, 'Agents'), body);
+    let answer = null;
+    let timer = null;
+    let closed = false;
+
+    const paint = () => {
+      if (closed) return;
+      clear(body);
+      if (answer === null) {
+        body.appendChild(el('p', { class: 'freshness', role: 'status' }, 'Loading…'));
+        return;
+      }
+      body.append(...overviewNodes(answer, Date.now()));
+    };
+    const load = async () => {
+      if (closed || document.hidden) return;
+      try {
+        const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
+        if (response.status === 401) {
+          answer = { fetched_at: null, stale: false, data: null, error: { code: 'login', message: 'Your login has ended' } };
+        } else if (response.ok) {
+          answer = await response.json();
+        } else {
+          throw new Error(String(response.status));
+        }
+      } catch {
+        answer = answer
+          ? { ...answer, stale: true }
+          : { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } };
+      }
+      paint();
+    };
+    paint();
+    load();
+    timer = setInterval(() => (document.hidden ? null : load()), POLL_MS);
+    stopPolling = () => {
+      closed = true;
+      clearInterval(timer);
+    };
+  },
+  leave() {
+    stopPolling?.();
+    stopPolling = null;
   },
 });

@@ -85,7 +85,7 @@ test('No cookie, no data', async () => {
 });
 
 test('the session check is pluggable: a fixed session reaches the unbuilt data routes', async () => {
-  for (const path of ['/api/v1/sessions', '/api/v1/routing', '/api/v1/session/a']) {
+  for (const path of ['/api/v1/routing', '/api/v1/session/a']) {
     const answer = await send({ port: open.port, path, headers: { host: open.host } });
     assert.equal(answer.status, 501, path);
     assert.equal(JSON.parse(answer.body).error.code, 'not_implemented');
