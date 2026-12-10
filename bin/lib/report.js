@@ -120,7 +120,7 @@ function review(ctx) {
   const lines = ['Needs your review'];
   for (const r of items) {
     if (r.kind === 'retired') {
-      lines.push(`  ${r.path} — retired upstream but you changed it; kept. Delete it when you no longer use it.`);
+      lines.push(`  ${r.path} — retired upstream; kept because it is not recorded as installed unmodified. Delete it when you no longer use it.`);
     } else if (r.kind === 'preserve') {
       lines.push(dry
         ? `  ${r.path} — would keep your edit; upstream would go to ${r.path}.nogging-new`

@@ -4458,7 +4458,9 @@ def unowned_state_note(entries, now):
     """The doctor NOTE listing top-level state entries no command owns, with their ages,
     or None. `entries` is [(name, mtime)] as a directory listing gives it; nothing is read
     or deleted here."""
-    unowned = sorted((name, mtime) for name, mtime in entries if name not in OWNED_STATE_ENTRIES)
+    # A resume journal `recover` consumes is owned too, whatever the change name.
+    unowned = sorted((name, mtime) for name, mtime in entries
+                     if name not in OWNED_STATE_ENTRIES and not MATERIALIZE_JOURNAL_RE.match(name))
     if not unowned: return None
     shown = [f"{name} ({max(0, int((now - mtime) // 86400))} days)" for name, mtime in unowned[:UNOWNED_STATE_LISTED]]
     more = f", and {len(unowned) - UNOWNED_STATE_LISTED} more" if len(unowned) > UNOWNED_STATE_LISTED else ""

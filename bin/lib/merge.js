@@ -27,6 +27,12 @@ function parseJsonOr(raw, fallback) {
   }
 }
 
+// True when `command` runs the hook script `marker` itself: the name ends the path, so a
+// user's own `<marker>-custom` is not mistaken for it.
+function namesHook(command, marker) {
+  return new RegExp(`/scripts/hooks/${marker}(?=$|[\\s"'])`).test(command);
+}
+
 // Markers of retired hooks whose file `update` removed or found already gone. A kept,
 // modified hook keeps its entry: the operator still uses it.
 function retiredHookMarkers(ctx) {
@@ -50,6 +56,11 @@ function mergeClaudeSettings(ctx) {
       Array.isArray(entry && entry.hooks) &&
       entry.hooks.some((h) => h && typeof h.command === 'string' && h.command.includes(marker)),
     );
+  const hasRetired = (marker) =>
+    pre.some((entry) =>
+      Array.isArray(entry && entry.hooks) &&
+      entry.hooks.some((h) => h && typeof h.command === 'string' && namesHook(h.command, marker)),
+    );
 
   let changed = false;
   if (!hasMarker(GUARD_MARKER)) {
@@ -57,12 +68,12 @@ function mergeClaudeSettings(ctx) {
     changed = true;
   }
   for (const marker of retiredHookMarkers(ctx)) {
-    if (!hasMarker(marker)) continue;
+    if (!hasRetired(marker)) continue;
     // Remove only the hook that names the marker; an entry left with no hook goes too.
     for (let i = pre.length - 1; i >= 0; i--) {
       const hooks = pre[i] && pre[i].hooks;
       if (!Array.isArray(hooks)) continue;
-      const kept = hooks.filter((h) => !(h && typeof h.command === 'string' && h.command.includes(marker)));
+      const kept = hooks.filter((h) => !(h && typeof h.command === 'string' && namesHook(h.command, marker)));
       if (kept.length === hooks.length) continue;
       if (kept.length === 0) pre.splice(i, 1);
       else pre[i] = { ...pre[i], hooks: kept };

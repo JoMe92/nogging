@@ -40,6 +40,12 @@ check(note and "sessions" not in note and "worktrees" not in note, "Owned entrie
 check(note and "failure-recovery.md" in note and "deletes nothing" in note, "The NOTE points to the manual cleanup")
 check(m.unowned_state_note([("sessions", now), ("testing", now - 400 * day), ("loops.json", now)], now) is None,
       "A clean state directory is quiet")
+check(m.unowned_state_note([("materialize-harness-refresh.json", now - 30 * day)], now) is None,
+      "A materialize journal that `recover` consumes is owned")
+check(all(n in m.OWNED_STATE_ENTRIES for n in (
+    "sync-failure.json", "sync-failures.jsonl", "last-skip.json", "sync.pid", "pause.json",
+    "acknowledged-discoveries.json", "sync-mapping-health.json", "last-success.json")),
+      "The owned set holds the names the writers use")
 many = m.unowned_state_note([(f"old-{i:02d}", now) for i in range(25)], now)
 check(many and "25 top-level entries" in many and "and 5 more" in many, "A long list is capped")
 sys.exit(1 if fails else 0)

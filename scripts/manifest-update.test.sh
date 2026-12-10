@@ -295,6 +295,17 @@ try {
     assert.strictEqual(ctx.log.entries.find(e => e.path === HOOK).action, 'remove');
     assert.deepStrictEqual(snapshot(dir), before);
   });
+  check('Only the retired hook leaves a shared entry, and a similarly named hook stays', () => {
+    const dir = retiredRepo();
+    const settingsPath = path.join(dir, '.claude/settings.json');
+    const s = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const mine = { type: 'command', command: '"$CLAUDE_PROJECT_DIR"/scripts/hooks/pre-tool-use-lead-launch-guard-custom' };
+    s.hooks.PreToolUse[1].hooks.push(mine);
+    fs.writeFileSync(settingsPath, JSON.stringify(s, null, 2) + '\n');
+    updateRetired(dir);
+    const after = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    assert.deepStrictEqual(after.hooks.PreToolUse[1].hooks, [mine]);
+  });
   check('Update stays idempotent', () => {
     const dir = retiredRepo();
     updateRetired(dir);
