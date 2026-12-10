@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `nogg console --bind <address>` serves a literal private address (loopback, RFC 1918,
+  `169.254.0.0/16`, `100.64.0.0/10`, IPv6 unique-local, link-local with a zone), and
+  `nogg console service enable|disable|status` keeps the Console running as an always-on
+  user service (`Restart=always`) on the recorded address. Both are operator acts at a
+  login terminal: a supervised session is refused and binds, writes and enables nothing.
+  (SPEC-5hkm)
 - The Console overview updates live: the Console runs one `nogg api watch`, restarts it with
   capped backoff when it ends, and pushes snapshots and changes to logged-in browsers on
   `GET /api/v1/events` (Server-Sent Events, behind the session check, closed within one heartbeat

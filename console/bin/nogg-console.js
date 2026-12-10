@@ -7,16 +7,17 @@
 //   serve (default)            server/server.js on --bind (default 127.0.0.1) and --port (7480)
 //   login [--rotate]           the one-time login link, printed only to an operator terminal
 //   service enable|disable|status   the always-on user service (TASK-CON-008)
+//   service run                what that unit starts: the recorded address, inside its own cgroup
 import { realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createNoggClient, NoggError } from '../server/nogg-client.js';
+import { createNoggClient, createSystemctl, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { rotateSecret } from '../server/secret.js';
-import { checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/bind.js';
+import { authorizeBind, checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/bind.js';
 import { createSessionsSource } from '../server/sessions-source.js';
 import { createLive } from '../server/live.js';
 import * as service from '../server/service.js';
@@ -29,11 +30,12 @@ export const USAGE = `usage: nogg console [serve] [--bind <address>] [--port <n>
        nogg console login [--rotate] [--bind <address>] [--port <n>]
        nogg console service enable [--bind <address>] [--port <n>]
        nogg console service disable
-       nogg console service status`;
+       nogg console service status
+       nogg console service run   (what the enabled unit starts)`;
 
 export class UsageError extends Error {}
 
-const SERVICE_ACTIONS = ['enable', 'disable', 'status'];
+const SERVICE_ACTIONS = ['enable', 'disable', 'status', 'run'];
 
 /**
  * The command line, parsed without side effects.
@@ -97,9 +99,11 @@ export function parsePort(text) {
  * Run one command. Returns the exit status; `serve` resolves only when the server stops.
  * @param {string[]} argv
  * @param {{root?: string, out?: (line: string) => void, err?: (line: string) => void,
- *          signals?: NodeJS.EventEmitter, isTTY?: boolean, now?: () => number}} [io]
+ *          signals?: NodeJS.EventEmitter, isTTY?: boolean, now?: () => number,
+ *          env?: NodeJS.ProcessEnv, readCgroup?: () => string}} [io]
  *   `isTTY` says whether `out` is a terminal (default: process.stdout's answer); `now` is
- *   the clock in milliseconds.
+ *   the clock in milliseconds; `env` the environment of nogg and systemctl (default: this
+ *   process's); `readCgroup` this process's /proc/self/cgroup (tests inject it).
  */
 export async function main(argv, io = {}) {
   const out = io.out ?? ((line) => process.stdout.write(`${line}\n`));
@@ -107,6 +111,7 @@ export async function main(argv, io = {}) {
   const root = io.root ?? process.cwd();
   const isTTY = io.isTTY ?? Boolean(process.stdout.isTTY);
   const now = io.now ?? Date.now;
+  const env = io.env ?? process.env;
   let command;
   try {
     command = parseArgs(argv);
@@ -122,17 +127,16 @@ export async function main(argv, io = {}) {
         out(USAGE);
         return 0;
       case 'serve':
-        return await serve(command, { root, out, err, isTTY, now, signals: io.signals ?? process });
+        return await serve(command, { root, out, err, isTTY, now, env, signals: io.signals ?? process });
       case 'login':
-        return await login(command, { root, out, err, isTTY, now });
+        return await login(command, { root, out, err, isTTY, now, env });
       case 'service':
-        await service[command.action]({ bind: command.bind, port: command.port });
-        return 0;
+        return await serviceCommand(command, { root, out, err, isTTY, now, env, readCgroup: io.readCgroup, signals: io.signals ?? process });
       default:
         throw new UsageError(`unknown verb: ${command.verb}`);
     }
   } catch (error) {
-    if (error instanceof NotBuilt || error instanceof NoggError) {
+    if (error instanceof NotBuilt || error instanceof NoggError || error instanceof service.ServiceRefused) {
       err(`nogg console: ${error.message}`);
       return 1;
     }
@@ -140,15 +144,53 @@ export async function main(argv, io = {}) {
   }
 }
 
-async function serve({ bind, port }, { root, out, err, isTTY, now, signals }) {
+/**
+ * `nogg console service <action>`. `run` is what the enabled unit starts: it serves the
+ * recorded address without the operator gate, which service.run() replaces with its own
+ * (no supervised caller, the unit's own cgroup, a valid record); a refusal exits 78, on which
+ * the unit does not restart.
+ */
+async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, now, env, readCgroup, signals }) {
+  const nogg = createNoggClient({ root, env });
+  const stateDir = stateDirOf(await nogg.checkVersion());
+  const ctx = {
+    root, stateDir, env, out, isTTY, now, readCgroup,
+    verdict: () => operatorVerdict(nogg),
+    caller: () => nogg.call('caller'),
+    systemctl: createSystemctl({ env }),
+  };
+  if (action !== 'run') {
+    await service[action]({ bind, port }, ctx);
+    return 0;
+  }
+  let target;
+  try {
+    target = await service.run({}, ctx);
+  } catch (error) {
+    if (!(error instanceof service.ServiceRefused || error instanceof NoggError)) throw error;
+    err(`nogg console: ${error.message}`);
+    return service.EX_CONFIG;
+  }
+  return await serve({ ...target, fromService: true }, { root, out, err, isTTY: false, now, env, signals });
+}
+
+async function serve({ bind, port, fromService = false }, { root, out, err, isTTY, now, env, signals }) {
   const allowed = checkBind(bind);
   if (!allowed.ok) {
     err(`nogg console: ${allowed.message}`);
     return 1;
   }
-  const nogg = createNoggClient({ root });
+  const nogg = createNoggClient({ root, env });
   const version = await nogg.checkVersion(); // refuses before anything is bound
   const stateDir = stateDirOf(version);
+  if (!fromService) {
+    // A network bind is an operator act: nogg api caller, run from this very process.
+    const permitted = await authorizeBind(allowed, () => operatorVerdict(nogg));
+    if (!permitted.ok) {
+      err(`nogg console: ${permitted.message}`);
+      return 1;
+    }
+  }
   let auth;
   try {
     auth = createAuth({ stateDir, now });
@@ -197,7 +239,7 @@ async function serve({ bind, port }, { root, out, err, isTTY, now, signals }) {
  * terminal; then rotate the secret when asked, and print a fresh one-time link. Every check
  * comes before any effect, so a refused call creates no code and rotates nothing.
  */
-async function login({ bind, port, rotate }, { root, out, err, isTTY, now }) {
+async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }) {
   const allowed = checkBind(bind);
   if (!allowed.ok) {
     err(`nogg console: ${allowed.message}`);
@@ -207,7 +249,7 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now }) {
     err('nogg console: a login link is printed only to a terminal; run this at your own terminal');
     return 1;
   }
-  const nogg = createNoggClient({ root });
+  const nogg = createNoggClient({ root, env });
   const stateDir = stateDirOf(await nogg.checkVersion());
   const verdict = await operatorVerdict(nogg);
   if (!verdict.ok) {
@@ -258,7 +300,8 @@ async function firstLink({ nogg, stateDir, address, port }, { out, isTTY, now })
  * @returns {Promise<{ok: boolean, reason: string}>}
  */
 export async function operatorVerdict(nogg) {
-  const caller = /** @type {any} */ (await nogg.call('caller'));
+  // Its own standard input: the operator-terminal test asks whether that is a terminal.
+  const caller = /** @type {any} */ (await nogg.call('caller', [], { inheritStdin: true }));
   if (!caller || typeof caller !== 'object') return { ok: false, reason: 'nogg api caller gave no verdict' };
   if (caller.supervised !== false) return { ok: false, reason: 'this is a supervised session, not the operator' };
   if (caller.operator_terminal?.ok !== true) {
