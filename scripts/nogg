@@ -5897,6 +5897,90 @@ def console_routing_data(api, records, signals):
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
         records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
+def console_ticket_sources(api, records, signals, now_fn):
+    """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
+    ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
+    (a failing call is `beads_unavailable`, never a started server); OpenSpec and `develop` are read
+    from the canonical checkout; nothing here writes."""
+    import console_api_tickets as tickets
+    home = ORCHESTRATOR_HOME
+    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    def bd_json(*args):
+        command = CFG["beads_command"]
+        command = shlex.split(command) if isinstance(command, str) else list(command)
+        argv = [*command, "--readonly", "--sandbox", *args]
+        try:
+            done = subprocess.run(argv, cwd=home, env=env, encoding="utf-8", errors="replace",
+                                  capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            if done.returncode:
+                raise tickets.BeadsUnavailable("bd failed")
+            return json.loads(done.stdout or "null")
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            raise tickets.BeadsUnavailable("bd did not answer") from exc
+    def git_text(*args):
+        done = subprocess.run(["git", "-C", str(home), *args], env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        return done.stdout if done.returncode == 0 else None
+    changes_dir = home / "openspec/changes"
+    def read(path):
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    def changes():
+        try:
+            return [{"name": path.name, "proposal": read(path / "proposal.md"), "tasks": read(path / "tasks.md")}
+                    for path in sorted(changes_dir.iterdir()) if path.is_dir() and path.name != "archive"]
+        except OSError:
+            return []
+    def archived():
+        folder = changes_dir / "archive"
+        try:
+            return sorted(path.name for path in folder.iterdir() if path.is_dir())
+        except OSError:
+            return []
+    def planned_at(name):
+        out = git_text("log", "-1", "--format=%cI", "--", f"openspec/changes/{name}")
+        return out.strip() or None if out is not None else None
+    def on_develop(name):
+        return git_text("cat-file", "-t", f"develop:openspec/changes/{name}/tasks.md") is not None
+    def planning_lock():
+        try:
+            path = Path(canonical_repository_state(ROOT)["locks_dir"]) / "planning.lock"
+            record = json.loads(path.read_text())
+            ttl = float(CFG.get("planning_lock_ttl_seconds", 7200))
+            created = dt.datetime.fromisoformat(str(record["created_at"]).replace("Z", "+00:00"))
+            age = (now_fn() - created).total_seconds()
+            held = isinstance(record, dict) and 0 <= age < ttl and planning_lock_live(record)
+            return {"held": bool(held), "session": record.get("session_name") if held else None}
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            return {"held": False, "session": None}
+    def classify_api(rec):
+        try:
+            return classify_session_detail(rec)
+        except Exception:
+            return {"state": rec.get("state", "unknown"), "source": "record"}
+    def signal_api(rec):
+        try:
+            return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
+        except Exception:
+            return None
+    console = CFG.get("console")
+    return tickets.Sources(
+        beads=lambda: bd_json("list", "--status", "all", "--limit", "0", "--json"),
+        ready=lambda: bd_json("ready", "--limit", "0", "--json"),
+        records=lambda: records, classify=classify_api, latest_signal=signal_api,
+        planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
+        changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
+        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry)
+def console_ticket_data(api, verb, name, records, signals, now_fn):
+    import console_api_tickets as tickets
+    src = console_ticket_sources(api, records, signals, now_fn)
+    if verb == "tickets":
+        return tickets.tickets_data(src)
+    if verb == "ticket":
+        return tickets.ticket_data(src, name)
+    return tickets.roadmap_data(src)
 def installed_nogging_version():
     """Nogging's version: its own package.json in Nogging's checkout, else the version the
     installer recorded in .nogging/config.json. An installed repository has no Nogging
@@ -5949,6 +6033,20 @@ def _console_api_command(verb, name=None, lines=None):
                                  redact, signals.scrub_secrets, now_fn)
     elif verb == "routing":
         data = console_routing_data(api, records, signals)
+    elif verb in ("tickets", "ticket", "roadmap"):
+        import console_api_tickets as tickets
+        if verb == "ticket" and not name:
+            raise ValueError("nogg api ticket requires a ticket id")
+        try:
+            data = console_ticket_data(api, verb, name, records, signals, now_fn)
+        except tickets.UnknownTicket:
+            print(json.dumps(api.envelope(error=tickets.error_document("unknown_ticket", "no ticket has that id"),
+                                          now=now_fn), ensure_ascii=False))
+            return 1
+        except tickets.BeadsUnavailable:
+            print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb in ("session", "output"):
         if not name:
             raise ValueError(f"nogg api {verb} requires a session name")
@@ -13463,7 +13561,7 @@ def main():
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs")
+    api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs, ticket id for the ticket verb")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
@@ -13755,7 +13853,8 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing"):
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
+                                                  "tickets", "ticket", "roadmap"):
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)

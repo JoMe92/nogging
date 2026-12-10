@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
+  (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
+  `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket
+  with its plan and progress, and the roadmap from OpenSpec. Read-only (`bd --readonly --sandbox`,
+  `beads_unavailable` when Dolt is down), with no person-name field and addresses replaced by
+  `<address>`; schemas and examples under `schemas/console-api/v1/`. (SPEC-tg86)
 - `nogg console --bind <address>` serves a literal private address (loopback, RFC 1918,
   `169.254.0.0/16`, `100.64.0.0/10`, IPv6 unique-local, link-local with a zone), and
   `nogg console service enable|disable|status` keeps the Console running as an always-on
