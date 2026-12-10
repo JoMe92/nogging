@@ -4,7 +4,7 @@
 
 /** The limits of one Console process. Event streams get their own cap (server/live.js). */
 export const LIMITS = Object.freeze({
-  maxBodyBytes: 16 * 1024,      // the only body is the login POST, a few dozen bytes
+  maxBodyBytes: 16 * 1024,      // the login POST and an action POST, a few dozen bytes each
   maxUrlBytes: 2048,
   maxHeaderBytes: 8 * 1024,     // node:http maxHeaderSize
   maxHeaderCount: 48,
@@ -16,6 +16,8 @@ export const LIMITS = Object.freeze({
 });
 
 export const LOGIN_PATH = '/api/v1/login';
+/** A named action: `/api/v1/actions/<name>`, a dotted lower-case name (console-tickets Decision 4). */
+export const ACTION_PATH = /^\/api\/v1\/actions\/[a-z]+(?:\.[a-z]+)+$/;
 
 export const CSP = [
   "default-src 'none'",
@@ -75,8 +77,9 @@ export function checkHostAndOrigin(headers, host) {
 }
 
 /**
- * Method rules: GET and HEAD everywhere; POST only on the login path, with a JSON body and
- * an Origin that names this Console (checkHostAndOrigin already compared its value).
+ * Method rules: GET and HEAD everywhere; POST only on the login path and on a named action
+ * path, with a JSON body and an Origin that names this Console (checkHostAndOrigin already
+ * compared its value). The action route itself asks for the session and the CSRF token.
  * @param {string} method
  * @param {string} pathname
  * @param {{origin?: string, 'content-type'?: string}} headers
@@ -84,16 +87,18 @@ export function checkHostAndOrigin(headers, host) {
  */
 export function checkMethod(method, pathname, headers) {
   if (method === 'GET' || method === 'HEAD') return { ok: true };
-  if (method === 'POST' && pathname === LOGIN_PATH) {
+  const action = ACTION_PATH.test(pathname);
+  if (method === 'POST' && (pathname === LOGIN_PATH || action)) {
+    const what = action ? 'an action' : 'a login';
     if (headers.origin === undefined) {
-      return refuse(403, 'origin_required', 'a login needs an Origin header');
+      return refuse(403, 'origin_required', `${what} needs an Origin header`);
     }
     if (!isJson(headers['content-type'])) {
-      return refuse(415, 'json_required', 'a login takes a JSON body');
+      return refuse(415, 'json_required', `${what} takes a JSON body`);
     }
     return { ok: true };
   }
-  const allow = pathname === LOGIN_PATH ? 'POST' : 'GET, HEAD';
+  const allow = pathname === LOGIN_PATH ? 'POST' : action ? 'POST' : 'GET, HEAD';
   return { ...refuse(405, 'method_not_allowed', `${method} is not allowed here`), allow };
 }
 

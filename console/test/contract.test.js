@@ -30,6 +30,20 @@ test('Only one module starts processes', () => {
   assert.deepEqual(spawners, ['server/nogg-client.js']);
 });
 
+test('Only two command words are started', async () => {
+  const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
+  assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release']);
+  // Every spawn() names nogg with the checked command word, or systemctl for the service.
+  const text = read(join(CONSOLE_DIR, 'server', 'nogg-client.js'));
+  const spawns = [...text.matchAll(/\bspawn\(\s*([^,]+),\s*\[([^\]]*)\]/g)].map((m) => [m[1].trim(), m[2].trim()]);
+  assert.deepEqual(spawns, [['nogg', 'word, verb, ...args'], ["'systemctl'", "'--user', ...args"]]);
+  // The word and the ticket verb are checked against the two lists before the spawn.
+  const start = text.slice(text.indexOf('function start('), text.indexOf('spawn(nogg'));
+  assert.match(start, /!COMMAND_WORDS\.includes\(word\)/);
+  assert.match(start, /word === 'ticket' && !TICKET_VERBS\.includes\(verb\)/);
+});
+
 test('no module opens another socket or worker', () => {
   for (const file of SOURCE) {
     assert.doesNotMatch(read(file), /(['"])(node:)?(net|dgram|tls|https|worker_threads|cluster|vm)\1/, rel(file));
