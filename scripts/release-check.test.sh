@@ -3,7 +3,7 @@ set -euo pipefail
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 tmp=$(mktemp -d)
-cleanup() { case "$tmp" in /tmp/tmp.*) rm -rf -- "$tmp" ;; esac; }
+cleanup() { case "$tmp" in /tmp/tmp.*) rm -r -- "$tmp" ;; esac; }
 trap cleanup EXIT
 
 fail=0
@@ -44,12 +44,12 @@ write_state 1.0.0 1.0.0
 git -C "$fixture" add -A
 git -C "$fixture" commit -q -m 'release 1.0.0'
 git -C "$fixture" tag v1.0.0
-run 1.0.0 >/tmp/rc_out 2>&1 && pass "consistent tagged release passes" \
-  || { fail_ "consistent tagged release should pass"; cat /tmp/rc_out; }
+run 1.0.0 >"$tmp/rc_out" 2>&1 && pass "consistent tagged release passes" \
+  || { fail_ "consistent tagged release should pass"; cat "$tmp/rc_out"; }
 
 # --- bad semver ----------------------------------------------------------
-run "not-a-version" >/tmp/rc_out 2>&1 && { fail_ "bad semver should fail"; } \
-  || { grep -q "not valid semver" /tmp/rc_out && pass "bad semver is rejected" \
+run "not-a-version" >"$tmp/rc_out" 2>&1 && { fail_ "bad semver should fail"; } \
+  || { grep -q "not valid semver" "$tmp/rc_out" && pass "bad semver is rejected" \
        || fail_ "bad semver message missing"; }
 
 # --- package.json/lock mismatch ------------------------------------------
@@ -57,8 +57,8 @@ write_state 1.1.0 1.1.0
 printf '{"name": "fixture", "version": "1.0.9"}' >"$fixture/package-lock.json"
 git -C "$fixture" add -A
 git -C "$fixture" commit -q -m 'release 1.1.0'
-run 1.1.0 >/tmp/rc_out 2>&1 && { fail_ "lock mismatch should fail"; } \
-  || { grep -q "package-lock.json version is '1.0.9'" /tmp/rc_out \
+run 1.1.0 >"$tmp/rc_out" 2>&1 && { fail_ "lock mismatch should fail"; } \
+  || { grep -q "package-lock.json version is '1.0.9'" "$tmp/rc_out" \
        && pass "package-lock.json version mismatch is caught" \
        || fail_ "lock mismatch message missing"; }
 
@@ -66,8 +66,8 @@ run 1.1.0 >/tmp/rc_out 2>&1 && { fail_ "lock mismatch should fail"; } \
 write_state 1.2.0 ""
 git -C "$fixture" add -A
 git -C "$fixture" commit -q -m 'release 1.2.0, unreleased changelog'
-run 1.2.0 >/tmp/rc_out 2>&1 && { fail_ "missing changelog section should fail"; } \
-  || { grep -q "no '## \[1.2.0\]' section" /tmp/rc_out \
+run 1.2.0 >"$tmp/rc_out" 2>&1 && { fail_ "missing changelog section should fail"; } \
+  || { grep -q "no '## \[1.2.0\]' section" "$tmp/rc_out" \
        && pass "missing CHANGELOG section is caught" \
        || fail_ "missing changelog message missing"; }
 
@@ -79,8 +79,8 @@ git -C "$fixture" tag v1.3.0
 printf '\nextra\n' >>"$fixture/CHANGELOG.md"
 git -C "$fixture" add -A
 git -C "$fixture" commit -q -m 'unrelated follow-up commit after tagging'
-run 1.3.0 >/tmp/rc_out 2>&1 && { fail_ "stale tag should fail"; } \
-  || { grep -q "points at" /tmp/rc_out && grep -q "HEAD is" /tmp/rc_out \
+run 1.3.0 >"$tmp/rc_out" 2>&1 && { fail_ "stale tag should fail"; } \
+  || { grep -q "points at" "$tmp/rc_out" && grep -q "HEAD is" "$tmp/rc_out" \
        && pass "tag pointing at a non-HEAD commit is caught" \
        || fail_ "stale tag message missing"; }
 
@@ -89,8 +89,8 @@ write_state 1.4.0 1.4.0
 git -C "$fixture" add -A
 git -C "$fixture" commit -q -m 'release 1.4.0'
 printf 'dirty\n' >>"$fixture/README.md"
-run 1.4.0 >/tmp/rc_out 2>&1 && { fail_ "dirty tree should fail"; } \
-  || { grep -q "uncommitted changes" /tmp/rc_out \
+run 1.4.0 >"$tmp/rc_out" 2>&1 && { fail_ "dirty tree should fail"; } \
+  || { grep -q "uncommitted changes" "$tmp/rc_out" \
        && pass "dirty working tree is caught" \
        || fail_ "dirty tree message missing"; }
 git -C "$fixture" checkout -q -- . 2>/dev/null || rm -f "$fixture/README.md"

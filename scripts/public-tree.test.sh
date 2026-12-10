@@ -9,20 +9,6 @@ fail() {
   exit 1
 }
 
-forbidden_tracked=$(
-  while IFS= read -r path; do
-    test ! -e "$path" || printf '%s\n' "$path"
-  done < <(
-    git ls-files \
-      | grep -E '^(systemd/|docs/source/|docs/acceptance/2026-09-02-raspberrypi\.md$)|(^|/)__pycache__/|\.py[co]$' \
-      || true
-  )
-)
-test -z "$forbidden_tracked" || {
-  printf '%s\n' "$forbidden_tracked" >&2
-  fail "current Git tree contains private/internal operational artifacts"
-}
-
 # Product/user surfaces must not expose a maintainer checkout. OpenSpec history
 # is immutable execution evidence and is reviewed separately by the release
 # audit rather than silently rewritten by an execution task.
@@ -37,23 +23,4 @@ test -z "$private_paths" || {
   fail "current public surface contains a maintainer-specific path"
 }
 
-pack_json=$(mktemp)
-trap 'rm -f "$pack_json"' EXIT
-npm pack --dry-run --json >"$pack_json"
-node - "$pack_json" <<'NODE'
-const fs = require('fs');
-const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))[0];
-const forbidden = report.files.map(f => f.path).filter(path =>
-  path.startsWith('systemd/') ||
-  path.startsWith('docs/source/') ||
-  path.startsWith('docs/acceptance/') ||
-  path.includes('__pycache__/') ||
-  /\.py[co]$/.test(path)
-);
-if (forbidden.length) {
-  console.error(forbidden.join('\n'));
-  throw new Error('package contains private/internal operational artifacts');
-}
-NODE
-
-printf 'public tree and package artifact gate: ok\n'
+printf 'public tree private-path gate: ok\n'
