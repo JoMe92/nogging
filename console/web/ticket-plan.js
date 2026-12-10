@@ -1,0 +1,108 @@
+// The plan part of a ticket's detail view (console-tickets Decision 7), as a pure model: when
+// "Hand to planner" is offered, what its confirmation says, how an action's progress reads, and
+// the plan panel (planner sessions with live status, the linked change and its tasks). No DOM
+// here, so the node tests run it directly; the view puts every string in as text.
+import { plainText, taskLine } from './ticket-format.js';
+
+/** The stages at which a human ticket can be handed to a planner. */
+export const PLANNABLE_STAGES = Object.freeze(['none', 'planner-ended']);
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+
+/** True when the detail view offers "Hand to planner": an open human ticket at `none` or `planner-ended`. */
+export function canHandToPlanner(ticket) {
+  return ticket?.kind === 'ticket' && ticket.status !== 'closed' && PLANNABLE_STAGES.includes(ticket.stage);
+}
+
+/** "claude (herdr) → codex": the planning routing order of `nogg api routing`, or the fallback. */
+export function planningRoute(routing) {
+  if (!routing || typeof routing !== 'object') return 'Routing order for planning: not known (the routing view did not answer).';
+  const file = asObject(routing.routing_file);
+  const fallback = plainText(String(routing.default_harness ?? 'claude'), 40);
+  const entries = file.status === 'present' ? asArray(asObject(routing.roles).planning) : [];
+  if (entries.length === 0) {
+    return file.status === 'invalid'
+      ? `Routing order for planning: the routing file is invalid, so the launch is refused until it is fixed.`
+      : `Routing order for planning: none set, so the planner runs on ${fallback}.`;
+  }
+  const names = entries.map((entry) => {
+    const e = asObject(entry);
+    const agent = plainText(String(e.agent ?? '?'), 40);
+    return e.backend ? `${agent} (${plainText(String(e.backend), 20)})` : agent;
+  });
+  return `Routing order for planning: ${names.join(' → ')}; the first one the usage gate admits starts.`;
+}
+
+/** The access level line: `default` or `full-access`, from `console.planning_access`. */
+export function accessLine(settings) {
+  return asObject(settings).planning_access === 'full-access'
+    ? 'Access: full access (the trusted profile, --full-access).'
+    : 'Access: default (the restricted profile).';
+}
+
+/** The planning lock line: who holds it, and that nothing starts while it is held. */
+export function lockLine(lock) {
+  const l = asObject(lock);
+  if (!l.held) return 'The planning lock is free.';
+  const owner = typeof l.session === 'string' && l.session ? plainText(l.session, 120) : 'another session';
+  return `The planning lock is held by ${owner}: nothing will start; try again once it is free.`;
+}
+
+/**
+ * The confirmation of "Hand to planner" (Decision 4): the role, the routing order, the access
+ * level and the planning lock holder. `board` is the answer of /api/v1/tickets (settings and
+ * planning lock), `routing` the data of /api/v1/routing; either may be missing.
+ */
+export function planConfirmation(ticket, board, routing) {
+  const id = plainText(String(ticket?.id ?? ''), 64);
+  const title = plainText(String(ticket?.title ?? ''), 120);
+  return {
+    title: `Hand ${id} to a planner?`,
+    lines: [
+      title ? `Ticket: ${title}` : null,
+      'Role: planner. It is told to read the ticket, plan it as an OpenSpec change and link the change to the ticket.',
+      planningRoute(routing),
+      accessLine(asObject(board).settings),
+      lockLine(asObject(board).planning_lock),
+    ].filter(Boolean),
+  };
+}
+
+/** The status line of a running or ended plan action, from runAction's answer. */
+export function planProgress(action) {
+  const a = asObject(action);
+  const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
+  switch (a.state) {
+    case 'cancelled': return '';
+    case 'running': return 'Starting the planner… this can take a minute.';
+    case 'done': return message ? `Done: ${message}.` : 'Done.';
+    case 'refused': return `Refused: ${message || a.code || 'nogg refused the action'}.`;
+    case 'failed': return `Failed: ${message || a.code || 'the action failed'}.`;
+    case 'error': return `Not sent: ${message || a.code || 'the Console refused the action'}.`;
+    default: return '';
+  }
+}
+
+/** The plan panel's model: planners with their live status, the linked change and its tasks. */
+export function planPanel(ticket) {
+  const plan = asObject(ticket?.plan);
+  const planners = asArray(plan.planners).map((p) => {
+    const s = asObject(p);
+    return {
+      name: plainText(String(s.name ?? ''), 120),
+      status: plainText(String(s.status ?? s.lifecycle_state ?? 'unknown'), 40),
+      live: ['starting', 'running', 'idle'].includes(s.lifecycle_state),
+      started: typeof s.started_at === 'string' ? plainText(s.started_at, 40) : '',
+      ended: typeof s.ended_at === 'string' ? plainText(s.ended_at, 40) : '',
+    };
+  });
+  const change = typeof plan.change === 'string' && plan.change ? plainText(plan.change, 120) : '';
+  return {
+    change,
+    onDevelop: plan.on_develop === true,
+    planners,
+    tasks: asArray(plan.tasks).map(taskLine),
+    offer: canHandToPlanner(ticket),
+  };
+}

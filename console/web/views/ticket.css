@@ -19,3 +19,13 @@
 .related-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
 .related { min-width: 0; overflow-wrap: anywhere; }
 .related a { display: inline-block; min-height: var(--target); line-height: var(--target); font-weight: 600; }
+
+/* The plan section (TASK-TKT-004): the "Hand to planner" control, the action's progress line and
+   the planner sessions with their live status. */
+.ticket-plan h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--type-3); }
+.plan-offer { margin: 0 0 var(--space-3); }
+.plan-progress:empty { display: none; }
+.plan-progress { margin: 0 0 var(--space-3); font-weight: 500; overflow-wrap: anywhere; }
+.plan-session, .plan-change { font-weight: 600; overflow-wrap: anywhere; }
+.chip-live { color: var(--status-in_progress); }
+.chip-ended { color: var(--status-closed); }
