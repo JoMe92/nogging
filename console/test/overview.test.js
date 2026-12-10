@@ -110,3 +110,12 @@ test('An empty system says so', () => {
   assert.equal(isEmpty({ groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [{ harness: 'codex' }] }), false);
   assert.equal(isEmpty(null), true);
 });
+
+test('A live answer says when the data was last confirmed', async () => {
+  const { freshness } = await import('../web/views/overview.js');
+  const live = { live: true, fetched_at: '2026-12-08T11:59:30Z', stale: false, error: null, data: {} };
+  assert.equal(freshness(live, NOW), 'Live · last confirmed 30 s ago');
+  assert.equal(freshness({ ...live, fetched_at: '2026-12-08T11:59:58Z' }, NOW), 'Live · last confirmed just now');
+  assert.equal(freshness({ ...live, fetched_at: null }, NOW), 'Live · last confirmed just now');
+  assert.equal(freshness({ fetched_at: '2026-12-08T11:59:30Z', stale: false }, NOW), 'Updated 30 s ago');
+});

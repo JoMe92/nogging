@@ -8,7 +8,7 @@
 // It is CommonJS on purpose: the copy is an extensionless `scripts/nogg` with no
 // package.json beside it, which every supported Node reads as CommonJS.
 'use strict';
-const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, statSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 
 const root = dirname(dirname(__filename));   // <root>/scripts/nogg -> <root>
@@ -25,7 +25,28 @@ if (scripted?.grandchild) {
   // Something nogg started that keeps its standard output open after nogg itself ends.
   require('node:child_process').spawn('sleep', ['5'], { stdio: ['ignore', 'inherit', 'inherit'] }).unref();
 }
-if (scripted?.hang) {
+if (scripted?.follow) {
+  // A long-lived `watch`: print the scripted start lines ({run} is this start's number), then
+  // pass on every line a test appends to <root>/watch.feed; `#exit <n>` ends the process with
+  // that status, and so does a closed standard input (status 0).
+  const run = readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter((l) => l === 'api watch').length;
+  const feed = join(root, 'watch.feed');
+  let offset = existsSync(feed) ? statSync(feed).size : 0; // before the start lines: a test appends only after reading them
+  for (const line of scripted.start ?? []) process.stdout.write(`${line.replace(/\{run\}/g, String(run))}\n`);
+  process.stdin.on('data', () => {});
+  process.stdin.on('end', () => process.exit(0));
+  setInterval(() => {
+    if (!existsSync(feed) || statSync(feed).size <= offset) return;
+    const text = readFileSync(feed, 'utf8').slice(offset);
+    const complete = text.slice(0, text.lastIndexOf('\n') + 1);
+    offset += complete.length;
+    for (const line of complete.split('\n').filter(Boolean)) {
+      const stop = /^#exit (\d+)$/.exec(line);
+      if (stop) process.exit(Number(stop[1]));
+      process.stdout.write(`${line}\n`);
+    }
+  }, 15);
+} else if (scripted?.hang) {
   setInterval(() => {}, 1000);
 } else if (scripted) {
   process.stdout.write(scripted.stdout ?? '');

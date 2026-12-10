@@ -20,6 +20,7 @@ import { createSessionCheck } from './auth.js';
  * @property {Buffer | null} body the request body of a POST, already bounded
  * @property {Map<string, {body: Buffer, type: string}>} assets
  * @property {object} deps whatever serve() hands the routes (the nogg client, sources)
+ * @property {() => import('./auth.js').SessionVerdict} checkSession the session check again, for a stream that stays open
  * @property {(status: number, body: string | Buffer, headers?: object) => void} send
  * @property {(status: number, value: unknown, headers?: object) => void} sendJson
  */
@@ -122,6 +123,7 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
     /** @type {RouteContext} */
     const ctx = {
       req, res, pathname, params, session, body, assets, deps,
+      checkSession: () => sessionCheck.check(req),
       send: (status, payload, headers = {}) => reply(status, pathname, payload, headers),
       sendJson: (status, value, headers = {}) =>
         reply(status, pathname, JSON.stringify(value), { 'Content-Type': 'application/json', ...headers }),

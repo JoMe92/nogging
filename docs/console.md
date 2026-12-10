@@ -91,7 +91,31 @@ good list yet it shows the error and the command to try. Every agent string is s
 
 ## Live
 
-Not available yet.
+The overview follows changes as they happen. The Console runs exactly one `nogg api watch`
+(see [console-api](console-api.md#watch)) and keeps the state it builds in memory: the
+`snapshot` it prints first, then every `session.changed`, `session.removed` and `agent.changed`.
+If that process ends, or says nothing for 45 seconds (three missed heartbeats), the Console
+starts a new one after a wait of 0.5 s, doubling to at most 30 s, and the browsers receive its
+fresh snapshot. The wait starts again at 0.5 s once a watcher has stayed up for 30 s.
+
+A logged-in browser opens `GET /api/v1/events`, a Server-Sent Events stream behind the same
+session check as every data route. It answers `401` without a login. The stream sends
+
+- `snapshot` on connect (the state as it is now) and again after every watcher restart,
+- `change` for each change event, which the page applies to what it shows without a reload,
+- `heartbeat` whenever the watcher confirms it is alive, every 15 seconds,
+
+and a comment line every 15 seconds that also repeats the session check: when the secret was
+rotated (`nogg console login --rotate`) or the session ended, the stream closes at the next
+heartbeat. At most 8 streams are open at once, a cap apart from the request cap; further ones
+get `503`. A reader that does not read is disconnected, not buffered.
+
+The page shows "Live · last confirmed N s ago", counted from the last event it received. After
+30 seconds without any event it shows a banner that the list may be out of date, reads the list
+by polling in the meantime (the single 15-second refresher takes over while no watcher delivers
+data) and reconnects by itself; a stream the server refused is opened again after the same
+capped wait. While live data flows, the refresher is paused and `GET /api/v1/sessions` answers
+from the live state, so neither starts a process.
 
 ## Session
 

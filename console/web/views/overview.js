@@ -1,8 +1,10 @@
 // The Overview: every agent grouped by Orchestrator, Planning, Execution and Loops, plus the
-// agents Nogging does not manage. It reads /api/v1/sessions every 15 seconds while it is
-// open and visible; the server answers from its own single refresher, so a browser never
-// causes a process. Every agent string goes in as text (dom.js), never as markup.
+// agents Nogging does not manage. It follows the live stream (live.js) and applies each change
+// without a reload; while the stream is not flowing it reads /api/v1/sessions every 15 seconds
+// instead. The server answers from its own single refresher or its single watcher, so a
+// browser never causes a process. Every agent string goes in as text (dom.js), never as markup.
 import { registerView } from '../router.js';
+import { createLiveClient } from '../live.js';
 import { el, clear, emptyState } from '../dom.js';
 import {
   formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, modelText, sessionHref, statusText, workId,
@@ -68,9 +70,10 @@ function unmanaged(list) {
     })));
 }
 
-/** The freshness line: when the data was read, and whether the last refresh failed. */
-function freshness(answer, nowMs) {
+/** The freshness line: when the data was read or confirmed, and whether the last refresh failed. */
+export function freshness(answer, nowMs) {
   const age = formatAge(answer.fetched_at, nowMs);
+  if (answer.live) return `Live · last confirmed ${age === 'now' || age === '' ? 'just now' : `${age} ago`}`;
   const parts = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
   if (answer.stale) parts.push('the last refresh failed; showing the last good list');
   return parts.join(' · ');
@@ -85,7 +88,7 @@ export function overviewNodes(answer, nowMs) {
       hint: 'nogg api sessions',
     })];
   }
-  const nodes = [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status' },
+  const nodes = [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status', 'data-freshness': '' },
     freshness(answer, nowMs))];
   if (isEmpty(answer.data)) {
     nodes.push(emptyState({
@@ -105,10 +108,14 @@ registerView('overview', {
   title: 'Overview',
   render(container) {
     const body = el('div', { class: 'overview' });
-    container.append(el('h1', { class: 'view-title' }, 'Agents'), body);
+    const banner = el('p', { class: 'live-banner', role: 'alert', hidden: '' },
+      'Live updates have stopped arriving. This list may be out of date; the Console is reconnecting.');
+    container.append(el('h1', { class: 'view-title' }, 'Agents'), banner, body);
     let answer = null;
     let timer = null;
     let closed = false;
+    let flowing = false;
+    let shown = { groups: null, unmanaged: null }; // what the page last drew from the stream
 
     const paint = () => {
       if (closed) return;
@@ -120,7 +127,7 @@ registerView('overview', {
       body.append(...overviewNodes(answer, Date.now()));
     };
     const load = async () => {
-      if (closed || document.hidden) return;
+      if (closed || document.hidden || flowing) return;
       try {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         if (response.status === 401) {
@@ -137,12 +144,37 @@ registerView('overview', {
       }
       paint();
     };
+    const live = createLiveClient({
+      onUpdate(update) {
+        if (closed) return;
+        banner.hidden = !update.banner;
+        const wasFlowing = flowing;
+        flowing = update.flowing;
+        if (!update.flowing) {
+          if (wasFlowing) load(); // the stream went quiet: read the list once now, then every 15 s
+          return;
+        }
+        // Repaint when the data changed (a snapshot or a change); every tick only moves the age text.
+        const { groups, unmanaged } = update.answer.data;
+        const changed = !wasFlowing || groups !== shown.groups || unmanaged !== shown.unmanaged;
+        answer = update.answer;
+        const line = body.querySelector('[data-freshness]');
+        if (changed || !line) {
+          shown = { groups, unmanaged };
+          paint();
+        } else {
+          line.textContent = freshness(answer, Date.now());
+        }
+      },
+    });
     paint();
     load();
+    live.start();
     timer = setInterval(() => (document.hidden ? null : load()), POLL_MS);
     stopPolling = () => {
       closed = true;
       clearInterval(timer);
+      live.stop();
     };
   },
   leave() {

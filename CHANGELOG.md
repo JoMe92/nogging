@@ -17,6 +17,12 @@ and GitHub Releases for that history.
   user service (`Restart=always`) on the recorded address. Both are operator acts at a
   login terminal: a supervised session is refused and binds, writes and enables nothing.
   (SPEC-5hkm)
+- The Console overview updates live: the Console runs one `nogg api watch`, restarts it with
+  capped backoff when it ends, and pushes snapshots and changes to logged-in browsers on
+  `GET /api/v1/events` (Server-Sent Events, behind the session check, closed within one heartbeat
+  of a secret rotation, capped apart from the request cap). The page shows when the data was last
+  confirmed, a banner after 30 seconds of silence, and reconnects by itself; polling pauses while
+  live data flows. See `docs/console.md`. (SPEC-tbzg)
 
 ## [3.7.0] - 2026-12-10
 
