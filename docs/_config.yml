@@ -319,6 +319,12 @@ defaults:
       nav_order: 4
       description: Detailed Nogging architecture reference - component contracts, session and worktree boundaries, state files and the safety gates that guard agents.
   - scope:
+      path: "console-api.md"
+    values:
+      parent: Reference
+      nav_order: 5
+      description: The versioned read-only JSON contract of nogg api - the response envelope, error codes and the schema of each call that the Nogging Console reads.
+  - scope:
       path: "project.md"
     values:
       title: Project & maintainers

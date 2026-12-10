@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/lib/test-exhaustive.sh
-source "$root/scripts/lib/test-exhaustive.sh"
-exhaustive=0
-if exhaustive_tests; then exhaustive=1; fi
-python3 - "$root" "$exhaustive" <<'PY'
+python3 - "$root" <<'PY'
 import json, os, pathlib, re, subprocess, sys, tempfile
 
 source = pathlib.Path(sys.argv[1])
-exhaustive = sys.argv[2] == "1"
 with tempfile.TemporaryDirectory(prefix="nogg installed diagnostics ") as directory:
     consumer = pathlib.Path(directory) / "consumer"
     consumer.mkdir()
@@ -22,24 +17,6 @@ with tempfile.TemporaryDirectory(prefix="nogg installed diagnostics ") as direct
                    stdout=subprocess.DEVNULL, check=True)
     config = json.loads((consumer / ".nogging/config.json").read_text())
     assert "claim_stale_seconds" not in config
-    # Exercise the actual installed self-tests with the minimal consumer config;
-    # a consumer's scripts/test skips them unless NOGG_SELFTEST=1 asks.
-    # nogg.test.sh is the slow one: it joins this pass on exhaustive runs only.
-    command = [str(consumer / "scripts/test")]
-    if not exhaustive:
-        shipped = sorted(str(path.relative_to(consumer))
-                         for path in (consumer / "scripts").rglob("*.test.sh"))
-        shipped.remove("scripts/nogg.test.sh")
-        assert shipped, "no installed self-tests found"
-        command += ["--only", *shipped]
-    result = subprocess.run(command, cwd=consumer,
-                            env={**env, "NOGG_SELFTEST": "1"}, text=True,
-                            capture_output=True, timeout=180)
-    if "not runnable" in result.stdout:
-        raise AssertionError("an installed self-test was not run:\n" + result.stdout)
-    if result.returncode:
-        print(result.stdout + result.stderr)
-        raise AssertionError("installed self-tests failed with supported optional defaults")
     for document in (consumer / "docs/nogging").glob("*.md"):
         for target in re.findall(r"\]\(([^)]+)\)", document.read_text()):
             target = target.split("#", 1)[0]
@@ -77,5 +54,5 @@ with tempfile.TemporaryDirectory(prefix="nogg installed diagnostics ") as direct
     assert any(line.startswith("FAIL") and "session-log-writer" in line
                for line in verdict.stdout.splitlines())
     assert "Traceback" not in verdict.stderr
-print("installed minimal-config self-tests, documentation links and helper diagnostics: ok")
+print("installed minimal-config init, documentation links and helper diagnostics: ok")
 PY

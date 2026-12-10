@@ -1,0 +1,197 @@
+"""Read-only, versioned JSON API for the Nogging Console.
+
+The module contains no dependency on scripts/nogg. All access to repository
+state is supplied by the CLI as readers so the data contract stays testable.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import re
+from typing import Any, Callable
+
+API_VERSION = 1
+VERBS = ("version", "caller", "sessions", "watch", "session", "output", "routing")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+ALLOWED_STATUS = {"working", "idle", "limit", "blocked", "needs_input", "done", "stopped", "failed", "unknown"}
+
+
+def clean(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str], str], *, limit: int = 1024):
+    """Clean every externally sourced string, bounded before applying patterns."""
+    if not isinstance(value, str):
+        return None
+    value = value[:limit * 4]
+    value = scrub_secrets(redact(value))
+    value = " ".join(CONTROL.sub(" ", value).split())
+    return value[:limit]
+
+
+def envelope(data: dict[str, Any] | None = None, *, error: dict[str, str] | None = None,
+             now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> dict[str, Any]:
+    stamp = now().astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    result: dict[str, Any] = {"api_version": API_VERSION, "generated_at": stamp}
+    result["error" if error is not None else "data"] = error if error is not None else data
+    return result
+
+
+def version_data(root: str, state_dir: str, nogging_version: str,
+                 redact: Callable[[str], str] = lambda s: s,
+                 scrub_secrets: Callable[[str], str] = lambda s: s) -> dict[str, Any]:
+    return {"supported": [API_VERSION],
+            "nogging_version": clean(nogging_version, redact, scrub_secrets),
+            "root": clean(root, redact, scrub_secrets),
+            "console_state_dir": clean(state_dir, redact, scrub_secrets)}
+
+
+def caller_data(session: dict[str, Any] | None, operator_refusal: str | None,
+                redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict[str, Any]:
+    supervised = isinstance(session, dict)
+    data: dict[str, Any] = {"supervised": supervised}
+    if supervised:
+        data.update(name=clean(session.get("name"), redact, scrub_secrets, limit=120),
+                    role=clean(session.get("role"), redact, scrub_secrets, limit=80))
+    data["operator_terminal"] = {"ok": operator_refusal is None}
+    if operator_refusal:
+        data["operator_terminal"]["reason"] = clean(operator_refusal, redact, scrub_secrets, limit=300)
+    return data
+
+
+def _group(role: str) -> str:
+    if role == "orchestrator":
+        return "orchestrator"
+    if role == "planning":
+        return "planning"
+    if role == "loop":
+        return "loop"
+    return "execution"
+
+
+def _status(classification: dict[str, Any], signal: dict[str, Any] | None, lifecycle: str) -> tuple[str, str, str | None]:
+    state = classification.get("state", "unknown")
+    source = classification.get("source", "record")
+    until = classification.get("until")
+    if signal and signal.get("event") in ("done", "blocked"):
+        state = signal["event"]
+        source = "record"
+    mapping = {"ended": "stopped" if lifecycle == "stopped" else "failed" if lifecycle == "failed" else "done",
+               "waiting_background": "working", "none": "unknown"}
+    state = mapping.get(state, state)
+    if state not in ALLOWED_STATUS:
+        state = "unknown"
+    if source not in {"event", "rollout", "herdr", "pane", "record"}:
+        source = "record"
+    return state, source, until if state == "limit" else None
+
+
+def _session_entry(record: dict[str, Any], classification: dict[str, Any], signal: dict[str, Any] | None,
+                   redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict[str, Any]:
+    role = record.get("role") or "unknown"
+    state, source, until = _status(classification, signal, record.get("state", ""))
+    name = clean(record.get("name"), redact, scrub_secrets, limit=120)
+    parent = None
+    if str(role).startswith("specialist:"):
+        parent = None
+    workdir = record.get("working_dir") or record.get("cwd") or record.get("workdir")
+    basename = workdir.rstrip("/").rsplit("/", 1)[-1] if isinstance(workdir, str) else None
+    reason = (signal or {}).get("excerpt") or record.get("exit_reason")
+    if isinstance(reason, str):
+        reason = reason.splitlines()[0] if reason.splitlines() else ""
+    result = {
+        "name": name, "role": clean(role, redact, scrub_secrets, limit=80),
+        "group": _group(role), "parent": parent,
+        "bead_id": clean(record.get("bead_id"), redact, scrub_secrets, limit=80),
+        "planning_id": clean(record.get("planning_id"), redact, scrub_secrets, limit=120),
+        "harness": clean(record.get("agent") or "claude", redact, scrub_secrets, limit=40),
+        "backend": clean(record.get("backend") or "tmux", redact, scrub_secrets, limit=40),
+        "requested_model": clean(record.get("requested_model"), redact, scrub_secrets, limit=120),
+        "reasoning_effort": clean(record.get("reasoning_effort"), redact, scrub_secrets, limit=40),
+        "tier": clean(record.get("selection_tier"), redact, scrub_secrets, limit=40),
+        "profile_label": clean("FULL-ACCESS" if record.get("floor_lifted") else record.get("profile"), redact, scrub_secrets, limit=80),
+        "lifecycle_state": clean(record.get("state"), redact, scrub_secrets, limit=40),
+        "status": state, "status_source": source,
+        "started_at": clean(record.get("started_at"), redact, scrub_secrets, limit=50),
+        "ended_at": clean(record.get("ended_at"), redact, scrub_secrets, limit=50),
+        "exit_reason": clean(reason, redact, scrub_secrets, limit=300),
+        "working_directory": clean(basename, redact, scrub_secrets, limit=120),
+    }
+    if until:
+        result["limit_reset_at"] = clean(until, redact, scrub_secrets, limit=50)
+    return result
+
+
+def unmanaged_from_workspace(workspaces: list[dict[str, Any]], panes: list[dict[str, Any]],
+                             repository_slug: str, managed_names: set[str]) -> list[dict[str, Any]]:
+    """Select agent panes only from this repository's named workspace."""
+    workspace_ids = {w.get("workspace_id") for w in workspaces
+                     if isinstance(w, dict) and w.get("label") == repository_slug}
+    result = []
+    for pane in panes:
+        if not isinstance(pane, dict) or pane.get("workspace_id") not in workspace_ids:
+            continue
+        if pane.get("label") in managed_names:
+            continue
+        agent = pane.get("agent") or pane.get("harness")
+        if isinstance(agent, dict):
+            agent = agent.get("name") or agent.get("harness")
+        if not agent:
+            continue
+        result.append({"harness": agent, "status": pane.get("agent_status", "unknown"),
+                       "working_directory": pane.get("cwd"),
+                       "terminal_title": pane.get("terminal_title") or pane.get("title")})
+    return result
+
+
+def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, Any]], dict[str, Any]],
+                  latest_signal: Callable[[dict[str, Any]], dict[str, Any] | None],
+                  unmanaged: Callable[[set[str]], list[dict[str, Any]]],
+                  redact: Callable[[str], str], scrub_secrets: Callable[[str], str],
+                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> dict[str, Any]:
+    """Build the allow-listed, grouped session snapshot from injected readers."""
+    current = now().astimezone(timezone.utc)
+    included = []
+    for rec in records:
+        if not isinstance(rec, dict) or not rec.get("name"):
+            continue
+        classification = classify(rec)
+        lifecycle = rec.get("state") or "unknown"
+        ended = rec.get("ended_at")
+        if lifecycle not in {"starting", "running", "idle"}:
+            try:
+                age = current - datetime.fromisoformat(str(ended).replace("Z", "+00:00"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if age > timedelta(hours=24):
+                continue
+        signal = latest_signal(rec)
+        included.append(_session_entry(rec, classification or {}, signal, redact, scrub_secrets))
+    for item in included:
+        if item["role"].startswith("specialist:"):
+            specialist = next((r for r in records if r.get("name") == item["name"]), {})
+            bead = specialist.get("bead_id")
+            parent = next((s["name"] for s in included if s["role"] == "lead" and s.get("bead_id") == bead), None)
+            item["parent"] = parent
+    groups = {key: [] for key in ("orchestrator", "planning", "execution", "loop")}
+    for item in included:
+        groups[item["group"]].append(item)
+    for group in groups.values():
+        group.sort(key=lambda s: (s["status"] not in {"working", "idle", "limit", "blocked", "needs_input"}, s["name"] or ""))
+    managed_names = {rec.get("name") for rec in records if isinstance(rec, dict)}
+    unmanaged_items = []
+    try:
+        for agent in unmanaged(managed_names):
+            if not isinstance(agent, dict):
+                continue
+            status = agent.get("status") or "unknown"
+            if status not in {"idle", "working", "blocked", "done", "unknown"}:
+                status = "unknown"
+            unmanaged_items.append({"harness": clean(agent.get("harness"), redact, scrub_secrets, limit=40),
+                                    "status": clean(status, redact, scrub_secrets, limit=40),
+                                    "working_directory": clean((agent.get("working_directory") or "").rstrip("/").rsplit("/", 1)[-1], redact, scrub_secrets, limit=120),
+                                    "terminal_title": clean(agent.get("terminal_title"), redact, scrub_secrets, limit=120)})
+    except Exception:
+        unmanaged_items = []
+    return {"groups": groups, "unmanaged": unmanaged_items}
+
+
+def not_implemented(verb: str) -> dict[str, Any]:
+    return envelope(error={"code": "not_implemented", "message": f"The {verb} API is not implemented yet."})
+

@@ -114,6 +114,23 @@ the operator's alone.
 
 **Read more.** [Dashboard](dashboard.md).
 
+## api
+
+**Purpose.** Read the versioned, read-only JSON interface used by the Nogging
+Console.
+
+**Common forms.**
+
+```bash
+./scripts/nogg api version
+./scripts/nogg api caller
+./scripts/nogg api sessions
+```
+
+The v1 envelope and field contract are documented in
+[Nogging Console API](console-api.md). Detail and streaming verbs are reserved
+for later implementation tasks.
+
 ## usage
 
 **Purpose.** Inspect read-only quota observations for an agent, and optionally

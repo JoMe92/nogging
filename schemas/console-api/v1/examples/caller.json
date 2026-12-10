@@ -1,0 +1,11 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-08T12:00:00Z",
+  "data": {
+    "supervised": false,
+    "operator_terminal": {
+      "ok": false,
+      "reason": "not a login terminal"
+    }
+  }
+}

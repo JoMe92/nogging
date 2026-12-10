@@ -16,8 +16,6 @@
 #                      scripts/console.test.sh (once). Any other path is reported
 #                      as not runnable, and the self-test exclusion still applies.
 #   --timings <file>   write one `<seconds><TAB><test>` line per test run.
-#   --exhaustive       also run the slow repeats a few suites skip by default
-#                      (sets TEST_EXHAUSTIVE=1, see lib/test-exhaustive.sh).
 set -euo pipefail
 
 # Read before test-env.sh clears every NOGG_* variable.
@@ -34,22 +32,18 @@ while [[ $# -gt 0 ]]; do
       while [[ $# -gt 0 && $1 != --* ]]; do only+=("$1"); shift; done
       ;;
     --timings)
-      [[ $# -ge 2 ]] || { echo "usage: scripts/test [--only <path>...] [--timings <file>] [--exhaustive]" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "usage: scripts/test [--only <path>...] [--timings <file>]" >&2; exit 2; }
       timings=$2
       shift 2
       ;;
-    --exhaustive)
-      export TEST_EXHAUSTIVE=1
-      shift
-      ;;
     *)
-      echo "usage: scripts/test [--only <path>...] [--timings <file>] [--exhaustive]" >&2
+      echo "usage: scripts/test [--only <path>...] [--timings <file>]" >&2
       exit 2
       ;;
   esac
 done
 if [[ $only_mode -eq 1 && ${#only[@]} -eq 0 ]]; then
-  echo "usage: scripts/test [--only <path>...] [--timings <file>] [--exhaustive]" >&2
+  echo "usage: scripts/test [--only <path>...] [--timings <file>]" >&2
   exit 2
 fi
 

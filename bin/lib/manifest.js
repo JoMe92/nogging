@@ -20,6 +20,10 @@ module.exports = {
     'scripts/nogg_usage_zai.py',
     'scripts/lib/session_backend.py',
     'scripts/lib/agent_routing.py',
+    'scripts/lib/console_api.py',
+    'scripts/lib/console_api_watch.py',
+    'scripts/lib/console_api_detail.py',
+    'scripts/lib/console_api_routing.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/dashboard_cache.py',
@@ -39,6 +43,7 @@ module.exports = {
     'scripts/lib/session_backend_tmux.py',
     'scripts/lib/session_backend_herdr.py',
     'scripts/lib/session_codex_delivery.py',
+    'scripts/lib/session_composer.py',
     'scripts/lib/session_signals.py',
     'scripts/lib/session_hooks.py',
     'scripts/lib/session_dispatch.py',
@@ -70,7 +75,6 @@ module.exports = {
     'scripts/nogg.test.sh',
     'scripts/loop-cli.test.sh',
     'scripts/agent-routing.test.sh',
-    'scripts/loop-tick.test.sh',
     'scripts/loop-docs.test.sh',
     'scripts/worktree-workflow.test.sh',
     'scripts/check-branch-name',
@@ -123,6 +127,7 @@ module.exports = {
     // The dashboard's shell and assets. They are copied as bytes, so the fonts stay
     // intact, and the fonts and logo are copies because docs/assets is not packaged.
     { from: 'scripts/dashboard', to: 'scripts/dashboard' },
+    { from: 'schemas', to: 'schemas' },
     // The Nogging Console: a separate Node.js component with no runtime dependency and no
     // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
     { from: 'console', to: 'console' },
@@ -149,6 +154,7 @@ module.exports = {
     { from: 'docs/model-selection.md', to: 'docs/nogging/model-selection.md' },
     { from: 'docs/token-usage.md', to: 'docs/nogging/token-usage.md' },
     { from: 'docs/dashboard.md', to: 'docs/nogging/dashboard.md' },
+    { from: 'docs/console-api.md', to: 'docs/nogging/console-api.md' },
     { from: 'docs/console.md', to: 'docs/nogging/console.md' },
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },

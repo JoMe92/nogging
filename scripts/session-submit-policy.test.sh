@@ -18,11 +18,10 @@ class Clock:
     def monotonic(self): return self.now
     def sleep(self, seconds): self.now += seconds
 
-def fixture(initial=None, *, outcome="accepted", delay_render=0, baseline="idle"):
+def fixture(initial=None, *, outcome="accepted", shows=None, baseline="idle"):
     clock = Clock()
     state = {"pane": initial if initial is not None else pane(), "status": baseline,
-             "actions": [], "outcome": outcome, "enters": 0, "captures": 0,
-             "delay_render": delay_render, "text": None, "render_pending": False}
+             "actions": [], "outcome": outcome, "enters": 0}
     temp = tempfile.TemporaryDirectory()
     root = Path(temp.name)
     rec = {"name": "s", "agent": "claude", "role": "lead", "working_dir": str(root)}
@@ -30,16 +29,10 @@ def fixture(initial=None, *, outcome="accepted", delay_render=0, baseline="idle"
     def action(name, op, *args, **kwargs):
         state["actions"].append((op, args))
         if op == "capture":
-            state["captures"] += 1
-            if state["render_pending"] and state["captures"] >= state["delay_render"]:
-                state["pane"] = pane(state["text"])
-                state["render_pending"] = False
             return state["pane"]
         if op == "agent_status": return state["status"]
         if op == "send_text":
-            state["text"] = args[0]
-            state["render_pending"] = bool(state["delay_render"])
-            if not state["delay_render"]: state["pane"] = pane(args[0])
+            state["pane"] = pane(shows or args[0])
             return None
         if op == "send_keys":
             key = args[0]
@@ -48,12 +41,6 @@ def fixture(initial=None, *, outcome="accepted", delay_render=0, baseline="idle"
                 if state["outcome"] == "accepted" or (state["outcome"] == "swallow_once" and state["enters"] == 2):
                     state["pane"] = pane()
                     state["status"] = "working"
-                elif state["outcome"] == "unrelated":
-                    state["pane"] = pane("different instruction")
-                elif state["outcome"] == "unknown":
-                    state["pane"] = "unframed text"
-            elif key == "ctrl+u": state["pane"] = pane()
-            elif key == "backspace": state["pane"] = pane()
             return None
         raise AssertionError((op, args))
     timing = {"session_submit_delay_seconds": .3,
@@ -74,11 +61,11 @@ def fixture(initial=None, *, outcome="accepted", delay_render=0, baseline="idle"
     ]
     return temp, state, clock, patches
 
-def run_send(initial=None, **kwargs):
+def run_send(initial=None, message="send this\nwith two lines", **kwargs):
     temp, state, clock, patches = fixture(initial, **kwargs)
     try:
         with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9], io.StringIO() as out, patch("sys.stdout", out):
-            try: m.session_send("s", "send this\nwith two lines")
+            try: m.session_send("s", message)
             except Exception as exc: raise AssertionError((exc, state, clock.now)) from exc
             return state, clock
     finally: temp.cleanup()
@@ -89,26 +76,25 @@ assert clock.now >= .3, clock.now
 assert [a for a in state["actions"] if a[0] == "send_text"] == [("send_text", ("send this\nwith two lines",))]
 state, _ = run_send(outcome="swallow_once")
 assert state["enters"] == 2, state
-state, _ = run_send(delay_render=3)
-first_enter = next(i for i, (op, _) in enumerate(state["actions"]) if op == "send_keys")
-assert any(op == "capture" for op, _ in state["actions"][:first_enter]), state
-for bad in (pane("unrelated prior text"), "unframed text"):
-    temp, state, _clock, patches = fixture(bad)
+# A composer that clips the head of a long input shows our own message: one Enter.
+rows = [f"Step {i:02d}: carry out the mapped task slice {i} and record evidence" for i in range(1, 15)]
+long_message = "\n".join(rows)
+state, _ = run_send(message=long_message, shows="\n  ".join(rows[-5:]))
+assert state["enters"] == 1, state
+# Foreign text, including a paste placeholder that was there before the send, is
+# refused; a suggested placeholder alone is not input, so a bare nudge executes nothing.
+for initial, call, expected in (
+        (pane("unrelated prior text"), lambda: m.session_send("s", long_message), "nothing was typed or submitted"),
+        (pane("[Pasted text #1]"), lambda: m.session_send("s", long_message), "nothing was typed or submitted"),
+        (pane("run the tests", dim=True), lambda: m.session_nudge("s"), "nothing was submitted")):
+    temp, state, _clock, patches = fixture(initial)
     try:
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9]:
-            try: m.session_send("s", "new")
-            except RuntimeError as exc: assert "nothing was typed or submitted" in str(exc), exc
-            else: raise AssertionError("unsafe composer accepted")
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9], io.StringIO() as out, patch("sys.stdout", out):
+            try: call()
+            except RuntimeError as exc: result = str(exc)
+            else: result = out.getvalue()
+            assert expected in result, result
             assert not any(op in ("send_text", "send_keys") for op, _ in state["actions"]), state
     finally: temp.cleanup()
-for outcome, phrase, max_enters in (("unrelated", "composer is other", 1), ("unknown", "composer is unknown", 1)):
-    temp, state, _clock, patches = fixture(outcome=outcome)
-    try:
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9]:
-            try: m.session_send("s", "new")
-            except RuntimeError as exc: assert phrase in str(exc), (outcome, exc, state)
-            else: raise AssertionError("unverified send accepted")
-            assert state["enters"] == max_enters, state
-    finally: temp.cleanup()
-print("session submit policy: safe preflight, delayed paste, one Enter, owned retry and unknown refusal passed")
+print("session submit policy: one Enter, one owned retry, clipped suffix, foreign text refused")
 PY

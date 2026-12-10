@@ -1,0 +1,29 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-08T12:00:00Z",
+  "data": {
+    "session": {
+      "name": "sf-lead-abc",
+      "role": "lead",
+      "group": "execution",
+      "parent": null,
+      "bead_id": "SPEC-abc",
+      "planning_id": null,
+      "harness": "codex",
+      "backend": "tmux",
+      "requested_model": null,
+      "reasoning_effort": null,
+      "tier": null,
+      "profile_label": null,
+      "lifecycle_state": "running",
+      "status": "working",
+      "status_source": "event",
+      "started_at": "2026-12-08T10:00:00Z",
+      "ended_at": null,
+      "exit_reason": null,
+      "working_directory": "nogging"
+    },
+    "history": [],
+    "latest_signal": null
+  }
+}

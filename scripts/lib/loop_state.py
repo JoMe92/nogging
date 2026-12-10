@@ -13,7 +13,8 @@ import pwd
 import loop_config
 
 # Written by pause, resume and remove, which do not wait for a running tick.
-OPERATOR_FIELDS = ("paused", "suspended", "suspend_reason", "consecutive_failures", "removed")
+OPERATOR_FIELDS = ("paused", "suspended", "suspend_reason", "suspended_at", "consecutive_failures",
+                   "failing_since", "removed")
 
 
 def _atomic_json(path: Path, value) -> None:
