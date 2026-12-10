@@ -1,0 +1,21 @@
+/* The ticket detail: description and notes keep their line breaks and wrap, so a phone never
+   scrolls sideways. The detail layout classes (.detail-*) come from the session view's sheet. */
+
+.ticket-text {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--type-3);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.related-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+.related { min-width: 0; overflow-wrap: anywhere; }
+.related a { display: inline-block; min-height: var(--target); line-height: var(--target); font-weight: 600; }

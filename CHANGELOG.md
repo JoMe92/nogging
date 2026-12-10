@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Added
 
+- The Console has a read-only Board page (every Bead in its status column, human tickets by
+  default, filters by kind, change, label, priority, type and text), a Roadmap page (OpenSpec
+  changes with task progress and the recently archived ones) and a ticket detail view
+  (`#/ticket/<id>`). They read `/api/v1/tickets`, `/api/v1/roadmap` and `/api/v1/tickets/<id>`,
+  answered from single refreshers (30 s and 60 s) so browsers start no process, and show every
+  Bead and repository text as text.
 - `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
   (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
   `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket

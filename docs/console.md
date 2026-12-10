@@ -164,6 +164,53 @@ The page asks the Console every 30 seconds while it is open; the Console reads
 answer when a read fails. Nothing here changes routing: edit `.nogging/agent-routing.json` in a
 planning session and check it with `nogg route check`. Every string is shown as text.
 
+## Board
+
+The Board (`#/board`) shows every Bead as a card in the column of its status: Open, In progress,
+Blocked, Deferred and Closed (closed in the last 14 days, at most 100). A card shows the Bead id
+(a link to its detail view), the title, the priority, the type, the labels, the number of open
+blockers and dependents, a "Ready" mark when `bd ready` lists the Bead, its change, and for a
+human ticket its ticket stage. The page offers no control that edits a Bead.
+
+The Board opens on **human tickets** only: Beads that carry no `openspec:task:` or
+`openspec:followup` label. The kind filter also offers execution Beads and all. The other filters
+narrow by change, label, priority, type and a text that matches the id, title, change, task id and
+labels. The filters stay while you move to a ticket and back. On a phone one column shows at a
+time, picked by the strip above the cards.
+
+The page asks the Console every 30 seconds while it is open. The Console reads `nogg api tickets`
+at most once every 30 seconds, from one refresher, and only while a browser looked within the last
+5 minutes; any number of browsers share that one call and none starts a process. When a read
+fails the page keeps the last good board and says so; with no good board yet it shows the error
+and the command to try. Every Bead string is shown as text.
+
+## Roadmap
+
+The Roadmap (`#/roadmap`) lists the changes of `openspec/changes/` that `nogg api roadmap`
+reports: the changes with open tasks first, the done ones after them. Each change shows its state,
+its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
+tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
+with the Bead's status (a link to the ticket detail). The recently archived changes are listed
+last with their date.
+
+The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
+once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
+Repository text is shown as text like every other string.
+
+## Ticket
+
+A ticket's detail view (`#/ticket/<id>`) shows its fields (status, priority, type, kind, stage,
+change, ready mark, times), its labels, its description and notes as text with their line breaks
+kept, its dependencies, dependents, parent and children (each a link to its own detail) and an
+area for the plan, which later tasks fill. It reads `nogg api ticket <id>` when it opens and when
+the Refresh button is pressed, and never again on its own. A text that was cut is said to be cut
+(a description keeps its start, notes keep their end). The page has no input control and
+`/api/v1/tickets/<id>` accepts GET and HEAD only.
+
+The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
+characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
+process, and at most four detail reads run at once; further ones are told to try again.
+
 ## Network
 
 ```bash
