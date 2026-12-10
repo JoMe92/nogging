@@ -16,8 +16,10 @@ and GitHub Releases for that history.
   and the Console's gated acts admit only `operator` and `orchestrator`. An orchestrator
   link is printed once, lives 5 minutes and kills the previous one; every gated act is
   appended to `audit.jsonl` and shown by `nogg console service status`. A process inside
-  two sessions' trees gets no class. Agents are not yet denied the Console state; see
-  `docs/security-model.md`. (SPEC-rznf, SPEC-gtlq)
+  two sessions' trees gets no class. Agents are not yet denied the Console state: the deny
+  of `Read`, `Edit` and `Write` on `.nogging/state/console/` for every non-orchestrator
+  profile is follow-up SPEC-wgph (TASK-TKT-003), and no state-changing Console action ships
+  before it. See `docs/security-model.md`. (SPEC-rznf, SPEC-gtlq)
 - `nogg console --bind <address>` serves a literal private address (loopback, RFC 1918,
   `169.254.0.0/16`, `100.64.0.0/10`, IPv6 unique-local, link-local with a zone), and
   `nogg console service enable|disable|status` keeps the Console running as an always-on

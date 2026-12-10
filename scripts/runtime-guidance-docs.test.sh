@@ -48,7 +48,8 @@ require(".nogging/launch-prompts/orchestrator.md", *console_rules,
 require("docs/security-model.md", "The Orchestration Agent: caller class `orchestrator`",
         "a compromised orchestrator session", "every descendant of the orchestrator's session process",
         "prompt rule, not a technical one", "Not yet in place: agents are not kept out of the Console state",
-        "do not treat the Console secret as hidden from agents")
+        "do not treat the Console secret as hidden from agents",
+        "no state-changing Console action may ship before that deny is merged")
 require(".claude/commands/orchestrate.md", *console_rules, "never reads the Console secret or a code file",
         "leaves no `nogg console` process running", "./scripts/nogg dashboard pair",
         "dashboard rules above are unchanged")

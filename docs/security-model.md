@@ -447,11 +447,22 @@ Console may serve actions.
 denies reading `.nogging/state/console/` today. A restricted or trusted session can read
 `secret` with an ordinary file read and forge a cookie for the read-only Console, or write
 a code file. This is the same-user residual of the table above, and the Console shows
-nothing that `nogg api` does not already show such a session. The deny (Claude `Read`,
-`Edit` and `Write` rules in the restricted and trusted profiles, the Pi and Antigravity
-guards; the orchestrator profile unchanged) is planned as part of the Console actions work of the
-`console-tickets` change, which must ship it before the first state-changing Console
-action. Until it is merged, do not treat the Console secret as hidden from agents.
+nothing that `nogg api` does not already show such a session.
+
+The follow-up that closes this is the task of the `console-tickets` change that keeps agents
+out of the Console state. It denies `Read`, `Edit` and `Write` on `.nogging/state/console/`
+for every non-orchestrator launch profile:
+
+| Runtime | Planned rule |
+|---|---|
+| Claude Code | `deny` rules on `**/.nogging/state/console/**` in the restricted and trusted profiles |
+| Pi | the guard extension refuses file tools and shell commands that reach that directory |
+| Antigravity | the same rule in `agy-guard` |
+| Codex | no path rule exists: a restricted Codex writes only in its worktree and has no network, so it cannot reach the Console; a trusted Codex stays a stated residual risk |
+| Orchestrator | unchanged |
+
+**Hard gate:** no state-changing Console action may ship before that deny is merged.
+Until it is merged, do not treat the Console secret as hidden from agents.
 
 ## Beads data and privacy
 

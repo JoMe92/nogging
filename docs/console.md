@@ -290,8 +290,11 @@ version, on loopback too.
   record could also write a code file directly, the residual risk stated above.
 - **Agents can still read the Console state.** No launch profile denies reading
   `.nogging/state/console/` yet, so an agent session can read the secret and forge a cookie
-  for this read-only Console. The deny is planned in the Console actions work of `console-tickets`,
-  before the first state-changing action.
+  for this read-only Console. The follow-up is the `console-tickets` task that keeps agents
+  out of the Console state: it denies `Read`, `Edit` and `Write` on that directory for every
+  non-orchestrator profile (Codex has no path rule; see
+  [Security model](security-model.md#the-console)). No state-changing Console action may ship
+  before it is merged.
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are
