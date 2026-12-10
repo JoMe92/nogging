@@ -1,4 +1,8 @@
-"""Tests for `nogg api watch` (TASK-CON-004): the read-only herdr client."""
+"""Tests for `nogg api watch` (TASK-CON-004).
+
+Small tests drive the Watcher with injected sources, a fake event stream and a
+fake clock.
+"""
 import importlib.util
 import json
 import os
@@ -30,6 +34,269 @@ WATCH_SCHEMA = json.loads((ROOT / "schemas/console-api/v1/watch.schema.json").re
 HERDR = ROOT / "scripts/fixtures/herdr/bin/herdr"
 CONTROL = ROOT / "scripts/fixtures/herdr/bin/herdr-stub-control"
 NOW = lambda: datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
+
+
+def record(name, *, state="running", pane=None, role="lead", bead="SPEC-1"):
+    rec = {"name": name, "role": role, "bead_id": bead, "state": state,
+           "started_at": "2026-12-08T10:00:00Z", "agent": "claude"}
+    if pane:
+        rec.update(backend="herdr", backend_ref={"herdr_session": "t", "pane_id": pane, "label": name})
+    return rec
+
+
+class FakeStream:
+    def __init__(self, owner, path, receipt):
+        self.owner, self.path, self.receipt = owner, path, receipt
+        self.frames_queue, self.closed, self.subs = [], False, None
+
+    def open(self, subs):
+        self.subs = subs
+        self.owner.opened.append(subs)
+        if self.owner.reject:
+            code, message = self.owner.reject.pop(0)
+            raise watch.SubscriptionRejected(code, message)
+
+    def pending(self):
+        return False
+
+    def frames(self):
+        if self.owner.lose:
+            raise watch.StreamLost("eof")
+        ready, self.frames_queue = self.frames_queue, []
+        return ready
+
+    def close(self):
+        self.closed = True
+
+
+class Harness:
+    """A Watcher with every source in memory."""
+
+    def __init__(self, records, *, herdr=True, panes=None):
+        self.records = records
+        self.status = {}
+        self.classified = []
+        self.fp = {"v": 0}
+        self.agents = []
+        self.herdr = herdr
+        self.panes = panes
+        self.opened, self.reject, self.lose = [], [], False
+        self.events = []
+        self.clock = 0.0
+        sources = watch.Sources(
+            records=lambda: [dict(r) for r in self.records],
+            classify=self._classify,
+            latest_signal=lambda rec: None,
+            unmanaged=lambda names: list(self.agents),
+            fingerprint=lambda recs: dict(self.fp),
+            herdr_target=lambda recs: ("/tmp/s.sock", {"dev": 1}) if self.herdr else None,
+            known_panes=lambda recs: sorted(self.panes if self.panes is not None
+                                            else watch.record_panes(recs)),
+            now=NOW)
+        self.watcher = watch.Watcher(api, sources, self.events.append, clock=lambda: self.clock,
+                                     stream_factory=self._factory)
+
+    def _factory(self, path, receipt):
+        self.stream = FakeStream(self, path, receipt)
+        return self.stream
+
+    def _classify(self, rec):
+        self.classified.append(rec["name"])
+        return {"state": self.status.get(rec["name"], "working"), "source": "herdr" if rec.get("backend") else "event"}
+
+    def types(self):
+        return [event["type"] for event in self.events]
+
+    def take(self):
+        events, self.events[:] = list(self.events), []
+        return events
+
+
+class WatcherSmallTests(unittest.TestCase):
+    def test_starts_with_a_snapshot_that_matches_the_schema(self):
+        h = Harness([record("lead-a", pane="w1:p1")])
+        h.watcher.start()
+        snap = h.events[0]
+        self.assertEqual(snap["type"], "snapshot")
+        self.assertFalse(snap["data"]["herdr_down"])
+        self.assertTrue(validate_subset(snap, WATCH_SCHEMA, WATCH_SCHEMA))
+        self.assertEqual(h.opened[0][:3], [{"type": "pane.created"}, {"type": "pane.closed"},
+                                           {"type": "pane.exited"}])
+        self.assertIn({"type": "pane.agent_status_changed", "pane_id": "w1:p1"}, h.opened[0])
+
+    def test_a_status_change_is_streamed(self):
+        h = Harness([record("lead-a", pane="w1:p1"), record("lead-b", pane="w1:p2")])
+        h.watcher.start()
+        h.take()
+        h.classified.clear()
+        h.status["lead-a"] = "idle"
+        h.stream.frames_queue.append({"event": "pane.agent_status_changed",
+                                      "data": {"pane_id": "w1:p1", "agent_status": "idle"}})
+        h.watcher.on_herdr_readable(1.0)
+        self.assertEqual(h.types(), ["session.changed"])
+        self.assertEqual((h.events[0]["session"]["name"], h.events[0]["session"]["status"]), ("lead-a", "idle"))
+        self.assertEqual(h.classified, ["lead-a"], "only the affected session is re-read")
+        self.assertTrue(validate_subset(h.events[0], WATCH_SCHEMA, WATCH_SCHEMA))
+
+    def test_the_raw_herdr_event_is_never_emitted(self):
+        h = Harness([record("lead-a", pane="w1:p1")])
+        h.watcher.start()
+        h.take()
+        # herdr claims idle, but the re-read classification still says working.
+        h.stream.frames_queue.append({"event": "pane.agent_status_changed",
+                                      "data": {"pane_id": "w1:p1", "agent_status": "idle"}})
+        h.watcher.on_herdr_readable(1.0)
+        self.assertEqual(h.events, [])
+
+    def test_changed_and_removed_records_are_detected_by_stat(self):
+        h = Harness([record("lead-a"), record("lead-b")])
+        h.watcher.start()
+        h.take()
+        h.watcher.tick(2.0)
+        self.assertEqual(h.events, [], "an unchanged stat re-reads nothing")
+        h.records = [record("lead-a", state="idle"), record("lead-c")]
+        h.fp["v"] = 1
+        h.classified.clear()
+        h.watcher.tick(4.0)
+        self.assertEqual([(e["type"], e.get("session", {}).get("name") or e.get("name")) for e in h.events],
+                         [("session.changed", "lead-a"), ("session.changed", "lead-c"),
+                          ("session.removed", "lead-b")])
+        self.assertEqual(sorted(h.classified), ["lead-a", "lead-c"])
+        for event in h.events:
+            self.assertTrue(validate_subset(event, WATCH_SCHEMA, WATCH_SCHEMA), event)
+
+    def test_resubscribes_after_pane_created(self):
+        h = Harness([record("lead-a", pane="w1:p1")])
+        h.watcher.start()
+        first = h.stream
+        h.records.append(record("lead-b", pane="w1:p2"))
+        first.frames_queue.append({"event": "pane_created", "data": {"pane": {"pane_id": "w1:p2"}}})
+        h.take()
+        h.watcher.on_herdr_readable(1.0)
+        self.assertTrue(first.closed)
+        self.assertIsNot(h.stream, first)
+        self.assertIn({"type": "pane.agent_status_changed", "pane_id": "w1:p2"}, h.opened[-1])
+        self.assertEqual([(e["type"], e["session"]["name"]) for e in h.events], [("session.changed", "lead-b")])
+
+    def test_a_rejected_subscription_drops_vanished_panes(self):
+        h = Harness([record("lead-a", pane="w1:p1")], panes={"w1:p1", "w1:p9"})
+        h.reject = [("pane_not_found", "pane w1:p9 not found")]
+        h.watcher.start()
+        self.assertEqual(len(h.opened), 2)
+        self.assertIn({"type": "pane.agent_status_changed", "pane_id": "w1:p9"}, h.opened[0])
+        self.assertNotIn({"type": "pane.agent_status_changed", "pane_id": "w1:p9"}, h.opened[1])
+        self.assertIn({"type": "pane.agent_status_changed", "pane_id": "w1:p1"}, h.opened[1])
+        self.assertFalse(h.events[0]["data"]["herdr_down"])
+
+    def test_an_unexplained_rejection_falls_back_to_lifecycle_only(self):
+        h = Harness([record("lead-a", pane="w1:p1")])
+        h.reject = [("pane_not_found", "a pane was not found")]
+        h.watcher.start()
+        self.assertEqual(h.opened[1], [{"type": kind} for kind in watch.LIFECYCLE])
+
+    def test_backoff_schedule_is_capped(self):
+        self.assertEqual([watch.backoff_delay(n) for n in range(1, 9)],
+                         [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0])
+
+    def test_a_lost_stream_reconnects_with_backoff_and_a_new_snapshot(self):
+        h = Harness([record("lead-a", pane="w1:p1")])
+        h.watcher.start()
+        h.take()
+        h.lose = True
+        h.watcher.on_herdr_readable(10.0)
+        self.assertIsNone(h.watcher.stream)
+        self.assertEqual(h.watcher.next_reconnect, 10.5)
+        self.assertEqual(h.events, [])
+        h.lose = False
+        h.watcher.tick(10.5)
+        self.assertEqual(h.types(), ["snapshot"])
+        self.assertFalse(h.events[0]["data"]["herdr_down"])
+        # A connection that drops at once again backs off further.
+        h.lose = True
+        h.watcher.on_herdr_readable(11.0)
+        self.assertEqual(h.watcher.next_reconnect, 12.0)
+
+    def test_a_lost_notice_counts_as_lost_events(self):
+        h = Harness([record("lead-a", pane="w1:p1")])
+        h.watcher.start()
+        h.stream.frames_queue.append({"type": "events_lost"})
+        h.watcher.on_herdr_readable(3.0)
+        self.assertIsNone(h.watcher.stream)
+        self.assertIsNotNone(h.watcher.next_reconnect)
+
+    def test_herdr_down_means_records_only_with_a_marker(self):
+        h = Harness([record("lead-a")], herdr=False)
+        h.watcher.start()
+        self.assertEqual(h.opened, [], "no herdr target, no connection attempt")
+        self.assertTrue(h.events[0]["data"]["herdr_down"])
+        self.assertEqual(h.watcher.next_reconnect, 0.5)
+        h.take()
+        h.watcher.tick(0.5)
+        self.assertEqual(h.events, [], "still down: no repeated snapshot")
+        self.assertEqual(h.watcher.next_reconnect, 1.5)
+        h.herdr = True
+        h.watcher.tick(1.5)
+        self.assertEqual(h.types(), ["snapshot"])
+        self.assertFalse(h.events[0]["data"]["herdr_down"])
+
+    def test_herdr_going_down_is_announced_once(self):
+        h = Harness([record("lead-a", pane="w1:p1")])
+        h.watcher.start()
+        h.take()
+        h.lose, h.herdr = True, False
+        h.watcher.on_herdr_readable(5.0)
+        h.watcher.tick(5.5)
+        self.assertEqual(h.types(), ["snapshot"])
+        self.assertTrue(h.events[0]["data"]["herdr_down"])
+        h.watcher.tick(6.5)
+        self.assertEqual(h.types(), ["snapshot"])
+
+    def test_heartbeat_every_fifteen_seconds(self):
+        h = Harness([record("lead-a")], herdr=False)
+        h.watcher.start()
+        h.take()
+        h.watcher.tick(14.9)
+        self.assertNotIn("heartbeat", h.types())
+        h.watcher.tick(15.0)
+        self.assertEqual(h.types().count("heartbeat"), 1)
+        self.assertTrue(validate_subset(h.events[-1], WATCH_SCHEMA, WATCH_SCHEMA))
+        h.watcher.tick(29.9)
+        h.watcher.tick(30.0)
+        self.assertEqual(h.types().count("heartbeat"), 2)
+
+    def test_full_re_read_every_sixty_seconds(self):
+        h = Harness([record("lead-a"), record("lead-b")], herdr=False)
+        h.watcher.start()
+        h.classified.clear()
+        h.watcher.tick(59.0)
+        self.assertEqual(h.classified, [])
+        h.status["lead-b"] = "idle"
+        h.watcher.tick(60.0)
+        self.assertEqual(sorted(h.classified), ["lead-a", "lead-b"])
+        changed = [e for e in h.events if e["type"] == "session.changed"]
+        self.assertEqual([e["session"]["name"] for e in changed], ["lead-b"])
+
+    def test_next_deadline_is_the_earliest_timer(self):
+        h = Harness([record("lead-a")], herdr=False)
+        h.watcher.start()
+        self.assertEqual(h.watcher.next_deadline(), 0.5)
+        h.herdr = True
+        h.watcher.tick(0.5)
+        self.assertEqual(h.watcher.next_deadline(), 2.0)
+
+    def test_unmanaged_agents_are_added_or_resynchronised(self):
+        h = Harness([record("lead-a")], herdr=False)
+        h.watcher.start()
+        h.take()
+        h.agents = [{"harness": "codex", "status": "working", "working_directory": "/tmp/x", "terminal_title": "t"}]
+        h.watcher.full()
+        self.assertEqual(h.types(), ["agent.changed"])
+        self.assertTrue(validate_subset(h.events[0], WATCH_SCHEMA, WATCH_SCHEMA))
+        h.take()
+        h.agents = [dict(h.agents[0], status="idle")]
+        h.watcher.full()
+        self.assertEqual(h.types(), ["snapshot"], "a changed or vanished agent has no identity: resync")
+        self.assertEqual(h.events[0]["data"]["unmanaged"][0]["status"], "idle")
 
 
 class StreamAndSocketSmallTests(unittest.TestCase):
@@ -110,6 +377,15 @@ class StreamAndSocketSmallTests(unittest.TestCase):
             stream.open([])  # the reply and the frame may share one read
             for _ in range(5):
                 stream.frames()
+
+    def test_stat_fingerprint_sees_records_and_active_events_only(self):
+        (self.dir / "a.json").write_text("{}")
+        (self.dir / "a.events.jsonl").write_text("x")
+        recs = [record("a"), record("b", state="stopped")]
+        fp = watch.stat_fingerprint(self.dir, lambda name: self.dir / f"{name}.events.jsonl", recs)
+        self.assertIn(("record", "a.json"), fp)
+        self.assertIsNotNone(fp[("events", "a")])
+        self.assertNotIn(("events", "b"), fp)
 
 
 if __name__ == "__main__":
