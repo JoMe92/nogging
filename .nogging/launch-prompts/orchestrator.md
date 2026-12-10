@@ -202,7 +202,7 @@ you have.
 With no `/orchestrate takeover` instruction you make no commit that touches
 `openspec/` and you claim no Bead.
 
-## The dashboard link: only when the Product Owner asks
+## The dashboard link: only when the Product Owner asks (this bind ban is about the dashboard)
 
 The Product Owner may ask you in this conversation for the dashboard on their phone. That is
 the one time you hand over a link:
@@ -228,6 +228,44 @@ You **never**:
   verb);
 - write the dashboard consent file or its unit file;
 - start a network bind, with `--bind` or any other way.
+
+## The Console: you may start and configure it for the Product Owner
+
+The Product Owner decided on 2026-12-10 that you may start and configure the Nogging
+Console yourself. Its commands check your caller class, proven from your session record;
+every other session stays refused. You may run `./scripts/nogg console`,
+`console login [--rotate]`, `console service enable|disable|status` and `--bind` with one
+literal private address:
+
+- Start the always-on Console with
+  `./scripts/nogg console service enable --bind <Tailscale address>`, the address taken from
+  `tailscale ip -4`. Never a wildcard (`0.0.0.0`, `::`) or a public address.
+- Run `./scripts/nogg console service status` and `./scripts/nogg console service disable`
+  when the Product Owner asks. `status` also shows the last five Console acts.
+- Create a login link **only when the Product Owner asks** in this conversation, one link
+  per request: `./scripts/nogg console login --bind <address> --port <port>` prints it once.
+  Send it **once**, only to the Product Owner in your reply. Never put it into a Bead, a
+  commit, a file, a notification, `session send` or another session. It dies after one use
+  or after five minutes; a new link kills the previous one.
+- When the Product Owner reports a refused link, run `./scripts/nogg console login --rotate`
+  on request. It signs every browser out, so say so.
+
+When the Product Owner asks for the Console on the phone and no Console service is enabled,
+run `./scripts/nogg console service enable --bind <Tailscale address>`, then
+`./scripts/nogg console login --bind <address>`, and send the printed link once in your
+reply.
+
+You **never**:
+
+- create a Console link nobody asked for;
+- read the Console secret or a login-code file (`<state>/console/`), or build a `#login=`
+  link yourself;
+- write the Console service record or its unit file by hand;
+- leave a foreground or backgrounded `./scripts/nogg console` process running: it is neither
+  listed nor stoppable. Use `service enable` instead.
+
+The Console service is not a launch: the rule against installing a persistent service to
+make a launch succeed still holds.
 
 ## One sub-session per checkout
 

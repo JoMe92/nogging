@@ -140,6 +140,45 @@ class ConsoleApiTests(unittest.TestCase):
         self.assertFalse(data["supervised"])
         self.assertTrue(data["operator_terminal"]["ok"])
 
+    ORCH = {"name": "nogg-orchestrator-repo", "role": "orchestrator", "profile": "orchestrator",
+            "floor_lifted": True}
+
+    def caller(self, session, refusal=None, proof_failed=False):
+        return api.caller_data(session, refusal, identity, identity,
+                               orchestrator_name="nogg-orchestrator-repo", proof_failed=proof_failed)
+
+    def test_the_orchestration_agent_is_its_own_class(self):
+        data = self.caller(dict(self.ORCH), "inside a supervised session")
+        self.assertEqual(data["class"], "orchestrator")
+        self.assertTrue(data["supervised"])
+
+    def test_a_lead_is_a_session(self):
+        data = self.caller({"name": "sf-lead-x", "role": "lead", "profile": "restricted"}, "inside")
+        self.assertEqual(data["class"], "session")
+
+    def test_an_orchestrator_needs_role_profile_lifted_floor_and_this_checkouts_name(self):
+        for change in ({"profile": "restricted"}, {"profile": "trusted"}, {"floor_lifted": False},
+                       {"floor_lifted": "true"}, {"role": "lead"}, {"name": "nogg-orchestrator-other"}):
+            with self.subTest(change=change):
+                self.assertEqual(self.caller({**self.ORCH, **change}, "inside")["class"], "session")
+        self.assertEqual(api.caller_data(dict(self.ORCH), None, identity, identity)["class"], "session",
+                         "no known orchestrator name, no orchestrator class")
+
+    def test_an_operator_shell_at_a_login_terminal_is_the_operator(self):
+        self.assertEqual(self.caller(None, None)["class"], "operator")
+        self.assertEqual(self.caller(None, "not a login terminal")["class"], "unknown")
+
+    def test_a_claimed_name_makes_no_class(self):
+        # calling_session_record() failed: a session name in the environment that ancestry
+        # does not confirm. Even a passing terminal test yields no operator.
+        for refusal in (None, "not a login terminal"):
+            data = self.caller(None, refusal, proof_failed=True)
+            self.assertEqual(data["class"], "unknown")
+            self.assertFalse(data["supervised"])
+        data = self.caller(dict(self.ORCH), None, proof_failed=True)
+        self.assertEqual(data["class"], "unknown")
+        self.assertNotIn("name", data)
+
     def test_version_envelope_is_utc_and_versioned(self):
         data = api.envelope(api.version_data("/repo", "/repo/.nogging/state/console", "3.6.0"), now=self.now)
         self.assertEqual(data["api_version"], 1)

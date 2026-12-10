@@ -5,7 +5,8 @@
 //
 // Every verb and flag of phase (a) is parsed here; each verb delegates to its module:
 //   serve (default)            server/server.js on --bind (default 127.0.0.1) and --port (7480)
-//   login [--rotate]           the one-time login link, printed only to an operator terminal
+//   login [--rotate]           the one-time login link, for the operator at a terminal or for
+//                              the Orchestration Agent (the caller gate, design Decision 12)
 //   service enable|disable|status   the always-on user service (TASK-CON-008)
 //   service run                what that unit starts: the recorded address, inside its own cgroup
 import { realpathSync } from 'node:fs';
@@ -16,6 +17,7 @@ import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
+import { appendAudit, AuditRefused } from '../server/audit.js';
 import { rotateSecret } from '../server/secret.js';
 import { authorizeBind, checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/bind.js';
 import { createSessionsSource } from '../server/sessions-source.js';
@@ -136,7 +138,8 @@ export async function main(argv, io = {}) {
         throw new UsageError(`unknown verb: ${command.verb}`);
     }
   } catch (error) {
-    if (error instanceof NotBuilt || error instanceof NoggError || error instanceof service.ServiceRefused) {
+    if (error instanceof NotBuilt || error instanceof NoggError || error instanceof service.ServiceRefused
+      || error instanceof AuditRefused) {
       err(`nogg console: ${error.message}`);
       return 1;
     }
@@ -146,7 +149,7 @@ export async function main(argv, io = {}) {
 
 /**
  * `nogg console service <action>`. `run` is what the enabled unit starts: it serves the
- * recorded address without the operator gate, which service.run() replaces with its own
+ * recorded address without the caller gate, which service.run() replaces with its own
  * (no supervised caller, the unit's own cgroup, a valid record); a refusal exits 78, on which
  * the unit does not restart.
  */
@@ -155,7 +158,7 @@ async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, n
   const stateDir = stateDirOf(await nogg.checkVersion());
   const ctx = {
     root, stateDir, env, out, isTTY, now, readCgroup,
-    verdict: () => operatorVerdict(nogg),
+    gate: () => callerGate(nogg),
     caller: () => nogg.call('caller'),
     systemctl: createSystemctl({ env }),
   };
@@ -183,13 +186,16 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
   const nogg = createNoggClient({ root, env });
   const version = await nogg.checkVersion(); // refuses before anything is bound
   const stateDir = stateDirOf(version);
+  let admitted = null;
   if (!fromService) {
-    // A network bind is an operator act: nogg api caller, run from this very process.
-    const permitted = await authorizeBind(allowed, () => operatorVerdict(nogg));
+    // A network bind is an act of the operator or the Orchestration Agent: the caller gate over
+    // nogg api caller, run from this very process.
+    const permitted = await authorizeBind(allowed, () => callerGate(nogg));
     if (!permitted.ok) {
       err(`nogg console: ${permitted.message}`);
       return 1;
     }
+    admitted = permitted.gate;
   }
   let auth;
   try {
@@ -214,6 +220,17 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
     err(`nogg console: cannot listen on ${allowed.address}:${port}: ${error.code ?? error.message}`);
     return 1;
   }
+  if (admitted) {
+    // A non-loopback bind is recorded once it is real; an unrecordable bind does not stay open.
+    try {
+      appendAudit(stateDir, { act: 'bind', class: admitted.class, session: admitted.name, address: bound.address, port: bound.port }, { now });
+    } catch (error) {
+      await console_.close();
+      sessionsSource.stop();
+      err(`nogg console: refusing --bind ${allowed.address}: the act cannot be recorded: ${error.message}`);
+      return 1;
+    }
+  }
   live.start();
   // The signal handlers come before anything else is awaited, so a stop is never missed.
   const stopped = new Promise((resolve) => {
@@ -234,10 +251,12 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
 }
 
 /**
- * `nogg console login [--rotate]`: refuse unless standard output is a terminal and
- * `nogg api caller`, run from this very process with its own environment, reports an operator
- * terminal; then rotate the secret when asked, and print a fresh one-time link. Every check
- * comes before any effect, so a refused call creates no code and rotates nothing.
+ * `nogg console login [--rotate]`: refuse unless the caller gate, over `nogg api caller` run
+ * from this very process with its own environment, admits the caller class `operator` (and
+ * standard output is a terminal) or `orchestrator` (terminal or not: its tool captures the
+ * output and the link goes into its reply). Then record the act, rotate the secret when asked,
+ * and print one fresh one-time link. Every check comes before any effect, so a refused call
+ * creates no code and rotates nothing.
  */
 async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }) {
   const allowed = checkBind(bind);
@@ -245,24 +264,36 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
     err(`nogg console: ${allowed.message}`);
     return 1;
   }
-  if (!isTTY) {
+  const nogg = createNoggClient({ root, env });
+  const stateDir = stateDirOf(await nogg.checkVersion());
+  const what = rotate ? 'to rotate the secret' : 'a login link';
+  const gate = await callerGate(nogg);
+  if (!gate.ok) {
+    err(`nogg console: refusing ${what}: ${gate.reason}`);
+    return 1;
+  }
+  if (gate.class === 'operator' && !isTTY) {
     err('nogg console: a login link is printed only to a terminal; run this at your own terminal');
     return 1;
   }
-  const nogg = createNoggClient({ root, env });
-  const stateDir = stateDirOf(await nogg.checkVersion());
-  const verdict = await operatorVerdict(nogg);
-  if (!verdict.ok) {
-    err(`nogg console: refusing ${rotate ? 'to rotate the secret' : 'a login link'}: ${verdict.reason}`);
-    return 1;
-  }
+  const actor = { class: gate.class, session: gate.name, address: allowed.address, port };
   try {
     if (rotate) {
+      // A rotation closes access, so it happens before it is recorded: a broken audit file
+      // never keeps stolen sessions alive. Failing to record it still fails the command, and
+      // no new code is created then.
       rotateSecret(stateDir);
       out('The Console secret is rotated: every browser session has ended, open streams included.');
+      try {
+        appendAudit(stateDir, { act: 'rotate', ...actor }, { now });
+      } catch (error) {
+        err(`nogg console: the secret is rotated, but the act cannot be recorded, so no link is created: ${error.message}`);
+        return 1;
+      }
     }
-    const { code } = createLoginCode(stateDir, { now });
-    out(linkLine(allowed.address, port, code));
+    appendAudit(stateDir, { act: 'login-code', ...actor }, { now });
+    const { code, ttlMs } = createLoginCode(stateDir, { now, creator: gate.class });
+    out(linkLine(allowed.address, port, code, ttlMs));
   } catch (error) {
     err(`nogg console: cannot write to ${stateDir}: ${error.message}`);
     return 1;
@@ -270,45 +301,72 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
   return 0;
 }
 
-/** `serve` prints a first link the way `login` does, or says how to get one. */
+/**
+ * `serve` prints a first link the way `login` does, or says how to get one. Only the operator
+ * at a terminal gets one: an Orchestration Agent start prints none, so its every link is the
+ * answer to one `login` request.
+ */
 async function firstLink({ nogg, stateDir, address, port }, { out, isTTY, now }) {
   const hint = 'Log in with a link from `nogg console login`, run at your own terminal.';
   if (!isTTY) {
     out(hint);
     return;
   }
-  let verdict;
+  let gate;
   try {
-    verdict = await operatorVerdict(nogg);
+    gate = await callerGate(nogg);
   } catch (error) {
-    verdict = { ok: false, reason: error.message };
+    gate = { ok: false, reason: error.message };
   }
-  if (!verdict.ok) {
-    out(`No login link here (${verdict.reason}). ${hint}`);
+  if (gate.ok && gate.class === 'orchestrator') {
+    out('No login link here (only the operator at a terminal gets a first link). Create one on request with `nogg console login`.');
+    return;
+  }
+  if (!gate.ok) {
+    out(`No login link here (${gate.reason}). ${hint}`);
     return;
   }
   try {
-    out(linkLine(address, port, createLoginCode(stateDir, { now }).code));
+    appendAudit(stateDir, { act: 'login-code', class: 'operator', session: null, address, port }, { now });
+    const { code, ttlMs } = createLoginCode(stateDir, { now, creator: 'operator' });
+    out(linkLine(address, port, code, ttlMs));
   } catch (error) {
     out(`No login link here (cannot write a login code: ${error.message}). ${hint}`);
   }
 }
 
+/** The caller classes the gate admits (design Decision 12). */
+export const GATED_CLASSES = Object.freeze(['operator', 'orchestrator']);
+
 /**
- * The operator-terminal verdict of `nogg api caller`: refused for a supervised session and
- * for anything the operator-terminal test does not accept.
- * @returns {Promise<{ok: boolean, reason: string}>}
+ * The caller gate over `nogg api caller`'s `class`: admits `operator` (no proven session and the
+ * operator-terminal test passed) and `orchestrator` (the proven Orchestration Agent), refuses
+ * `session` and `unknown` by name, and treats a missing or unrecognised class as a refusal, so
+ * an older `nogg` without the field fails closed. The class is decided in `nogg`, never here;
+ * the cross-checks against `supervised` only refuse more.
+ * @returns {Promise<{ok: boolean, reason: string, class: string, name: string | null}>}
  */
-export async function operatorVerdict(nogg) {
+export async function callerGate(nogg) {
   // Its own standard input: the operator-terminal test asks whether that is a terminal.
   const caller = /** @type {any} */ (await nogg.call('caller', [], { inheritStdin: true }));
-  if (!caller || typeof caller !== 'object') return { ok: false, reason: 'nogg api caller gave no verdict' };
-  if (caller.supervised !== false) return { ok: false, reason: 'this is a supervised session, not the operator' };
-  if (caller.operator_terminal?.ok !== true) {
-    const why = typeof caller.operator_terminal?.reason === 'string' ? caller.operator_terminal.reason : 'no reason given';
-    return { ok: false, reason: `not an operator terminal (${why})` };
+  const refuse = (cls, reason) => ({ ok: false, class: cls, name: null, reason });
+  if (!caller || typeof caller !== 'object') return refuse('unknown', 'nogg api caller gave no verdict');
+  const cls = caller.class;
+  const name = typeof caller.name === 'string' && caller.name ? caller.name : null;
+  const only = 'only the operator at a login terminal or the Orchestration Agent may do this';
+  if (cls === 'orchestrator' && caller.supervised === true && name) {
+    return { ok: true, class: 'orchestrator', name, reason: 'the Orchestration Agent' };
   }
-  return { ok: true, reason: 'operator terminal' };
+  if (cls === 'operator' && caller.supervised === false && caller.operator_terminal?.ok === true) {
+    return { ok: true, class: 'operator', name: null, reason: 'operator terminal' };
+  }
+  if (cls === 'session') return refuse('session', `the caller class is session (${name ?? 'a supervised session'}); ${only}`);
+  if (cls === 'unknown') {
+    const why = typeof caller.operator_terminal?.reason === 'string' ? caller.operator_terminal.reason : 'no session is proven';
+    return refuse('unknown', `the caller class is unknown (${why}); ${only}`);
+  }
+  if (GATED_CLASSES.includes(cls)) return refuse('unknown', `nogg api caller reports the class ${cls} inconsistently; ${only}`);
+  return refuse('unknown', `nogg api caller reports no recognised caller class (an older nogg?); ${only}`);
 }
 
 function stateDirOf(version) {
@@ -319,8 +377,8 @@ function stateDirOf(version) {
   return dir;
 }
 
-function linkLine(address, port, code) {
-  return `Log in once, within 10 minutes: http://${hostPart(address)}:${port}/#login=${code}`;
+function linkLine(address, port, code, ttlMs) {
+  return `Log in once, within ${Math.round(ttlMs / 60000)} minutes: http://${hostPart(address)}:${port}/#login=${code}`;
 }
 
 function hostPart(address) {

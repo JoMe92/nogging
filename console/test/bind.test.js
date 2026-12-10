@@ -91,14 +91,17 @@ test('only a link-local IPv6 address takes a zone', () => {
 test('a non-loopback bind asks the verdict; loopback never does', async () => {
   let asked = 0;
   const verdict = (answer) => async () => { asked += 1; return answer; };
-  assert.deepEqual(await authorizeBind(accepted('127.0.0.1'), verdict({ ok: false, reason: 'x' })), { ok: true });
+  assert.deepEqual(await authorizeBind(accepted('127.0.0.1'), verdict({ ok: false, reason: 'x' })), { ok: true, gate: null });
   assert.equal(asked, 0);
-  assert.deepEqual(await authorizeBind(accepted('100.64.0.7'), verdict({ ok: true, reason: 'operator terminal' })), { ok: true });
-  const no = await authorizeBind(accepted('192.168.1.10'), verdict({ ok: false, reason: 'this is a supervised session, not the operator' }));
+  const operator = { ok: true, reason: 'operator terminal', class: 'operator', name: null };
+  assert.deepEqual(await authorizeBind(accepted('100.64.0.7'), verdict(operator)), { ok: true, gate: operator });
+  const orchestrator = { ok: true, reason: 'the Orchestration Agent', class: 'orchestrator', name: 'nogg-orchestrator-x' };
+  assert.deepEqual(await authorizeBind(accepted('100.101.102.103'), verdict(orchestrator)), { ok: true, gate: orchestrator });
+  const no = await authorizeBind(accepted('192.168.1.10'), verdict({ ok: false, reason: 'caller class session (a Lead)' }));
   assert.equal(no.ok, false);
-  assert.match(no.message, /^refusing --bind 192\.168\.1\.10: this is a supervised session.*operator act/);
+  assert.match(no.message, /^refusing --bind 192\.168\.1\.10: caller class session.*operator.*Orchestration Agent/);
   const failed = await authorizeBind(accepted('fd00::1'), async () => { throw new Error('nogg api caller timed out'); });
   assert.equal(failed.ok, false);
   assert.match(failed.message, /timed out/);
-  assert.equal(asked, 2);
+  assert.equal(asked, 3);
 });

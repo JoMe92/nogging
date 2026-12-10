@@ -14,10 +14,10 @@ import {
 import { makeRoot, REPO_DIR, send } from './helpers/root.js';
 
 const T0 = Date.UTC(2026, 11, 10, 12, 0, 0);
-const OPERATOR = { supervised: false, operator_terminal: { ok: true, reason: 'login terminal' } };
-const SUPERVISED = { supervised: true, name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
-const ORCHESTRATOR = { supervised: true, name: 'nogg-orchestrator-x', role: 'orchestrator', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
-const NOT_A_TERMINAL = { supervised: false, operator_terminal: { ok: false, reason: 'not a login terminal' } };
+const OPERATOR = { supervised: false, class: 'operator', operator_terminal: { ok: true, reason: 'login terminal' } };
+const SUPERVISED = { supervised: true, class: 'session', name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
+const ORCHESTRATOR = { supervised: true, class: 'orchestrator', name: 'nogg-orchestrator-x', role: 'orchestrator', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
+const NOT_A_TERMINAL = { supervised: false, class: 'unknown', operator_terminal: { ok: false, reason: 'not a login terminal' } };
 
 // --- small ---------------------------------------------------------------------------------
 
@@ -199,7 +199,7 @@ test('the Orchestration Agent may disable it; another supervised session may not
     h.script(SUPERVISED);
     const lead = io(h);
     assert.equal(await main(['service', 'disable'], lead), 1);
-    assert.match(lead.lines.err.join('\n'), /refusing `nogg console service disable` inside a supervised session/);
+    assert.match(lead.lines.err.join('\n'), /refusing `nogg console service disable`: the caller class is session/);
     assert.ok(existsSync(h.unitPath));
     h.script(ORCHESTRATOR);
     assert.equal(await main(['service', 'disable'], io(h)), 0);
@@ -214,7 +214,7 @@ test('An agent cannot enable the service', async () => {
   try {
     const run = io(h);
     assert.equal(await main(['service', 'enable', '--bind', '192.168.1.10'], run), 1);
-    assert.match(run.lines.err.join('\n'), /refusing `nogg console service enable`: this is a supervised session/);
+    assert.match(run.lines.err.join('\n'), /refusing `nogg console service enable`: the caller class is session/);
     h.nothingDone();
   } finally {
     h.remove();
@@ -226,7 +226,7 @@ test('a non-terminal enable is refused', async () => {
   try {
     const run = io(h);
     assert.equal(await main(['service', 'enable', '--bind', '192.168.1.10'], run), 1);
-    assert.match(run.lines.err.join('\n'), /not an operator terminal \(not a login terminal\)/);
+    assert.match(run.lines.err.join('\n'), /the caller class is unknown \(not a login terminal\)/);
     h.nothingDone();
     h.script(OPERATOR);
     const piped = io(h, { isTTY: false });

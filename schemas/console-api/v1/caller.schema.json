@@ -17,11 +17,20 @@
       "type": "object",
       "required": [
         "supervised",
+        "class",
         "operator_terminal"
       ],
       "properties": {
         "supervised": {
           "type": "boolean"
+        },
+        "class": {
+          "enum": [
+            "orchestrator",
+            "session",
+            "operator",
+            "unknown"
+          ]
         },
         "name": {
           "type": [
