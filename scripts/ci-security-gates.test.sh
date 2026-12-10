@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Negative fixtures only: each bad fixture fails its gate. The CI `checks` job
+# runs the gates on the real repository.
 set -euo pipefail
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -61,6 +63,4 @@ if ! env PATH="$tmp/dependencies-waived/bin:$PATH" \
 fi
 printf 'ok   - accepted-only advisory fixture passes, unwaived one still fails\n'
 
-"$root/scripts/ci-security-gates.sh" secrets "$root"
-"$root/scripts/ci-security-gates.sh" links "$root"
 printf 'CI security gate negative fixtures: ok\n'
