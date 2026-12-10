@@ -29,6 +29,13 @@ export default {
   methods: ['GET', 'HEAD'],
   match: (pathname) => (pathname === '/api/v1/sessions' ? {} : null),
   async handle(ctx) {
+    // While the live stream delivers data the refresher is paused; a browser that polls
+    // (before its stream is up, or after it failed) gets the same live state.
+    const liveAnswer = ctx.deps.live?.answer?.();
+    if (liveAnswer) {
+      ctx.sendJson(200, liveAnswer);
+      return;
+    }
     const source = ctx.deps.sessionsSource;
     if (!source) {
       ctx.sendJson(503, { error: { code: 'unavailable', message: 'the session list is not available' } });
