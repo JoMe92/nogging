@@ -562,14 +562,20 @@ directory. It holds the action, the ticket, the plan commit of a release, the cr
 expiry times (120 seconds), the action id and a session hash. `nogg` resolves it only in the
 canonical Console state directory, refuses a link, a file of another user, a wider mode or a
 malformed id, claims it by an atomic rename (so a second use finds nothing), deletes it, and
-then checks every field against its own arguments and the clock. The grant proves a human
-act in a logged-in browser because only the Console writes there and agents are kept out
-(below). A refused class never touches a grant, so a Lead holding one gains nothing.
+then checks every field against its own arguments and the clock. The grant stands for a
+human act in a logged-in browser because the Console writes there and the file-tool fence
+below keeps agents' own file tools out; an agent's shell is not fenced (residual risks
+below). A refused class never touches a grant, so a Lead holding one gains nothing.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the
 session id, the result code and the launched sessions; never the grant id, the CSRF token, a
-cookie or the secret. Without the start line nothing starts.
+cookie or the secret. Without the start line nothing starts. A request refused before an
+action exists is **not audited**: a missing or wrong CSRF token (`403`), a malformed body
+(`400`), an unknown action (`404`), a busy ticket or the total limit (`429`), and a refusal
+by the request policy (Host, Origin, method). Only the HTTP answer records it; a refusal by
+`nogg ticket` itself (`not_allowed`, `bad_grant`) ends an action that started, so it is in the
+result line.
 
 **An orchestrator-opened Console serves actions** (planning decision of 2026-12-10, open to
 the Product Owner's veto) **when it runs as the service.** The link reaches only the Product
@@ -581,15 +587,18 @@ orchestrator's tree, so the gate sees class `orchestrator` and refuses every act
 not. Actions work from a Console started by `nogg console service enable` (class `unknown`
 plus the grant) or by the operator at a login terminal.
 
-**Agents are kept out of the Console state.** This is in place with this change and replaces
-the "Not yet in place" note above; no state-changing action shipped before it.
+**A file-tool fence around the Console state, not a wall.** This change adds a fence for
+each runtime that can enforce one, and replaces the "Not yet in place" note above; no
+state-changing action shipped before it. The fence covers an agent's file tools. It does not
+keep an agent's shell out: shell access to the Console state stays a stated residual risk
+(below), so do not treat the secret as hidden from a session that can run shell commands.
 
 | Runtime | What is enforced |
 |---|---|
 | Claude Code | `deny` rules for `Read`, `Edit` and `Write` on `**/.nogging/state/console/**` and `//**/.nogging/state/console/**` in `restricted.json` and `trusted.json` |
-| Pi | the guard extension refuses read, write, edit, search and list calls whose path resolves (through links too) into a `.nogging/state/console` directory, and shell commands that name it |
-| Antigravity | the same rule in `agy-guard`, at both authority levels |
-| Codex | no path rule exists. A restricted Codex writes only in its worktree and has no network, so it can neither write a grant nor reach the Console. **A trusted Codex is not fenced from the Console state: residual risk** |
+| Pi | the guard extension refuses read, write, edit, search and list calls whose path resolves (through links too) into a `.nogging/state/console` directory; it also refuses shell commands whose text names it, an early guard, not a sandbox |
+| Antigravity | the same rules in `agy-guard`, at both authority levels; its shell match is likewise an early guard, not a sandbox |
+| Codex | no path rule exists. **A restricted Codex (`workspace-write`) can read the secret**: its sandbox limits writes and the network, not reads. It writes only in its worktree and has no network, so it can neither write a grant nor reach the Console. **A trusted Codex is not fenced from the Console state at all: residual risk** |
 | Orchestrator | unchanged (floor lifted) |
 
 **Residual risk, stated.**

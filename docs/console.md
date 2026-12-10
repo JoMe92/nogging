@@ -341,15 +341,17 @@ action it writes a single-use grant, `.nogging/state/console/grants/<32 hex>.jso
 <ticket> --grant <id>` with an argument vector, a 300 s timeout and a 256 KiB output cap.
 `nogg` claims the grant by an atomic rename, checks its action, ticket, plan commit and
 times, and deletes it. Only the operator at a login terminal runs `nogg ticket` without a
-grant; every agent session, the Orchestration Agent included, is refused even with one. The
-Console sweeps expired grants when it starts and every ten minutes.
+grant; every agent session that its ancestry proof identifies, the Orchestration Agent
+included, is refused even with one (see the residual risks in
+[Security model](security-model.md#console-actions)). The Console sweeps expired grants when it starts and every ten minutes.
 
-**Audit.** Each action appends a start line and a result line to
+**Audit.** Each action that starts appends a start line and a result line to
 `.nogging/state/console/audit.jsonl`, next to the gated acts of `nogg console`: the time, the
 action, the ticket, a hash of the browser session, the result code and the sessions it
 started, never the grant id, the CSRF token, a cookie or the secret. When the start line
-cannot be written, nothing starts (`503 audit_unavailable`). `nogg` also notes each act on
-the ticket's Bead.
+cannot be written, nothing starts (`503 audit_unavailable`). A request refused before an action
+exists (a bad CSRF token, a malformed body, an unknown action, `429`) is not audited; only its
+HTTP answer records it. `nogg` also notes each act on the ticket's Bead.
 
 Actions work from a Console that runs as the service (`nogg console service enable`) or that
 the operator started at a login terminal, including when the Orchestration Agent asked for the
@@ -380,13 +382,15 @@ version, on loopback too.
   `service disable` and `login --rotate` undo it. The class is only as strong as the
   session store it reads: a process running as the operator's user that can write a session
   record could also write a code file directly, the residual risk stated above.
-- **Agents are kept out of the Console state.** The restricted and trusted Claude profiles
+- **A file-tool fence around the Console state.** The restricted and trusted Claude profiles
   deny `Read`, `Edit` and `Write` on `.nogging/state/console/` of any checkout, and the Pi
-  guard extension and `agy-guard` refuse a file tool or a shell command that reaches it. The
-  orchestrator profile is unchanged. Codex has no path rule: a restricted Codex is held back
-  by its sandbox alone, and a trusted Codex is not held back. A Claude shell command is not
-  covered by the file rules either, so a trusted Claude session can still read the secret and
-  drive an action. See [Security model](security-model.md#console-actions).
+  guard extension and `agy-guard` refuse a file tool that reaches it. The two guards also
+  refuse a shell command whose text names it, an early guard, not a sandbox. The orchestrator
+  profile is unchanged. This is a fence, not a wall: shell access stays a stated residual. A
+  Claude shell command is not covered by the file rules, so a trusted Claude session can still
+  read the secret and drive an action. Codex has no path rule: a restricted Codex can read the
+  secret but can neither write a grant nor reach the Console, and a trusted Codex is not held
+  back. See [Security model](security-model.md#console-actions).
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are

@@ -149,8 +149,8 @@ to its OpenSpec change.
 
 The gate runs before anything is read. `plan` and `release` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed
-browser action; every agent session, the Orchestration Agent included, is refused with
-`not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
+browser action; every agent session its ancestry proof identifies, the Orchestration Agent
+included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
 operator or the ticket's own planner. Each prints one JSON envelope like `nogg api` (exit 0
 with `data`, 1 with `error`, 2 for a usage error). Until the planning and release tasks land,
 a call that passes the gate answers `not_built`. See [Console](console.md#actions) and
