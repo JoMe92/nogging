@@ -137,10 +137,11 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
   written: `agent` (`agy` shown as `antigravity`), `backend` (null for the default), `tiers`,
   `models` (tier to `model` and `effort`), `allow`, `on_unknown` and `note`. Empty when the file
   is absent or invalid.
-- `models`: harness to tier to `model`, `effort`, `effort_source` and `table_effort`. The model
-  comes from the model-selection table; `effort_source` is `project` when a `tier_overrides`
-  entry in `.nogging/config.json` changed the table's effort (`table_effort`), else `table`. Empty
-  when the table is missing or invalid; the rest of the document is unaffected.
+- `models`: harness to tier to `model`, `model_source`, `effort`, `effort_source` and
+  `table_effort`. The values come from the model-selection table; a source is `project` when a
+  `tier_overrides` entry in `.nogging/config.json` changed the table's value, else `table`. A cell
+  whose model is overridden also carries `table_model`, the table's model; `table_effort` is the
+  table's effort. Empty when the table is missing or invalid; the rest of the document is unaffected.
 - `sessions`: for each running session (`starting`, `running`, `idle`) its `name`, `harness`,
   `model` (the recorded requested model), `tier` and `profile_label` (`FULL-ACCESS` when the
   permission floor is lifted), straight from its record.

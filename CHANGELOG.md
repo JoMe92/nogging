@@ -18,6 +18,12 @@ and GitHub Releases for that history.
   and `nogg test bead` print the same finding, and `task-done` refuses. The refusal names
   the counts, the limit and the Lead's steps. The new `nogg fast-lane-check <bead>` is the
   check the hook calls; with no tracker the hook warns and allows. (SPEC-2cz5)
+- Choose the model as well as the effort for a tier: `tier_overrides.<tier>.<agent>` for `claude`
+  and `codex` accepts `model`, `effort` or both. Launches with `--tier` use the override
+  (explicit `--model` still wins) and record `selection_tier_model_source`, `models` prints
+  `model=<m> (project; table <t>)`, `models check` counts each overridden entry once, and
+  `nogg api routing` adds `model_source` and, when overridden, `table_model` to every cell.
+  Antigravity and Pi stay refused. (SPEC-xak7)
 
 ## [3.9.0] - 2026-12-11
 
