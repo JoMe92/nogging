@@ -450,6 +450,15 @@ def _stages(graph: Graph, records: list[dict], src: Sources, only: str | None = 
     return stages
 
 
+def stage_of(src: Sources, identifier: str) -> str | None:
+    """The stage of one ticket, derived as `nogg api tickets` derives it; `nogg ticket move`
+    checks its allow-list against this, so the Board and the verb never disagree."""
+    graph = build_graph(src.beads(), [])
+    if identifier not in graph.beads:
+        return None
+    return _stages(graph, _records(src), src, only=identifier).get(identifier)
+
+
 def _records(src: Sources) -> list[dict]:
     return [rec for rec in src.records() if isinstance(rec, dict) and rec.get("name")]
 
