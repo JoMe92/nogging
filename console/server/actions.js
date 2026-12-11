@@ -6,7 +6,8 @@
 //
 // - a table of body rules per action name: whether `ticket` is required and which further keys
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
-// - a registry of named handlers: `ticket.plan`, `ticket.release` and `ticket.create`; the
+// - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`, `ticket.accept`
+//   and `ticket.reject`; the
 //   act's own fields (`params`) travel to nogg only inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
@@ -35,7 +36,7 @@ export const STATES = Object.freeze(['running', 'done', 'refused', 'failed']);
 /** The per-ticket key of an action that makes a new ticket: at most one create runs at a time. */
 export const NEW_TICKET = 'new';
 export const TICKET_TYPES = Object.freeze(['feature', 'bug', 'task', 'chore', 'epic']);
-export const FIELD_LIMITS = Object.freeze({ titleChars: 200, descriptionBytes: 8 * 1024 });
+export const FIELD_LIMITS = Object.freeze({ titleChars: 200, descriptionBytes: 8 * 1024, noteBytes: 4096 });
 /** Codes of the client itself: the call did not reach a verdict, so the action failed. */
 const CLIENT_FAILURES = new Set(['timeout', 'spawn_failed', 'bad_output', 'output_too_large', 'api_version_mismatch',
   'usage', 'exited', 'grant_unavailable', 'internal']);
@@ -70,6 +71,15 @@ export const BODY_RULES = Object.freeze({
       description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !INVISIBLE.test(v),
       type: (v) => TICKET_TYPES.includes(v),
       priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,
+    },
+  },
+  'ticket.accept': { ticket: true, fields: {} },
+  'ticket.reject': {
+    ticket: true,
+    required: ['note'],
+    fields: {
+      note: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.noteBytes
+        && !INVISIBLE.test(v),
     },
   },
 });

@@ -32,7 +32,7 @@ SESSION_HASH = re.compile(r"^[0-9a-f]{16}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
 BY = {"grant": "console", "operator": "operator"}
 # Line and paragraph separators break a line as a line feed does.
-_BREAKS = {" ", " ", "\u0085"}
+_BREAKS = {"\u2028", "\u2029", "\u0085"}
 
 
 class Refused(GateRefused):

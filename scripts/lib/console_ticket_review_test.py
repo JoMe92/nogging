@@ -187,7 +187,7 @@ class RejectTests(unittest.TestCase):
 
     def test_control_and_invisible_characters_are_refused(self):
         review.check_note("tab\tand\nline")
-        for bad in ("bell\x07", "esc\x1b[31m", "bidi‮", "zero​width", "sep "):
+        for bad in ("bell\x07", "esc\x1b[31m", "bidi\u202e", "zero\u200bwidth", "sep\u2028"):
             with self.assertRaises(review.Refused, msg=repr(bad)):
                 review.check_note(bad)
 

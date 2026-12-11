@@ -7,8 +7,10 @@
 // `plan-review` and "Start next ready tasks (N)" afterwards, and shows per Bead of the change its
 // status, Lead session and live status; that panel follows the live session stream (live.js), so
 // a Lead going from working to blocked shows without a reload. The controls that change state
-// confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). Every
-// string goes in as text (dom.js), never as markup.
+// confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). The
+// review part (console-board-actions Decision 5) offers "Accept" at `review` and `rejected` and
+// "Reject" with a note at `review`, and lists the review rounds. Every string goes in as text
+// (dom.js), never as markup.
 import { registerView } from '../router.js';
 import { el, clear, emptyState } from '../dom.js';
 import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
@@ -16,6 +18,7 @@ import { readJson } from '../ticket-read.js';
 import { planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
 import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
+import { NOT_SIGNED, acceptConfirmation, noteFacts, rejectConfirmation, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
 
@@ -181,6 +184,54 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
   return section;
 }
 
+/**
+ * The review section of a human ticket (console-board-actions Decision 5): "Accept" with the line
+ * that it signs nothing, "Reject" with a note field and its byte counter, and the review rounds
+ * as text. `onAccept(event)` and `onReject(note, event)` are what pressing them does; both
+ * confirm first. Null when there is nothing to offer and nothing recorded.
+ */
+export function reviewSection(ticket, { onAccept = null, onReject = null } = {}) {
+  const panel = reviewPanel(ticket);
+  if (!panel.shown) return null;
+  const section = el('section', { class: 'detail-section ticket-review', 'aria-labelledby': 'ticket-review', 'data-review': '' },
+    el('h2', { id: 'ticket-review' }, 'Review'));
+  if (panel.accept) {
+    section.append(
+      el('p', { class: 'plan-offer' },
+        el('button', { type: 'button', class: 'detail-refresh review-accept', 'data-action': 'ticket.accept',
+          on: onAccept ? { click: onAccept } : null }, 'Accept')),
+      el('p', { class: 'detail-none review-unsigned' }, NOT_SIGNED));
+  }
+  if (panel.reject) {
+    const count = el('span', { id: 'review-note-count', class: 'field-count' });
+    const problem = el('p', { class: 'field-problem', role: 'alert' });
+    const note = el('textarea', { id: 'review-note', name: 'note', rows: '4', 'aria-describedby': 'review-note-count' });
+    const reject = el('button', { type: 'button', class: 'detail-refresh review-reject', 'data-action': 'ticket.reject' }, 'Reject');
+    const check = () => {
+      const facts = noteFacts(note.value);
+      count.textContent = facts.count;
+      problem.textContent = note.value ? facts.problem : '';
+      reject.disabled = !facts.ready;
+      return facts;
+    };
+    note.addEventListener('input', check);
+    reject.addEventListener('click', (event) => {
+      if (check().ready && onReject) onReject(note.value, event);
+    });
+    section.append(
+      el('label', { class: 'field', for: 'review-note' },
+        el('span', { class: 'field-label' }, 'Note for a rejection (what is wrong, as you would tell the Lead)'), note, count),
+      problem,
+      el('p', { class: 'plan-offer' }, reject));
+    check();
+  }
+  section.append(el('h3', null, 'Review rounds'),
+    panel.rounds.length === 0
+      ? el('p', { class: 'detail-none' }, 'No verdict yet.')
+      : el('ul', { class: 'related-list review-rounds' }, panel.rounds.map((line) => el('li', { class: 'related' }, line))));
+  return section;
+}
+
 /** The detail for one answer of /api/v1/tickets/<id>. */
 export function ticketNodes(ticket, actions = {}) {
   const labels = asArray(ticket.labels).filter((label) => typeof label === 'string');
@@ -199,6 +250,7 @@ export function ticketNodes(ticket, actions = {}) {
     planSection(ticket, actions),
     releaseSection(ticket, actions),
     resultsSection(ticket),
+    reviewSection(ticket, actions),
   ].filter(Boolean);
 }
 
@@ -277,6 +329,24 @@ registerView('ticket', {
       if (event?.target) event.target.disabled = false;
       if (ended.state !== 'cancelled') load();
     }
+    // "Accept" and "Reject": confirm (the accept dialog says it signs nothing; the reject dialog
+    // shows the note), run the action with the note only in its fields, then read again.
+    const judge = async (name, confirmation, fields, event) => {
+      if (acting || closed || !shown) return;
+      acting = true;
+      if (event?.target) event.target.disabled = true;
+      const ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
+        browserDeps((action) => {
+          if (!closed) actionStatus.textContent = reviewProgress(action);
+        }));
+      acting = false;
+      if (closed) return;
+      actionStatus.textContent = reviewProgress(ended);
+      if (event?.target) event.target.disabled = false;
+      if (ended.state !== 'cancelled') load();
+    };
+    const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), {}, event);
+    const reject = (note, event) => judge('ticket.reject', rejectConfirmation(shown, note), { note }, event);
     const load = async () => {
       if (closed || reading) return;
       reading = true;
@@ -294,7 +364,7 @@ registerView('ticket', {
         status.textContent = 'Press Refresh to try again.';
       } else {
         shown = result.body.data;
-        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, liveState }));
+        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept, onReject: reject, liveState }));
         follow();
         status.textContent = `Read at ${new Date().toLocaleTimeString()}. Press Refresh to read again.`;
       }
