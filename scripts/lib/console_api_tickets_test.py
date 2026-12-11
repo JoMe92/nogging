@@ -276,6 +276,61 @@ class BoardTests(unittest.TestCase):
             self.assertEqual(data["settings_invalid"], ["max_leads"])
 
 
+class BoardOrderTests(unittest.TestCase):
+    """`rank` and `next` on every entry, and the Board's order (console-board-actions Decision 1)."""
+
+    def setUp(self):
+        self.facts = Facts()
+
+    def ranked(self, identifier, rank, **extra):
+        return bead(identifier, metadata={"nogg_rank": rank}, **extra)
+
+    def board(self):
+        return view.tickets_data(self.facts.sources())["tickets"]
+
+    def test_the_board_is_in_rank_order(self):
+        self.facts.beads = [self.ranked("SPEC-a002", 2048), self.ranked("SPEC-a001", 1024), bead("SPEC-a000")]
+        self.assertEqual([t["id"] for t in self.board()], ["SPEC-a001", "SPEC-a002", "SPEC-a000"])
+        self.assertEqual([t["rank"] for t in self.board()], [1024, 2048, None])
+
+    def test_the_top_ranked_open_ticket_is_next(self):
+        self.facts.beads = [self.ranked("SPEC-ab12", 10), self.ranked("SPEC-cd34", 20),
+                            self.ranked("SPEC-df01", 5, status="deferred"), bead("SPEC-ef56", priority=0)]
+        board = {t["id"]: t for t in self.board()}
+        self.assertEqual([i for i, t in board.items() if t["next"]], ["SPEC-ab12"])
+
+    def test_no_ranked_open_ticket_means_no_next(self):
+        self.facts.beads = [bead("SPEC-ab12"), self.ranked("SPEC-df01", 5, status="deferred")]
+        self.assertFalse(any(t["next"] for t in self.board()))
+
+    def test_columns_follow_the_status_order_and_unranked_go_by_priority_then_id(self):
+        self.facts.beads = [bead("SPEC-z1", priority=3), bead("SPEC-y1", priority=1), bead("SPEC-x1", priority=1),
+                            bead("SPEC-p1", status="in_progress"), self.ranked("SPEC-d1", 7, status="deferred"),
+                            bead("SPEC-d0", status="deferred", priority=0), bead("SPEC-b1", status="blocked")]
+        self.assertEqual([t["id"] for t in self.board()],
+                         ["SPEC-x1", "SPEC-y1", "SPEC-z1", "SPEC-p1", "SPEC-b1", "SPEC-d1", "SPEC-d0"])
+
+    def test_the_closed_column_stays_newest_closed_first(self):
+        self.facts.beads = [bead("SPEC-old", status="closed", closed_at=ago(9), priority=0, metadata={"nogg_rank": 1}),
+                            bead("SPEC-new", status="closed", closed_at=ago(1), priority=3)]
+        self.assertEqual([t["id"] for t in self.board()], ["SPEC-new", "SPEC-old"])
+
+    def test_the_stage_of_one_ticket_is_derived_as_the_board_derives_it(self):
+        source = self.facts.sources()
+        self.assertEqual(view.stage_of(source, "SPEC-ef56"), "planning")
+        self.assertEqual(view.stage_of(source, "SPEC-gh78"), "planner-ended")
+        self.assertEqual(view.stage_of(source, "SPEC-ab12"), "plan-review")
+        self.assertIsNone(view.stage_of(source, "SPEC-e002"), "an execution Bead has no stage")
+        self.assertIsNone(view.stage_of(source, "SPEC-nope"))
+
+    def test_an_execution_bead_has_no_rank_and_a_bad_rank_is_none(self):
+        self.facts.beads = [bead("SPEC-e1", labels=task("TASK-X-001", "x"), metadata={"nogg_rank": 1}),
+                            self.ranked("SPEC-t1", "2048"), self.ranked("SPEC-t2", -4), self.ranked("SPEC-t3", True),
+                            bead("SPEC-t4", metadata='{"nogg_rank": 3}')]
+        ranks = {t["id"]: t["rank"] for t in self.board()}
+        self.assertEqual(ranks, {"SPEC-e1": None, "SPEC-t1": 2048, "SPEC-t2": None, "SPEC-t3": None, "SPEC-t4": 3})
+
+
 class StageTests(unittest.TestCase):
     def setUp(self):
         self.facts = Facts()

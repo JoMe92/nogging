@@ -13,6 +13,9 @@ import {
 import { planHandler } from '../actions/plan.js';
 import { releaseHandler } from '../actions/release.js';
 import { createHandler } from '../actions/create.js';
+import { moveHandler } from '../actions/move.js';
+import { orderHandler } from '../actions/order.js';
+import { sourcesOf } from '../tickets-source.js';
 import { reviewHandler } from '../actions/review.js';
 
 const PREFIX = '/api/v1/actions/';
@@ -36,6 +39,10 @@ export function actionsFor(deps) {
     handlers.set('ticket.plan', planHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.release', releaseHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.create', createHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
+    // A move or an order reads the board once when it ends, so the browser sees it at once.
+    const refreshBoard = () => sourcesOf(deps).tickets?.refreshNow?.();
+    handlers.set('ticket.move', moveHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshBoard }));
+    handlers.set('ticket.order', orderHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshBoard }));
     handlers.set('ticket.accept', reviewHandler('accept', { nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.reject', reviewHandler('reject', { nogg: deps.nogg, stateDir: deps.stateDir }));
     runners.set(deps, createActions({
