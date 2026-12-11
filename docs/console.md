@@ -416,8 +416,8 @@ per Bead of the change:
 
 - **Pull request**: `PR #<n>`, taken from the Bead's Lead's latest `done` signal (`PR #<n> open`)
   or else the last `PR #<n>` in the Bead's notes. When `gh` answered, the number links to the pull
-  request (only an `https://` address is ever linked; it opens in a new tab with
-  `rel="noopener noreferrer"`) and shows its state (open, draft, merged, closed) and its CI state
+  request (only an `https://` link to that pull request on `github.com`, or the host `GH_HOST`
+  names, is ever linked; it opens in a new tab with `rel="noopener noreferrer"`) and shows its state (open, draft, merged, closed) and its CI state
   (passing, failing, running, no checks). Without `gh`, without network or when the call fails, the
   number shows without a link and the CI state reads *unknown*; the ticket still loads. `nogg`
   asks `gh pr view` once per pull request, at most four at a time and all within 6 seconds, and
@@ -442,7 +442,8 @@ the session check (no session cookie: 401, no image bytes), checks the Bead id a
 their patterns before any process starts, asks `nogg api evidence`, checks the bytes once more by
 their magic bytes and answers with a `Content-Type` fixed from that check, `X-Content-Type-Options:
 nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`,
-`Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again.
+`Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again. What this guards and what it
+does not is in [Security model](security-model.md#ticket-results-and-evidence).
 
 ## Releasing a plan
 

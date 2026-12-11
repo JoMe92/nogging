@@ -214,13 +214,14 @@ The Console's client lets this verb alone print up to 8 MiB. Schema: `evidence.s
 
 ### results
 
-`nogg api ticket <id>` gives a human ticket a `results` section: `beads`, one entry per Bead of the
+`nogg api ticket <id>` gives a human ticket a `results` section: `pr_host` (the one host a PR link
+may point at: `github.com`, or the host `GH_HOST` names) and `beads`, one entry per Bead of the
 linked change, each with
 
 - `bead_id`;
 - `pr`: `null` when no pull request is known, else `number` (from the Lead's latest `done` signal
-  `PR #<n>`, else the last `PR #<n>` in the Bead's notes), `url` (only an `https://` address with a
-  host, else `null`), `state` (`open`, `draft`, `merged`, `closed` or `unknown`) and `ci`
+  `PR #<n>`, else the last `PR #<n>` in the Bead's notes), `url` (only an `https://` link on
+  `pr_host` with the path `/<owner>/<repo>/pull/<number>` of that number, else `null`), `state` (`open`, `draft`, `merged`, `closed` or `unknown`) and `ci`
   (`passing`, `failing`, `pending`, `none` or `unknown`). They come from one `gh pr view <n> --json
   url,state,isDraft,statusCheckRollup` per pull request with a 10-second timeout, at most four at
   a time, and all of one read within 6 seconds (a call that would start later is `unknown`), so the
