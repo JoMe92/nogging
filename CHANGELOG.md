@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Fixed
+
+- An install from the package now has every Console module the installed `nogg` imports. Eleven
+  `scripts/lib` modules were missing from `package.json` `files` and the installer manifest, so in a
+  target repository `nogg api tickets`, `roadmap`, `graph`, `attention`, `health`, `usage`, `release`,
+  `discoveries` and `delivery` answered `source_error` and the Console's Cockpit, Board, Roadmap and
+  Graph showed that error. The packed-install test now checks that every imported module is
+  installed, that the installed `nogg api graph` answers, and that the Console serves `#/agents` and
+  `#/graph`. (SPEC-xxoa)
+
 ## [3.10.0] - 2026-12-11
 
 ### Added

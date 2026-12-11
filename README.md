@@ -161,6 +161,11 @@ Full access removes that restriction. Read the
 - `./scripts/nogg console` shows every session live in a browser, also on a phone, behind
   a one-time login; see the [Console](docs/console.md). It reads Nogging only through the
   read-only [`nogg api`](docs/console-api.md).
+- The Console opens on a [Cockpit](docs/console.md#cockpit) of what needs you; the
+  [Agents](docs/console.md#agents) page lists and counts every session as `running`, `idle` or
+  `ended`; the Roadmap draws the [order of work](docs/console.md#the-order-of-work), which you
+  [change](docs/console.md#changing-the-order) by drag or a Move menu; and the
+  [Graph](docs/console.md#graph) maps every Bead and replays its history.
 - The Console's [Board](docs/console.md#board) and [Roadmap](docs/console.md#roadmap) show every
   Bead as a ticket and every change with its progress. From a [ticket](docs/console.md#ticket)
   you [hand it to a planner](docs/console.md#planning-a-ticket),
