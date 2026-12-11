@@ -224,6 +224,16 @@ export function zoomBox(box, factor, point = { x: box.x + box.width / 2, y: box.
   };
 }
 
+/**
+ * The zoom factor of one wheel event: a mouse notch (about 100 pixels, or 3 lines) is one ZOOM_STEP,
+ * a trackpad's small deltas are a little of one, and one event never zooms more than three steps.
+ */
+export function wheelFactor(deltaY, deltaMode = 0) {
+  const pixels = deltaMode === 1 ? (deltaY * 100) / 3 : deltaMode === 2 ? deltaY * 800 : deltaY;
+  if (!Number.isFinite(pixels)) return 1;
+  return ZOOM_STEP ** Math.max(-3, Math.min(3, -pixels / 100));
+}
+
 /** Move the map with a drag of `dx`, `dy` viewport pixels. */
 export function panBox(box, viewport, dx, dy) {
   const { scale } = meet(box, viewport);

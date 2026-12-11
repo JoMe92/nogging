@@ -1,14 +1,17 @@
-// TASK-CFG-004: the Graph page. Small (pure, fake document): the SVG helper, fit and zoom
-// arithmetic, the edge paths. Small with an injected clock and medium (real server, stub
-// scripts/nogg): one shared read of `nogg api graph` and a route that only reads.
+// TASK-CFG-004: the Graph page. Small (pure, fake document): the map opens on the changes, a change
+// opens into its Beads, a node leads to its ticket and is reached by keyboard, fit and zoom
+// arithmetic, markup stays text, the SVG helper. Small with an injected clock and medium (real
+// server, stub scripts/nogg): one shared read of `nogg api graph` and a route that only reads.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { textOf } from './helpers/fake-dom.js';
+import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 import { svg } from '../web/dom.js';
+import { parseRoute } from '../web/router.js';
 import {
-  MAX_FIT_SCALE, MIN_VIEW_WIDTH, centreOn, edgePath, fitBox, mapView, panBox, panelOf, pinchBox, toMap, viewBoxText, zoomBox,
+  MAX_FIT_SCALE, MIN_VIEW_WIDTH, centreOn, clusterEdges, edgePath, fitBox, mapView, panBox, panelOf, pinchBox,
+  toMap, viewBoxText, wheelFactor, zoomBox,
 } from '../web/graph-model.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
@@ -17,8 +20,47 @@ import { createGraphSource } from '../server/tickets-source.js';
 import { manualClock } from './helpers/clock.js';
 import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
 
+globalThis.fetch = () => { throw new Error('a pure test must not read'); };
+const { createGraphPage, graphNotes } = await import('../web/views/graph.js');
+
 const example = () => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'graph.json'), 'utf8'));
 const VIEWPORT = { width: 1000, height: 500 };
+
+/** 30 changes with 800 Beads: each change a chain, and the first Bead of each waits on the last change's. */
+function bigGraph() {
+  const nodes = [];
+  const edges = [];
+  const clusters = [];
+  for (let c = 0; c < 30; c += 1) {
+    const id = `change:change-${c}`;
+    const members = c < 20 ? 27 : 26;   // 20 × 27 + 10 × 26 = 800
+    const counts = { open: 0, in_progress: 0, blocked: 0, deferred: 0, closed: 0 };
+    for (let b = 0; b < members; b += 1) {
+      const status = b % 3 === 0 ? 'closed' : 'open';
+      counts[status] += 1;
+      const bead = `SPEC-c${c}b${b}`;
+      nodes.push({ id: bead, kind: 'execution', cluster: id, change: `change-${c}`, task_id: null, status, type: 'task', priority: 2,
+        title: `Bead ${b} of change ${c}`, created_at: null, closed_at: null, layer: b, x: 112 + b * 216, y: 52 });
+      if (b > 0) edges.push({ from: `SPEC-c${c}b${b - 1}`, to: bead, type: 'blocks' });
+    }
+    if (c > 0) edges.push({ from: `SPEC-c${c - 1}b0`, to: `SPEC-c${c}b0`, type: 'blocks' });
+    clusters.push({ id, kind: 'change', label: `change-${c}`, change: `change-${c}`, total: members, counts,
+      first_created_at: null, last_created_at: null, x: 136 + (c % 6) * 256, y: 84 + Math.floor(c / 6) * 152,
+      width: 224 + (members - 1) * 216, height: 104 });
+  }
+  return { nodes, edges, clusters, layout: { width: 1552, height: 776, node: { width: 168, height: 44 }, cluster: { width: 208, height: 104 } },
+    total: nodes.length, truncated: false };
+}
+
+const page = (data, options = {}) => {
+  const made = createGraphPage({ viewport: () => VIEWPORT, ...options });
+  made.show(data);
+  return made;
+};
+const groups = (made) => findAll(made.root, (n) => hasClass(n, 'graph-group'));
+const beads = (made) => findAll(made.root, (n) => hasClass(n, 'graph-bead'));
+const press = (node, key) => node.listeners.keydown.forEach((listener) => listener({ key, preventDefault() {} }));
+const panelOfPage = (made) => find(made.root, (n) => hasClass(n, 'graph-panel'));
 
 // ---- the SVG helper ------------------------------------------------------------------------
 
@@ -30,6 +72,121 @@ test('The SVG helper builds namespaced elements and keeps every label as text', 
   assert.equal(textOf(node), '<b>bold</b>');
   assert.throws(() => svg('rect', { style: 'fill: red' }), /not allowed/);
   assert.throws(() => svg('rect', { onclick: 'x()' }), /not allowed/);
+});
+
+// ---- the map ---------------------------------------------------------------------------------
+
+test('The map opens on the changes', () => {
+  const data = bigGraph();
+  const view = mapView(data);
+  assert.equal(view.mode, 'clusters');
+  assert.equal(view.items.length, 30);
+  assert.equal(view.items[0].counts, '18 open · 9 closed');
+  assert.deepEqual(clusterEdges(data).slice(0, 2), [{ from: 'change:change-0', to: 'change:change-1', count: 1 }, { from: 'change:change-1', to: 'change:change-2', count: 1 }]);
+  assert.equal(view.edges.length, 29, 'the edges between the changes, not between their Beads');
+  const made = page(data);
+  assert.equal(groups(made).length, 30);
+  assert.equal(beads(made).length, 0, 'no Bead is drawn until a change opens');
+  assert.equal(groups(made)[0].getAttribute('aria-label'), 'change-0: 18 open, 9 closed');
+  assert.match(textOf(groups(made)[0]), /18 open · 9 closed/);
+  assert.equal(findAll(made.root, (n) => n.tag === 'path' && hasClass(n, 'graph-edge-between')).length, 29);
+  assert.equal(made.state().open, null);
+  assert.ok(find(made.root, (n) => hasClass(n, 'graph-back')).hasAttribute('hidden'), 'no way back from the start');
+});
+
+test('A change opens into its Beads', () => {
+  const data = example().data;
+  const made = page(data);
+  press(groups(made)[0], 'Enter');
+  assert.equal(made.state().open, 'change:board-filters');
+  const drawn = beads(made);
+  assert.deepEqual(drawn.map((n) => n.getAttribute('data-id')), ['SPEC-a', 'SPEC-b']);
+  for (const node of drawn) {
+    const source = data.nodes.find((item) => item.id === node.getAttribute('data-id'));
+    assert.equal(node.getAttribute('transform'), `translate(${source.x} ${source.y})`, 'at its layered place');
+  }
+  const blocks = findAll(made.root, (n) => n.tag === 'path' && hasClass(n, 'graph-edge-blocks'));
+  assert.equal(blocks.length, 1);
+  const back = find(made.root, (n) => hasClass(n, 'graph-back'));
+  assert.ok(!back.hasAttribute('hidden'));
+  assert.match(textOf(back), /Back to all changes/);
+  back.listeners.click[0]();
+  assert.equal(made.state().open, null);
+  assert.equal(groups(made).length, data.clusters.length);
+});
+
+test('A node is reached by keyboard', () => {
+  const made = page(example().data);
+  press(groups(made)[0], ' ');
+  const node = beads(made).find((n) => n.getAttribute('data-id') === 'SPEC-b');
+  assert.equal(node.getAttribute('tabindex'), '0');
+  assert.equal(node.getAttribute('role'), 'button');
+  assert.equal(node.getAttribute('aria-label'), 'SPEC-b: A saved filter survives a reload');
+  press(node, 'Enter');
+  const panel = panelOfPage(made);
+  assert.ok(panel, 'Enter opens the panel');
+  const text = textOf(panel);
+  for (const part of ['SPEC-b', 'A saved filter survives a reload', 'In progress', 'Depends on', 'SPEC-a', '(blocks)', 'TASK-BRF-002']) {
+    assert.ok(text.includes(part), `the panel shows ${part}`);
+  }
+  const edge = find(panel, (n) => n.tag === 'a' && textOf(n) === 'SPEC-a');
+  assert.equal(edge.getAttribute('href'), '#/graph/SPEC-a', 'an edge is a link to the other Bead');
+  panel.listeners.keydown[0]({ key: 'Escape' });
+  assert.equal(panelOfPage(made), null, 'Escape closes it');
+});
+
+test('A node leads to its ticket', () => {
+  const made = page(example().data);
+  made.select('SPEC-b');
+  const link = find(panelOfPage(made), (n) => n.tag === 'a' && hasClass(n, 'graph-ticket-link'));
+  assert.equal(link.getAttribute('href'), '#/ticket/SPEC-b');
+  assert.deepEqual(parseRoute(link.getAttribute('href')), { view: 'ticket', params: { id: 'SPEC-b' } });
+  assert.equal(panelOf(example().data, 'SPEC-c').href, '#/ticket/SPEC-c');
+});
+
+test('An address of one Bead opens on its cluster and panel', () => {
+  const made = page(example().data, { selected: 'SPEC-a' });
+  assert.deepEqual([made.state().open, made.state().selected], ['change:board-filters', 'SPEC-a']);
+  assert.match(textOf(panelOfPage(made)), /Needed by/);
+  const gone = page(example().data, { selected: 'SPEC-gone' });
+  assert.deepEqual([gone.state().open, gone.state().selected], [null, null], 'an unknown Bead opens on the changes');
+});
+
+test('A refresh keeps the open change and the selection', () => {
+  const made = page(example().data);
+  made.select('SPEC-a');
+  const box = made.state().box;
+  made.show(example().data);
+  assert.deepEqual([made.state().open, made.state().selected], ['change:board-filters', 'SPEC-a']);
+  assert.deepEqual(made.state().box, box, 'the map does not move');
+  const drawn = made.element('SPEC-a');
+  made.show(example().data);
+  assert.equal(made.element('SPEC-a'), drawn, 'an unchanged answer redraws nothing, so the focus stays');
+  const without = example().data;
+  without.nodes = without.nodes.filter((node) => node.cluster !== 'change:board-filters');
+  without.clusters = without.clusters.filter((cluster) => cluster.id !== 'change:board-filters');
+  made.show(without);
+  assert.deepEqual([made.state().open, made.state().selected], [null, null]);
+});
+
+test('Markup stays text', () => {
+  const data = example().data;
+  const evil = '<img src=x onerror=alert(1)>';
+  data.nodes[0].title = evil;
+  data.clusters[0].label = `<script>${evil}</script>`;
+  const made = page(data);
+  assert.match(textOf(made.root), /<script><img src=x/);
+  made.select(data.nodes[0].id);
+  assert.equal(findAll(made.root, (n) => ['img', 'script'].includes(n.tag)).length, 0);
+  assert.ok(textOf(panelOfPage(made)).includes(evil));
+  assert.equal(beads(made)[0].getAttribute('aria-label'), `SPEC-a: ${evil}`);
+});
+
+test('A cut or empty graph says so in words', () => {
+  const cut = { ...example().data, truncated: true, total: 6000 };
+  assert.match(textOf(graphNotes(cut)), /Showing 3 of 6000 Beads: the open ones first, then the newest/);
+  assert.deepEqual(graphNotes(example().data), []);
+  assert.match(textOf(graphNotes({ ...example().data, nodes: [] })), /The graph is empty/);
 });
 
 // ---- fit and zoom arithmetic --------------------------------------------------------------
@@ -65,6 +222,11 @@ test('Zoom keeps the point under the pointer and stops at its limits', () => {
   assert.deepEqual(toMap(zoomed, VIEWPORT, 250, 100), { x: 250, y: 100 });
   assert.equal(zoomBox(box, 1000).width, MIN_VIEW_WIDTH);
   assert.deepEqual(zoomBox(zoomBox(box, 1.25), 1 / 1.25), box, '"+" then "−" comes back');
+  assert.equal(wheelFactor(-100), 1.25, 'a mouse notch towards the screen is one step closer');
+  assert.equal(wheelFactor(3, 1), 1 / 1.25, 'three lines away is one step back');
+  assert.ok(wheelFactor(-4) > 1 && wheelFactor(-4) < 1.01, 'a trackpad nudge zooms a little');
+  assert.equal(wheelFactor(-100_000), 1.25 ** 3, 'one event zooms at most three steps');
+  assert.equal(wheelFactor(Number.NaN), 1);
 });
 
 test('A drag moves the map with the pointer and a pinch zooms about its middle', () => {
@@ -74,6 +236,21 @@ test('A drag moves the map with the pointer and a pinch zooms about its middle',
   assert.equal(pinched.width, 1000, 'fingers twice as far apart, twice as close');
   assert.deepEqual(toMap(pinched, VIEWPORT, 500, 250), toMap(box, VIEWPORT, 500, 250), 'the middle stays under the fingers');
   assert.deepEqual(centreOn(box, { x: 100, y: 100 }), { x: -900, y: -400, width: 2000, height: 1000 });
+});
+
+test('The buttons zoom and fit the drawn map', () => {
+  const made = page(example().data);
+  const fitted = made.state().box;
+  const [plus, minus, fit] = findAll(made.root, (n) => n.tag === 'button' && ['Zoom in', 'Zoom out', 'Fit the map'].includes(n.getAttribute('aria-label')));
+  plus.listeners.click[0]();
+  assert.ok(made.state().box.width < fitted.width);
+  minus.listeners.click[0]();
+  minus.listeners.click[0]();
+  assert.ok(made.state().box.width > fitted.width);
+  fit.listeners.click[0]();
+  assert.deepEqual(made.state().box, fitted);
+  const map = find(made.root, (n) => n.tag === 'svg');
+  assert.equal(map.getAttribute('viewBox'), viewBoxText(fitted));
 });
 
 test('An edge runs from the right of a box to the left of a later one', () => {
@@ -128,4 +305,12 @@ test('Only reads are routed', async () => {
     assert.ok([403, 404, 405].includes(refused.status), `${method} → ${refused.status}`);
   }
   assert.deepEqual(made.calls(), ['api graph'], 'a write method starts no process');
+});
+
+test('The Graph page has no write', () => {
+  for (const name of ['views/graph.js', 'graph-model.js']) {
+    const text = readFileSync(join(CONSOLE_DIR, 'web', name), 'utf8');
+    assert.doesNotMatch(text, /method:\s*['"](?:POST|PUT|PATCH|DELETE)/, name);
+    assert.doesNotMatch(text, /\/api\/v1\/actions|csrf/i, name);
+  }
 });
