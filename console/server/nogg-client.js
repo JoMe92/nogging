@@ -20,6 +20,12 @@ export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 
 /** The one verb that returns file bytes may print this much: a 5 MiB screenshot, base64 encoded. */
 export const EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
 
+/**
+ * The read verbs whose answer may pass the usual cap, and their own cap: `graph` is the whole Beads
+ * graph with its layout, up to 5000 nodes (console-flow-and-graph Decision 8).
+ */
+export const READ_LIMITS = Object.freeze({ graph: Object.freeze({ maxBytes: 8 * 1024 * 1024 }) });
+
 /** The write call's limits: a launch can take a minute, its answer is small. */
 export const TICKET_LIMITS = Object.freeze({ timeoutMs: 300_000, maxBytes: 256 * 1024 });
 
@@ -108,8 +114,10 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * @returns {Promise<unknown>}
    */
   function call(verb, args = [], { anyVersion = false, inheritStdin = false, maxBytes = undefined } = {}) {
-    // Only `evidence` returns file bytes, and only it may print more than the usual cap.
-    const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES) : settings.maxBytes;
+    // Only `evidence` returns file bytes and raises its cap on request; a verb of READ_LIMITS always
+    // has its own cap, never below the usual one.
+    const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES)
+      : Object.hasOwn(READ_LIMITS, verb) ? Math.max(settings.maxBytes, READ_LIMITS[verb].maxBytes) : settings.maxBytes;
     return run('api', verb, args, { anyVersion, inheritStdin, ...settings, maxBytes: cap });
   }
 

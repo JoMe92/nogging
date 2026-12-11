@@ -10,10 +10,11 @@ import tickets from './tickets.js';
 import roadmap from './roadmap.js';
 import attention from './attention.js';
 import usage from './usage.js';
+import graph from './graph.js';
 import delivery from './delivery.js';
 import discoveries from './discoveries.js';
 import ticket from './ticket.js';
 import evidence from './evidence.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, ticket, evidence, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, ticket, evidence, staticFiles]);
