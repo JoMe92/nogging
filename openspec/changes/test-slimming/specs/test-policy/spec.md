@@ -93,8 +93,9 @@ Exemptions SHALL live only in an allow-list inside the check, each entry with a 
 
 ### Requirement: This repository states its CI time budget
 
-`CONTRIBUTING.md` SHALL state the pull-request CI time budget: under 5 minutes wall time, and
-`scripts/test` under 4 minutes in series on the CI runner, without sharding. It SHALL give the
+`CONTRIBUTING.md` SHALL state the pull-request CI time budget: under 5 minutes wall time, and the
+`scripts/test` step of the required job under 4 minutes of wall time on the CI runner, in one job
+without shards. It SHALL give the
 latest measured duration and the run it came from, and SHALL ask that a new test file name its
 protected boundary or feature in its header comment.
 
@@ -106,4 +107,4 @@ protected boundary or feature in its header comment.
 #### Scenario: The suite fits the budget
 
 - **WHEN** the required CI job runs `scripts/test` on a pull request after the removals
-- **THEN** it finishes in under 4 minutes in one job, without shards
+- **THEN** the `scripts/test` step finishes in under 4 minutes of wall time in one job, without shards
