@@ -910,14 +910,19 @@ an agent and tier, or validate the table with `check`. It makes no live probe.
 
 **Purpose.** Inspect the agent routing file: `check` validates it and exits
 non-zero naming every error; without `check` it prints every role's entries
-with their effective per-tier model and effort. It makes no live probe; the
-launch decides.
+with their effective per-tier model and effort. `--role <role>` previews one
+launch's routing decision read-only (exit 0, 75 or 1 as the launch would) with
+`--bead`, `--tier`, `--skip-agent`, `--agent`, `--profile`, `--backend` and
+`--json`; it launches nothing and writes no record, log, worktree or
+reservation.
 
 **Common forms.**
 
 ```bash
 ./scripts/nogg route
 ./scripts/nogg route check
+./scripts/nogg route --role lead --bead <bead-id> --tier standard
+./scripts/nogg route --role lead --bead <bead-id> --tier standard --skip-agent codex --json
 ```
 
 **Used by.** Lead Agents, the Orchestration Agent and the operator.
@@ -1102,7 +1107,9 @@ Start a supervised session for a role. It changes no Beads.
 ```
 
 Without `--agent`, a role with a list in the agent routing file launches the first
-entry that passes; `--skip-agent <name>` skips an agent for that launch. See
+entry that passes; `--skip-agent <name>` (repeatable, routed launches only) skips an
+agent for that launch, for example after a provider runtime limit. Preview the
+decision with `route --role`. The launch prints one `routing=` line for the Bead note. See
 [Running work in sessions](running-work-in-sessions.md#choosing-the-agent) and `route`
 below.
 

@@ -165,7 +165,11 @@ which entry ran. When every entry is skipped the launch lists each one and exits
 `--skip-agent <name>` (repeatable, routed launches only) skips an agent's entries for one
 launch. An explicit `--agent` is pinned to its entry, so that entry's `allow` list still holds. `session list`
 shows `route=#<n>` and `skipped=#<i>:<reason>` in the model column. A role with no list
-launches as before. `./scripts/nogg route` prints the effective list.
+launches as before. `./scripts/nogg route` prints the effective list, and
+`./scripts/nogg route --role <role> --bead <id> --tier <tier>` previews a launch's
+decision without starting anything. The launch prints one `routing=` line naming the
+entry that ran and each skipped one; the orchestrator copies it into the Bead note.
+After a provider runtime limit, relaunch with `--skip-agent <agent>` at the same tier.
 
 The `restricted` and `trusted` authority levels mean the same *intent* for both
 agents, resolved differently:

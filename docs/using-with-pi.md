@@ -66,6 +66,14 @@ Codex, **the two levels are not a sandbox split** — Pi has none to split:
 | **restricted** | default | active | **none** | default (no autonomous claim) |
 | **trusted** | `--full-access` | active (never disabled) | **none** | autonomous |
 
+**Tiers under routing.** Pi has no model-selection table entries, so
+`--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
+the [agent routing file](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#agent_routing_file). The tier is
+recorded as `selection_tier` with a null effort, and the model comes from that
+entry, the `.pi.toml` `provider`/`model` pair or Pi's own default. A `--tier`
+without such an entry refuses and names routing. See
+[Model selection](model-selection.md#routing-and-the-tier).
+
 Both `.pi.toml` files may optionally name a `provider`/`model` pair to forward
 to `pi --provider`/`pi --model`; neither key is required. **Read this
 honestly:** for `claude` and `codex`, `restricted` denies outbound network and

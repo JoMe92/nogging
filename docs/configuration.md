@@ -445,7 +445,12 @@ changes it, and nothing Nogging ships contains a routing preference.
 Check the file with `./scripts/nogg route check`; `validate` and `doctor`
 report an invalid file as a FAIL, and `doctor` NOTEs entries that cannot run
 on this host. Launch-time behaviour is in
-[Running work in sessions](running-work-in-sessions.md).
+[Running work in sessions](running-work-in-sessions.md#choosing-the-agent), the
+preview is `nogg route --role <role> --bead <id> --tier <tier>`, and the
+orchestrator's procedure for routed launches is in
+[Model selection](model-selection.md#routing-and-the-tier). The orchestrator
+never edits this file on its own initiative; the Product Owner changes it, or
+asks for a `routine` Bead to change a tracked file.
 
 ### `ceremony`
 
