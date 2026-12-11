@@ -1427,6 +1427,15 @@ class Reservations:
     def totals(self, report):
         return self._transaction(lambda entries: self._totals(entries, reservation_scope(report), report), readonly=True)
 
+    def would_admit(self, report, config, estimate):
+        """The gate `admit` would return over the current reservations, without
+        writing the ledger, a pending-owner lock or a reservation. Read-only, so
+        a preview (`nogg route`) leaves the ledger as it found it."""
+        scope = reservation_scope(report)
+        return self._transaction(
+            lambda entries: evaluate_gate(report, config, estimate, self._totals(entries, scope, report)),
+            readonly=True)
+
     def admit(self, report, config, estimate):
         import uuid
         scope = reservation_scope(report)
