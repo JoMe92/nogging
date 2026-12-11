@@ -448,7 +448,8 @@ Each human ticket card in the Open and Deferred columns carries these controls:
 - **Priority** sets its Beads priority, P0 to P4. The rank orders tickets on the board; the
   priority stays what `bd ready` and the Leads use.
 - **Later** sets an open ticket aside into Deferred, at stage "No plan yet", "Planner ended" or
-  "Plan review". **Back to open** brings a deferred ticket back.
+  "Plan review". **Back to open** brings a deferred ticket back. A ticket that changes column
+  arrives unranked, among the unranked tickets by priority, so an old rank never makes it next.
 - **Drop** closes the ticket at stage "No plan yet" or "Planner ended". It asks for a reason (1 to
   1024 bytes) and then for a confirmation, and sends nothing when either is cancelled. The reason
   becomes the close reason and goes into the ticket's note.
@@ -467,9 +468,10 @@ writes nothing and reads "Nothing to change".
 `nogg ticket move` checks the allow-list against the stage `nogg api` derives for the ticket and
 writes one status change with its note (a drop: the close reason and the note, each through a
 private `0600` file, never an argument). `nogg ticket order` normally writes one rank: ranks are
-1024 apart, and a new place takes the middle of the gap. When no gap is left, it renumbers the
-column's ranked tickets (at most 200; more answer `too_many`). Placing a ticket after an unranked
-one ranks the unranked ones before it, in the order shown. The ticket's note gets one short line:
+1024 apart from a high first rank, so "Make next" keeps finding room above the top, and a new
+place takes the middle of its gap. When no gap is left, it renumbers the column's ranked tickets.
+Placing a ticket after an unranked one ranks the unranked ones before it, in the order shown.
+Either way, more than 200 writes answer `too_many`. The ticket's note gets one short line:
 "ranked first", "ranked after <id>" or "priority set to <n>". At a terminal the operator gives the
 same fields as flags: `nogg ticket move <id> --to open|deferred|closed [--reason-file <f>]` and
 `nogg ticket order <id> (--top | --bottom | --before <id> | --after <id>) [--priority <n>]`.

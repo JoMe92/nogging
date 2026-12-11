@@ -219,7 +219,8 @@ bytes of UTF-8 (from `--reason-file`, a regular file; `bad_field` naming `reason
 `closed` to `open` when the ticket has no link and no accepted review. Every other move answers
 `transition_not_allowed`, an execution Bead `not_a_ticket`, and a move to the ticket's own status
 `unchanged` with nothing written. It writes the status with one note line ("set aside for later",
-"moved back to open"); a drop runs `bd close --reason-file` and `bd note --file`, each with a
+"moved back to open"), and a ticket that changes column leaves its rank behind (`nogg_rank` is
+unset), so it arrives unranked; a drop runs `bd close --reason-file` and `bd note --file`, each with a
 private `0600` file, and a reopen `bd reopen` and a note. The answer is `{"outcome": "moved",
 "ticket": <id>, "from": <status>, "to": <status>, "note": "done"|"failed"}`.
 
@@ -227,14 +228,16 @@ private `0600` file, and a reopen `bd reopen` and a note. The answer is `{"outco
 just before or after another human ticket of the same column (`bad_position` otherwise), by
 writing its `nogg_rank` metadata, and with `--priority` (alone or with a place) sets its
 priority, 0 to 4. Ranks are 1024 apart and a new place takes the middle of its gap, so an order
-normally writes one Bead; with no gap left it renumbers the column's ranked tickets (more than 200
-answer `too_many`), and unranked tickets before the place are ranked in the order shown. A place
+normally writes one Bead. The first rank of a column is high (1024 × 2^20), so placing tickets on
+top keeps finding room. With no gap left it renumbers the column's ranked tickets, and unranked
+tickets before the place are ranked in the order shown; when that would write more than 200
+tickets the answer is `too_many`. A place
 the ticket already has, with no priority change, answers `unchanged` and writes nothing. The
 ticket gets one note line: "ranked first", "ranked after <id>" or "priority set to <n>". The
 answer is `{"outcome": "ordered", "ticket": <id>, "ranks": {<id>: <rank>}, "priority": <n>|null}`.
 With `--grant`, the fields of both verbs come from the grant, and a flag that is also given must
-equal it (`bad_grant` otherwise). One `move` or `order` runs at a time per checkout (a second
-answers `busy`). See [Console](console.md#moving-and-ordering).
+equal it (`bad_grant` otherwise). One `move` or `order` runs at a time per checkout; a second
+waits up to 10 seconds for it and then answers `busy`. See [Console](console.md#moving-and-ordering).
 
 Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for
 the operator `--actor nogg-operator`, so the Beads event history holds no person's name.
@@ -288,7 +291,7 @@ for the next press. `--plan-commit` takes the full commit or a prefix of at leas
 | `bad_field` | a ticket field breaks its limit (`field`) |
 | `transition_not_allowed` | the move is not in the allow-list |
 | `bad_position` | the place named for an order is not in the ticket's column |
-| `too_many` | renumbering a column would write more than 200 tickets |
+| `too_many` | placing a ticket would write more than 200 tickets (a renumbering, or ranking the unranked tickets before it) |
 | `not_in_review` | the ticket is not at a stage where its result can be judged |
 | `no_rework` | there is no rejected result to send back |
 | `unchanged` | the ticket already is as asked; nothing was written |

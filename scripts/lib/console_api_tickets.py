@@ -401,10 +401,15 @@ def _listed(graph: Graph, now: datetime) -> list[str]:
 
 def board_order(graph: Graph, identifiers: list[str]) -> list[str]:
     """The Board's order (console-board-actions Decision 1): column by column, and within a
-    column ranked human tickets in rank order, then the others by priority and id."""
+    column ranked human tickets in rank order, then the others by priority and id. The Closed
+    column keeps the order it was listed in, newest closed first (the sort is stable)."""
     columns = {status: index for index, status in enumerate(STATUSES)}
-    return sorted(identifiers, key=lambda identifier: (columns[column_of(graph.beads[identifier])],
-                                                       board_key(graph.beads[identifier])))
+
+    def key(identifier: str) -> tuple:
+        bead = graph.beads[identifier]
+        column = column_of(bead)
+        return (columns[column], () if column == "closed" else board_key(bead))
+    return sorted(identifiers, key=key)
 
 
 def next_ticket(graph: Graph) -> str | None:

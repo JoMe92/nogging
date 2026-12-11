@@ -168,6 +168,9 @@ test('the board shows ranked tickets in rank order, then by priority', () => {
   const [open] = boardColumns(tickets, { kind: 'all' });
   assert.deepEqual(open.tickets.map((t) => t.id), ['SPEC-r1', 'SPEC-r2', 'SPEC-u1', 'SPEC-e1']);
   assert.equal(byBoardOrder(tickets[2], tickets[1]) < 0, true);
+  // Ties go by id in code-point order, as Python orders them: "B" (66) before "_" (95).
+  const tied = [human('SPEC-a_b', { rank: 5 }), human('SPEC-aB', { rank: 5 })].sort(byBoardOrder);
+  assert.deepEqual(tied.map((t) => t.id), ['SPEC-aB', 'SPEC-a_b']);
 });
 
 function browser({ prompt = () => null, confirm = () => true } = {}) {

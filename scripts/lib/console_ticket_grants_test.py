@@ -91,10 +91,20 @@ class GateTest(unittest.TestCase):
     def test_the_orchestrator_and_a_missing_class_are_refused_even_with_a_grant(self):
         for klass, shown in (("orchestrator", "orchestrator"), ("", "unrecognised"), (None, "unrecognised"),
                              ("root", "unrecognised")):
-            for verb in ("plan", "release", "link"):
+            for verb in ("plan", "release", "link", "move", "order"):
                 error = self.refused("not_allowed", lambda: grants.check_gate(
                     verb, klass, ticket="SPEC-ab12", grant_id=GRANT, claim=lambda: self.fail("claimed")))
                 self.assertEqual(error.document()["class"], shown)
+
+    def test_move_and_order_need_the_operator_or_a_grant(self):
+        for verb in ("move", "order"):
+            self.assertEqual(grants.check_gate(verb, "operator", ticket="SPEC-ab12"), "operator")
+            self.refused("not_allowed", lambda: grants.check_gate(verb, "unknown", ticket="SPEC-ab12"))
+            self.refused("not_allowed", lambda: grants.check_gate(
+                verb, "session", ticket="SPEC-ab12", record={"role": "planning", "planning_id": "ticket-spec-ab12"},
+                grant_id=GRANT, claim=lambda: self.fail("claimed")))
+            self.assertEqual(grants.check_gate(verb, "unknown", ticket="SPEC-ab12", grant_id=GRANT, claim=lambda: None),
+                             "grant")
 
     def test_the_service_class_cannot_link(self):
         self.refused("not_allowed", lambda: grants.check_gate("link", "unknown", ticket="SPEC-ab12", grant_id=GRANT))

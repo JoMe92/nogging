@@ -305,6 +305,14 @@ class MoveTest(unittest.TestCase):
         linked = ticket("SPEC-ab12", status="closed", labels=["nogg:change:board-filters"])
         self.refused("transition_not_allowed", {"to": "open"}, linked, stage="done")
 
+    def test_a_ticket_that_changes_column_arrives_unranked(self):
+        answer, bd = move({"to": "deferred"}, ticket("SPEC-ab12", rank=512))
+        self.assertEqual(bd.calls[0][:6], ["update", "SPEC-ab12", "--status", "deferred", "--unset-metadata", "nogg_rank"])
+        answer, bd = move({"to": "open"}, ticket("SPEC-ab12", status="closed", rank=512), stage="done")
+        self.assertEqual(bd.calls[1][:4], ["update", "SPEC-ab12", "--unset-metadata", "nogg_rank"])
+        answer, bd = move({"to": "open"}, ticket("SPEC-ab12", status="deferred"))
+        self.assertNotIn("--unset-metadata", bd.calls[0], "an unranked ticket unsets nothing")
+
     def test_moving_to_the_same_column_changes_nothing(self):
         self.refused("unchanged", {"to": "deferred"}, ticket("SPEC-ab12", status="deferred"))
 
@@ -330,6 +338,9 @@ def ranks_of(bd):
         if "--set-metadata" in call:
             found[call[1]] = int(call[call.index("--set-metadata") + 1].split("=", 1)[1])
     return found
+
+
+BASE = board.RANK_BASE
 
 
 class OrderTest(unittest.TestCase):
@@ -369,18 +380,30 @@ class OrderTest(unittest.TestCase):
     def test_unranked_tickets_before_the_place_are_ranked_in_their_order(self):
         rows = [ticket("SPEC-u2", priority=1), ticket("SPEC-u1", priority=1), ticket("SPEC-u3", priority=3)]
         answer, bd = order("SPEC-u3", {"position": "after", "other": "SPEC-u1"}, rows)
-        self.assertEqual(answer["ranks"], {"SPEC-u1": 1024, "SPEC-u3": 2048})
+        self.assertEqual(answer["ranks"], {"SPEC-u1": BASE, "SPEC-u3": BASE + 1024})
         self.assertEqual([call[1] for call in bd.calls], ["SPEC-u1", "SPEC-u3"])
         answer, bd = order("SPEC-u3", {"position": "top"}, rows)
-        self.assertEqual(answer["ranks"], {"SPEC-u3": 1024})
+        self.assertEqual(answer["ranks"], {"SPEC-u3": BASE})
 
     def test_renumbering_when_no_gap_is_left(self):
         rows = [ticket("SPEC-a1", rank=0), ticket("SPEC-a2", rank=1), ticket("SPEC-a3", rank=5)]
         answer, bd = order("SPEC-a3", {"position": "top"}, rows)
-        self.assertEqual(answer["ranks"], {"SPEC-a3": 1024, "SPEC-a1": 2048, "SPEC-a2": 3072})
+        self.assertEqual(answer["ranks"], {"SPEC-a3": BASE, "SPEC-a1": BASE + 1024, "SPEC-a2": BASE + 2048})
         self.assertEqual(bd.calls[-1][1], "SPEC-a3", "the ticket itself is written last, with the note")
         answer, bd = order("SPEC-a3", {"position": "after", "other": "SPEC-a1"}, rows)
-        self.assertEqual(answer["ranks"], {"SPEC-a1": 1024, "SPEC-a3": 2048, "SPEC-a2": 3072})
+        self.assertEqual(answer["ranks"], {"SPEC-a1": BASE, "SPEC-a3": BASE + 1024, "SPEC-a2": BASE + 2048})
+
+    def test_make_next_writes_one_bead_press_after_press(self):
+        rows = [ticket(f"SPEC-t{n:02d}") for n in range(30)]
+        answer, bd = order("SPEC-t29", {"position": "bottom"}, rows)
+        self.assertEqual(len(bd.calls), 30, "the first order ranks the column once")
+        for identifier, rank in answer["ranks"].items():
+            next(row for row in rows if row["id"] == identifier)["metadata"] = {"nogg_rank": rank}
+        for press in range(200):
+            last = rows[-1 - press % 29]
+            answer, bd = order(last["id"], {"position": "top"}, rows)
+            self.assertEqual(len(bd.calls), 1, f"press {press} renumbered")
+            last["metadata"] = {"nogg_rank": answer["ranks"][last["id"]]}
 
     def test_more_than_200_ranked_tickets_are_refused(self):
         rows = [ticket(f"SPEC-r{n:03d}", rank=n) for n in range(201)] + [ticket("SPEC-zz", rank=500)]

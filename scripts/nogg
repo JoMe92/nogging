@@ -6429,17 +6429,30 @@ def console_ticket_board_verb(api, args, grant, via, now_fn):
     fields from the grant (a command-line field must equal it) or the operator's flags, one
     board read for the ticket, its column and its derived stage, then the writes, under one
     board lock so two moves never decide from the same read."""
-    import console_api_tickets as tickets
     import console_ticket as ct
     import console_ticket_board as board
     import console_ticket_grants as grants
-    import session_signals as signals
     given = board.move_command_fields(args) if args.verb == "move" else board.order_command_fields(args)
     fields = grants.bind_params(grant, given)
     write = lambda argv: board.checked_write(lambda argv: _ticket_bd(*argv), argv)
+    # Two presses on different cards come close together: wait up to 10 s for the other act.
+    for _attempt in range(50):
+        result = _console_ticket_board_locked(api, args, fields, via, now_fn, write)
+        if result is not None:
+            return result
+        time.sleep(0.2)
+    raise ct.Refused("busy", "another move or order is running; try again in a moment")
+
+
+def _console_ticket_board_locked(api, args, fields, via, now_fn, write):
+    """One try of a move or order under the board lock; None when another holds it."""
+    import console_api_tickets as tickets
+    import console_ticket as ct
+    import console_ticket_board as board
+    import session_signals as signals
     with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "board.lock") as held:
         if not held:
-            raise ct.Refused("busy", "another move or order is running; try again in a moment")
+            return None
         rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
         bead = next((row for row in rows if row.get("id") == args.ticket), None)
         if args.verb == "order":

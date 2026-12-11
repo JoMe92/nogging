@@ -307,6 +307,9 @@ MOVE_FIELDS = ("to", "reason")
 REASON_MAX_BYTES = 1024
 RANK_KEY = "nogg_rank"
 RANK_GAP = 1024
+# The first rank of a column and of a renumbering: about a million gaps above zero, so "Make
+# next" can place a ticket above the top that many times before a renumbering is needed.
+RANK_BASE = RANK_GAP * 2 ** 20
 RENUMBER_LIMIT = 200
 ORDER_FIELDS = ("position", "other", "priority")
 POSITIONS = ("top", "bottom", "before", "after")
@@ -407,15 +410,18 @@ def move_ticket(ticket: str, fields: dict[str, Any], *, bead: dict[str, Any] | N
         return {"outcome": "moved", "ticket": ticket, "from": current, "to": target, "note": note}
     if fields.get("reason") is not None:
         raise _bad_field("reason", "only a drop takes a reason")
+    # A rank places a ticket within one column: a ticket that changes column arrives unranked,
+    # so an old rank can never give it the next mark unasked.
+    unrank = ["--unset-metadata", RANK_KEY] if RANK_KEY in _metadata(bead) else []
     if current == "closed":
         write(["reopen", ticket, "--reason", f"reopened {origin}", "--actor", actor])
         note = "done"
         try:
-            write(["update", ticket, "--append-notes", f"reopened {origin} at {_stamp(now)}", "--actor", actor])
+            write(["update", ticket, *unrank, "--append-notes", f"reopened {origin} at {_stamp(now)}", "--actor", actor])
         except GateRefused:
             note = "failed"
         return {"outcome": "moved", "ticket": ticket, "from": current, "to": target, "note": note}
-    write(["update", ticket, "--status", target, "--append-notes", line, "--actor", actor])
+    write(["update", ticket, "--status", target, *unrank, "--append-notes", line, "--actor", actor])
     return {"outcome": "moved", "ticket": ticket, "from": current, "to": target, "note": "done"}
 
 
@@ -442,7 +448,7 @@ def check_position(fields: dict[str, Any]) -> tuple[str | None, str | None, int 
 def _rank_between(low: int | None, high: int | None) -> int | None:
     """A rank strictly between two neighbours (None is open-ended), or None when no gap is left."""
     if low is None and high is None:
-        return RANK_GAP
+        return RANK_BASE
     if low is None:
         return high - RANK_GAP if high > RANK_GAP else (high // 2 if high >= 1 else None)
     if high is None:
@@ -460,7 +466,7 @@ def plan_order(ticket: str, column: list[dict[str, Any]], position: str,
     ranked ones always come first. The ticket is taken out and put back where asked. Every
     ticket before it must then hold a rank, so unranked ones there are ranked after the last
     rank. Normally only the ticket is written; with no gap left the column's ranked tickets are
-    renumbered 1024 apart. More than 200 to write is `too_many`. No ranks mean the ticket
+    renumbered 1024 apart from a high base. More than 200 to write is `too_many`. No ranks mean the ticket
     already is where it was asked to be."""
     from console_api_tickets import board_key, rank_of
     beads = sorted(column, key=board_key)
@@ -481,7 +487,7 @@ def plan_order(ticket: str, column: list[dict[str, Any]], position: str,
     last = None
     for identifier in wanted[:index]:
         if ranks[identifier] is None:
-            last = (last if last is not None else 0) + RANK_GAP
+            last = last + RANK_GAP if last is not None else RANK_BASE
             writes[identifier] = last
         else:
             last = ranks[identifier]
@@ -493,7 +499,7 @@ def plan_order(ticket: str, column: list[dict[str, Any]], position: str,
     else:
         # No gap left: renumber the column's ranked tickets in the wanted order.
         ranked = wanted[:index + 1] + [i for i in wanted[index + 1:] if ranks[i] is not None]
-        renumbered = {identifier: RANK_GAP * (place + 1) for place, identifier in enumerate(ranked)}
+        renumbered = {identifier: RANK_BASE + RANK_GAP * place for place, identifier in enumerate(ranked)}
         writes = {identifier: value for identifier, value in renumbered.items()
                   if ranks[identifier] != value or identifier == ticket}
     if len(writes) > RENUMBER_LIMIT:

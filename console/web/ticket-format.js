@@ -126,6 +126,9 @@ const byPriorityThenId = (a, b) =>
   (Number.isInteger(a.priority) ? a.priority : 99) - (Number.isInteger(b.priority) ? b.priority : 99)
   || String(a.id).localeCompare(String(b.id));
 
+/** Ids compared by code point, as `nogg api tickets` orders them. */
+const byId = (a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+
 const rankOf = (ticket) => (ticket?.kind === 'ticket' && Number.isInteger(ticket.rank) ? ticket.rank : null);
 
 /** The Board's order within a column (console-board-actions Decision 1), as `nogg api tickets`
@@ -133,10 +136,10 @@ const rankOf = (ticket) => (ticket?.kind === 'ticket' && Number.isInteger(ticket
 export function byBoardOrder(a, b) {
   const ra = rankOf(a);
   const rb = rankOf(b);
-  if (ra !== null && rb !== null) return ra - rb || String(a.id).localeCompare(String(b.id));
+  if (ra !== null && rb !== null) return ra - rb || byId(a, b);
   if (ra !== null) return -1;
   if (rb !== null) return 1;
-  return byPriorityThenId(a, b);
+  return (Number.isInteger(a.priority) ? a.priority : 99) - (Number.isInteger(b.priority) ? b.priority : 99) || byId(a, b);
 }
 
 /**
