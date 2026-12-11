@@ -2,7 +2,7 @@
 // Decisions 7, 14 and 16), run by scripts/pi-inbox.test.sh with Node's type
 // stripping. A fake `pi` records `sendUserMessage`; the inbox is a temporary
 // directory; no real Pi, model or network is involved.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,12 +11,17 @@ import { syncBuiltinESMExports } from "node:module";
 
 const extension = process.env.PI_LIFECYCLE_EXTENSION;
 const mod = await import(extension);
-const { openInbox, prepareInbox, entryProblem, INBOX_MAX_BYTES } = mod;
+const { openInbox, prepareInbox, entryProblem, writeReadyMarker, removeReadyMarker, INBOX_MAX_BYTES, INBOX_PROTOCOL } = mod;
 const uid = process.getuid();
 let seq = 0;
+const roots = [];
+after(() => {
+  for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+});
 
 function tempInbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-inbox-"));
+  roots.push(root);
   const dir = path.join(root, "sf-lead-x.pi-inbox");
   fs.mkdirSync(dir, { mode: 0o700 });
   return { root, dir };
@@ -211,4 +216,176 @@ test("the inbox directory must be this user's own, owner-only directory", () => 
   const fresh = path.join(root, "fresh.pi-inbox");
   assert.equal(prepareInbox(fresh, uid), "");
   assert.equal(fs.statSync(fresh).mode & 0o777, 0o700);
+});
+
+test("the readiness marker names this process, its start time and the Pi session", () => {
+  const { dir } = tempInbox();
+  writeReadyMarker(dir, { getSessionId: () => "sid-1", getSessionFile: () => "/s/sid-1.jsonl" });
+  const marker = readJson(path.join(dir, "ready.json"));
+  assert.equal(marker.protocol, INBOX_PROTOCOL);
+  assert.equal(marker.pid, process.pid);
+  const stat = fs.readFileSync("/proc/self/stat", "utf8");
+  assert.equal(marker.start_time, stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19]);
+  assert.equal(marker.pi_session_id, "sid-1");
+  assert.equal(marker.session_file, "/s/sid-1.jsonl");
+  assert.ok(Date.parse(marker.written_at) > 0);
+  assert.equal(fs.statSync(path.join(dir, "ready.json")).mode & 0o777, 0o600);
+  // Another process's marker is not this process's to remove.
+  fs.writeFileSync(path.join(dir, "ready.json"), JSON.stringify({ ...marker, pid: process.pid + 1 }), { mode: 0o600 });
+  removeReadyMarker(dir);
+  assert.ok(fs.existsSync(path.join(dir, "ready.json")));
+});
+
+// --- through the extension's default export ---------------------------------
+
+function fakePi() {
+  const handlers = new Map();
+  const sent = [];
+  return {
+    sent,
+    handlers,
+    on(event, fn) {
+      if (!handlers.has(event)) handlers.set(event, []);
+      handlers.get(event).push(fn);
+    },
+    sendUserMessage(text, options) {
+      sent.push({ text, options });
+    },
+    async fire(event, payload = {}, ctx = {}) {
+      for (const fn of handlers.get(event) ?? []) await fn({ type: event, ...payload }, ctx);
+    },
+  };
+}
+
+const TUI = (sid = "sid-1", idle = true) => ({
+  mode: "tui",
+  hasUI: true,
+  isIdle: () => idle,
+  sessionManager: { getSessionId: () => sid, getSessionFile: () => `/s/${sid}.jsonl`, getBranch: () => [] },
+});
+
+function withEnv(env, fn) {
+  const saved = {};
+  for (const key of ["NOGG_SESSION_NAME", "NOGG_SESSION_AGENT", "NOGG_SESSION_ROOT", "NOGG_PI_INBOX"]) {
+    saved[key] = process.env[key];
+    delete process.env[key];
+  }
+  Object.assign(process.env, env);
+  return Promise.resolve(fn()).finally(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
+async function until(check, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+test("inert without NOGG_SESSION_NAME", async () => {
+  const { root, dir } = tempInbox();
+  fs.rmdirSync(dir);
+  await withEnv({ NOGG_PI_INBOX: dir, NOGG_SESSION_AGENT: "pi" }, async () => {
+    const pi = fakePi();
+    mod.default(pi);
+    assert.equal(pi.handlers.size, 0, "no handler is registered");
+    assert.ok(!fs.existsSync(dir), "no inbox is created");
+  });
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("the readiness marker is written on start and removed on quit, kept across a reload", async () => {
+  const { dir } = tempInbox();
+  await withEnv({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi", NOGG_PI_INBOX: dir }, async () => {
+    const pi = fakePi();
+    mod.default(pi);
+    await pi.fire("session_start", { reason: "startup" }, { ...TUI(), mode: "print", hasUI: false });
+    assert.ok(!fs.existsSync(path.join(dir, "ready.json")), "a non-interactive Pi writes no marker");
+    await pi.fire("session_start", { reason: "startup" }, TUI("sid-1"));
+    assert.equal(readJson(path.join(dir, "ready.json")).pi_session_id, "sid-1");
+    await pi.fire("session_shutdown", { reason: "reload" });
+    assert.ok(fs.existsSync(path.join(dir, "ready.json")), "a reload keeps the marker");
+    await pi.fire("session_start", { reason: "reload" }, TUI("sid-1"));
+    await pi.fire("session_shutdown", { reason: "quit" });
+    assert.ok(!fs.existsSync(path.join(dir, "ready.json")), "quitting removes it");
+  });
+});
+
+test("a message reaches Pi through the watched inbox, as a follow-up option", async () => {
+  const { dir } = tempInbox();
+  await withEnv({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi", NOGG_PI_INBOX: dir }, async () => {
+    const pi = fakePi();
+    mod.default(pi);
+    await pi.fire("session_start", { reason: "startup" }, TUI());
+    const id = put(dir, "hello pi");
+    await until(() => fs.existsSync(path.join(dir, `${id}.ack.json`)));
+    assert.deepEqual(pi.sent, [{ text: "hello pi", options: { deliverAs: "followUp" } }]);
+    assert.equal(readJson(path.join(dir, `${id}.ack.json`)).status, "started");
+    // A run is now pending: the next message waits until Pi reports it, then queues.
+    const next = put(dir, "and then");
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(fs.existsSync(path.join(dir, `${next}.msg.json`)));
+    await pi.fire("agent_start");
+    await until(() => fs.existsSync(path.join(dir, `${next}.ack.json`)), 4000);
+    assert.equal(readJson(path.join(dir, `${next}.ack.json`)).status, "queued");
+    await pi.fire("session_shutdown", { reason: "quit" });
+  });
+});
+
+test("After a reload there is one watcher", async () => {
+  const { dir } = tempInbox();
+  const realFs = (await import("node:module")).createRequire(import.meta.url)("node:fs");
+  const realWatch = realFs.watch;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const watchers = new Set();
+  const timers = new Set();
+  realFs.watch = (...args) => {
+    const watcher = realWatch(...args);
+    watchers.add(watcher);
+    const close = watcher.close.bind(watcher);
+    watcher.close = () => { watchers.delete(watcher); close(); };
+    return watcher;
+  };
+  syncBuiltinESMExports();
+  globalThis.setInterval = (fn, ms) => { const t = realSetInterval(fn, ms); timers.add(t); return t; };
+  globalThis.clearInterval = (t) => { timers.delete(t); realClearInterval(t); };
+  try {
+    await withEnv({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi", NOGG_PI_INBOX: dir }, async () => {
+      const before = fakePi();
+      mod.default(before);
+      await before.fire("session_start", { reason: "startup" }, TUI());
+      await before.fire("session_start", { reason: "new" }, TUI("sid-2"));
+      assert.equal(watchers.size, 1, "a second start in one runtime keeps one watcher");
+      assert.equal(timers.size, 1);
+      // /reload: the old runtime shuts down, then a new runtime loads and starts.
+      await before.fire("session_shutdown", { reason: "reload" });
+      assert.equal(watchers.size, 0, "shutdown closes the watcher");
+      assert.equal(timers.size, 0, "shutdown stops the poll");
+      await before.fire("session_shutdown", { reason: "reload" });
+      const after = fakePi();
+      mod.default(after);
+      assert.ok(after.handlers.has("session_start"), "the new runtime registers again");
+      await after.fire("session_start", { reason: "reload" }, TUI("sid-2"));
+      assert.equal(watchers.size, 1);
+      assert.equal(timers.size, 1);
+      const id = put(dir, "after reload");
+      await until(() => fs.existsSync(path.join(dir, `${id}.ack.json`)));
+      assert.equal(after.sent.length, 1);
+      assert.equal(before.sent.length, 0, "the old runtime delivers nothing");
+      await after.fire("session_shutdown", { reason: "quit" });
+      assert.equal(watchers.size, 0);
+      assert.equal(timers.size, 0);
+    });
+  } finally {
+    realFs.watch = realWatch;
+    syncBuiltinESMExports();
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
 });

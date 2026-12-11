@@ -1,5 +1,5 @@
 /**
- * Nogging lifecycle reporter for supervised Pi sessions.
+ * Nogging lifecycle reporter and message inbox for supervised Pi sessions.
  *
  * Maps Pi's lifecycle events onto `scripts/nogg session emit` so `session
  * watch`, `session send` and the dispatcher see a Pi session as idle,
@@ -9,16 +9,21 @@
  * an autonomous Lead that would settle with gaps, once per user input. Anything
  * wrong with that check allows the settle.
  *
- * It also holds the reader of a supervised session's inbox (pi-harness-parity
- * Decisions 7, 14 and 16): each message `scripts/nogg` writes there is checked,
- * taken once, submitted to Pi as a user message and acknowledged as `started`
- * or `queued`. A ledger of the IDs it took keeps that exactly once across a
- * crash: a message taken but not acknowledged is reported as `unknown` after a
- * restart and never submitted again.
+ * In an interactive supervised session it also owns the session's inbox
+ * (pi-harness-parity Decisions 7, 14 and 16): a readiness marker, then each
+ * message `scripts/nogg` writes there is checked, taken once, submitted to Pi
+ * as a user message and acknowledged as `started` or `queued`. A ledger of the
+ * IDs it took keeps that exactly once across a crash: a message taken but not
+ * acknowledged is reported as `unknown` after a restart and never submitted
+ * again. No RPC reader is ever attached; this is the session's only reader.
  *
  * `agent_end` is deliberately not used: a retry, recovery, compaction or
  * queued message can start another run after it. Only `agent_settled` means
  * the run is finished.
+ *
+ * No process-global "already loaded" marker (Decision 14): Pi loads each path
+ * once, and the inbox watcher is created on `session_start` and closed in an
+ * idempotent `session_shutdown`, so a `/reload` leaves exactly one watcher.
  *
  * Plain erasable TypeScript with Node built-ins only, so Node can run it by
  * type stripping and it loads in every supervised session.
@@ -28,13 +33,18 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
-const LOADED = Symbol.for("nogging.lifecycle.loaded");
-
+/** The inbox protocol this file speaks; `scripts/nogg` records it at launch. */
+export const INBOX_PROTOCOL = 1;
 export const INBOX_MAX_BYTES = 64 * 1024;
 export const INBOX_POLL_MS = 1000;
+export const READY_MARKER = "ready.json";
 export const LEDGER_FILE = "ledger.json";
 const LEDGER_MAX_BYTES = 256 * 1024;
 const LEDGER_LIMIT = 500;
+// A submitted start that Pi has not yet turned into a run holds later
+// messages back; this bounds the hold if the run never comes.
+const PENDING_START_MS = 30000;
+const COMPACTING_MAX_MS = 10 * 60 * 1000;
 const MESSAGE_RE = /^(\d{1,20}-[0-9a-f]{8,64})\.msg\.json$/;
 const TAKEN_RE = /^(\d{1,20}-[0-9a-f]{8,64})\.msg\.taken$/;
 
@@ -161,6 +171,24 @@ export function prepareInbox(dir: string, uid: number): string {
 		}
 	}
 	return "";
+}
+
+/** The Linux start time of this process (field 22 of /proc/self/stat), as `scripts/nogg` reads it. */
+export function processStartTime(): string | null {
+	try {
+		const stat = fs.readFileSync("/proc/self/stat", "utf8");
+		return stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19] ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function pidNamespace(): string | null {
+	try {
+		return fs.readlinkSync("/proc/self/ns/pid");
+	} catch {
+		return null;
+	}
 }
 
 // --- inbox: ledger ---------------------------------------------------------
@@ -406,6 +434,42 @@ export function openInbox(options: InboxOptions): Inbox | null {
 	};
 }
 
+/** Write the readiness marker `scripts/nogg` waits for before it writes a message. */
+export function writeReadyMarker(dir: string, sessionManager: any, now: Clock = Date.now): void {
+	let sessionId: string | null = null;
+	let sessionFile: string | null = null;
+	try {
+		sessionId = sessionManager?.getSessionId?.() ?? null;
+		sessionFile = sessionManager?.getSessionFile?.() ?? null;
+	} catch {
+		// A marker without the session ID is still a marker; nogg compares what it has.
+	}
+	writeAtomic(dir, READY_MARKER, JSON.stringify({
+		protocol: INBOX_PROTOCOL,
+		pid: process.pid,
+		start_time: processStartTime(),
+		pid_ns: pidNamespace(),
+		pi_session_id: sessionId,
+		session_file: sessionFile,
+		written_at: new Date(now()).toISOString(),
+	}) + "\n");
+}
+
+/** Remove the readiness marker, but only this process's own. */
+export function removeReadyMarker(dir: string, uid: number = process.getuid?.() ?? -1): void {
+	const path = join(dir, READY_MARKER);
+	const text = readOwnFile(path, uid, INBOX_MAX_BYTES);
+	try {
+		if (text !== null && JSON.parse(text)?.pid === process.pid) fs.rmSync(path, { force: true });
+	} catch {
+		// A marker this process cannot read is not its own to remove.
+	}
+}
+
+function interactive(ctx: any): boolean {
+	return ctx?.mode === "tui" || (ctx?.mode === undefined && ctx?.hasUI === true);
+}
+
 export default function (pi: any) {
 	const name = process.env.NOGG_SESSION_NAME;
 	const root = process.env.NOGG_SESSION_ROOT;
@@ -414,12 +478,13 @@ export default function (pi: any) {
 	// not answer for it.
 	const agent = process.env.NOGG_SESSION_AGENT;
 	if (agent && agent !== "pi") return;
-	const globals = globalThis as Record<symbol, unknown>;
-	if (globals[LOADED]) return;
-	globals[LOADED] = true;
+	const inboxDir = process.env.NOGG_PI_INBOX;
 
 	let running = false;
 	let errored = false;
+	let compactingSince = 0;
+	let startPendingUntil = 0;
+	let inbox: Inbox | null = null;
 	// In memory on purpose: Pi offers no stop_hook_active, and this bound must not
 	// depend on anything a broken check could lose.
 	let guarded = false;
@@ -495,14 +560,65 @@ export default function (pi: any) {
 		});
 	};
 
+	// Pi refuses a prompt while it compacts, so the inbox waits instead; after a
+	// submitted start it also waits until Pi reports that run.
+	const inboxState = (ctx: any): "idle" | "running" | "busy" => {
+		if (compactingSince && Date.now() - compactingSince < COMPACTING_MAX_MS) return "busy";
+		if (running) return "running";
+		if (Date.now() < startPendingUntil) return "busy";
+		let idle = true;
+		try {
+			idle = typeof ctx?.isIdle === "function" ? ctx.isIdle() !== false : true;
+		} catch {
+			idle = true;
+		}
+		return idle ? "idle" : "busy";
+	};
+
+	const closeInbox = () => {
+		inbox?.stop();
+		inbox = null;
+	};
+
+	on("session_start", (_event, ctx) => {
+		closeInbox();
+		if (!inboxDir || !interactive(ctx)) return;
+		const uid = process.getuid?.() ?? -1;
+		if (prepareInbox(inboxDir, uid)) return;
+		inbox = openInbox({
+			dir: inboxDir,
+			uid,
+			// Always a follow-up: Pi ignores it when idle and queues it behind a racing run.
+			submit: (text) => pi.sendUserMessage(text, { deliverAs: "followUp" }),
+			state: () => inboxState(ctx),
+			onStarted: () => {
+				startPendingUntil = Date.now() + PENDING_START_MS;
+			},
+		});
+		if (inbox) writeReadyMarker(inboxDir, ctx?.sessionManager);
+	});
+
 	on("input", () => {
 		guarded = false;
 	});
 
 	on("agent_start", () => {
 		running = true;
+		startPendingUntil = 0;
 		errored = false;
 		emit("turn_start");
+	});
+
+	on("session_before_compact", () => {
+		compactingSince = Date.now();
+	});
+
+	on("session_compact", () => {
+		compactingSince = 0;
+	});
+
+	on("session_compact_failed", () => {
+		compactingSince = 0;
 	});
 
 	on("agent_before_settle", async (event, ctx) => {
@@ -524,6 +640,7 @@ export default function (pi: any) {
 
 	on("agent_settled", (event, ctx) => {
 		running = false;
+		startPendingUntil = 0;
 		if (errored) {
 			// turn_error already ended the run and keeps a `limit` state a turn_end would erase.
 			errored = false;
@@ -537,9 +654,12 @@ export default function (pi: any) {
 	on("ui_prompt_end", () => emit(running ? "turn_start" : "turn_end"));
 
 	on("session_shutdown", async (event) => {
-		// A reload, new session, resume or fork keeps the process alive.
-		if (event?.reason === undefined || event.reason === "quit") emit("session_end");
-		delete globals[LOADED];
+		closeInbox();
+		// A reload, new session, resume or fork keeps the process alive: the next
+		// session_start rewrites the marker, so a sender never sees it vanish.
+		const quitting = event?.reason === undefined || event.reason === "quit";
+		if (quitting && inboxDir) removeReadyMarker(inboxDir);
+		if (quitting) emit("session_end");
 		await drain();
 	});
 }
