@@ -27,6 +27,7 @@ export class FakeNode {
 
 globalThis.document = {
   createElement: (tag) => new FakeNode(tag),
+  createElementNS: (namespace, tag) => Object.assign(new FakeNode(tag), { namespaceURI: namespace }),
   createTextNode: (text) => new FakeNode('#text', text),
 };
 

@@ -17,7 +17,7 @@ echo "ok   - console ticket unit tests"
 # `unknown`: without a grant it is refused, and a grant that does not exist is refused too.
 cd "$root"
 for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234" "create --title x" "accept SPEC-ab12" "reject SPEC-ab12" "rework SPEC-ab12" \
-    "settings --tier routine --agent claude --effort low"; do
+    "settings --tier routine --agent claude --effort low" "roadmap --change alpha --join 1 --version 0"; do
   set +e
   # shellcheck disable=SC2086
   out="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg ticket $args </dev/null)"
@@ -980,3 +980,104 @@ PY
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a settings grant was not used up"; exit 1; }
 )
 echo "ok   - nogg ticket settings: one settings Bead and one Lead, a repeat creates and launches nothing, the config is unchanged"
+
+# TASK-CFG-003, medium: `nogg ticket roadmap --grant <g>` in a temporary repository with two open
+# changes and a stub `bd` that keeps the rows. The grant moves beta into alpha's step: one Beads
+# update of the plan record under the fixed Console actor, the version one up, no change Bead
+# written; the same grant used again is refused with `bad_grant` and writes nothing; a fresh
+# grant made on the old version is refused with `plan_changed`.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/croadmove.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/bin" "$work/.nogging/state/sessions" "$work/openspec/changes/alpha" "$work/openspec/changes/beta"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  printf -- '- [ ] TASK-A-001 [standard] Alpha one.\n' >"$work/openspec/changes/alpha/tasks.md"
+  printf -- '- [ ] TASK-B-001 [standard] Beta one.\n' >"$work/openspec/changes/beta/tasks.md"
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / ".nogging/config.json"
+config = json.loads(path.read_text())
+config.update({"beads_command": "bd", "session_repository_root": sys.argv[1], "session_state_dir": ".nogging/state/sessions"})
+path.write_text(json.dumps(config))
+rows = [{"id": "SPEC-a1", "status": "open", "labels": ["openspec:change:alpha", "openspec:task:TASK-A-001"]},
+        {"id": "SPEC-b1", "status": "open", "labels": ["openspec:change:beta", "openspec:task:TASK-B-001"]},
+        {"id": "SPEC-plan", "status": "deferred", "issue_type": "chore", "labels": ["nogging:roadmap-plan"],
+         "created_at": "2026-12-11T10:00:00Z",
+         "metadata": {"nogg_roadmap": {"version": 1, "steps": {"alpha": 1, "beta": 2}, "conflicts": [],
+                                       "updated_at": "2026-12-11T10:00:00Z"}}}]
+(Path(sys.argv[1]) / "rows.json").write_text(json.dumps(rows))
+PY
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+open(os.environ["STUB_LOG"], "a").write(" ".join(argv) + "\n")
+if argv[:2] == ["--readonly", "--sandbox"]:
+    argv = argv[2:]
+rows = json.load(open(os.environ["STUB_ROWS"]))
+if argv[0] == "list":
+    print(json.dumps(rows))
+elif argv[0] == "ready":
+    print("[]")
+elif argv[0] == "update":
+    row = next(r for r in rows if r["id"] == argv[1])
+    if "--set-metadata" in argv:
+        key, raw = argv[argv.index("--set-metadata") + 1].split("=", 1)
+        row["metadata"][key] = json.loads(raw)
+    json.dump(rows, open(os.environ["STUB_ROWS"], "w"))
+else:
+    sys.exit(3)
+STUB
+  chmod +x "$work/bin/bd"
+  git init -q "$work"
+  export STUB_LOG="$work/calls.log" STUB_ROWS="$work/rows.json" PATH="$work/bin:$PATH" NOGGING_ROOT="$work"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants"
+  chmod 700 "$work/.nogging/state/console" "$grants"
+  grant() {
+    python3 - "$grants/$1.json" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.roadmap", "ticket": None, "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16,
+                         "params": {"change": "beta", "placement": "join", "step": 1, "version": 1}}).encode())
+os.close(fd)
+PY
+  }
+  move() { (cd "$work" && "$here/nogg" ticket roadmap --grant "$1" </dev/null) || true; }
+  grant 0123456789abcdef0123456789abcdef
+  move 0123456789abcdef0123456789abcdef >"$work/first"
+  move 0123456789abcdef0123456789abcdef >"$work/replay"
+  grant fedcba9876543210fedcba9876543210
+  move fedcba9876543210fedcba9876543210 >"$work/stale"
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+work = Path(sys.argv[1])
+first = json.loads((work / "first").read_text())
+assert first["data"]["result"] == "moved" and first["data"]["version"] == 2, first
+assert first["data"]["steps"] == [{"step": 1, "changes": ["alpha", "beta"]}], first
+calls = (work / "calls.log").read_text().splitlines()
+writes = [c for c in calls if not c.startswith("--readonly")]
+assert len(writes) == 1 and writes[0].startswith("update SPEC-plan --set-metadata nogg_roadmap=") \
+    and writes[0].endswith(" --actor nogg-console"), writes
+rows = {r["id"]: r for r in json.loads((work / "rows.json").read_text())}
+assert rows["SPEC-plan"]["metadata"]["nogg_roadmap"]["steps"] == {"alpha": 1, "beta": 1}, rows["SPEC-plan"]
+assert rows["SPEC-a1"] == {"id": "SPEC-a1", "status": "open", "labels": ["openspec:change:alpha", "openspec:task:TASK-A-001"]}
+replay = json.loads((work / "replay").read_text())
+assert replay["error"]["code"] == "bad_grant", replay
+stale = json.loads((work / "stale").read_text())
+assert stale["error"]["code"] == "plan_changed" and stale["error"]["version"] == 2, stale
+PY
+  [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a roadmap grant was not used up"; exit 1; }
+)
+echo "ok   - nogg ticket roadmap with a grant moves one change in one plan update; the same grant again moves nothing"

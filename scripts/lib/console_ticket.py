@@ -53,7 +53,7 @@ USAGE_DENIED_EXIT = 75
 EXCERPT_LIMIT = 300
 LAUNCHED = re.compile(r"^launched (\S+)\s*$", re.MULTILINE)
 RESET = re.compile(r"\breset[s]?\b[^0-9]{0,20}(\d{4}-\d{2}-\d{2}[T ][0-9:]{5,8}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)")
-# The live record states of a session (console_api_tickets.ACTIVE_STATES).
+# The live record states of a session (console_api.OPEN_LIFECYCLE).
 LIVE_STATES = frozenset({"starting", "running", "idle"})
 
 

@@ -13,15 +13,16 @@ Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh in
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
 2. Check the overview against `./scripts/nogg session list`; open a session and the
-   Settings area (Overview, Live, Session, Settings).
+   Settings area (Agents, Live, Session, Settings).
 3. To reach it from a phone, enable it once on a private address, such as the host's
    Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
    (Network, Service).
-4. Follow the work as tickets: the Board and Roadmap list every Bead and change, a ticket's
+4. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
+   them and replays their history, a ticket's
    detail view hands it to a planner, releases its plan to Leads and shows their pull
-   requests, CI state, summaries and screenshots (Board, Roadmap, Ticket, Actions, Planning a
-   ticket, Releasing a plan, Results).
+   requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
+   Planning a ticket, Releasing a plan, Results).
 
 The Console needs Node.js 18 or newer and nothing else: `init` and `update` install
 `console/` with the rest of Nogging, and no `npm install` is needed.
@@ -108,10 +109,10 @@ files, as for the dashboard; see Security.
 ## Cockpit
 
 The Cockpit is the Console's start page: `#/` opens it, and it answers "does anything need me?".
-The navigation is Cockpit, Overview, Board, Roadmap and Settings. The Cockpit has a submenu of its
+The navigation is Cockpit, Agents, Board, Roadmap and Settings. The Cockpit has a submenu of its
 sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
-has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Overview moved,
-unchanged, to `#/overview`; a session's "← Overview" link goes there.
+has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
+Overview: `#/agents`, with `#/overview` still opening it; a session's "← Agents" link goes there.
 
 **Today** (`#/cockpit`) lists everything that waits for the Product Owner under "Needs you", act-now
 items first and then watch items, oldest first, at most 100 with the total said in words. A row shows
@@ -201,6 +202,19 @@ page says so in words rather than showing "0 wait". The page asks the Console ev
 the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
 browser.
 
+**Release** (`#/cockpit/release`) is a checklist for the operator or the Orchestration Agent who cuts a
+release (`docs/releasing.md`). Each check has a level in words (passes, needs attention, failing or
+unknown) and the page says "N of M checks pass". The checks are: the commits on `develop` since the
+latest version tag, counted as features, fixes and other; whether the `[Unreleased]` section of the
+changelog has entries (they are listed below); changes whose Beads are all closed and so are ready
+to archive; whether an active change has an unsigned acceptance report (each change's newest report is
+listed); the check state of the latest run on `develop`; and local `develop` against `origin/develop`.
+The page never says a release is ready and has no control that tags, cuts or publishes one: it
+changes nothing. A source that cannot be read is an "unknown" check that says why, and the other
+checks still answer. Changelog lines are shown as text. The page asks the Console every two minutes
+while it is open, and the Console reads `nogg api release` at most that often from one refresher
+shared by every browser; CI and sync come from the same cache as the Delivery page.
+
 ### Usage
 
 **Usage** (`#/cockpit/usage`) answers "how much of my quota is used, and where do the tokens go?".
@@ -224,18 +238,35 @@ never a currency amount. It reads every 60 seconds while open, from one refreshe
 browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
 in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
 
-## Overview
+## Agents
 
-The overview (`#/overview`) lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
-under their Lead) and Loops, then "Not managed by Nogging" for herdr agents of this repository
-that no session record owns. A card shows the session name (a link to its detail view), a
-harness badge (Claude Code, Codex, Pi, Antigravity, or the harness's own name), model and tier,
-the live status with where it came from, the Bead or planning id, the backend and the age. A
-usage limit shows when it resets. Active sessions come first; sessions that ended within the
-last 24 hours are folded below each group.
+Each page has one job: the Cockpit says what needs you and how the system is, **Agents** lists every
+session and is the only page that counts them, the Board shows human tickets, the Roadmap the changes
+and their progress, and Settings configuration only (it lists no session).
 
-The status is a hint taken from the screen or the session's events, not a promise; act on
-artefacts, not on it.
+The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
+Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
+of this repository that no session record owns. A card shows the session name (a link to its detail
+view), a harness badge (Claude Code, Codex, Pi, Antigravity, or the harness's own name), model and tier,
+the **state word** and its note, the Bead or planning id, the backend and the age. A running session
+also shows one line of its last output, read once by the server for every browser. Open sessions come
+first; sessions that ended within the last 24 hours are folded below each group.
+
+**One state.** Every session is `running` (a turn is in progress, or it is starting), `idle` (waiting
+for input, at a usage limit, after a `done` or `blocked` signal, or of unknown status) or `ended` (it has
+an end time, a terminal lifecycle, or its process is gone). The state word comes first, the note after
+it: "running · working", "idle · signalled done", "idle · needs input", "idle · usage limit, resets
+14:30", "ended · record not closed" (a record that still says running while its process is gone). A
+finished Lead that is still up reads "idle · signalled done" on its card, in its group count, on its
+session page and on the Board. A group's badge counts its open sessions ("3 running · 4 idle"); ended
+sessions are counted apart ("43 ended").
+
+The **Loops** group lists the loop definitions (`nogg loop list`) with their state, schedule, last run
+and next run, not sessions; a session a loop started is listed under it like any other. The definitions
+come from `nogg api loops`, which the Console reads at most once a minute for all browsers.
+
+The state and note are a hint taken from the screen or the session's events, not a promise; act on
+artefacts, not on them.
 
 The page asks the Console every 15 seconds while it is open. The Console itself reads
 `nogg api sessions` at most once every 15 seconds, from one refresher, and only while a browser
@@ -245,7 +276,7 @@ good list yet it shows the error and the command to try. Every agent string is s
 
 ## Live
 
-The overview follows changes as they happen. The Console runs exactly one `nogg api watch`
+The Agents page follows changes as they happen. The Console runs exactly one `nogg api watch`
 (see [console-api](console-api.md#watch)) and keeps the state it builds in memory: the
 `snapshot` it prints first, then every `session.changed`, `session.removed` and `agent.changed`.
 If that process ends, or says nothing for 45 seconds (three missed heartbeats), the Console
@@ -273,11 +304,12 @@ from the live state, so neither starts a process.
 
 ## Session
 
-Selecting a session in the overview opens `#/session/<name>`, an address that can
+Selecting a session on the Agents page opens `#/session/<name>`, an address that can
 be bookmarked. The page reads `nogg api session` and `nogg api output` (the last 200
 lines) and shows, in this order:
 
-- the **live status** with its source ("Working · event") as the headline;
+- the **state** and its note with their source ("running · working · event", "idle · signalled done")
+  as the headline;
 - the **latest `done` or `blocked` signal** with its time and age, marked "before the
   current state" when the session has been active since (the signal no longer decides the
   status; see `signal_is_current` in `docs/console-api.md`);
@@ -285,7 +317,8 @@ lines) and shows, in this order:
   own. The first read starts at the end; a later read follows the end only when you were at
   the end, and otherwise leaves you where you were;
 - the **lifecycle**: consecutive equal states collapse into one line with a count and the
-  first and last time, the last 20 lines show, and "Show all" lists the rest;
+  first and last time, the last 20 lines show, and "Show all" lists the rest. The list is a pane of
+  fixed height that scrolls on its own and opens on the newest line;
 - the session's fields.
 
 Every time is shown in your browser's local time (`HH:MM:SS`, with the date when it is not
@@ -306,8 +339,7 @@ Output, like every agent string, is shown as text.
 Settings (`#/settings`) is read-only except for one form, the settings request on "Models per
 tier" ([Changing a setting](#changing-a-setting)), and
 has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
-sub-page is marked and Settings stays the current entry on all of them. The old address
-`#/agents` still works and shows Routing. An address such as `#/settings/nope` is "Nothing here".
+sub-page is marked and Settings stays the current entry on all of them. An address such as `#/settings/nope` is "Nothing here".
 Each sub-page with nothing to show says in words what is in force and where it is set.
 
 - **Models per tier** (`#/settings`, `#/settings/models`): a table of harness by tier from the
@@ -319,7 +351,7 @@ Each sub-page with nothing to show says in words what is in force and where it i
   of the routing file in the order they are tried, with agent badge, backend (`default` when unset),
   eligible tiers, model selections, allowed models and notes. With no routing file the page says
   "No routing file: every launch uses" the default harness. An invalid file is shown with its error.
-  Below it, what each running session actually uses, from its record, linked to its detail view.
+  The page lists no session: a session's model, effort and tier are on its Agents card and its session page.
 - **Defaults** (`#/settings/defaults`): the default harness and backend, the Lead cap
   (`console.max_leads`) and the Lead access (`console.lead_access`), each with where it is set.
 
@@ -408,7 +440,7 @@ and the command to try. Every Bead string is shown as text.
 
 Every Console page is styled from one set of tokens and built from shared components (buttons,
 form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
-and error states). The app shell, the login, the Overview, the session page and the Settings
+and error states). The app shell, the login, the Agents page, the session page and the Settings
 sub-pages use them already (Pause, Refresh and "Show all" are the shared buttons, the times the
 shared time, the source wording the shared chip, the submenu the shared tabs, the tables the shared
 table); the other pages move one task at a time. A logged-in browser can open `#/design` to see every component in every
@@ -426,12 +458,122 @@ last with their date. A flow line on top shows the Beads closed in the last 7 da
 tickets per stage ("2 tickets in work") and the oldest Bead in progress with its age. Under each open
 change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" line list the Beads
 that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
-blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
-[design system](console-design-system.md).
+blocking it. The list only shows; the one control of the page is moving a change in the order of work
+(below). It uses the shared cards, chips and states of the [design system](console-design-system.md).
+
+### The order of work
+
+Beside the list of changes (above it on a phone) a chart shows the open changes in numbered steps
+from `order` of `nogg api roadmap`. The changes of one step run in parallel and step 1 comes before
+step 2; there is no date, no duration and no length. On a phone the chart is a vertical list of
+steps above the list of changes. A change with no recorded step is marked "Suggested": it sits one
+step after the last change it waits on. "Waits on B" names the evidence, the Bead of this change that
+waits on the Bead of B (with their task ids, and the Beads between them when the wait is indirect). A
+recorded step that a newer dependency contradicts keeps its place and carries a warning ("now waits on
+B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
+is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
+from it. A planner or the operator records a conflict in the terminal (`nogg roadmap conflict`,
+described under `roadmap` in the command reference); the Console shows conflicts and does not change
+them.
+
+### Changing the order
+
+The Product Owner moves a change to another step, or into a new step of its own:
+
+- **By drag.** Each item of the chart has a handle (⠿). Drag it with a mouse, a pen or a finger onto a
+  step to **join** it (the change then runs in parallel with that step's changes), or onto the gap
+  between two steps (shown while the drag runs) for a **new step** there. While you drag, the target
+  under the pointer is marked before you drop: allowed ("Drop to move c: New step after step 2"), or
+  not allowed with its reason, for example "c must not run in parallel with a: c depends on a
+  (SPEC-xxx (TASK-ID) waits on SPEC-yyy (TASK-ID))". Dropping on a target that is not allowed
+  sends nothing and says why; Escape ends a drag.
+- **By the "Move" menu.** Every item has a **Move** menu, which needs no drag and works by keyboard
+  and on a phone: "New step before step N", "Join step N" for every step, and "New step after step N"
+  for the last. A choice that would change nothing is left out; a choice that is not allowed is
+  disabled with its reason under it.
+
+A move is not allowed when the change would share a step with a change it depends on, a change that
+depends on it, or a change it has a recorded conflict with (`must_not_run_in_parallel`), or when it
+would come before a change it depends on or after a change that depends on it
+(`would_run_before_prerequisite`). The browser checks this from the dependencies and conflicts it
+already shows; the move itself runs the named action `ticket.roadmap`, and `nogg ticket roadmap`
+checks it again against the Beads of that moment, so it is the rule. While a move runs, every Move
+control is disabled and the moving one says "Moving…"; one move runs at a time. The answer is a
+notice above the steps: the new place, or the refusal's reason. When someone else changed the plan
+since the page read it (`plan_changed`), the move is refused, the page reads the order again and
+shows the newer one, and you move again if you still want to; when a newer, different order arrives
+while you drag, the drop sends nothing and the newer order is shown. Every ended move reads the
+roadmap again. The plan version rises only when the plan is written, so when the order changes without
+a write (a change closes, or the suggested steps shift because the work changed), a step number can
+name another step than the one you saw: the move is still checked against every rule, the page shows
+where the change ended up, and the next move puts it right. A move needs no confirmation: it starts nothing, and the next move undoes it.
+
+An allowed move records the order as the chart shows it, with the move applied, in the one plan
+record: every open change gets its step there and the plan version rises by one. So after the first
+move no change is "Suggested" any more; a change that opens later is suggested until it is moved. No
+Bead of a change is written, and no person is stored in the plan.
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
 Repository text is shown as text like every other string.
+
+## Graph
+
+The Graph (`#/graph`, after Roadmap in the navigation) is a 2D map of the whole Beads graph, from
+`nogg api graph`. It opens on the changes: each change is one card with its open and closed counts,
+next to a "Tickets" card for the human tickets and an "Other" card per issue type for the rest, and
+arrows between cards show that Beads of one wait on Beads of another. The cards are in reading
+order, left to right and then the next row, by the creation of their first Bead, so reading across
+the map follows the history. Activating a card (a click, a tap, Enter or Space) opens the change into
+its Beads: each Bead sits one column after the deepest Bead of the change it waits on, and its edges
+are drawn by type (`blocks` solid, `parent-child` dashed, `discovered-from` and `related` dotted).
+"Back to all changes" closes it. The positions come from the server and stay put across refreshes.
+
+Drag to pan, and zoom with the wheel, a pinch or the "+", "−" and "Fit" buttons. Every card and
+Bead is focusable and named by its id and title (a card by its name and counts). Enter on a Bead, or
+a click, opens its panel beside the map (a sheet at the bottom on a phone): its title, status, kind,
+change, task, type, priority, creation and close time, the Beads it depends on and the Beads that
+need it as links within the map, and a link to its ticket page. Escape or "Close" closes the panel.
+`#/graph/<id>` opens the map on that Bead's change with its panel. When Beads holds more than 5000
+Beads the page says how many it shows: the open ones first, then the newest.
+
+**History.** Above the map a timeline replays the graph from the day the first Bead was created to
+today: drag the slider, or press "A week back", "A week forward" or "Today". The date it shows is a
+day in UTC, and the map shows that day as it ended. On a past day only the Beads created by then are
+drawn, those closed by then are marked closed, an edge is drawn when both its ends are, and a
+change's card counts its open and closed Beads of that day. Beads keeps when a Bead was created and
+when it was closed, not each change of status in between, so on a past day a Bead shows as open
+from its creation until its closing, and only today shows its present status (in progress, blocked,
+deferred); the page says so under the timeline. No history field is added for this: the creation
+and close times already in `nogg api graph` are enough. Nothing moves while the timeline does: every
+card and Bead keeps the place the server gave it, and the view stays where you left it.
+
+**Filters.** "Show" chooses "Open only", "All" or one change. "Open only" is the default below 768
+CSS pixels, so a phone opens on open work, and "All" on a wider screen. One change opens that change
+into its Beads, and "Back to all changes" returns to the filter before it. When the day and the
+filter leave nothing to show, the page says so in words, for example "Nothing to show: no Bead was
+open on 2026-10-01." A Bead asked for by its address or by a link in a panel that the day or the
+filter hides is brought into view: the timeline goes to today, or the filter to "All" or to the
+Bead's change.
+
+**List view.** Under the map, the list view is the text alternative to the picture: one table of
+exactly the Beads the map shows, with the same filter and the same day, in the map's reading order.
+Each row gives the id (a link to the ticket page), the title, the change, the status on that day, the
+creation time and the close time (a dash until the Bead is closed by that day). Titles are shown as
+text, like every other string.
+
+The map is hand-written SVG built through the Console's one DOM helper, with the layout computed once
+by `nogg api graph`. A graph library (Cytoscape.js, sigma.js, d3, ELK.js, vis-network) would add a
+vendored file of 30 KB to 1.4 MB under the strict content security policy, most of them draw on a
+canvas that a screen reader cannot read, and d3 would lay the graph out again in every browser;
+3D and canvas carry no data the order of work needs and are harder to use on a phone or by keyboard.
+SVG draws today's ~800 Beads and the default view of ~30 cards easily; a canvas layer is a later
+decision should a view pass about 3000 visible nodes. Every label enters as text, and the colours
+come from the design tokens by class, with no inline style.
+
+The Graph only shows; it has no control that changes anything. The page asks every 60 seconds while
+it is open; the Console reads `nogg api graph` at most once every 60 seconds, from one refresher, only
+while a browser looked within the last 5 minutes.
 
 ## Ticket
 
@@ -542,8 +684,9 @@ A state-changing request is a **named action**, never a generic command: the nam
 `ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan),
 `ticket.create` (create a human ticket), `ticket.move` (set a ticket aside, bring it back, drop or
 reopen it), `ticket.order` (place it in its column, set its priority), `ticket.accept` and
-`ticket.reject` (judge a ticket's result), and `ticket.rework` (send a rejected result back to the
-Leads). Each one runs through the same frame:
+`ticket.reject` (judge a ticket's result), `ticket.rework` (send a rejected result back to the
+Leads), `ticket.settings` (request a model or effort change) and `ticket.roadmap` (move a change in
+the Roadmap's order of work). Each one runs through the same frame:
 
 1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
@@ -576,6 +719,7 @@ also needs `idempotency_key`, a lower-case UUID.
 | `ticket.accept` | required | none |
 | `ticket.reject` | required | `note` (required, 1 to 4096 bytes of UTF-8, not only spaces) |
 | `ticket.rework` | required | none |
+| `ticket.roadmap` | none | `change` (required, kebab case, at most 120 characters), `placement` (required: `join`, `before` or `after`), `step` (required, an integer from 1 to 10000), `version` (required, the plan version read, an integer from 0) |
 
 The Console's checks keep junk out of a grant; `nogg ticket` checks the fields again and is the
 rule (`bad_field` names the field it refused).
@@ -786,6 +930,13 @@ A human ticket is handed to a planner from its detail view. The **Plan** section
   (`live · working`, `stopped`, …).
 - **Change**: the change the planner linked, whether it is on `develop` yet, and its tasks with
   their Beads.
+
+A routine ticket, one of type `bug`, `chore` or `task` (preparing a release, say), is worked
+without an OpenSpec change. While it has no linked change and no planner has worked on it, the
+**Plan** section says *No change needed for a routine ticket* instead of listing the empty planner
+sessions and change, **Release and progress** and **Results** say there is nothing to release or
+report, and **Hand to planner** stays as a secondary action for a ticket that turns out to need a
+plan. Once a planner has worked on it, it reads like any other ticket.
 
 Pressing **Hand to planner** first reads the board and the routing view and asks you to confirm:
 the role (a planner that reads the ticket, plans it as an OpenSpec change and links the change),

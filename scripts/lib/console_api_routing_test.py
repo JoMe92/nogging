@@ -106,27 +106,12 @@ class RoutingViewTests(unittest.TestCase):
         self.assertEqual(data["models"], {})
         self.assertEqual(data["routing_file"]["status"], "absent")
 
-    def test_only_running_sessions_are_listed(self):
-        records = [
-            {"name": "b-lead", "agent": "codex", "state": "running", "requested_model": "gpt-6-luna",
-             "selection_tier": "standard", "profile": "restricted", "cwd": "/secret/path", "command": "x"},
-            {"name": "a-orch", "state": "idle", "floor_lifted": True, "profile": "restricted"},
-            {"name": "gone", "state": "stopped", "agent": "claude"},
-        ]
+    def test_routing_lists_no_session(self):
+        records = [{"name": "b-lead", "agent": "codex", "state": "running", "requested_model": "gpt-6-luna",
+                    "selection_tier": "standard", "profile": "restricted"}]
         data = build(records=records)
-        self.assertEqual([s["name"] for s in data["sessions"]], ["a-orch", "b-lead"])
-        self.assertEqual(data["sessions"][0]["profile_label"], "FULL-ACCESS")
-        self.assertEqual(data["sessions"][0]["harness"], "claude")
-        self.assertEqual(set(data["sessions"][1]), {"name", "harness", "model", "tier", "profile_label"})
-
-    def test_secrets_and_controls_never_leave(self):
-        records = [{"name": "s\x1b[31m", "agent": "claude", "state": "running", "requested_model": "tok-SECRET"}]
-        data = view.routing_data(
-            routing=None, errors=[], exists=False, display_path="p", location="/l", default_harness="claude",
-            default_backend="tmux", model_entries=None, records=records,
-            redact=identity, scrub_secrets=lambda text: text.replace("SECRET", "[redacted]"))
-        self.assertEqual(data["sessions"][0]["model"], "tok-[redacted]")
-        self.assertNotIn("\x1b", data["sessions"][0]["name"])
+        self.assertNotIn("sessions", data)
+        self.assertNotIn("b-lead", json.dumps(data))
 
     def test_pending_settings_requests_are_listed(self):
         records = [{"name": "lead-spec-st01", "role": "lead", "bead_id": "SPEC-st01", "state": "running"},

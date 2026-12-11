@@ -18,14 +18,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from console_api import session_entry as _session_entry
+from console_api import record_open, session_entry as _session_entry
+from console_roadmap_plan import is_plan_record, order_section
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # The look-behind keeps a long run of word characters linear: a match cannot restart inside it.
 EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
-ACTIVE_STATES = frozenset({"starting", "running", "idle"})
 CLOSED_WINDOW = timedelta(days=14)
 CLOSED_LIMIT = 100
 FIELD_LIMIT = 16 * 1024
@@ -263,7 +263,9 @@ def build_graph(beads: Any, ready: Any) -> Graph:
         raise BeadsUnavailable("beads answered with something other than a list")
     graph = Graph()
     for bead in beads:
-        if isinstance(bead, dict) and isinstance(bead.get("id"), str) and BEAD_ID.fullmatch(bead["id"]):
+        # The roadmap's plan record is no ticket and no change Bead: it never enters the graph.
+        if isinstance(bead, dict) and isinstance(bead.get("id"), str) and BEAD_ID.fullmatch(bead["id"]) \
+                and not is_plan_record(bead):
             graph.beads[bead["id"]] = bead
     for item in ready if isinstance(ready, list) else ():
         identifier = item.get("id") if isinstance(item, dict) else item
@@ -312,7 +314,16 @@ def is_planner_of(record: dict, identifier: str) -> bool:
 
 
 def _live(record: dict) -> bool:
-    return record.get("state") in ACTIVE_STATES
+    """Whether a record can still be a live session, from the record alone (`console_api.record_open`)."""
+    return record_open(record)
+
+
+def session_state_of(rec: dict, src: Sources) -> str:
+    """The one session state of a record (`console_api.session_state`), as every count uses it.
+    A record that is closed by its own fields is `ended` without any backend read."""
+    if not record_open(rec):
+        return "ended"
+    return _live_entry(rec, src)["state"]
 
 
 def raw_release(bead: dict) -> dict | None:
@@ -571,7 +582,8 @@ def tickets_data(src: Sources) -> dict[str, Any]:
                           "session": line(lock.get("session"), src, 120) if lock.get("held") else None},
         "settings": settings,
         "settings_invalid": invalid,
-        "live_leads": sum(1 for rec in records if rec.get("role") == "lead" and _live(rec)),
+        "live_leads": sum(1 for rec in records if rec.get("role") == "lead"
+                          and session_state_of(rec, src) != "ended"),
     }
 
 
@@ -725,7 +737,8 @@ def flow_section(graph: Graph, src: Sources) -> dict[str, Any]:
 
 def roadmap_data(src: Sources) -> dict[str, Any]:
     """The `data` of `nogg api roadmap`."""
-    graph = build_graph(src.beads(), src.ready())
+    beads = src.beads()
+    graph = build_graph(beads, src.ready())
     entries = []
     for item in src.changes():
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
@@ -745,7 +758,29 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
         if match:
             archived.append({"name": line(match.group(2), src, 120), "date": match.group(1)})
     archived.sort(key=lambda a: (a["date"], a["name"]), reverse=True)
-    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src)}
+    open_changes = [entry["name"] for entry in entries if entry["state"] == "open"]
+    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src),
+            "order": _order(beads, open_changes, src)}
+
+
+def open_change_names(src: Sources, beads: Any) -> list[str]:
+    """The changes the Roadmap shows as open, by the rule of `roadmap_data`: a change directory whose
+    task Beads are not all closed. `nogg ticket roadmap` checks a move against these, read at that
+    moment (design Decision 4)."""
+    graph = build_graph(beads, [])
+    names = []
+    for item in src.changes():
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
+            continue
+        entry = change_entry(item, graph, src, with_tasks=False, frontier=False)
+        if entry["state"] == "open":
+            names.append(entry["name"])
+    return names
+
+
+def _order(beads: list, open_changes: list[str], src: Sources) -> dict[str, Any]:
+    """The `order` of the roadmap (design Decision 3); reasons pass the same redaction as every text."""
+    return order_section(beads, open_changes, lambda text: line(text, src, 200) or "")
 
 
 # --- one ticket ---------------------------------------------------------------------------
@@ -766,8 +801,8 @@ def _live_entry(rec: dict, src: Sources) -> dict[str, Any]:
     except Exception:
         signal = None
     full = src.session_entry(rec, classification, signal, src.redact, src.scrub_secrets)
-    return {"name": full.get("name"), "role": full.get("role"), "status": full.get("status"),
-            "lifecycle_state": full.get("lifecycle_state"), "started_at": full.get("started_at"),
+    return {"name": full.get("name"), "role": full.get("role"), "state": full.get("state"),
+            "status": full.get("status"), "lifecycle_state": full.get("lifecycle_state"), "started_at": full.get("started_at"),
             "ended_at": full.get("ended_at")}
 
 

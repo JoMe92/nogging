@@ -11,6 +11,42 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Console's Graph page replays history: a timeline from the first Bead's day to today, with "A
+  week back", "A week forward" and "Today", shows the Beads created by that day and marks closed
+  those closed by then, without moving any node; it says that a past day shows a Bead as open between
+  its creation and its closing. A "Show" filter chooses "Open only" (the default on a phone), "All"
+  or one change, an empty result is said in words, and a list view under the map lists the same
+  Beads as text with their ticket links. No new API field. (SPEC-7796)
+- The Console has a Graph page (`#/graph`, after Roadmap): a 2D map of the whole Beads graph,
+  drawn as SVG with no library. It opens on the changes as cards with their open and closed counts,
+  opens a change into its Beads in a layered layout, pans, zooms and pinches, and every node is
+  reachable by keyboard with a panel of its fields, its edges and a link to its ticket. The new
+  read-only `nogg api graph` returns the nodes (no person, titles cut to 120 characters), the typed
+  edges, the clusters and a deterministic layout, cut to 5000 nodes with `truncated` and `total`.
+  (SPEC-ofxl)
+- Every session has one state, `running`, `idle` or `ended`, from one rule: `nogg api sessions`,
+  `session` and `watch` carry `state` (and a running session a `last_output` line), the Board's live
+  Lead count uses it, and `status` stays as the note ("idle · signalled done"). The Console's
+  Overview becomes the **Agents** page at `#/agents` (`#/overview` still opens it): the only page that
+  lists and counts sessions, with group counts like "3 running · 4 idle" and ended sessions apart. Its
+  Loops group shows the loop definitions with their last and next run (new `nogg api loops`).
+  Settings › Routing lists no session and `nogg api routing` drops its `sessions` part. The session
+  page's lifecycle list is a fixed-height scrollable pane. (SPEC-q6uc)
+- The Roadmap shows the order of work beside its list (above it on a phone): the open changes in
+  numbered steps, parallel within a step, with suggested placements, the dependencies between changes
+  and their evidence, and recorded conflicts; no date or duration, and it does not yet steer which
+  work starts. `nogg api roadmap` adds `order`, derived from the open Beads' `blocks` edges and one
+  plan record (label `nogging:roadmap-plan`) that no list or count includes. `nogg roadmap conflict
+  add|remove|list` records conflicts for the operator and planning sessions only; no existing field
+  changes. (SPEC-r41r)
+- The Product Owner moves a change in the Roadmap's order of work, by dragging its handle onto a step
+  or a gap between steps, or through a "Move" menu that needs no drag (join step N, new step before
+  or after N). A target that must not be used is marked with its reason before the drop and is never
+  sent. The move runs the named action `ticket.roadmap` and `nogg ticket roadmap` (new; the operator
+  or a Console grant holding change, placement, step and version), which checks it against the Beads
+  of that moment and refuses `must_not_run_in_parallel`, `would_run_before_prerequisite`,
+  `plan_changed`, `unknown_change` or `unchanged` with both changes and the evidence; an allowed move
+  is one Beads update of the plan record and writes no change Bead. (SPEC-tsz5)
 - The Product Owner requests a model or effort change for one tier and harness from the
   Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
   value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
@@ -122,6 +158,13 @@ and GitHub Releases for that history.
   `ended`, and local `develop` against `origin/develop` with the age of the last fetch, each with a
   level in words. It is backed by the new `nogg api health`, read every 15 seconds; it reads local
   state only, changes nothing it reads, and a part it cannot read says Unknown. (SPEC-usvv)
+
+- The Cockpit has a "Release" page (`#/cockpit/release`): a release checklist with a level in words for
+  each check and "N of M checks pass". It shows the commits on `develop` since the latest version tag
+  by type, the entries under `[Unreleased]` in the changelog, changes ready to archive, the state of
+  each active change's acceptance report, CI on `develop` and its sync. It decides nothing: it never
+  says a release is ready and has no control that cuts one. It is backed by the new `nogg api
+  release`, which reuses the delivery cache for CI and sync. (SPEC-f1mg)
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a

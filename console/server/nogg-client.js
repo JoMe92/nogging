@@ -15,10 +15,16 @@ export const API_VERSION = 1;
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket']);
-export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap']);
 
 /** The one verb that returns file bytes may print this much: a 5 MiB screenshot, base64 encoded. */
 export const EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The read verbs whose answer may pass the usual cap, and their own cap: `graph` is the whole Beads
+ * graph with its layout, up to 5000 nodes (console-flow-and-graph Decision 8).
+ */
+export const READ_LIMITS = Object.freeze({ graph: Object.freeze({ maxBytes: 8 * 1024 * 1024 }) });
 
 /** The write call's limits: a launch can take a minute, its answer is small. */
 export const TICKET_LIMITS = Object.freeze({ timeoutMs: 300_000, maxBytes: 256 * 1024 });
@@ -108,8 +114,10 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * @returns {Promise<unknown>}
    */
   function call(verb, args = [], { anyVersion = false, inheritStdin = false, maxBytes = undefined } = {}) {
-    // Only `evidence` returns file bytes, and only it may print more than the usual cap.
-    const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES) : settings.maxBytes;
+    // Only `evidence` returns file bytes and raises its cap on request; a verb of READ_LIMITS always
+    // has its own cap, never below the usual one.
+    const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES)
+      : Object.hasOwn(READ_LIMITS, verb) ? Math.max(settings.maxBytes, READ_LIMITS[verb].maxBytes) : settings.maxBytes;
     return run('api', verb, args, { anyVersion, inheritStdin, ...settings, maxBytes: cap });
   }
 
@@ -117,7 +125,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * The one write call: `nogg ticket <verb> <args>` with its own timeout (300 s) and
    * output cap (256 KiB). Resolves with the envelope's `data`, rejects with a NoggError that
    * carries the verb's error code (`not_allowed`, `bad_grant`, ...) or one of the client's own.
-   * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework' | 'settings'} verb
+   * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework' | 'settings' | 'roadmap'} verb
    * @param {string[]} args
    * @returns {Promise<unknown>}
    */

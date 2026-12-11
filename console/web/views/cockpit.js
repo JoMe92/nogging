@@ -19,6 +19,8 @@ import { usageFeed } from '../usage-feed.js';
 import { discoveriesFeed } from '../discoveries-feed.js';
 import { DEFAULT_FILTERS } from '../discoveries-model.js';
 import { discoveriesNodes } from './cockpit-discoveries.js';
+import { releaseFeed } from '../release-feed.js';
+import { releaseNodes } from './cockpit-release.js';
 import {
   attentionRows, developCi, mergedRows, pullRows, pullSummary, summaryText, syncSentence, testRows, testSummary,
   unavailableText, unavailableWords,
@@ -283,13 +285,15 @@ registerView('cockpit', {
       leaveFeed = () => usageFeed.stop();
       return;
     }
-    if (page === 'delivery') {
-      unsubscribe = deliveryFeed.subscribe((state) => {
+    const paged = { delivery: [deliveryFeed, deliveryNodes], release: [releaseFeed, releaseNodes] }[page];
+    if (paged) {
+      const [feed, nodes] = paged;
+      unsubscribe = feed.subscribe((state) => {
         clear(body);
-        body.append(...deliveryNodes(state, Date.now()));
+        body.append(...nodes(state, Date.now()));
       });
-      deliveryFeed.start();
-      leaveFeed = () => deliveryFeed.stop();
+      feed.start();
+      leaveFeed = () => feed.stop();
       return;
     }
     // "Today": "Needs you" and the health panel, each painted from its own feed. The shell keeps

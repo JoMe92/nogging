@@ -1,0 +1,85 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-11T12:00:00Z",
+  "data": {
+    "pr_host": "github.com",
+    "github_read_at": "2026-12-11T11:59:40Z",
+    "sections": {
+      "tag": {
+        "state": "ok",
+        "tag": "v3.9.0",
+        "date": "2026-12-01T10:00:00Z",
+        "commits": 42,
+        "feat": 9,
+        "fix": 14,
+        "other": 19
+      },
+      "changelog": {
+        "state": "ok",
+        "entries": 2,
+        "truncated": false,
+        "lines": [
+          {
+            "kind": "heading",
+            "text": "### Added"
+          },
+          {
+            "kind": "entry",
+            "text": "The Cockpit has a Release page. (SPEC-ab12)"
+          },
+          {
+            "kind": "heading",
+            "text": "### Fixed"
+          },
+          {
+            "kind": "entry",
+            "text": "A loop keeps its slot. (SPEC-cd34)"
+          }
+        ]
+      },
+      "archive": {
+        "state": "ok",
+        "total": 1,
+        "ready": [
+          "board-filters"
+        ]
+      },
+      "acceptance": {
+        "state": "ok",
+        "total": 3,
+        "none": 1,
+        "unsigned": 1,
+        "signed": 1,
+        "items": [
+          {
+            "change": "board-filters",
+            "state": "unsigned",
+            "report": "2026-12-05-board-filters.md"
+          },
+          {
+            "change": "console-observability",
+            "state": "signed",
+            "report": "2026-12-09-console-observability.md"
+          },
+          {
+            "change": "roadmap-view",
+            "state": "none",
+            "report": null
+          }
+        ]
+      },
+      "develop_ci": {
+        "state": "ok",
+        "ci": "passing",
+        "at": "2026-12-10T16:31:00Z",
+        "commit": "1a2b3c4",
+        "runs": 2
+      },
+      "sync": {
+        "state": "ok",
+        "ahead": 0,
+        "behind": 2
+      }
+    }
+  }
+}

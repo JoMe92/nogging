@@ -19,6 +19,7 @@ import { sourcesOf } from '../tickets-source.js';
 import { reviewHandler } from '../actions/review.js';
 import { reworkHandler } from '../actions/rework.js';
 import { settingsHandler } from '../actions/settings.js';
+import { roadmapHandler } from '../actions/roadmap.js';
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
@@ -49,6 +50,9 @@ export function actionsFor(deps) {
     handlers.set('ticket.reject', reviewHandler('reject', { nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.rework', reworkHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.settings', settingsHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
+    // A move on the Roadmap reads the roadmap once when it ends, so the browser sees the new order at once.
+    const refreshRoadmap = () => sourcesOf(deps).roadmap?.refreshNow?.();
+    handlers.set('ticket.roadmap', roadmapHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshRoadmap }));
     runners.set(deps, createActions({
       handlers,
       audit: stateAudit(deps.stateDir),

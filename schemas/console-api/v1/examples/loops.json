@@ -1,0 +1,28 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-11T19:41:07Z",
+  "data": {
+    "loops": [
+      {
+        "name": "console-progress",
+        "state": "enabled",
+        "schedule": "every 30m",
+        "mode": "send",
+        "target": "orchestrator",
+        "last_run_at": "2026-12-11T19:30:05Z",
+        "last_outcome": "delivered",
+        "next_at": "2026-12-11T20:00:00Z"
+      },
+      {
+        "name": "orchestrator-issues",
+        "state": "paused",
+        "schedule": "every 5h",
+        "mode": "send",
+        "target": "orchestrator",
+        "last_run_at": null,
+        "last_outcome": "-",
+        "next_at": "2026-12-11T21:07:00Z"
+      }
+    ]
+  }
+}

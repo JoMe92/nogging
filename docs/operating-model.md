@@ -134,6 +134,12 @@ release another session's planning lock. A held planning lock never makes `opens
 an execution role. If an active Bead loses its task mapping, stop and resolve the orphan
 explicitly; do not delete it.
 
+When two changes a planner plans will meet in the same files without one depending on the other
+(both rewrite `console/web/router.js`, say), the planner records the conflict with
+`./scripts/nogg roadmap conflict add <a> <b> --reason "<why, at most 200 characters>"` before it ends.
+The Roadmap's order of work then shows it on both changes, and no later move may put them in one step.
+Only the operator and planning sessions can record or remove a conflict; the Console cannot.
+
 ## Task sizing
 
 The Planning Agent writes each `tasks.md` task as a vertical slice that

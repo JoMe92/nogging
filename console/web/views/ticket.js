@@ -7,7 +7,9 @@
 // `plan-review` and "Start next ready tasks (N)" afterwards, and shows per Bead of the change its
 // status, Lead session and live status; that panel follows the live session stream (live.js), so
 // a Lead going from working to blocked shows without a reload. The controls that change state
-// confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). The
+// confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). A
+// routine ticket (a bug, chore or task) with no change and no planner says it needs no change in
+// its plan, release and results parts, and offers "Hand to planner" only as a secondary action. The
 // review part (console-board-actions Decision 5) offers "Accept" at `review` and `rejected` and
 // "Reject" with a note at `review`, and lists the review rounds. The reject dialog asks where the
 // result goes (Decision 6): back to the planner, back to the Leads or decide later; it confirms once
@@ -21,7 +23,7 @@ import {
 } from '../components.js';
 import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
 import { readJson } from '../ticket-read.js';
-import { planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
+import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
 import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
@@ -70,7 +72,7 @@ function fieldsList(ticket) {
 function plannerItem(planner) {
   return el('li', { class: 'related' },
     el('span', { class: 'plan-session' }, planner.name), ' ',
-    chip({ kind: 'live', value: planner.live ? 'live' : 'ended', text: planner.live ? `live · ${planner.status}` : planner.status }),
+    chip({ kind: 'live', value: planner.live ? 'live' : 'ended', text: planner.status }),
     planner.started ? el('span', { class: 'related-title' }, ` started ${planner.started}`) : null);
 }
 
@@ -85,13 +87,25 @@ function taskItem(line) {
 
 /**
  * The plan section of a human ticket. "Hand to planner" is there only at the stages `none` and
- * `planner-ended`; `onHandToPlanner` is what pressing it does.
+ * `planner-ended`; `onHandToPlanner` is what pressing it does. A routine ticket that needs no
+ * change says so, and offers it as a secondary action for one that turns out to need a plan.
  */
 export function planSection(ticket, { onHandToPlanner = null } = {}) {
   const panel = planPanel(ticket);
   const section = el('section', { class: 'detail-section ticket-plan', 'aria-labelledby': 'ticket-plan', 'data-plan': '' },
     el('h2', { id: 'ticket-plan' }, 'Plan'));
   if (ticket?.kind !== 'ticket') return section;
+  if (panel.routine) {
+    section.append(el('p', { class: 'detail-none plan-routine' },
+      'No change needed for a routine ticket: a bug, chore or task is worked directly, without an OpenSpec change.'));
+    if (panel.offer) {
+      section.append(el('p', { class: 'plan-offer' },
+        button({ label: 'Hand to planner', class: 'plan-hand', 'data-action': 'ticket.plan',
+          on: onHandToPlanner ? { click: onHandToPlanner } : null }), ' ',
+        el('span', { class: 'detail-none' }, 'Only if it turns out to need a planned change.')));
+    }
+    return section;
+  }
   if (panel.offer) {
     section.append(el('p', { class: 'plan-offer' },
       button({ label: 'Hand to planner', variant: 'primary', class: 'plan-hand', 'data-action': 'ticket.plan',
@@ -143,7 +157,9 @@ export function resultsSection(ticket) {
   const section = el('section', { class: 'detail-section ticket-results', 'aria-labelledby': 'ticket-results', 'data-results': '' },
     el('h2', { id: 'ticket-results' }, 'Results'));
   section.append(panel.rows.length === 0
-    ? el('p', { class: 'detail-none' }, 'No results until a change is linked and its Leads report back.')
+    ? el('p', { class: 'detail-none' }, needsNoChange(ticket)
+      ? 'No change needed, so there are no Lead results to show here.'
+      : 'No results until a change is linked and its Leads report back.')
     : el('ul', { class: 'task-list' }, panel.rows.map(resultRow)));
   return section;
 }
@@ -151,7 +167,7 @@ export function resultsSection(ticket) {
 function leadItem(session) {
   return el('li', { class: 'progress-session' },
     el('span', { class: 'plan-session' }, session.name), ' ',
-    chip({ kind: 'live', value: session.live ? 'live' : 'ended', text: session.live ? `live · ${session.status}` : session.status }));
+    chip({ kind: 'live', value: session.live ? 'live' : 'ended', text: session.status }));
 }
 
 function progressItem(row, rework = false) {
@@ -178,7 +194,9 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
   const section = el('section', { class: 'detail-section ticket-release', 'aria-labelledby': 'ticket-release', 'data-release': '' },
     el('h2', { id: 'ticket-release' }, 'Release and progress'));
   if (ticket?.kind !== 'ticket' || !ticket.plan?.change) {
-    section.append(el('p', { class: 'detail-none' }, 'Nothing to release until a change is linked.'));
+    section.append(el('p', { class: 'detail-none' }, needsNoChange(ticket)
+      ? 'No change needed, so there is nothing to release here.'
+      : 'Nothing to release until a change is linked.'));
     return section;
   }
   const offer = releaseOffer(ticket, liveState);

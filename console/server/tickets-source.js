@@ -11,8 +11,11 @@ export const ROADMAP_MS = 60_000;
 export const ATTENTION_MS = 30_000;
 export const DELIVERY_MS = 60_000;
 export const DISCOVERIES_MS = 60_000;
+export const LOOPS_MS = 60_000;
 export const USAGE_MS = 60_000;
 export const HEALTH_MS = 15_000;
+export const GRAPH_MS = 60_000;
+export const RELEASE_MS = 120_000;
 export const IDLE_MS = 5 * 60_000;
 
 /**
@@ -123,11 +126,17 @@ export const createAttentionSource = (options) => createRefresher({ ...options, 
 export const createDeliverySource = (options) => createRefresher({ ...options, verb: 'delivery', intervalMs: options.intervalMs ?? DELIVERY_MS });
 /** The Usage page's quota and tokens (console-observability Decision 2): one read every 60 s. */
 export const createUsageSource = (options) => createRefresher({ ...options, verb: 'usage', intervalMs: options.intervalMs ?? USAGE_MS });
+/** The Graph page (console-flow-and-graph Decision 8): one read of the whole Beads graph every 60 s. */
+export const createGraphSource = (options) => createRefresher({ ...options, verb: 'graph', intervalMs: options.intervalMs ?? GRAPH_MS });
 /** The pending discoveries of the Cockpit (console-observability Decision 2): one read every 60 s. */
 export const createDiscoveriesSource = (options) => createRefresher({ ...options, verb: 'discoveries', intervalMs: options.intervalMs ?? DISCOVERIES_MS });
 /** The health panel of "Today" (console-observability Decisions 2 and 4): one read every 15 s. */
 export const createHealthSource = (options) => createRefresher({ ...options, verb: 'health', intervalMs: options.intervalMs ?? HEALTH_MS });
+/** The Release checklist (Decision 10): one read every 120 s; it shares the delivery cache for CI and sync. */
+export const createReleaseSource = (options) => createRefresher({ ...options, verb: 'release', intervalMs: options.intervalMs ?? RELEASE_MS });
 
+/** The loop definitions of the Agents page's Loops group: one read every 60 s. */
+export const createLoopsSource = (options) => createRefresher({ ...options, verb: 'loops', intervalMs: options.intervalMs ?? LOOPS_MS });
 /**
  * The client the "Needs you" refresher reads through. `ci-failing` is read from the delivery
  * verb's cache and never calls `gh` itself (Decision 7), so before each attention read the shared
@@ -152,18 +161,20 @@ const created = new WeakMap();
  * @returns {{tickets: ReturnType<typeof createRefresher> | null, roadmap: ReturnType<typeof createRefresher> | null,
  *            attention: ReturnType<typeof createRefresher> | null, discoveries: ReturnType<typeof createRefresher> | null,
  *            delivery: ReturnType<typeof createRefresher> | null, usage: ReturnType<typeof createRefresher> | null,
- *            health: ReturnType<typeof createRefresher> | null}}
+ *            loops: ReturnType<typeof createRefresher> | null, release: ReturnType<typeof createRefresher> | null,
+ *            graph: ReturnType<typeof createRefresher> | null, health: ReturnType<typeof createRefresher> | null}}
  */
 export function sourcesOf(deps) {
-  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.deliverySource || deps.discoveriesSource
-    || deps.usageSource || deps.healthSource) {
+  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.deliverySource || deps.discoveriesSource || deps.usageSource
+    || deps.loopsSource || deps.releaseSource || deps.graphSource || deps.healthSource) {
     return {
       tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null,
       attention: deps.attentionSource ?? null, delivery: deps.deliverySource ?? null,
-      discoveries: deps.discoveriesSource ?? null, usage: deps.usageSource ?? null, health: deps.healthSource ?? null,
+      discoveries: deps.discoveriesSource ?? null, usage: deps.usageSource ?? null, loops: deps.loopsSource ?? null,
+      release: deps.releaseSource ?? null, graph: deps.graphSource ?? null, health: deps.healthSource ?? null,
     };
   }
-  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null, discoveries: null, usage: null, health: null };
+  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null, discoveries: null, usage: null, loops: null, release: null, graph: null, health: null };
   let set = created.get(deps.nogg);
   if (!set) {
     const delivery = createDeliverySource({ nogg: deps.nogg });
@@ -175,6 +186,9 @@ export function sourcesOf(deps) {
       discoveries: createDiscoveriesSource({ nogg: deps.nogg }),
       usage: createUsageSource({ nogg: deps.nogg }),
       health: createHealthSource({ nogg: deps.nogg }),
+      graph: createGraphSource({ nogg: deps.nogg }),
+      loops: createLoopsSource({ nogg: deps.nogg }),
+      release: createReleaseSource({ nogg: deps.nogg }),
     };
     created.set(deps.nogg, set);
   }

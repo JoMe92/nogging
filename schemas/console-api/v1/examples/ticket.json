@@ -89,6 +89,7 @@
             {
               "name": "lead-spec-e002",
               "role": "lead",
+              "state": "running",
               "status": "working",
               "lifecycle_state": "running",
               "started_at": "2026-12-09T12:00:00Z",

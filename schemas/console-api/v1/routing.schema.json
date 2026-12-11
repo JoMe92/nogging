@@ -21,7 +21,6 @@
         "default_backend",
         "roles",
         "models",
-        "sessions",
         "pending_settings"
       ],
       "properties": {
@@ -114,52 +113,6 @@
                 }
               }
             }
-          }
-        },
-        "sessions": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "name",
-              "harness",
-              "model",
-              "tier",
-              "profile_label"
-            ],
-            "properties": {
-              "name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "harness": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "model": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "tier": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "profile_label": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "additionalProperties": false
           }
         },
         "pending_settings": {
