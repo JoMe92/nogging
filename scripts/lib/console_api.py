@@ -13,6 +13,11 @@ API_VERSION = 1
 VERBS = ("version", "caller", "sessions", "watch", "session", "output", "routing",
          "tickets", "ticket", "roadmap", "attention", "discoveries")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+# The one session state (design Decision 2 of console-flow-and-graph). The three words every
+# page, count and card uses; `status` stays the note after the word.
+SESSION_STATES = ("running", "idle", "ended")
+OPEN_LIFECYCLE = frozenset({"starting", "running", "idle"})
+TERMINAL_LIFECYCLE = frozenset({"stopped", "failed", "ended", "exited", "done", "completed", "killed"})
 ALLOWED_STATUS = {"working", "idle", "limit", "blocked", "needs_input", "done", "stopped", "failed", "unknown"}
 
 
@@ -112,6 +117,32 @@ def signal_decides(classification: dict[str, Any], signal: dict[str, Any] | None
     return not (evidence is not None and stamp is not None and stamp < evidence)
 
 
+def record_open(record: dict[str, Any]) -> bool:
+    """Whether a session record can still be a live session: no end time and a lifecycle that is
+    not terminal. A cheap test of the record alone, before any backend or event read; the answer
+    to "is it ended?" is `session_state`, which also weighs the live classification."""
+    if not isinstance(record, dict) or record.get("ended_at"):
+        return False
+    return str(record.get("state") or "").lower() in OPEN_LIFECYCLE
+
+
+def session_state(record: dict[str, Any], classification: dict[str, Any] | None, status: str) -> str:
+    """The one session state: `ended`, `running` or `idle`. Pure.
+
+    `ended` when the record has an end time, its lifecycle is terminal, or the live classification
+    proves the process gone. `running` when not ended and a turn is in progress (the status is
+    `working`, which includes waiting on background work) or the session is starting. `idle`
+    otherwise: waiting for input, at a usage limit, after a `done` or `blocked` signal, or with an
+    unknown live status."""
+    lifecycle = str(record.get("state") or "").lower()
+    if (record.get("ended_at") or lifecycle in TERMINAL_LIFECYCLE
+            or (classification or {}).get("state") == "ended"):
+        return "ended"
+    if status == "working" or lifecycle == "starting":
+        return "running"
+    return "idle"
+
+
 def _status(classification: dict[str, Any], signal: dict[str, Any] | None, lifecycle: str) -> tuple[str, str, str | None]:
     state = classification.get("state", "unknown")
     source = classification.get("source", "record")
@@ -159,6 +190,7 @@ def _session_entry(record: dict[str, Any], classification: dict[str, Any], signa
         "tier": clean(record.get("selection_tier"), redact, scrub_secrets, limit=40),
         "profile_label": clean("FULL-ACCESS" if record.get("floor_lifted") else record.get("profile"), redact, scrub_secrets, limit=80),
         "lifecycle_state": clean(record.get("state"), redact, scrub_secrets, limit=40),
+        "state": session_state(record, classification, state),
         "status": state, "status_source": source,
         "started_at": clean(record.get("started_at"), redact, scrub_secrets, limit=50),
         "ended_at": clean(record.get("ended_at"), redact, scrub_secrets, limit=50),
@@ -207,7 +239,7 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
     for rec in records:
         if not isinstance(rec, dict) or not rec.get("name"):
             continue
-        if (rec.get("state") or "unknown") not in {"starting", "running", "idle"}:
+        if not record_open(rec):
             # Decide from the record alone, before any backend or event read: a terminal
             # record older than the window (or with no usable end time) costs nothing.
             try:
@@ -237,7 +269,7 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
     for item in included:
         groups[item["group"]].append(item)
     for group in groups.values():
-        group.sort(key=lambda s: (s["status"] not in {"working", "idle", "limit", "blocked", "needs_input"}, s["name"] or ""))
+        group.sort(key=lambda s: (s["state"] == "ended", s["name"] or ""))
     managed_names = {rec.get("name") for rec in records if isinstance(rec, dict)}
     unmanaged_items = []
     try:

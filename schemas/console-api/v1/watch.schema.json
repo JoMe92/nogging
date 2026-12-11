@@ -140,6 +140,7 @@
             "tier",
             "profile_label",
             "lifecycle_state",
+            "state",
             "status",
             "status_source",
             "started_at",
@@ -219,6 +220,13 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "state": {
+              "enum": [
+                "running",
+                "idle",
+                "ended"
               ]
             },
             "status": {
@@ -398,6 +406,7 @@
         "tier",
         "profile_label",
         "lifecycle_state",
+        "state",
         "status",
         "status_source",
         "started_at",
@@ -477,6 +486,13 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "state": {
+          "enum": [
+            "running",
+            "idle",
+            "ended"
           ]
         },
         "status": {

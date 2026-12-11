@@ -36,6 +36,8 @@ import sys
 import time
 from typing import Any, Callable
 
+from console_api import record_open
+
 STAT_INTERVAL = 2.0
 FULL_INTERVAL = 60.0
 HEARTBEAT_INTERVAL = 15.0
@@ -46,7 +48,6 @@ MAX_FRAME = 1024 * 1024
 REJECTED_RETRIES = 3
 LIFECYCLE = ("pane.created", "pane.closed", "pane.exited")
 AGENT_STATUS = "pane.agent_status_changed"
-ACTIVE_STATES = ("starting", "running", "idle")
 
 
 class HerdrUnavailable(Exception):
@@ -252,7 +253,7 @@ def stat_fingerprint(records_dir: Path, events_path: Callable[[str], Path],
             continue
     for rec in records:
         name = rec.get("name") if isinstance(rec, dict) else None
-        if not isinstance(name, str) or rec.get("state") not in ACTIVE_STATES:
+        if not isinstance(name, str) or not record_open(rec):
             continue
         try:
             info = stat_fn(events_path(name))
@@ -267,7 +268,7 @@ def record_panes(records: list[dict[str, Any]], herdr_session: str | None = None
     panes: dict[str, set[str]] = {}
     for rec in records:
         ref = rec.get("backend_ref") if isinstance(rec, dict) else None
-        if (rec.get("backend") != "herdr" or rec.get("state") not in ACTIVE_STATES
+        if (rec.get("backend") != "herdr" or not record_open(rec)
                 or not isinstance(ref, dict) or not isinstance(ref.get("pane_id"), str)):
             continue
         if herdr_session and ref.get("herdr_session", herdr_session) != herdr_session:

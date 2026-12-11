@@ -161,6 +161,57 @@ class ConsoleApiTests(unittest.TestCase):
                                  lambda names: [], identity, identity, self.now)
         self.assertEqual(data["groups"]["execution"][0]["status"], "stopped")
 
+    def lead_state(self, classification, signal=None, **record):
+        data = api.sessions_data([dict(self.records[0], **record)], lambda r: classification, lambda r: signal,
+                                 lambda names: [], identity, identity, self.now)
+        return data["groups"]["execution"][0]
+
+    def test_a_signalled_lead_still_up_is_idle(self):
+        row = self.lead_state({"state": "idle", "source": "event", "evidence_at": "2026-12-08T10:20:00Z"},
+                              {"event": "done", "timestamp": "2026-12-08T10:40:00Z", "excerpt": "PR open"})
+        self.assertEqual((row["state"], row["status"], row["lifecycle_state"]), ("idle", "done", "running"))
+
+    def test_a_working_lead_is_running(self):
+        self.assertEqual(self.lead_state({"state": "working", "source": "event"})["state"], "running")
+        self.assertEqual(self.lead_state({"state": "waiting_background", "source": "event"})["state"], "running")
+
+    def test_a_starting_session_is_running(self):
+        row = self.lead_state({"state": "unknown", "source": "pane"}, state="starting")
+        self.assertEqual((row["state"], row["status"]), ("running", "unknown"))
+
+    def test_waiting_limit_and_unknown_are_idle(self):
+        for live in ("idle", "needs_input", "limit", "unknown"):
+            self.assertEqual(self.lead_state({"state": live, "source": "pane"})["state"], "idle", live)
+
+    def test_a_record_left_open_is_ended(self):
+        row = self.lead_state({"state": "ended", "source": "none"})
+        self.assertEqual((row["state"], row["lifecycle_state"], row["status"]), ("ended", "running", "unknown"))
+
+    def test_a_signalled_lead_whose_process_is_gone_is_ended(self):
+        row = self.lead_state({"state": "ended", "source": "none"},
+                              {"event": "done", "timestamp": "2026-12-08T10:40:00Z"})
+        self.assertEqual((row["state"], row["status"]), ("ended", "done"))
+
+    def test_a_terminal_record_or_an_end_time_is_ended(self):
+        for lifecycle in sorted(api.TERMINAL_LIFECYCLE):
+            row = self.lead_state({"state": "working", "source": "event"}, state=lifecycle,
+                                  ended_at="2026-12-08T11:00:00Z")
+            self.assertEqual(row["state"], "ended", lifecycle)
+        row = self.lead_state({"state": "working", "source": "event"}, ended_at="2026-12-08T11:00:00Z")
+        self.assertEqual(row["state"], "ended")
+
+    def test_the_state_rule_is_pure_and_has_three_words(self):
+        self.assertEqual(api.SESSION_STATES, ("running", "idle", "ended"))
+        self.assertEqual(api.session_state({"state": "running"}, None, "unknown"), "idle")
+        self.assertEqual(api.session_state({}, {}, "working"), "running")
+
+    def test_open_sessions_are_listed_before_ended_ones(self):
+        records = [dict(self.records[0], name="a-ended", state="stopped", ended_at="2026-12-08T11:00:00Z"),
+                   dict(self.records[0], name="z-open")]
+        data = api.sessions_data(records, lambda r: {"state": "working", "source": "event"}, lambda r: None,
+                                 lambda names: [], identity, identity, self.now)
+        self.assertEqual([x["name"] for x in data["groups"]["execution"]], ["z-open", "a-ended"])
+
     def test_unmanaged_agents_are_separate_and_scrubbed(self):
         data = self.result(unmanaged=[{"harness": "codex", "status": "working", "working_directory": "/tmp/agent",
                                       "terminal_title": "manual token=abc"}])
