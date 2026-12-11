@@ -4,7 +4,7 @@
 //   #/agents        settings {page: routing}
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
 //   #/board         board           #/roadmap       roadmap
-//   #/ticket/<id>   ticket {id}
+//   #/ticket/<id>   ticket {id}  #/design  design (the reference page; not in NAV)
 // parseRoute() is pure, so the routing table is tested without a browser.
 
 /** The navigation entries of the shell, in order. */
@@ -42,6 +42,7 @@ export function parseRoute(hash) {
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/board') return { view: 'board', params: {} };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
+  if (path === '/design') return { view: 'design', params: {} };
   const ticket = /^\/ticket\/(.+)$/.exec(path);
   if (ticket) {
     let id;

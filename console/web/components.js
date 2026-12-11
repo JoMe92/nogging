@@ -100,7 +100,8 @@ export function chip({ kind = 'neutral', value, text }) {
 export const badge = (count) => el('span', { class: 'ds-badge' }, String(count));
 
 /** A card: a bordered surface. `nested` sits on the page colour inside another card. */
-export function card({ nested = false, ...attrs } = {}, ...children) {
+export function card(options, ...children) {
+  const { nested = false, ...attrs } = options ?? {};
   return el('div', { ...attrs, class: join('ds-card', nested && 'ds-card-nested', attrs.class) }, ...children);
 }
 
@@ -144,7 +145,8 @@ export const submenu = tabs;
  * A notice in one of four roles. Warning and danger are announced at once (`role="alert"`),
  * info and success politely (`role="status"`).
  */
-export function notice({ kind = 'info', title, ...attrs } = {}, ...children) {
+export function notice(options, ...children) {
+  const { kind = 'info', title, ...attrs } = options ?? {};
   const known = NOTICE_KINDS.includes(kind) ? kind : 'info';
   return el('div', { role: known === 'danger' || known === 'warning' ? 'alert' : 'status', ...attrs, class: join('ds-notice', `ds-notice-${known}`, attrs.class) },
     title ? el('p', { class: 'ds-notice-title' }, title) : null, ...children);
