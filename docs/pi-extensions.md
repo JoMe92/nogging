@@ -11,12 +11,13 @@ it, and `init` and `update` enable nothing.
 
 ## Layout and conventions
 
-Optional extensions live under `.pi/nogging/`, beside the two mandatory ones:
+Optional extensions live under `.pi/nogging/`, beside the mandatory ones:
 
 ```text
 .pi/
   extensions/nogging-guard.ts       mandatory guard, auto-loaded
   extensions/nogging-lifecycle.ts   mandatory lifecycle reporter, auto-loaded
+  extensions/nogging-context.ts     Beads priming and path rules, auto-loaded
   prompts/                          workflow prompts
   nogging/                          optional features, never auto-loaded
     README.md                       conventions and the extension index

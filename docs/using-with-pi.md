@@ -50,6 +50,7 @@ copied verbatim on every `init`/`update`:
 | `.pi/prompts/{plan,discovery-review,sync-now}.md` | The **workflow prompts** — Pi reads `.pi/prompts/*.md` directly from the repository (confirmed from source: `resource-loader.js` resolves `<repo>/.pi/prompts` literally), so — unlike Codex — **no symlink helper is needed**. |
 | `.pi/extensions/nogging-guard.ts` | The **guard extension**: Pi's project-local floor, since Pi ships no native sandbox or execution-policy mechanism of its own. See *The guard extension* below. |
 | `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`. See *The lifecycle extension* below. |
+| `.pi/extensions/nogging-context.ts` | The **context extension**: primes the session with `bd prime` and gives it the `.claude/rules/` path rules, as Claude's SessionStart hook and rules do. See *Session context* below. |
 | `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
 
 A user's own `.pi/settings.json` or other `.pi/*` content is never touched.
@@ -143,6 +144,34 @@ A missing file only warns at launch: observability never blocks a session, and
 `watch` then falls back to herdr's status or the pane (`unknown` when neither
 exists). On herdr, `agent_status` joins the evidence, so a Pi session is
 classified on tmux and herdr alike.
+
+## Session context — `.pi/extensions/nogging-context.ts`
+
+A Pi session starts with the project context a Claude or Codex session gets.
+`session launch` loads the context extension after the lifecycle extension, and
+standalone Pi discovers it in a trusted project. It does three things:
+
+- **Beads priming.** In a Beads workspace it runs `bd prime` when a session
+  starts (also on resume, `/reload`, `/new` and `/fork`) and again after each
+  compaction, bounded to 10 seconds and 32 KiB of output. The output reaches
+  the model as one hidden custom message at the start of the next run, or within
+  the current run when the compaction happened inside it. Every request carries
+  only the newest copy, so priming again replaces the old message instead of
+  stacking. A failing, slow or missing `bd` adds nothing and never holds the
+  session up longer than the bound.
+- **Rules for every path.** A `.claude/rules/*.md` without `paths:` frontmatter
+  is given together with the Beads priming.
+- **Path rules.** A rule with `paths:` globs (for example `openspec/**`) is
+  appended to the result of the first `read`, `edit` or `write` whose path,
+  taken from the checkout root, matches; once per session, and once more after
+  each compaction. A call the guard blocks has no result, so the rule waits for
+  the next matching call.
+
+It is inert in a Pi started by a Claude or Codex session (`NOGG_SESSION_AGENT`
+set to another runtime) and in a specialist child. It keeps no process-global
+"already loaded" marker, starts nothing before `session_start` and stops a
+running `bd prime` in `session_shutdown`, so after `/reload` exactly one priming
+is active. A missing file only warns at launch: the session then runs unprimed.
 
 ## The guard extension — `.pi/extensions/nogging-guard.ts`
 

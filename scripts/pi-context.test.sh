@@ -4,6 +4,8 @@
 # 1. small (Node): .pi/extensions/nogging-context.ts primes Beads at start, after
 #    compaction and after a reload, appends path rules, bounds `bd prime` and is
 #    inert where it must be (scripts/pi-context.test.mjs, fake pi and stub bd).
+# 2. medium (stub pi): scripts/session-launch loads the context extension after
+#    the lifecycle extension and only warns when it is missing.
 #
 # Offline: no real pi, bd, model or network. Like floor-parity.test.sh, the Node
 # step prints a SKIP line where node cannot strip types, and fails under CI.
@@ -41,6 +43,44 @@ else
     cat "$work/node.out"
     bad "context extension tests failed"
   fi
+fi
+
+# --- 2. the launcher loads it -------------------------------------------------
+mkdir -p "$work/bin"
+cat >"$work/bin/pi" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+json.dump(sys.argv[1:], open(os.environ["PI_ARGV"], "w"))
+STUB
+chmod +x "$work/bin/pi"
+export PI_ARGV="$work/pi-argv.json"
+launch() { # <checkout> -> stderr in $work/err, argv in $PI_ARGV
+  rm -f "$PI_ARGV"
+  PATH="$work/bin:$PATH" "$root/scripts/session-launch" --agent pi --cwd "$1" --bead SPEC-ctx >/dev/null 2>"$work/err"
+}
+argv_has() { python3 - "$PI_ARGV" "$@" <<'PY'
+import json, sys
+argv, wanted = json.load(open(sys.argv[1])), sys.argv[2:]
+exts = [argv[i + 1] for i, a in enumerate(argv) if a == "--extension"]
+sys.exit(0 if exts == wanted else 1)
+PY
+}
+co="$work/checkout"
+mkdir -p "$co/.pi/extensions"
+cp "$root/.pi/extensions/nogging-guard.ts" "$root/.pi/extensions/nogging-lifecycle.ts" \
+   "$root/.pi/extensions/nogging-context.ts" "$co/.pi/extensions/"
+ext="$co/.pi/extensions"
+if launch "$co" && argv_has "$ext/nogging-guard.ts" "$ext/nogging-lifecycle.ts" "$ext/nogging-context.ts"; then
+  ok "the launcher loads the context extension once, after the lifecycle extension"
+else
+  bad "context extension not passed as expected: $(cat "$PI_ARGV" 2>/dev/null) $(cat "$work/err")"
+fi
+rm "$ext/nogging-context.ts"
+if launch "$co" && argv_has "$ext/nogging-guard.ts" "$ext/nogging-lifecycle.ts" \
+    && grep -qF "Pi context extension is missing: $ext/nogging-context.ts" "$work/err"; then
+  ok "a missing context extension only warns"
+else
+  bad "a missing context extension did not just warn: $(cat "$work/err")"
 fi
 
 [[ $fail -eq 0 ]] && echo "all pi-context checks passed"
