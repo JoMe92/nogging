@@ -17,6 +17,7 @@ and GitHub Releases for that history.
   live state no longer decides the status, and a running session is never listed `done` from its
   record alone (a working Lead whose backend did not answer was shown `done`); `nogg api session`
   adds `signal_is_current`. (SPEC-nonu)
+
 ### Added
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
