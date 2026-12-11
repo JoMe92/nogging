@@ -99,10 +99,11 @@ def try_acquire(root, count, stage):
     return None
 
 
-def holders(root, count):
-    """The stages holding slots right now, in slot order; `unknown` for a holder
-    that wrote no valid name."""
-    stages = []
+def held_slots(root, count):
+    """The slots held right now, in slot order: `{"slot", "stage", "since"}` with
+    `since` the epoch seconds the holder took it (the stage write stamps the file);
+    `unknown` for a holder that wrote no valid name. Only reads."""
+    held = []
     for number in range(1, count + 1):
         try:
             fd = os.open(f"{root}/slot.{number}", os.O_RDONLY | os.O_NOFOLLOW)
@@ -113,12 +114,36 @@ def holders(root, count):
                 fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 name = os.read(fd, 64).decode("ascii", "replace")
-                stages.append(name if STAGE_RE.fullmatch(name) else "unknown")
+                held.append({"slot": number, "stage": name if STAGE_RE.fullmatch(name) else "unknown",
+                             "since": os.fstat(fd).st_mtime})
             except OSError:
                 continue
         finally:
             os.close(fd)
-    return stages
+    return held
+
+
+def holders(root, count):
+    """The stages holding slots right now, in slot order; `unknown` for a holder
+    that wrote no valid name."""
+    return [slot["stage"] for slot in held_slots(root, count)]
+
+
+def readable(root):
+    """True when `root` is the private slot directory of this user, False when it
+    does not exist yet (no run has taken a slot). Only reads: unlike `prepare` it
+    creates nothing, and raises SlotsUnusable for a directory it would refuse."""
+    try:
+        info = os.lstat(root)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise SlotsUnusable(f"cannot read {root}: {exc.strerror}") from exc
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise SlotsUnusable(f"{root} is not a private directory of this user")
+    if not os.access(root, os.R_OK | os.X_OK):
+        raise SlotsUnusable(f"cannot read {root}")
+    return True
 
 
 QUEUE = "queue"
@@ -168,8 +193,8 @@ def leave_queue(root, fd, ticket):
     os.close(fd)
 
 
-def _alive(path):
-    """True while a waiter holds the ticket at `path`; a dead one's ticket is removed."""
+def _held(path):
+    """True while a waiter holds the ticket at `path`. Only reads."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
@@ -177,17 +202,36 @@ def _alive(path):
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
-        os.close(fd)
         return True
     except OSError:
-        os.close(fd)
         return False
+    finally:
+        os.close(fd)
+    return False
+
+
+def _alive(path):
+    """True while a waiter holds the ticket at `path`; a dead one's ticket is removed."""
+    if _held(path):
+        return True
     try:
         os.unlink(path)
     except OSError:
         pass
-    os.close(fd)
     return False
+
+
+def waiting(root):
+    """How many runs wait in the queue right now. Only reads: a dead waiter's
+    ticket is not counted and is left for a waiting run's `position` to remove."""
+    queue = f"{root}/{QUEUE}"
+    try:
+        names = os.listdir(queue)
+    except FileNotFoundError:
+        return 0
+    except OSError as exc:
+        raise SlotsUnusable(f"cannot read {queue}: {exc.strerror}") from exc
+    return sum(1 for name in names if not name.startswith(".") and _held(f"{queue}/{name}"))
 
 
 def position(root, ticket):
