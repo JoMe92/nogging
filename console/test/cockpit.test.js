@@ -41,16 +41,16 @@ test('The Overview keeps its content', () => {
 });
 
 test('An unknown sub-page is not found', () => {
-  for (const hash of ['#/cockpit/unknown', '#/cockpit/today', '#/cockpit/usage', '#/cockpit/', '#/cockpit/a/b', '#/cockpit/%3Cimg%3E', '#/cockpit/..']) {
+  for (const hash of ['#/cockpit/unknown', '#/cockpit/today', '#/cockpit/delivery', '#/cockpit/', '#/cockpit/a/b', '#/cockpit/%3Cimg%3E', '#/cockpit/..']) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);
   }
 });
 
 test('The submenu lists only the landed sub-pages and marks the open one', () => {
-  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.label), ['Today']);
+  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.label), ['Today', 'Usage']);
   const menu = cockpitMenu('today');
   const links = findAll(menu, (n) => n.tag === 'a');
-  assert.deepEqual(links.map(textOf), ['Today']);
+  assert.deepEqual(links.map(textOf), ['Today', 'Usage']);
   assert.equal(links[0].getAttribute('href'), '#/cockpit');
   assert.equal(links[0].getAttribute('aria-current'), 'page');
   assert.ok(hasClass(menu, 'ds-tabs'), 'it is the shared submenu component');

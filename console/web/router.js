@@ -27,6 +27,7 @@ const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
  */
 export const COCKPIT_PAGES = Object.freeze([
   { page: 'today', label: 'Today', href: '#/cockpit' },
+  { page: 'usage', label: 'Usage', href: '#/cockpit/usage' },
 ]);
 
 /** Whether a navigation entry is the current one: Settings is current on every Settings route. */
