@@ -467,6 +467,108 @@ PY
     check "packed install keeps user hooks and skills" \
       user_content_kept "user-first nogging-guard user-last nogging-observability"
 
+    # --- configurable agent routing in the packed install (TASK-RTG-006) ----
+    # Design Decision 11: init scaffolds `agent_routing_file` and writes no routing file,
+    # the package ships the routing module, an install without a routing file launches,
+    # records and lists as before for every agent, and with one it routes, pins and previews.
+    routing_rel=.nogging/agent-routing.json
+    check "packed init scaffolds agent_routing_file" \
+      node -e "process.exit(require('$packrepo/.nogging/config.json').agent_routing_file==='$routing_rel' ? 0 : 1)"
+    check "packed init writes no routing file" test ! -e "$packrepo/$routing_rel"
+    check "packed install ships the routing module" \
+      cmp -s "$root/scripts/lib/agent_routing.py" "$packrepo/scripts/lib/agent_routing.py"
+    if command -v python3 >/dev/null 2>&1; then
+      rt="$work/routing"; mkdir -p "$rt/bin" "$rt/home/.gemini/antigravity-cli" "$rt/tmux"
+      printf '{"toolPermission":"request-review"}\n' > "$rt/home/.gemini/antigravity-cli/settings.json"
+      cat > "$rt/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${BD_STUB_LOG:?}"
+case "${1:-}" in
+  show) printf '[{"id":"%s","title":"stub"}]\n' "${2:-}" ;;
+  dep) echo '[]' ;;
+  *) echo "stub bd: refusing $*" >&2; exit 1 ;;
+esac
+STUB
+      cat > "$rt/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == "-L" ]] && shift 2
+cmd="${1:-}"; shift || true
+printf '%s %s\n' "$cmd" "$*" >>"${TMUX_STUB_DIR:?}/calls.log"
+case "$cmd" in
+  new-session) a=("$@"); for i in "${!a[@]}"; do [[ "${a[i]}" == -s ]] && : >"$TMUX_STUB_DIR/live-${a[i+1]}"; done ;;
+  has-session) [[ -e "$TMUX_STUB_DIR/live-${2:-}" ]] || exit 1 ;;
+esac
+exit 0
+STUB
+      for stub in claude codex agy pi; do printf '#!/usr/bin/env bash\nexit 0\n' > "$rt/bin/$stub"; done
+      chmod +x "$rt"/bin/*
+      rt_nogg() { # <args...>: the installed CLI with stubbed bd, tmux and agent binaries
+        ( cd "$packrepo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED -u TMUX -u TMUX_PANE \
+            HOME="$rt/home" PATH="$rt/bin:$(dirname "$(command -v python3)"):/usr/bin:/bin" NOGGING_ROOT="$packrepo" \
+            BD_STUB_LOG="$rt/bd.log" TMUX_STUB_DIR="$rt/tmux" NOGG_LAUNCH_SETTLE_SECONDS=0 \
+            XDG_CACHE_HOME="$rt/cache" CODEX_HOME="$rt/codex" ./scripts/nogg "$@" )
+      }
+      rt_launch() { # <args...>: a Lead launch; output in $rt/out, exit code in $rt_rc
+        rt_rc=0; rt_nogg session launch --role lead --bead SPEC-route --cwd "$packrepo" --full-access "$@" \
+          >"$rt/out" 2>&1 || rt_rc=$?
+      }
+      rt_record() { # <dotted.path>: a field of the newest launch record, "missing" when absent
+        python3 - "$packrepo/.nogging/state/sessions" "$1" <<'PY'
+import glob, json, sys
+paths = [p for p in glob.glob(sys.argv[1] + "/*.json") if not p.endswith(".settings.json")]
+value = max((json.load(open(p)) for p in paths), key=lambda r: r["usage_started_at"])
+for part in sys.argv[2].split("."):
+    if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+        value = value[int(part)]
+    elif isinstance(value, dict) and part in value:
+        value = value[part]
+    else:
+        print("missing"); sys.exit()
+print(json.dumps(value))
+PY
+      }
+      for agent in claude codex pi antigravity; do
+        rt_launch --agent "$agent"
+        check "packed launch without a routing file: $agent launches" [ "$rt_rc" -eq 0 ]
+        check "packed launch without a routing file: $agent prints no routing line" \
+          bash -c '! grep -q "routing=" "$0"' "$rt/out"
+        check "packed launch without a routing file: $agent records no routing" \
+          [ "$(rt_record agent)" = "\"$agent\"" -a "$(rt_record routing)" = missing ]
+      done
+      check "packed session list without a routing file shows no route" \
+        bash -c '! grep -qF "route=" <<<"$0"' "$(rt_nogg session list 2>&1)"
+      check "packed route check without a routing file reports it absent" \
+        grep -qF "absent (no routing)" <<<"$(rt_nogg route check 2>&1)"
+
+      cat > "$packrepo/$routing_rel" <<'JSON'
+{"schema_version": 1, "roles": {"lead": [
+  {"agent": "pi", "backend": "tmux"}, {"agent": "codex", "backend": "tmux"}, {"agent": "claude", "backend": "tmux"}]}}
+JSON
+      routing_before=$(sha256sum < "$packrepo/$routing_rel")
+      check "packed route check accepts the routing file" grep -qF "is valid" <<<"$(rt_nogg route check 2>&1)"
+      rm "$rt/bin/pi"
+      rt_launch
+      check "packed routed launch takes the first entry whose binary is present" \
+        [ "$rt_rc" -eq 0 -a "$(rt_record agent)" = '"codex"' -a "$(rt_record routing.mode)" = '"routed"' \
+          -a "$(rt_record routing.chosen.index)" = 2 ]
+      check "packed routed launch prints its routing line" \
+        grep -qF "routing=lead#2 codex/tmux; skipped #1 pi/tmux: binary-missing" "$rt/out"
+      check "packed routed launch records the skipped entry and why" \
+        [ "$(rt_record routing.skipped.0.agent)" = '"pi"' -a "$(rt_record routing.skipped.0.reason)" = '"binary-missing"' ]
+      check "packed session list shows the route and the skipped cell" \
+        grep -qF "route=#2 skipped=#1:binary-missing" <<<"$(rt_nogg session list 2>&1)"
+      preview=$(rt_nogg route --role lead --bead SPEC-route 2>&1 || true)
+      check "packed route preview agrees with the launch" \
+        bash -c 'grep -q "route preview for lead: routed" <<<"$0" && grep -q "chosen: #2 codex/tmux" <<<"$0"' "$preview"
+      rt_launch --agent claude
+      check "packed pinned launch records the pin" \
+        [ "$rt_rc" -eq 0 -a "$(rt_record agent)" = '"claude"' -a "$(rt_record routing.mode)" = '"pinned"' \
+          -a "$(rt_record routing.chosen.index)" = 3 ]
+      check "packed routing file is left unchanged by routing" \
+        [ "$routing_before" = "$(sha256sum < "$packrepo/$routing_rel")" ]
+      rm -rf "$packrepo/.nogging/state/sessions"
+    fi
+
     # Every executable in the package installs executable (#263).
     not_exec=$(cd "$pkg" && node - "$packrepo" <<'NODE'
 const fs = require('fs');
@@ -592,9 +694,24 @@ NODE
     printf '\n# upstream next release\n' >> "$pkg2/.nogging/launch-prompts/orchestrator.md"
     printf '\n# local customisation\n' >> "$packrepo/.codex/rules/nogging.rules"
     rules_local=$(cat "$packrepo/.codex/rules/nogging.rules")
+    # An install from before routing has no agent_routing_file key. The next release changes
+    # the routing module, and update must still keep that config and the routing file as they are.
+    node -e "
+      const f='$packrepo/.nogging/config.json'; const d=require(f); delete d.agent_routing_file;
+      require('fs').writeFileSync(f, JSON.stringify(d,null,2)+'\n');"
+    config_before=$(sha256sum < "$packrepo/.nogging/config.json")
+    printf '\n# upstream next release\n' >> "$pkg2/scripts/lib/agent_routing.py"
     rc=0
     upd_out=$( cd "$packrepo" && node "$pkg2/bin/cli.js" update --no-systemd 2>&1 ) || rc=$?
     check "packed update over a modified file exits 0" [ "$rc" -eq 0 ]
+    check "packed update keeps a config without agent_routing_file unchanged" \
+      [ "$config_before" = "$(sha256sum < "$packrepo/.nogging/config.json")" ]
+    check "packed update leaves the routing file unchanged" \
+      [ "$routing_before" = "$(sha256sum < "$packrepo/$routing_rel")" ]
+    check "packed update ships the routing module" \
+      cmp -s "$pkg2/scripts/lib/agent_routing.py" "$packrepo/scripts/lib/agent_routing.py"
+    check "packed route check still reads the default routing file after update" \
+      grep -qF "is valid" <<<"$(rt_nogg route check 2>&1)"
     check "locally modified file is left unchanged" \
       [ "$rules_local" = "$(cat "$packrepo/.codex/rules/nogging.rules")" ]
     check "upstream content is written to .nogging-new" \

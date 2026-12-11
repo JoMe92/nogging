@@ -18,6 +18,11 @@ and GitHub Releases for that history.
   Console writes no file; the change lands through the Lead's pull request. A repeat returns the
   same Bead, a different value while one is open is refused (`settings_pending`), and `nogg api
   routing` lists the pending requests (`pending_settings`). (SPEC-vl9g)
+- The Roadmap shows the ready frontier and the flow: a flow line on top (Beads closed in 7 days,
+  tickets per stage, the oldest work in progress), and per change the counts, a "Ready now" line
+  and, for a waiting Bead, the Beads it waits for as links. `nogg api roadmap` adds `ready`,
+  `in_work`, `blocked`, `waiting` and `closed` per change, `ready` and `blockers` per task and a
+  `flow` section; no existing field changes. (SPEC-qg50)
 
 - The Console has one design system: shared tokens (feedback roles, type, radii, elevation, focus
   ring, motion that stops under reduced motion) and shared components with hover, focus, active,
@@ -90,6 +95,12 @@ and GitHub Releases for that history.
   unsigned acceptance reports and a diverged `develop`. The navigation shows the number of act-now
   items. It is read-only, backed by the new `nogg api attention`. The Overview moves, unchanged, to
   `#/overview`. (SPEC-bjpv)
+
+- The Cockpit has a "Discoveries" page (`#/cockpit/discoveries`). It lists the discoveries that wait
+  for the next planning session, blocking first, each with its Bead (linked to the ticket page),
+  change, age and the latest note as text, filterable by group and change, and says how many wait. It
+  is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
+  triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a

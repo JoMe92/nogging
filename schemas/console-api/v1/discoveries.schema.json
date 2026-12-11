@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api discoveries",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "items",
+        "total",
+        "counts",
+        "sections"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        },
+        "total": {
+          "type": "integer"
+        },
+        "counts": {
+          "type": "object",
+          "required": [
+            "blocked",
+            "open",
+            "closed"
+          ],
+          "properties": {
+            "blocked": {
+              "type": "integer"
+            },
+            "open": {
+              "type": "integer"
+            },
+            "closed": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "sections": {
+          "type": "object",
+          "required": [
+            "discoveries"
+          ],
+          "properties": {
+            "discoveries": {
+              "$ref": "#/$defs/section"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "section": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "ok"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "error"
+          ],
+          "properties": {
+            "state": {
+              "const": "unavailable"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "status",
+        "group",
+        "change",
+        "since",
+        "note",
+        "note_cut",
+        "target"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "group": {
+          "enum": [
+            "blocked",
+            "open",
+            "closed"
+          ]
+        },
+        "change": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note_cut": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "object",
+          "required": [
+            "kind",
+            "href"
+          ],
+          "properties": {
+            "kind": {
+              "const": "console"
+            },
+            "href": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

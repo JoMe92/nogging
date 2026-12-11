@@ -144,6 +144,20 @@ A failed read keeps the last good list, marked stale with its age; with no good 
 shows the error and the command to try. Every string is shown as text, and a link is followed only
 when it is a Console address of a page that exists.
 
+**Discoveries** (`#/cockpit/discoveries`) lists the discoveries that wait for the next planning
+session: the Beads with the `discovery` label that no planning session has acknowledged, the same
+ones `nogg discoveries` counts. They come in three groups, blocking first (the task cannot finish as
+specified), then open and in progress, then closed and awaiting planning review, oldest first inside
+a group. The page says in words how many wait, and how many in each group. A row shows the Bead (a
+link to its ticket page), its title, its change when it has one, how long it has been waiting and the
+latest part of its notes, at most 600 bytes, as text; a cut note starts with an ellipsis. Two
+filters, group and change, narrow the list; they are the only controls on the page. The page
+acknowledges, closes and edits nothing, and shows no owner or author. Triage stays with
+`/discovery-review` in a planning session (`nogg discoveries --ack`). When Beads cannot be read the
+page says so in words rather than showing "0 wait". The page asks the Console every 60 seconds, and
+the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
+browser.
+
 ## Overview
 
 The overview (`#/overview`) lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
@@ -341,7 +355,11 @@ reports: the changes with open tasks first, the done ones after them. Each chang
 its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
 with the Bead's status (a link to the ticket detail). The recently archived changes are listed
-last with their date. The Roadmap uses the shared cards, chips and states of the
+last with their date. A flow line on top shows the Beads closed in the last 7 days, the human
+tickets per stage ("2 tickets in work") and the oldest Bead in progress with its age. Under each open
+change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" line list the Beads
+that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
+blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
 [design system](console-design-system.md).
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
