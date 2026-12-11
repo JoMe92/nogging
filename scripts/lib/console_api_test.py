@@ -33,7 +33,7 @@ def validate_subset(value, schema, root):
     if expected:
         expected = [expected] if isinstance(expected, str) else expected
         matches = {"object": isinstance(value, dict), "array": isinstance(value, list),
-                   "string": isinstance(value, str), "integer": type(value) is int,
+                   "string": isinstance(value, str), "integer": type(value) is int, "number": type(value) in (int, float),
                    "boolean": type(value) is bool, "null": value is None}
         if not any(matches.get(kind, False) for kind in expected):
             return False
