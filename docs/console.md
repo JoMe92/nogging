@@ -418,8 +418,8 @@ last with their date. A flow line on top shows the Beads closed in the last 7 da
 tickets per stage ("2 tickets in work") and the oldest Bead in progress with its age. Under each open
 change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" line list the Beads
 that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
-blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
-[design system](console-design-system.md).
+blocking it. The list only shows; the one control of the page is moving a change in the order of work
+(below). It uses the shared cards, chips and states of the [design system](console-design-system.md).
 
 ### The order of work
 
@@ -432,8 +432,42 @@ waits on the Bead of B (with their task ids, and the Beads between them when the
 recorded step that a newer dependency contradicts keeps its place and carries a warning ("now waits on
 B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
 is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
-from it. The chart only shows, with no drag yet; a planner or the operator records a conflict in the
-terminal (`nogg roadmap conflict`, described under `roadmap` in the command reference).
+from it. A planner or the operator records a conflict in the terminal (`nogg roadmap conflict`,
+described under `roadmap` in the command reference); the Console shows conflicts and does not change
+them.
+
+### Changing the order
+
+The Product Owner moves a change to another step, or into a new step of its own:
+
+- **By drag.** Each item of the chart has a handle (⠿). Drag it with a mouse, a pen or a finger onto a
+  step to **join** it (the change then runs in parallel with that step's changes), or onto the gap
+  between two steps (shown while the drag runs) for a **new step** there. While you drag, the target
+  under the pointer is marked before you drop: allowed ("Drop to move c: New step after step 2"), or
+  not allowed with its reason, for example "c must not run in parallel with a: c depends on a
+  (SPEC-xxx (TASK-ID) waits on SPEC-yyy (TASK-ID))". Dropping on a target that is not allowed
+  sends nothing and says why; Escape ends a drag.
+- **By the "Move" menu.** Every item has a **Move** menu, which needs no drag and works by keyboard
+  and on a phone: "New step before step N", "Join step N" for every step, and "New step after step N"
+  for the last. A choice that would change nothing is left out; a choice that is not allowed is
+  disabled with its reason under it.
+
+A move is not allowed when the change would share a step with a change it depends on, a change that
+depends on it, or a change it has a recorded conflict with (`must_not_run_in_parallel`), or when it
+would come before a change it depends on or after a change that depends on it
+(`would_run_before_prerequisite`). The browser checks this from the dependencies and conflicts it
+already shows; the move itself runs the named action `ticket.roadmap`, and `nogg ticket roadmap`
+checks it again against the Beads of that moment, so it is the rule. While a move runs, every Move
+control is disabled and the moving one says "Moving…"; one move runs at a time. The answer is a
+notice above the steps: the new place, or the refusal's reason. When someone else changed the plan
+since the page read it (`plan_changed`), the move is refused, the page reads the order again and
+shows the newer one, and you move again if you still want to. Every ended move reads the roadmap
+again. A move needs no confirmation: it starts nothing, and the next move undoes it.
+
+An allowed move records the order as the chart shows it, with the move applied, in the one plan
+record: every open change gets its step there and the plan version rises by one. So after the first
+move no change is "Suggested" any more; a change that opens later is suggested until it is moved. No
+Bead of a change is written, and no person is stored.
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
@@ -548,8 +582,9 @@ A state-changing request is a **named action**, never a generic command: the nam
 `ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan),
 `ticket.create` (create a human ticket), `ticket.move` (set a ticket aside, bring it back, drop or
 reopen it), `ticket.order` (place it in its column, set its priority), `ticket.accept` and
-`ticket.reject` (judge a ticket's result), and `ticket.rework` (send a rejected result back to the
-Leads). Each one runs through the same frame:
+`ticket.reject` (judge a ticket's result), `ticket.rework` (send a rejected result back to the
+Leads), `ticket.settings` (request a model or effort change) and `ticket.roadmap` (move a change in
+the Roadmap's order of work). Each one runs through the same frame:
 
 1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
@@ -582,6 +617,7 @@ also needs `idempotency_key`, a lower-case UUID.
 | `ticket.accept` | required | none |
 | `ticket.reject` | required | `note` (required, 1 to 4096 bytes of UTF-8, not only spaces) |
 | `ticket.rework` | required | none |
+| `ticket.roadmap` | none | `change` (required, kebab case, at most 120 characters), `placement` (required: `join`, `before` or `after`), `step` (required, an integer from 1 to 10000), `version` (required, the plan version read, an integer from 0) |
 
 The Console's checks keep junk out of a grant; `nogg ticket` checks the fields again and is the
 rule (`bad_field` names the field it refused).
