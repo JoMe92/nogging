@@ -38,6 +38,12 @@ and GitHub Releases for that history.
   planner `ticket-<id>-r<N>` for a rejected linked ticket without quoting the note, and the new
   `nogg ticket rework` (action `ticket.rework`) makes one rework Bead per rejection round with the
   note as quoted data and starts one Lead on it within `console.max_leads`. (SPEC-fg1g)
+- Console board actions, complete: a packed install refuses `nogg ticket create` without a grant
+  (`not_allowed`) and serves a logged-in session a Board with the "New ticket" form
+  (`scripts/packed-console.test.sh`); README.md, the docs index and the guides link the new
+  Console headings; the Console section of `docs/security-model.md` drops its stale "Not yet in
+  place" note for a pointer to "Console actions"; an unsigned live acceptance is recorded in
+  `docs/acceptance/2026-12-11-console-board-actions.md`. (SPEC-v0it)
 
 ## [3.8.0] - 2026-12-11
 

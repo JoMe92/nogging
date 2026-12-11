@@ -44,12 +44,16 @@ require(".nogging/launch-prompts/orchestrator.md", *console_rules,
         "./scripts/nogg dashboard pair", "start a network bind, with `--bind` or any other way",
         "the rule against installing a persistent service to make a launch succeed still holds")
 # The Console section of the security model states the orchestrator trade-off and the
-# missing state deny plainly (PR 482 review).
+# limits of the Console-state fence plainly (PR 482 review); the "Not yet in place" note it
+# carried before the fence shipped is gone (console-board-actions TASK-BRD-005).
 require("docs/security-model.md", "The Orchestration Agent: caller class `orchestrator`",
         "a compromised orchestrator session", "every descendant of the orchestrator's session process",
-        "prompt rule, not a technical one", "Not yet in place: agents are not kept out of the Console state",
-        "do not treat the Console secret as hidden from agents",
-        "no state-changing Console action may ship before that deny is merged")
+        "prompt rule, not a technical one", "[Console actions](#console-actions)",
+        "A file-tool fence around the Console state, not a wall",
+        "do not treat the secret as hidden from a session that can run shell commands",
+        "A trusted Codex is not fenced from the Console state at all: residual risk")
+if "not yet in place" in text("docs/security-model.md").casefold():
+    bad.append("docs/security-model.md: still holds the stale 'Not yet in place' Console-state note")
 require(".claude/commands/orchestrate.md", *console_rules, "never reads the Console secret or a code file",
         "leaves no `nogg console` process running", "./scripts/nogg dashboard pair",
         "dashboard rules above are unchanged")
