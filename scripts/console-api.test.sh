@@ -11,6 +11,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_usage_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_delivery_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_health_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -553,3 +554,77 @@ PY
   [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)" == "$before" ]]
 )
 echo "ok   - nogg api usage: schema, unknown is not zero, nothing probed, repository unchanged"
+# `nogg api health` in a temporary repository (TASK-CKP-002): one valid document whose sections
+# answer from local state (a failed nightly run, a pause, a diverged develop, the time of the last
+# fetch), with a stub `git` that refuses any fetch. No test-slot directory is created, no network
+# is used and nothing in the repository, its Git directory included, changes.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/chealth.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/.nogging/state/testing" "$work/bin"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  real_git="$(command -v git)"
+  printf '#!/usr/bin/env bash\necho "$*" >>"$STUB_LOG"\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "refused: $*" >>"$STUB_LOG"; exit 9 ;; esac\nexec %q "$@"\n' "$real_git" >"$work/bin/git"
+  chmod +x "$work/bin/git"
+  g() { "$real_git" -C "$work" -c user.name=t -c user.email=t@example.invalid "$@"; }
+  g init -q -b develop
+  g commit -q --allow-empty -m base
+  g commit -q --allow-empty -m mine
+  g checkout -q -b other HEAD~1
+  g commit -q --allow-empty -m theirs
+  g update-ref refs/remotes/origin/develop HEAD
+  g checkout -q develop
+  : >"$work/.git/FETCH_HEAD"
+  touch -d '2026-12-11T10:30:00Z' "$work/.git/FETCH_HEAD"
+  PYTHONDONTWRITEBYTECODE=1 python3 - "$here/lib" "$work" <<'PY'
+import json, sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import session_pause, testing_nightly
+work, now = Path(sys.argv[2]), datetime.now(timezone.utc)
+session_pause.write(work / ".nogging/state/pause.json",
+                    session_pause.begin(None, now + timedelta(days=2), [], "operator", now - timedelta(hours=1)))
+record = testing_nightly.build_record(run_id="n1", at="2026-12-11T05:00:00Z", status="failed",
+                                      head="0123456789abcdef0123", seconds=60)
+(work / ".nogging/state/testing" / testing_nightly.RECORD_FILE).write_text(json.dumps(record))
+PY
+  export STUB_LOG="$work/bin/git.log" NOGG_TEST_SLOT_ROOT="$work/slots" PATH="$work/bin:$PATH"
+  state() { (cd "$work" && find . -path ./bin -prune -o -type f -print | sort | xargs sha256sum); }
+  before="$(state)"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api health)"
+  python3 - "$here" "$out" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/health.schema.json").read_text())
+doc = json.loads(sys.argv[2])
+assert "error" not in doc and helpers.validate_subset(doc, schema, schema), sys.argv[2]
+sections = doc["data"]["sections"]
+assert all(section["state"] == "ok" for section in sections.values()), sections
+tests = sections["tests"]
+assert (tests["held"], tests["queue"], tests["slots"]) == ([], 0, 2), tests
+assert tests["nightly"] == {"status": "failed", "at": "2026-12-11T05:00:00Z", "head": "0123456789ab"}, tests
+assert tests["level"] == "watch", tests
+assert sections["pause"]["paused"] is True and sections["pause"]["until"], sections["pause"]
+assert "operator" not in sys.argv[2], "who set the pause is left out"
+sync = sections["sync"]
+assert (sync["ahead"], sync["behind"], sync["level"], sync["fetched_at"]) == (1, 1, "watch", "2026-12-11T10:30:00Z"), sync
+assert sections["sessions"]["running"] == 0 and sections["loops"]["total"] == 0, sections
+PY
+  ! grep -q '^refused' "$work/bin/git.log"
+  [[ ! -e "$work/slots" ]]
+  [[ "$(state)" == "$before" ]]
+)
+echo "ok   - nogg api health: schema, sections from local state, no fetch, no slot directory, repository unchanged"
