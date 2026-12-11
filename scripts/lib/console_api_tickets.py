@@ -320,7 +320,7 @@ def raw_reviews(bead: dict) -> list[dict]:
         raw = [raw]
     if not isinstance(raw, list):
         return []
-    return [item for item in raw if isinstance(item, dict) and item.get("verdict") in VERDICTS][:REVIEW_ROUNDS_MAX]
+    return [item for item in raw if isinstance(item, dict) and item.get("verdict") in VERDICTS][-REVIEW_ROUNDS_MAX:]
 
 
 def latest_review(bead: dict) -> dict | None:
