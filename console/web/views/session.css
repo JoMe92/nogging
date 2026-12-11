@@ -16,6 +16,16 @@
 .detail-fields dt { color: var(--text-2); }
 .detail-fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
+.detail-history-pane {
+  height: min(30vh, 14rem);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
 .detail-history { margin: 0; padding-left: var(--space-5); }
 .detail-history li { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 .history-count { color: var(--text-2); }

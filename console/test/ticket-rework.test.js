@@ -246,7 +246,7 @@ test("the progress panel's rework row", () => {
     [['SPEC-e001', 'task progress-bead'], ['SPEC-rw01', 'task progress-bead progress-rework']]);
   assert.ok(textOf(rows[1]).includes('rework'));
   assert.ok(textOf(rows[1]).includes('lead-rw'), 'the rework row shows its Lead');
-  assert.ok(textOf(rows[1]).includes('live · working'), 'and its live status');
+  assert.ok(textOf(rows[1]).includes('running · working'), 'and its live status');
 });
 
 test('A release does not launch rework: Start next ready tasks does not count a rework Bead', () => {

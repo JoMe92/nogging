@@ -2,6 +2,7 @@
 // "Hand to planner" is offered, what its confirmation says, how an action's progress reads, and
 // the plan panel (planner sessions with live status, the linked change and its tasks). No DOM
 // here, so the node tests run it directly; the view puts every string in as text.
+import { isActive, stateText } from './format.js';
 import { plainText, taskLine } from './ticket-format.js';
 
 /** The stages at which a human ticket can be handed to a planner. */
@@ -104,8 +105,8 @@ export function planPanel(ticket) {
     const s = asObject(p);
     return {
       name: plainText(String(s.name ?? ''), 120),
-      status: plainText(String(s.status ?? s.lifecycle_state ?? 'unknown'), 40),
-      live: ['starting', 'running', 'idle'].includes(s.lifecycle_state),
+      status: plainText(stateText(s), 80),
+      live: isActive(s),
       started: typeof s.started_at === 'string' ? plainText(s.started_at, 40) : '',
       ended: typeof s.ended_at === 'string' ? plainText(s.ended_at, 40) : '',
     };

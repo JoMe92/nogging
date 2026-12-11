@@ -78,7 +78,7 @@ test('The button follows the stage', () => {
   // At `planning` the planner's live status is shown instead.
   const planning = planSection(ticket('planning', { plan: { planners: [planner], tasks: [] } }));
   assert.match(texts(planning), /sf-planning-ticket-spec-ab12-tmux/);
-  assert.match(texts(planning), /live · working/);
+  assert.match(texts(planning), /running · working/);
 });
 
 test('the plan panel shows the linked change and its tasks', () => {

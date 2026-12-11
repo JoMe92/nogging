@@ -1,4 +1,4 @@
-// A session's detail view at #/session/<name>: the live status first, the latest signal, the
+// A session's detail view at #/session/<name>: the state and its note first, the latest signal, the
 // recent output in a pane that scrolls on its own, then the fields and the compact lifecycle,
 // from /api/v1/sessions/<name> and /output. While the session runs and the page is visible the
 // view reads again every 10 s (one read at a time); Pause stops that, Refresh reads now, and it
@@ -8,8 +8,8 @@ import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import { button, card, chip, errorState, notice, pageHeading, setBusy, time } from '../components.js';
 import {
-  REFRESH_MS, atBottom, collapseLifecycle, createRefresher, describeTime, harnessBadge, isActive, knownStatus,
-  modelText, nextScrollTop, signalSummary, statusText, workId,
+  REFRESH_MS, atBottom, collapseLifecycle, createRefresher, describeTime, harnessBadge, isActive, modelText,
+  nextScrollTop, signalSummary, stateColour, stateText, statusText, workId,
 } from '../format.js';
 
 /** The label and value of every field the detail lists, in order; absent values are skipped.
@@ -22,7 +22,7 @@ export function detailFields(session, nowMs, timeZone) {
     return { value: time.age ? `${time.text} (${time.age})` : time.text, iso: time.full };
   };
   return [
-    ['Status', { value: statusText(session) }],
+    ['State', { value: statusText(session, { nowMs }) }],
     ['Role', { value: session.role }],
     ['Group', { value: session.group }],
     ['Specialist of', { value: session.parent }],
@@ -77,7 +77,10 @@ function historyList(history, nowMs, showAll, onShowAll) {
   return el('div', null,
     hidden > 0 ? el('p', { class: 'detail-none' }, `${hidden} earlier ${hidden === 1 ? 'line is' : 'lines are'} not shown. `,
       button({ label: 'Show all', variant: 'quiet', on: { click: onShowAll } })) : null,
-    el('ol', { class: 'detail-history' }, items));
+    // A fixed-height pane that scrolls on its own, so a long lifecycle never grows the page; it
+    // opens on the newest line (the caller scrolls it to its end after it is in the page).
+    el('div', { class: 'detail-history-pane', tabindex: '0', role: 'region', 'aria-label': 'Lifecycle lines, newest last' },
+      el('ol', { class: 'detail-history' }, items)));
 }
 
 function signalBlock(summary, nowMs) {
@@ -108,7 +111,7 @@ registerView('session', {
     const detailBox = el('div', { class: 'detail-rest' });
     const body = el('div', { class: 'detail-body' }, headline, signalBox, outputBox, detailBox);
     container.append(
-      el('p', { class: 'detail-back' }, el('a', { href: '#/overview' }, '← Overview')),
+      el('p', { class: 'detail-back' }, el('a', { href: '#/agents' }, '← Agents')),
       pageHeading(name, { actions: [pause, refresh] }),
       status, body);
 
@@ -149,10 +152,13 @@ registerView('session', {
       const session = detail.data.session;
       const badge = harnessBadge(session.harness);
       active = isActive(session);
+      // The age of the signal belongs to the note only while that signal decides the status.
+      const latestSignal = detail.data.signal_is_current ? detail.data.latest_signal : null;
+      const signalAt = latestSignal?.timestamp ?? null;
       clear(headline);
       headline.append(el('p', { class: 'detail-lead' },
         chip({ kind: 'agent', value: badge.key, text: badge.label }), ' ',
-        chip({ kind: 'status', value: knownStatus(session.status), text: statusText(session) })));
+        chip({ kind: 'status', value: stateColour(session), text: stateText(session, { nowMs, signalAt }) })));
       signalBox.hidden = false;
       const signalBody = signalBox.querySelector('.detail-signal-body');
       clear(signalBody);
@@ -167,6 +173,8 @@ registerView('session', {
           })),
         el('section', { class: 'detail-section', 'aria-labelledby': 'detail-fields-title' },
           el('h2', { id: 'detail-fields-title' }, 'Fields'), fieldsList(session, nowMs)));
+      const pane = detailBox.querySelector('.detail-history-pane');
+      if (pane) pane.scrollTop = pane.scrollHeight;
     };
 
     const note = () => {

@@ -70,7 +70,7 @@ function fieldsList(ticket) {
 function plannerItem(planner) {
   return el('li', { class: 'related' },
     el('span', { class: 'plan-session' }, planner.name), ' ',
-    chip({ kind: 'live', value: planner.live ? 'live' : 'ended', text: planner.live ? `live · ${planner.status}` : planner.status }),
+    chip({ kind: 'live', value: planner.live ? 'live' : 'ended', text: planner.status }),
     planner.started ? el('span', { class: 'related-title' }, ` started ${planner.started}`) : null);
 }
 
@@ -151,7 +151,7 @@ export function resultsSection(ticket) {
 function leadItem(session) {
   return el('li', { class: 'progress-session' },
     el('span', { class: 'plan-session' }, session.name), ' ',
-    chip({ kind: 'live', value: session.live ? 'live' : 'ended', text: session.live ? `live · ${session.status}` : session.status }));
+    chip({ kind: 'live', value: session.live ? 'live' : 'ended', text: session.status }));
 }
 
 function progressItem(row, rework = false) {

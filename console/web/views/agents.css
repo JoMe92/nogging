@@ -1,4 +1,4 @@
-/* The overview: layout only. Groups of cards, one column on a phone, more columns when there is room.
+/* The Agents page: layout only. Groups of cards, one column on a phone, more columns when there is room.
    Cards, chips, badges, the notice and the states are the shared components (css/components.css). */
 
 .freshness { margin: 0 0 var(--space-4); color: var(--text-2); font-size: var(--type-2); }
@@ -32,3 +32,5 @@ a.card-name { display: inline-block; min-height: var(--target); line-height: var
 
 @media (min-width: 640px) { .cards { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+
+.group-ended-count { color: var(--text-2); font-size: var(--type-2); font-weight: var(--weight-regular, 400); }

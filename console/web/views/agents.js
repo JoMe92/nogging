@@ -1,5 +1,5 @@
-// The Overview: every agent grouped by Orchestrator, Planning, Execution and Loops, plus the
-// agents Nogging does not manage. It follows the live stream (live.js) and applies each change
+// The Agents page (`#/agents`, also `#/overview`): every session grouped by Orchestrator, Planning,
+// Execution and Loops, plus the agents Nogging does not manage. The only page that lists or counts sessions. It follows the live stream (live.js) and applies each change
 // without a reload; while the stream is not flowing it reads /api/v1/sessions every 15 seconds
 // instead. The server answers from its own single refresher or its single watcher, so a
 // browser never causes a process. Every agent string goes in as text (dom.js), never as markup.
@@ -8,22 +8,22 @@ import { createLiveClient } from '../live.js';
 import { el, clear } from '../dom.js';
 import { badge, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading } from '../components.js';
 import {
-  formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, modelText, sessionHref, statusLabel, statusText, workId,
+  countText, formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, modelText, sessionHref, sessionState,
+  stateColour, stateText, workId,
 } from '../format.js';
 
 export const POLL_MS = 15_000;
 
-/** The status of a card: a chip with the status, then the rest of the line ("resets 14:30 · rollout"). */
-function statusLine(session) {
-  const text = statusText(session);
-  const label = statusLabel(session.status);
+/** The state of a card: a chip with the state word, then the note ("idle · needs input"). */
+function statusLine(session, nowMs) {
+  const word = sessionState(session);
   return el('p', { class: 'card-status' },
-    chip({ kind: 'status', value: knownStatus(session.status), text: label }), text.slice(label.length));
+    chip({ kind: 'status', value: stateColour(session), text: word }), stateText(session, { nowMs }).slice(word.length));
 }
 
 function card(session, nowMs, { nested = false } = {}) {
   const harness = harnessBadge(session.harness);
-  const ended = Boolean(session.ended_at);
+  const ended = sessionState(session) === 'ended';
   const age = formatAge(ended ? session.ended_at : session.started_at, nowMs);
   const facts = [
     session.backend ? `on ${session.backend}` : null,
@@ -34,7 +34,7 @@ function card(session, nowMs, { nested = false } = {}) {
     el('div', { class: 'card-head' },
       el('a', { class: 'card-name', href: sessionHref(session.name) }, session.name ?? '(unnamed)'),
       chip({ kind: 'agent', value: harness.key, text: harness.label })),
-    statusLine(session),
+    statusLine(session, nowMs),
     modelText(session) ? el('p', { class: 'card-model' }, modelText(session)) : null,
     el('p', { class: 'card-facts' }, facts.join(' · ')));
 }
@@ -52,7 +52,8 @@ function activeCard({ session, children }, nowMs) {
 function group(entry, nowMs) {
   return el('section', { class: 'group', 'aria-labelledby': `group-${entry.key}` },
     el('h2', { id: `group-${entry.key}`, class: 'group-title' }, entry.title,
-      badge(entry.count)),
+      chip({ kind: 'neutral', text: countText(entry) }),
+      entry.endedCount > 0 ? el('span', { class: 'group-ended-count' }, `${entry.endedCount} ended`) : null),
     entry.active.length === 0 && entry.ended.length === 0
       ? el('p', { class: 'group-empty' }, 'None.')
       : el('div', { class: 'cards' }, entry.active.map((item) => activeCard(item, nowMs))),
@@ -88,8 +89,8 @@ export function freshness(answer, nowMs) {
   return parts.join(' · ');
 }
 
-/** The whole overview for one answer of /api/v1/sessions. */
-export function overviewNodes(answer, nowMs) {
+/** The whole Agents page for one answer of /api/v1/sessions. */
+export function agentsNodes(answer, nowMs) {
   if (answer.error && !answer.data) {
     return [errorState({
       title: 'The session list is not available',
@@ -113,10 +114,10 @@ export function overviewNodes(answer, nowMs) {
 
 let stopPolling = null;
 
-registerView('overview', {
-  title: 'Overview',
+registerView('agents', {
+  title: 'Agents',
   render(container) {
-    const body = el('div', { class: 'overview' });
+    const body = el('div', { class: 'agents' });
     const banner = notice({ kind: 'warning', class: 'live-banner', hidden: '' },
       el('p', null, 'Live updates have stopped arriving. This list may be out of date; the Console is reconnecting.'));
     container.append(pageHeading('Agents'), banner, body);
@@ -133,7 +134,7 @@ registerView('overview', {
         body.appendChild(loadingState({ title: 'Loading…', text: 'Reading the session list.' }));
         return;
       }
-      body.append(...overviewNodes(answer, Date.now()));
+      body.append(...agentsNodes(answer, Date.now()));
     };
     const load = async () => {
       if (closed || document.hidden || flowing) return;

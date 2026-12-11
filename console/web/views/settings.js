@@ -2,7 +2,7 @@
 // tier" shows the model and effort of each harness and tier with where each comes from, the one
 // editing control of the area (the settings request form of Decision 3, which runs the named
 // action `ticket.settings` after a confirmation and writes no file) and the pending requests; "Routing"
-// the routing order, the file status and what each running session uses; "Defaults" the default
+// the routing order and the file status (no session is listed here: the Agents page lists them); "Defaults" the default
 // harness and backend, the Lead cap and the Lead access. It reads /api/v1/routing (and the board
 // answer for the two Console settings), which the server answers from cached refreshers, so a
 // browser causes no process. Every string from an answer goes in as text (dom.js); the pure model
@@ -23,7 +23,7 @@ import {
   requestOutcome,
 } from '../settings-request.js';
 import {
-  SETTINGS_PAGES, defaultsRows, fileSummary, modelTable, overrideSummary, roleRows, sessionRows,
+  SETTINGS_PAGES, defaultsRows, fileSummary, modelTable, overrideSummary, roleRows,
 } from '../settings-model.js';
 
 export const POLL_MS = 30_000;
@@ -197,14 +197,9 @@ function routingPage(data) {
         String(e.position), badge(e.agent), e.backend, e.tiers, e.models || '—', e.allow || '—', e.onUnknown || '—', e.note || '—',
       ])));
   }
-  const sessions = sessionRows(data.sessions);
   return [
     section('settings-routing', 'Routing order',
       el('p', { class: summary.kind === 'invalid' ? 'freshness freshness-stale' : 'freshness' }, summary.text), body),
-    section('settings-sessions', 'What each running session uses', sessions.length === 0
-      ? emptyState({ title: 'No running session', text: 'No session is running. A session appears here with the model and tier its record holds.' })
-      : table('What each running session uses', ['Session', 'Harness', 'Model', 'Tier', 'Profile'],
-        sessions.map((r) => [el('a', { href: sessionHref(r.name) }, r.name), badge(r.harness), r.model, r.tier, r.profile]), true)),
   ];
 }
 
