@@ -415,8 +415,8 @@ An email address typed into the text is stored as typed, because Beads is privat
 as `<address>` on every read.
 
 At a terminal the operator gives the same fields as flags: `nogg ticket create --title <t>
-[--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]` (see
-[Commands](commands.md#ticket)).
+[--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]`; `nogg ticket create
+--help` lists them.
 
 ## Planning a ticket
 
