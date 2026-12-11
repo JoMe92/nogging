@@ -17,6 +17,12 @@ and GitHub Releases for that history.
   the Overview use them, and a stylesheet scan keeps view stylesheets to layout. What each page
   reads, says and does is unchanged. (SPEC-jl9o)
 
+- The Board, the Roadmap and the ticket page with all its forms use the shared Console components:
+  the Board tabs, filters, "New ticket" form, card controls and chips, every ticket form and
+  status chip, and the empty, waiting and failed states. Their stylesheets keep layout only, and a
+  control whose action runs now says so. What each page reads, says and does is unchanged.
+  (SPEC-z45k)
+
 - The Console has a Settings area with the sub-pages "Models per tier", "Routing" and "Defaults"
   (`#/settings`, `#/settings/models|routing|defaults`). The Agents page moves into it, and
   `#/agents` still opens Routing; the navigation is Overview, Board, Roadmap, Settings. A model or

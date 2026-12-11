@@ -223,7 +223,9 @@ The Board opens on **human tickets** only: Beads that carry no `openspec:task:` 
 `openspec:followup` label. The kind filter also offers execution Beads and all. The other filters
 narrow by change, label, priority, type and a text that matches the id, title, change, task id and
 labels. The filters stay while you move to a ticket and back. On a phone one column shows at a
-time, picked by the strip above the cards.
+time, picked by the shared tabs above the cards. The Board is built from the shared components of
+the [design system](console-design-system.md): its controls, fields, chips, cards and states look
+and behave like those of every other page, and a control whose act runs says so and waits.
 
 The page asks the Console every 30 seconds while it is open. The Console reads `nogg api tickets`
 at most once every 30 seconds, from one refresher, and only while a browser looked within the last
@@ -236,7 +238,7 @@ and the command to try. Every Bead string is shown as text.
 Every Console page is styled from one set of tokens and built from shared components (buttons,
 form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
 and error states). The app shell, the login and the Overview use them already; the other pages
-move one task at a time. A logged-in browser can open `#/design` to see every component in every
+move one task at a time (the Board, the Roadmap and the ticket page have moved). A logged-in browser can open `#/design` to see every component in every
 state, in both themes. It is not in the navigation and reads nothing. See
 [Console design system](console-design-system.md).
 
@@ -247,7 +249,8 @@ reports: the changes with open tasks first, the done ones after them. Each chang
 its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
 with the Bead's status (a link to the ticket detail). The recently archived changes are listed
-last with their date.
+last with their date. The Roadmap uses the shared cards, chips and states of the
+[design system](console-design-system.md).
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
@@ -264,7 +267,9 @@ ticket <id>` when it opens, when the Refresh button is pressed and when an actio
 ends, and never again on its own. A text that was cut is said to be cut (a description keeps
 its start, notes keep their end). Its only controls that change anything are "Hand to planner"
 and the release control (see [Releasing a plan](#releasing-a-plan)), each running a confirmed
-[action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only.
+[action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only. The page and all its
+forms use the shared components of the [design system](console-design-system.md): a button whose
+action runs says what runs and waits, and the reject note explains its problem in its field.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
