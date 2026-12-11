@@ -470,6 +470,11 @@ terminal, for a signed cookie. It checks `Host` and `Origin`, answers `GET` and 
 plus the login `POST`, sends a strict content security policy, and learns Nogging's state
 only through `nogg api`. See [Console](console.md).
 
+The Cockpit, the Console's start page, is read-only too: it adds no write route and no control that
+changes state. `nogg api attention` derives its list from local state on every read, runs no fetch,
+no provider probe and no agent, and returns no owner, author, address or token; every string in it is
+shown as text, and a link is followed only when it is a Console address.
+
 Who can do what:
 
 | Who | Login link, network bind, always-on service |

@@ -230,6 +230,28 @@ within that skew can leave the ticket at `rejected`, where it can still be accep
 commit) and the `linked_tickets`. Changes with open tasks come first, newest planning commit first;
 done changes come last. `archived` lists the ten most recent archived changes by `name` and `date`.
 
+## attention
+
+`nogg api attention` lists what waits for the Product Owner (the Cockpit's "Needs you"). It derives its
+items on every read from local state, stores nothing, runs no `git fetch`, no provider probe and no
+agent, and changes nothing; it finishes within a few seconds. `items` holds at most 100, `act` first,
+then oldest first; `total`, `act` and `watch` count the whole list, so the cap never hides the number
+the navigation shows. An item has:
+
+- `kind`: `session-needs-input`, `session-blocked`, `session-limit`, `plan-awaits-release`,
+  `result-awaits-review`, `planner-ended`, `discovery-blocking`, `bead-blocked`, `acceptance-unsigned`,
+  `develop-diverged` (and `ci-failing`, which the delivery page adds);
+- `level`: `act` or `watch`;
+- `ref`: what it is about (a session name, a Bead id, a report file, `develop`);
+- `since`: when its fact began, or `null` when that is unknown (those sort last);
+- `title` and `detail`: plain text, `detail` or `null`;
+- `target`: `{"kind": "console", "href": "#/..."}`, a Console address.
+
+`sections` has one entry per source (`sessions`, `tickets`, `beads`, `acceptance`, `sync`), either
+`{"state": "ok"}` or `{"state": "unavailable", "error": "<code>"}` with `beads_unavailable` or
+`source_error`. A failing or slow source leaves only its own section unavailable and drops only its
+own items; the verb still exits 0. No item carries an owner, an author, an e-mail address or a token.
+
 ## evidence
 
 `nogg api evidence <bead> <sha256>` is the only verb that returns file bytes. It prints one
