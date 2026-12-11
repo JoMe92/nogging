@@ -542,13 +542,13 @@ Until it is merged, do not treat the Console secret as hidden from agents.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
-`ticket.create`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+`ticket.create`, `ticket.move`, `ticket.order`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|move|order`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
-| Caller class | `ticket plan`, `ticket release`, `ticket create` | `ticket link <id>` |
+| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order` | `ticket link <id>` |
 |---|---|---|
 | `operator` (login terminal) | allowed | allowed |
 | `unknown` (for example the Console service) | only with a valid grant for that act | refused |
@@ -611,6 +611,19 @@ write": Beads' own output can quote the text or a path, so none of it reaches th
 gate protects the meaning of the record, not the data: any agent with `bd` can already create a
 Bead; the gate makes sure a note that says "created from the Console" was made by a logged-in
 browser or a login terminal.
+
+**Moving and ordering a ticket** (`ticket.move`, `ticket.order`, see
+[Console](console.md#moving-and-ordering)). The target, a drop's reason, the position and the
+priority reach `nogg` only inside the grant's `params`, and a command-line field that differs is
+`bad_grant`, so a grant made for "Later" cannot drop the ticket. Both verbs act only on a human
+ticket (`not_a_ticket` for a Bead with an `openspec:task:` or `openspec:followup` label), and a
+move only along the allow-list of the stage `nogg api` derives: nothing moves a Bead into or out
+of `in_progress` or `blocked`, which belong to claims and agents, and a released plan's ticket
+cannot be dropped. A drop's reason reaches `bd` only through private `0600` files (`bd close
+--reason-file`, `bd note --file`), never an argument. Every write passes the fixed actor, the
+audit line holds no reason, and "Make next" starts nothing: the next mark is read by people and
+by the Orchestration Agent through `nogg api tickets`, never acted on by Nogging itself. The
+Orchestration Agent is refused both verbs, as it is every `ticket` write.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the

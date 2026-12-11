@@ -160,8 +160,8 @@ See [Console](console.md#results).
 
 ## ticket
 
-**Purpose.** The Console's write verbs: create a human ticket, hand a ticket to a planner,
-release its plan, link it to its OpenSpec change.
+**Purpose.** The Console's write verbs: create a human ticket, move and order it on the board,
+hand a ticket to a planner, release its plan, link it to its OpenSpec change.
 
 **Common forms.**
 
@@ -170,9 +170,11 @@ release its plan, link it to its OpenSpec change.
 ./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
 ./scripts/nogg ticket link <id> --change <name>
 ./scripts/nogg ticket create [--title <t>] [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>] [--grant <g>]
+./scripts/nogg ticket move <id> --to open|deferred|closed [--reason-file <f>] [--grant <g>]
+./scripts/nogg ticket order <id> [--top | --bottom | --before <id> | --after <id>] [--priority <n>] [--grant <g>]
 ```
 
-The gate runs before anything is read. `plan`, `release` and `create` run for the operator at a login
+The gate runs before anything is read. `plan`, `release`, `create`, `move` and `order` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed
 browser action; every agent session its ancestry proof identifies, the Orchestration Agent
 included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
@@ -209,6 +211,30 @@ so it is not repeated. One create runs at a time per checkout (a second answers 
 Beads refuses a write, the answer is `beads_unavailable` with the fixed message "Beads refused the
 write", never Beads' own output. See
 [Console](console.md#creating-a-ticket).
+
+`move` moves a human ticket along the allow-list of the stage `nogg api` derives: `open` to
+`deferred` at stage `none`, `planner-ended` or `plan-review`; `deferred` to `open` at any stage;
+`open` or `deferred` to `closed` at stage `none` or `planner-ended`, with a reason of 1 to 1024
+bytes of UTF-8 (from `--reason-file`, a regular file; `bad_field` naming `reason` without one);
+`closed` to `open` when the ticket has no link and no accepted review. Every other move answers
+`transition_not_allowed`, an execution Bead `not_a_ticket`, and a move to the ticket's own status
+`unchanged` with nothing written. It writes the status with one note line ("set aside for later",
+"moved back to open"); a drop runs `bd close --reason-file` and `bd note --file`, each with a
+private `0600` file, and a reopen `bd reopen` and a note. The answer is `{"outcome": "moved",
+"ticket": <id>, "from": <status>, "to": <status>, "note": "done"|"failed"}`.
+
+`order` places a human ticket of the Open or Deferred column at the top or bottom of its column, or
+just before or after another human ticket of the same column (`bad_position` otherwise), by
+writing its `nogg_rank` metadata, and with `--priority` (alone or with a place) sets its
+priority, 0 to 4. Ranks are 1024 apart and a new place takes the middle of its gap, so an order
+normally writes one Bead; with no gap left it renumbers the column's ranked tickets (more than 200
+answer `too_many`), and unranked tickets before the place are ranked in the order shown. A place
+the ticket already has, with no priority change, answers `unchanged` and writes nothing. The
+ticket gets one note line: "ranked first", "ranked after <id>" or "priority set to <n>". The
+answer is `{"outcome": "ordered", "ticket": <id>, "ranks": {<id>: <rank>}, "priority": <n>|null}`.
+With `--grant`, the fields of both verbs come from the grant, and a flag that is also given must
+equal it (`bad_grant` otherwise). One `move` or `order` runs at a time per checkout (a second
+answers `busy`). See [Console](console.md#moving-and-ordering).
 
 Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for
 the operator `--actor nogg-operator`, so the Beads event history holds no person's name.
@@ -270,9 +296,9 @@ for the next press. `--plan-commit` takes the full commit or a prefix of at leas
 | `beads_unavailable` | Beads did not answer or refused the write |
 | `source_error` | any other failure, with a cleaned message |
 
-`transition_not_allowed`, `bad_position`, `too_many`, `not_in_review`, `no_rework` and `unchanged`
-belong to the verbs that the next tasks of console-board-actions add (`move`, `order`, `accept`,
-`reject`, `rework`).
+`transition_not_allowed`, `bad_position`, `too_many` and `unchanged` belong to `move` and `order`;
+`not_in_review` and `no_rework` to the verbs that the next tasks of console-board-actions add
+(`accept`, `reject`, `rework`).
 
 ## usage
 

@@ -17,6 +17,13 @@ and GitHub Releases for that history.
   repeated idempotency key creates nothing, the ticket gets no label, every Beads write of a
   ticket verb passes a fixed actor, and the audit holds no ticket text. The action frame now
   checks a body rule per action name. (SPEC-z2cg)
+- Move and order tickets from the Board: a human ticket's card offers "Make next", up, down,
+  priority, "Later", "Back to open", "Drop" (with a reason and a confirmation) and "Reopen",
+  through the actions `ticket.move` and `ticket.order` and the new verbs `nogg ticket move` and
+  `nogg ticket order`. A move follows an allow-list by stage; the order is a `nogg_rank` metadata
+  rank, normally one write. `nogg api tickets` adds `rank` and `next` to each entry and lists the
+  entries in board order; the next ticket carries a "Next" mark, which starts nothing.
+  (SPEC-600m)
 
 ## [3.8.0] - 2026-12-11
 
