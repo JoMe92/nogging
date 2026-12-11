@@ -549,6 +549,37 @@ NODE
       node -e "const m=require('$manifest'); process.exit(m.manifest_version===1 && m.nogging_version===require('$root/package.json').version ? 0 : 1)"
     check "packed manifest records the codex rules floor" \
       node -e "process.exit(require('$manifest').files['.codex/rules/nogging.rules'] ? 0 : 1)"
+    # The installed Console (folded in from the retired packed-console suite, design
+    # Decision 12): it names the version of the install record, and `nogg console` serves
+    # its login page on loopback and refuses data without a login.
+    if command -v python3 >/dev/null 2>&1 && [ -f "$packrepo/console/bin/nogg-console.js" ]; then
+      con_env=(env -u NOGG_SESSION -u TMUX -u TMUX_PANE HOME="$work/home" TMUX_TMPDIR="$work/tmux" NOGGING_ROOT="$packrepo")
+      mkdir -p "$work/home" "$work/tmux"
+      version_doc=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg api version 2>&1) || version_doc=
+      check "the installed Console names the version of the install record" \
+        python3 -c "import json,sys; d=json.loads(sys.argv[1])['data']; sys.exit(0 if d['nogging_version']=='$expected_version' else 1)" "$version_doc"
+      mkfifo "$work/console.out"
+      (cd "$packrepo" && exec "${con_env[@]}" ./scripts/nogg console --port 0 >"$work/console.out" 2>"$work/console.err" </dev/null) &
+      console_pid=$!
+      exec 3<"$work/console.out"
+      listening=; read -r -t 30 -u 3 listening || true
+      check "the installed Console listens on loopback" \
+        grep -Eq '^Nogging Console listening on http://127\.0\.0\.1:[0-9]+/$' <<<"$listening"
+      con_url=${listening##* on }
+      check "the installed Console serves its login page and refuses data without a login" \
+        node -e "
+          (async () => {
+            const base = process.argv[1];
+            const page = await fetch(base);
+            if (page.status !== 200 || !(await page.text()).includes('<title>Nogging Console</title>')) process.exit(1);
+            const data = await fetch(new URL('/api/v1/sessions', base));
+            process.exit(data.status === 401 ? 0 : 1);
+          })().catch(() => process.exit(1));" "$con_url"
+      kill -TERM "$console_pid" 2>/dev/null || true
+      wait "$console_pid" 2>/dev/null || true
+      exec 3<&-
+    fi
+
     manifest_before=$(cat "$manifest")
     ( cd "$packrepo" && node "$pkg/bin/cli.js" update --no-systemd >/dev/null 2>&1 ) || rc=$?
     check "packed update with no changes leaves the manifest identical" [ "$manifest_before" = "$(cat "$manifest")" ]
