@@ -28,6 +28,7 @@ module.exports = {
     'scripts/lib/console_ticket_grants.py',
     'scripts/lib/console_ticket.py',
     'scripts/lib/console_ticket_evidence.py',
+    'scripts/lib/console_api_evidence.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/dashboard_cache.py',

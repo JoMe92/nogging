@@ -1,0 +1,258 @@
+"""The `results` of `nogg api ticket` and the `nogg api evidence` verb (console-tickets Decision 9).
+
+Read-only, like every `console_api_*` module: no import from scripts/nogg, every reader passed in.
+The only file this module writes is the pull request cache in `nogg`'s own cache directory.
+
+Untrusted input everywhere: the pull request number comes from a signal or a note anybody with
+Beads access can write, so only digits are taken from it; `gh`'s answer is reduced to an allow-list
+(an `https` URL, one of four states, one of five CI states); a summary is scrubbed like every
+ticket text; a screenshot is served only when it is listed in the Bead's manifest and its bytes
+still are the image type and size the manifest says.
+"""
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat as stat_module
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+import console_ticket_evidence as store
+
+PR_REF = re.compile(r"\bPR #(\d{1,7})\b")
+CACHE_SECONDS = 120
+GH_TIMEOUT = 10
+# All `gh` calls of one ticket read together never take longer than this; later ones are `unknown`.
+GH_BUDGET = 20
+URL_LIMIT = 300
+CI_STATES = ("passing", "failing", "pending", "none", "unknown")
+PR_STATES = ("open", "merged", "closed", "draft", "unknown")
+FAILING = frozenset({"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"})
+PENDING = frozenset({"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"})
+
+
+class UnknownEvidence(Exception):
+    """A Bead id or hash that is malformed, not listed, or whose file no longer checks out."""
+
+
+# --- the pull request -----------------------------------------------------------------------
+
+def pr_number(signal: Any, notes: Any) -> int | None:
+    """The PR number from the Lead's latest `done` signal (`PR #<n>`), else the last `PR #<n>`
+    in the Bead's notes; None when neither names one."""
+    if isinstance(signal, dict) and signal.get("event") == "done" and isinstance(signal.get("excerpt"), str):
+        found = PR_REF.search(signal["excerpt"])
+        if found:
+            return int(found.group(1))
+    if isinstance(notes, str):
+        found = PR_REF.findall(notes[-256 * 1024:])
+        if found:
+            return int(found[-1])
+    return None
+
+
+def safe_url(value: Any) -> str | None:
+    """`value` when it is a plain `https://` URL with a host, else None."""
+    if not isinstance(value, str) or len(value) > URL_LIMIT or not value.startswith("https://"):
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f or ch in "\"'<>\\`" for ch in value):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        return None
+    return value
+
+
+def ci_state(rollup: Any) -> str:
+    """`passing`, `failing`, `pending` or `none` from `gh`'s `statusCheckRollup`."""
+    if not isinstance(rollup, list):
+        return "unknown"
+    checks = [c for c in rollup if isinstance(c, dict)]
+    if not checks:
+        return "none"
+    pending = False
+    for check in checks:
+        conclusion = str(check.get("conclusion") or "").upper()
+        state = str(check.get("state") or "").upper()
+        status = str(check.get("status") or "").upper()
+        if conclusion in FAILING or state in FAILING:
+            return "failing"
+        if state in PENDING or status in PENDING or (status and status != "COMPLETED") \
+                or (not conclusion and not state):
+            pending = True
+    return "pending" if pending else "passing"
+
+
+def pr_state(doc: dict[str, Any]) -> str:
+    state = str(doc.get("state") or "").upper()
+    if state == "OPEN":
+        return "draft" if doc.get("isDraft") is True else "open"
+    return {"MERGED": "merged", "CLOSED": "closed"}.get(state, "unknown")
+
+
+def pr_entry(number: int, doc: Any) -> dict[str, Any]:
+    """The allow-listed PR entry; a missing or odd `gh` answer gives `unknown` and no URL."""
+    if not isinstance(doc, dict):
+        return {"number": number, "url": None, "state": "unknown", "ci": "unknown"}
+    return {"number": number, "url": safe_url(doc.get("url")), "state": pr_state(doc),
+            "ci": ci_state(doc.get("statusCheckRollup"))}
+
+
+@dataclass
+class PrCache:
+    """One JSON file per PR number under `nogg`'s own cache directory, 120 s fresh. A file
+    that is not a private regular file, or does not parse, is a miss."""
+    folder: Path
+    now: Callable[[], datetime]
+    seconds: int = CACHE_SECONDS
+
+    def _path(self, number: int) -> Path:
+        return Path(self.folder) / f"pr-{int(number)}.json"
+
+    def get(self, number: int) -> dict[str, Any] | None:
+        try:
+            fd = os.open(self._path(number), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        except OSError:
+            return None
+        try:
+            info = os.fstat(fd)
+            if not stat_module.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                return None
+            doc = json.loads(os.read(fd, 8192).decode("utf-8"))
+            at = datetime.fromisoformat(str(doc["at"]).replace("Z", "+00:00"))
+            age = (self.now() - at).total_seconds()
+            entry = doc["entry"]
+        except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
+            return None
+        finally:
+            os.close(fd)
+        if not 0 <= age < self.seconds or not isinstance(entry, dict) \
+                or entry.get("state") not in PR_STATES or entry.get("ci") not in CI_STATES:
+            return None
+        return {"number": number, "url": safe_url(entry.get("url")), "state": entry["state"], "ci": entry["ci"]}
+
+    def put(self, number: int, entry: dict[str, Any]) -> None:
+        try:
+            os.makedirs(self.folder, mode=0o700, exist_ok=True)
+            tmp = Path(self.folder) / f".tmp-{secrets.token_hex(8)}"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump({"at": self.now().astimezone(timezone.utc).isoformat(), "entry": entry}, handle)
+            os.replace(tmp, self._path(number))
+        except OSError:
+            pass   # a cache that cannot be written only costs another `gh` call
+
+
+def pr_view(number: int, gh: Callable[[int, float], Any], cache: PrCache | None, budget: list[float]) -> dict[str, Any]:
+    """The PR entry of `number`: from the cache, else one `gh` call within the remaining budget.
+    `gh(number, timeout)` returns `gh pr view --json`'s document and raises on any failure; a
+    failure is `unknown`, cached like an answer so a missing `gh` costs one call per 120 s."""
+    cached = cache.get(number) if cache else None
+    if cached is not None:
+        return cached
+    timeout = min(GH_TIMEOUT, budget[0])
+    if timeout <= 0:
+        return pr_entry(number, None)
+    started = datetime.now(timezone.utc)
+    try:
+        entry = pr_entry(number, gh(number, timeout))
+    except Exception:
+        entry = pr_entry(number, None)
+    budget[0] -= (datetime.now(timezone.utc) - started).total_seconds()
+    if cache:
+        cache.put(number, entry)
+    return entry
+
+
+# --- evidence on disk -----------------------------------------------------------------------
+
+def _read_file(folder: Path, name: str, limit: int) -> bytes | None:
+    try:
+        fd = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        if not stat_module.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data, left = [], limit + 1
+        while left > 0:
+            chunk = os.read(fd, min(left, 1 << 20))
+            if not chunk:
+                break
+            data.append(chunk)
+            left -= len(chunk)
+        return b"".join(data)
+    finally:
+        os.close(fd)
+
+
+def bead_evidence(root: Path, bead: str, clean: Callable[[str], str | None]) -> dict[str, Any]:
+    """The summary (scrubbed) and the screenshot list of one Bead; empty when it has none."""
+    try:
+        folder = store.bead_dir(root, bead)
+    except store.Refused:
+        return {"summary": None, "summary_at": None, "screenshots": []}
+    manifest = store.read_manifest(folder)
+    summary, summary_at = None, None
+    entry = manifest["summary"]
+    if entry:
+        raw = _read_file(folder, f"{entry['sha256']}.txt", store.SUMMARY_LIMIT)
+        if raw is not None and len(raw) <= store.SUMMARY_LIMIT:
+            summary = clean(raw.decode("utf-8", "replace"))
+            summary_at = entry.get("at") if isinstance(entry.get("at"), str) else None
+    shots = [{"sha256": s["sha256"], "type": s["type"], "size": s["size"],
+              "at": s.get("at") if isinstance(s.get("at"), str) else None} for s in manifest["screenshots"]]
+    return {"summary": summary, "summary_at": summary_at, "screenshots": shots}
+
+
+@dataclass
+class ResultSources:
+    evidence_root: Path
+    gh: Callable[[int, float], Any]
+    clean: Callable[[str], str | None]
+    cache: PrCache | None = None
+    budget: list = field(default_factory=lambda: [float(GH_BUDGET)])
+
+
+def results_data(beads: list[dict[str, Any]], src: ResultSources) -> dict[str, Any]:
+    """The `results` section: per Bead of the change (`bead_id`, `notes`, `signal`), its PR
+    with URL, state and CI state, its summary and its screenshots. Never raises for `gh`."""
+    out = []
+    for item in beads:
+        bead_id = item.get("bead_id")
+        if not isinstance(bead_id, str) or not store.BEAD_ID.fullmatch(bead_id):
+            continue
+        number = pr_number(item.get("signal"), item.get("notes"))
+        entry = {"bead_id": bead_id, "pr": pr_view(number, src.gh, src.cache, src.budget) if number else None}
+        entry.update(bead_evidence(src.evidence_root, bead_id, src.clean))
+        out.append(entry)
+    return {"beads": out}
+
+
+def evidence_data(root: Path, bead: Any, sha256: Any) -> dict[str, Any]:
+    """The `data` of `nogg api evidence <bead> <sha256>`: a listed screenshot's type, size and
+    base64 bytes after its size, magic bytes and hash are checked again."""
+    if not isinstance(bead, str) or not store.BEAD_ID.fullmatch(bead):
+        raise UnknownEvidence("malformed Bead id")
+    if not isinstance(sha256, str) or not store.SHA256.fullmatch(sha256):
+        raise UnknownEvidence("malformed hash")
+    folder = store.bead_dir(root, bead)
+    listed = next((s for s in store.read_manifest(folder)["screenshots"] if s["sha256"] == sha256), None)
+    if listed is None:
+        raise UnknownEvidence("not listed")
+    data = _read_file(folder, f"{sha256}.{store.EXTENSIONS[listed['type']]}", store.SHOT_LIMIT)
+    if data is None or len(data) > store.SHOT_LIMIT or store.sniff(data) != listed["type"] \
+            or hashlib.sha256(data).hexdigest() != sha256:
+        raise UnknownEvidence("the file no longer checks out")
+    return {"bead_id": bead, "sha256": sha256, "type": listed["type"], "size": len(data),
+            "data": base64.b64encode(data).decode("ascii")}

@@ -1,0 +1,151 @@
+"""Tests for the `results` of `nogg api ticket` and `nogg api evidence` (TASK-TKT-006). Small:
+`gh` is a recorded answer, the clock is injected, the store is a temporary directory."""
+import base64
+import hashlib
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+LIB = Path(__file__).resolve().parent
+sys.path.insert(0, str(LIB))
+
+import console_api_evidence as results  # noqa: E402
+import console_ticket_evidence as ev  # noqa: E402
+
+NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+GH_ANSWER = {"url": "https://github.com/example/project/pull/482", "state": "OPEN", "isDraft": False,
+             "statusCheckRollup": [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                                   {"__typename": "StatusContext", "state": "SUCCESS"}]}
+
+
+class Clock:
+    def __init__(self):
+        self.now = NOW
+
+    def __call__(self):
+        return self.now
+
+
+class ResultsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.root = self.base / "evidence"
+        self.clock = Clock()
+        self.gh_calls = []
+        self.gh_answer = GH_ANSWER
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def gh(self, number, timeout):
+        self.gh_calls.append((number, timeout))
+        if isinstance(self.gh_answer, Exception):
+            raise self.gh_answer
+        return self.gh_answer
+
+    def sources(self, cache=True):
+        return results.ResultSources(
+            evidence_root=self.root, gh=self.gh, clean=lambda text: text.replace("someone@example.org", "<address>"),
+            cache=results.PrCache(self.base / "cache", now=self.clock) if cache else None)
+
+    def store(self, bead, summary=None, shots=()):
+        items = ([ev.check_summary("s.md", summary)] if summary else []) + [ev.check_screenshot("x.png", s) for s in shots]
+        ev.store(self.root, bead, items, NOW)
+
+    def test_the_pr_number_from_a_signal_and_from_notes(self):
+        done = {"event": "done", "excerpt": "PR #482 open"}
+        self.assertEqual(results.pr_number(done, "PR #100 earlier"), 482)
+        self.assertEqual(results.pr_number({"event": "blocked", "excerpt": "PR #9"}, "first PR #100, then PR #101"), 101)
+        self.assertEqual(results.pr_number(None, "no number here, nor PR #abc"), None)
+
+    def test_the_pr_and_ci_state_are_shown(self):
+        self.store("SPEC-a1", summary=b"Done; mail someone@example.org", shots=[PNG])
+        data = results.results_data([{"bead_id": "SPEC-a1", "notes": "",
+                                      "signal": {"event": "done", "excerpt": "PR #482 open"}}], self.sources())
+        entry = data["beads"][0]
+        self.assertEqual(entry["pr"], {"number": 482, "url": "https://github.com/example/project/pull/482",
+                                       "state": "open", "ci": "passing"})
+        self.assertEqual(entry["summary"], "Done; mail <address>")
+        self.assertEqual(entry["screenshots"], [{"sha256": hashlib.sha256(PNG).hexdigest(), "type": "image/png",
+                                                 "size": len(PNG), "at": "2026-12-10T12:00:00Z"}])
+        self.assertEqual(self.gh_calls, [(482, 10)])
+
+    def test_ci_states(self):
+        run = lambda **kw: {"__typename": "CheckRun", **kw}
+        cases = [([], "none"), (None, "unknown"),
+                 ([run(status="COMPLETED", conclusion="FAILURE")], "failing"),
+                 ([run(status="IN_PROGRESS", conclusion="")], "pending"),
+                 ([{"state": "PENDING"}, run(status="COMPLETED", conclusion="SUCCESS")], "pending"),
+                 ([run(status="COMPLETED", conclusion="SKIPPED"), {"state": "SUCCESS"}], "passing"),
+                 ([{"state": "ERROR"}], "failing")]
+        for rollup, expected in cases:
+            self.assertEqual(results.ci_state(rollup), expected, rollup)
+        self.assertEqual(results.pr_state({"state": "OPEN", "isDraft": True}), "draft")
+        self.assertEqual(results.pr_state({"state": "MERGED"}), "merged")
+
+    def test_no_gh_still_shows_the_pr_number(self):
+        self.gh_answer = FileNotFoundError("gh")
+        data = results.results_data([{"bead_id": "SPEC-a1", "notes": "PR #482 open", "signal": None}], self.sources())
+        self.assertEqual(data["beads"][0]["pr"], {"number": 482, "url": None, "state": "unknown", "ci": "unknown"})
+
+    def test_a_non_https_url_is_dropped(self):
+        for url in ("http://github.com/x/pull/1", "javascript:alert(1)", "https://", "https://a b/c",
+                    "https://user:pw@host/x", 'https://host/"onmouseover=x', None, 5):
+            self.gh_answer = {**GH_ANSWER, "url": url}
+            self.assertIsNone(results.pr_view(1, self.gh, None, [20.0])["url"], url)
+
+    def test_the_cache_lasts_120_seconds(self):
+        source = self.sources()
+        beads = [{"bead_id": "SPEC-a1", "notes": "PR #482", "signal": None}]
+        results.results_data(beads, source)
+        self.clock.now = NOW + timedelta(seconds=119)
+        results.results_data(beads, self.sources())
+        self.assertEqual(len(self.gh_calls), 1)
+        self.clock.now = NOW + timedelta(seconds=121)
+        again = results.results_data(beads, self.sources())
+        self.assertEqual(len(self.gh_calls), 2)
+        self.assertEqual(again["beads"][0]["pr"]["ci"], "passing")
+
+    def test_a_failure_is_cached_too_and_the_budget_bounds_the_calls(self):
+        self.gh_answer = TimeoutError("slow")
+        source = self.sources(cache=False)
+        source.budget = [0.0]
+        data = results.results_data([{"bead_id": "SPEC-a1", "notes": "PR #1", "signal": None}], source)
+        self.assertEqual(data["beads"][0]["pr"]["ci"], "unknown")
+        self.assertEqual(self.gh_calls, [])
+
+    def test_a_bead_without_evidence_or_pr(self):
+        data = results.results_data([{"bead_id": "SPEC-none", "notes": None, "signal": None}], self.sources())
+        self.assertEqual(data["beads"][0], {"bead_id": "SPEC-none", "pr": None, "summary": None,
+                                            "summary_at": None, "screenshots": []})
+
+    def test_evidence_returns_a_listed_screenshot(self):
+        self.store("SPEC-a1", shots=[PNG])
+        digest = hashlib.sha256(PNG).hexdigest()
+        data = results.evidence_data(self.root, "SPEC-a1", digest)
+        self.assertEqual((data["type"], data["size"]), ("image/png", len(PNG)))
+        self.assertEqual(base64.b64decode(data["data"]), PNG)
+
+    def test_unknown_evidence(self):
+        self.store("SPEC-a1", shots=[PNG])
+        digest = hashlib.sha256(PNG).hexdigest()
+        for bead, sha in (("SPEC-a1", "0" * 64), ("SPEC-a2", digest), ("../SPEC-a1", digest),
+                          ("SPEC-a1", digest[:-1]), ("SPEC-a1", "../manifest.json")):
+            with self.assertRaises(results.UnknownEvidence):
+                results.evidence_data(self.root, bead, sha)
+
+    def test_a_tampered_file_is_refused_on_read(self):
+        self.store("SPEC-a1", shots=[PNG])
+        digest = hashlib.sha256(PNG).hexdigest()
+        (self.root / "SPEC-a1" / f"{digest}.png").write_bytes(b"<svg onload=alert(1)>")
+        with self.assertRaises(results.UnknownEvidence):
+            results.evidence_data(self.root, "SPEC-a1", digest)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=0)
