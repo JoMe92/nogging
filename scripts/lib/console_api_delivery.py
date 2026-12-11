@@ -256,6 +256,12 @@ def _document(src: DeliverySources) -> tuple[dict[str, Any], datetime]:
     return doc, src.now()
 
 
+def read_github(src: DeliverySources) -> tuple[dict[str, Any], datetime]:
+    """The three `gh` sections and when they were read, through the shared cache: for the other
+    verbs that show a section of the same document (`nogg api release`)."""
+    return _document(src)
+
+
 def cached_open_pulls(cache: evidence.PrCache | None, now: Callable[[], datetime],
                       host: str = evidence.GITHUB_HOST) -> list[dict[str, Any]]:
     """The open pull requests of the latest fill, for the "Needs you" list: no `gh` call, ever.
