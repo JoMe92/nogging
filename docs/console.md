@@ -165,7 +165,7 @@ The page never asks a provider: `nogg api usage` reads the normalized observatio
 and reads the token store of `nogg token-usage report`. It shows tokens and the provider's shares,
 never a currency amount. It reads every 60 seconds while open, from one refresher shared by every
 browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
-in [Usage limits](usage-limits.md); how tokens are counted is in [Token usage](token-usage.md).
+in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
 
 ## Overview
 
