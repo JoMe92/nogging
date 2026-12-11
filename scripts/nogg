@@ -6044,6 +6044,39 @@ def console_ticket_sources(api, records, signals, now_fn):
         planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
         changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
         redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry)
+def console_evidence_root():
+    """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
+    return ORCHESTRATOR_HOME / ".nogging/state/evidence"
+def console_evidence_add(args):
+    """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets
+    Decision 9): the operator, or the Lead whose own record ancestry proves holds that Bead. The
+    gate runs before any file is read; one JSON envelope like `nogg api`."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import console_ticket_evidence as evidence
+    import session_signals as signals
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    def answer(data=None, error=None):
+        print(json.dumps(api.envelope(data, error=error, now=now_fn), ensure_ascii=False))
+        return 0 if error is None else 1
+    def note(text):
+        done = _ticket_bd("update", args.bead, "--append-notes", text)
+        if done.returncode:
+            raise RuntimeError("bd refused the note")
+    try:
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session, refusal, proof_failed = console_caller_facts(records)
+        klass = api.caller_class(None if proof_failed else session, refusal,
+                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
+        data = evidence.add_evidence(caller_class=klass, record=session if klass == "session" else None,
+                                     bead=args.bead, summary=args.summary_file, screenshots=args.screenshot,
+                                     root=console_evidence_root(), now=now_fn, note=note)
+    except evidence.Refused as refused:
+        return answer(error=refused.document())
+    except Exception as exc:
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or "nogg evidence add failed"
+        return answer(error={"code": "source_error", "message": message})
+    return answer(data)
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -13827,6 +13860,12 @@ def main():
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
+    evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
+    evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
+    eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
+    eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
+    eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
+    eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
                        help="opt-in usage helpers (install-statusline, uninstall-statusline)")
@@ -14158,6 +14197,10 @@ def main():
             sys.exit(code)
     elif args.command == "ticket":
         code = console_ticket_command(args)
+        if code:
+            sys.exit(code)
+    elif args.command == "evidence":
+        code = console_evidence_add(args)
         if code:
             sys.exit(code)
     elif args.command == "console":
