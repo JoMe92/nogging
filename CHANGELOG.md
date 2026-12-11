@@ -76,6 +76,13 @@ and GitHub Releases for that history.
   --tier standard`. Without a routing file nothing changes.
 ### Added
 
+- The Cockpit has a "Delivery" sub-page (`#/cockpit/delivery`): the open pull requests against
+  `develop` with their check state and tickets, the recent merges, CI on `develop`, the 7-day test
+  trend with the time runs waited for a test slot, and `develop` against `origin/develop`. It is
+  read through the new `nogg api delivery`, which makes one cached `gh` call for every reader. A
+  pull request with failing checks is a new `ci-failing` item under "Needs you", read from that
+  cache. The page changes nothing. (SPEC-a5gi)
+
 - The Console opens on a Cockpit. Its "Today" page (`#/`, `#/cockpit`) lists everything that waits for
   the Product Owner, act-now items first and each linked to where it is handled: sessions waiting for
   input or blocked, plans and results waiting on a ticket, blocking discoveries, blocked Beads,

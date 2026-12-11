@@ -240,17 +240,51 @@ the navigation shows. An item has:
 
 - `kind`: `session-needs-input`, `session-blocked`, `session-limit`, `plan-awaits-release`,
   `result-awaits-review`, `planner-ended`, `discovery-blocking`, `bead-blocked`, `acceptance-unsigned`,
-  `develop-diverged` (and `ci-failing`, which the delivery page adds);
+  `develop-diverged`, `ci-failing` (an open pull request against `develop` with failing checks);
 - `level`: `act` or `watch`;
 - `ref`: what it is about (a session name, a Bead id, a report file, `develop`);
 - `since`: when its fact began, or `null` when that is unknown (those sort last);
 - `title` and `detail`: plain text, `detail` or `null`;
 - `target`: `{"kind": "console", "href": "#/..."}`, a Console address.
 
-`sections` has one entry per source (`sessions`, `tickets`, `beads`, `acceptance`, `sync`), either
-`{"state": "ok"}` or `{"state": "unavailable", "error": "<code>"}` with `beads_unavailable` or
-`source_error`. A failing or slow source leaves only its own section unavailable and drops only its
+`sections` has one entry per source (`sessions`, `tickets`, `beads`, `acceptance`, `sync`, `ci`), either
+`{"state": "ok"}` or `{"state": "unavailable", "error": "<code>"}` with `beads_unavailable`,
+`source_error` or, for `ci`, `not_read` (no `delivery` read in the last 10 minutes) and
+`gh_unavailable`. The `ci` source reads the cache of `nogg api delivery` and makes no `gh` call of its
+own; the Console asks for a `delivery` read before each `attention` read, so the cache is warm. A
+`ci-failing` item has `ref` `pr-<number>` and the target `{"kind": "pull_request", "href": "https://..."}`,
+a pull request link that passed the same check as the ticket page's (the configured host,
+`/<owner>/<repo>/pull/<number>`), instead of a Console address. A failing or slow source leaves only its own section unavailable and drops only its
 own items; the verb still exits 0. No item carries an owner, an author, an e-mail address or a token.
+
+## delivery
+
+`nogg api delivery` reports what is on its way into `develop`. It runs no `git fetch`, no provider
+probe and no agent, changes nothing but its own cache file, and finishes within 8 seconds. Its only
+network use is `gh`: one `gh pr list --base develop --state all` call (the 60 newest pull requests)
+and one `gh run list --branch develop` call, run together with a 10-second timeout and kept as one
+private document in `nogg`'s cache directory (the pull request cache's folder and file rules) for 60
+seconds, so any number of readers cause one fill. A missing or signed-out `gh` is cached like an
+answer. `data` has `pr_host` (the one host a link may point at), `github_read_at` (when the cache was
+filled) and `sections`, each `{"state": "ok", ...}` or `{"state": "unavailable", "error": "<code>"}`:
+
+- `pulls`: `total` and `items` (at most 50, newest change first), each with `number`, `title` (text,
+  cleaned like every ticket text, at most 200 characters), `branch`, `bead` (the `[<id>]` token of the
+  title, else `<prefix>-<id>` in the branch name, else `null`), `url` (a pull request link on
+  `pr_host`, else `null`), `draft`, `ci` (`passing`, `failing`, `pending`, `none` or `unknown`, the
+  mapping of the ticket page's `results`) and `updated_at`;
+- `merged`: the last 10 merged, each with the same fields except `draft` and `ci`, and `merged_at`;
+- `develop_ci`: `ci`, `at`, `commit` (seven characters) and `runs` for the newest commit that has a
+  run on `develop`;
+- `tests`: for the last `days` (7) days, `runs`, `failures`, `stages` (per stage `runs`, `failures`,
+  `waited_runs`, `wait_seconds_total`, `wait_seconds_max`: the time runs waited for a test slot) and
+  `daily` (`day`, `runs`, `failures`), from the test run records;
+- `sync`: `ahead` and `behind` of local `develop` against `origin/develop`, from local refs.
+
+When `gh` is missing, signed out or fails, `pulls`, `merged` and `develop_ci` are `unavailable` with
+`gh_unavailable`; `tests` and `sync` still answer and the verb exits 0 (a source that cannot be read
+is `source_error`). No author, owner, e-mail address or token is asked for or returned. Schema:
+`delivery.schema.json`.
 
 ## evidence
 
