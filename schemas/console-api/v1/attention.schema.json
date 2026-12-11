@@ -46,7 +46,8 @@
             "tickets",
             "beads",
             "acceptance",
-            "sync"
+            "sync",
+            "ci"
           ],
           "properties": {
             "sessions": {
@@ -62,6 +63,9 @@
               "$ref": "#/$defs/section"
             },
             "sync": {
+              "$ref": "#/$defs/section"
+            },
+            "ci": {
               "$ref": "#/$defs/section"
             }
           },
@@ -176,20 +180,40 @@
           ]
         },
         "target": {
-          "type": "object",
-          "required": [
-            "kind",
-            "href"
-          ],
-          "properties": {
-            "kind": {
-              "const": "console"
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "href"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "console"
+                },
+                "href": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             },
-            "href": {
-              "type": "string"
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "href"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "pull_request"
+                },
+                "href": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             }
-          },
-          "additionalProperties": false
+          ]
         }
       },
       "additionalProperties": false
