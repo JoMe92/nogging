@@ -1,7 +1,7 @@
 # Console design system
 
 The Console builds every page from one set of tokens and shared components, so the same control
-looks and behaves the same on the Overview, the Board, a ticket and Settings. There is no CSS
+looks and behaves the same on the Cockpit, the Board, a ticket and Settings. There is no CSS
 framework and no component library: the tokens are CSS custom properties, the components are small
 builders on the Console's one DOM helper, and a contract test keeps view stylesheets to layout.
 
@@ -52,6 +52,8 @@ prefix, so a page that has not moved keeps its own look.
 | Board | the tabs (the strip that picks a column on a phone), the filters (shared fields and a secondary "Clear filters"), the "New ticket" form (shared fields with a counter and a problem per field, a primary "Create" that says "Creating…" while it runs), the card controls (quiet buttons; "Drop" is the danger variant, the running control says what runs and the others wait), the status, priority, type, stage, change and label chips, the cards, and the badge on a column |
 | Roadmap | the change and archived blocks (cards), the task rows, the change state and Bead status chips, the page heading |
 | Ticket page | the heading and "Refresh" (busy while it reads), "Hand to planner", the release control, "Accept", "Reject" and the two send-backs (busy while their action runs), the note field with its problem, the status, CI and live chips, the progress line (a notice), the task and result rows |
+| Session page | the heading, the state chip, the "Latest signal" notice, Pause, Refresh (busy while it reads) and "Show all", every time (the shared time with its age), and the failed state |
+| Settings | the submenu (the shared tabs, a stacked list on a phone), the models, routing and defaults tables, the source wording (a chip), the request form's fields and "Request change" (busy while it runs), and the empty and failed states |
 
 A page keeps the classes a view test reads (`field-count`, `result-pr`, `task progress-bead`); the
 shared component draws the box inside them.
@@ -67,8 +69,8 @@ reach on the reference page also has an `is-hover`, `is-focus` or `is-active` cl
 `console/test/contract.test.js` ("The stylesheet scan passes") checks that only `tokens.css` holds a
 raw colour, and that a view stylesheet holds no raw font size, spacing, radius, shadow or letter
 spacing. While pages move, a short not-yet-moved list names the stylesheets still exempt from the
-layout-only rule: none now; every stylesheet has moved (the list is gone). The app shell, the login, the
-Overview, the Board, the Roadmap, the ticket page, the session page and the three Settings sub-pages
+layout-only rule: none now; every stylesheet has moved and the list is empty. The app shell, the login, the
+Cockpit, the Agents page, the Graph, the Board, the Roadmap, the ticket page, the session page and the three Settings sub-pages
 have moved.
 
 ## The reference page

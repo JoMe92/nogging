@@ -6,19 +6,24 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console shows sessions, their output, how launches are routed, and every Bead as a ticket
-on a Board and a Roadmap, and it cannot stop or type into anything. Its only writes are named, confirmed actions on tickets, which reach
-Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh install to a phone:
+The Console opens on a Cockpit that says what waits for you and how the system is doing, and
+shows sessions, their output, how launches are routed, and every Bead as a ticket on a Board and
+a Roadmap; it cannot stop or type into anything. Its only writes are named, confirmed actions on
+tickets, which reach Nogging through `nogg ticket` with a single-use grant (Actions). From a
+fresh install to a phone:
 
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
-2. Check the overview against `./scripts/nogg session list`; open a session and the
+2. The Console opens on the Cockpit: "Today" lists what needs you and the system's health, and
+   its sub-pages show delivery, discoveries, usage and release readiness, all read-only
+   (Cockpit, Usage).
+3. Check the Agents page against `./scripts/nogg session list`; open a session and the
    Settings area (Agents, Live, Session, Settings).
-3. To reach it from a phone, enable it once on a private address, such as the host's
+4. To reach it from a phone, enable it once on a private address, such as the host's
    Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
    (Network, Service).
-4. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
+5. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
    them and replays their history, a ticket's
    detail view hands it to a planner, releases its plan to Leads and shows their pull
    requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
@@ -59,7 +64,7 @@ Orchestration Agent in its conversation reply:
 
 The link looks like `http://127.0.0.1:7480/#login=<code>`. Open it in the browser: the
 page reads the code from the fragment, removes it from the address bar, sends it once, and
-opens the overview. A code works **once** and for **10 minutes**; after that the page says
+opens the Cockpit. A code works **once** and for **10 minutes**; after that the page says
 the link does not work and names the command for a fresh one. The code rides in the
 fragment, so it never reaches a server log or a `Referer`.
 
@@ -240,9 +245,18 @@ in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens ar
 
 ## Agents
 
-Each page has one job: the Cockpit says what needs you and how the system is, **Agents** lists every
-session and is the only page that counts them, the Board shows human tickets, the Roadmap the changes
-and their progress, and Settings configuration only (it lists no session).
+Each page has one job, and no list or count is shown on two pages:
+
+| Page | Address | Its one job | It does not show |
+| --- | --- | --- | --- |
+| Cockpit | `#/`, `#/cockpit/…` | What needs you now, and the system's health | single sessions, configuration |
+| Agents | `#/agents` (`#/overview` too) | Every session, live, grouped by role, with the session counts | configuration |
+| Board | `#/board` | Human tickets and their stages | execution Beads |
+| Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
+| Graph | `#/graph` | The whole Beads graph and its history | anything editable |
+| Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
+
+The navigation is Cockpit, Agents, Board, Roadmap, Graph, Settings.
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
@@ -312,7 +326,7 @@ lines) and shows, in this order:
   as the headline;
 - the **latest `done` or `blocked` signal** with its time and age, marked "before the
   current state" when the session has been active since (the signal no longer decides the
-  status; see `signal_is_current` in `docs/console-api.md`);
+  status; see `signal_is_current` in the [Console API](console-api.md#session));
 - the **recent output** as plain monospace text in a fixed-height pane that scrolls on its
   own. The first read starts at the end; a later read follows the end only when you were at
   the end, and otherwise leaves you where you were;
@@ -408,7 +422,9 @@ to its session). The Lead closes the Bead once its pull request is open, so a re
 list then, before the change is merged and in force. The Board shows the same Bead as a human ticket, where you can drop it. The
 Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
 merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
-[--effort <e>] [--start-lead]`, described with its answers in the commands reference.
+[--effort <e>] [--start-lead]`, described with its answers in the
+[commands reference](https://jome92.github.io/nogging/commands/#ticket). The override itself and the order in which a launch
+applies it are in [Model selection](model-selection.md#project-overrides).
 
 ## Board
 
@@ -440,12 +456,12 @@ and the command to try. Every Bead string is shown as text.
 
 Every Console page is styled from one set of tokens and built from shared components (buttons,
 form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
-and error states). The app shell, the login, the Agents page, the session page and the Settings
-sub-pages use them already (Pause, Refresh and "Show all" are the shared buttons, the times the
-shared time, the source wording the shared chip, the submenu the shared tabs, the tables the shared
-table); the other pages move one task at a time. A logged-in browser can open `#/design` to see every component in every
-state, in both themes. It is not in the navigation and reads nothing. See
-[Console design system](console-design-system.md).
+and error states). Every page uses them: the app shell, the login, the Cockpit, the Agents page, the
+Board, the Roadmap, the Graph, the ticket page with its forms, the session page (Pause, Refresh and
+"Show all" are the shared buttons, the times the shared time) and the Settings sub-pages (the source
+wording is the shared chip, the submenu the shared tabs, the tables the shared table). A view
+stylesheet keeps layout only. Open `#/design` to see every component in every state, in both themes.
+It is not in the navigation and reads nothing. See [Console design system](console-design-system.md).
 
 ## Roadmap
 

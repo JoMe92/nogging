@@ -9,6 +9,53 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.10.1] - 2026-12-12
+
+### Changed
+
+- The Console guide gives each page one job in a table (Cockpit, Agents, Board, Roadmap, Graph,
+  Settings, with its address and what it does not show), README.md links the Cockpit, the Agents
+  page, the Roadmap's order of work and the Graph, and `docs/commands.md` lists every read-only
+  `nogg api` verb, `roadmap`'s order of work and `graph` included. An unsigned live acceptance of
+  `console-flow-and-graph` is recorded in `docs/acceptance/2026-12-11-console-flow-and-graph.md`
+  and waits for the Product Owner's sign-off. (SPEC-xxoa)
+- The Console guide starts at the Cockpit: its path from install to phone opens on "Today" and a
+  login opens the Cockpit instead of the overview. README.md, the docs index, the guides page and
+  the site descriptions link the Cockpit and its Usage page. An unsigned live acceptance of
+  `console-observability` is recorded in `docs/acceptance/2026-12-11-console-observability.md` and
+  waits for the Product Owner's sign-off. (SPEC-6aie)
+- The Console guide is complete for the Settings area, settings requests and the session page:
+  README.md, the docs index and the guides link them, `docs/console.md` links the commands
+  reference, Model selection and the Console API, and `docs/console-design-system.md` lists every
+  page as moved. An unsigned live acceptance of `console-settings-and-polish` (stage CSP-005) is
+  recorded in `docs/acceptance/2026-12-11-console-settings-and-polish.md` and waits for the
+  Product Owner's sign-off. (SPEC-tf4q)
+- Planned, not yet built: the OpenSpec changes `pi-harness-parity` and `pi-primary-runtime` carry
+  the Product Owner's decisions of 2026-12-11. Pi gets no OS sandbox, now or later, so
+  `pi-primary-runtime` drops its isolation switch and reports missing isolation without enforcing
+  it; Pi may run every provider's models, with Anthropic and OpenAI rows beside the default Z.ai
+  GLM row and a per-tier provider order that falls back by credential readiness; Pi becomes a
+  selectable Orchestration Agent after `dual-runtime-orchestrator`; and Lead and specialist go
+  Pi-first, with planning following after the comparison report, which now includes a planning
+  run.
+
+### Fixed
+
+- A packed install (`npx github:JoMe92/nogging#<tag> init` or `update`) now has every Console module
+  the installed `nogg` imports: the Python modules behind the Cockpit, the Graph, the Roadmap's order
+  of work and the Board's ticket actions. v3.10.0 left eleven `scripts/lib/` modules out of
+  `package.json` `files` and the installer manifest, so in a target repository `nogg api tickets`,
+  `roadmap`, `graph`, `attention`, `health`, `usage`, `delivery`, `discoveries` and `release` answered
+  `source_error`, the Console's Cockpit, Board, Roadmap and Graph showed that error, and the
+  `nogg ticket` verbs that use them could not load; a checkout was not affected. A package check now
+  refuses an installed script that imports a module the installer leaves out, and the packed-install
+  test checks that every imported module is installed, that the installed Cockpit verbs and
+  `nogg api graph` answer, and that the Console serves the Cockpit, `#/agents` and `#/graph`.
+  (SPEC-6aie, SPEC-xxoa)
+- The Console guide installed in a target repository (`docs/nogging/console.md`) links the
+  `nogg ticket settings` reference on the documentation site, because the installer does not ship
+  `docs/commands.md` and the relative link led nowhere. (SPEC-tf4q)
+
 ## [3.10.0] - 2026-12-11
 
 ### Added

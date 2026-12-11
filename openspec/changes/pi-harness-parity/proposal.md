@@ -29,6 +29,8 @@ Claude Code on the `openspec/` write guard, the command floor, the stop guard,
   never receives its roster text.
 - **Web access.** Pi has no web tool, and its guard refuses `curl` and
   `wget`.
+- **Models.** Pi can talk to many providers, but Nogging selects none
+  beyond a profile's fixed provider, so in practice Pi runs Z.ai GLM only.
 
 ## What Changes
 
@@ -65,6 +67,12 @@ Claude Code on the `openspec/` write guard, the command floor, the stop guard,
 - **Docs and diagnostics.** A published per-runtime capability page, doctor
   checks for Pi's prerequisites, the corrected Pi, compatibility, security
   and AGENTS pages, and an unsigned live acceptance report.
+- **Every provider's models.** The model-selection table gets Pi rows for
+  Anthropic and OpenAI beside the default Z.ai GLM row, a project can add a
+  row for any provider Pi knows and order the providers per tier, and a
+  launch takes the first provider whose credentials Pi reports ready.
+  `doctor` names a provider whose credential is missing without ever
+  showing one. Until a credential exists, GLM stays the default.
 
 - **Revision of 2026-12-11, before any task was claimed** (design Decisions
   13 to 18, from the Product Owner's research hand-off checked against Pi
@@ -76,8 +84,16 @@ Claude Code on the `openspec/` write guard, the command floor, the stop guard,
   resend; token accounting counts every billed entry once, forks included;
   writing specialists run one at a time and a review names its Git state.
 
-Out of scope, with the reasons in the design's open questions: an OS sandbox
-for restricted Pi, a Pi Orchestration Agent and Remote Control, web search.
+- **Product Owner decisions of 2026-12-11** (design Decisions 19 and 20,
+  before any task was claimed): no OS sandbox for Pi, now or later, and the
+  docs say so; Pi may use every provider's models, Claude and GPT included,
+  as soon as their credentials are registered; Pi becomes an Orchestration
+  Agent in `pi-primary-runtime`, after `dual-runtime-orchestrator`; Lead and
+  specialist go Pi-first, planning after the comparison report.
+
+Out of scope: an OS sandbox for restricted Pi (decided no), a Pi
+Orchestration Agent and its phone channel (planned in `pi-primary-runtime`),
+and web search (open question with a recommendation).
 No feature is added to the frozen areas (dispatch, loops, session wake,
 Antigravity). The input-delivery work changes only the Pi transport behind
 `session kickoff|send|nudge`. The dispatcher's decisions and code are
@@ -93,11 +109,13 @@ untouched.
 
 - `pi-onboarding`: authority levels that restrict, launch flags for
   read-only and MCP, the context extension, specialists, web fetch, doctor
-  prerequisites, and the written delegation path.
+  prerequisites and provider credentials, the written delegation path, and
+  the statement that no OS sandbox is planned.
 - `agent-neutral-launch`: Pi's restricted level gains real denies, and Pi
   joins exact resume.
-- `model-selection`: Pi has table entries and resolves tiers like Claude and
-  Codex.
+- `model-selection`: Pi has table entries, with rows for several providers
+  and an ordered fallback by credential readiness, and resolves tiers like
+  Claude and Codex.
 - `launch-profiles`: Pi accepts an effort that becomes its thinking level.
 - `token-accounting`: Pi usage is collected from the exact session file.
 - `session-observability`: Pi input delivery is acknowledged by the session's
@@ -144,3 +162,7 @@ untouched.
   recorded session ID and the restricted denies.
 - A consumer whose `pi` is older than 1.4.0 gets a doctor NOTE, and Pi
   resume refuses there.
+- Without a Pi provider order in `tier_overrides`, every Pi launch stays on
+  the default Z.ai row. This repository sets an order, so its Pi launches
+  move to Claude or GPT models by themselves once the Product Owner
+  registers those credentials, and fall back to GLM until then.

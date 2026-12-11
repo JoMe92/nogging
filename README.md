@@ -42,7 +42,7 @@ Sources and detail: [docs/comparison.md](docs/comparison.md).
 
 From nothing to a closed first Bead. Each step links to its details below.
 
-1. Install the toolchain and Nogging on a fresh machine, pinned to a release: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.0/scripts/bootstrap | bash` ([details](#install)).
+1. Install the toolchain and Nogging on a fresh machine, pinned to a release: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.1/scripts/bootstrap | bash` ([details](#install)).
 2. Check that the machine is ready: `./scripts/nogg doctor` ([details](#install)).
 3. Plan a change with the Planning Agent: `/plan` in Claude Code ([details](#plan-a-change)).
 4. Find the work the plan created: `bd ready` ([details](#launch-a-lead)).
@@ -62,7 +62,7 @@ whole toolchain (Node via `nvm`, the agent CLIs, `bd`, Dolt, `git`/`tmux`/`gh`)
 and then runs `init` for you; on a terminal it offers a short wizard:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.1/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`. Add
@@ -80,7 +80,7 @@ existing Git repository instead. The command is pinned because the initial
 distribution is GitHub-only:
 
 ```bash
-npx github:JoMe92/nogging#v3.10.0 init --no-systemd
+npx github:JoMe92/nogging#v3.10.1 init --no-systemd
 ./scripts/nogg doctor
 ./scripts/nogg validate
 ```
@@ -96,8 +96,8 @@ one is missing, and merges the guard, `.gitignore`, `CLAUDE.md` and
 `AGENTS.md` idempotently. It never touches `openspec/changes/`, `.beads/`, or
 your `package.json`.
 
-Refresh with `npx github:JoMe92/nogging#v3.10.0 update`; remove the managed
-payload with `npx github:JoMe92/nogging#v3.10.0 remove`.
+Refresh with `npx github:JoMe92/nogging#v3.10.1 update`; remove the managed
+payload with `npx github:JoMe92/nogging#v3.10.1 remove`.
 
 The full reference is in [docs/installation.md](docs/installation.md).
 
@@ -161,6 +161,14 @@ Full access removes that restriction. Read the
 - `./scripts/nogg console` shows every session live in a browser, also on a phone, behind
   a one-time login; see the [Console](docs/console.md). It reads Nogging only through the
   read-only [`nogg api`](docs/console-api.md).
+- The Console opens on a read-only [Cockpit](docs/console.md#cockpit): "Today" lists what waits
+  for you, act-now items first, with the system's health, and its Delivery, Discoveries,
+  [Usage](docs/console.md#usage) and Release pages show pull requests and CI, pending
+  discoveries, quota and tokens, and a release checklist.
+- In the Console, the [Agents](docs/console.md#agents) page lists and counts every session as
+  `running`, `idle` or `ended`; the Roadmap draws the [order of work](docs/console.md#the-order-of-work), which you
+  [change](docs/console.md#changing-the-order) by drag or a Move menu; and the
+  [Graph](docs/console.md#graph) maps every Bead and replays its history.
 - The Console's [Board](docs/console.md#board) and [Roadmap](docs/console.md#roadmap) show every
   Bead as a ticket and every change with its progress. From a [ticket](docs/console.md#ticket)
   you [hand it to a planner](docs/console.md#planning-a-ticket),
@@ -171,6 +179,13 @@ Full access removes that restriction. Read the
   [accept or reject its result](docs/console.md#accepting-a-result) and
   [send a rejected result back](docs/console.md#sending-a-result-back). Each step is a confirmed,
   audited [action](docs/console.md#actions).
+- The Console's [Settings](docs/console.md#settings) show the models per tier with where each
+  value comes from, the routing order and the defaults. From "Models per tier" you
+  [request a model or effort change](docs/console.md#changing-a-setting) for one tier
+  ([`nogg ticket settings`](docs/commands.md#ticket)); it lands through a Lead's pull request on
+  the project's [`tier_overrides`](docs/model-selection.md#project-overrides). A
+  [session page](docs/console.md#session) shows the live state first, readable times, a compact
+  lifecycle and the output in its own pane, and refreshes itself while the session runs.
 
 An optional always-on Orchestration Agent can drive these for you; see
 [Orchestration](docs/operating-model.md#orchestration). Session dispatch is on by

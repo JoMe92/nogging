@@ -48,15 +48,21 @@ the Console's Agents page SHALL show for each agent the answers that are not
 - **WHEN** the Console's Agents page loads
 - **THEN** the Pi line says that Pi runs without OS isolation and that its limits come from the guard
 
-### Requirement: A launch can require isolation
+### Requirement: Missing isolation is reported, not enforced
 
-With `session_isolation_required` set to `true` (default `false`), `session
-launch` SHALL refuse before side effects an agent and profile whose isolation
-answer is not `yes`, naming the agent, the profile and the reason. The
-orchestrator role SHALL be exempt and the launch SHALL say so. `doctor` SHALL
-name the configured agents the key would refuse.
+Nogging SHALL NOT refuse a launch because its isolation answer is not `yes`,
+and SHALL offer no setting that does (Product Owner decision of 2026-12-11: no
+OS sandbox for Pi). `docs/agent-capabilities.md`, `docs/security-model.md` and
+`docs/pi-primary.md` SHALL state that Pi and Claude run without OS isolation
+under every profile, what limits them instead, and that Codex's restricted
+level or an operator-provided VM or container is the way to OS isolation.
 
-#### Scenario: Required isolation refuses Pi
+#### Scenario: A restricted Pi Lead launches without isolation
 
-- **WHEN** `session_isolation_required` is `true` and `session launch --agent pi --role lead --bead <id>` runs
-- **THEN** the launch is refused naming Pi, the profile and the missing isolation, and no record or backend session is created
+- **WHEN** `session launch --agent pi --role lead --bead <id>` runs with the restricted profile
+- **THEN** the session starts, and `session capabilities --agent pi --json` reads isolation `no` enforced by `none`
+
+#### Scenario: The consequence is written down
+
+- **WHEN** `docs/security-model.md` is read
+- **THEN** it says that Pi and Claude have no OS isolation by decision and names Codex's restricted level or an operator-provided VM or container as the alternative
