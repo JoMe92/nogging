@@ -156,6 +156,52 @@
         "id": "SPEC-e002",
         "age_hours": 30
       }
+    },
+    "order": {
+      "version": 3,
+      "steps": [
+        {
+          "step": 1,
+          "changes": [
+            {
+              "name": "board-filters",
+              "placement": "recorded"
+            }
+          ]
+        },
+        {
+          "step": 2,
+          "changes": [
+            {
+              "name": "released-one",
+              "placement": "suggested"
+            }
+          ]
+        }
+      ],
+      "dependencies": [
+        {
+          "change": "released-one",
+          "depends_on": "board-filters",
+          "evidence": {
+            "bead": "SPEC-r002",
+            "task": "TASK-RL-002",
+            "waits_on": "SPEC-e003",
+            "waits_on_task": "TASK-BF-003",
+            "via": []
+          }
+        }
+      ],
+      "conflicts": [
+        {
+          "changes": [
+            "board-filters",
+            "released-one"
+          ],
+          "reason": "both rewrite the router"
+        }
+      ],
+      "warnings": []
     }
   }
 }

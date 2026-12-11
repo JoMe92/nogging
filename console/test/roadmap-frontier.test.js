@@ -63,6 +63,7 @@ test('A change with nothing ready says so, a done change has no frontier and the
 test('An older answer without the new fields still renders as before', () => {
   const older = clone(example.data);
   delete older.flow;
+  delete older.order;
   for (const change of older.changes) {
     for (const key of ['ready', 'in_work', 'blocked', 'waiting', 'closed']) delete change[key];
     for (const task of change.tasks) { delete task.ready; delete task.blockers; }

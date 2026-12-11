@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from console_api import session_entry as _session_entry
+from console_roadmap_plan import is_plan_record, order_section
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -263,7 +264,9 @@ def build_graph(beads: Any, ready: Any) -> Graph:
         raise BeadsUnavailable("beads answered with something other than a list")
     graph = Graph()
     for bead in beads:
-        if isinstance(bead, dict) and isinstance(bead.get("id"), str) and BEAD_ID.fullmatch(bead["id"]):
+        # The roadmap's plan record is no ticket and no change Bead: it never enters the graph.
+        if isinstance(bead, dict) and isinstance(bead.get("id"), str) and BEAD_ID.fullmatch(bead["id"]) \
+                and not is_plan_record(bead):
             graph.beads[bead["id"]] = bead
     for item in ready if isinstance(ready, list) else ():
         identifier = item.get("id") if isinstance(item, dict) else item
@@ -725,7 +728,8 @@ def flow_section(graph: Graph, src: Sources) -> dict[str, Any]:
 
 def roadmap_data(src: Sources) -> dict[str, Any]:
     """The `data` of `nogg api roadmap`."""
-    graph = build_graph(src.beads(), src.ready())
+    beads = src.beads()
+    graph = build_graph(beads, src.ready())
     entries = []
     for item in src.changes():
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
@@ -745,7 +749,14 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
         if match:
             archived.append({"name": line(match.group(2), src, 120), "date": match.group(1)})
     archived.sort(key=lambda a: (a["date"], a["name"]), reverse=True)
-    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src)}
+    open_changes = [entry["name"] for entry in entries if entry["state"] == "open"]
+    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src),
+            "order": _order(beads, open_changes, src)}
+
+
+def _order(beads: list, open_changes: list[str], src: Sources) -> dict[str, Any]:
+    """The `order` of the roadmap (design Decision 3); reasons pass the same redaction as every text."""
+    return order_section(beads, open_changes, lambda text: line(text, src, 200) or "")
 
 
 # --- one ticket ---------------------------------------------------------------------------

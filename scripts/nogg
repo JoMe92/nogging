@@ -6265,6 +6265,72 @@ def console_evidence_add(args):
         message = signals.clean_excerpt(str(exc), redact, limit=300) or "nogg evidence add failed"
         return answer(error={"code": "source_error", "message": message})
     return answer(data)
+def console_roadmap_command(args):
+    """`nogg roadmap conflict add <a> <b> --reason <text> | remove <a> <b> | list` (console-flow-and-graph
+    Decision 5): the conflicts of the one plan record. `add` and `remove` are for the operator and
+    planning sessions (a Lead, a specialist, the Orchestration Agent and the Console get `not_allowed`);
+    `list` only reads. The plan record is created on the first write; every write runs under the roadmap
+    lock, from a fresh read. One JSON envelope like `nogg api`; exit 0 with `data`, 1 with `error`."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import console_roadmap_plan as plans
+    import console_ticket as ct
+    import session_signals as signals
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    def answer(data=None, error=None):
+        print(json.dumps(api.envelope(data, error=error, now=now_fn), ensure_ascii=False))
+        return 0 if error is None else 1
+    clean = lambda text: signals.scrub_secrets(redact(text))
+    action = args.conflict_action
+    try:
+        if action == "list":
+            return answer(plans.list_conflicts(_ticket_bd_json("list", "--status", "all", "--limit", "0"), clean))
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session, refusal, proof_failed = console_caller_facts(records)
+        klass = api.caller_class(None if proof_failed else session, refusal,
+                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
+        who = plans.check_conflict_writer(klass, session if klass == "session" else None)
+        actor = ["--actor", "nogg-operator" if who == "operator" else "nogg-planner"]
+        def write(*argv):
+            try:
+                done = _ticket_bd(*argv, *actor)
+            except (OSError, subprocess.TimeoutExpired):
+                raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+            if done.returncode:
+                raise ct.Refused("beads_unavailable", "Beads refused the write: "
+                                 + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
+            return done.stdout or ""
+        def create(doc):
+            out = write("create", f"--title={plans.PLAN_TITLE}", "--type", "chore", "--priority", "4",
+                        "--labels", plans.PLAN_LABEL, "--silent",
+                        "--metadata", json.dumps({plans.PLAN_KEY: doc}, separators=(",", ":")))
+            found = [line.strip() for line in out.splitlines() if line.strip()]
+            if not found or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", found[-1]):
+                raise ct.Refused("beads_unavailable", "Beads did not name the plan record")
+            try:   # kept out of `bd ready`; the label already keeps it out of every Console list
+                write("update", found[-1], "--status", "deferred")
+            except ct.Refused:
+                pass
+            return found[-1]
+        def update(identifier, doc):
+            write("update", identifier, "--set-metadata", f"{plans.PLAN_KEY}={json.dumps(doc, separators=(',', ':'))}")
+        writes = plans.PlanWrites(create=create, update=update)
+        for _attempt in range(50):
+            with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "roadmap.lock") as held:
+                if held:
+                    rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
+                    if action == "add":
+                        return answer(plans.add_conflict(rows, args.a, args.b, args.reason, writes, now_fn(), clean))
+                    return answer(plans.remove_conflict(rows, args.a, args.b, writes, now_fn()))
+            time.sleep(0.2)
+        raise ct.Refused("busy", "another roadmap write is running; try again in a moment")
+    except (plans.PlanRefused, ct.Refused) as refused:
+        return answer(error=refused.document())
+    except Exception as exc:
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or f"nogg roadmap conflict {action} failed"
+        return answer(error={"code": "source_error", "message": message})
+
+
 def console_attention_data(api, records, signals, now_fn):
     """`nogg api attention` (TASK-CKP-001): what waits for the Product Owner. The ticket readers
     are reused; the acceptance reports and local `develop` against `origin/develop` are read from
@@ -14576,6 +14642,18 @@ def main():
     eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
     eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
     eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
+    roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
+    roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
+    conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
+    conflict_sub = conflict_parser.add_subparsers(dest="conflict_action", required=True)
+    cfadd = conflict_sub.add_parser("add", help="record a conflict between two changes")
+    cfadd.add_argument("a")
+    cfadd.add_argument("b")
+    cfadd.add_argument("--reason", default=None, help="why, as text: at most 200 characters, no person's name")
+    cfrem = conflict_sub.add_parser("remove", help="remove a recorded conflict")
+    cfrem.add_argument("a")
+    cfrem.add_argument("b")
+    conflict_sub.add_parser("list", help="list the recorded conflicts (read only)")
     ticket_parser = sub.add_parser("ticket", help="Console ticket writes: the operator or a single-use Console grant")
     ticket_sub = ticket_parser.add_subparsers(dest="verb", required=True)
     tplan = ticket_sub.add_parser("plan", help="hand a human ticket to a planner")
@@ -14982,6 +15060,10 @@ def main():
             sys.exit(code)
     elif args.command == "ticket":
         code = console_ticket_command(args)
+        if code:
+            sys.exit(code)
+    elif args.command == "roadmap":
+        code = console_roadmap_command(args)
         if code:
             sys.exit(code)
     elif args.command == "evidence":

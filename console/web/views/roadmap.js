@@ -8,6 +8,7 @@ import { el, clear } from '../dom.js';
 import { badge, card, chip, emptyState, pageHeading } from '../components.js';
 import { blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { ORDER_NOTE, orderModel } from '../roadmap-order.js';
 
 export const POLL_MS = 60_000;
 
@@ -90,13 +91,48 @@ function archivedSection(archived) {
         el('time', { datetime: plainText(String(entry.date ?? ''), 20) }, plainText(String(entry.date ?? ''), 20))))));
 }
 
+/** One change in the chart: its name and its marks as text, never by colour alone. */
+function orderItem(item) {
+  return card({ tag: 'li', nested: true, class: 'order-item', 'data-change': item.name },
+    el('p', { class: 'order-name' }, item.name,
+      item.suggested ? chip({ kind: 'neutral', text: 'Suggested' }) : null),
+    item.marks.filter((mark) => mark.kind !== 'suggested').length
+      ? el('ul', { class: 'order-marks' }, item.marks.filter((mark) => mark.kind !== 'suggested').map((mark) =>
+        el('li', { class: `order-mark order-mark-${mark.kind}` }, mark.text)))
+      : null);
+}
+
+/**
+ * The chart of the order of work (design Decision 3): numbered steps in reading order, each with the
+ * changes that run in parallel in it. Beside the list on a wide screen, a vertical list of steps
+ * above it on a phone (the stylesheet decides). No date, no length, no control.
+ */
+export function orderSection(order) {
+  const model = orderModel(order);
+  if (!model) return null;
+  return card({ tag: 'section', class: 'roadmap-order', 'aria-labelledby': 'roadmap-order' },
+    el('h2', { id: 'roadmap-order', class: 'group-title' }, 'Order of work'),
+    el('p', { class: 'order-note' }, ORDER_NOTE),
+    model.empty
+      ? el('p', { class: 'group-empty' }, 'No change is open.')
+      : el('ol', { class: 'order-steps' }, model.steps.filter((step) => step.items.length).map((step) =>
+        el('li', { class: 'order-step', 'data-step': step.number },
+          el('h3', { class: 'order-step-title' }, `Step ${step.number}`),
+          el('ul', { class: 'order-items' }, step.items.map(orderItem))))));
+}
+
 /** The whole page for one answer of /api/v1/roadmap. */
 export function roadmapNodes(data) {
   const changes = asArray(data?.changes);
   if (changes.length === 0 && asArray(data?.archived).length === 0) {
     return [emptyState({ title: 'The roadmap is empty', text: 'No change is planned yet.', hint: 'nogg api roadmap' })];
   }
-  return [flowSection(data?.flow), ...changes.map(changeSection), archivedSection(data?.archived)].filter(Boolean);
+  const list = [...changes.map(changeSection), archivedSection(data?.archived)].filter(Boolean);
+  const chart = orderSection(data?.order);
+  // Without an `order` (an older server) the page is the list alone, as before.
+  return [flowSection(data?.flow),
+    chart ? el('div', { class: 'roadmap-layout' }, chart, el('div', { class: 'roadmap-list' }, list)) : null,
+    ...(chart ? [] : list)].filter(Boolean);
 }
 
 let stopPolling = null;
