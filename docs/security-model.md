@@ -541,17 +541,17 @@ Until it is merged, do not treat the Console secret as hidden from agents.
 
 ### Console actions
 
-The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`;
-see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
+`ticket.create`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release`, and `nogg` decides who
-may run those verbs, with the caller class of `nogg api caller`:
+Console then reaches Nogging only through `nogg ticket plan|release|create`, and `nogg` decides
+who may run those verbs, with the caller class of `nogg api caller`:
 
-| Caller class | `ticket plan`, `ticket release` | `ticket link <id>` |
+| Caller class | `ticket plan`, `ticket release`, `ticket create` | `ticket link <id>` |
 |---|---|---|
 | `operator` (login terminal) | allowed | allowed |
-| `unknown` (for example the Console service) | only with a valid grant | refused |
+| `unknown` (for example the Console service) | only with a valid grant for that act | refused |
 | `session` | refused | only the planning session whose record's planning id is this ticket's |
 | `orchestrator` | refused | refused |
 | missing or unrecognised | refused | refused |
@@ -594,6 +594,23 @@ the next press writes a new one.
 - **Linking** stays narrow: only the planning session whose own record's planning id is the
   ticket's (`ticket-<id>` or `ticket-<id>-r<N>`, proven by process ancestry) or the operator
   runs `nogg ticket link`; the Console has no link action.
+
+**Creating a ticket** (`ticket.create`, see [Console](console.md#creating-a-ticket)). The title,
+description, type and priority reach `nogg` only inside the grant's `params` (a grant holds at
+most 32 KiB), and a command-line field that differs from the grant's is refused with
+`bad_grant`, so a grant cannot be replayed for another text. They reach `bd` only as one
+argument-vector element (`--title=<title>`) or a private `0600` file that is deleted afterwards,
+never through a shell, and each field is checked against fixed limits first (`bad_field`), which
+refuse control characters and invisible format characters (bidi overrides and isolates,
+zero-width marks, the byte-order mark) that could hide or reorder the text a reader sees. The
+new ticket carries no label, so a create can never make an execution Bead. The idempotency key
+is stored as `nogg_create_key` metadata and looked up first, so a repeated press creates
+nothing. Every Beads write passes the actor `nogg-console` (or `nogg-operator`), and the audit
+line holds no ticket text. When Beads refuses a write, the answer says only "Beads refused the
+write": Beads' own output can quote the text or a path, so none of it reaches the browser. The
+gate protects the meaning of the record, not the data: any agent with `bd` can already create a
+Bead; the gate makes sure a note that says "created from the Console" was made by a logged-in
+browser or a login terminal.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the

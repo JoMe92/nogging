@@ -16,7 +16,7 @@ echo "ok   - console ticket unit tests"
 # A process that is neither the operator at a login terminal nor a proven session is class
 # `unknown`: without a grant it is refused, and a grant that does not exist is refused too.
 cd "$root"
-for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234"; do
+for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234" "create --title x"; do
   set +e
   # shellcheck disable=SC2086
   out="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg ticket $args </dev/null)"
@@ -106,7 +106,7 @@ assert launches == ["nogg session launch --role planning --planning-id ticket-sp
                     "board-filters-priority --bead SPEC-ab12"], calls
 assert sum(c.startswith("nogg session kickoff sf-planning-ticket-spec-ab12-tmux --message ") for c in calls) == 1, calls
 notes = [c for c in calls if c.startswith("update SPEC-ab12 --append-notes handed to planner sf-planning-ticket-spec-ab12-tmux from the Console at ")]
-assert len(notes) == 1, calls
+assert len(notes) == 1 and notes[0].endswith(" --actor nogg-console"), calls
 PY
   [[ ! -e "$grants/$grant.json" ]] || { echo "FAIL - the grant was not used up"; exit 1; }
   # A process that is not the ticket's planner (here class `unknown`) cannot link, and nothing is written.
@@ -329,3 +329,86 @@ PY
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a release grant was not used up"; exit 1; }
 )
 echo "ok   - nogg ticket release launches within the cap, records once and skips held Beads"
+
+# TASK-BRD-001, medium: `nogg ticket create --grant <g>` in a temporary repository with a stub `bd`
+# that keeps the created rows: the first grant creates one ticket with the grant's text as one
+# argument and a private body file; a second grant with the same key creates nothing.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/ccreate.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/bin" "$work/.nogging/state/sessions"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / ".nogging/config.json"
+config = json.loads(path.read_text())
+config.update({"beads_command": "bd", "session_repository_root": sys.argv[1], "session_state_dir": ".nogging/state/sessions"})
+path.write_text(json.dumps(config))
+PY
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ "$1" == --readonly ]] && shift 2
+case "$1" in
+  list) cat "$STUB_ROWS" 2>/dev/null || echo '[]' ;;
+  create) python3 - "$@" <<'PY'
+import json, os, stat, sys
+args = sys.argv[2:]
+body = args[args.index("--body-file") + 1]
+assert stat.S_IMODE(os.stat(body).st_mode) == 0o600, "the body file is private"
+meta = json.loads(args[args.index("--metadata") + 1])
+rows = json.load(open(os.environ["STUB_ROWS"])) if os.path.exists(os.environ["STUB_ROWS"]) else []
+rows.append({"id": "SPEC-c%d" % len(rows), "title": args[0].split("=", 1)[1], "metadata": meta,
+             "description": open(body).read()})
+json.dump(rows, open(os.environ["STUB_ROWS"], "w"))
+print(rows[-1]["id"])
+PY
+  ;;
+  update) ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd"
+  git init -q "$work"
+  export STUB_LOG="$work/calls.log" STUB_ROWS="$work/rows.json" PATH="$work/bin:$PATH"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants"
+  chmod 700 "$work/.nogging/state/console" "$grants"
+  for grant in 0123456789abcdef0123456789abcdef fedcba9876543210fedcba9876543210; do
+    python3 - "$grants/$grant.json" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.create", "ticket": None, "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16,
+                         "params": {"title": "--help $(touch /tmp/x)", "description": "Line one.\n",
+                                    "type": "feature", "priority": 1,
+                                    "key": "0b5c8f4e-1a2b-4c3d-8e9f-0123456789ab"}}).encode())
+os.close(fd)
+PY
+    out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket create --grant "$grant" </dev/null)"
+    printf '%s\n' "$out" >>"$work/answers"
+  done
+  python3 - "$work/answers" "$STUB_LOG" "$STUB_ROWS" <<'PY'
+import json, sys
+first, second = (json.loads(line)["data"] for line in open(sys.argv[1]))
+assert first == {"outcome": "created", "ticket": "SPEC-c0", "note": "done"}, first
+assert second == {"outcome": "existing", "ticket": "SPEC-c0"}, second
+rows = json.load(open(sys.argv[3]))
+assert [(r["title"], r["description"]) for r in rows] == [("--help $(touch /tmp/x)", "Line one.\n")], rows
+calls = open(sys.argv[2]).read().splitlines()
+assert sum(c.startswith("create ") for c in calls) == 1, calls
+assert any(c.startswith("update SPEC-c0 --append-notes created from the Console at ") and c.endswith("--actor nogg-console")
+           for c in calls), calls
+PY
+  [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a create grant was not used up"; exit 1; }
+)
+echo "ok   - nogg ticket create with a grant creates once; a repeated key creates nothing"

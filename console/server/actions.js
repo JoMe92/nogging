@@ -1,12 +1,17 @@
 // Named, idempotent, asynchronous actions (console-tickets design Decision 4). A browser posts
-// `/api/v1/actions/<name>` with a JSON body `{ticket, idempotency_key[, plan_commit]}`; the
-// route has already checked the session, the Origin and the CSRF token. This module owns the
-// rest, as plain functions with the handlers, the audit writer and the clock passed in:
+// `/api/v1/actions/<name>` with a JSON body whose keys the action's body rule allows
+// (console-board-actions Decision 2); the route has already checked the session, the Origin
+// and the CSRF token. This module owns the rest, as plain functions with the handlers, the
+// audit writer and the clock passed in:
 //
-// - a registry of named handlers: `ticket.plan` and `ticket.release` (later tasks replace their
-//   default handlers with richer ones); any other name is unknown;
+// - a table of body rules per action name: whether `ticket` is required and which further keys
+//   are allowed, with their pattern or limit; an action not in the table is unknown;
+// - a registry of named handlers: `ticket.plan`, `ticket.release` and `ticket.create`; the
+//   act's own fields (`params`) travel to nogg only inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
-//   action and calls nothing;
+//   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
+//   answer); then the key starts it again, and the nogg verb's own idempotency (a create's
+//   `nogg_create_key`) keeps the retry from doing the act twice;
 // - at most one running action per ticket and two in total; more answer 429;
 // - an action answers 202 with an id at once and runs on; `get(id)` reports `running`, `done`,
 //   `refused` or `failed` with a code, a message and the result; the last 100 are kept;
@@ -27,6 +32,10 @@ export const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export const PLAN_COMMIT = /^[0-9a-f]{7,64}$/;
 export const ACTION_LIMITS = Object.freeze({ perTicket: 1, total: 2, keep: 100, idempotencyMs: 10 * 60_000 });
 export const STATES = Object.freeze(['running', 'done', 'refused', 'failed']);
+/** The per-ticket key of an action that makes a new ticket: at most one create runs at a time. */
+export const NEW_TICKET = 'new';
+export const TICKET_TYPES = Object.freeze(['feature', 'bug', 'task', 'chore', 'epic']);
+export const FIELD_LIMITS = Object.freeze({ titleChars: 200, descriptionBytes: 8 * 1024 });
 /** Codes of the client itself: the call did not reach a verdict, so the action failed. */
 const CLIENT_FAILURES = new Set(['timeout', 'spawn_failed', 'bad_output', 'output_too_large', 'api_version_mismatch',
   'usage', 'exited', 'grant_unavailable', 'internal']);
@@ -38,16 +47,45 @@ export function sessionHash(sessionId) {
   return createHash('sha256').update(`nogg-console-session\0${sessionId}`).digest('hex').slice(0, 16);
 }
 
+const isText = (limit) => (value) => typeof value === 'string' && value.length <= limit;
+/** Format characters (bidi overrides and isolates, zero-width marks, the byte-order mark) hide or reorder text. */
+const INVISIBLE = /\p{Cf}/u;
+
 /**
- * The fields of an action request, or a refusal. Only the known keys are accepted, and only
- * `ticket.release` takes a plan commit. The action name is required: there is no default.
+ * Each action's body rule (console-board-actions Decision 2): whether `ticket` is required, and
+ * which further keys it allows with a check each; `required` keys must be present. A key of
+ * another action is refused. The limits here keep junk out of a grant; nogg's own checks of
+ * the fields (`bad_field`) stay the rule, so a text that passes here can still be refused there.
+ */
+export const BODY_RULES = Object.freeze({
+  'ticket.plan': { ticket: true, fields: {} },
+  'ticket.release': { ticket: true, fields: { plan_commit: (v) => typeof v === 'string' && PLAN_COMMIT.test(v) } },
+  'ticket.create': {
+    ticket: false,
+    required: ['title'],
+    fields: {
+      // Characters are code points, as nogg counts them: an emoji is one.
+      title: (v) => isText(FIELD_LIMITS.titleChars * 4)(v) && [...v.trim()].length >= 1 && [...v.trim()].length <= FIELD_LIMITS.titleChars
+        && !INVISIBLE.test(v),
+      description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !INVISIBLE.test(v),
+      type: (v) => TICKET_TYPES.includes(v),
+      priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,
+    },
+  },
+});
+
+/**
+ * The fields of an action request, or a refusal. Only the keys of the action's body rule are
+ * accepted; an action not in the table is unknown (404). The action name is required.
  * @param {Buffer | null} body
  * @param {string} name the action name from the path
- * @returns {{ok: true, ticket: string, key: string, planCommit: string | null}
- *         | {ok: false, code: string, message: string}}
+ * @returns {{ok: true, ticket: string, key: string, planCommit: string | null, params: object}
+ *         | {ok: false, status: number, code: string, message: string}}
  */
 export function parseActionBody(body, name) {
   if (typeof name !== 'string' || !ACTION_NAME.test(name)) return bad('an action needs its name');
+  const rule = Object.hasOwn(BODY_RULES, name) ? BODY_RULES[name] : null;
+  if (!rule) return { ok: false, status: 404, code: 'unknown_action', message: 'there is no action of that name' };
   let doc;
   try {
     doc = JSON.parse(body ? body.toString('utf8') : '');
@@ -55,22 +93,28 @@ export function parseActionBody(body, name) {
     return bad('an action takes a JSON object');
   }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('an action takes a JSON object');
-  const extra = Object.keys(doc).filter((key) => !['ticket', 'idempotency_key', 'plan_commit'].includes(key));
-  if (extra.length) return bad('an action takes only ticket, idempotency_key and plan_commit');
-  if (typeof doc.ticket !== 'string' || !TICKET_ID.test(doc.ticket)) return bad('ticket must be a ticket id');
+  const allowed = ['idempotency_key', ...(rule.ticket ? ['ticket'] : []), ...Object.keys(rule.fields)];
+  const extra = Object.keys(doc).filter((key) => !allowed.includes(key));
+  if (extra.length) return bad(`${name} takes only ${allowed.join(', ')}`);
   if (typeof doc.idempotency_key !== 'string' || !IDEMPOTENCY_KEY.test(doc.idempotency_key)) {
     return bad('idempotency_key must be a lower-case UUID');
   }
-  const planCommit = doc.plan_commit ?? null;
-  if (planCommit !== null && (typeof planCommit !== 'string' || !PLAN_COMMIT.test(planCommit))) {
-    return bad('plan_commit must be a commit id');
+  if (rule.ticket && (typeof doc.ticket !== 'string' || !TICKET_ID.test(doc.ticket))) return bad('ticket must be a ticket id');
+  const missing = (rule.required ?? []).filter((key) => doc[key] === undefined || doc[key] === null);
+  if (missing.length) return bad(`${name} needs ${missing.join(', ')}`);
+  const params = {};
+  for (const [key, check] of Object.entries(rule.fields)) {
+    const value = doc[key] ?? null;
+    if (value === null) continue;
+    if (!check(value)) return bad(`${key} breaks the limit of ${name}`);
+    params[key] = value;
   }
-  if (planCommit !== null && name !== 'ticket.release') return bad('only ticket.release takes a plan_commit');
-  return { ok: true, ticket: doc.ticket, key: doc.idempotency_key, planCommit };
+  const { plan_commit: planCommit = null, ...rest } = params;
+  return { ok: true, ticket: rule.ticket ? doc.ticket : NEW_TICKET, key: doc.idempotency_key, planCommit, params: rest };
 }
 
 function bad(message) {
-  return { ok: false, code: 'bad_request', message };
+  return { ok: false, status: 400, code: 'bad_request', message };
 }
 
 /**
@@ -132,31 +176,43 @@ export function launchedSessions(data) {
 }
 
 /**
- * The default handler of `ticket.<verb>`: write a grant, run `nogg ticket <verb> <ticket>
- * [--plan-commit <sha>] --grant <id>`, remove the grant if nogg left it. TASK-TKT-004 and
- * TKT-005 replace it with their own handlers that build on this one.
+ * Run one granted `nogg ticket <verb>`: write the grant (the act's fields in `params`), run
+ * `nogg ticket <verb> <args> --grant <id>`, remove the grant if nogg left it.
+ * @param {{nogg: {ticket: Function}, stateDir: string, now?: () => number}} deps
+ * @param {string} verb
+ * @param {{ticket: string | null, planCommit?: string | null, params?: object | null, actionId: string,
+ *          sessionHash: string}} grantFields
+ * @param {string[]} args the command-line arguments before `--grant`
+ */
+export async function runGranted({ nogg, stateDir, now = Date.now }, verb, grantFields, args) {
+  let grant;
+  try {
+    grant = writeGrant(stateDir, { action: `ticket.${verb}`, ...grantFields }, { now });
+  } catch {
+    return { state: 'failed', code: 'grant_unavailable', message: 'the Console could not write a grant' };
+  }
+  try {
+    const data = await nogg.ticket(verb, [...args, '--grant', grant]);
+    return { state: 'done', code: 'ok', message: '', result: data, launched: launchedSessions(data) };
+  } catch (error) {
+    const code = typeof error?.code === 'string' ? error.code : 'internal';
+    return { state: CLIENT_FAILURES.has(code) ? 'failed' : 'refused', code, message: String(error?.message ?? '') };
+  } finally {
+    removeGrant(stateDir, grant);
+  }
+}
+
+/**
+ * The default handler of `ticket.<verb>` for a verb on one ticket: `nogg ticket <verb> <ticket>
+ * [--plan-commit <sha>] --grant <id>`. TASK-TKT-004 and TKT-005 build their handlers on it.
  * @param {'plan' | 'release'} verb
  * @param {{nogg: {ticket: Function}, stateDir: string, now?: () => number}} deps
  */
-export function ticketVerbHandler(verb, { nogg, stateDir, now = Date.now }) {
+export function ticketVerbHandler(verb, deps) {
   return async ({ ticket, planCommit, actionId, sessionHash: hash }) => {
-    let grant;
-    try {
-      grant = writeGrant(stateDir, { action: `ticket.${verb}`, ticket, planCommit: verb === 'release' ? planCommit : null,
-        actionId, sessionHash: hash }, { now });
-    } catch {
-      return { state: 'failed', code: 'grant_unavailable', message: 'the Console could not write a grant' };
-    }
-    const args = [ticket, ...(verb === 'release' && planCommit ? ['--plan-commit', planCommit] : []), '--grant', grant];
-    try {
-      const data = await nogg.ticket(verb, args);
-      return { state: 'done', code: 'ok', message: '', result: data, launched: launchedSessions(data) };
-    } catch (error) {
-      const code = typeof error?.code === 'string' ? error.code : 'internal';
-      return { state: CLIENT_FAILURES.has(code) ? 'failed' : 'refused', code, message: String(error?.message ?? '') };
-    } finally {
-      removeGrant(stateDir, grant);
-    }
+    const commit = verb === 'release' ? planCommit : null;
+    const args = [ticket, ...(commit ? ['--plan-commit', commit] : [])];
+    return runGranted(deps, verb, { ticket, planCommit: commit, actionId, sessionHash: hash }, args);
   };
 }
 
@@ -212,8 +268,13 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
     action.result = outcome?.result ?? null;
     action.launched = Array.isArray(outcome?.launched) ? outcome.launched : [];
     action.endedAt = now();
+    const scope = `${action.sessionHash}\0${action.key}`;
+    if (state === 'failed' && keys.get(scope)?.id === action.id) keys.delete(scope);
+    // A create's result line names the ticket it made; its start line said `new`.
+    const made = action.ticket === NEW_TICKET && typeof outcome?.created === 'string' && TICKET_ID.test(outcome.created)
+      ? outcome.created : action.ticket;
     try {
-      audit.result({ action: action.name, ticket: action.ticket, sessionHash: action.sessionHash, code: action.code,
+      audit.result({ action: action.name, ticket: made, sessionHash: action.sessionHash, code: action.code,
         launched: action.launched });
     } catch {
       // the start line is on record; a lost result line does not undo the act
@@ -222,10 +283,11 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
 
   /**
    * Start an action, or return the one this key already started.
-   * @param {{name: string, ticket: string, key: string, planCommit?: string | null, sessionHash: string}} request
+   * @param {{name: string, ticket: string, key: string, planCommit?: string | null, params?: object,
+   *          sessionHash: string}} request
    * @returns {{status: number, action?: object, error?: {code: string, message: string}}}
    */
-  function submit({ name, ticket, key, planCommit = null, sessionHash: hash }) {
+  function submit({ name, ticket, key, planCommit = null, params = {}, sessionHash: hash }) {
     const handler = handlers.get(name);
     if (typeof handler !== 'function') return refusal(404, 'unknown_action', 'there is no action of that name');
     const nowMs = now();
@@ -250,12 +312,12 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
     } catch {
       return refusal(503, 'audit_unavailable', 'the audit file cannot be written, so nothing was started');
     }
-    const action = { id, name, ticket, sessionHash: hash, state: 'running', code: null, message: '', result: null,
+    const action = { id, name, ticket, key, sessionHash: hash, state: 'running', code: null, message: '', result: null,
       launched: [], startedAt: nowMs, endedAt: null };
     actions.set(id, action);
     keys.set(scope, { id, at: nowMs });
     settled.set(id, Promise.resolve()
-      .then(() => handler({ ticket, planCommit, actionId: id, sessionHash: hash }))
+      .then(() => handler({ ticket, planCommit, params, key, actionId: id, sessionHash: hash }))
       .then((outcome) => finish(action, outcome), () => finish(action, { state: 'failed', code: 'internal', message: 'the action failed' })));
     return { status: 202, action: view(action) };
   }

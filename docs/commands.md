@@ -160,8 +160,8 @@ See [Console](console.md#results).
 
 ## ticket
 
-**Purpose.** The Console's write verbs: hand a ticket to a planner, release its plan, link it
-to its OpenSpec change.
+**Purpose.** The Console's write verbs: create a human ticket, hand a ticket to a planner,
+release its plan, link it to its OpenSpec change.
 
 **Common forms.**
 
@@ -169,9 +169,10 @@ to its OpenSpec change.
 ./scripts/nogg ticket plan <id> [--grant <g>]
 ./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
 ./scripts/nogg ticket link <id> --change <name>
+./scripts/nogg ticket create [--title <t>] [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>] [--grant <g>]
 ```
 
-The gate runs before anything is read. `plan` and `release` run for the operator at a login
+The gate runs before anything is read. `plan`, `release` and `create` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed
 browser action; every agent session its ancestry proof identifies, the Orchestration Agent
 included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
@@ -190,6 +191,27 @@ denial with `usage_denied` and records nothing, kicks the planner off with `nogg
 kickoff --message` and notes the hand-over on the ticket. `link` needs a kebab-case change
 name with a directory under `openspec/changes/` (`unknown_change` otherwise), replaces any
 earlier `nogg:change:` label and notes who linked.
+
+`create` makes one human ticket (no label) with `bd create`. With `--grant`, its fields and
+idempotency key come from the grant, and a flag that is also given must equal the grant's
+(`bad_grant` otherwise); at a terminal they come from the flags. The title is 1 to 200
+characters after trimming on one line with no control character; the description (from
+`--description-file`, a regular file) is at most 8 KiB of UTF-8 with no control character except
+line feed and tab; neither holds an invisible format character (Unicode category Cf); `--type` is `feature`, `bug`, `task` (default), `chore` or `epic`; `--priority` is 0 to 4
+(default 2). A field that breaks a rule answers `bad_field` naming the `field`, and nothing is
+written. When a ticket already carries the metadata `nogg_create_key` equal to the key, the
+answer is `{"outcome": "existing", "ticket": <id>}` and nothing is created; otherwise it runs
+`bd create --title=<title> --type <t> --priority <p> --body-file <private 0600 file> --metadata
+{"nogg_create_key": "<key>"} --actor nogg-console|nogg-operator --silent`, notes "created from
+the Console" (or "by the operator") on the new ticket and answers `{"outcome": "created",
+"ticket": <id>, "note": "done"|"failed"}`. Without `--key` an operator's call makes its own key,
+so it is not repeated. One create runs at a time per checkout (a second answers `busy`). When
+Beads refuses a write, the answer is `beads_unavailable` with the fixed message "Beads refused the
+write", never Beads' own output. See
+[Console](console.md#creating-a-ticket).
+
+Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for
+the operator `--actor nogg-operator`, so the Beads event history holds no person's name.
 
 `release` needs a link (`not_planned`), the change on local `develop` (`plan_not_on_develop`)
 and at least one Bead of the change (`no_beads`). The plan commit is the latest `develop`
@@ -215,6 +237,42 @@ never frees room; a launch cut off by its timeout, or one that does not name its
 while its launch (90 s), kickoff (60 s) and the closing note (20 s) still fit, and the rest wait
 for the next press. `--plan-commit` takes the full commit or a prefix of at least 7 characters. See
 [Console](console.md#releasing-a-plan) and [Security model](security-model.md#console-actions).
+
+**Error codes.** Every `ticket` verb answers a refusal as `{"error": {"code": ..., "message":
+...}}` with one of these codes (some carry extra fields, named in brackets):
+
+| Code | Meaning |
+|---|---|
+| `not_allowed` | the caller class may not run this verb (`class`) |
+| `bad_grant` | the grant is missing, used, expired, malformed, made for another act, or a flag differs from it |
+| `usage` | a malformed argument, such as an idempotency key or a ticket id given to `create` |
+| `unknown_ticket` | no ticket has that id, or the id is malformed |
+| `not_a_ticket` | the Bead is an execution Bead, not a human ticket |
+| `ticket_closed` | the ticket is closed |
+| `ticket_linked` | the ticket is already linked to a change |
+| `unknown_change` | the change name is malformed or has no directory under `openspec/changes/` |
+| `planning_lock_held` | the planning lock is held (`session`) |
+| `usage_denied` | the usage gate refused the launch |
+| `not_planned` | the ticket has no linked change |
+| `plan_not_on_develop` | the change is not on local `develop` |
+| `no_beads` | the change has no Beads |
+| `plan_changed` | the plan commit is not the one shown |
+| `lead_cap_reached` | the live Leads already fill `console.max_leads` |
+| `bad_config` | a `console` setting is out of range |
+| `bad_field` | a ticket field breaks its limit (`field`) |
+| `transition_not_allowed` | the move is not in the allow-list |
+| `bad_position` | the place named for an order is not in the ticket's column |
+| `too_many` | renumbering a column would write more than 200 tickets |
+| `not_in_review` | the ticket is not at a stage where its result can be judged |
+| `no_rework` | there is no rejected result to send back |
+| `unchanged` | the ticket already is as asked; nothing was written |
+| `busy` | another call of the same kind is running |
+| `beads_unavailable` | Beads did not answer or refused the write |
+| `source_error` | any other failure, with a cleaned message |
+
+`transition_not_allowed`, `bad_position`, `too_many`, `not_in_review`, `no_rework` and `unchanged`
+belong to the verbs that the next tasks of console-board-actions add (`move`, `order`, `accept`,
+`reject`, `rework`).
 
 ## usage
 

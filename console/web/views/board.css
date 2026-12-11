@@ -97,3 +97,40 @@
   .board-columns { grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); overflow-x: auto; align-items: start; }
   .board-column:not(.is-active) { display: block; }
 }
+
+/* The "New ticket" button and form (console-board-actions Decision 3). */
+.board-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.new-ticket {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.new-ticket[hidden] { display: none; }
+.new-ticket .field { display: grid; gap: var(--space-1); }
+.new-ticket input, .new-ticket textarea, .new-ticket select {
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-2);
+}
+.new-ticket textarea { resize: vertical; }
+.new-ticket .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.field-count { color: var(--text-2); font-size: var(--type-1); }
+.field-problem { margin: 0; color: var(--status-blocked); }
+.field-problem:empty { display: none; }
+.new-ticket-actions { margin: 0; }

@@ -6151,7 +6151,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6169,10 +6169,14 @@ def console_ticket_command(args):
         klass = api.caller_class(None if proof_failed else session, refusal,
                                  orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
         plan_commit = getattr(args, "plan_commit", None)
+        ticket = getattr(args, "ticket", None)
         grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
-        claim = lambda: grants.claim_grant(grants_dir, args.grant, action=grants.ACTIONS[args.verb],
-                                           ticket=args.ticket, plan_commit=plan_commit, now=now_fn)
-        via = grants.check_gate(args.verb, klass, ticket=args.ticket,
+        claimed = {}
+        def claim():
+            claimed["doc"] = grants.claim_grant(grants_dir, args.grant, action=grants.ACTIONS[args.verb],
+                                                ticket=ticket, plan_commit=plan_commit, now=now_fn)
+            return claimed["doc"]
+        via = grants.check_gate(args.verb, klass, ticket=ticket,
                                 record=session if klass == "session" else None,
                                 grant_id=getattr(args, "grant", None),
                                 claim=claim if args.verb in grants.GRANT_VERBS else None)
@@ -6188,6 +6192,8 @@ def console_ticket_command(args):
             data = console_ticket_plan(api, args.ticket, via, now_fn)
         elif args.verb == "release":
             data = console_ticket_release(args.ticket, plan_commit, via, now_fn)
+        elif args.verb == "create":
+            data = console_ticket_create(args, claimed.get("doc"), via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6227,10 +6233,16 @@ def console_ticket_bead(ticket):
     return doc if isinstance(doc, dict) else None
 
 
-def _ticket_bd_write(ticket, *args, timeout=60):
+def _ticket_actor(via):
+    """The fixed Beads actor of a `nogg ticket` write (console-board-actions Decision 2): the
+    event history then holds no person's name. A planner's own `link` keeps the session's."""
+    return {"grant": ["--actor", "nogg-console"], "operator": ["--actor", "nogg-operator"]}.get(via, [])
+
+
+def _ticket_bd_write(ticket, *args, timeout=60, via=None):
     import console_ticket as ct
     try:
-        done = _ticket_bd("update", ticket, *args, timeout=timeout)
+        done = _ticket_bd("update", ticket, *args, *_ticket_actor(via), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         raise ct.Refused("beads_unavailable", "Beads did not answer") from None
     if done.returncode:
@@ -6273,7 +6285,7 @@ def console_ticket_plan(api, ticket, via, now_fn):
     effects = ct.PlanEffects(
         launch=lambda argv: call(argv, 200),
         kickoff=lambda name, message: call(["session", "kickoff", name, "--message", message], 80).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text),
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via),
         exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket)))
     return ct.plan_ticket(read_facts, effects, redact=scrub)
 
@@ -6381,13 +6393,33 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
         launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
         kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
                                                         ct.KICKOFF_TIMEOUT).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT),
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
         record=lambda doc: _ticket_bd_write(ticket, "--set-metadata",
-                                            f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}"),
+                                            f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}", via=via),
         default_kickoff=_compose_kickoff_message,
         exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock"),
         elapsed=lambda: _time.monotonic() - started)
     return ct.release_ticket(read_facts, effects, redact=scrub)
+
+
+def console_ticket_create(args, grant, via, now_fn):
+    """`nogg ticket create` behind the gate (console-board-actions Decision 3): the fields from
+    the grant (a command-line field must equal it) or from the operator's flags, the
+    idempotency key from the grant or `--key`, one board read, then one `bd create` with a
+    private body file and one note, under a lock so two calls with one key create once."""
+    import console_ticket as ct
+    import console_ticket_board as board
+    import console_ticket_grants as grants
+    import secrets
+    fields = grants.bind_params(grant, board.command_line_fields(args))
+    key = board.resolve_key(grant, fields, getattr(args, "key", None),
+                            lambda: f"operator-{secrets.token_hex(12)}")
+    write = lambda argv: board.checked_write(lambda args: _ticket_bd(*args), argv)
+    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "create.lock") as held:
+        if not held:
+            raise ct.Refused("busy", "another create is running; try again in a moment")
+        return board.create_ticket(fields, key=key, via=via, now=now_fn(),
+                                   read=lambda argv: _ticket_bd_json(*argv), write=write)
 
 
 def console_ticket_link(ticket, change, via, session):
@@ -6403,11 +6435,13 @@ def console_ticket_link(ticket, change, via, session):
     def exists(name):
         return any((Path(place) / "openspec" / "changes" / name).is_dir() for place in places)
     def labels(remove, add):
-        _ticket_bd_write(ticket, *[arg for label in remove for arg in ("--remove-label", label)], "--add-label", add)
+        _ticket_bd_write(ticket, *[arg for label in remove for arg in ("--remove-label", label)], "--add-label", add,
+                         via=via)
     facts = ct.LinkFacts(ticket=ticket, change=change, bead=console_ticket_bead(ticket), via=via,
                          session=session.get("name") if isinstance(session, dict) else None,
                          change_exists=exists)
-    return ct.link_ticket(facts, ct.LinkEffects(labels=labels, note=lambda text: _ticket_bd_write(ticket, "--append-notes", text)))
+    return ct.link_ticket(facts, ct.LinkEffects(labels=labels,
+                                                note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via)))
 def _console_api_command(verb, name=None, lines=None, extra=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -14007,6 +14041,14 @@ def main():
     trel.add_argument("ticket")
     trel.add_argument("--plan-commit", dest="plan_commit", default=None, help="the plan commit the Product Owner saw")
     trel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tcreate = ticket_sub.add_parser("create", help="create a human ticket (the operator or a Console grant)")
+    tcreate.add_argument("--title", default=None, help="one line, 1 to 200 characters")
+    tcreate.add_argument("--description-file", dest="description_file", default=None,
+                         help="UTF-8 text, at most 8 KiB")
+    tcreate.add_argument("--type", default=None, help="feature, bug, task, chore or epic (default task)")
+    tcreate.add_argument("--priority", default=None, help="0 to 4 (default 2)")
+    tcreate.add_argument("--key", default=None, help="an idempotency key: a repeat creates nothing")
+    tcreate.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")

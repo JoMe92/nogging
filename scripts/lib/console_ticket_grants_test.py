@@ -34,12 +34,14 @@ class GrantDir:
         os.chmod(self.path, 0o700)
 
     def write(self, grant_id=GRANT, *, action="ticket.plan", ticket="SPEC-ab12", plan_commit=None,
-              created=NOW, ttl=120, mode=0o600, raw=None):
+              created=NOW, ttl=120, mode=0o600, raw=None, params=None):
         doc = {"action": action, "ticket": ticket, "created_at": stamp(created),
                "expires_at": stamp(created + timedelta(seconds=ttl)), "action_id": "a1",
                "session_hash": "h1"}
         if plan_commit is not None:
             doc["plan_commit"] = plan_commit
+        if params is not None:
+            doc["params"] = params
         path = self.path / f"{grant_id}.json"
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as handle:
@@ -109,6 +111,21 @@ class GateTest(unittest.TestCase):
                        {"role": "planning", "planning_id": "ticket-spec-ab12-r2-x"},
                        {"role": "lead", "planning_id": "ticket-spec-ab12"}, None):
             self.refused("not_allowed", lambda: grants.check_gate("link", "session", ticket="SPEC-ab12", record=record))
+
+    def test_create_follows_the_gate_rows(self):
+        # console-board-actions Decision 8: the operator, or the service class with a grant.
+        self.assertEqual(grants.check_gate("create", "operator", ticket=None), "operator")
+        claimed = []
+        self.assertEqual(grants.check_gate("create", "unknown", ticket=None, grant_id=GRANT,
+                                           claim=lambda: claimed.append(1)), "grant")
+        self.assertEqual(claimed, [1])
+        error = self.refused("not_allowed", lambda: grants.check_gate("create", "unknown", ticket=None))
+        self.assertEqual(error.document()["class"], "unknown")
+        for klass in ("session", "orchestrator", None):
+            self.refused("not_allowed", lambda: grants.check_gate(
+                "create", klass, ticket=None, record={"role": "lead"}, grant_id=GRANT,
+                claim=lambda: self.fail("claimed")))
+        self.refused("usage", lambda: grants.check_gate("create", "operator", ticket="SPEC-ab12"))
 
     def test_a_malformed_ticket_id_is_refused_before_the_class(self):
         for ticket in ("../x", "", "x" * 65, "a b"):
@@ -211,6 +228,34 @@ class GrantTest(unittest.TestCase):
             self.dir.write(raw=raw)
             doc = self.dir.claim(action=action, plan_commit=commit, at=NOW + timedelta(seconds=30))
             self.assertEqual(doc["action"], action)
+
+    def test_a_create_grant_carries_its_fields_and_no_ticket(self):
+        params = {"title": "Dark mode", "description": "x" * 8192, "type": "feature", "priority": 1, "key": "k" * 36}
+        self.dir.write(action="ticket.create", ticket=None, params=params)
+        self.assertEqual(self.dir.claim(action="ticket.create", ticket=None)["params"], params)
+        self.dir.write(action="ticket.create", ticket="SPEC-ab12", params=params)
+        self.refused(lambda: self.dir.claim(action="ticket.create", ticket=None))
+
+    def test_a_grant_over_32_kib_is_refused(self):
+        self.dir.write(action="ticket.create", ticket=None, params={"title": "t", "description": "x" * (32 * 1024)})
+        self.refused(lambda: self.dir.claim(action="ticket.create", ticket=None))
+        self.assertEqual(self.dir.leftovers(), [])
+
+    def test_a_grant_with_fields_of_another_action_is_refused(self):
+        self.dir.write(action="ticket.create", ticket=None, params={"title": "t", "to": "closed"})
+        self.refused(lambda: self.dir.claim(action="ticket.create", ticket=None))
+        self.dir.write(params={"title": "t"})
+        self.refused(self.dir.claim)
+
+    def test_a_create_grant_cannot_carry_other_text(self):
+        grant = {"params": {"title": "Dark mode", "type": "feature", "priority": 1, "key": "k" * 36}}
+        with self.assertRaises(grants.GateRefused) as caught:
+            grants.bind_params(grant, {"title": "Other"})
+        self.assertEqual(caught.exception.code, "bad_grant")
+        self.assertEqual(grants.bind_params(grant, {"title": "Dark mode", "priority": "1"}), grant["params"])
+        with self.assertRaises(grants.GateRefused):
+            grants.bind_params(grant, {"description": "not in the grant"})
+        self.assertEqual(grants.bind_params(None, {"title": "x"}), {"title": "x"})
 
     def test_a_missing_grant_directory_is_refused(self):
         self.refused(lambda: grants.claim_grant(self.dir.path / "absent", GRANT, action="ticket.plan",
