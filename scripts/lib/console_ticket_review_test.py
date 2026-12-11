@@ -15,6 +15,7 @@ sys.path.insert(0, str(LIB))
 import console_api_tickets as tickets  # noqa: E402
 import console_ticket_grants as grants  # noqa: E402
 import console_ticket_review as review  # noqa: E402
+from console_ticket_grants import GateRefused  # noqa: E402
 
 NOW = datetime(2026, 12, 11, 9, 30, tzinfo=timezone.utc)
 HASH = "0123456789abcdef"
@@ -84,11 +85,13 @@ class AcceptTests(unittest.TestCase):
         self.assertEqual(seen.calls[-1], ("close", "accepted"))
 
     def test_accept_needs_a_result(self):
-        for stage in ("plan-review", "in-work", "none"):
+        # An unreleased ticket's stage is not derived here (no `develop` lookup), so it is not named.
+        for stage, named in (("plan-review", None), ("none", None), ("in-work", "in-work")):
             seen = Recorder()
             with self.assertRaises(review.Refused) as caught:
                 review.accept_ticket(facts(world(stage)), seen.effects())
             self.assertEqual(caught.exception.code, "not_in_review", stage)
+            self.assertEqual(caught.exception.extra.get("stage"), named, stage)
             self.assertEqual(seen.calls, [], "the ticket is unchanged")
 
     def test_a_rejected_result_can_still_be_accepted(self):
@@ -220,6 +223,71 @@ class RejectTests(unittest.TestCase):
         key, value = argument.split("=", 1)
         self.assertEqual(key, "nogg_review")
         self.assertEqual(tickets.raw_reviews({"metadata": {key: value}}), [rejected_round()])
+
+
+class BeadsWritesTests(unittest.TestCase):
+    """The wiring of the three Beads writes: the note only ever through a private file."""
+
+    def run_writes(self, note):
+        seen = []
+
+        class Done:
+            returncode, stdout = 0, ""
+
+        def run(argv):
+            entry = {"argv": list(argv)}
+            if argv[0] == "note":
+                path = argv[argv.index("--file") + 1]
+                entry["mode"] = os.stat(path).st_mode & 0o777
+                entry["text"] = Path(path).read_text(encoding="utf-8")
+                entry["path"] = path
+            seen.append(entry)
+            return Done()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            effects = review.bd_effects("SPEC-ab12", ["--actor", "nogg-console"], run, tmpdir=tmp)
+            review.reject_ticket(facts(world()), note, effects)
+            self.assertEqual(os.listdir(tmp), [], "the note file is deleted")
+        return seen
+
+    def test_the_note_never_reaches_an_argument(self):
+        note = "--help $(touch /tmp/x)\nThe filter forgets its value"
+        seen = self.run_writes(note)
+        self.assertEqual([e["argv"][0] for e in seen], ["note", "update"])
+        for entry in seen:
+            self.assertFalse(any("forgets" in arg or "touch" in arg for arg in entry["argv"]), entry["argv"])
+            self.assertEqual(entry["argv"][-2:], ["--actor", "nogg-console"])
+        self.assertEqual(seen[0]["argv"][:3], ["note", "SPEC-ab12", "--file"])
+        self.assertEqual(seen[0]["mode"], 0o600)
+        self.assertTrue(seen[0]["text"].endswith("\n> --help $(touch /tmp/x)\n> The filter forgets its value"))
+
+    def test_an_accept_closes_with_the_fixed_actor(self):
+        seen = []
+
+        class Done:
+            returncode, stdout = 0, ""
+
+        effects = review.bd_effects("SPEC-ab12", ["--actor", "nogg-operator"], lambda argv: seen.append(argv) or Done())
+        review.accept_ticket(facts(world(), via="operator"), effects)
+        self.assertEqual(seen[-1], ["close", "SPEC-ab12", "--reason", "accepted", "--actor", "nogg-operator"])
+
+    def test_a_beads_failure_answers_a_fixed_message(self):
+        class Failed:
+            returncode, stdout, stderr = 1, "", "error near 'The filter forgets'"
+
+        effects = review.bd_effects("SPEC-ab12", [], lambda argv: Failed())
+        with self.assertRaises(GateRefused) as caught:
+            review.reject_ticket(facts(world()), "The filter forgets", effects)
+        self.assertEqual((caught.exception.code, caught.exception.message), ("beads_unavailable", "Beads refused the write"))
+
+    def test_stored_rounds_are_written_back_whole(self):
+        stored = ["junk", {"verdict": "maybe"}, rejected_round()]
+        seen = Recorder()
+        beads = world(rounds=stored)
+        beads[0]["metadata"]["nogg_review"] = stored
+        review.accept_ticket(facts(beads), seen.effects())
+        self.assertEqual(seen.rounds()[:3], stored, "nothing stored is dropped")
+        self.assertEqual(seen.rounds()[3]["round"], 2, "the round counts the valid rounds")
 
 
 class NoteFileTests(unittest.TestCase):

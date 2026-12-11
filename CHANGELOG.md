@@ -22,7 +22,7 @@ and GitHub Releases for that history.
   "Reject" with a note of up to 4096 bytes, through `nogg ticket accept` and `nogg ticket reject`.
   A verdict is a review round in the ticket's `nogg_review` metadata that names `console` or
   `operator`, never a person; accepting closes only the ticket, rejecting keeps it open at the new
-  stage `rejected`, and neither runs `git` or touches `docs/acceptance/`. `nogg api ticket` adds the
+  stage `rejected`, and neither commits or touches `docs/acceptance/`. `nogg api ticket` adds the
   `review` section. (SPEC-0kvf)
 
 ## [3.8.0] - 2026-12-11

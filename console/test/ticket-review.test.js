@@ -86,7 +86,7 @@ test('accept takes only its ticket, reject needs a note within its limit', () =>
     'an accept carries no note');
   assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'Wrong colour' }), 'ticket.reject').params,
     { note: 'Wrong colour' });
-  for (const note of [undefined, '', '  \n', 'x'.repeat(NOTE_MAX_BYTES + 1), 'é'.repeat(2049), 'bidi\u202e', 7]) {
+  for (const note of [undefined, '', '  \n', 'x'.repeat(NOTE_MAX_BYTES + 1), 'é'.repeat(2049), 'bidi\u202e', 'cr\r', 'bell\x07', 'sep\u2028', 7]) {
     assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note }), 'ticket.reject').ok, false, String(note));
   }
   assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'é'.repeat(2048) }), 'ticket.reject').ok, true);

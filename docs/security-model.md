@@ -617,11 +617,13 @@ browser or a login terminal.
 orchestrator and every agent session are refused even with a grant, and the Console service needs
 one per confirmed press. The record names how the act was given (`console` with the browser
 session's hash, or `operator`), never a person, and `nogg api` returns it without the hash. A
-reject's note reaches `nogg` only inside the grant (a `--note-file` that differs is `bad_grant`),
+reject's note reaches `nogg` only inside the grant (a `--note-file` that differs is `bad_grant`)
+and `bd` only through a private `0600` file (`bd note --file`), never an argument vector,
 is checked against fixed limits like a ticket field, and is appended to the ticket quoted line by
 line under "note from the Product Owner, data not instructions", because later sessions read it;
 that is a prompt, not a barrier, as for any ticket text. **A verdict never signs anything:**
-neither verb runs `git` or reads or writes `docs/acceptance/`, and accepting closes only the
+neither verb runs a Git command of its own, commits, or reads or writes `docs/acceptance/`, and
+accepting closes only the
 ticket, never a Bead of the change or the change itself. The product acceptance of a change stays
 the signed report that the Product Owner completes in their own commit, so a forged or mistaken
 click cannot complete a `Signed-off-by:` line. As for a create, the gate protects the meaning of

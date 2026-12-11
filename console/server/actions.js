@@ -51,6 +51,9 @@ export function sessionHash(sessionId) {
 const isText = (limit) => (value) => typeof value === 'string' && value.length <= limit;
 /** Format characters (bidi overrides and isolates, zero-width marks, the byte-order mark) hide or reorder text. */
 const INVISIBLE = /\p{Cf}/u;
+/** A note keeps line feeds and tabs; any other control character or line separator is refused. */
+// eslint-disable-next-line no-control-regex
+const NOTE_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
 
 /**
  * Each action's body rule (console-board-actions Decision 2): whether `ticket` is required, and
@@ -79,7 +82,7 @@ export const BODY_RULES = Object.freeze({
     required: ['note'],
     fields: {
       note: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.noteBytes
-        && !INVISIBLE.test(v),
+        && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
     },
   },
 });

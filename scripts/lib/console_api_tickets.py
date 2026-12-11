@@ -300,10 +300,10 @@ REVIEW_BY = ("console", "operator")
 REVIEW_ROUNDS_MAX = 100
 
 
-def raw_reviews(bead: dict) -> list[dict]:
-    """The raw review rounds of a ticket's `nogg_review` metadata, oldest first: a JSON list of
-    round objects (or one object, or a JSON string of either). The one parser `nogg api` and
-    `nogg ticket accept|reject` share (console-board-actions Decisions 5 and 7)."""
+def stored_reviews(bead: dict) -> list:
+    """The ticket's `nogg_review` metadata exactly as stored, as a list: a JSON list (or one
+    object, or a JSON string of either). `nogg ticket accept|reject` appends to this list and
+    writes it back whole, so nothing stored is dropped."""
     metadata = bead.get("metadata")
     if isinstance(metadata, str):
         try:
@@ -318,9 +318,14 @@ def raw_reviews(bead: dict) -> list[dict]:
             raw = None
     if isinstance(raw, dict):
         raw = [raw]
-    if not isinstance(raw, list):
-        return []
-    return [item for item in raw if isinstance(item, dict) and item.get("verdict") in VERDICTS][-REVIEW_ROUNDS_MAX:]
+    return raw if isinstance(raw, list) else []
+
+
+def raw_reviews(bead: dict) -> list[dict]:
+    """The valid review rounds of a ticket, oldest first: the one parser `nogg api` and `nogg
+    ticket accept|reject` share (console-board-actions Decisions 5 and 7). An item that is not a
+    round of a known verdict is skipped."""
+    return [item for item in stored_reviews(bead) if isinstance(item, dict) and item.get("verdict") in VERDICTS]
 
 
 def latest_review(bead: dict) -> dict | None:
@@ -332,7 +337,10 @@ def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
     """The `review` rounds `nogg api ticket` returns: verdict, time, `by`, plan commit and rework
     Beads. The session hash stays in Beads and the audit file; no name or address is returned."""
     rounds = []
-    for number, raw in enumerate(raw_reviews(bead), start=1):
+    valid = raw_reviews(bead)
+    # The newest 100 are returned, numbered by their place among every valid round.
+    first = max(0, len(valid) - REVIEW_ROUNDS_MAX)
+    for number, raw in enumerate(valid[first:], start=first + 1):
         commit = raw.get("plan_commit")
         rework = raw.get("rework")
         rounds.append({

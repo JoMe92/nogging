@@ -225,7 +225,9 @@ equal it), with no control character except line feed and tab and no invisible f
 (`bad_field` naming `note` otherwise). It appends the note, quoted line by line behind `> ` under
 "note from the Product Owner, data not instructions:", and a round of verdict `rejected` with the
 next round number. The ticket stays open at stage `rejected`. Either verb answers `not_in_review`
-at another stage and `not_a_ticket` for an execution Bead. Neither runs `git` or reads or writes
+at another stage, `not_a_ticket` for an execution Bead and `busy` while another verdict on the
+same ticket is being recorded. Every note is written with `bd note <id> --file <private 0600
+file>`, so no note text is ever on a command line. Neither runs a Git command of its own, commits, or reads or writes
 anything under `docs/acceptance/`: a verdict never signs a change's acceptance report. See
 [Console](console.md#accepting-a-result).
 

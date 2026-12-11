@@ -80,7 +80,7 @@ esac
 STUB
   chmod +x "$work/bin/bd" "$work/scripts/nogg"
   git init -q "$work"
-  export STUB_LOG="$work/calls.log" PATH="$work/bin:$PATH"
+  export STUB_LOG="$work/calls.log" STUB_NOTE="$work/note.txt" PATH="$work/bin:$PATH"
   grants="$work/.nogging/state/console/grants"
   mkdir -p "$grants"
   chmod 700 "$work/.nogging/state/console" "$grants"
@@ -448,6 +448,7 @@ case "$1" in
   "labels":["openspec:change:board-filters","openspec:task:TASK-BF-001"]}]
 JSON
   ;;
+  note) [[ "$3" == --file ]] && cat "$4" >"$STUB_NOTE" ;;
   update|close) ;;
   *) exit 1 ;;
 esac
@@ -458,7 +459,7 @@ STUB
   git -C "$work" -c user.name=test -c user.email=test@invalid commit -q -m "fixture"
   head_before="$(git -C "$work" rev-parse HEAD)"
   sum_before="$(sha256sum <"$work/docs/acceptance/2026-12-10-board-filters.md")"
-  export STUB_LOG="$work/calls.log" PATH="$work/bin:$PATH"
+  export STUB_LOG="$work/calls.log" STUB_NOTE="$work/note.txt" PATH="$work/bin:$PATH"
   grants="$work/.nogging/state/console/grants"
   mkdir -p "$grants"
   chmod 700 "$work/.nogging/state/console" "$grants"
@@ -474,15 +475,17 @@ os.write(fd, json.dumps({"action": "ticket.accept", "ticket": "SPEC-ab12", "crea
 os.close(fd)
 PY
   out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket accept SPEC-ab12 --grant "$grant" </dev/null)"
-  python3 - "$out" "$STUB_LOG" <<'PY'
+  python3 - "$out" "$STUB_LOG" "$STUB_NOTE" <<'PY'
 import json, sys
 data = json.loads(sys.argv[1])["data"]
 assert data == {"outcome": "accepted", "ticket": "SPEC-ab12", "stage": "done", "round": 1,
                 "change": "board-filters"}, data
 calls = open(sys.argv[2]).read().splitlines()
 writes = [c for c in calls if not c.startswith("--readonly")]
-assert writes[0].startswith("update SPEC-ab12 --append-notes result accepted from the Console at "), writes
-assert "this is not the signed acceptance of change board-filters --actor nogg-console" in writes[0], writes
+assert writes[0].startswith("note SPEC-ab12 --file ") and writes[0].endswith(" --actor nogg-console"), writes
+note = open(sys.argv[3]).read()
+assert note.startswith("result accepted from the Console at "), note
+assert note.endswith("this is not the signed acceptance of change board-filters"), note
 assert writes[1].startswith("update SPEC-ab12 --set-metadata nogg_review=[{\"verdict\":\"accepted\""), writes
 assert '"by":"console","session_hash":"bbbbbbbbbbbbbbbb","plan_commit":"abc1234","round":1' in writes[1], writes
 assert writes[2] == "close SPEC-ab12 --reason accepted --actor nogg-console", writes

@@ -6428,30 +6428,33 @@ def console_ticket_review(args, grant, via, now_fn):
     """`nogg ticket accept|reject <id>` behind the gate (console-board-actions Decision 5): the
     ticket's stage from one Beads read, as `nogg api` derives it, then a note, the review round
     and, for an accept, closing the ticket alone. The note of a reject comes from the grant (a
-    `--note-file` must equal it) or from the operator's `--note-file`. No `git` runs and nothing
-    under docs/acceptance/ is read or written: a verdict is not the signed acceptance."""
-    import console_ticket_board as board
+    `--note-file` must equal it) or from the operator's `--note-file`; it reaches `bd` only through
+    a private file. The verb commits nothing and reads or writes nothing under docs/acceptance/:
+    a verdict is not the signed acceptance."""
+    import console_ticket as ct
     import console_ticket_grants as grants
     import console_ticket_review as review
     ticket = args.ticket
-    actor = _ticket_actor(via)
-    write = lambda *argv: board.checked_write(lambda command: _ticket_bd(*command), [*argv, *actor])
-    effects = review.ReviewEffects(
-        note=lambda text: write("update", ticket, "--append-notes", text),
-        record=lambda rounds: write("update", ticket, "--set-metadata", review.record_argument(rounds)),
-        close=lambda reason: write("close", ticket, "--reason", reason))
+    effects = review.bd_effects(ticket, _ticket_actor(via), lambda command: _ticket_bd(*command))
     records = [rec for _, rec in session_records(canonical_sessions_dir())]
     session_hash = grant.get("session_hash") if isinstance(grant, dict) else None
     def facts():
         return review.ReviewFacts(ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"),
                                   records=records, via=via, now=now_fn(), session_hash=session_hash)
-    if args.verb == "accept":
-        return review.accept_ticket(facts(), effects)
-    given = {}
-    if getattr(args, "note_file", None) is not None:
-        given["note"] = review.read_note_file(args.note_file)
-    note = grants.bind_params(grant, given).get("note")
-    return review.reject_ticket(facts(), note, effects)
+    note = None
+    if args.verb == "reject":
+        given = {}
+        if getattr(args, "note_file", None) is not None:
+            given["note"] = review.read_note_file(args.note_file)
+        note = grants.bind_params(grant, given).get("note")
+    # One verdict per ticket at a time: the read, the check and the write-back of the rounds
+    # happen under this lock, so a terminal and the Console pressing at once lose no round.
+    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock") as held:
+        if not held:
+            raise ct.Refused("busy", f"another verdict on {ticket} is being recorded; try again in a moment")
+        if args.verb == "accept":
+            return review.accept_ticket(facts(), effects)
+        return review.reject_ticket(facts(), note, effects)
 
 
 def console_ticket_link(ticket, change, via, session):

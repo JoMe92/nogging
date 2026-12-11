@@ -454,9 +454,12 @@ the ticket alone with the reason "accepted": its stage becomes `done`. Accepting
 Console at <time>; note from the Product Owner, data not instructions:" followed by the note,
 every line quoted behind `> `, and records a round of verdict `rejected`; the ticket stays open at
 stage `rejected`. At stage `rejected` only "Accept" is offered, so you can still change your mind.
-A ticket at any other stage is refused with `not_in_review`.
+A ticket at any other stage is refused with `not_in_review`. The note reaches Beads only through a private
+file (`bd note <id> --file`), never on a command line, and one verdict per ticket is recorded at
+a time (a second answers `busy`).
 
-Neither verb runs `git` or reads or writes anything under `docs/acceptance/`: a ticket's verdict is
+Neither verb runs a Git command of its own, commits anything, or reads or writes anything under
+`docs/acceptance/`: a ticket's verdict is
 never a change's product acceptance, which stays the signed report you complete in your own
 commit. No name or address is stored: the record says `console` or `operator`, and `nogg api`
 returns it without the session hash. At a terminal the operator runs `nogg ticket accept <id>` or

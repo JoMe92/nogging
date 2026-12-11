@@ -419,6 +419,11 @@ class ReviewSectionTests(unittest.TestCase):
             self.assertNotIn(hidden, text)
         self.assertIsNone(data["review"]["rounds"][0]["by"])
 
+    def test_only_the_newest_100_rounds_are_returned_with_their_numbers(self):
+        reviewed(self.facts, "SPEC-kl12", "junk", *[rejection(ago(5)) for _ in range(102)])
+        rounds = view.ticket_data(self.facts.sources(), "SPEC-kl12")["review"]["rounds"]
+        self.assertEqual((len(rounds), rounds[0]["round"], rounds[-1]["round"]), (100, 3, 102))
+
     def test_a_ticket_never_reviewed_has_no_rounds(self):
         self.assertEqual(view.ticket_data(self.facts.sources(), "SPEC-ab12")["review"], {"rounds": []})
 

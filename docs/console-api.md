@@ -199,7 +199,9 @@ first: `round` (from 1), `verdict` (`accepted` or `rejected`), `at`, `by` (`cons
 Console, `operator` for a login terminal), `plan_commit` (the released plan commit the verdict was
 given for, or `null`) and `rework` (the ids of rework Beads made for that round). It never holds the
 browser session's hash, which only Beads and the Console audit file keep for matching, nor a name or
-an address. `nogg ticket accept` and `nogg ticket reject` write these rounds (see
+an address. "Closed after the rejection" compares a Bead's `closed_at` from Beads with the round's
+`at` from `nogg`'s clock, both to the second: on machines whose clocks disagree, a rework closed
+within that skew can leave the ticket at `rejected`, where it can still be accepted. `nogg ticket accept` and `nogg ticket reject` write these rounds (see
 [Console](console.md#accepting-a-result)).
 
 ## roadmap
