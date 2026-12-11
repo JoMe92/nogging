@@ -243,7 +243,7 @@ defaults:
     values:
       parent: Guides
       nav_order: 14
-      description: The Nogging Console - every agent in this repository live, and every Bead as a ticket on a Board and Roadmap that hands work to planners and Leads, behind a login, reading Nogging only through nogg api.
+      description: The Nogging Console - a read-only Cockpit of what needs you and how the system is doing, every agent in this repository live, and every Bead as a ticket on a Board and Roadmap that hands work to planners and Leads, behind a login, reading Nogging only through nogg api.
   - scope:
       path: "pi-extensions.md"
     values:
@@ -323,7 +323,7 @@ defaults:
     values:
       parent: Reference
       nav_order: 5
-      description: The versioned read-only JSON contract of nogg api - the response envelope, error codes and the schema of each call that the Nogging Console reads.
+      description: The versioned read-only JSON contract of nogg api - the response envelope, error codes and the schema of each call that the Nogging Console and its Cockpit read.
   - scope:
       path: "console-design-system.md"
     values:
