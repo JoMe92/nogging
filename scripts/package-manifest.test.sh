@@ -96,6 +96,28 @@ if (forbidden.length) {
   console.error(forbidden.join('\n'));
   throw new Error('package contains internal, generated, cached, or acceptance data');
 }
+
+// Every module of scripts/ that an installed script imports is installed too. `nogg` imports
+// most modules inside a function, so a missing one only fails when its verb runs: v3.10.0 shipped
+// without the modules behind the Cockpit, the Graph and the Board's actions.
+const installed = new Set(manifest.verbatim);
+const imported = new Set();
+for (const script of installed) {
+  if (!(script === 'scripts/nogg' || /^scripts\/.*\.py$/.test(script))) continue;
+  const source = fs.readFileSync(script, 'utf8');
+  const statements = /^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[ \t]+import\b|import[ \t]+([A-Za-z_][\w \t,]*))/gm;
+  for (const [, from, list] of source.matchAll(statements)) {
+    for (const name of (from ?? list).split(',').map(part => part.trim().split(/[ \t]/)[0])) {
+      for (const candidate of [`scripts/lib/${name}.py`, `scripts/${name}.py`]) {
+        if (fs.existsSync(candidate) && !installed.has(candidate)) imported.add(`${candidate} (imported by ${script})`);
+      }
+    }
+  }
+}
+if (imported.size) {
+  console.error([...imported].sort().join('\n'));
+  throw new Error('an installed script imports a module that init and update do not install');
+}
 NODE
 
 printf 'clean package manifest: ok\n'

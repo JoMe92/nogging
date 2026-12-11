@@ -7,12 +7,16 @@ the default agent, or pick the guide for the agent you run.
 To follow the work in a browser or on a phone, see the [dashboard](dashboard.md), an
 optional read-only web view of Beads, their graph, sessions, tokens, commits and tests.
 To watch every agent in the repository live, open a session's output and see how launches
-are routed, behind a login, see the [Console](console.md); its [Board](console.md#board),
+are routed, behind a login, see the [Console](console.md). It opens on the read-only
+[Cockpit](console.md#cockpit), which lists what needs you and shows the system's health, delivery,
+discoveries, usage and release readiness; its [Board](console.md#board),
 [Roadmap](console.md#roadmap) and [ticket view](console.md#ticket) also hand a ticket to a
 planner, release its plan to Leads and show their results; you also
 [create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets
 there, [accept or reject](console.md#accepting-a-result) a result and
-[send it back](console.md#sending-a-result-back). Its [Settings](console.md#settings) show the
+[send it back](console.md#sending-a-result-back). The [Agents](console.md#agents) page counts
+every session, the Roadmap shows the [order of work](console.md#the-order-of-work) and the
+[Graph](console.md#graph) maps every Bead. The Console's [Settings](console.md#settings) show the
 models per tier, the routing and the defaults and
 [request a model or effort change](console.md#changing-a-setting), and a
 [session page](console.md#session) follows one session live.
