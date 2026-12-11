@@ -180,6 +180,19 @@ page says so in words rather than showing "0 wait". The page asks the Console ev
 the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
 browser.
 
+**Release** (`#/cockpit/release`) is a checklist for the operator or the Orchestration Agent who cuts a
+release (`docs/releasing.md`). Each check has a level in words (passes, needs attention, failing or
+unknown) and the page says "N of M checks pass". The checks are: the commits on `develop` since the
+latest version tag, counted as features, fixes and other; whether the `[Unreleased]` section of the
+changelog has entries (they are listed below); changes whose Beads are all closed and so are ready
+to archive; whether an active change has an unsigned acceptance report (each change's newest report is
+listed); the check state of the latest run on `develop`; and local `develop` against `origin/develop`.
+The page never says a release is ready and has no control that tags, cuts or publishes one: it
+changes nothing. A source that cannot be read is an "unknown" check that says why, and the other
+checks still answer. Changelog lines are shown as text. The page asks the Console every two minutes
+while it is open, and the Console reads `nogg api release` at most that often from one refresher
+shared by every browser; CI and sync come from the same cache as the Delivery page.
+
 ### Usage
 
 **Usage** (`#/cockpit/usage`) answers "how much of my quota is used, and where do the tokens go?".
@@ -425,6 +438,20 @@ change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" 
 that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
 blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
 [design system](console-design-system.md).
+
+### The order of work
+
+Beside the list of changes (above it on a phone) a chart shows the open changes in numbered steps
+from `order` of `nogg api roadmap`. The changes of one step run in parallel and step 1 comes before
+step 2; there is no date, no duration and no length. On a phone the chart is a vertical list of
+steps above the list of changes. A change with no recorded step is marked "Suggested": it sits one
+step after the last change it waits on. "Waits on B" names the evidence, the Bead of this change that
+waits on the Bead of B (with their task ids, and the Beads between them when the wait is indirect). A
+recorded step that a newer dependency contradicts keeps its place and carries a warning ("now waits on
+B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
+is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
+from it. The chart only shows, with no drag yet; a planner or the operator records a conflict in the
+terminal (`nogg roadmap conflict`, described under `roadmap` in the command reference).
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
@@ -783,6 +810,13 @@ A human ticket is handed to a planner from its detail view. The **Plan** section
   (`live · working`, `stopped`, …).
 - **Change**: the change the planner linked, whether it is on `develop` yet, and its tasks with
   their Beads.
+
+A routine ticket, one of type `bug`, `chore` or `task` (preparing a release, say), is worked
+without an OpenSpec change. While it has no linked change and no planner has worked on it, the
+**Plan** section says *No change needed for a routine ticket* instead of listing the empty planner
+sessions and change, **Release and progress** and **Results** say there is nothing to release or
+report, and **Hand to planner** stays as a secondary action for a ticket that turns out to need a
+plan. Once a planner has worked on it, it reads like any other ticket.
 
 Pressing **Hand to planner** first reads the board and the routing view and asks you to confirm:
 the role (a planner that reads the ticket, plans it as an OpenSpec change and links the change),

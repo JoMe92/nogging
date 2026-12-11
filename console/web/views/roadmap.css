@@ -23,3 +23,22 @@
 .roadmap-frontier p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 .roadmap-ready { font-weight: var(--weight-medium); }
 .roadmap-waiting { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+
+/* The order of work: a vertical list of steps above the list on a phone, a column beside it on a wide screen. */
+.roadmap-layout { display: grid; gap: var(--space-4); }
+.roadmap-order { margin: 0 0 var(--space-4); }
+.order-note { margin: 0 0 var(--space-3); color: var(--text-2); overflow-wrap: anywhere; }
+.order-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-3); }
+.order-step-title { margin: 0 0 var(--space-2); font-size: var(--type-2); }
+.order-items { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
+.order-item { flex: 1 1 10rem; min-width: 0; }
+.order-name { margin: 0 0 var(--space-1); font-weight: var(--weight-bold); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+.order-marks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); font-size: var(--type-2); overflow-wrap: anywhere; }
+@media (min-width: 768px) {
+  .order-items { flex-direction: row; flex-wrap: wrap; }
+}
+@media (min-width: 1024px) {
+  .roadmap-layout { grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); align-items: start; }
+  .roadmap-list { grid-column: 1; grid-row: 1; }
+  .roadmap-order { grid-column: 2; grid-row: 1; }
+}

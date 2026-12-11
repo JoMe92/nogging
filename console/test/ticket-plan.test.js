@@ -29,7 +29,7 @@ globalThis.document = {
 };
 
 const { planSection } = await import('../web/views/ticket.js');
-const { canHandToPlanner, planConfirmation, planPanel, planProgress, planningRoute } = await import('../web/ticket-plan.js');
+const { canHandToPlanner, needsNoChange, planConfirmation, planPanel, planProgress, planningRoute } = await import('../web/ticket-plan.js');
 const { confirmationText } = await import('../web/actions.js');
 const { planHandler, planMessage } = await import('../server/actions/plan.js');
 const { grantsDir } = await import('../server/grants.js');
@@ -79,6 +79,20 @@ test('The button follows the stage', () => {
   const planning = planSection(ticket('planning', { plan: { planners: [planner], tasks: [] } }));
   assert.match(texts(planning), /sf-planning-ticket-spec-ab12-tmux/);
   assert.match(texts(planning), /running · working/);
+});
+
+test('only a routine ticket with no change and no planner needs no change', () => {
+  for (const type of ['bug', 'chore', 'task']) {
+    assert.equal(needsNoChange(ticket('none', { type })), true, type);
+    assert.equal(planPanel(ticket('none', { type })).routine, true, type);
+  }
+  for (const type of ['feature', 'epic', undefined, 'Bug']) assert.equal(needsNoChange(ticket('none', { type })), false, String(type));
+  const plan = { change: null, on_develop: false, tasks: [], planners: [], release: null };
+  assert.equal(needsNoChange(ticket('plan-review', { type: 'bug', plan: { ...plan, change: 'fix-it' } })), false, 'a linked change');
+  assert.equal(needsNoChange(ticket('planning', { type: 'chore', plan: { ...plan, planners: [planner] } })), false, 'a planner');
+  assert.equal(needsNoChange(ticket('none', { type: 'bug', kind: 'execution' })), false, 'an execution Bead');
+  assert.equal(needsNoChange(ticket('done', { type: 'task', status: 'closed' })), true, 'closed, it still needed none');
+  assert.equal(needsNoChange(null), false);
 });
 
 test('the plan panel shows the linked change and its tasks', () => {

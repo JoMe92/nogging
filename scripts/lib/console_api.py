@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 API_VERSION = 1
 VERBS = ("version", "caller", "sessions", "watch", "session", "output", "routing",
-         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "loops")
+         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "loops", "release")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 # The one session state (design Decision 2 of console-flow-and-graph). The three words every
 # page, count and card uses; `status` stays the note after the word.

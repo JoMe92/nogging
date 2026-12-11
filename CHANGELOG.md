@@ -19,6 +19,13 @@ and GitHub Releases for that history.
   Loops group shows the loop definitions with their last and next run (new `nogg api loops`).
   Settings › Routing lists no session and `nogg api routing` drops its `sessions` part. The session
   page's lifecycle list is a fixed-height scrollable pane. (SPEC-q6uc)
+- The Roadmap shows the order of work beside its list (above it on a phone): the open changes in
+  numbered steps, parallel within a step, with suggested placements, the dependencies between changes
+  and their evidence, and recorded conflicts; no date or duration, and it does not yet steer which
+  work starts. `nogg api roadmap` adds `order`, derived from the open Beads' `blocks` edges and one
+  plan record (label `nogging:roadmap-plan`) that no list or count includes. `nogg roadmap conflict
+  add|remove|list` records conflicts for the operator and planning sessions only; no existing field
+  changes. (SPEC-r41r)
 - The Product Owner requests a model or effort change for one tier and harness from the
   Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
   value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
@@ -123,6 +130,13 @@ and GitHub Releases for that history.
   change, age and the latest note as text, filterable by group and change, and says how many wait. It
   is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
   triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
+
+- The Cockpit has a "Release" page (`#/cockpit/release`): a release checklist with a level in words for
+  each check and "N of M checks pass". It shows the commits on `develop` since the latest version tag
+  by type, the entries under `[Unreleased]` in the changelog, changes ready to archive, the state of
+  each active change's acceptance report, CI on `develop` and its sync. It decides nothing: it never
+  says a release is ready and has no control that cuts one. It is backed by the new `nogg api
+  release`, which reuses the delivery cache for CI and sync. (SPEC-f1mg)
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a

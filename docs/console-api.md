@@ -267,6 +267,23 @@ Bead longest in progress since it started, or `null`). When the stages cannot be
 is empty and the rest still answers. The fields that existed before keep their names and values;
 the schema does not require the new ones, so an earlier answer still validates.
 
+`order` is the order of work of the open changes (a change that is `done` is not in it). The plan
+lives in one Beads record (label `nogging:roadmap-plan`, metadata `nogg_roadmap`), which no list or
+count of the API includes and which stores no person. `order` has:
+
+- `version`: the plan record's version, `0` while no plan has been recorded;
+- `steps`: numbered from 1 with no gaps, each `{step, changes: [{name, placement}]}` where
+  `placement` is `recorded` or `suggested`. A recorded step is kept; a change without one is suggested
+  one step after the last change it depends on (step 1 when it depends on nothing);
+- `dependencies`: `{change, depends_on, evidence}`, derived on every read. A change depends on another
+  when one of its open Beads waits, by `blocks` edges, directly or through other open Beads, on an open
+  Bead of the other; a closed Bead does not count. `evidence` is the shortest such chain: `bead`
+  waits on `waits_on` (with `task` and `waits_on_task`) through the Beads in `via`;
+- `conflicts`: `{changes: [a, b], reason}` between two open changes, recorded with `nogg roadmap
+  conflict`;
+- `warnings`: one per recorded step that a dependency contradicts, with `change`, `waits_on`, both
+  steps, a `message` and the `evidence`. The step is never changed silently.
+
 ## attention
 
 `nogg api attention` lists what waits for the Product Owner (the Cockpit's "Needs you"). It derives its
@@ -375,6 +392,36 @@ included) each have `from`, `to`, a `total`, and `runtimes`, each with its `mode
 `partial: true` when a counter was not reported, which makes the total a floor. `top_beads` lists up to
 ten Beads by total tokens in the 7 days. There is no currency amount anywhere, and no owner, author or
 token in the answer.
+
+## release
+
+`nogg api release` reports the facts of a release checklist (the Cockpit's "Release" page) and
+decides nothing: it never says a release is ready and offers no way to cut one. It runs no `git
+fetch`, no provider probe and no agent, changes nothing but the delivery cache file, and finishes
+within 8 seconds. Its only network use is the `gh` calls of the delivery verb: `develop_ci` is read
+from the same 60-second private cache, so the Delivery page, "Needs you" and this verb cause one
+fill. `data` has `pr_host`, `github_read_at` and `sections`, each `{"state": "ok", ...}` or
+`{"state": "unavailable", "error": "<code>"}` (`gh_unavailable` for `develop_ci`, else `source_error`);
+a failing source leaves only its own section unavailable and the verb exits 0:
+
+- `tag`: `tag` (the newest version tag by version, a release candidate before its final release, or
+  `null` when none exists), its `date`, and `commits` on local `develop` since it (merge commits left
+  out) with `feat`, `fix` and `other` counted by Conventional Commit type. No subject is returned;
+- `changelog`: the lines under `## [Unreleased]` in `CHANGELOG.md`: `lines` (at most 200, each
+  `{"kind": "heading" | "entry", "text": ...}`, a wrapped bullet joined into one entry, cleaned like
+  every ticket text, at most 400 characters, an e-mail address replaced), `entries` (the number of
+  entries) and `truncated`;
+- `archive`: `ready` (the active changes whose mapped Beads are all closed, the rule of `nogg doctor`,
+  read through `bd --readonly --sandbox`) and `total`;
+- `acceptance`: per active change in `openspec/changes/` (not the archive) `items` of `change`,
+  `state` and `report`: the newest `docs/acceptance/<date>-<change>.md` is `signed` when a
+  `Signed-off-by:` line has a value, else `unsigned`, and a change without a report is `none`; with
+  `total` and a count per state;
+- `develop_ci`: `ci`, `at`, `commit` and `runs`, as in `delivery`;
+- `sync`: `ahead` and `behind` of local `develop` against `origin/develop`, from local refs.
+
+The page derives each check's level and "N of M checks pass" from these facts. No author, owner,
+e-mail address or token is returned. Schema: `release.schema.json`.
 
 ## evidence
 
