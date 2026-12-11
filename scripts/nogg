@@ -6283,7 +6283,9 @@ def console_ticket_plan(api, ticket, via, now_fn):
             ticket=ticket, bead=bead, records=current,
             planning_lock=console_ticket_sources(api, current, signals, now_fn).planning_lock(),
             console_config=console if isinstance(console, dict) else {}, now=now_fn(), via=via,
-            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive)
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive,
+            change_beads=lambda change: _ticket_bd_json("list", "--label", f"openspec:change:{change}",
+                                                        "--status", "all", "--limit", "0"))
     effects = ct.PlanEffects(
         launch=lambda argv: call(argv, 200),
         kickoff=lambda name, message: call(["session", "kickoff", name, "--message", message], 80).code == 0,
