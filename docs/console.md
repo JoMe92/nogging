@@ -193,7 +193,8 @@ The Board (`#/board`) shows every Bead as a card in the column of its status: Op
 Blocked, Deferred and Closed (closed in the last 14 days, at most 100). A card shows the Bead id
 (a link to its detail view), the title, the priority, the type, the labels, the number of open
 blockers and dependents, a "Ready" mark when `bd ready` lists the Bead, its change, and for a
-human ticket its ticket stage. The page offers no control that edits a Bead.
+human ticket its ticket stage. The page's one write is the **New ticket** button (see
+[Creating a ticket](#creating-a-ticket)); no card carries a control that edits a Bead.
 
 The Board opens on **human tickets** only: Beads that carry no `openspec:task:` or
 `openspec:followup` label. The kind filter also offers execution Beads and all. The other filters
@@ -323,31 +324,50 @@ serves nothing until `service enable` has recorded an address.
 
 ## Actions
 
-A state-changing request is a **named action**, never a generic command: stage two's names
-are `ticket.plan` (hand a ticket to a planner) and `ticket.release` (release its plan). Each
-one runs through the same frame:
+A state-changing request is a **named action**, never a generic command: the names are
+`ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan) and
+`ticket.create` (create a human ticket). Each one runs through the same frame:
 
-1. **Confirm.** The browser shows what will start (the role and its routing order, the access
+1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
    room under the Lead cap) and sends nothing until you confirm. [Planning a
    ticket](#planning-a-ticket) and [Releasing a plan](#releasing-a-plan) fill in those lines.
+   A create starts no agent, so its form is the confirmation: nothing is sent until you press
+   "Create".
 2. **Send once.** It fetches this session's CSRF token from `GET /api/v1/csrf` and posts
-   `POST /api/v1/actions/<name>` with a JSON body `{"ticket": "<id>", "idempotency_key":
-   "<uuid>"}` (plus `plan_commit` for a release), the header `X-Nogg-Csrf` and its own
-   `Origin`. A second click on the same dialog sends the same key, and a repeated key of the
+   `POST /api/v1/actions/<name>` with a JSON body of the action's own keys (below), the header
+   `X-Nogg-Csrf` and its own `Origin`. A second click on the same dialog sends the same key, and a repeated key of the
    same session within ten minutes returns the action already started.
 3. **Follow it.** The answer is `202` with an action id at once; `GET /api/v1/actions/<id>`
    reports `running`, `done`, `refused` or `failed` with a code, a message and, when done, the
    sessions that started. The Console runs at most one action per ticket and two in total
    (more answer `429`) and keeps the last 100 in memory, so a restart forgets them; the
    `nogg` verbs are idempotent themselves, so a restart cannot start anything twice either.
+   A create has no ticket yet and counts under the key `new`, so one create runs at a time.
+
+**Body rules.** Each action takes only its own keys; any other key, a missing required key or
+a value outside its limit answers `400`, and a name not in this table answers `404`. Every body
+also needs `idempotency_key`, a lower-case UUID.
+
+| Action | `ticket` | Further keys |
+|---|---|---|
+| `ticket.plan` | required | none |
+| `ticket.release` | required | `plan_commit` (optional, 7 to 64 hex characters) |
+| `ticket.create` | none | `title` (required, 1 to 200 characters after trimming), `description` (optional, at most 8 KiB of UTF-8), `type` (`feature`, `bug`, `task`, `chore` or `epic`), `priority` (an integer from 0 to 4) |
+
+The Console's checks keep junk out of a grant; `nogg ticket` checks the fields again and is the
+rule (`bad_field` names the field it refused).
 
 **How an action reaches Nogging.** The Console does not write tickets itself. For each
 action it writes a single-use grant, `.nogging/state/console/grants/<32 hex>.json` (mode
-`0600` in a `0700` directory, valid 120 seconds), and runs `scripts/nogg ticket plan|release
-<ticket> --grant <id>` with an argument vector, a 300 s timeout and a 256 KiB output cap.
-`nogg` claims the grant by an atomic rename, checks its action, ticket, plan commit and
-times, and deletes it. Only the operator at a login terminal runs `nogg ticket` without a
+`0600` in a `0700` directory, valid 120 seconds, at most 32 KiB), and runs `scripts/nogg ticket
+plan|release <ticket> --grant <id>` or `scripts/nogg ticket create --grant <id>` with an
+argument vector, a 300 s timeout and a 256 KiB output cap. The act's own fields (the title,
+description, type and priority of a create, with its idempotency key) travel in the grant's
+`params`, never on the command line, so no text shows in a process list. `nogg` claims the
+grant by an atomic rename, checks its action, ticket, plan commit, fields and times, and
+deletes it; a field also given on the command line must equal the grant's (`bad_grant`
+otherwise). Only the operator at a login terminal runs `nogg ticket` without a
 grant; every agent session that its ancestry proof identifies, the Orchestration Agent
 included, is refused even with one (see the residual risks in
 [Security model](security-model.md#console-actions)). The Console sweeps expired grants when it starts and every ten minutes.
@@ -355,7 +375,8 @@ included, is refused even with one (see the residual risks in
 **Audit.** Each action that starts appends a start line and a result line to
 `.nogging/state/console/audit.jsonl`, next to the gated acts of `nogg console`: the time, the
 action, the ticket, a hash of the browser session, the result code and the sessions it
-started, never the grant id, the CSRF token, a cookie or the secret. When the start line
+started, never the grant id, the CSRF token, a cookie, the secret or any ticket text. A create's
+start line names the ticket `new` and its result line the id it created. When the start line
 cannot be written, nothing starts (`503 audit_unavailable`). A request refused before an action
 exists (a bad CSRF token, a malformed body, an unknown action, `429`) is not audited; only its
 HTTP answer records it. `nogg` also notes each act on the ticket's Bead.
@@ -366,6 +387,36 @@ service and its link. A Console that the Orchestration Agent runs in the foregro
 own pane has every action refused: its `nogg ticket` call is inside the orchestrator's process
 tree, and `nogg ticket` refuses the orchestrator. See
 [Security model](security-model.md#console-actions).
+
+## Creating a ticket
+
+The Board's **New ticket** button opens a form with a title, a description, a type and a
+priority. Type and priority are fixed choices (`feature`, `bug`, `task`, `chore`, `epic`;
+P0 to P4, default `task` and P2). Under the title and the description the form counts the
+characters and bytes it will send; "Create" stays disabled until every field is within its
+limit and while the action runs:
+
+- title: 1 to 200 characters after trimming, one line, no control character;
+- description: optional, at most 8 KiB of UTF-8, no control character except line feed and tab.
+
+Text that breaks a rule is refused, never rewritten. A create starts no agent, so it needs no
+further confirmation. When it is done, the Board opens the new ticket's detail view.
+
+`nogg ticket create` makes one **human ticket**: `bd create` with no label (it can never carry an
+`openspec:` label), the title as one argument (`--title=<title>`, so a title that starts with `-`
+is not read as a flag), the description through a private `0600` file that is deleted afterwards,
+and the metadata `nogg_create_key` holding the request's idempotency key. It looks for that key
+in the same `bd list` read the board uses first, so pressing again with the same key answers
+with the ticket already made and creates nothing. It then notes "created from the Console at
+<time>" on the new ticket. Every write passes the actor `nogg-console` (`nogg-operator` at a
+terminal), so the Beads event history holds no person's name for the act; the Beads `owner` and
+`created_by` fields that `bd create` fills from the Git identity are never shown by `nogg api`.
+An email address typed into the text is stored as typed, because Beads is private, and is shown
+as `<address>` on every read.
+
+At a terminal the operator gives the same fields as flags: `nogg ticket create --title <t>
+[--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]` (see
+[Commands](commands.md#ticket)).
 
 ## Planning a ticket
 

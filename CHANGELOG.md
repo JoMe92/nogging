@@ -9,6 +9,15 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- Create a ticket from the Console: the Board's "New ticket" form runs the named action
+  `ticket.create`, which reaches `nogg ticket create --grant <g>` with its title, description,
+  type and priority only inside the single-use grant. Fields have fixed limits (`bad_field`), a
+  repeated idempotency key creates nothing, the ticket gets no label, every Beads write of a
+  ticket verb passes a fixed actor, and the audit holds no ticket text. The action frame now
+  checks a body rule per action name. (SPEC-z2cg)
+
 ## [3.8.0] - 2026-12-11
 
 ### Added
