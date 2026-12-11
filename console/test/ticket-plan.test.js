@@ -105,11 +105,13 @@ test('the confirmation names the role, the routing order, the access level and t
   assert.match(text, /^Hand SPEC-ab12 to a planner\?/);
   assert.match(text, /Role: planner/);
   assert.match(text, /Routing order for planning: claude \(herdr\) → codex;/);
-  assert.match(text, /Access: full access/);
+  assert.match(text, /Access: FULL ACCESS/);
+  assert.match(text, /whoever wrote or edited this ticket can steer it/);
   assert.match(text, /held by sf-planning-other/);
   assert.match(text, /Start it now\?$/);
   const plain = confirmationText(...Object.values(planConfirmation(ticket('none'), { settings: {}, planning_lock: { held: false } }, null)));
   assert.match(plain, /Access: default/);
+  assert.doesNotMatch(plain, /steer/);
   assert.match(plain, /The planning lock is free\./);
   assert.match(plain, /not known/);
   assert.match(planningRoute({ routing_file: { status: 'absent' }, default_harness: 'pi', roles: {} }), /none set, so the planner runs on pi/);
@@ -128,7 +130,9 @@ test('the progress line reads every end of the action', () => {
 
 test('the result names the planner that started or the one already running', () => {
   assert.equal(planMessage({ outcome: 'launched', session: 'sf-p', kickoff: 'sent' }), 'started planner sf-p');
-  assert.match(planMessage({ outcome: 'launched', session: 'sf-p', kickoff: 'failed' }), /kickoff did not arrive/);
+  assert.match(planMessage({ outcome: 'launched', session: 'sf-p', kickoff: 'failed' }),
+    /kickoff did not arrive; resend it at a terminal with nogg session kickoff sf-p --message/);
+  assert.match(planMessage({ outcome: 'starting', session: null, launched: [] }), /starting a planner.*nothing was started$/);
   assert.match(planMessage({ outcome: 'running', session: 'sf-p' }), /^planner sf-p is already working.*nothing was started$/);
   assert.equal(planMessage(null), '');
 });

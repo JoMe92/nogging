@@ -34,11 +34,16 @@ export function planningRoute(routing) {
   return `Routing order for planning: ${names.join(' → ')}; the first one the usage gate admits starts.`;
 }
 
-/** The access level line: `default` or `full-access`, from `console.planning_access`. */
+/**
+ * The access level line: `default` or `full-access`, from `console.planning_access`. A planner
+ * acts on the ticket's text, so with full access the confirmation says plainly that whoever
+ * wrote the ticket steers a session that runs without asking.
+ */
 export function accessLine(settings) {
   return asObject(settings).planning_access === 'full-access'
-    ? 'Access: full access (the trusted profile, --full-access).'
-    : 'Access: default (the restricted profile).';
+    ? 'Access: FULL ACCESS (the trusted profile, --full-access). The planner acts on the ticket\'s text without asking first: '
+      + 'whoever wrote or edited this ticket can steer it. Confirm only if you trust everything in the ticket.'
+    : 'Access: default (the restricted profile; the planner asks before running commands).';
 }
 
 /** The planning lock line: who holds it, and that nothing starts while it is held. */

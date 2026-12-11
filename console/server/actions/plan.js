@@ -12,9 +12,13 @@ export function planMessage(data) {
   if (data?.outcome === 'running') {
     return session ? `planner ${session} is already working on this ticket; nothing was started` : 'a planner is already working on this ticket';
   }
+  if (data?.outcome === 'starting') {
+    return 'another call is starting a planner for this ticket right now; nothing was started';
+  }
   if (data?.outcome === 'launched' && session) {
     return data.kickoff === 'failed'
-      ? `started planner ${session}, but its kickoff did not arrive; send it with nogg session kickoff`
+      ? `started planner ${session}, but its kickoff did not arrive; resend it at a terminal with `
+        + `nogg session kickoff ${session} --message and the kickoff text in this action's result`
       : `started planner ${session}`;
   }
   return '';

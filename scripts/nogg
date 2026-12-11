@@ -6122,7 +6122,7 @@ def console_ticket_command(args):
         return answer(error=grants.not_built(args.verb))
     try:
         if args.verb == "plan":
-            data = console_ticket_plan(api, args.ticket, via, records, now_fn)
+            data = console_ticket_plan(api, args.ticket, via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6173,23 +6173,21 @@ def _ticket_bd_write(ticket, *args):
                          + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
 
 
-def console_ticket_plan(api, ticket, via, records, now_fn):
+def console_ticket_plan(api, ticket, via, now_fn):
     """`nogg ticket plan <id>` behind the gate (console-tickets Decision 7): the facts from
-    Beads, the session records and the planning lock; the launch and the kickoff through
-    this checkout's own `scripts/nogg session launch|kickoff`, so routing, usage admission
-    and the kickoff delivery are theirs."""
+    Beads, the session records and the planning lock, read only once the per-ticket plan
+    lock is held (so two calls at once launch one planner); the launch and the kickoff
+    through this checkout's own `scripts/nogg session launch|kickoff`, so routing, usage
+    admission and the kickoff delivery are theirs."""
     import console_api_tickets as tickets
     import console_ticket as ct
     import session_signals as signals
-    bead = console_ticket_bead(ticket)
-    candidates = [rec for rec in records if tickets.is_planner_of(rec, ticket)
-                  and rec.get("state") in ct.LIVE_STATES]
-    alive = set()
-    if candidates:
-        # A session whose liveness is unknown counts as live: never start a second planner.
-        found, unknown = session_liveness(candidates)
-        alive = found | unknown
     nogg = str(ROOT / "scripts" / "nogg")
+    home = str(Path.home())
+    def scrub(text):
+        # Secrets of the environment and of known shapes, e-mail addresses and the home path.
+        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
+        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
     def call(argv, timeout):
         try:
             done = subprocess.run([nogg, *argv], cwd=ORCHESTRATOR_HOME, encoding="utf-8", errors="replace",
@@ -6200,17 +6198,29 @@ def console_ticket_plan(api, ticket, via, records, now_fn):
             return ct.LaunchResult(124, f"nogg {' '.join(argv[:2])} did not finish in {timeout} s")
         except OSError as exc:
             return ct.LaunchResult(127, f"nogg could not be started: {exc}")
-    console = CFG.get("console")
-    facts = ct.PlanFacts(
-        ticket=ticket, bead=bead, records=records,
-        planning_lock=console_ticket_sources(api, records, signals, now_fn).planning_lock(),
-        console_config=console if isinstance(console, dict) else {}, now=now_fn(), via=via,
-        live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive)
+    def read_facts():
+        bead = console_ticket_bead(ticket)
+        # Read again under the lock: a planner another call started a moment ago is seen.
+        current = [rec for _, rec in session_records(canonical_sessions_dir())]
+        candidates = [rec for rec in current if tickets.is_planner_of(rec, ticket)
+                      and rec.get("state") in ct.LIVE_STATES]
+        alive = set()
+        if candidates:
+            # A session whose liveness is unknown counts as live: never start a second planner.
+            found, unknown = session_liveness(candidates)
+            alive = found | unknown
+        console = CFG.get("console")
+        return ct.PlanFacts(
+            ticket=ticket, bead=bead, records=current,
+            planning_lock=console_ticket_sources(api, current, signals, now_fn).planning_lock(),
+            console_config=console if isinstance(console, dict) else {}, now=now_fn(), via=via,
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive)
     effects = ct.PlanEffects(
         launch=lambda argv: call(argv, 200),
         kickoff=lambda name, message: call(["session", "kickoff", name, "--message", message], 80).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text))
-    return ct.plan_ticket(facts, effects, redact=redact)
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text),
+        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket)))
+    return ct.plan_ticket(read_facts, effects, redact=scrub)
 
 
 def console_ticket_link(ticket, change, via, session):
