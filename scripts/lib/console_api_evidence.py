@@ -210,6 +210,46 @@ class PrCache:
         return {"number": number, "url": safe_url(entry.get("url"), number, self.host),
                 "state": entry["state"], "ci": entry["ci"]}
 
+    def read_document(self, name: str, *, limit: int = 262144) -> tuple[dict[str, Any], float] | None:
+        """A JSON document stored by `write_document` as `(document, age in seconds)`, or None for
+        a miss: the same private-folder and private-file rules as the entries above. The caller
+        decides how old is too old. Never raises."""
+        if not self._private():
+            return None
+        try:
+            fd = os.open(Path(self.folder) / name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        except OSError:
+            return None
+        try:
+            info = os.fstat(fd)
+            if not stat_module.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > limit:
+                return None
+            doc = json.loads(os.read(fd, limit).decode("utf-8"))
+            at = datetime.fromisoformat(str(doc["at"]).replace("Z", "+00:00"))
+            age = (self.now() - at).total_seconds()
+        except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
+            return None
+        finally:
+            os.close(fd)
+        return (doc, age) if isinstance(doc, dict) and age >= 0 else None
+
+    def write_document(self, name: str, doc: dict[str, Any]) -> None:
+        """Store `doc` (with the time) as one private file; a cache that cannot be written only
+        costs another call."""
+        if not self._private():
+            return
+        tmp = Path(self.folder) / f".tmp-{secrets.token_hex(8)}"
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump({**doc, "at": self.now().astimezone(timezone.utc).isoformat()}, handle)
+            os.replace(tmp, Path(self.folder) / name)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
     def put(self, number: int, entry: dict[str, Any]) -> None:
         if not self._private():
             return

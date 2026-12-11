@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 API_VERSION = 1
 VERBS = ("version", "caller", "sessions", "watch", "session", "output", "routing",
-         "tickets", "ticket", "roadmap", "attention", "discoveries")
+         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 ALLOWED_STATUS = {"working", "idle", "limit", "blocked", "needs_input", "done", "stopped", "failed", "unknown"}
 

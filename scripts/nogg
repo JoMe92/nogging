@@ -6201,6 +6201,13 @@ def console_ticket_sources(api, records, signals, now_fn):
 def console_evidence_root():
     """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
     return ORCHESTRATOR_HOME / ".nogging/state/evidence"
+def console_pr_cache(results, now_fn, host):
+    """The private pull request cache in `nogg`'s own cache directory, keyed by the canonical
+    checkout's real path so two checkouts never share answers: one folder for the ticket page's
+    pull request entries and the Delivery page's list."""
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
+    return results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
 def console_ticket_results(now_fn):
     """The `results` reader of `nogg api ticket` (TASK-TKT-006): the evidence store, one
     `gh pr view --json` per PR with a 10 s timeout, and a 120 s cache in `nogg`'s own cache
@@ -6216,11 +6223,8 @@ def console_ticket_results(now_fn):
         if done.returncode:
             raise RuntimeError("gh pr view failed")
         return json.loads(done.stdout[:1 << 20] or "null")
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    # Keyed by the canonical checkout's real path, so two checkouts never share PR answers.
-    key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
     host = results.pr_host(os.environ.get("GH_HOST"))
-    cache = results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
+    cache = console_pr_cache(results, now_fn, host)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
             evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host))
@@ -6284,17 +6288,55 @@ def console_attention_data(api, records, signals, now_fn):
             except OSError:
                 continue
         return reports
-    def sync():
-        done = subprocess.run(["git", "-C", str(home), "rev-list", "--left-right", "--count",
-                               "develop...origin/develop"],
-                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
-                              capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
-        if done.returncode:
-            raise RuntimeError("develop or origin/develop is not a local ref")
-        ahead, behind = done.stdout.split()
-        return {"ahead": int(ahead), "behind": int(behind)}
+    import console_api_delivery as delivery
+    import console_api_evidence as results
+    cache = console_pr_cache(results, now_fn, results.pr_host(os.environ.get("GH_HOST")))
     return attention.attention_data(attention.AttentionSources(
-        tickets=base, acceptance=acceptance, sync=sync, now=now_fn))
+        tickets=base, acceptance=acceptance, sync=console_develop_sync, now=now_fn,
+        ci=lambda: delivery.cached_open_pulls(cache, now_fn, results.pr_host(os.environ.get("GH_HOST")))))
+def console_develop_sync():
+    """Local `develop` against `origin/develop`, from local refs only (no fetch, no network)."""
+    done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "rev-list", "--left-right", "--count",
+                           "develop...origin/develop"],
+                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
+                          capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+    if done.returncode:
+        raise RuntimeError("develop or origin/develop is not a local ref")
+    ahead, behind = done.stdout.split()
+    return {"ahead": int(ahead), "behind": int(behind)}
+def console_delivery_data(api, now_fn):
+    """`nogg api delivery` (TASK-CKP-004): the open and the recently merged pull requests against
+    `develop`, the latest run on `develop`, the 7-day test trend and `develop`'s sync. The only
+    network is `gh`, behind a 60 s private cache; a missing `gh` makes its sections unavailable."""
+    import console_api_delivery as delivery
+    import console_api_evidence as results
+    import session_signals as signals
+    def gh(argv, timeout):
+        if not tool_on_path("gh"):
+            raise RuntimeError("gh is not installed")
+        done = subprocess.run(["gh", *argv], cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"})
+        if done.returncode:
+            raise RuntimeError("gh failed")
+        return json.loads(done.stdout[:4 << 20] or "null")
+    def test_records():
+        _, runs, _ = testing_modules()
+        report = testing_report_module()
+        now = now_fn()
+        found = report.runs_between(runs.read_records(TEST_STATE), now - dt.timedelta(days=delivery.TREND_DAYS + 1),
+                                    now + dt.timedelta(seconds=1))
+        return [{key: record.get(key) for key in ("stage", "status", "at", "wait_seconds")} for record in found]
+    host = results.pr_host(os.environ.get("GH_HOST"))
+    return delivery.delivery_data(delivery.DeliverySources(
+        gh_pulls=lambda timeout: gh(["pr", "list", "--base", "develop", "--state", "all", "--limit", "60", "--json",
+                                     "number,title,headRefName,baseRefName,isDraft,state,url,updatedAt,mergedAt,statusCheckRollup"],
+                                    timeout),
+        gh_runs=lambda timeout: gh(["run", "list", "--branch", "develop", "--limit", "10", "--json",
+                                    "status,conclusion,createdAt,headSha"], timeout),
+        tests=test_records, sync=console_develop_sync,
+        clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=delivery.TITLE_LIMIT),
+        cache=console_pr_cache(results, now_fn, host), host=host, now=now_fn))
 def console_discoveries_data(api, records, signals, now_fn):
     """`nogg api discoveries` (TASK-CKP-005): the discoveries `nogg discoveries` counts as pending,
     read-only. Beads come through the read-only ticket reader and the acknowledgement ledgers are
@@ -6902,6 +6944,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
             return 1
     elif verb == "attention":
         data = console_attention_data(api, records, signals, now_fn)
+    elif verb == "delivery":
+        data = console_delivery_data(api, now_fn)
     elif verb == "discoveries":
         data = console_discoveries_data(api, records, signals, now_fn)
     elif verb == "evidence":
@@ -14875,7 +14919,7 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "discoveries"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

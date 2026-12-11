@@ -130,6 +130,7 @@ Cockpit), and how long it has been waiting. The kinds are:
 | `bead-blocked` | watch | a blocked Bead without it |
 | `acceptance-unsigned` | watch | an acceptance report with an empty `Signed-off-by:` line whose change is still under `openspec/changes/` |
 | `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
+| `ci-failing` | act now | an open pull request against `develop` has failing checks; the row links to the pull request |
 
 The list is computed on every read and stores nothing: an item disappears when its fact changes,
 and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
@@ -142,7 +143,28 @@ count uses the same read), and the Console reads `nogg api attention` at most on
 from one refresher shared by every browser, only while a browser looked within the last 5 minutes.
 A failed read keeps the last good list, marked stale with its age; with no good list yet the page
 shows the error and the command to try. Every string is shown as text, and a link is followed only
-when it is a Console address of a page that exists.
+when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
+one pull request).
+
+**Delivery** (`#/cockpit/delivery`) shows what is on its way into `develop`:
+
+- *Open pull requests* against `develop`, each with its check state as a chip with words (checks
+  passing, failing, running, none, unknown; a draft says so), the branch, how long ago it changed
+  and the ticket it belongs to. The ticket is the Bead token in the title (`[SPEC-abc]`), else one
+  in the branch name, and links to the ticket page; the pull request itself links to GitHub.
+- *Recently merged*: the last 10 pull requests merged into `develop`, with their ticket links.
+- *CI on develop*: the check state of the latest run on `develop`.
+- *Tests, last 7 days*: runs and failures per stage (`changed`, `commit`, `bead`, `full`) and how
+  long runs waited for a test slot, from the same records as `nogg test report`.
+- *Develop*: local `develop` against `origin/develop`, from local refs (no fetch).
+
+A failing pull request also appears under "Needs you" on Today, without anyone opening Delivery. All
+GitHub data comes through one `gh pr list` call and one `gh run list` call kept in a private cache
+for 60 seconds, however many browsers look; a missing or signed-out `gh` makes only the GitHub
+sections say so in words, and the test and develop sections still answer. The page asks the
+Console once a minute while it is open. Titles and branch names are shown as text, a pull request
+link is followed only when it is a plain `https://` pull request link on the configured host, and the
+page has no control: it never merges, re-runs or comments.
 
 **Discoveries** (`#/cockpit/discoveries`) lists the discoveries that wait for the next planning
 session: the Beads with the `discovery` label that no planning session has acknowledged, the same

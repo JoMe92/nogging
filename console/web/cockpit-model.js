@@ -13,6 +13,7 @@ export const LEVELS = Object.freeze({
 /** What each source of the list is called when it could not be read. */
 export const SECTION_WORDS = Object.freeze({
   sessions: 'sessions', tickets: 'tickets', beads: 'blocked Beads', acceptance: 'acceptance reports', sync: 'develop',
+  ci: 'pull request checks',
 });
 
 /** How often the shell asks the Console for the count, the pace of the shared read (Decision 2). */
@@ -27,10 +28,24 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
  * @returns {string | null}
  */
 export function safeHref(target) {
+  if (target && typeof target === 'object' && target.kind === 'pull_request') return pullHref(target.href);
   const href = target && typeof target === 'object' && target.kind === 'console' ? target.href : null;
   if (typeof href !== 'string' || !/^#\/[A-Za-z0-9/._~%-]{0,200}$/.test(href)) return null;
   const route = parseRoute(href);
   return route.view === 'not-found' || route.view === 'login' ? null : href;
+}
+
+/**
+ * A pull request link is followed only when it is a plain `https://` link to one pull request
+ * (`/<owner>/<repo>/pull/<number>`), with no credentials, port, query or fragment. `nogg` has
+ * already checked the host against the one it is configured for; this is the page's own check.
+ * @param {unknown} url
+ * @returns {string | null}
+ */
+export function pullHref(url) {
+  return typeof url === 'string' && url.length <= 300
+    && /^https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d{1,7}$/.test(url)
+    ? url : null;
 }
 
 /**
@@ -92,4 +107,134 @@ export function unavailableText(data) {
   const names = Object.keys(SECTION_WORDS).filter((name) => sections[name]?.state === 'unavailable');
   if (names.length === 0) return '';
   return `Could not read ${names.map((name) => SECTION_WORDS[name]).join(', ')}; items from ${names.length === 1 ? 'that source are' : 'those sources are'} missing.`;
+}
+
+// ---- Delivery (console-observability Decision 7) ----------------------------------------------------
+
+/** How often the Delivery page asks the Console, the pace of its shared read (Decision 2). */
+export const DELIVERY_POLL_MS = 60_000;
+
+/** The words of a check state; a chip carries them, never colour alone. */
+export const CI_TEXT = Object.freeze({
+  passing: 'Checks passing', failing: 'Checks failing', pending: 'Checks running', none: 'No checks', unknown: 'Checks unknown',
+});
+
+const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const ciOf = (value) => (typeof value === 'string' && Object.hasOwn(CI_TEXT, value) ? value : 'unknown');
+const ago = (iso, nowMs) => {
+  const age = formatAge(iso, nowMs);
+  return age ? (age === 'now' ? 'just now' : `${age} ago`) : 'unknown';
+};
+
+/** The ticket page of a Bead token, or null when the token is not a Bead id. */
+export const ticketHref = (bead) => (typeof bead === 'string' && BEAD_ID.test(bead) ? `#/ticket/${encodeURIComponent(bead)}` : null);
+
+/** What a section that could not be read says, in words. */
+export function unavailableWords(section) {
+  const code = section?.error;
+  if (code === 'gh_unavailable') return 'GitHub did not answer: `gh` is not installed or not signed in.';
+  return 'The source could not be read.';
+}
+
+const okSection = (data, name) => {
+  const section = data?.sections?.[name];
+  return section && typeof section === 'object' && section.state === 'ok' ? section : null;
+};
+
+const pullCells = (item, nowMs, extra) => ({
+  key: `pr-${item.number}`,
+  number: item.number,
+  numberText: `#${item.number}`,
+  title: String(item.title ?? ''),
+  branch: typeof item.branch === 'string' ? item.branch : null,
+  url: pullHref(item.url),
+  bead: typeof item.bead === 'string' && BEAD_ID.test(item.bead) ? item.bead : null,
+  beadHref: ticketHref(item.bead),
+  ...extra,
+});
+
+/**
+ * The rows of the open pull requests table, newest first as the verb gave them.
+ * @param {{sections?: object} | null | undefined} data the `data` of `delivery`
+ * @param {number} nowMs
+ */
+export function pullRows(data, nowMs) {
+  const section = okSection(data, 'pulls');
+  return asArray(section?.items).filter((item) => item && Number.isInteger(item.number)).map((item) => {
+    const ci = ciOf(item.ci);
+    return pullCells(item, nowMs, {
+      draft: item.draft === true, ci, ciText: CI_TEXT[ci], ageText: ago(item.updated_at, nowMs),
+      since: typeof item.updated_at === 'string' ? item.updated_at : null,
+    });
+  });
+}
+
+/** The rows of the recently merged table. */
+export function mergedRows(data, nowMs) {
+  const section = okSection(data, 'merged');
+  return asArray(section?.items).filter((item) => item && Number.isInteger(item.number)).map((item) => pullCells(item, nowMs, {
+    ageText: ago(item.merged_at, nowMs), since: typeof item.merged_at === 'string' ? item.merged_at : null,
+  }));
+}
+
+/** The sentence above the open pull requests: how many are open and how many fail. */
+export function pullSummary(data) {
+  const section = okSection(data, 'pulls');
+  if (!section) return '';
+  const items = asArray(section.items);
+  const total = Number.isInteger(section.total) ? section.total : items.length;
+  if (total === 0) return 'No pull request is open against develop.';
+  const failing = items.filter((item) => item?.ci === 'failing').length;
+  return `${total} ${total === 1 ? 'pull request is' : 'pull requests are'} open against develop; ${failing} ${failing === 1 ? 'has' : 'have'} failing checks.`;
+}
+
+/** The check state of the latest run on `develop`, as a chip and a sentence. */
+export function developCi(data, nowMs) {
+  const section = okSection(data, 'develop_ci');
+  if (!section) return null;
+  const ci = ciOf(section.ci);
+  const commit = typeof section.commit === 'string' ? section.commit : null;
+  const line = commit
+    ? `The latest run on develop is for commit ${commit}, ${ago(section.at, nowMs)}: ${CI_TEXT[ci].toLowerCase()}.`
+    : 'No run on develop was found.';
+  return { ci, ciText: CI_TEXT[ci], line };
+}
+
+const seconds = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? (n >= 100 ? `${Math.round(n)} s` : `${Math.round(n * 10) / 10} s`) : '0 s';
+};
+
+/** The rows of the test trend: runs, failures and the time spent waiting for a slot per stage. */
+export function testRows(data) {
+  const section = okSection(data, 'tests');
+  return asArray(section?.stages).filter((row) => row && typeof row.stage === 'string').map((row) => ({
+    key: row.stage,
+    stage: row.stage,
+    runs: Number.isInteger(row.runs) ? row.runs : 0,
+    failures: Number.isInteger(row.failures) ? row.failures : 0,
+    waitText: Number(row.waited_runs) > 0
+      ? `${row.waited_runs} ${row.waited_runs === 1 ? 'run' : 'runs'} waited, ${seconds(row.wait_seconds_total)} in all, longest ${seconds(row.wait_seconds_max)}`
+      : 'no waiting',
+  }));
+}
+
+/** The sentence above the test trend. */
+export function testSummary(data) {
+  const section = okSection(data, 'tests');
+  if (!section) return '';
+  const days = Number.isInteger(section.days) ? section.days : 7;
+  const runs = Number.isInteger(section.runs) ? section.runs : 0;
+  if (runs === 0) return `No test run was recorded in the last ${days} days.`;
+  const failures = Number.isInteger(section.failures) ? section.failures : 0;
+  return `${runs} ${runs === 1 ? 'test run' : 'test runs'} in the last ${days} days, ${failures} failed.`;
+}
+
+/** The sentence about local develop against origin/develop, or "" when it could not be read. */
+export function syncSentence(data) {
+  const section = okSection(data, 'sync');
+  if (!section || !Number.isInteger(section.ahead) || !Number.isInteger(section.behind)) return '';
+  if (section.ahead === 0 && section.behind === 0) return 'Local develop is level with origin/develop.';
+  const part = (n, word) => `${n} ${n === 1 ? 'commit' : 'commits'} ${word}`;
+  return `Local develop is ${part(section.ahead, 'ahead of')} and ${part(section.behind, 'behind')} origin/develop (as of the last fetch).`;
 }

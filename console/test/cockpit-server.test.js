@@ -79,7 +79,9 @@ test('The attention route answers the verb through the shared read, and only rea
   assert.equal(body.data.act, example().data.act);
   await get('/api/v1/attention');
   await get('/api/v1/attention');
-  assert.deepEqual(calls(), ['api attention'], 'three requests, one process');
+  // The first attention read asks the shared delivery refresher once first: `ci-failing` is read from
+  // the delivery cache and "Needs you" never calls `gh` itself, so something has to have filled it.
+  assert.deepEqual(calls(), ['api delivery', 'api attention'], 'three requests, one process per verb');
   const head = await get('/api/v1/attention', 'HEAD');
   assert.equal(head.status, 200);
   assert.equal(head.body, '');
@@ -87,5 +89,5 @@ test('The attention route answers the verb through the shared read, and only rea
     const refused = await get('/api/v1/attention', method, { 'Content-Length': '0' });
     assert.ok([403, 404, 405].includes(refused.status), `${method} → ${refused.status}`);
   }
-  assert.deepEqual(calls(), ['api attention'], 'a write method starts no process');
+  assert.deepEqual(calls(), ['api delivery', 'api attention'], 'a write method starts no process');
 });

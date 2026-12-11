@@ -4,7 +4,7 @@
 // asks `nogg` once for every browser. A failed read keeps the last good answer and marks it stale;
 // a 401 stops the reads until the page resumes them (after a login). Nothing here writes.
 import { readJson } from './ticket-read.js';
-import { COUNT_POLL_MS } from './cockpit-model.js';
+import { COUNT_POLL_MS, DELIVERY_POLL_MS } from './cockpit-model.js';
 
 /**
  * @typedef {object} FeedState
@@ -92,5 +92,11 @@ export function createAttentionFeed({
   };
 }
 
+/** One feed of any Cockpit read: the same keep-the-last-answer behaviour, another route and pace. */
+export const createFeed = createAttentionFeed;
+
 /** The feed the shell and the Cockpit share. */
 export const attentionFeed = createAttentionFeed();
+
+/** The Delivery page's feed: started when the page is shown, stopped when it is left. */
+export const deliveryFeed = createFeed({ read: () => readJson('/api/v1/delivery'), intervalMs: DELIVERY_POLL_MS });
