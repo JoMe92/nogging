@@ -138,9 +138,10 @@ exception, used only on Product Owner instruction, not routine use.
   lacking the `claude-effort-forwarding` capability refuses the launch with an
   update remedy instead of silently dropping the effort. An exact `--resume`
   reuses the recorded tier effort.
-- **Refusals.** An unknown tier, a missing or invalid table, `--agent pi`, or an
-  agent with no table entry refuses with a remedy before any worktree, trust,
-  settings, record or tmux side effect.
+- **Refusals.** An unknown tier, a missing or invalid table, or an agent with no
+  table entry (such as Pi) and no routing entry refuses with a remedy before any
+  worktree, trust, settings, record or tmux side effect; the remedy for a
+  table-less agent names routing.
 - **No fallback.** A runtime that rejects a table model follows the normal
   failed-start path; Nogging never silently substitutes another model or
   effort.
@@ -181,20 +182,36 @@ and the *Orchestration* section of the [operating model](operating-model.md),
 so a fresh orchestrator applies it without memory of earlier conversations. A Lead Agent that launches an
 out-of-process specialist may pass `--tier` too, but is not required to.
 
-### Product Owner Codex cost policy
+### Routing and the tier
 
-Under the Product Owner's Codex cost policy:
-- Codex defaults to `gpt-6-luna` across tiers;
-- `gpt-6.1-sol` is used only with effort `low` and only for extremely hard tasks,
-  on explicit Product Owner instruction.
+A launch without `--agent` is routed by the
+[agent routing file](configuration.md#agent_routing_file): the first entry
+that passes the binary, authority, backend, model and usage checks runs, and
+the launch prints one `routing=` line that names the entry and each skipped
+one. Preview it without launching: `scripts/nogg route --role <role> --bead
+<id> --tier <tier>`. Pass `--agent` only on Product Owner instruction, for an
+exact `--resume`, or to use an allow-listed alternative model whose `note`
+condition holds, together with `--tier`, `--model` and `--effort` so
+attribution is preserved. After a provider runtime limit, relaunch at the same
+tier with `--skip-agent <agent>`.
 
-When overriding model or effort under this policy, the orchestrator passes the
-overrides together with the honest `--tier` so attribution is preserved:
-- Default Luna spelling: `scripts/nogg session launch --tier <tier> --model gpt-6-luna --effort <level>`
-- Sol exception for extremely hard tasks: `scripts/nogg session launch --tier <tier> --model gpt-6.1-sol --effort low`
+**Route precedence for model and effort.** An explicit `--model` or `--effort`
+comes first. Next is the chosen routing entry's `models` selection for the
+tier, which also overrides a project `tier_overrides` effort. Then come the
+project `tier_overrides` effort, the table, the profile and the runtime
+default. A `models` selection must satisfy the entry's `allow` list.
+
+**Tier recording without a table.** An agent with no table entries, such as
+Pi, accepts `--tier` only on a launch routed or pinned to a routing entry for
+it. The launch records `selection_tier` (so `session list` shows
+`tier=<tier>` and usage is attributed to it) with a null tier effort; the
+model comes from the entry, the profile or the runtime default. Without a
+routing entry the launch refuses and the message names routing as the way to
+record a tier for that agent.
 
 Nothing mechanical can verify a classification, so the safeguard is
-visibility: `tier=` in `session list` and the reason in the notes.
+visibility: `tier=` in `session list` and the reason and `routing=` line in
+the notes.
 
 ## Quota and tiers
 
@@ -250,14 +267,13 @@ Terminal-Bench) is too weak for unattended sessions that run tests, and Fable
 5.1 costs about 2.5× Opus for parity. Full model IDs are pinned rather than
 aliases, so the table does not drift silently.
 
-**Codex.** `gpt-6-luna` is the default, as the Product Owner steered. `medium`
+**Codex.** `gpt-6-luna` is the table default. `medium`
 is its `standard` effort and `low` is used only for `routine`: Luna's own
 catalog default is medium and its coding score is much weaker than Sol's
 (BenchLM about 51 vs 67), so lowering effort compounds that weakness on
 anything beyond mechanical work. `complex` moves to `gpt-6.1-sol` (the
 catalog's "latest workhorse"), rather than the costlier frontier
-`gpt-6-astra`. The Product Owner's Codex cost policy keeps that
-model but uses `low` effort. Effort reaches Codex as its `model_reasoning_effort`.
+`gpt-6-astra`, at `low` effort to limit cost. Effort reaches Codex as its `model_reasoning_effort`.
 
 **Antigravity.** Gemini 3.8 Flash is used at all three tiers: it beats 3.1 Pro
 on the coding and agentic evidence (Google reports Terminal-bench 2.1 90.8% and

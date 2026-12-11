@@ -73,11 +73,14 @@ Codex sessions support launch-time model and reasoning effort selection:
 - `--tier <tier>`: Resolves model and effort from the model-selection table.
   When passed together with `--model` and `--effort`, the tier remains recorded
   for usage attribution while the explicit flags override the requested values.
-- **Product Owner cost policy:** Under the Product Owner policy, Codex defaults
-  to `gpt-6-luna`; `gpt-6.1-sol` is used only with effort `low` and only for
-  extremely hard tasks, on explicit Product Owner instruction:
-  - Standard/routine: `scripts/nogg session launch --agent codex --tier <tier> --model gpt-6-luna --effort <level>`
-  - Sol exception: `scripts/nogg session launch --agent codex --tier <tier> --model gpt-6.1-sol --effort low`
+- **Routing:** Launch with `--tier <tier>` and no `--agent` and let the
+  [agent routing file](configuration.md#agent_routing_file) decide whether
+  Codex runs; a Codex entry's own `models` and `allow` list set its model and
+  effort. Pass `--agent codex` only on Product Owner instruction, for an exact
+  resume, or to use an allow-listed model whose `note` condition holds, and then
+  also `--tier <tier> --model <model> --effort <level>`. After a Codex runtime
+  limit relaunch the same tier with `--skip-agent codex`. Preview a decision
+  with `scripts/nogg route --role <role> --bead <id> --tier <tier>`.
 
 #### Shared Dolt and planning launches
 
