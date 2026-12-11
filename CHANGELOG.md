@@ -17,6 +17,11 @@ and GitHub Releases for that history.
   the Overview use them, and a stylesheet scan keeps view stylesheets to layout. What each page
   reads, says and does is unchanged. (SPEC-jl9o)
 
+- The Board, the Roadmap and the ticket page with all its forms use the shared Console components:
+  the Board tabs, filters, "New ticket" form, card controls and chips, every ticket form and
+  status chip, and the empty, waiting and failed states. Their stylesheets keep layout only, and a
+  control whose action runs now says so. What each page reads, says and does is unchanged.
+  (SPEC-z45k)
 - The session page and the three Settings sub-pages use the shared components (buttons, times,
   notice, chips, tabs, tables and the empty and failed states) and their stylesheets keep layout
   only. What each page reads, says and does is unchanged. (SPEC-zjkf)

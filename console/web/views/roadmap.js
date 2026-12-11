@@ -4,7 +4,8 @@
 // refresher, every 60 seconds while the page is open; a browser causes no process. Every string
 // from the answer, repository text included, goes in as text (dom.js).
 import { registerView } from '../router.js';
-import { el, clear, emptyState } from '../dom.js';
+import { el, clear } from '../dom.js';
+import { badge, card, chip, emptyState, pageHeading } from '../components.js';
 import { changeState, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 
@@ -14,11 +15,11 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
 
 function taskRow(task) {
   const line = taskLine(task);
-  return el('li', { class: line.done ? 'task task-done' : 'task' },
+  return card({ tag: 'li', nested: true, class: line.done ? 'task task-done' : 'task' },
     el('p', { class: 'task-head' },
       el('span', { class: 'task-mark', 'aria-hidden': 'true' }, line.done ? '✓' : '○'),
       el('span', { class: 'task-id' }, plainText(String(line.id), 40)),
-      line.beadStatus ? el('span', { class: `chip chip-status chip-status-${/^[a-z_]+$/.test(line.beadStatus) ? line.beadStatus : 'unknown'}` }, statusLabel(line.beadStatus)) : null,
+      line.beadStatus ? chip({ kind: 'status', value: line.beadStatus, text: statusLabel(line.beadStatus) }) : null,
       line.beadId ? el('a', { class: 'task-bead', href: ticketHref(line.beadId) }, plainText(line.beadId, 80)) : null),
     el('p', { class: 'task-text' }, line.text),
     line.facts ? el('p', { class: 'ticket-counts' }, line.facts) : null);
@@ -30,9 +31,9 @@ export function changeSection(change, index) {
   const tasks = asArray(change.tasks);
   const linked = asArray(change.linked_tickets);
   const heading = `change-${index}`;
-  return el('section', { class: 'roadmap-change', 'aria-labelledby': heading, 'data-change': plainText(String(change.name ?? ''), 120) },
+  return card({ tag: 'section', class: 'roadmap-change', 'aria-labelledby': heading, 'data-change': plainText(String(change.name ?? ''), 120) },
     el('h2', { id: heading, class: 'group-title' }, plainText(String(change.name ?? ''), 120),
-      el('span', { class: `chip chip-change-${change.state === 'done' ? 'done' : 'open'}` }, changeState(change))),
+      chip({ kind: 'status', value: change.state === 'done' ? 'closed' : 'open', text: changeState(change) })),
     el('p', { class: 'roadmap-progress' },
       el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': `${progress.text} tasks done` }),
       el('span', { class: 'progress-text' }, progress.text, ' tasks done')),
@@ -50,9 +51,8 @@ export function changeSection(change, index) {
 function archivedSection(archived) {
   const list = asArray(archived);
   if (list.length === 0) return null;
-  return el('section', { class: 'roadmap-archived', 'aria-labelledby': 'roadmap-archived' },
-    el('h2', { id: 'roadmap-archived', class: 'group-title' }, 'Recently archived',
-      el('span', { class: 'group-count' }, String(list.length))),
+  return card({ tag: 'section', class: 'roadmap-archived', 'aria-labelledby': 'roadmap-archived' },
+    el('h2', { id: 'roadmap-archived', class: 'group-title' }, 'Recently archived', badge(list.length)),
     el('ul', { class: 'archived-list' }, list.map((entry) =>
       el('li', null, el('span', { class: 'archived-name' }, plainText(String(entry.name ?? ''), 120)), ' ',
         el('time', { datetime: plainText(String(entry.date ?? ''), 20) }, plainText(String(entry.date ?? ''), 20))))));
@@ -74,7 +74,7 @@ registerView('roadmap', {
   render(container) {
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
     const body = el('div', { class: 'roadmap' });
-    container.append(el('h1', { class: 'view-title' }, 'Roadmap'), status, body);
+    container.append(pageHeading('Roadmap'), status, body);
     let closed = false;
     let good = null;
     const load = async () => {

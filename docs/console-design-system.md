@@ -34,15 +34,27 @@ prefix, so a page that has not moved keeps its own look.
 | Component | Builder | States and notes |
 | --- | --- | --- |
 | Button | `button`, `setBusy` | primary, secondary, quiet, danger; hover, focus-visible, active, disabled, busy. Busy sets `aria-busy="true"`, disables the button and shows a label that says what runs |
-| Form field | `field`, `input`, `select`, `textarea`, `counterText` | label, hint, problem (danger role, `role="alert"`) and counter, linked to the control with `aria-describedby`; a problem sets `aria-invalid` |
+| Form field | `field`, `setField`, `input`, `select`, `textarea`, `counterText` | label, hint, problem (danger role, `role="alert"`) and counter, linked to the control with `aria-describedby`; a problem sets `aria-invalid`. A `live` field keeps empty problem and counter slots that a form fills as the user types with `setField`, without building the field again |
 | Chip and badge | `chip`, `badge` | kinds status, agent, CI, live and neutral; always carries its text; an unsafe value falls back to the neutral look |
-| Card and panel | `card`, `panel` | a panel has its own heading and is labelled by it |
+| Card and panel | `card`, `panel` | a card may be any element (`tag`, for example `article`, `li` or `form`); a panel has its own heading and is labelled by it |
 | Table | `table` | a labelled, focusable scroll region around the table, so a phone scrolls the table and not the page |
 | Tabs and submenu | `tab`, `tabs`, `submenu` | a row from 768 CSS pixels, a stacked list below; `bar` keeps a wrapping row for the shell navigation |
 | Notice | `notice` | info, success, warning, danger; warning and danger are announced at once |
 | Page heading | `pageHeading` | with optional actions beside it |
 | Time | `time` | a `<time>` with `datetime` and `title`, text from the time helpers of the session page |
 | States | `emptyState`, `loadingState`, `errorState` | a heading, a line of text and an optional command; `dom.js` re-exports `emptyState` |
+
+## Pages that have moved
+
+| Page | What the shared components replaced |
+| --- | --- |
+| App shell, login, Overview | the header, navigation, theme toggle and banner, the login form, the session cards and groups |
+| Board | the tabs (the strip that picks a column on a phone), the filters (shared fields and a secondary "Clear filters"), the "New ticket" form (shared fields with a counter and a problem per field, a primary "Create" that says "Creating…" while it runs), the card controls (quiet buttons; "Drop" is the danger variant, the running control says what runs and the others wait), the status, priority, type, stage, change and label chips, the cards, and the badge on a column |
+| Roadmap | the change and archived blocks (cards), the task rows, the change state and Bead status chips, the page heading |
+| Ticket page | the heading and "Refresh" (busy while it reads), "Hand to planner", the release control, "Accept", "Reject" and the two send-backs (busy while their action runs), the note field with its problem, the status, CI and live chips, the progress line (a notice), the task and result rows |
+
+A page keeps the classes a view test reads (`field-count`, `result-pr`, `task progress-bead`); the
+shared component draws the box inside them.
 
 ## Using them in a page
 
@@ -55,9 +67,9 @@ reach on the reference page also has an `is-hover`, `is-focus` or `is-active` cl
 `console/test/contract.test.js` ("The stylesheet scan passes") checks that only `tokens.css` holds a
 raw colour, and that a view stylesheet holds no raw font size, spacing, radius, shadow or letter
 spacing. While pages move, a short not-yet-moved list names the stylesheets still exempt from the
-layout-only rule: the Board, Roadmap and ticket stylesheets. The task that removes the last entry
-also removes the list. The app shell, the login, the Overview, the session page and the three
-Settings sub-pages have moved.
+layout-only rule: none now; every stylesheet has moved (the list is gone). The app shell, the login, the
+Overview, the Board, the Roadmap, the ticket page, the session page and the three Settings sub-pages
+have moved.
 
 ## The reference page
 
