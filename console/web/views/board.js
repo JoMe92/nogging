@@ -1,14 +1,20 @@
-// The Board (design Decision 1, read-only): every Bead as a card in the column of its status,
-// filtered by kind (human tickets by default), change, label, priority, type and text. It reads
+// The Board (design Decision 1): every Bead as a card in the column of its status, filtered by
+// kind (human tickets by default), change, label, priority, type and text. It reads
 // /api/v1/tickets, which the server answers from one refresher, every 30 seconds while the page
-// is open; a browser causes no process. The page has no control that edits a Bead. On a phone
-// one column shows at a time. Every string from the answer goes in as text (dom.js).
+// is open; a browser causes no process. Its one write is the "New ticket" form
+// (console-board-actions Decision 3), which runs the named action `ticket.create` and opens the
+// new ticket's detail view. On a phone one column shows at a time. Every string from the
+// answer goes in as text (dom.js).
 import { registerView } from '../router.js';
 import { el, clear, emptyState } from '../dom.js';
 import {
   DEFAULT_FILTERS, KINDS, boardColumns, cardFacts, filterOptions, pruneFilters, ticketHref, plainText,
 } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { browserDeps, runAction } from '../actions.js';
+import {
+  DEFAULTS, PRIORITIES, TYPES, createFields, createProgress, createdTicket, formFacts,
+} from '../ticket-create.js';
 
 export const POLL_MS = 30_000;
 
@@ -95,6 +101,75 @@ export function columnsNodes(tickets, onPick) {
   return [tabs, grid];
 }
 
+/**
+ * The "New ticket" button and its form: title, description, type and priority as fixed
+ * choices, a counter of what will be sent, "Create" disabled until the fields are within their
+ * limits and while the action runs. On success the browser opens the new ticket.
+ * @param {{isClosed: () => boolean, onCreated: (id: string) => void}} hooks
+ */
+export function newTicketForm({ isClosed, onCreated }) {
+  const toggle = el('button', { type: 'button', class: 'detail-refresh new-ticket-toggle', 'aria-expanded': 'false', 'aria-controls': 'new-ticket' }, 'New ticket');
+  const title = el('input', { id: 'new-ticket-title', name: 'title', type: 'text', autocomplete: 'off', required: true,
+    maxlength: '400', 'aria-describedby': 'new-ticket-title-count' });
+  const description = el('textarea', { id: 'new-ticket-description', name: 'description', rows: '6',
+    'aria-describedby': 'new-ticket-description-count' });
+  const type = el('select', { id: 'new-ticket-type', name: 'type' },
+    TYPES.map((value) => el('option', { value, selected: value === DEFAULTS.type }, value)));
+  const priority = el('select', { id: 'new-ticket-priority', name: 'priority' },
+    PRIORITIES.map((p) => el('option', { value: String(p.value), selected: p.value === DEFAULTS.priority }, p.label)));
+  const titleCount = el('span', { id: 'new-ticket-title-count', class: 'field-count' });
+  const descriptionCount = el('span', { id: 'new-ticket-description-count', class: 'field-count' });
+  const problem = el('p', { class: 'field-problem', role: 'alert' });
+  const status = el('p', { class: 'plan-progress', role: 'status', 'aria-live': 'polite' });
+  const create = el('button', { type: 'submit', class: 'detail-refresh new-ticket-create' }, 'Create');
+  const cancel = el('button', { type: 'button', class: 'detail-refresh' }, 'Cancel');
+  let running = false;
+  const values = () => ({ title: title.value, description: description.value, type: type.value, priority: Number(priority.value) });
+  const check = () => {
+    const facts = formFacts(values());
+    titleCount.textContent = facts.titleCount;
+    descriptionCount.textContent = facts.descriptionCount;
+    problem.textContent = title.value === '' && !description.value ? '' : Object.values(facts.problems).join(' ');
+    create.disabled = running || !facts.ready;
+    return facts;
+  };
+  const field = (label, control, count) => el('label', { class: 'field', for: control.id },
+    el('span', { class: 'field-label' }, label), control, count);
+  const form = el('form', { id: 'new-ticket', class: 'new-ticket', hidden: true, 'aria-label': 'New ticket' },
+    field('Title', title, titleCount),
+    field('Description', description, descriptionCount),
+    el('div', { class: 'field-row' }, field('Type', type), field('Priority', priority)),
+    problem,
+    el('p', { class: 'new-ticket-actions' }, create, ' ', cancel),
+    status);
+  const show = (open) => {
+    form.hidden = !open;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) title.focus();
+  };
+  toggle.addEventListener('click', () => show(form.hidden));
+  cancel.addEventListener('click', () => show(false));
+  for (const control of [title, description, type, priority]) control.addEventListener('input', check);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (running || !check().ready) return;
+    running = true;
+    create.disabled = true;
+    const ended = await runAction({ name: 'ticket.create', fields: createFields(values()), confirm: false },
+      browserDeps((action) => {
+        if (!isClosed()) status.textContent = createProgress(action);
+      }));
+    running = false;
+    if (isClosed()) return;
+    status.textContent = createProgress(ended);
+    check();
+    const id = createdTicket(ended);
+    if (id) onCreated(id);
+  });
+  check();
+  return { toggle, form };
+}
+
 let stopPolling = null;
 
 registerView('board', {
@@ -103,9 +178,16 @@ registerView('board', {
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
     const bar = el('div', { class: 'board-filters' });
     const body = el('div', { class: 'board' });
-    container.append(el('h1', { class: 'view-title' }, 'Board'), status, bar, body);
     let answer = null;
     let closed = false;
+    const creator = newTicketForm({
+      isClosed: () => closed,
+      onCreated: (id) => {
+        globalThis.location.hash = ticketHref(id);
+      },
+    });
+    container.append(el('div', { class: 'board-head' }, el('h1', { class: 'view-title' }, 'Board'), creator.toggle),
+      creator.form, status, bar, body);
     let timer = null;
 
     const paintColumns = () => {

@@ -111,7 +111,7 @@ class FieldLimitTest(unittest.TestCase):
 
     def test_a_multi_line_title_is_refused(self):
         self.refused({"title": "first\nsecond"}, "title")
-        self.refused({"title": "first second"}, "title")
+        self.refused({"title": "first\u2028second"}, "title")
 
     def test_title_limits(self):
         self.refused({"title": "   "}, "title")

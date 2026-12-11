@@ -38,7 +38,7 @@ KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{7,63}$")
 ACTORS = {"grant": "nogg-console", "operator": "nogg-operator"}
 CREATE_FIELDS = ("title", "description", "type", "priority")
 # Line and paragraph separators break a line as a line feed does.
-_BREAKS = {" ", " ", "\u0085"}
+_BREAKS = {"\u2028", "\u2029", "\u0085"}
 
 
 class Refused(GateRefused):

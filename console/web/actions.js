@@ -1,7 +1,8 @@
 // Running a named action from the browser (console-tickets design Decision 4). The view that
 // offers an action (the ticket view of TASK-TKT-004 and TKT-005) calls runAction() with the
 // lines its confirmation shows. runAction asks first and sends nothing if the Product Owner
-// declines; then it fetches this session's CSRF token, posts the action once with a fresh
+// declines (an act that starts no agent, such as a create, passes `confirm: false` and is
+// sent at once; its own fields go in `fields`); then it fetches this session's CSRF token, posts the action once with a fresh
 // idempotency key (so a second click on the same dialog cannot start it twice), and polls the
 // action's state until it ends. Every browser facility is passed in, so the flow is testable.
 
@@ -28,17 +29,19 @@ export function confirmationText(title, lines) {
 
 /**
  * Confirm, send and follow one action.
- * @param {{name: string, ticket: string, planCommit?: string | null, title: string, lines: string[]}} request
+ * @param {{name: string, ticket?: string | null, planCommit?: string | null, fields?: object,
+ *          confirm?: boolean, title?: string, lines?: string[]}} request
  * @param {ActionDeps} deps
  * @returns {Promise<{state: 'cancelled'} | {state: 'error', code: string, message: string} | object>}
  *   the ended action (`done`, `refused` or `failed`), or why nothing ended
  */
-export async function runAction({ name, ticket, planCommit = null, title, lines }, deps) {
-  if (!deps.confirm(confirmationText(title, lines))) return { state: 'cancelled' };
+export async function runAction({ name, ticket = null, planCommit = null, fields = {}, confirm = true, title = '', lines = [] }, deps) {
+  if (confirm && !deps.confirm(confirmationText(title, lines))) return { state: 'cancelled' };
   const tokenAnswer = await deps.fetch('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
   if (tokenAnswer.status !== 200) return errorOf(tokenAnswer, 'no_token');
   const { token } = await tokenAnswer.json();
-  const body = { ticket, idempotency_key: deps.randomUUID().toLowerCase(), ...(planCommit ? { plan_commit: planCommit } : {}) };
+  const body = { ...fields, ...(ticket ? { ticket } : {}), idempotency_key: deps.randomUUID().toLowerCase(),
+    ...(planCommit ? { plan_commit: planCommit } : {}) };
   const posted = await deps.fetch(`/api/v1/actions/${encodeURIComponent(name)}`, {
     method: 'POST',
     credentials: 'same-origin',
