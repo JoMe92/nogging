@@ -720,6 +720,33 @@ assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" 
             const data = await fetch(new URL('/api/v1/sessions', base));
             process.exit(data.status === 401 ? 0 : 1);
           })().catch(() => process.exit(1));" "$con_url"
+      # The Cockpit (TASK-CKP-008): the shell serves every script and stylesheet it names, its router
+      # opens `#/` and each Cockpit sub-page and no other, and each Cockpit read needs a login.
+      check "the installed Console serves the Cockpit and refuses its data without a login" \
+        node --input-type=module - "$con_url" <<'NODE'
+const base = process.argv[2];
+const get = (path) => fetch(new URL(path, base));
+const html = await (await get('/')).text();
+const assets = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+if (!assets.includes('/views/cockpit.js')) throw new Error('the shell does not load the Cockpit view');
+for (const asset of assets) {
+  const answer = await get(asset);
+  if (answer.status !== 200) throw new Error(`GET ${asset} answered ${answer.status}`);
+}
+const router = await (await get('/router.js')).text();
+const { parseRoute } = await import(`data:text/javascript,${encodeURIComponent(router)}`);
+const pages = { '#/': 'today', '#/cockpit': 'today', '#/cockpit/delivery': 'delivery',
+  '#/cockpit/discoveries': 'discoveries', '#/cockpit/usage': 'usage', '#/cockpit/release': 'release' };
+for (const [hash, page] of Object.entries(pages)) {
+  const route = parseRoute(hash);
+  if (route.view !== 'cockpit' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
+}
+if (parseRoute('#/cockpit/unknown').view !== 'not-found') throw new Error('#/cockpit/unknown is not "not found"');
+for (const verb of ['attention', 'health', 'usage', 'delivery', 'discoveries', 'release', 'roadmap']) {
+  const answer = await get(`/api/v1/${verb}`);
+  if (answer.status !== 401) throw new Error(`GET /api/v1/${verb} without a cookie answered ${answer.status}`);
+}
+NODE
       # #/agents and #/graph: the packed shell serves both views and the Graph's model, its router
       # maps both addresses (and the old #/overview) to them, and the graph's data needs a login.
       check "the installed Console serves #/agents and #/graph" \
@@ -739,6 +766,49 @@ assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" 
       kill -TERM "$console_pid" 2>/dev/null || true
       wait "$console_pid" 2>/dev/null || true
       exec 3<&-
+
+      # The Cockpit's reads (TASK-CKP-008): each `nogg api` verb behind a Cockpit page answers with
+      # one document that satisfies the packed copy's own schema. `bd` is a stub that answers only
+      # read-only calls, `gh`, `pi`, `agy` and `curl` record a call and fail, and `git` refuses a
+      # fetch: no provider is probed, nothing is fetched and nothing in the install changes.
+      ck="$work/cockpit"; mkdir -p "$ck/bin" "$ck/cache" "$ck/codex"
+      cat >"$ck/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "${BEADS_DOLT_AUTO_START-unset}" "$*" >>"$CK_LOG.bd"
+[[ "$1" == "--readonly" && "$2" == "--sandbox" ]] || { echo "unexpected: $*" >&2; exit 3; }
+case "$3" in list|ready) echo '[]' ;; *) echo "unexpected: $*" >&2; exit 3 ;; esac
+STUB
+      for tool in gh pi agy curl; do
+        printf '#!/bin/sh\necho "$*" >>"$CK_LOG.%s"\nexit 9\n' "$tool" >"$ck/bin/$tool"
+      done
+      printf '#!/usr/bin/env bash\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "$*" >>"$CK_LOG.git"; exit 9 ;; esac\nexec %q "$@"\n' \
+        "$(command -v git)" >"$ck/bin/git"
+      chmod +x "$ck"/bin/*
+      install_files() { (cd "$packrepo" && find . -path ./.git -prune -o -type f -exec sha256sum {} + | sort); }
+      install_before=$(install_files)
+      for verb in attention health usage delivery discoveries release roadmap; do
+        verb_doc=$(cd "$packrepo" && "${con_env[@]}" PATH="$ck/bin:$PATH" CK_LOG="$ck/log" XDG_CACHE_HOME="$ck/cache" \
+          CODEX_HOME="$ck/codex" ./scripts/nogg api "$verb" 2>&1 </dev/null) || true
+        check "the installed nogg api $verb answers within its packed schema" \
+          python3 - "$root" "$pkg" "$verb" "$verb_doc" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+root, pkg, verb, raw = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+doc = json.loads(raw)
+assert "error" not in doc, raw
+# The subset validator is a test helper of this checkout; the schema is the packed copy's.
+spec = importlib.util.spec_from_file_location("console_api_test", root / "scripts/lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((pkg / f"schemas/console-api/v1/{verb}.schema.json").read_text())
+assert helpers.validate_subset(doc, schema, schema), raw
+PY
+      done
+      check "the Cockpit reads call bd read-only with Dolt auto-start off" \
+        bash -c '[ -s "$1" ] && ! grep -v "^0|--readonly --sandbox " "$1"' _ "$ck/log.bd"
+      check "the Cockpit reads probe no provider and fetch nothing" \
+        test ! -e "$ck/log.pi" -a ! -e "$ck/log.agy" -a ! -e "$ck/log.curl" -a ! -e "$ck/log.git"
+      check "the Cockpit reads change nothing in the install" [ "$install_before" = "$(install_files)" ]
     fi
 
     manifest_before=$(cat "$manifest")

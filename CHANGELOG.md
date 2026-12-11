@@ -11,13 +11,17 @@ and GitHub Releases for that history.
 
 ### Fixed
 
-- An install from the package now has every Console module the installed `nogg` imports. Eleven
-  `scripts/lib` modules were missing from `package.json` `files` and the installer manifest, so in a
-  target repository `nogg api tickets`, `roadmap`, `graph`, `attention`, `health`, `usage`, `release`,
-  `discoveries` and `delivery` answered `source_error` and the Console's Cockpit, Board, Roadmap and
-  Graph showed that error. The packed-install test now checks that every imported module is
-  installed, that the installed `nogg api graph` answers, and that the Console serves `#/agents` and
-  `#/graph`. (SPEC-xxoa)
+- A packed install (`npx github:JoMe92/nogging#<tag> init` or `update`) now has every Console module
+  the installed `nogg` imports: the Python modules behind the Cockpit, the Graph, the Roadmap's order
+  of work and the Board's ticket actions. v3.10.0 left eleven `scripts/lib/` modules out of
+  `package.json` `files` and the installer manifest, so in a target repository `nogg api tickets`,
+  `roadmap`, `graph`, `attention`, `health`, `usage`, `delivery`, `discoveries` and `release` answered
+  `source_error`, the Console's Cockpit, Board, Roadmap and Graph showed that error, and the
+  `nogg ticket` verbs that use them could not load; a checkout was not affected. A package check now
+  refuses an installed script that imports a module the installer leaves out, and the packed-install
+  test checks that every imported module is installed, that the installed Cockpit verbs and
+  `nogg api graph` answer, and that the Console serves the Cockpit, `#/agents` and `#/graph`.
+  (SPEC-6aie, SPEC-xxoa)
 
 ## [3.10.0] - 2026-12-11
 

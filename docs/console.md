@@ -6,19 +6,24 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console shows sessions, their output, how launches are routed, and every Bead as a ticket
-on a Board and a Roadmap, and it cannot stop or type into anything. Its only writes are named, confirmed actions on tickets, which reach
-Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh install to a phone:
+The Console opens on a Cockpit that says what waits for you and how the system is doing, and
+shows sessions, their output, how launches are routed, and every Bead as a ticket on a Board and
+a Roadmap; it cannot stop or type into anything. Its only writes are named, confirmed actions on
+tickets, which reach Nogging through `nogg ticket` with a single-use grant (Actions). From a
+fresh install to a phone:
 
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
-2. Check the Agents page against `./scripts/nogg session list`; open a session and the
+2. The Console opens on the Cockpit: "Today" lists what needs you and the system's health, and
+   its sub-pages show delivery, discoveries, usage and release readiness, all read-only
+   (Cockpit, Usage).
+3. Check the Agents page against `./scripts/nogg session list`; open a session and the
    Settings area (Agents, Live, Session, Settings).
-3. To reach it from a phone, enable it once on a private address, such as the host's
+4. To reach it from a phone, enable it once on a private address, such as the host's
    Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
    (Network, Service).
-4. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
+5. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
    them and replays their history, a ticket's
    detail view hands it to a planner, releases its plan to Leads and shows their pull
    requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
@@ -59,7 +64,7 @@ Orchestration Agent in its conversation reply:
 
 The link looks like `http://127.0.0.1:7480/#login=<code>`. Open it in the browser: the
 page reads the code from the fragment, removes it from the address bar, sends it once, and
-opens the overview. A code works **once** and for **10 minutes**; after that the page says
+opens the Cockpit. A code works **once** and for **10 minutes**; after that the page says
 the link does not work and names the command for a fresh one. The code rides in the
 fragment, so it never reaches a server log or a `Referer`.
 
