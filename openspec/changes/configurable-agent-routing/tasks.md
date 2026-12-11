@@ -85,7 +85,7 @@
 
 ## 5. Generic guidance and docs (docs/)
 
-- [ ] TASK-RTG-005 [standard] Remove the shipped Codex policy wording and document routing.
+- [x] TASK-RTG-005 [standard] Remove the shipped Codex policy wording and document routing.
   Per design Decision 9 and the shipped-guidance and orchestrator tier
   requirements: rebase onto develop first, because TASK-SCL-008 edits the
   same prompt files. Then, in .nogging/launch-prompts/orchestrator.md,
