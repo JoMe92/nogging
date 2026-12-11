@@ -161,6 +161,12 @@ Full access removes that restriction. Read the
 - `./scripts/nogg console` shows every session live in a browser, also on a phone, behind
   a one-time login; see the [Console](docs/console.md). It reads Nogging only through the
   read-only [`nogg api`](docs/console-api.md).
+- The Console's [Board](docs/console.md#board) and [Roadmap](docs/console.md#roadmap) show every
+  Bead as a ticket and every change with its progress. From a [ticket](docs/console.md#ticket)
+  you [hand it to a planner](docs/console.md#planning-a-ticket),
+  [release its plan](docs/console.md#releasing-a-plan) to at most five Leads and see their
+  [results](docs/console.md#results); each step is a confirmed, audited
+  [action](docs/console.md#actions).
 
 An optional always-on Orchestration Agent can drive these for you; see
 [Orchestration](docs/operating-model.md#orchestration). Session dispatch is on by

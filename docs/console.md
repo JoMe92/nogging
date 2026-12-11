@@ -6,8 +6,8 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console shows sessions, their output and how launches are routed, and it cannot stop or
-type into anything. Its only writes are named, confirmed actions on tickets, which reach
+The Console shows sessions, their output, how launches are routed, and every Bead as a ticket
+on a Board and a Roadmap, and it cannot stop or type into anything. Its only writes are named, confirmed actions on tickets, which reach
 Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh install to a phone:
 
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
@@ -18,6 +18,10 @@ Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh in
    Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
    (Network, Service).
+4. Follow the work as tickets: the Board and Roadmap list every Bead and change, a ticket's
+   detail view hands it to a planner, releases its plan to Leads and shows their pull
+   requests, CI state, summaries and screenshots (Board, Roadmap, Ticket, Actions, Planning a
+   ticket, Releasing a plan, Results).
 
 The Console needs Node.js 18 or newer and nothing else: `init` and `update` install
 `console/` with the rest of Nogging, and no `npm install` is needed.
@@ -409,42 +413,6 @@ becomes *Plan review*. Only the ticket's own planner, proven from its session re
 ancestry, or the operator at a login terminal may link: `nogg ticket link <id> --change <name>`.
 Any other session, the Console and the Orchestration Agent are refused.
 
-## Results
-
-Once a human ticket's change has Beads, its detail view shows a **Results** section with one row
-per Bead of the change:
-
-- **Pull request**: `PR #<n>`, taken from the Bead's Lead's latest `done` signal (`PR #<n> open`)
-  or else the last `PR #<n>` in the Bead's notes. When `gh` answered, the number links to the pull
-  request (only an `https://` link to that pull request on `github.com`, or the host `GH_HOST`
-  names, is ever linked; it opens in a new tab with `rel="noopener noreferrer"`) and shows its state (open, draft, merged, closed) and its CI state
-  (passing, failing, running, no checks). Without `gh`, without network or when the call fails, the
-  number shows without a link and the CI state reads *unknown*; the ticket still loads. `nogg`
-  asks `gh pr view` once per pull request, at most four at a time and all within 6 seconds, and
-  keeps each answer for 120 seconds, so a Refresh does not ask again within that time.
-- **Summary**: the text the Lead stored with `nogg evidence add --summary-file`, scrubbed like every
-  ticket text and shown as text with its line breaks.
-- **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
-  images.
-
-A Lead launched by a release is asked in its kickoff to run `nogg evidence add --bead <its Bead>
---summary-file <file>` before it signals `done`, and to add `--screenshot <file>` only when it
-changed a user interface. `nogg evidence add` runs only for that Lead (proven from its own session
-record by process ancestry) or the operator; it accepts a UTF-8 summary of at most 16 KiB and PNG,
-JPEG or WebP screenshots of at most 5 MiB each, at most 10 per Bead, judged by their content, never
-by their file name, so an SVG or a renamed text file is refused. A call with any refused item
-stores nothing. The items are kept under `.nogging/state/evidence/<bead>/` of the canonical
-checkout, named by their SHA-256, with a `manifest.json`; directories are `0700` and files `0600`.
-A new summary replaces the old one.
-
-A screenshot reaches only a logged-in browser: `GET /api/v1/evidence/<bead>/<sha256>` sits behind
-the session check (no session cookie: 401, no image bytes), checks the Bead id and the hash against
-their patterns before any process starts, asks `nogg api evidence`, checks the bytes once more by
-their magic bytes and answers with a `Content-Type` fixed from that check, `X-Content-Type-Options:
-nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`,
-`Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again. What this guards and what it
-does not is in [Security model](security-model.md#ticket-results-and-evidence).
-
 ## Releasing a plan
 
 At *Plan review* nothing has started: no Lead runs for the change until you release it. The
@@ -490,6 +458,42 @@ unless its backend proves it gone. A Lead started by hand at a terminal is count
 back. Pressing again
 never starts a second Lead for a Bead a live Lead holds, and two releases at the same moment
 cannot overrun the cap: the second answers `busy` and starts nothing.
+
+## Results
+
+Once a human ticket's change has Beads, its detail view shows a **Results** section with one row
+per Bead of the change:
+
+- **Pull request**: `PR #<n>`, taken from the Bead's Lead's latest `done` signal (`PR #<n> open`)
+  or else the last `PR #<n>` in the Bead's notes. When `gh` answered, the number links to the pull
+  request (only an `https://` link to that pull request on `github.com`, or the host `GH_HOST`
+  names, is ever linked; it opens in a new tab with `rel="noopener noreferrer"`) and shows its state (open, draft, merged, closed) and its CI state
+  (passing, failing, running, no checks). Without `gh`, without network or when the call fails, the
+  number shows without a link and the CI state reads *unknown*; the ticket still loads. `nogg`
+  asks `gh pr view` once per pull request, at most four at a time and all within 6 seconds, and
+  keeps each answer for 120 seconds, so a Refresh does not ask again within that time.
+- **Summary**: the text the Lead stored with `nogg evidence add --summary-file`, scrubbed like every
+  ticket text and shown as text with its line breaks.
+- **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
+  images.
+
+A Lead launched by a release is asked in its kickoff to run `nogg evidence add --bead <its Bead>
+--summary-file <file>` before it signals `done`, and to add `--screenshot <file>` only when it
+changed a user interface. `nogg evidence add` runs only for that Lead (proven from its own session
+record by process ancestry) or the operator; it accepts a UTF-8 summary of at most 16 KiB and PNG,
+JPEG or WebP screenshots of at most 5 MiB each, at most 10 per Bead, judged by their content, never
+by their file name, so an SVG or a renamed text file is refused. A call with any refused item
+stores nothing. The items are kept under `.nogging/state/evidence/<bead>/` of the canonical
+checkout, named by their SHA-256, with a `manifest.json`; directories are `0700` and files `0600`.
+A new summary replaces the old one.
+
+A screenshot reaches only a logged-in browser: `GET /api/v1/evidence/<bead>/<sha256>` sits behind
+the session check (no session cookie: 401, no image bytes), checks the Bead id and the hash against
+their patterns before any process starts, asks `nogg api evidence`, checks the bytes once more by
+their magic bytes and answers with a `Content-Type` fixed from that check, `X-Content-Type-Options:
+nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`,
+`Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again. What this guards and what it
+does not is in [Security model](security-model.md#ticket-results-and-evidence).
 
 ## Security
 

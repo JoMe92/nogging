@@ -7,4 +7,6 @@ the default agent, or pick the guide for the agent you run.
 To follow the work in a browser or on a phone, see the [dashboard](dashboard.md), an
 optional read-only web view of Beads, their graph, sessions, tokens, commits and tests.
 To watch every agent in the repository live, open a session's output and see how launches
-are routed, behind a login, see the [Console](console.md).
+are routed, behind a login, see the [Console](console.md); its [Board](console.md#board),
+[Roadmap](console.md#roadmap) and [ticket view](console.md#ticket) also hand a ticket to a
+planner, release its plan to Leads and show their results.

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A packed install runs the Console (TASK-CON-009): `npm pack` this checkout, install the
 # extracted package into a temporary repository with the installer's `init`, then run
-# `nogg api version` and `nogg console` there against an empty session store. This is also
+# `nogg api version`, `nogg api tickets` against a stub `bd` (TASK-TKT-007) and `nogg console`
+# there against an empty session store. This is also
 # the "No dependency is needed" scenario: the package carries no node_modules, the processes
 # are real, and nothing leaves the machine (the Console binds 127.0.0.1 on a free port, herdr
 # is the suite's fake, tmux gets a private socket directory). Nothing sleeps: the first lines
@@ -95,6 +96,41 @@ assert all(not rows for rows in data["groups"].values()) and data["unmanaged"] =
 PY
 ok "nogg api version names the packed version and root; the session store is empty"
 
+# --- nogg api tickets (TASK-TKT-007) ---------------------------------------------------
+# A stub `bd` outside the repository answers the one list and one ready call; the packed
+# install must read it only with `--readonly --sandbox` and Dolt auto-start off, and its
+# answer must satisfy the packed copy's own `tickets` schema.
+cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "${BEADS_DOLT_AUTO_START-unset}" "$*" >>"$STUB_LOG"
+[[ "$1" == "--readonly" && "$2" == "--sandbox" ]] || { echo "unexpected: $*" >&2; exit 3; }
+case "$3" in
+  list) echo '[{"id":"SPEC-pk01","title":"A packed ticket","status":"open","priority":2,"issue_type":"feature","owner":"someone@example.org","labels":[]}]' ;;
+  ready) echo '[{"id":"SPEC-pk01"}]' ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+chmod +x "$work/bin/bd"
+tickets_doc=$(cd "$repo" && "${run_env[@]}" PATH="$work/bin:$PATH" STUB_LOG="$work/bd.log" ./scripts/nogg api tickets) \
+  || fail "nogg api tickets in the packed install: $tickets_doc"
+python3 - "$tickets_doc" "$pkg" "$root" <<'PY' || fail "nogg api tickets answers from the stub bd and matches its schema"
+import importlib.util, json, sys
+from pathlib import Path
+raw, pkg, root = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+doc = json.loads(raw)
+assert "error" not in doc, doc
+# The subset validator is a test helper of this checkout; the schema is the packed copy's.
+spec = importlib.util.spec_from_file_location("console_api_test", root / "scripts/lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((pkg / "schemas/console-api/v1/tickets.schema.json").read_text())
+assert helpers.validate_subset(doc, schema, schema), raw
+assert "SPEC-pk01" in raw and "someone@example.org" not in raw, raw
+PY
+[[ -s $work/bd.log ]] || fail "nogg api tickets called the stub bd"
+! grep -v '^0|--readonly --sandbox ' "$work/bd.log" || fail "every bd call is read-only with Dolt auto-start off"
+ok "nogg api tickets reads the stub bd read-only and matches the packed schema"
+
 # --- nogg console ----------------------------------------------------------------------
 mkfifo "$work/console.out"
 (cd "$repo" && exec "${run_env[@]}" ./scripts/nogg console --port 0 >"$work/console.out" 2>"$work/console.err" </dev/null) &
@@ -123,9 +159,18 @@ const base = process.argv[2];
   if (login.status !== 200) throw new Error(`GET /login.js answered ${login.status}`);
   const data = await fetch(new URL('/api/v1/sessions', base));
   if (data.status !== 401) throw new Error(`GET /api/v1/sessions without a cookie answered ${data.status}`);
+  // The ticket pages ship in the shell; their data and actions need a login.
+  for (const view of ['board', 'roadmap', 'ticket']) {
+    const asset = await fetch(new URL(`/views/${view}.js`, base));
+    if (asset.status !== 200) throw new Error(`GET /views/${view}.js answered ${asset.status}`);
+  }
+  for (const path of ['/api/v1/tickets', '/api/v1/roadmap', '/api/v1/tickets/SPEC-pk01', '/api/v1/csrf']) {
+    const guarded = await fetch(new URL(path, base));
+    if (guarded.status !== 401) throw new Error(`GET ${path} without a cookie answered ${guarded.status}`);
+  }
 })().catch((error) => { console.error(error.message); process.exit(1); });
 NODE
-ok "the packed Console serves the login page on loopback and refuses data without a login"
+ok "the packed Console serves the login page and ticket views on loopback and refuses data without a login"
 
 kill -TERM "$console_pid"
 status=0

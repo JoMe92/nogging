@@ -39,6 +39,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Test control](test-control.md) | One command per testing moment, with budgets, a full-suite lock and heavy slots |
 | [Dashboard](dashboard.md) | An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests |
 | [Console](console.md) | A browser view of every agent in this repository, behind a login, reading Nogging only through `nogg api` |
+| [Console tickets](console.md#board) | The Board, Roadmap and ticket view: hand a ticket to a planner, release its plan to Leads and see their results |
 | [Model selection](model-selection.md) | Choose a model and effort level for a session |
 | [Agent identities](agent-identities.md) | Configure GitHub identities for agent personas |
 
@@ -59,7 +60,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Configuration](https://jome92.github.io/nogging/configuration/) | Configuration keys and defaults |
 | [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |
-| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads |
+| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap` and `evidence` |
 
 ## Project & maintainers
 
