@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 import {
   BUTTON_VARIANTS, CHIP_KINDS, NOTICE_KINDS, badge, button, card, chip, counterText, emptyState, errorState, field, input,
-  loadingState, notice, pageHeading, panel, select, setBusy, submenu, tab, table, tabs, textarea, time,
+  loadingState, notice, pageHeading, panel, select, setBusy, setField, submenu, tab, table, tabs, textarea, time,
 } from '../web/components.js';
 import { emptyState as domEmptyState } from '../web/dom.js';
 
@@ -188,4 +188,18 @@ test('A failed or empty Overview and a failed login use the shared states', () =
   assert.ok(hasClass(failed[0], 'ds-state-error'));
   const empty = overviewNodes({ fetched_at: '2026-12-11T12:00:00Z', stale: false, live: false, data: { groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [] }, error: null }, Date.parse('2026-12-11T12:00:00Z'));
   assert.ok(empty.some((n) => hasClass(n, 'ds-state-empty')));
+});
+
+test('A live field changes its problem and counter in place', () => {
+  const control = input({ name: 'x' });
+  const node = field({ id: 'f', label: 'F', control, live: true, class: 'filter' });
+  assert.ok(hasClass(node, 'filter') && hasClass(node, 'ds-field'));
+  assert.equal(textOf(find(node, (n) => n.getAttribute('id') === 'f-problem')), '');
+  setField(node, { problem: 'Too long', counter: '9 / 3' });
+  assert.ok(hasClass(node, 'ds-field-invalid') && hasClass(node, 'filter'));
+  assert.equal(textOf(find(node, (n) => n.getAttribute('id') === 'f-problem')), 'Too long');
+  assert.equal(textOf(find(node, (n) => n.getAttribute('id') === 'f-counter')), '9 / 3');
+  setField(node, { problem: '' });
+  assert.ok(!hasClass(node, 'ds-field-invalid') && hasClass(node, 'filter'));
+  assert.equal(textOf(find(node, (n) => n.getAttribute('id') === 'f-counter')), '9 / 3', 'a counter left out stays');
 });
