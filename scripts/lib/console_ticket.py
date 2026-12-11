@@ -38,6 +38,7 @@ import unicodedata
 from typing import Any, Callable, ContextManager, Iterator
 
 from console_api_tickets import (CHANGE_NAME, LINK_PREFIX, change_of, is_planner_of, kind_of, link_of,
+                                 rejected_unanswered,
                                  planner_prefix, raw_release, task_id_of)
 from console_ticket_grants import BEAD_ID, GateRefused
 
@@ -461,6 +462,13 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
                       and item["id"] in facts.ready and item.get("status") != "closed")
     if not members:
         raise Refused("no_beads", f"change {change} has no Beads of its mapped tasks yet", change=change)
+    # A rejected result goes back through a revision plan or a rework Bead first (console-board-
+    # actions Decision 6): a release at stage `rejected` would record a new plan commit before its
+    # tasks exist, so the later "Start next ready tasks" would skip its confirmation.
+    if rejected_unanswered(bead, [item for item in labelled if kind_of(item) == "execution"
+                                  and change_of(item) == change]):
+        raise Refused("not_in_review", f"the result of ticket {ticket} was rejected; send it back to a planner "
+                      "or the Leads before releasing again", stage="rejected")
     # The Console sends the full commit it showed; an operator may type a prefix of it.
     confirmed = facts.confirmed.lower() if isinstance(facts.confirmed, str) else None
     if facts.confirmed is not None and not (confirmed and len(confirmed) >= 7 and latest.startswith(confirmed)):

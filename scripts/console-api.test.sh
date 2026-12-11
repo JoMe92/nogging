@@ -65,6 +65,43 @@ PY
 )
 echo "ok   - nogg api watch: herdr-down snapshot, no server started, exits on closed stdin"
 
+# `nogg api sessions` with a large store of old terminal records (SPEC-oir9): only the recent
+# record is listed and the call stays far inside the Console's 20 s limit, because an old
+# record is dropped before any backend query and the liveness query runs once.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/csessions.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  git init -q "$work"
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+store = Path(sys.argv[1], ".nogging/state/sessions")
+for i in range(1500):
+    (store / f"old-{i}.json").write_text(json.dumps({
+        "name": f"old-{i}", "role": "lead", "bead_id": f"SPEC-{i}", "state": "stopped",
+        "backend": "tmux", "started_at": "2026-10-01T00:00:00Z", "ended_at": "2026-10-01T01:00:00Z"}))
+(store / "recent.json").write_text(json.dumps({
+    "name": "recent", "role": "lead", "bead_id": "SPEC-r", "state": "stopped", "backend": "tmux",
+    "started_at": "2026-12-08T10:00:00Z", "ended_at": "2099-01-01T00:00:00Z"}))
+PY
+  start=$SECONDS
+  out="$(cd "$work" && NOGGING_ROOT="$work" timeout 60 ./scripts/nogg api sessions </dev/null)"
+  elapsed=$((SECONDS - start))
+  (( elapsed < 10 )) || { echo "FAIL - nogg api sessions took ${elapsed}s with 1501 records"; exit 1; }
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; names=[s["name"] for g in d["groups"].values() for s in g]; assert names == ["recent"], names' "$out"
+)
+echo "ok   - nogg api sessions: 1501 records, only the recent one listed, inside the time budget"
+
 # `nogg api routing` in a temporary repository without, with, and with an invalid routing file:
 # each exits 0 with a data document; a missing model table leaves the rest of the document.
 (

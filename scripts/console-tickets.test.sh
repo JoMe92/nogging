@@ -16,7 +16,7 @@ echo "ok   - console ticket unit tests"
 # A process that is neither the operator at a login terminal nor a proven session is class
 # `unknown`: without a grant it is refused, and a grant that does not exist is refused too.
 cd "$root"
-for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234" "create --title x"; do
+for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234" "create --title x" "accept SPEC-ab12" "reject SPEC-ab12"; do
   set +e
   # shellcheck disable=SC2086
   out="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg ticket $args </dev/null)"
@@ -80,7 +80,7 @@ esac
 STUB
   chmod +x "$work/bin/bd" "$work/scripts/nogg"
   git init -q "$work"
-  export STUB_LOG="$work/calls.log" PATH="$work/bin:$PATH"
+  export STUB_LOG="$work/calls.log" STUB_NOTE="$work/note.txt" PATH="$work/bin:$PATH"
   grants="$work/.nogging/state/console/grants"
   mkdir -p "$grants"
   chmod 700 "$work/.nogging/state/console" "$grants"
@@ -576,3 +576,89 @@ PY
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a move grant was not used up"; exit 1; }
 )
 echo "ok   - nogg ticket move is busy while the ticket's plan lock is held, refuses a ticket in progress and moves once"
+
+# TASK-BRD-003, medium: "Accepting signs nothing". A temporary Git repository holds an unsigned
+# acceptance report; a stub `bd` answers a released ticket whose change is all closed (stage
+# `review`). `nogg ticket accept --grant <g>` records the verdict and closes the ticket, and the
+# report's bytes and the Git head are what they were before.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/caccept.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/bin" "$work/.nogging/state/sessions" "$work/docs/acceptance"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / ".nogging/config.json"
+config = json.loads(path.read_text())
+config.update({"beads_command": "bd", "session_repository_root": sys.argv[1], "session_state_dir": ".nogging/state/sessions"})
+path.write_text(json.dumps(config))
+PY
+  printf '# Acceptance: board-filters\n\nAll steps passed.\n\nSigned-off-by:\n' >"$work/docs/acceptance/2026-12-10-board-filters.md"
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ "$1" == --readonly ]] && shift 2
+case "$1" in
+  list) cat <<'JSON'
+[{"id":"SPEC-ab12","title":"Filters","status":"open","labels":["nogg:change:board-filters"],
+  "metadata":{"nogg_release":{"at":"2026-12-09T10:00:00Z","plan_commit":"abc1234"}}},
+ {"id":"SPEC-e001","title":"Task","status":"closed","closed_at":"2026-12-10T08:00:00Z",
+  "labels":["openspec:change:board-filters","openspec:task:TASK-BF-001"]}]
+JSON
+  ;;
+  note) [[ "$3" == --file ]] && cat "$4" >"$STUB_NOTE" ;;
+  update|close) ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd"
+  git init -q "$work"
+  git -C "$work" add docs .nogging/config.json
+  git -C "$work" -c user.name=test -c user.email=test@invalid commit -q -m "fixture"
+  head_before="$(git -C "$work" rev-parse HEAD)"
+  sum_before="$(sha256sum <"$work/docs/acceptance/2026-12-10-board-filters.md")"
+  export STUB_LOG="$work/calls.log" STUB_NOTE="$work/note.txt" PATH="$work/bin:$PATH"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants"
+  chmod 700 "$work/.nogging/state/console" "$grants"
+  grant=0123456789abcdef0123456789abcdef
+  python3 - "$grants/$grant.json" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.accept", "ticket": "SPEC-ab12", "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16}).encode())
+os.close(fd)
+PY
+  out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket accept SPEC-ab12 --grant "$grant" </dev/null)"
+  python3 - "$out" "$STUB_LOG" "$STUB_NOTE" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert data == {"outcome": "accepted", "ticket": "SPEC-ab12", "stage": "done", "round": 1,
+                "change": "board-filters"}, data
+calls = open(sys.argv[2]).read().splitlines()
+writes = [c for c in calls if not c.startswith("--readonly")]
+assert writes[0].startswith("update SPEC-ab12 --set-metadata nogg_review=[{\"verdict\":\"accepted\""), writes
+assert '"by":"console","session_hash":"bbbbbbbbbbbbbbbb","plan_commit":"abc1234","round":1' in writes[0], writes
+assert writes[1].startswith("note SPEC-ab12 --file ") and writes[1].endswith(" --actor nogg-console"), writes
+note = open(sys.argv[3]).read()
+assert note.startswith("result accepted from the Console at "), note
+assert note.endswith("this is not the signed acceptance of change board-filters"), note
+assert writes[2] == "close SPEC-ab12 --reason accepted --actor nogg-console", writes
+assert len(writes) == 3 and not any("SPEC-e001" in c for c in writes), "only the ticket is written"
+PY
+  [[ "$(git -C "$work" rev-parse HEAD)" == "$head_before" ]] || { echo "FAIL - an accept moved the Git head"; exit 1; }
+  [[ "$(sha256sum <"$work/docs/acceptance/2026-12-10-board-filters.md")" == "$sum_before" ]] \
+    || { echo "FAIL - an accept changed the acceptance report"; exit 1; }
+  [[ -z "$(git -C "$work" status --porcelain -- docs)" ]] || { echo "FAIL - an accept touched docs/"; exit 1; }
+  [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - an accept grant was not used up"; exit 1; }
+)
+echo "ok   - nogg ticket accept with a grant signs nothing"

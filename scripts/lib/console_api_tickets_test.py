@@ -388,6 +388,104 @@ class StageTests(unittest.TestCase):
         self.assertEqual(self.stage("SPEC-ij90"), "review")
 
 
+def reviewed(facts, identifier, *rounds):
+    """Give a ticket of the fixture review rounds: `nogg_review` next to its release record."""
+    ticket = next(b for b in facts.beads if b["id"] == identifier)
+    ticket["metadata"] = {**ticket.get("metadata", {}), "nogg_review": list(rounds)}
+    return ticket
+
+
+def rejection(at, **extra):
+    return {"verdict": "rejected", "at": at, "by": "console", "session_hash": "0123456789abcdef",
+            "plan_commit": "abc1234", "round": 1, **extra}
+
+
+class RejectedStageTests(unittest.TestCase):
+    """The stage `rejected` (console-board-actions Decision 7): SPEC-kl12 is released and every
+    Bead of its change (SPEC-r003, closed a day ago) is closed."""
+
+    def setUp(self):
+        self.facts = Facts()
+
+    def stage(self):
+        return entries(self.facts)["SPEC-kl12"]["stage"]
+
+    def test_every_bead_closed_means_review(self):
+        self.assertEqual(self.stage(), "review")
+
+    def test_a_rejected_result_is_rejected_until_new_work_closes(self):
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5)))
+        self.assertEqual(self.stage(), "rejected")
+
+    def test_closed_rework_means_review_again(self):
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5)))
+        self.facts.beads.append(bead("SPEC-rw01", status="closed", closed_at=ago(0.1),
+                                     labels=["openspec:change:released-two", "openspec:followup", "nogg:rework"]))
+        self.assertEqual(self.stage(), "review")
+
+    def test_open_rework_means_in_work(self):
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5)))
+        self.facts.beads.append(bead("SPEC-rw01", labels=["openspec:change:released-two", "openspec:followup"]))
+        self.assertEqual(self.stage(), "in-work")
+
+    def test_a_live_planner_of_a_rejected_ticket_means_planning(self):
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5)))
+        self.facts.records.append(planner("SPEC-kl12", suffix="-r2"))
+        self.assertEqual(self.stage(), "planning")
+        self.facts.records[-1]["state"] = "stopped"
+        self.assertEqual(self.stage(), "rejected")
+
+    def test_a_bead_closed_before_the_rejection_does_not_count(self):
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(2)))
+        self.assertEqual(self.stage(), "review", "SPEC-r003 closed a day ago, after this rejection")
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(2)), rejection(ago(0.5), round=2))
+        self.assertEqual(self.stage(), "rejected", "only the latest round counts")
+
+    def test_an_accepted_round_on_an_open_ticket_is_review(self):
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5)), {**rejection(ago(0.2)), "verdict": "accepted"})
+        self.assertEqual(self.stage(), "review")
+
+    def test_review_records_as_a_json_string_or_one_object_are_read(self):
+        ticket = reviewed(self.facts, "SPEC-kl12")
+        ticket["metadata"] = json.dumps({**ticket["metadata"], "nogg_review": json.dumps(rejection(ago(0.5)))})
+        self.assertEqual(self.stage(), "rejected")
+
+    def test_junk_review_records_are_ignored(self):
+        reviewed(self.facts, "SPEC-kl12", "rejected", {"verdict": "maybe", "at": ago(0.5)})
+        self.assertEqual(self.stage(), "review")
+
+
+class ReviewSectionTests(unittest.TestCase):
+    def setUp(self):
+        self.facts = Facts()
+
+    def test_a_rejection_shows_on_the_ticket(self):
+        reviewed(self.facts, "SPEC-kl12", rejection("2026-12-10T09:00:00Z", rework=["SPEC-rw01", "bad id!"]))
+        data = view.ticket_data(self.facts.sources(), "SPEC-kl12")
+        self.assertEqual(data["review"], {"rounds": [{
+            "round": 1, "verdict": "rejected", "at": "2026-12-10T09:00:00Z", "by": "console",
+            "plan_commit": "abc1234", "rework": ["SPEC-rw01"]}]})
+
+    def test_the_review_section_holds_no_session_hash_name_or_address(self):
+        reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5), by="Some Person", who="someone@example.org"))
+        data = view.ticket_data(self.facts.sources(), "SPEC-kl12")
+        text = json.dumps(data["review"])
+        for hidden in ("0123456789abcdef", "session_hash", "Some Person", "someone@example.org", "who"):
+            self.assertNotIn(hidden, text)
+        self.assertIsNone(data["review"]["rounds"][0]["by"])
+
+    def test_only_the_newest_100_rounds_are_returned_with_their_numbers(self):
+        reviewed(self.facts, "SPEC-kl12", "junk", *[rejection(ago(5)) for _ in range(102)])
+        rounds = view.ticket_data(self.facts.sources(), "SPEC-kl12")["review"]["rounds"]
+        self.assertEqual((len(rounds), rounds[0]["round"], rounds[-1]["round"]), (100, 3, 102))
+
+    def test_a_ticket_never_reviewed_has_no_rounds(self):
+        self.assertEqual(view.ticket_data(self.facts.sources(), "SPEC-ab12")["review"], {"rounds": []})
+
+    def test_an_execution_bead_has_no_review_section(self):
+        self.assertNotIn("review", view.ticket_data(self.facts.sources(), "SPEC-e002"))
+
+
 class TicketTests(unittest.TestCase):
     def setUp(self):
         self.facts = Facts()
@@ -547,6 +645,10 @@ class ExampleTests(unittest.TestCase):
         self.check("roadmap", api.envelope(view.roadmap_data(source), now=lambda: NOW))
         for identifier in ("SPEC-ab12", "SPEC-e002", "SPEC-ij90"):
             self.check("ticket", api.envelope(view.ticket_data(source, identifier), now=lambda: NOW))
+        reviewed(facts, "SPEC-kl12", rejection(ago(0.5), rework=["SPEC-rw01"]))
+        self.assertEqual(entries(facts)["SPEC-kl12"]["stage"], "rejected")
+        self.check("tickets", api.envelope(view.tickets_data(source), now=lambda: NOW))
+        self.check("ticket", api.envelope(view.ticket_data(source, "SPEC-kl12"), now=lambda: NOW))
 
     def test_a_broken_document_fails_the_schema(self):
         schema = json.loads((SCHEMAS / "tickets.schema.json").read_text())

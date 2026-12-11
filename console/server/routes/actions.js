@@ -16,6 +16,7 @@ import { createHandler } from '../actions/create.js';
 import { moveHandler } from '../actions/move.js';
 import { orderHandler } from '../actions/order.js';
 import { sourcesOf } from '../tickets-source.js';
+import { reviewHandler } from '../actions/review.js';
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
@@ -42,6 +43,8 @@ export function actionsFor(deps) {
     const refreshBoard = () => sourcesOf(deps).tickets?.refreshNow?.();
     handlers.set('ticket.move', moveHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshBoard }));
     handlers.set('ticket.order', orderHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshBoard }));
+    handlers.set('ticket.accept', reviewHandler('accept', { nogg: deps.nogg, stateDir: deps.stateDir }));
+    handlers.set('ticket.reject', reviewHandler('reject', { nogg: deps.nogg, stateDir: deps.stateDir }));
     runners.set(deps, createActions({
       handlers,
       audit: stateAudit(deps.stateDir),

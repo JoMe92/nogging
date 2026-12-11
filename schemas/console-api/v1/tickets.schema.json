@@ -208,6 +208,7 @@
                 "planner-ended",
                 "plan-review",
                 "in-work",
+                "rejected",
                 "review",
                 "done"
               ]
