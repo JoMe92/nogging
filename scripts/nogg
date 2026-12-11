@@ -1150,9 +1150,13 @@ def task_done(bead_id):
     if not task and fast_lane_bead(issue):
         # A fast-lane Bead (adaptive-ceremony, design Decision 3) has no change and
         # no tasks.md line, so there is nothing to tick.
-        # TASK-CER-003: the escalation limit check of design Decision 4 goes here,
-        # before the success line: refuse with `needs-spec` when the branch is over
-        # a fast-lane limit.
+        # The backstop of design Decision 4: this repository's hooks path does not run the
+        # Nogging hooks, so a branch over a fast-lane limit is refused here.
+        finding, note = fast_lane_finding(bead_id)
+        if finding:
+            raise RuntimeError(f"task-done: {finding}")
+        if note:
+            print(f"task-done: WARN {note}", file=sys.stderr)
         print(f"task-done: {bead_id} is a fast-lane Bead (ceremony:fast); there is no task to tick")
         return
     if not task:
@@ -2498,6 +2502,58 @@ def fast_kickoff_message(bead_id):
     criteria = module.acceptance_criteria(issue.get("acceptance_criteria") or issue.get("acceptance"))
     return module.fast_kickoff(bead_id, issue.get("title"), criteria,
                                settings["fast_lane.max_files"], settings["fast_lane.max_lines"])
+
+def fast_lane_merge_point():
+    """The branch's merge point with `develop`: the newer of the merge points with
+    `origin/develop` and `develop`, or None when neither resolves."""
+    points = []
+    for ref in ("origin/develop", "develop"):
+        point = test_git("merge-base", ref, "HEAD")
+        if point and point.strip() not in points:
+            points.append(point.strip())
+    if len(points) == 2 and test_git("merge-base", "--is-ancestor", points[0], points[1]) is not None:
+        return points[1]
+    return points[0] if points else None
+
+def fast_lane_finding(bead_id, settings=None):
+    """(finding, note) for a fast-lane Bead's branch (adaptive-ceremony, design
+    Decision 4): the `needs-spec` refusal text when it is over a limit, else None,
+    and a note when the measurement could not be made. Counts production files and
+    lines from the merge point with develop plus what is staged; reads Git only."""
+    module = ceremony_module()
+    settings = settings or ceremony_settings()[0]
+    point = fast_lane_merge_point()
+    numstat = test_git("diff", "--cached", "--numstat", "-z", "--no-renames", point) if point else None
+    if numstat is None:
+        return None, "no merge point with develop; the fast-lane limits were not measured"
+    testing_modules()
+    import testing_diff
+    paths, lines = module.measure(numstat, testing_diff.is_test_source)
+    return module.escalation(bead_id, paths, lines, settings["fast_lane.max_files"],
+                             settings["fast_lane.max_lines"]), None
+
+def fast_lane_check_cmd(args):
+    """`nogg fast-lane-check <bead>`: exit 1 with the `needs-spec` refusal when `bead`
+    is a fast-lane Bead over a limit. Silent under `always-full` and for any other Bead;
+    where `bd` cannot be reached it warns and exits 0 (the commit hook's rule)."""
+    if ceremony_mode() == "always-full":
+        return
+    try:
+        issue = bead_record(args.bead_id)
+    except (OSError, subprocess.SubprocessError):
+        issue = None
+    if issue is None:
+        print(f"WARN  fast-lane check: cannot read Bead {args.bead_id} from the tracker; "
+              "the fast-lane limits were not checked", file=sys.stderr)
+        return
+    if not fast_lane_bead(issue):
+        return
+    finding, note = fast_lane_finding(args.bead_id)
+    if note:
+        print(f"WARN  fast-lane check: {note}", file=sys.stderr)
+    if finding:
+        print(finding, file=sys.stderr)
+        sys.exit(1)
 
 def quick_cmd(args):
     """`nogg quick`: triage the title, then create one fast-lane Bead or refuse."""
@@ -13983,6 +14039,14 @@ def run_quiet_slot(argv):
     def refused(_waited):
         sys.exit(TEST_EXIT_NO_SLOT)
     return test_slot(slots, settings, "run-quiet", refused)[0], TEST_NICE
+def fast_lane_stage_finding(bead_id):
+    """The `needs-spec` finding `nogg test commit|bead` prints for a fast-lane Bead over a
+    limit. Advice: it never changes the stage's exit code, and no tracker means no line."""
+    try:
+        issue = bead_record(bead_id)
+        return fast_lane_finding(bead_id)[0] if issue is not None and fast_lane_bead(issue) else None
+    except (OSError, subprocess.SubprocessError):
+        return None
 def test_stage(args):
     """Run one stage and leave one record. A stage's own exit code is the result;
     nothing after the commands (detail, budget, record, logs) can change it."""
@@ -14003,6 +14067,10 @@ def test_stage(args):
     identity = dict(session=session, role=role, bead=test_bead(args.bead, rec, settings, runs),
                     branch=(test_git("branch", "--show-current") or "").strip() or None,
                     head=(test_git("rev-parse", "HEAD") or "").strip() or None)
+    if stage in ("commit", "bead") and identity["bead"] and ceremony_mode() != "always-full":
+        finding = fast_lane_stage_finding(identity["bead"])
+        if finding:
+            print(finding)
     trigger, reason = "stage", None
     def finish(status, code, **fields):
         fields = {"trigger": trigger, "reason": reason, **fields}
@@ -14395,6 +14463,12 @@ def main():
         help="print the configured Bead and commit line ranges (task_sizing)")
     sub.add_parser("ceremony",
         help="print the ceremony mode in effect and its limits (ceremony)")
+    flc = sub.add_parser("fast-lane-check",
+        help="refuse with needs-spec when a fast-lane Bead's branch outgrew its limits",
+        description="Exit 1 with the needs-spec refusal when the Bead carries ceremony:fast and the "
+                    "branch changes more production files or lines than ceremony.fast_lane allows. "
+                    "Used by the commit hook; silent under always-full.")
+    flc.add_argument("bead_id")
     tr = sub.add_parser("triage",
         help="pick a lane (full, lite, fast) for a description by fixed rules",
         description="Pick the rules' lane from the description and the stated facts, map it "
@@ -14764,6 +14838,7 @@ def main():
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-sizing": task_sizing_cmd()
     elif args.command == "ceremony": ceremony_cmd()
+    elif args.command == "fast-lane-check": fast_lane_check_cmd(args)
     elif args.command == "triage":
         try: triage_cmd(args)
         except ValueError as exc: tr.error(str(exc))

@@ -142,6 +142,17 @@ check through `nogg test bead`; to enforce it in CI too, add the one line shown 
 A Bead above the maximum, or one that changes production code with no test line,
 gets a `NOTE:` naming the count and the budget. It never changes the exit code.
 
+## The fast-lane limits
+
+With `ceremony.mode` other than `always-full`, the `commit` and `bead` stages also print
+a finding for a Bead that carries `ceremony:fast` and has outgrown 2 production files
+or the line limit (`ceremony.fast_lane`): the line starts with `needs-spec` and names
+the counts, the limit and the Lead's next steps. It counts from the branch's merge point
+with `develop` plus what is staged, leaves test files out, and never changes the stage's
+exit code; the commit hook and `task-done` refuse on the same measurement. Where `bd`
+cannot be reached nothing is printed. See
+[Operating model](operating-model.md#when-a-fast-lane-bead-outgrows-its-limits).
+
 ## Reading the cost
 
 `nogg test report [--days N] [--json]` prints, for the last `N` days (default 14), a
