@@ -6263,6 +6263,21 @@ def console_ticket_plan_commit(change):
     return sha if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
 
 
+def console_ticket_mapped_tasks(change):
+    """The task ids of `openspec/changes/<change>/tasks.md` on local `develop`."""
+    import console_api_tickets as tickets
+    if not isinstance(change, str) or not tickets.CHANGE_NAME.fullmatch(change):
+        return set()
+    try:
+        done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "show",
+                               f"develop:openspec/changes/{change}/tasks.md"],
+                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    return {task["id"] for task in tickets.parse_tasks(done.stdout)} if done.returncode == 0 else set()
+
+
 def console_ticket_release(ticket, plan_commit, via, now_fn):
     """`nogg ticket release <id> [--plan-commit <sha>]` behind the gate (console-tickets
     Decision 8): the link, the change on local `develop`, its Beads and the ready list, read
@@ -6290,6 +6305,7 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
         console = CFG.get("console")
         return ct.ReleaseFacts(
             ticket=ticket, bead=bead, plan_commit=console_ticket_plan_commit,
+            mapped_tasks=console_ticket_mapped_tasks,
             change_beads=lambda change: _ticket_bd_json("list", "--label", f"openspec:change:{change}",
                                                         "--status", "all", "--limit", "0"),
             ready={row.get("id") for row in _ticket_bd_json("ready", "--limit", "0")},

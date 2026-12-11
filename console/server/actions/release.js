@@ -12,6 +12,7 @@ const REASONS = Object.freeze({
   held: 'a live Lead already holds it',
   usage_denied: 'the usage gate refused the launch',
   launch_failed: 'the launch failed',
+  not_mapped: 'it carries the change label but is no task of the plan',
   launch_uncertain: 'the launch did not say whether it started; it keeps its room',
   out_of_time: 'not started in this call',
 });

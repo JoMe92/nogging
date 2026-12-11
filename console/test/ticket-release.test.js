@@ -33,6 +33,7 @@ const { progressRows, readyUnheld, releaseConfirmation, releaseOffer, releasePro
 const { applyChange, fromSnapshot } = await import('../web/live-state.js');
 const { releaseHandler, releaseMessage } = await import('../server/actions/release.js');
 const { grantsDir } = await import('../server/grants.js');
+const { TICKET_LIMITS } = await import('../server/nogg-client.js');
 
 const cleanups = [];
 after(() => {
@@ -111,6 +112,9 @@ test('The release dialog shows the cap', () => {
   assert.match(releaseConfirmation(moved, board, routing).lines.join('\n'),
     /The plan changed since it was released at dddddddddddd: confirming releases the new plan\./);
   assert.doesNotMatch(releaseConfirmation(ticket('in-work', six, RELEASED), board, routing).lines.join('\n'), /plan changed/);
+  // A later wave says that a Bead whose Lead ended gets a new one; the first release has no earlier Leads.
+  assert.match(releaseConfirmation(ticket('in-work', six, RELEASED), board, routing).lines.join('\n'), /earlier Lead session has ended counts as free/);
+  assert.doesNotMatch(dialog.lines.join('\n'), /earlier Lead/);
 });
 
 test('Progress updates live', () => {
@@ -130,12 +134,21 @@ test('the progress line and the result name what started and what waits', () => 
   assert.equal(releaseProgress({ state: 'running' }), 'Starting Leads… each one can take a minute.');
   assert.equal(releaseProgress({ state: 'refused', code: 'plan_changed', message: 'the plan changed' }), 'Refused: the plan changed.');
   assert.equal(releaseProgress({ state: 'cancelled' }), '');
+  assert.equal(releaseProgress({ state: 'refused', code: 'lead_cap_reached',
+    message: 'the plan is released, but 5 Leads already run in this checkout (console.max_leads is 5), so no Lead was started; 2 ready Beads wait' }),
+  'No Lead started: the plan is released, but 5 Leads already run in this checkout (console.max_leads is 5), so no Lead was started; 2 ready Beads wait.');
+  assert.match(releaseMessage({ launched: [], skipped: [{ bead: 'SPEC-zz01', reason: 'not_mapped' }] }), /SPEC-zz01 \(it carries the change label but is no task of the plan\)/);
   assert.equal(releaseMessage({ release: { recorded: true }, launched: [{ bead: 'SPEC-e001', session: 'lead-1', kickoff: 'sent' }],
     skipped: [{ bead: 'SPEC-e002', reason: 'no_room' }, { bead: 'SPEC-e003', reason: 'held' }] }),
   'released the plan; started Lead lead-1 for SPEC-e001; waiting: SPEC-e002 (no room under the Lead cap)');
   assert.equal(releaseMessage({ release: { recorded: false }, launched: [], skipped: [] }), 'started no Lead');
   assert.match(releaseMessage({ launched: [{ bead: 'SPEC-e001', session: 'lead-1', kickoff: 'failed' }] }), /kickoff did not arrive at lead-1/);
   assert.equal(releaseMessage({ launched: [{ bead: '<b>', session: 'x y' }] }), 'started no Lead', 'odd names are dropped');
+});
+
+test('the write call outlasts the release budget of nogg', () => {
+  // console_ticket.CALL_BUDGET (270 s) is checked against this same 300 s by the Python tests.
+  assert.equal(TICKET_LIMITS.timeoutMs, 300_000);
 });
 
 test('the ticket.release handler sends the confirmed plan commit in the grant and the arguments', async () => {

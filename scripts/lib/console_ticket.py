@@ -37,8 +37,8 @@ import re
 import unicodedata
 from typing import Any, Callable, ContextManager, Iterator
 
-from console_api_tickets import (CHANGE_NAME, LINK_PREFIX, is_planner_of, kind_of, link_of,
-                                 planner_prefix, raw_release)
+from console_api_tickets import (CHANGE_NAME, LINK_PREFIX, change_of, is_planner_of, kind_of, link_of,
+                                 planner_prefix, raw_release, task_id_of)
 from console_ticket_grants import BEAD_ID, GateRefused
 
 DESCRIPTION_LIMIT = 40
@@ -99,7 +99,9 @@ def exclusive_file(path: Path) -> Iterator[bool]:
     holder has it. The kernel drops the lock with the process, so it never goes stale."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    # O_CLOEXEC: a process the holder starts (`session launch`, a Lead) never inherits the
+    # lock, so the lock ends with the call that took it.
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -318,6 +320,7 @@ MAX_LEADS_RANGE = (1, 5)
 # is started only while its launch, its kickoff and the closing note still fit, so the answer
 # (with every started session) always comes back. The rest are skipped as `out_of_time` and
 # start with the next press.
+CONSOLE_WRITE_TIMEOUT = 300  # console/server/nogg-client.js TICKET_LIMITS.timeoutMs, pinned by its test
 CALL_BUDGET = 270
 LAUNCH_TIMEOUT = 90
 KICKOFF_TIMEOUT = 60
@@ -389,6 +392,8 @@ class ReleaseFacts:
     # is not on local `develop`.
     plan_commit: Callable[[str], str | None] = lambda change: None
     change_beads: Callable[[str], list[dict[str, Any]]] = lambda change: []
+    # The task ids of the change's tasks.md on local `develop`: the planner's mapped tasks.
+    mapped_tasks: Callable[[str], set[str]] = lambda change: set()
     ready: set[str] = field(default_factory=set)
     records: list[dict[str, Any]] = field(default_factory=list)
     console_config: dict[str, Any] = field(default_factory=dict)
@@ -439,13 +444,19 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     latest = facts.plan_commit(change)
     if not latest:
         raise Refused("plan_not_on_develop", f"change {change} is not on local develop", change=change)
-    # Only execution Beads of the change get a Lead: a human ticket that carries the change's
-    # label is untrusted text no planner saw, never a task.
-    members = [item for item in facts.change_beads(change)
-               if isinstance(item, dict) and isinstance(item.get("id"), str) and BEAD_ID.match(item["id"])
-               and kind_of(item) == "execution"]
+    # Only a Bead of a task the planner mapped gets a Lead: its change label is this change and
+    # its task label names a task of the change's tasks.md on `develop`. Labels alone are not
+    # enough, because whoever can write a Bead can label it; a human ticket or a follow-up
+    # with the change's label is text no planner turned into a task.
+    mapped = set(facts.mapped_tasks(change) or ())
+    labelled = [item for item in facts.change_beads(change)
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and BEAD_ID.match(item["id"])]
+    members = [item for item in labelled
+               if kind_of(item) == "execution" and change_of(item) == change and task_id_of(item) in mapped]
+    unmapped = sorted(item["id"] for item in labelled if item not in members
+                      and item["id"] in facts.ready and item.get("status") != "closed")
     if not members:
-        raise Refused("no_beads", f"change {change} has no Beads yet", change=change)
+        raise Refused("no_beads", f"change {change} has no Beads of its mapped tasks yet", change=change)
     # The Console sends the full commit it showed; an operator may type a prefix of it.
     confirmed = facts.confirmed.lower() if isinstance(facts.confirmed, str) else None
     if facts.confirmed is not None and not (confirmed and len(confirmed) >= 7 and latest.startswith(confirmed)):
@@ -474,8 +485,11 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     candidates = sorted((item for item in members
                          if item["id"] in facts.ready and item.get("status") != "closed"),
                         key=lambda item: (_task_order(item), item["id"]))
-    skipped = [{"bead": item["id"], "reason": "held", "message": "a live Lead already holds it"}
-               for item in candidates if item["id"] in held_beads]
+    skipped = [{"bead": bead_id, "reason": "not_mapped",
+                "message": "it carries the change's label but no task of the change's tasks.md"}
+               for bead_id in unmapped]
+    skipped += [{"bead": item["id"], "reason": "held", "message": "a live Lead already holds it"}
+                for item in candidates if item["id"] in held_beads]
     candidates = [item for item in candidates if item["id"] not in held_beads]
     base = {"ticket": ticket, "change": change, "plan_commit": latest,
             "release": {**release, "recorded": recorded}, "max_leads": max_leads, "access": access}

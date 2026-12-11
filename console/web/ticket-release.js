@@ -130,6 +130,7 @@ export function releaseConfirmation(ticket, board, routing, liveState = null) {
       `Lead cap: ${cap}, running now: ${running}, room: ${room}.`,
       `${count(starting, 'Lead', 'Leads')} will start and ${count(waiting, 'Bead', 'Beads')} will wait.`,
       'Role: Lead, one per ready Bead, each told to implement its Bead and that it belongs to this ticket.',
+      first ? null : 'A ready Bead whose earlier Lead session has ended counts as free: it gets a new Lead.',
       roleRoute(routing, 'lead', 'each Lead'),
       leadAccessLine(asObject(board).settings),
     ].filter(Boolean),
@@ -144,7 +145,11 @@ export function releaseProgress(action) {
     case 'cancelled': return '';
     case 'running': return 'Starting Leads… each one can take a minute.';
     case 'done': return message ? `Done: ${message}.` : 'Done.';
-    case 'refused': return `Refused: ${message || a.code || 'nogg refused the action'}.`;
+    case 'refused':
+      // A full cap can still have recorded a first release: nogg's message says so, and the
+      // line leads with what did not happen.
+      if (a.code === 'lead_cap_reached') return `No Lead started: ${message || 'the Lead cap is full'}.`;
+      return `Refused: ${message || a.code || 'nogg refused the action'}.`;
     case 'failed': return `Failed: ${message || a.code || 'the action failed'}.`;
     case 'error': return `Not sent: ${message || a.code || 'the Console refused the action'}.`;
     default: return '';

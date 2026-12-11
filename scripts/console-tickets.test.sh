@@ -183,7 +183,8 @@ case "$1 $2" in
 esac
 STUB
   chmod +x "$work/bin/bd" "$work/bin/tmux" "$work/scripts/nogg"
-  printf -- '- [ ] TASK-BF-001 [standard] One.\n' >"$work/openspec/changes/board-filters/tasks.md"
+  printf -- '- [ ] TASK-BF-001 [standard] One.\n- [ ] TASK-BF-002 [standard] Two.\n- [ ] TASK-BF-003 [standard] Three.\n' \
+    >"$work/openspec/changes/board-filters/tasks.md"
   git -C "$work" init -q -b develop
   git -C "$work" add openspec
   git -C "$work" -c user.name=t -c user.email=t@invalid commit -q -m "plan"

@@ -380,6 +380,7 @@ def release_facts(beads=7, ready=None, records=(), bead=None, **extra):
             "plan_commit": lambda change: PLAN if change == "board-filters" else None,
             "change_beads": lambda change: members if change == "board-filters" else [],
             "ready": {m["id"] for m in members} if ready is None else set(ready),
+            "mapped_tasks": lambda change: {f"TASK-BF-{n:03d}" for n in range(1, 13)} if change == "board-filters" else set(),
             "records": list(records), "now": NOW, "via": "grant"}
     base.update(extra)
     return ct.ReleaseFacts(**base)
@@ -584,21 +585,80 @@ class ReleaseTicket(unittest.TestCase):
         self.assertEqual(data["plan_commit"], PLAN)
         self.refused("plan_changed", lambda: release_facts(confirmed=PLAN[:6]))
 
-    def test_a_human_ticket_with_the_change_label_gets_no_lead(self):
+    def test_only_a_bead_of_a_mapped_task_gets_a_lead(self):
+        # Labels alone do not make a task: a human ticket, a follow-up and an execution Bead whose
+        # task id is not in the change's tasks.md all carry the change's label, and none gets a Lead.
         rec = ReleaseRecorder()
-        stray = {"id": "SPEC-zz99", "status": "open", "labels": ["openspec:change:board-filters"]}
-        members = [member(1), stray]
+        human = {"id": "SPEC-zz01", "status": "open", "labels": ["openspec:change:board-filters"]}
+        followup = {"id": "SPEC-zz02", "status": "open", "labels": ["openspec:change:board-filters", "openspec:followup"]}
+        forged = {"id": "SPEC-zz03", "status": "open",
+                  "labels": ["openspec:change:board-filters", "openspec:task:TASK-BF-999"]}
+        other = {"id": "SPEC-zz04", "status": "open",
+                 "labels": ["openspec:change:other-change", "openspec:task:TASK-BF-001"]}
+        members = [member(1), human, followup, forged, other]
         data = ct.release_ticket(lambda: release_facts(change_beads=lambda change: members,
-                                                       ready={"SPEC-e001", "SPEC-zz99"}), rec.effects())
-        self.assertEqual([e["bead"] for e in data["launched"]], ["SPEC-e001"])
-        self.assertNotIn("SPEC-zz99", [s["bead"] for s in data["skipped"]])
+                                                       ready={m["id"] for m in members}), rec.effects())
+        self.assertEqual([call[1][-1] for call in rec.of("launch")], ["SPEC-e001"])
+        self.assertEqual([(s["bead"], s["reason"]) for s in data["skipped"]],
+                         [(bead, "not_mapped") for bead in ("SPEC-zz01", "SPEC-zz02", "SPEC-zz03", "SPEC-zz04")])
+        # A change whose tasks.md maps none of its labelled Beads has nothing to release.
+        _, rec = self.refused("no_beads", lambda: release_facts(mapped_tasks=lambda change: set()))
+        self.assertEqual(rec.calls, [])
+
+    def test_two_releases_at_once_start_leads_once(self):
+        # The real checkout-wide lock: a second release that arrives while the first is
+        # launching gets `busy` and starts nothing.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "tickets" / "release.lock"
+            second = []
+            first = ReleaseRecorder()
+            outer = first.effects()
+            outer.exclusive = lambda: ct.exclusive_file(lock)
+            launch = outer.launch
+
+            def launching(argv):
+                inner = ReleaseRecorder()
+                effects = inner.effects()
+                effects.exclusive = lambda: ct.exclusive_file(lock)
+                second.append((ct.release_ticket(lambda: release_facts(beads=1), effects), inner.calls))
+                return launch(argv)
+            outer.launch = launching
+            data = ct.release_ticket(lambda: release_facts(beads=1), outer)
+            self.assertEqual([e["bead"] for e in data["launched"]], ["SPEC-e001"])
+            self.assertEqual(second[0][0]["outcome"], "busy")
+            self.assertEqual(second[0][1], [])
+            self.assertEqual(oct(lock.stat().st_mode & 0o777), "0o600")
+            self.assertEqual(oct(lock.parent.stat().st_mode & 0o777), "0o700")
+
+    def test_a_launched_child_does_not_inherit_the_lock(self):
+        # A child started while the lock is held (as `session launch` is), even with every
+        # descriptor kept open, does not hold the lock once the holder lets it go.
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "release.lock"
+            with ct.exclusive_file(lock) as held:
+                self.assertTrue(held)
+                child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                                         stdin=subprocess.PIPE, close_fds=False)
+                with ct.exclusive_file(lock) as again:
+                    self.assertFalse(again)
+            try:
+                with ct.exclusive_file(lock) as after:
+                    self.assertTrue(after, "the child kept the lock")
+            finally:
+                child.communicate(b"")
 
     def test_the_release_record_is_read_like_the_api_reads_it(self):
         self.assertEqual(ct.release_of({"metadata": {"nogg_release": "2026-12-10T08:00:00Z"}}), {"at": "2026-12-10T08:00:00Z"})
         self.assertIsNone(ct.release_of({"metadata": "not json"}))
 
     def test_the_call_budget_fits_the_console_limit(self):
-        self.assertLess(ct.LAUNCH_WINDOW + ct.LAUNCH_TIMEOUT + ct.KICKOFF_TIMEOUT + ct.NOTE_TIMEOUT, 300)
+        # The last Lead may start at LAUNCH_WINDOW and then take its full launch, kickoff and
+        # closing note; that must end before the Console's write call is killed.
+        self.assertEqual(ct.LAUNCH_WINDOW + ct.LAUNCH_TIMEOUT + ct.KICKOFF_TIMEOUT + ct.NOTE_TIMEOUT, ct.CALL_BUDGET)
+        self.assertLessEqual(ct.CALL_BUDGET, ct.CONSOLE_WRITE_TIMEOUT - 30)
 
 
 if __name__ == "__main__":
