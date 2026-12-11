@@ -1,5 +1,6 @@
 // TASK-CFG-002 (small, pure): the chart of the order of work built from `order` of the roadmap answer.
-// TASK-CFG-003 (small, pure): moving a change: the target check and the words of an outcome.
+// TASK-CFG-003 (small, pure): moving a change: the target check, the drag marks, the "Move" menu, the
+// busy state and the words of an outcome, on the fake DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 
-const { roadmapNodes, orderSection } = await import('../web/views/roadmap.js');
+const { roadmapNodes, orderSection, moveMenu, beginDrag } = await import('../web/views/roadmap.js');
 const {
   orderModel, stepOf, evidenceText, ORDER_NOTE, moveContext, moveChoices, moveOutcome, moveTargets, proposedSteps, targetCheck,
 } = await import('../web/roadmap-order.js');
@@ -113,6 +114,13 @@ const moves = () => {
   return { calls, onMove: (...args) => calls.push(args) };
 };
 const controlsFor = (theOrder, extra = {}) => ({ context: moveContext(theOrder), ...moves(), ...extra });
+const stepNode = (chart, number) => find(chart, (n) => hasClass(n, 'order-step') && n.getAttribute('data-step') === String(number));
+const gapNode = (chart, placement, number) => find(chart, (n) => hasClass(n, 'order-gap') && n.getAttribute('data-drop') === placement
+  && n.getAttribute('data-step') === String(number));
+const reasonIn = (node) => textOf(find(node, (n) => hasClass(n, 'order-target-reason')));
+const statusOf = (chart) => textOf(find(chart, (n) => hasClass(n, 'order-drag-status')));
+const itemNode = (chart, change) => find(chart, (n) => hasClass(n, 'order-item') && n.getAttribute('data-change') === change);
+const buttonLabelled = (root, label) => find(root, (n) => n.tag === 'button' && textOf(n) === label);
 
 test('The browser check follows the rules of nogg', () => {
   const context = moveContext(order());
@@ -153,4 +161,112 @@ test('The refusal is shown as the reason, and every ended move reads the order a
     { kind: 'danger', text: 'The move did not finish: nogg ticket roadmap did not answer.', reread: true });
   assert.equal(moveOutcome({ state: 'error', code: 'csrf_required', message: '' }).kind, 'danger');
   assert.equal(moveOutcome({ state: 'cancelled' }), null);
+});
+
+test('The target is marked before the drop', () => {
+  const controls = controlsFor(order());
+  const chart = orderSection(order(), controls);
+  const drag = beginDrag(chart, controls.context, 'gamma', controls.onMove);
+  const steps = find(chart, (n) => hasClass(n, 'order-steps'));
+  assert.ok(hasClass(steps, 'order-dragging'), 'the gaps show while a drag runs');
+  assert.ok(hasClass(itemNode(chart, 'gamma'), 'order-dragged'));
+  // Over step 1, where alpha is: marked as not allowed, with the reason, before any drop.
+  const verdict = drag.over(stepNode(chart, 1));
+  assert.equal(verdict.code, 'must_not_run_in_parallel');
+  assert.ok(hasClass(stepNode(chart, 1), 'order-target-forbidden'));
+  const reason = 'Not allowed: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))';
+  assert.equal(reasonIn(stepNode(chart, 1)), reason);
+  assert.equal(statusOf(chart), reason, 'the reason is announced too');
+  // On to the gap after step 2: the step is cleared, the gap is marked as allowed.
+  drag.over(gapNode(chart, 'after', 2));
+  assert.ok(!hasClass(stepNode(chart, 1), 'order-target-forbidden'));
+  assert.equal(reasonIn(stepNode(chart, 1)), '');
+  assert.ok(hasClass(gapNode(chart, 'after', 2), 'order-target-ok'));
+  assert.equal(reasonIn(gapNode(chart, 'after', 2)), 'Drop to move gamma: New step after step 2');
+  // Dropping on the forbidden step moves nothing and says why.
+  drag.over(stepNode(chart, 1));
+  drag.drop();
+  assert.deepEqual(controls.calls, [], 'a forbidden target is never sent');
+  assert.match(statusOf(chart), /^Not moved: gamma must not run in parallel with alpha/);
+  assert.ok(!hasClass(steps, 'order-dragging') && !hasClass(stepNode(chart, 1), 'order-target-forbidden'), 'the marks end with the drag');
+  // A drop on an allowed gap moves.
+  const again = beginDrag(chart, controls.context, 'gamma', controls.onMove);
+  again.over(gapNode(chart, 'after', 2));
+  again.drop();
+  assert.deepEqual(controls.calls, [['gamma', 'after', 2]]);
+  // Over nothing, or cancelled, nothing moves.
+  const third = beginDrag(chart, controls.context, 'beta', controls.onMove);
+  third.over(stepNode(chart, 2));
+  assert.equal(reasonIn(stepNode(chart, 2)), 'Not allowed: beta must not run in parallel with gamma: both rewrite the router');
+  third.cancel();
+  assert.equal(reasonIn(stepNode(chart, 2)), '');
+  assert.equal(beginDrag(chart, controls.context, 'beta', controls.onMove).drop(), null);
+  assert.equal(controls.calls.length, 1);
+});
+
+test('The menu moves without a drag', () => {
+  const four = { version: 0, steps: [{ step: 1, changes: [{ name: 'a', placement: 'suggested' }, { name: 'b', placement: 'suggested' }] },
+    { step: 2, changes: [{ name: 'c', placement: 'suggested' }, { name: 'd', placement: 'suggested' }] }], dependencies: [], conflicts: [] };
+  const controls = controlsFor(four);
+  const chart = orderSection(four, controls);
+  const menu = find(itemNode(chart, 'd'), (n) => n.tag === 'details' && hasClass(n, 'order-move'));
+  assert.equal(textOf(find(menu, (n) => n.tag === 'summary')), 'Move', 'a disclosure the keyboard opens');
+  assert.deepEqual(findAll(menu, (n) => n.tag === 'button').map(textOf),
+    ['New step before step 1', 'Join step 1', 'New step before step 2', 'New step after step 2'], 'a choice that changes nothing is left out');
+  buttonLabelled(menu, 'New step before step 1').listeners.click[0]();
+  assert.deepEqual(controls.calls, [['d', 'before', 1]]);
+  assert.deepEqual([...proposedSteps(controls.context.steps, 'd', 'before', 1)].sort(), [['a', 2], ['b', 2], ['c', 3], ['d', 1]],
+    'd is alone in the new step 1 and the others follow it');
+  // Every item has its menu and its drag handle; the handle is for the pointer only.
+  for (const name of ['a', 'b', 'c', 'd']) {
+    assert.ok(find(itemNode(chart, name), (n) => hasClass(n, 'order-move')), name);
+    assert.equal(find(itemNode(chart, name), (n) => hasClass(n, 'order-handle')).getAttribute('aria-hidden'), 'true');
+  }
+});
+
+test('A forbidden choice of the menu is disabled and says why', () => {
+  const controls = controlsFor(order());
+  const menu = moveMenu({ name: 'gamma' }, controls);
+  const join = buttonLabelled(menu, 'Join step 1');
+  assert.ok(join.hasAttribute('disabled'));
+  const reason = find(menu, (n) => n.getAttribute('id') === join.getAttribute('aria-describedby'));
+  assert.equal(textOf(reason), 'Not allowed: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
+  assert.ok(!buttonLabelled(menu, 'New step after step 2').hasAttribute('disabled'));
+  assert.deepEqual(moveChoices(controls.context, 'gamma').filter((c) => c.allowed).map((c) => c.label), ['New step before step 2', 'New step after step 2']);
+});
+
+test('A busy control says so', () => {
+  const controls = controlsFor(order(), { busy: { change: 'gamma', text: 'Moving…' } });
+  const chart = orderSection(order(), controls);
+  const moving = find(itemNode(chart, 'gamma'), (n) => n.tag === 'button');
+  assert.equal(moving.getAttribute('aria-busy'), 'true');
+  assert.ok(moving.hasAttribute('disabled'));
+  assert.equal(textOf(moving), 'Moving…');
+  for (const name of ['alpha', 'beta', 'delta']) {
+    const other = find(itemNode(chart, name), (n) => n.tag === 'button');
+    assert.ok(other.hasAttribute('disabled'), `${name} waits for the running move`);
+    assert.equal(other.getAttribute('aria-busy'), null);
+  }
+  assert.equal(find(chart, (n) => hasClass(n, 'order-handle')), null, 'no drag starts while a move runs');
+  assert.equal(find(chart, (n) => n.tag === 'details'), null);
+});
+
+test('The outcome of a move is a notice above the steps, as text', () => {
+  const chart = orderSection(order(), controlsFor(order(), { note: { kind: 'warning', text: 'Not moved: <b>x</b>' } }));
+  const shown = find(chart, (n) => hasClass(n, 'order-outcome'));
+  assert.equal(shown.getAttribute('role'), 'alert');
+  assert.equal(textOf(shown), 'Not moved: <b>x</b>');
+  assert.equal(find(chart, (n) => n.tag === 'b'), null);
+});
+
+test('A hostile name gets no control', () => {
+  const hostile = '<img src=x onerror=alert(1)>';
+  const bad = order();
+  bad.steps[0].changes[0].name = hostile;
+  const controls = controlsFor(bad);
+  assert.ok(!controls.context.steps.has(hostile));
+  const chart = orderSection(bad, controls);
+  assert.equal(findAll(chart, (n) => n.tag === 'img').length, 0);
+  const item = find(chart, (n) => hasClass(n, 'order-item') && n.getAttribute('data-change') === hostile);
+  assert.equal(find(item, (n) => n.tag === 'button' || n.tag === 'details' || hasClass(n, 'order-handle')), null);
 });
