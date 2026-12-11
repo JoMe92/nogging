@@ -423,7 +423,7 @@ list then, before the change is merged and in force. The Board shows the same Be
 Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
 merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
 [--effort <e>] [--start-lead]`, described with its answers in the
-[commands reference](commands.md#ticket). The override itself and the order in which a launch
+[commands reference](https://jome92.github.io/nogging/commands/#ticket). The override itself and the order in which a launch
 applies it are in [Model selection](model-selection.md#project-overrides).
 
 ## Board
