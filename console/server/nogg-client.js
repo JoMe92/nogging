@@ -16,6 +16,9 @@ export const API_VERSION = 1;
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket']);
 export const TICKET_VERBS = Object.freeze(['plan', 'release']);
 
+/** The one verb that returns file bytes may print this much: a 5 MiB screenshot, base64 encoded. */
+export const EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
+
 /** The write call's limits: a launch can take a minute, its answer is small. */
 export const TICKET_LIMITS = Object.freeze({ timeoutMs: 300_000, maxBytes: 256 * 1024 });
 
@@ -97,13 +100,16 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * settles within `timeoutMs + killGraceMs + drainMs`, whatever the child does.
    * @param {string} verb
    * @param {string[]} [args]
-   * @param {{anyVersion?: boolean, inheritStdin?: boolean}} [options] only `version` reads a
+   * @param {{anyVersion?: boolean, inheritStdin?: boolean, maxBytes?: number}} [options] only `version` reads a
    *   document of any version; `inheritStdin` hands the child this process's own standard input,
-   *   which `caller`'s operator-terminal test looks at (otherwise it sees no terminal at all)
+   *   which `caller`'s operator-terminal test looks at (otherwise it sees no terminal at all);
+   *   `maxBytes` raises the output cap for `evidence` alone, never above EVIDENCE_MAX_BYTES
    * @returns {Promise<unknown>}
    */
-  function call(verb, args = [], { anyVersion = false, inheritStdin = false } = {}) {
-    return run('api', verb, args, { anyVersion, inheritStdin, ...settings });
+  function call(verb, args = [], { anyVersion = false, inheritStdin = false, maxBytes = undefined } = {}) {
+    // Only `evidence` returns file bytes, and only it may print more than the usual cap.
+    const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES) : settings.maxBytes;
+    return run('api', verb, args, { anyVersion, inheritStdin, ...settings, maxBytes: cap });
   }
 
   /**

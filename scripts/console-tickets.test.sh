@@ -121,6 +121,99 @@ PY
 )
 echo "ok   - nogg ticket plan launches once and notes; a non-planner cannot link"
 
+# TASK-TKT-006, medium: `nogg evidence add` from a Lead proven by ancestry (its record's PID is this
+# test's wrapper shell) stores a PNG privately, `nogg api evidence` returns it, and `nogg api ticket`
+# shows the PR from a stub `gh` with the screenshot. Stub `bd` and `gh` on PATH; no network.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cevidence.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/bin" "$work/.nogging/state/sessions" "$work/openspec/changes/board-filters" "$work/in"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$root/package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  printf -- '- [ ] TASK-BF-001 [standard] Filters narrow the board.\n' >"$work/openspec/changes/board-filters/tasks.md"
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ -z "${STUB_BD_DOWN-}" ]] || { echo "dial tcp 127.0.0.1:3307: connect: connection refused" >&2; exit 1; }
+[[ "$1" == --readonly ]] && shift 2
+case "$1" in
+  update) ;;
+  show) [[ "$2" == SPEC-x1 ]] && printf '[{"id":"SPEC-x1","status":"in_progress"}]\n' || { echo '{"error":"no issue found"}'; exit 1; } ;;
+  list) printf '%s\n' '[{"id":"SPEC-ab12","title":"A ticket","status":"open","labels":["nogg:change:board-filters"]},
+    {"id":"SPEC-x1","title":"TASK-BF-001","status":"in_progress","notes":"PR #482 open",
+     "labels":["openspec:change:board-filters","openspec:task:TASK-BF-001"]}]' ;;
+  ready) echo '[]' ;;
+  *) exit 1 ;;
+esac
+STUB
+  cat >"$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >>"$STUB_LOG"
+printf '%s\n' '{"url":"https://github.com/example/project/pull/482","state":"OPEN","isDraft":false,
+  "statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]}'
+STUB
+  chmod +x "$work/bin/bd" "$work/bin/gh"
+  git init -q "$work"
+  export STUB_LOG="$work/calls.log" PATH="$work/bin:$PATH" XDG_CACHE_HOME="$work/cache" EV_WORK="$work"
+  printf '\x89PNG\r\n\x1a\n0000000000000000' >"$work/in/shot.png"
+  printf 'Filters work.\n' >"$work/in/summary.md"
+  printf '<svg/>' >"$work/in/shot.svg"
+  # The Lead of SPEC-x1: a running record proven by the shell that then runs `nogg evidence add`.
+  lead_runs() {
+    python3 - "$$" <<'PY'
+import json, os, sys
+from pathlib import Path
+pid = sys.argv[1]
+start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+Path(os.environ["EV_WORK"], ".nogging/state/sessions/lead.json").write_text(json.dumps({
+    "name": "sf-lead-spec-x1", "role": "lead", "bead_id": "SPEC-x1", "profile": "restricted",
+    "floor_lifted": False, "state": "running", "backend": "tmux", "session_pid": int(pid),
+    "session_pid_start": start, "started_at": "2026-12-10T12:00:00Z"}))
+PY
+    (cd "$EV_WORK" && NOGGING_ROOT="$EV_WORK" ./scripts/nogg evidence add "$@" </dev/null)
+  }
+  export -f lead_runs
+  set +e
+  out="$(bash -c 'lead_runs --bead SPEC-x1 --screenshot in/shot.svg')"
+  code=$?
+  set -e
+  [[ "$code" -eq 1 && ! -e "$work/.nogging/state/evidence/SPEC-x1/manifest.json" ]] || { echo "FAIL - an SVG was stored: $out"; exit 1; }
+  out="$(bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary.md --screenshot in/shot.png')"
+  sha="$(sha256sum "$work/in/shot.png" | cut -d' ' -f1)"
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["via"] == "lead" and d["screenshots_added"] == [sys.argv[2]], d' "$out" "$sha"
+  folder="$work/.nogging/state/evidence/SPEC-x1"
+  [[ "$(stat -c %a "$work/.nogging/state/evidence") $(stat -c %a "$folder") $(stat -c %a "$folder/$sha.png")" == "700 700 600" ]] \
+    || { echo "FAIL - evidence modes"; exit 1; }
+  grep -q '^update SPEC-x1 --append-notes evidence: summary and 1 screenshot added by the Lead' "$STUB_LOG"
+  # Beads down: the Lead's evidence is still stored, and the answer says the note failed.
+  printf 'Filters work, second take.\n' >"$work/in/summary2.md"
+  out="$(STUB_BD_DOWN=1 bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary2.md')"
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["summary"] is True and d["note"] == "failed", d' "$out"
+  grep -rqs 'second take' "$folder" || { echo "FAIL - evidence was not stored while Beads was down"; exit 1; }
+  printf 'Filters work.\n' >"$work/in/summary.md"
+  bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary.md' >/dev/null
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api evidence SPEC-x1 "$sha")"
+  python3 -c 'import base64,json,sys; d=json.loads(sys.argv[1])["data"]; assert d["type"] == "image/png" and base64.b64decode(d["data"]) == open(sys.argv[2],"rb").read(), d' \
+    "$out" "$work/in/shot.png"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api ticket SPEC-ab12)"
+  python3 - "$out" "$sha" <<'PY'
+import json, sys
+results = json.loads(sys.argv[1])["data"]["results"]["beads"]
+entry = next(item for item in results if item["bead_id"] == "SPEC-x1")
+assert entry["pr"] == {"number": 482, "url": "https://github.com/example/project/pull/482", "state": "open", "ci": "passing"}, entry
+assert entry["summary"] == "Filters work.\n" and entry["screenshots"][0]["sha256"] == sys.argv[2], entry
+PY
+  [[ "$(grep -c '^gh pr view 482 --json' "$STUB_LOG")" -eq 1 ]] || { echo "FAIL - gh calls"; exit 1; }
+)
+echo "ok   - nogg evidence add stores a Lead's PNG privately; nogg api evidence and ticket return it"
+
 # TASK-TKT-005, medium: `nogg ticket release` in a temporary repository with a `develop` branch
 # holding the change, a stub `bd` that keeps the release metadata, a stub `tmux` that lists the
 # Leads the stub `session launch` started, and the real scripts/nogg. The first release with a

@@ -674,6 +674,47 @@ its own limits. What they guarantee and what they do not:
   request without asking. The confirmation names the access level and the room under the cap
   before anything is sent, and every release is in the audit file and the ticket's notes.
 
+### Ticket results and evidence
+
+A ticket's Results section (console-tickets group B3) puts text and images a Lead wrote in front
+of the Product Owner, and starts `gh` on their behalf. What guards it, and what does not:
+
+- **Who can add evidence.** `nogg evidence add` runs only for the Lead whose own session record,
+  proven by process ancestry, holds that Bead, or for the operator at a login terminal; every
+  other session, the Orchestration Agent and the Console are refused before a file is read. There
+  is no per-ticket authorisation beyond that: in the single-operator model the Product Owner sees
+  every ticket's evidence. A Lead cannot remove a screenshot it stored (only add up to 10, or
+  replace its summary); the operator removes one by editing
+  `.nogging/state/evidence/<bead>/manifest.json`.
+- **What a Lead can make the Console show.** The summary is free text the Lead chose: it goes
+  through the same redactor, secret scrubber and address replacement as every ticket text, and is
+  shown as text, never as markup. That scrubbing works on patterns; a secret in a shape it does
+  not know reaches the page. A screenshot is shown only when its bytes are PNG, JPEG or WebP by
+  their magic bytes, checked when it is stored, when `nogg api evidence` reads it and again in the
+  Console, which fixes the `Content-Type` from that check and sends `nosniff` and a `sandbox`
+  policy, so a file cannot be served as a page or a script.
+- **Whose rights read the files.** `nogg evidence add` reads `--summary-file` and `--screenshot`
+  with the caller's own rights: a Lead can store any file it can read, as long as it passes the
+  limits (16 KiB of UTF-8 text, or an image of at most 5 MiB). It opens only regular files and
+  never follows a final link.
+- **Where the files live.** Under `.nogging/state/evidence/<bead>/` of the canonical checkout,
+  named by their SHA-256, directories `0700`, files `0600`, every open and rename through a
+  directory handle that does not follow links. Agents are not denied this directory the way they
+  are denied `.nogging/state/console/`: a session running as the operator's user can write a
+  manifest and an image there without the verb, and the Console shows it after the checks above.
+  This is recorded as a discovery for a later plan.
+- **The pull request link.** The PR number comes from the Lead's `done` signal or the Bead's
+  notes, so whoever can write a Bead note can point a ticket at another pull request of the same
+  repository. `nogg` starts `gh pr view <n>` itself (an argument vector, a 10-second timeout,
+  prompts off) and passes on only the state, the CI state and a link that is `https://`, on
+  `github.com` or the host `GH_HOST` names, with the path `/<owner>/<repo>/pull/<n>` of that very
+  number. The Console checks the link the same way and opens it with `rel="noopener noreferrer"`.
+  The answers are cached for 120 seconds in `$XDG_CACHE_HOME/nogging/console-pr/<key>/` (default
+  `~/.cache`), which is used only while its directories are the user's own, mode `0700`.
+- **Size.** `nogg api evidence` is the one verb that prints file bytes; the Console's client
+  lets it alone print up to 8 MiB (a 5 MiB image, base64 encoded), and runs at most two such reads
+  at once.
+
 ## Beads data and privacy
 
 Beads keeps every Bead — titles, descriptions, notes, `bd remember` memories,

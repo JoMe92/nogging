@@ -414,7 +414,18 @@ class ReleaseTicket(unittest.TestCase):
         self.assertEqual(name, "lead-spec-e001")
         self.assertTrue(message.startswith("Claim Bead SPEC-e001 and implement its mapped task in change board-filters."))
         self.assertIn("human ticket SPEC-ab12 (change board-filters)", message)
+        self.assertIn("nogg evidence add --bead SPEC-e001", message)
         self.assertNotIn("Board filters for priority", message)
+
+    def test_the_kickoff_names_the_evidence_step(self):
+        # TASK-TKT-006: a Lead launched by a release is asked for its evidence before `done`,
+        # for its own Bead, with screenshots only for a user-interface change.
+        message = ct.lead_kickoff_text("Claim Bead SPEC-e001.", "SPEC-ab12", "board-filters", "SPEC-e001")
+        self.assertIn("human ticket SPEC-ab12", message)
+        self.assertIn("./scripts/nogg evidence add --bead SPEC-e001 --summary-file", message)
+        self.assertIn("Before `nogg session signal done`, run `./scripts/nogg evidence add", message)
+        self.assertIn("--screenshot", message)
+        self.assertIn("only when you changed a user interface", message)
 
     def test_a_released_bead_is_not_launched_twice(self):
         rec = ReleaseRecorder()

@@ -134,6 +134,30 @@ The v1 envelope and field contract are documented in
 [Nogging Console API](console-api.md). `routing` is reserved for a later
 implementation task.
 
+## evidence
+
+**Purpose.** Store a ticket Lead's summary and screenshots for its Bead, shown on the ticket in
+the Console.
+
+**Common forms.**
+
+```bash
+./scripts/nogg evidence add --bead <id> --summary-file <file>
+./scripts/nogg evidence add --bead <id> --summary-file <file> --screenshot <png> [--screenshot <png>]...
+```
+
+It runs for the Lead whose own session record (proven by process ancestry) holds that Bead, or
+the operator; any other caller is refused with `not_allowed` before a file is read. A summary is
+UTF-8 text of at most 16 KiB; a screenshot is PNG, JPEG or WebP by its magic bytes, at most 5 MiB,
+at most 10 per Bead (more than 10 screenshots in one call are refused before any is read). An id
+Beads does not know is refused with `unknown_bead`; when Beads does not answer, the items are
+stored and the result says the note `failed`. Only regular files are read. Any refused item (`bad_evidence`, each named
+under `refused`) refuses the whole call and stores nothing. The items go to
+`.nogging/state/evidence/<id>/` of the canonical checkout, named by their SHA-256, with a
+`manifest.json`, directories `0700`, files `0600`; a new summary replaces the old one; the Bead
+gets one note per call. One JSON envelope like `nogg api` (exit 0 with `data`, 1 with `error`).
+See [Console](console.md#results).
+
 ## ticket
 
 **Purpose.** The Console's write verbs: hand a ticket to a planner, release its plan, link it

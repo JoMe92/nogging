@@ -14,6 +14,7 @@ import { el, clear, emptyState } from '../dom.js';
 import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
 import { readJson } from '../ticket-read.js';
 import { planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
+import { resultsPanel } from '../ticket-results.js';
 import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
@@ -99,6 +100,40 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
   return section;
 }
 
+function resultRow(row) {
+  const pr = row.pr;
+  return el('li', { class: 'task result-bead', 'data-bead': row.beadId },
+    el('p', { class: 'task-head' },
+      el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
+      pr && pr.url
+        ? el('a', { class: 'result-pr', href: pr.url, target: '_blank', rel: 'noopener noreferrer' }, pr.label)
+        : pr ? el('span', { class: 'result-pr' }, pr.label) : el('span', { class: 'detail-none' }, 'No pull request yet.'),
+      pr && pr.state ? el('span', { class: 'chip' }, pr.state) : null,
+      pr ? el('span', { class: `chip chip-ci chip-ci-${pr.ci}` }, pr.ciLabel) : null),
+    row.summary
+      ? el('pre', { class: 'ticket-text result-summary', tabindex: '0', 'aria-label': `Summary of ${row.beadId}` }, row.summary)
+      : el('p', { class: 'detail-none' }, 'No summary yet.'),
+    row.screenshots.length
+      ? el('ul', { class: 'result-shots' }, row.screenshots.map((shot) =>
+        el('li', null, el('img', { src: shot.src, alt: shot.alt, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }))))
+      : null);
+}
+
+/**
+ * The results section of a human ticket (Decision 9): per Bead of its change, the PR link and
+ * CI state, the Lead's summary as text and its screenshots as images from this Console only.
+ */
+export function resultsSection(ticket) {
+  const panel = resultsPanel(ticket);
+  if (!panel.available) return null;
+  const section = el('section', { class: 'detail-section ticket-results', 'aria-labelledby': 'ticket-results', 'data-results': '' },
+    el('h2', { id: 'ticket-results' }, 'Results'));
+  section.append(panel.rows.length === 0
+    ? el('p', { class: 'detail-none' }, 'No results until a change is linked and its Leads report back.')
+    : el('ul', { class: 'task-list' }, panel.rows.map(resultRow)));
+  return section;
+}
+
 function leadItem(session) {
   return el('li', { class: 'progress-session' },
     el('span', { class: 'plan-session' }, session.name), ' ',
@@ -163,7 +198,8 @@ export function ticketNodes(ticket, actions = {}) {
     relatedSection('ticket-children', 'Children', ticket.children, 'No children.'),
     planSection(ticket, actions),
     releaseSection(ticket, actions),
-  ];
+    resultsSection(ticket),
+  ].filter(Boolean);
 }
 
 let leaveView = null;
