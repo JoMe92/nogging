@@ -79,8 +79,13 @@ test('the shell holds no inline script, inline style or external reference', () 
   const html = read(join(CONSOLE_DIR, 'web', 'index.html'));
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, 'inline script');
   assert.doesNotMatch(html, /<style|\sstyle=|\son[a-z]+=/i, 'inline style or handler');
+  // The SVG namespace is a name that is never fetched: dom.js names it once, and that one string is
+  // the only exception to the scan for remote addresses.
+  const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+  assert.equal(read(join(CONSOLE_DIR, 'web', 'dom.js')).split(SVG_NAMESPACE).length, 2, 'dom.js names the SVG namespace once');
   for (const file of files(join(CONSOLE_DIR, 'web'), (f) => ['.js', '.css', '.html'].includes(extname(f)))) {
-    assert.doesNotMatch(read(file), /\b(https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}/i, rel(file));
+    const source = rel(file) === join('web', 'dom.js') ? read(file).replace(SVG_NAMESPACE, '') : read(file);
+    assert.doesNotMatch(source, /\b(https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}/i, rel(file));
   }
 });
 
