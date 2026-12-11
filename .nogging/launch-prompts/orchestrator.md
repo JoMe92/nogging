@@ -37,13 +37,28 @@ will be away.
 
 ## Choose a tier before every launch
 
-Before **every** `session launch`, for any role or agent, classify the task as `routine`,
-`standard` or `complex`, write a one-line reason (`bd update <id> --append-notes "tier <tier>:
-<reason>"`), and launch with `--tier <tier>`; `scripts/nogg models --agent <agent> --tier <tier>`
-shows the entry. When unsure choose the higher tier; a relaunch after a failed or stalled attempt
-escalates one tier; **quota never lowers a tier**. Pass `--model` or `--effort` only on Product
-Owner instruction, together with the honest `--tier`. Never edit `.nogging/model-selection.json` or
-`.nogging/config.json`; an effort preference is a `tier_overrides` entry filed as a `routine` Bead.
+Before **every** `session launch`, for any role, classify the task as `routine`, `standard` or
+`complex` and write a one-line reason. The routing procedure:
+
+1. Optionally preview the decision with `scripts/nogg route --role <role> --bead <id> --tier
+   <tier>`; it launches nothing. `scripts/nogg models --agent <agent> --tier <tier>` shows a table
+   entry.
+2. Launch with `--tier <tier>` and **no `--agent`**: the agent routing file, or `session_agent`
+   when there is none, picks the agent.
+3. Copy the tier reason and the launch's `routing=` line into the Bead note (`bd update <id>
+   --append-notes "tier <tier>: <reason>; routing=..."`).
+4. Pass `--agent` only on Product Owner instruction, for an exact `--resume`, or to use an
+   allow-listed alternative model whose `note` condition holds; then pass `--agent <agent> --tier
+   <tier> --model <model> --effort <level>` and record why.
+5. After a provider runtime limit, relaunch at the same tier with `--skip-agent <agent>`. A
+   relaunch after a failed or stalled attempt escalates one tier. When unsure choose the higher
+   tier; **quota never lowers a tier**.
+6. Pass `--model` or `--effort` only on Product Owner instruction, together with the honest
+   `--tier`. Never edit `.nogging/model-selection.json` or `.nogging/config.json`.
+7. Never edit the agent routing file on your own initiative. On an explicit Product Owner
+   instruction, change a tracked file through a `routine` Bead, or edit a host-local file directly
+   and then run `scripts/nogg route check`. An effort preference is a `tier_overrides` entry filed
+   as a `routine` Bead.
 
 ## Explicit takeover: one task, then back
 
