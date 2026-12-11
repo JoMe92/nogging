@@ -1,0 +1,244 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-11T12:00:00Z",
+  "data": {
+    "quota": {
+      "state": "ok",
+      "harnesses": [
+        {
+          "harness": "claude",
+          "label": "Claude",
+          "state": "unknown",
+          "model_group": null,
+          "age_seconds": null,
+          "command": "nogg usage install-statusline",
+          "windows": [
+            {
+              "bucket": "short",
+              "label": "5-hour",
+              "state": "unknown",
+              "used_percent": null,
+              "resets_at": null,
+              "observed_at": null,
+              "age_seconds": null,
+              "stale": false,
+              "reason": "missing usage source",
+              "hint": "opt in with nogg usage install-statusline"
+            },
+            {
+              "bucket": "weekly",
+              "label": "Weekly",
+              "state": "unknown",
+              "used_percent": null,
+              "resets_at": null,
+              "observed_at": null,
+              "age_seconds": null,
+              "stale": false,
+              "reason": "missing usage source",
+              "hint": "opt in with nogg usage install-statusline"
+            }
+          ]
+        },
+        {
+          "harness": "codex",
+          "label": "Codex",
+          "state": "ok",
+          "model_group": null,
+          "age_seconds": 180,
+          "command": null,
+          "windows": [
+            {
+              "bucket": "short",
+              "label": "5-hour",
+              "state": "known",
+              "used_percent": 12.5,
+              "resets_at": "2026-12-11T14:00:00Z",
+              "observed_at": "2026-12-11T11:57:00Z",
+              "age_seconds": 180,
+              "stale": false,
+              "reason": null,
+              "hint": null
+            },
+            {
+              "bucket": "weekly",
+              "label": "Weekly",
+              "state": "known",
+              "used_percent": 62.0,
+              "resets_at": "2026-12-15T00:00:00Z",
+              "observed_at": "2026-12-11T11:57:00Z",
+              "age_seconds": 180,
+              "stale": false,
+              "reason": null,
+              "hint": null
+            }
+          ]
+        },
+        {
+          "harness": "pi",
+          "label": "Pi",
+          "state": "stale",
+          "model_group": "zai",
+          "age_seconds": 10800,
+          "command": "nogg usage --agent pi",
+          "windows": [
+            {
+              "bucket": "short",
+              "label": "5-hour",
+              "state": "stale",
+              "used_percent": null,
+              "resets_at": null,
+              "observed_at": "2026-12-11T09:00:00Z",
+              "age_seconds": 10800,
+              "stale": false,
+              "reason": "stale observation",
+              "hint": null
+            },
+            {
+              "bucket": "weekly",
+              "label": "Weekly",
+              "state": "stale",
+              "used_percent": null,
+              "resets_at": null,
+              "observed_at": "2026-12-11T09:00:00Z",
+              "age_seconds": 10800,
+              "stale": false,
+              "reason": "stale observation",
+              "hint": null
+            }
+          ]
+        },
+        {
+          "harness": "antigravity",
+          "label": "Antigravity",
+          "state": "not_sampled",
+          "model_group": null,
+          "age_seconds": null,
+          "command": "nogg usage --agent antigravity",
+          "windows": [
+            {
+              "bucket": "short",
+              "label": "5-hour",
+              "state": "unknown",
+              "used_percent": null,
+              "resets_at": null,
+              "observed_at": null,
+              "age_seconds": null,
+              "stale": false,
+              "reason": "missing usage source",
+              "hint": null
+            },
+            {
+              "bucket": "weekly",
+              "label": "Weekly",
+              "state": "unknown",
+              "used_percent": null,
+              "resets_at": null,
+              "observed_at": null,
+              "age_seconds": null,
+              "stale": false,
+              "reason": "missing usage source",
+              "hint": null
+            }
+          ]
+        }
+      ]
+    },
+    "tokens": {
+      "state": "ok",
+      "today": {
+        "from": "2026-12-11T00:00:00Z",
+        "to": "2026-12-12T00:00:00Z",
+        "total": {
+          "input_tokens": 1200,
+          "output_tokens": 300,
+          "cache_read_tokens": 5000,
+          "total_tokens": 1500,
+          "partial": false
+        },
+        "runtimes": [
+          {
+            "runtime": "claude",
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "cache_read_tokens": 5000,
+            "total_tokens": 1500,
+            "partial": false,
+            "models": [
+              {
+                "model": "claude-sonnet-5-5",
+                "input_tokens": 1200,
+                "output_tokens": 300,
+                "cache_read_tokens": 5000,
+                "total_tokens": 1500,
+                "partial": false
+              }
+            ]
+          }
+        ]
+      },
+      "week": {
+        "from": "2026-12-05T00:00:00Z",
+        "to": "2026-12-12T00:00:00Z",
+        "total": {
+          "input_tokens": 9000,
+          "output_tokens": 2100,
+          "cache_read_tokens": 40000,
+          "total_tokens": 11100,
+          "partial": true
+        },
+        "runtimes": [
+          {
+            "runtime": "claude",
+            "input_tokens": 8000,
+            "output_tokens": 2000,
+            "cache_read_tokens": 40000,
+            "total_tokens": 10000,
+            "partial": false,
+            "models": [
+              {
+                "model": "claude-sonnet-5-5",
+                "input_tokens": 8000,
+                "output_tokens": 2000,
+                "cache_read_tokens": 40000,
+                "total_tokens": 10000,
+                "partial": false
+              }
+            ]
+          },
+          {
+            "runtime": "codex",
+            "input_tokens": 1000,
+            "output_tokens": 100,
+            "cache_read_tokens": 0,
+            "total_tokens": 1100,
+            "partial": true,
+            "models": [
+              {
+                "model": "gpt-5",
+                "input_tokens": 1000,
+                "output_tokens": 100,
+                "cache_read_tokens": 0,
+                "total_tokens": 1100,
+                "partial": true
+              }
+            ]
+          }
+        ]
+      },
+      "top_beads": [
+        {
+          "bead": "SPEC-ab12",
+          "total_tokens": 6400,
+          "runtimes": ["claude"],
+          "partial": false
+        },
+        {
+          "bead": "SPEC-cd34",
+          "total_tokens": 1100,
+          "runtimes": ["claude", "codex"],
+          "partial": true
+        }
+      ]
+    }
+  }
+}
