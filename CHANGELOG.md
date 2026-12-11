@@ -9,6 +9,8 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-11
+
 ### Added
 
 - Console stage two, tickets: the Board, the Roadmap and a ticket view that hands a human ticket
@@ -83,6 +85,34 @@ and GitHub Releases for that history.
   of a secret rotation, capped apart from the request cap). The page shows when the data was last
   confirmed, a banner after 30 seconds of silence, and reconnects by itself; polling pauses while
   live data flows. See `docs/console.md`. (SPEC-tbzg)
+- Permission rule sets, one spelling per runtime: `FLOOR_COMMANDS` in `scripts/nogg` is the
+  single command-floor list (the `rm -rf` spellings, `sudo`, `dd`, `mkfs`, `mkfs.*`, `shutdown`,
+  `reboot`). The restricted and trusted Claude profiles stop repeating it (the launch merge adds
+  it), the Codex rules, the Pi guard and the Antigravity guard cover the same list including the
+  fork bomb, and `scripts/floor-parity.test.sh` checks them against each other. The `restricted`
+  profile also denies the GitHub CLI. A restricted session now ends by committing and signalling
+  `done "branch <name> committed, not pushed"` (hard rule 6, the agent blocks, the lead-workflow
+  skill and the `no-autonomous-claim` prompt say so). `docs/security-model.md` gains a *Permission
+  rule sets* section that maps each rule set to what enforces it. (SPEC-2cdn)
+- `nogg doctor` prints NOTE lines, never failures, for local permission rules in
+  `.claude/settings.local.json` that a tracked allow already covers, that are malformed, that name
+  a missing script or directory, or that spell a floor deny non-canonically (a count and at most
+  three examples each; a credential-looking rule is masked; the file is never edited). It also
+  notes a model table whose `researched_at` is older than `model_selection.review_after_days`
+  (default 42) and the top-level `.nogging/state/` entries no command owns, each with its age.
+  Both are read-only. (SPEC-2cdn, SPEC-dqwc)
+- A sandboxed Codex Lead launched with `--bead` gets exactly two writable roots beyond its
+  sandbox: the worktree path that `nogg worktree implement` allocates for that Bead (created empty
+  at launch; `worktree implement` accepts an empty directory) and
+  `$XDG_CACHE_HOME/nogging/usage/reservations`. The launch output and the session record list
+  every writable root. A write that meets a read-only file system prints one message with the
+  path, the sandbox and the next step instead of a traceback; an `openspec/` path points to a
+  discovery note. See `docs/using-with-codex.md`, `docs/security-model.md` and
+  `docs/failure-recovery.md`. (SPEC-lmju)
+- `.claude/rules/openspec.md` and `.claude/rules/tests.md` carry Claude-only guidance for their
+  paths, and `scripts/instruction-budget.test.sh` keeps the instruction files within their size
+  budgets, the `@AGENTS.md` import in place, the placeholders out and each path rule's `paths:`
+  list intact. (SPEC-sj2e)
 
 ### Removed
 
@@ -91,6 +121,29 @@ and GitHub Releases for that history.
   `session launch` still refuses a Lead or specialist launch for a Bead with an unmet blocking
   dependency and names the blocking Bead IDs. `npx nogging update` removes the unmodified hook file
   and only its settings entry, keeps a hook you changed and reports it. (SPEC-dqwc)
+
+### Changed
+
+- `scripts/test` runs the suites in parallel, one per CPU by default (`--jobs <n>` or
+  `NOGG_TEST_JOBS=<n>`; `1` is the old serial run). Each suite's output is printed whole when
+  it ends; names, `PASS`/`FAIL` lines, summary, exit code and `--timings` stay the same. A suite
+  that must run alone marks itself `# nogg-test: serial`. See `docs/testing-policy.md`.
+  (SPEC-kxky)
+- CI no longer runs a second time when a pull request merges into `develop`; pushes to `main`
+  still run. (SPEC-kxky)
+- Every Nogging refusal names the rule and an allowed way forward: the Claude OpenSpec guard, the
+  Pi guard, the Antigravity guard (which names the rule category and never echoes the command) and
+  the Codex floor rules. Hard rule 6 in `AGENTS.md`, the agents block template and the launch
+  prompts now say that a refusal naming an allowed alternative means use it once, and one naming
+  none means signal blocked; switching runtime or retrying the same command remain forbidden.
+  (SPEC-lmju)
+- `CLAUDE.md` imports `AGENTS.md` with one line, keeps the managed Beads block byte-identical and
+  the Lead delegation rules, drops its copies of the Orchestration Agent and multi-machine
+  sections, and fills the Build & Test, Architecture and Conventions sections (115 lines).
+  `AGENTS.md` keeps every hard rule word for word and falls to 215 lines by pointing at the
+  runtime guides, which now hold the Codex, Pi and Antigravity *Agent notes*, and the operating
+  model, which holds the full *Planning only* rule and the orchestrator reference. The
+  orchestrator launch prompt is under 9 000 bytes with every prohibition kept. (SPEC-sj2e)
 
 ### Fixed
 
@@ -102,20 +155,19 @@ and GitHub Releases for that history.
   Console there without `node_modules`; `docs/console.md` opens with the path from a fresh
   install to a phone, and README.md and the docs index link the Console and its API.
   (SPEC-yxro)
-### Changed
-
-- `scripts/test` runs the suites in parallel, one per CPU by default (`--jobs <n>` or
-  `NOGG_TEST_JOBS=<n>`; `1` is the old serial run). Each suite's output is printed whole when
-  it ends; names, `PASS`/`FAIL` lines, summary, exit code and `--timings` stay the same. A suite
-  that must run alone marks itself `# nogg-test: serial`. See `docs/testing-policy.md`.
-  (SPEC-kxky)
-- CI no longer runs a second time when a pull request merges into `develop`; pushes to `main`
-  still run. (SPEC-kxky)
-
-### Fixed
 
 - The CI oldest-runtime job (Node 18, Python 3.9) runs on `ubuntu-24.04`, since the newer
   default runner image has no Python 3.9. (SPEC-kxky, SPEC-quj7)
+- 39 tracked scripts, among them `scripts/hooks/agy-guard` and many `*.test.sh` files, carried
+  Git mode `100644`, so an installed or checked-out copy lost its executable bit. They are
+  `100755`, and `scripts/script-modes.test.sh` fails naming each tracked `scripts/` file with a
+  `#!` line or a `.test.sh` name that is not executable. (SPEC-lmju)
+- A sandboxed Codex launch refuses the Bead's worktree as a writable root when the Bead ID is
+  not a plain ID or the path is a symlink or leaves the checkout's parent, and `nogg worktree
+  implement` refuses a symlinked location. (SPEC-lmju)
+- The `commit-msg` hook exempts Dependabot dependency commits (a `chore(deps*)` subject with its
+  `Signed-off-by` trailer) from the Bead-token rule, which they cannot satisfy; every other
+  commit-message rule is unchanged. (SPEC-sx2u)
 
 ## [3.7.0] - 2026-12-10
 
