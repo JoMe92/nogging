@@ -327,6 +327,36 @@ the cap never hides them. An item has:
 is one); the list is then empty and the counts are 0, so read the section before the counts. No item
 carries an owner, an author, an assignee, an e-mail address or a token.
 
+## release
+
+`nogg api release` reports the facts of a release checklist (the Cockpit's "Release" page) and
+decides nothing: it never says a release is ready and offers no way to cut one. It runs no `git
+fetch`, no provider probe and no agent, changes nothing but the delivery cache file, and finishes
+within 8 seconds. Its only network use is the `gh` calls of the delivery verb: `develop_ci` is read
+from the same 60-second private cache, so the Delivery page, "Needs you" and this verb cause one
+fill. `data` has `pr_host`, `github_read_at` and `sections`, each `{"state": "ok", ...}` or
+`{"state": "unavailable", "error": "<code>"}` (`gh_unavailable` for `develop_ci`, else `source_error`);
+a failing source leaves only its own section unavailable and the verb exits 0:
+
+- `tag`: `tag` (the newest version tag by version, a release candidate before its final release, or
+  `null` when none exists), its `date`, and `commits` on local `develop` since it (merge commits left
+  out) with `feat`, `fix` and `other` counted by Conventional Commit type. No subject is returned;
+- `changelog`: the lines under `## [Unreleased]` in `CHANGELOG.md`: `lines` (at most 200, each
+  `{"kind": "heading" | "entry", "text": ...}`, a wrapped bullet joined into one entry, cleaned like
+  every ticket text, at most 400 characters, an e-mail address replaced), `entries` (the number of
+  entries) and `truncated`;
+- `archive`: `ready` (the active changes whose mapped Beads are all closed, the rule of `nogg doctor`,
+  read through `bd --readonly --sandbox`) and `total`;
+- `acceptance`: per active change in `openspec/changes/` (not the archive) `items` of `change`,
+  `state` and `report`: the newest `docs/acceptance/<date>-<change>.md` is `signed` when a
+  `Signed-off-by:` line has a value, else `unsigned`, and a change without a report is `none`; with
+  `total` and a count per state;
+- `develop_ci`: `ci`, `at`, `commit` and `runs`, as in `delivery`;
+- `sync`: `ahead` and `behind` of local `develop` against `origin/develop`, from local refs.
+
+The page derives each check's level and "N of M checks pass" from these facts. No author, owner,
+e-mail address or token is returned. Schema: `release.schema.json`.
+
 ## evidence
 
 `nogg api evidence <bead> <sha256>` is the only verb that returns file bytes. It prints one

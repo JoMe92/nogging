@@ -180,6 +180,19 @@ page says so in words rather than showing "0 wait". The page asks the Console ev
 the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
 browser.
 
+**Release** (`#/cockpit/release`) is a checklist for the operator or the Orchestration Agent who cuts a
+release (`docs/releasing.md`). Each check has a level in words (passes, needs attention, failing or
+unknown) and the page says "N of M checks pass". The checks are: the commits on `develop` since the
+latest version tag, counted as features, fixes and other; whether the `[Unreleased]` section of the
+changelog has entries (they are listed below); changes whose Beads are all closed and so are ready
+to archive; whether an active change has an unsigned acceptance report (each change's newest report is
+listed); the check state of the latest run on `develop`; and local `develop` against `origin/develop`.
+The page never says a release is ready and has no control that tags, cuts or publishes one: it
+changes nothing. A source that cannot be read is an "unknown" check that says why, and the other
+checks still answer. Changelog lines are shown as text. The page asks the Console every two minutes
+while it is open, and the Console reads `nogg api release` at most that often from one refresher
+shared by every browser; CI and sync come from the same cache as the Delivery page.
+
 ## Overview
 
 The overview (`#/overview`) lists every agent in groups: Orchestrator, Planning, Execution (specialists nested

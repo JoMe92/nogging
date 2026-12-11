@@ -109,6 +109,13 @@ and GitHub Releases for that history.
   is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
   triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
 
+- The Cockpit has a "Release" page (`#/cockpit/release`): a release checklist with a level in words for
+  each check and "N of M checks pass". It shows the commits on `develop` since the latest version tag
+  by type, the entries under `[Unreleased]` in the changelog, changes ready to archive, the state of
+  each active change's acceptance report, CI on `develop` and its sync. It decides nothing: it never
+  says a release is ready and has no control that cuts one. It is backed by the new `nogg api
+  release`, which reuses the delivery cache for CI and sync. (SPEC-f1mg)
+
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
   `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production
