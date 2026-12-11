@@ -1,4 +1,4 @@
-/* The Agents page: tables that scroll sideways on a phone instead of squeezing their columns. */
+/* The Settings area: a submenu of tabs (a stacked list on a phone) and tables that scroll sideways on a phone instead of squeezing their columns. */
 
 .table-scroll { margin: 0 0 var(--space-4); overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .table {
@@ -24,3 +24,18 @@
 .source { color: var(--text-2); font-size: var(--type-1); }
 .source-project { color: var(--warn-text); font-weight: 600; }
 .routing-error { margin: 0 0 var(--space-3); color: var(--warn-text); overflow-wrap: anywhere; }
+
+.settings-menu { display: flex; gap: var(--space-1); margin: 0 0 var(--space-4); border-bottom: 1px solid var(--border); }
+.settings-tab {
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-2);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.settings-tab[aria-current="page"] { color: var(--text); font-weight: 600; border-bottom-color: currentColor; }
+@media (max-width: 40em) {
+  .settings-menu { flex-direction: column; gap: 0; border-bottom: 0; }
+  .settings-tab { border: 1px solid var(--border); border-top-width: 0; background: var(--surface); }
+  .settings-tab:first-child { border-top-width: 1px; }
+  .settings-tab[aria-current="page"] { border-left: 3px solid currentColor; }
+}

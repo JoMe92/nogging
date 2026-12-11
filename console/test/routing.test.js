@@ -1,10 +1,10 @@
-// TASK-CON-007: the Agents page. Small (pure): the table model from the shared example and the
+// TASK-CON-007 and TASK-CSP-002: the routing view behind the Settings area. Small (pure): the table model from the shared example and the
 // route's cache; medium (real server, fixed login, stub scripts/nogg): the API answers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentsNodes, entryRow, fileSummary, modelTable, roleRows, sessionRows } from '../web/views/agents.js';
+import { defaultsRows, entryRow, fileSummary, modelTable, overrideSummary, roleRows, sessionRows } from '../web/settings-model.js';
 import { createRoutingReader, routingBody } from '../server/routes/routing.js';
 import { createConsoleServer } from '../server/server.js';
 import { createNoggClient } from '../server/nogg-client.js';
@@ -20,9 +20,39 @@ test('the table model follows the example: a row per harness, a cell per tier', 
   assert.equal(rows[0].cells[0], null, 'a tier the table lacks is empty, not invented');
   assert.equal(rows[0].cells[2].model, 'claude-opus-5-5');
   assert.equal(rows[0].cells[2].source, 'project');
-  assert.match(rows[0].cells[2].sourceText, /table: xhigh/);
+  assert.match(rows[0].cells[2].sourceText, /^project, table: xhigh$/);
+  assert.equal(rows[0].cells[1].sourceText, 'table');
   assert.equal(rows[1].cells[1].source, 'table');
   assert.deepEqual(modelTable(null).rows, []);
+});
+
+test('A project override is marked', () => {
+  const both = modelTable({ claude: { complex: { model: 'm-x', effort: 'high', model_source: 'project', table_model: 'm-t', effort_source: 'project', table_effort: 'xhigh' } } });
+  assert.deepEqual([both.rows[0].cells[2].source, both.rows[0].cells[2].sourceText], ['project', 'project, table: m-t · xhigh']);
+  const model = modelTable({ codex: { standard: { model: 'm-x', effort: 'low', model_source: 'project', table_model: 'm-t', effort_source: 'table' } } });
+  assert.equal(model.rows[0].cells[1].sourceText, 'project, table: m-t');
+  assert.match(overrideSummary(EXAMPLE.data.models), /^1 cell is set by a project override/);
+});
+
+test('No override is said in words', () => {
+  const none = { claude: { standard: { model: 'm', effort: 'high', effort_source: 'table', table_effort: 'high' } } };
+  assert.match(overrideSummary(none), /No project override is in force.*tier_overrides key of the Nogging config file/);
+  assert.match(overrideSummary(undefined), /No project override is in force/);
+  assert.equal(modelTable(none).rows[0].cells[1].sourceText, 'table');
+});
+
+test('the Defaults rows say what is in force and where it is set', () => {
+  const rows = defaultsRows(EXAMPLE.data, { settings: { max_leads: 3, lead_access: 'full-access' } });
+  assert.deepEqual(rows.map((r) => r.label), ['Default harness', 'Default backend', 'Lead cap', 'Lead access']);
+  assert.deepEqual([rows[0].value, rows[1].value, rows[2].value], ['claude', 'tmux', '3']);
+  assert.match(rows[3].value, /^full-access/);
+  assert.ok(rows.every((r) => r.where.length > 0), 'every row names where it is set');
+  assert.match(rows[2].where, /console\.max_leads/);
+  assert.match(rows[3].where, /console\.lead_access/);
+  const unread = defaultsRows(null, null);
+  assert.deepEqual([unread[0].value, unread[1].value], ['not read', 'not read']);
+  assert.match(unread[2].value, /^5 \(the default/);
+  assert.match(unread[3].value, /^default: the restricted profile/);
 });
 
 test('roles keep their written order, lead first', () => {
@@ -40,7 +70,7 @@ test('an entry with an allow list and a hostile note stays text', () => {
   const row = entryRow({ agent: 'codex', allow: [{ model: 'm1', efforts: ['low', 'high'] }, { model: 'm2' }], note: '<img src=x onerror=alert(1)>' }, 1);
   assert.equal(row.allow, 'm1 (low, high); m2');
   assert.equal(row.note, '<img src=x onerror=alert(1)>');
-  const view = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'agents.js'), 'utf8');
+  const view = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'settings.js'), 'utf8');
   assert.doesNotMatch(view, /innerHTML|insertAdjacentHTML|outerHTML/);
 });
 
