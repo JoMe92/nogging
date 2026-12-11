@@ -182,13 +182,15 @@ first reason (`remove` it first to change the reason). The conflicts live in the
 `version` by one and runs under a lock, from a fresh read of Beads. Names are kebab case; a conflict with
 a change that is not open is kept and not shown. One JSON envelope like `nogg api` (`result` is `added`,
 `removed` or `unchanged`; exit 0 with `data`, 1 with `error`; error codes `not_allowed`, `usage`,
-`too_many`, `beads_unavailable`, `busy`). See [Console](console.md#the-order-of-work).
+`too_many`, `beads_unavailable`, `busy`). See [Console](console.md#the-order-of-work). Moving a change
+between steps is `nogg ticket roadmap` (below).
 
 ## ticket
 
 **Purpose.** The Console's write verbs: create a human ticket, move and order it on the board,
 hand a ticket to a planner, release its plan, link it to its OpenSpec change, accept or reject its result,
-and send a rejected result back to the Leads.
+send a rejected result back to the Leads, request a settings change, and move a change in the
+Roadmap's order of work.
 
 **Common forms.**
 
@@ -203,9 +205,10 @@ and send a rejected result back to the Leads.
 ./scripts/nogg ticket reject <id> [--note-file <f>] [--key <k>] [--grant <g>]
 ./scripts/nogg ticket rework <id> [--grant <g>]
 ./scripts/nogg ticket settings --tier <t> --agent <a> [--model <m>] [--effort <e>] [--start-lead] [--key <k>] [--grant <g>]
+./scripts/nogg ticket roadmap --change <name> --join <n> | --before <n> | --after <n> --version <v> [--grant <g>]
 ```
 
-The gate runs before anything is read. `plan`, `release`, `create`, `move`, `order`, `accept`, `reject`, `rework` and `settings` run for the operator at a login
+The gate runs before anything is read. `plan`, `release`, `create`, `move`, `order`, `accept`, `reject`, `rework`, `settings` and `roadmap` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed
 browser action; every agent session its ancestry proof identifies, the Orchestration Agent
 included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
@@ -284,6 +287,36 @@ waits up to 10 seconds for it and then answers `busy`. A `move` also holds the t
 and the checkout's release lock, so while `plan` or `release` runs for it, it answers `busy`
 at once (and they answer that a call is running). A renumbering is a series of single Beads
 writes, not one transaction; repeating an interrupted `order` finishes it. See [Console](console.md#moving-and-ordering).
+`roadmap` moves one open change in the Roadmap's order of work (see
+[Console](console.md#changing-the-order)). `--join <n>` puts it into displayed step `n`, in
+parallel with that step's changes; `--before <n>` and `--after <n>` make a new step of its own just
+before or after step `n`. `--version` is the plan version the order was read at (`order.version` of
+`nogg api roadmap`). With `--grant` the four fields come from the grant (`params`: `change`,
+`placement`, `step`, `version`, all required), and a flag that is also given must equal it
+(`bad_grant` otherwise); a grant names no ticket. The fields are checked first and a rejected value is
+never echoed (`usage`). Then, under the roadmap write lock it shares with `roadmap conflict` (a lock
+held for 10 seconds answers `busy`), it reads every Bead and the Roadmap's open changes once and
+refuses, in this order: `plan_changed` when `--version` is not the current plan version (the error
+carries the current `version`); `unknown_change` when the change is not open on the Roadmap;
+`plan_changed` again when the order no longer has step `n`; `unchanged` when the order would stay as
+it is (nothing is written); `must_not_run_in_parallel` when the change would share a step with a change it depends on,
+a change that depends on it, or a change it has a recorded conflict with; and
+`would_run_before_prerequisite` when it would come before a change it depends on or after one that
+depends on it. A dependency is the one `nogg api roadmap` derives (an open Bead of one change waits,
+by `blocks` edges through open Beads, on an open Bead of the other). Each refusal names both changes
+(`changes`) and its evidence: the Bead and task ids of the dependency (`evidence`) or the conflict's
+`reason`. Only pairs with the moved change are judged, so an older warning elsewhere does not block
+it. An allowed move writes the order as shown with the move applied (every open change at its
+step, numbered from 1 with no gaps, a step left empty closing up) and `version + 1` to the one plan
+record in one Beads update, under the fixed actor `nogg-console` or `nogg-operator`; the record is
+created first when it is missing (Beads then sets the record's `owner` from the checkout's Git
+`user.email`, as for every Bead; see [Beads data and privacy](security-model.md#beads-data-and-privacy)).
+No Bead of a change is written and no person is stored in the plan. The answer
+is `{"result": "moved", "change", "placement", "step", "from_step", "version", "steps": [{"step",
+"changes"}]}`. Error codes: `not_allowed`, `bad_grant`, `usage`, `plan_changed`, `unknown_change`,
+`unchanged`, `must_not_run_in_parallel`, `would_run_before_prerequisite`, `beads_unavailable`,
+`busy`.
+
 `accept` and `reject` judge a human ticket's result. Its stage is derived from one `bd list`
 read as `nogg api` derives it. `accept` runs at stage `review` or `rejected`: it appends a round
 `{verdict: "accepted", at, by: "console"|"operator", session_hash, plan_commit, round}` to the

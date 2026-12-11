@@ -767,6 +767,14 @@ class OrderTests(unittest.TestCase):
         self.assertNotIn("someone@example.org", text)
         self.assertIn("<address>", text)
 
+    def test_a_move_sees_the_open_changes_the_roadmap_shows(self):
+        # TASK-CFG-003: `nogg ticket roadmap` checks a move against the same open changes.
+        facts = Facts()
+        facts.beads.append(self.plan_record())
+        shown = [c["name"] for c in view.roadmap_data(facts.sources())["changes"] if c["state"] == "open"]
+        self.assertEqual(sorted(view.open_change_names(facts.sources(), facts.beads)), sorted(shown))
+        self.assertEqual(sorted(shown), ["board-filters", "released-one"])
+
 
 class ExampleTests(unittest.TestCase):
     """The three examples satisfy their schemas, and a fixture-built answer does too."""

@@ -6298,45 +6298,96 @@ def console_roadmap_command(args):
         klass = api.caller_class(None if proof_failed else session, refusal,
                                  orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
         who = plans.check_conflict_writer(klass, session if klass == "session" else None)
-        actor = ["--actor", "nogg-operator" if who == "operator" else "nogg-planner"]
-        def write(*argv):
-            try:
-                done = _ticket_bd(*argv, *actor)
-            except (OSError, subprocess.TimeoutExpired):
-                raise ct.Refused("beads_unavailable", "Beads did not answer") from None
-            if done.returncode:
-                raise ct.Refused("beads_unavailable", "Beads refused the write: "
-                                 + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
-            return done.stdout or ""
-        def create(doc):
-            out = write("create", f"--title={plans.PLAN_TITLE}", "--type", "chore", "--priority", "4",
-                        "--labels", plans.PLAN_LABEL, "--silent",
-                        "--metadata", json.dumps({plans.PLAN_KEY: doc}, separators=(",", ":")))
-            found = [line.strip() for line in out.splitlines() if line.strip()]
-            if not found or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", found[-1]):
-                raise ct.Refused("beads_unavailable", "Beads did not name the plan record")
-            try:   # kept out of `bd ready`; the label already keeps it out of every Console list
-                write("update", found[-1], "--status", "deferred")
-            except ct.Refused:
-                pass
-            return found[-1]
-        def update(identifier, doc):
-            write("update", identifier, "--set-metadata", f"{plans.PLAN_KEY}={json.dumps(doc, separators=(',', ':'))}")
-        writes = plans.PlanWrites(create=create, update=update)
-        for _attempt in range(50):
-            with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "roadmap.lock") as held:
-                if held:
-                    rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
-                    if action == "add":
-                        return answer(plans.add_conflict(rows, args.a, args.b, args.reason, writes, now_fn(), clean))
-                    return answer(plans.remove_conflict(rows, args.a, args.b, writes, now_fn()))
-            time.sleep(0.2)
-        raise ct.Refused("busy", "another roadmap write is running; try again in a moment")
+        writes = _roadmap_plan_writes(["--actor", "nogg-operator" if who == "operator" else "nogg-planner"])
+        def write(rows):
+            if action == "add":
+                return plans.add_conflict(rows, args.a, args.b, args.reason, writes, now_fn(), clean)
+            return plans.remove_conflict(rows, args.a, args.b, writes, now_fn())
+        return answer(_roadmap_plan_locked(write))
     except (plans.PlanRefused, ct.Refused) as refused:
         return answer(error=refused.document())
     except Exception as exc:
         message = signals.clean_excerpt(str(exc), redact, limit=300) or f"nogg roadmap conflict {action} failed"
         return answer(error={"code": "source_error", "message": message})
+
+
+def _roadmap_plan_writes(actor):
+    """The Beads writes of the one plan record (console-flow-and-graph Decision 3) under a fixed
+    actor, so the event history holds no person: `create` makes the record carrying the plan (kept
+    out of `bd ready` as deferred), `update` replaces its `nogg_roadmap` in one Beads update."""
+    import console_roadmap_plan as plans
+    import console_ticket as ct
+    def write(*argv):
+        try:
+            done = _ticket_bd(*argv, *actor)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+        if done.returncode:
+            raise ct.Refused("beads_unavailable", "Beads refused the write: "
+                             + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
+        return done.stdout or ""
+    def create(doc):
+        out = write("create", f"--title={plans.PLAN_TITLE}", "--type", "chore", "--priority", "4",
+                    "--labels", plans.PLAN_LABEL, "--silent",
+                    "--metadata", json.dumps({plans.PLAN_KEY: doc}, separators=(",", ":")))
+        found = [line.strip() for line in out.splitlines() if line.strip()]
+        if not found or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", found[-1]):
+            raise ct.Refused("beads_unavailable", "Beads did not name the plan record")
+        try:   # kept out of `bd ready`; the label already keeps it out of every Console list
+            write("update", found[-1], "--status", "deferred")
+        except ct.Refused:
+            pass
+        return found[-1]
+    def update(identifier, doc):
+        write("update", identifier, "--set-metadata", f"{plans.PLAN_KEY}={json.dumps(doc, separators=(',', ':'))}")
+    return plans.PlanWrites(create=create, update=update)
+
+
+def _roadmap_plan_locked(write):
+    """Run one plan write under the roadmap write lock, from a fresh read of every Bead: a conflict
+    and a move never race each other. A lock held for ten seconds answers `busy`."""
+    import console_ticket as ct
+    for _attempt in range(50):
+        with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "roadmap.lock") as held:
+            if held:
+                return write(_ticket_bd_json("list", "--status", "all", "--limit", "0"))
+        time.sleep(0.2)
+    raise ct.Refused("busy", "another roadmap write is running; try again in a moment")
+
+
+def console_ticket_roadmap(api, args, grant, via, records, now_fn):
+    """`nogg ticket roadmap` behind the gate (console-flow-and-graph Decisions 4 and 6): the change,
+    placement, step and version from the grant (a command-line field must equal it) or the
+    operator's flags; then, under the roadmap write lock, one read of the Beads and of the open
+    changes and the move decision of console_roadmap_plan. An allowed move is one Beads update of
+    the plan record under the fixed actor; no Bead of a change is written and no person is stored."""
+    import console_api_tickets as tickets
+    import console_roadmap_plan as plans
+    import console_ticket_grants as grants
+    import session_signals as signals
+    given = {}
+    if args.change is not None:
+        given["change"] = args.change
+    for placement in plans.PLACEMENTS:
+        if getattr(args, placement, None) is not None:
+            given.update(placement=placement, step=getattr(args, placement))
+    if args.plan_version is not None:
+        given["version"] = args.plan_version
+    fields = grants.bind_params(grant, given)
+    src = console_ticket_sources(api, records, signals, now_fn)
+    clean = lambda text: signals.scrub_secrets(redact(text))
+    writes = _roadmap_plan_writes(_ticket_actor(via))
+    def write(rows):
+        try:
+            open_changes = tickets.open_change_names(src, rows)
+        except tickets.BeadsUnavailable:
+            raise grants.GateRefused("beads_unavailable", "Beads did not answer") from None
+        return plans.move_change(rows, open_changes, fields, writes, now_fn(), clean)
+    try:
+        plans.check_move(fields)   # the fields first: nothing is read or locked for a malformed move
+        return _roadmap_plan_locked(write)
+    except plans.PlanRefused as refused:
+        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
 
 
 def console_attention_data(api, records, signals, now_fn):
@@ -6549,7 +6600,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework|settings`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework|settings|roadmap`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6600,6 +6651,8 @@ def console_ticket_command(args):
             data = console_ticket_rework(args.ticket, via, now_fn)
         elif args.verb == "settings":
             data = console_ticket_settings(args, claimed.get("doc"), via, now_fn)
+        elif args.verb == "roadmap":
+            data = console_ticket_roadmap(api, args, claimed.get("doc"), via, records, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -14799,6 +14852,16 @@ def main():
                            help="also start one Lead on the settings Bead within console.max_leads")
     tsettings.add_argument("--key", default=None, help="an idempotency key")
     tsettings.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    troadmap = ticket_sub.add_parser("roadmap", help="move a change on the Roadmap's order of work "
+                                     "(the operator or a Console grant)")
+    troadmap.add_argument("--change", default=None, help="the open change to move, kebab case")
+    tstep = troadmap.add_mutually_exclusive_group()
+    tstep.add_argument("--join", default=None, metavar="N", help="run it in parallel with step N")
+    tstep.add_argument("--before", default=None, metavar="N", help="a new step just before step N")
+    tstep.add_argument("--after", default=None, metavar="N", help="a new step just after step N")
+    troadmap.add_argument("--version", dest="plan_version", default=None, metavar="V",
+                          help="the plan version the order was read at (nogg api roadmap: order.version)")
+    troadmap.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
