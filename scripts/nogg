@@ -6151,7 +6151,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link|create|accept|reject`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create|accept|reject|rework`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6196,6 +6196,8 @@ def console_ticket_command(args):
             data = console_ticket_create(args, claimed.get("doc"), via, now_fn)
         elif args.verb in ("accept", "reject"):
             data = console_ticket_review(args, claimed.get("doc"), via, now_fn)
+        elif args.verb == "rework":
+            data = console_ticket_rework(args.ticket, via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6465,6 +6467,47 @@ def console_ticket_review(args, grant, via, now_fn):
         if args.verb == "accept":
             return review.accept_ticket(facts(), effects)
         return review.reject_ticket(facts(), note, effects)
+
+
+def console_ticket_rework(ticket, via, now_fn):
+    """`nogg ticket rework <id>` behind the gate (console-board-actions Decision 6): under the
+    checkout-wide release lock, one Beads read and the session records; then at most one rework
+    Bead for the latest rejection round (its description, with the Product Owner's note, only
+    through a private file) and one Lead on it within `console.max_leads`, through this
+    checkout's own `scripts/nogg session launch|kickoff`, as a release starts its Leads."""
+    import console_ticket as ct
+    import console_ticket_review as review
+    import session_signals as signals
+    home = str(Path.home())
+    def scrub(text):
+        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
+        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
+    actor = _ticket_actor(via)
+    run = lambda command: _ticket_bd(*command)
+    def read_facts():
+        current = [rec for _, rec in session_records(canonical_sessions_dir())]
+        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
+        live_names = set()
+        if leads:
+            # Fail closed, as a release does: unknown liveness holds its Bead and its room.
+            found, unknown = session_liveness(leads)
+            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
+        console = CFG.get("console")
+        return review.ReworkFacts(
+            ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"), records=current,
+            via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
+    verdicts = review.bd_effects(ticket, actor, run)
+    effects = review.ReworkEffects(
+        create=review.bd_rework_create(actor, run),
+        record=verdicts.record,
+        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
+        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
+                                                        ct.KICKOFF_TIMEOUT).code == 0,
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
+        default_kickoff=_compose_kickoff_message,
+        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock"))
+    return review.rework_ticket(read_facts, effects, redact=scrub)
 
 
 def console_ticket_link(ticket, change, via, session):
@@ -14107,6 +14150,10 @@ def main():
     treject.add_argument("--note-file", dest="note_file", default=None, help="UTF-8 text, 1 to 4096 bytes")
     treject.add_argument("--key", default=None, help="an idempotency key: a retry with it writes one note")
     treject.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    trework = ticket_sub.add_parser("rework", help="send a rejected result back to the Leads as one rework Bead "
+                                    "(the operator or a Console grant)")
+    trework.add_argument("ticket")
+    trework.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
