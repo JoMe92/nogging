@@ -69,6 +69,26 @@ def handle_task_done_request(bridge, request, repository):
         bridge.ROOT = previous_root
 
 
+def session_owns_checkout(bridge, state, session, checkout):
+    """A session owns the checkout it was launched in, and the implementation
+    worktree it allocated for its own Bead after a launch at the repo root."""
+    if session.get('working_dir') == str(checkout):
+        return True
+    bead = session.get('bead_id')
+    if not bead or (session.get('role') or 'lead') != 'lead':
+        return False
+    records = Path(state['main_checkout']) / bridge.scfg('state_dir', '.nogging/state') / 'worktrees'
+    for path in sorted(records.glob('implementation--*.json')) if records.is_dir() else []:
+        try:
+            record = json.loads(path.read_text())
+            if (record['bead_id'] == bead and record['kind'] == 'implementation'
+                    and Path(record['path']).resolve() == checkout):
+                return True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
 def handle_rebase_request(bridge, request, repository):
     """Run a closed rebase request from the host side of the OpenSpec fence."""
     def refused(message):
@@ -102,7 +122,7 @@ def handle_rebase_request(bridge, request, repository):
         except (OSError, ValueError) as exc:
             return refused(f"requester session is unavailable: {exc}")
         if (not isinstance(session, dict) or session.get('name') != request['session']
-                or session.get('working_dir') != str(checkout)):
+                or not session_owns_checkout(bridge, state, session, checkout)):
             return refused('requester session does not own this checkout')
 
     previous_root = bridge.ROOT

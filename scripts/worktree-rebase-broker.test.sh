@@ -79,6 +79,26 @@ with tempfile.TemporaryDirectory(prefix='nogg-rebase-broker-') as td:
         result=broker.handle_rebase_request(bridge,malformed,state)
         assert not result['ok'],(malformed,result)
 
+    # SPEC-kb6l: a Lead launched at the repo root owns the worktree it allocated
+    # for its own Bead, but not one allocated for another Bead; a branch it
+    # renamed after allocation is adopted by the rebase and written back.
+    record_file=main/'.nogging/state/worktrees/implementation--demo.json'
+    record_file.write_text(json.dumps({'path':str(tree),'branch':'chore/demo','kind':'implementation',
+                                       'state':'allocated','bead_id':'SPEC-demo'}))
+    def root_session(name,bead):
+        (main/f'.nogging/state/sessions/{name}.json').write_text(json.dumps({
+            'name':name,'state':'running','working_dir':str(main),'role':'lead','bead_id':bead}))
+    (main/f'.nogging/state/sessions/{session}.json').unlink()  # the fixture's first Lead has ended
+    root_session('sf-root-lead','SPEC-demo'); root_session('sf-root-other','SPEC-other')
+    (main/'code.txt').write_text('upstream two\n'); git(main,'add','code.txt'); git(main,'commit','-qm','upstream two'); git(main,'push','-q','origin','develop')
+    git(tree,'branch','-m','chore/demo','fix/demo')
+    refused=broker.handle_rebase_request(bridge,{'action':'rebase','checkout':str(tree),'mode':'start','session':'sf-root-other'},state)
+    assert not refused['ok'] and 'does not own' in refused['error'],refused
+    adopted=broker.handle_rebase_request(bridge,{'action':'rebase','checkout':str(tree),'mode':'start','session':'sf-root-lead'},state)
+    assert adopted['status']=='done',adopted
+    kept=json.loads(record_file.read_text())
+    assert kept['branch']=='fix/demo' and kept['allocated_branch']=='chore/demo',kept
+
     contract=json.loads(subprocess.check_output([str(source/'scripts/openspec-sandbox'),'--contract'],text=True,env=env))
     assert 'rebase-broker' in contract['features'],contract
     help_text=subprocess.check_output([str(source/'scripts/nogg'),'worktree','rebase','--help'],text=True,env=env)

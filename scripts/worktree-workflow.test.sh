@@ -78,7 +78,10 @@ sed -i 's/"initial_check_after": "[^"]*"/"initial_check_after": "2000-01-01T00:0
 "$impl_tree/nogg" pr ci | grep -q 'ready_for_user_review (all checks)'
 
 export NOGGING_ROOT="$repo"
-git -C "$repo" merge -q --ff-only feat/demo
+# SPEC-kb6l: the Lead renamed its branch after allocation; cleanup retires the live name.
+git -C "$impl_tree" branch -m feat/demo fix/demo
+git -C "$repo" merge -q --ff-only fix/demo
 "$repo/nogg" worktree cleanup implementation--spec-e2e.json >/dev/null
 [[ ! -e "$plan_tree" && ! -e "$impl_tree" ]]
+[[ -z "$(git -C "$repo" branch --list 'feat/demo' 'fix/demo')" ]]
 echo 'worktree workflow end-to-end: ok'

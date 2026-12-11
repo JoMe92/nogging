@@ -606,6 +606,20 @@ def launch_profile_notes():
                 f"launch profile {path.name} has permissions.defaultMode "
                 f"{mode!r}, expected {expected!r} per docs/security-model.md")
     return notes
+def live_worktree_branch(record_path, record, target):
+    """The branch a recorded implementation worktree is really on. A Lead may
+    push under a different type prefix than the one it allocated with (a change
+    branch needs its own type, `chore/` is free), so the record's first name can
+    go stale. A valid, different, non-protected HEAD branch is adopted and
+    written back, keeping the allocated name as `allocated_branch`."""
+    recorded = record.get("branch")
+    head = run("git", "-C", str(target), "branch", "--show-current", check=False).stdout.strip()
+    if not head or head == recorded or head in {"main", "develop"} or not IMPLEMENT_BRANCH_RE.fullmatch(head):
+        return recorded
+    if record.get("kind") == "implementation" and record_path is not None:
+        record = {**record, "allocated_branch": record.get("allocated_branch", recorded), "branch": head}
+        write_worktree_record(record_path, record)
+    return head
 def cleanup_worktree(record_name):
     """Retire only a clean recorded worktree whose branch reached develop."""
     path = WORKTREE_STATE / record_name
@@ -621,6 +635,9 @@ def cleanup_worktree(record_name):
         raise RuntimeError(f"recorded worktree is not available for safe cleanup: {target}")
     if run("git", "-C", str(target), "status", "--porcelain", check=False).stdout.strip():
         raise RuntimeError(f"refusing to clean dirty worktree: {target}")
+    allocated = branch
+    if record.get("kind") == "implementation":
+        branch = live_worktree_branch(path, record, target)
     develop = resolve_ref("develop") or resolve_ref("origin/develop")
     if develop is None or run("git", "merge-base", "--is-ancestor", branch, develop, check=False).returncode:
         raise RuntimeError(f"refusing to clean branch not integrated into develop: {branch}")
@@ -631,6 +648,10 @@ def cleanup_worktree(record_name):
     # origin/develop, so delete the exact verified local ref without consulting
     # that stale upstream relationship.
     run("git", "branch", "-D", branch)
+    # The name the worktree was allocated with may survive beside the renamed one.
+    if allocated != branch and branch_exists(allocated) and not run(
+            "git", "merge-base", "--is-ancestor", allocated, develop, check=False).returncode:
+        run("git", "branch", "-D", allocated)
     path.unlink()
     print(f"worktree retired: {target} ({branch})")
 
@@ -702,6 +723,7 @@ def worktree_rebase(record_name=None, mode="start", allow_live_session=False):
     target = Path(target_value).resolve()
     if str(target) not in git_worktree_paths() or not target.is_dir():
         raise RuntimeError(f"target is not a registered implementation worktree: {target}")
+    branch = live_worktree_branch(record_path, record, target) if mode == "start" else branch
     head_branch = run("git", "-C", str(target), "branch", "--show-current", check=False).stdout.strip()
     if ((not head_branch or head_branch != branch) and mode == "start") or branch in {"main", "develop"}:
         raise RuntimeError(f"worktree HEAD must be on recorded implementation branch {branch}")
