@@ -110,7 +110,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'release', 'ticket', 'evidence', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'release', 'ticket', 'evidence', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');
@@ -167,7 +167,7 @@ const STYLESHEETS = files(join(CONSOLE_DIR, 'web'), (f) => extname(f) === '.css'
 test('The stylesheet scan passes', () => {
   assert.ok(STYLESHEETS.includes('css/tokens.css') && STYLESHEETS.includes('css/components.css'), 'the scan sees the shared stylesheets');
   for (const name of NOT_YET_MOVED) assert.ok(STYLESHEETS.includes(name), `${name} is on the not-yet-moved list and exists`);
-  for (const name of ['css/base.css', 'views/overview.css', 'views/cockpit.css', 'views/board.css', 'views/roadmap.css', 'views/ticket.css', 'views/session.css', 'views/settings.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
+  for (const name of ['css/base.css', 'views/agents.css', 'views/cockpit.css', 'views/board.css', 'views/roadmap.css', 'views/ticket.css', 'views/session.css', 'views/settings.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
   for (const name of STYLESHEETS) {
     const css = read(join(CONSOLE_DIR, 'web', name)).replace(/\/\*[\s\S]*?\*\//g, '');
     if (name === 'css/tokens.css') {

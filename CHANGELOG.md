@@ -11,6 +11,14 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- Every session has one state, `running`, `idle` or `ended`, from one rule: `nogg api sessions`,
+  `session` and `watch` carry `state` (and a running session a `last_output` line), the Board's live
+  Lead count uses it, and `status` stays as the note ("idle · signalled done"). The Console's
+  Overview becomes the **Agents** page at `#/agents` (`#/overview` still opens it): the only page that
+  lists and counts sessions, with group counts like "3 running · 4 idle" and ended sessions apart. Its
+  Loops group shows the loop definitions with their last and next run (new `nogg api loops`).
+  Settings › Routing lists no session and `nogg api routing` drops its `sessions` part. The session
+  page's lifecycle list is a fixed-height scrollable pane. (SPEC-q6uc)
 - The Roadmap shows the order of work beside its list (above it on a phone): the open changes in
   numbered steps, parallel within a step, with suggested placements, the dependencies between changes
   and their evidence, and recorded conflicts; no date or duration, and it does not yet steer which

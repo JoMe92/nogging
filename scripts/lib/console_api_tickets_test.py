@@ -261,6 +261,18 @@ class BoardTests(unittest.TestCase):
         self.facts.lock = {"held": False, "session": "ignored"}
         self.assertEqual(view.tickets_data(self.facts.sources())["planning_lock"], {"held": False, "session": None})
 
+    def test_a_signalled_lead_still_up_counts_like_the_sessions_answer(self):
+        """Counts agree: the Board's live Lead and `nogg api sessions` use the one state, so a
+        Lead that process-wise is gone is not counted live, and one that is up is."""
+        self.assertEqual(view.tickets_data(self.facts.sources())["live_leads"], 1)
+        self.facts.records = [dict(lead("SPEC-e002"), state="running")]
+        src = self.facts.sources()
+        src.classify = lambda rec: {"state": "ended", "source": "none"}
+        self.assertEqual(view.tickets_data(src)["live_leads"], 0)
+        src.classify = lambda rec: {"state": "idle", "source": "event"}
+        self.assertEqual(view.tickets_data(src)["live_leads"], 1)
+        self.assertEqual(view.session_state_of(self.facts.records[0], src), "idle")
+
     def test_launch_settings_default_and_validate(self):
         data = view.tickets_data(self.facts.sources())
         self.assertEqual(data["settings"], {"max_leads": 5, "lead_access": "default", "planning_access": "default"})

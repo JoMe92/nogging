@@ -11,8 +11,13 @@ from typing import Any, Callable
 
 API_VERSION = 1
 VERBS = ("version", "caller", "sessions", "watch", "session", "output", "routing",
-         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "release")
+         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "loops", "release")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+# The one session state (design Decision 2 of console-flow-and-graph). The three words every
+# page, count and card uses; `status` stays the note after the word.
+SESSION_STATES = ("running", "idle", "ended")
+OPEN_LIFECYCLE = frozenset({"starting", "running", "idle"})
+TERMINAL_LIFECYCLE = frozenset({"stopped", "failed", "ended", "exited", "done", "completed", "killed"})
 ALLOWED_STATUS = {"working", "idle", "limit", "blocked", "needs_input", "done", "stopped", "failed", "unknown"}
 
 
@@ -112,6 +117,32 @@ def signal_decides(classification: dict[str, Any], signal: dict[str, Any] | None
     return not (evidence is not None and stamp is not None and stamp < evidence)
 
 
+def record_open(record: dict[str, Any]) -> bool:
+    """Whether a session record can still be a live session: no end time and a lifecycle that is
+    not terminal. A cheap test of the record alone, before any backend or event read; the answer
+    to "is it ended?" is `session_state`, which also weighs the live classification."""
+    if not isinstance(record, dict) or record.get("ended_at"):
+        return False
+    return str(record.get("state") or "").lower() in OPEN_LIFECYCLE
+
+
+def session_state(record: dict[str, Any], classification: dict[str, Any] | None, status: str) -> str:
+    """The one session state: `ended`, `running` or `idle`. Pure.
+
+    `ended` when the record has an end time, its lifecycle is terminal, or the live classification
+    proves the process gone. `running` when not ended and a turn is in progress (the status is
+    `working`, which includes waiting on background work) or the session is starting. `idle`
+    otherwise: waiting for input, at a usage limit, after a `done` or `blocked` signal, or with an
+    unknown live status."""
+    lifecycle = str(record.get("state") or "").lower()
+    if (record.get("ended_at") or lifecycle in TERMINAL_LIFECYCLE
+            or (classification or {}).get("state") == "ended"):
+        return "ended"
+    if status == "working" or lifecycle == "starting":
+        return "running"
+    return "idle"
+
+
 def _status(classification: dict[str, Any], signal: dict[str, Any] | None, lifecycle: str) -> tuple[str, str, str | None]:
     state = classification.get("state", "unknown")
     source = classification.get("source", "record")
@@ -159,6 +190,7 @@ def _session_entry(record: dict[str, Any], classification: dict[str, Any], signa
         "tier": clean(record.get("selection_tier"), redact, scrub_secrets, limit=40),
         "profile_label": clean("FULL-ACCESS" if record.get("floor_lifted") else record.get("profile"), redact, scrub_secrets, limit=80),
         "lifecycle_state": clean(record.get("state"), redact, scrub_secrets, limit=40),
+        "state": session_state(record, classification, state),
         "status": state, "status_source": source,
         "started_at": clean(record.get("started_at"), redact, scrub_secrets, limit=50),
         "ended_at": clean(record.get("ended_at"), redact, scrub_secrets, limit=50),
@@ -199,15 +231,19 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
                   latest_signal: Callable[[dict[str, Any]], dict[str, Any] | None],
                   unmanaged: Callable[[set[str]], list[dict[str, Any]]],
                   redact: Callable[[str], str], scrub_secrets: Callable[[str], str],
-                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> dict[str, Any]:
-    """Build the allow-listed, grouped session snapshot from injected readers."""
+                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                  last_output: Callable[[dict[str, Any]], str | None] | None = None) -> dict[str, Any]:
+    """Build the allow-listed, grouped session snapshot from injected readers.
+
+    `last_output`, when given, is read once here for each `running` session and shared by every
+    client: its one-line, already scrubbed answer becomes the entry's `last_output`."""
     current = now().astimezone(timezone.utc)
     window = timedelta(hours=24)
     listed = []
     for rec in records:
         if not isinstance(rec, dict) or not rec.get("name"):
             continue
-        if (rec.get("state") or "unknown") not in {"starting", "running", "idle"}:
+        if not record_open(rec):
             # Decide from the record alone, before any backend or event read: a terminal
             # record older than the window (or with no usable end time) costs nothing.
             try:
@@ -221,7 +257,14 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
     for rec in listed:
         classification = classify(rec)
         signal = latest_signal(rec)
-        included.append(_session_entry(rec, classification or {}, signal, redact, scrub_secrets))
+        entry = _session_entry(rec, classification or {}, signal, redact, scrub_secrets)
+        if last_output is not None and entry["state"] == "running":
+            try:
+                line = last_output(rec)
+            except Exception:
+                line = None
+            entry["last_output"] = clean(line, redact, scrub_secrets, limit=120) if line else None
+        included.append(entry)
     first_record = {}
     for rec in records:
         if isinstance(rec, dict):
@@ -237,7 +280,7 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
     for item in included:
         groups[item["group"]].append(item)
     for group in groups.values():
-        group.sort(key=lambda s: (s["status"] not in {"working", "idle", "limit", "blocked", "needs_input"}, s["name"] or ""))
+        group.sort(key=lambda s: (s["state"] == "ended", s["name"] or ""))
     managed_names = {rec.get("name") for rec in records if isinstance(rec, dict)}
     unmanaged_items = []
     try:
@@ -254,6 +297,33 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
     except Exception:
         unmanaged_items = []
     return {"groups": groups, "unmanaged": unmanaged_items}
+
+
+def loops_data(entries: list[dict[str, Any]], redact: Callable[[str], str],
+               scrub_secrets: Callable[[str], str]) -> dict[str, Any]:
+    """The `data` of `nogg api loops`: each loop definition with its state, schedule, last and next
+    run, as `nogg loop list` reads them. Loops are not sessions and carry no prompt, no host and
+    no person; every string is cleaned."""
+    def text(value: Any, limit: int = 120):
+        return clean(value, redact, scrub_secrets, limit=limit)
+
+    def moment(value: Any):
+        return text(value, 50) if _moment(value) is not None else None
+
+    out = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        schedule = entry.get("schedule") if isinstance(entry.get("schedule"), dict) else {}
+        every, at = schedule.get("every"), schedule.get("at")
+        when = (f"every {every}" if isinstance(every, str) else
+                "at " + ", ".join(str(x) for x in at) if isinstance(at, list) else None)
+        out.append({"name": text(entry.get("name")), "state": text(entry.get("state"), 80),
+                    "schedule": text(when, 120), "mode": text(entry.get("mode"), 20),
+                    "target": text(entry.get("target"), 80),
+                    "last_run_at": moment(entry.get("last_run_at")), "last_outcome": text(entry.get("last_outcome"), 40),
+                    "next_at": moment(entry.get("next_at"))})
+    return {"loops": out}
 
 
 def not_implemented(verb: str) -> dict[str, Any]:

@@ -143,6 +143,15 @@ class OutputSmallTests(unittest.TestCase):
         self.assertIsNone(gone)
 
 
+class LastOutputLineTests(unittest.TestCase):
+    def test_the_last_line_with_words_is_plain_scrubbed_and_short(self):
+        text = "first\n\x1b[32mrunning tests TOKEN-SECRET\x1b[0m\n\n  ───────  \n"
+        line = detail.last_output_line(text, False, lambda v: v, lambda v: v.replace("TOKEN-SECRET", "[redacted]"))
+        self.assertEqual(line, "running tests [redacted]")
+        self.assertIsNone(detail.last_output_line("\n  ─── \n", False, lambda v: v, lambda v: v))
+        self.assertEqual(len(detail.last_output_line("x" * 500, False, lambda v: v, lambda v: v)), detail.LAST_OUTPUT_LIMIT)
+
+
 class LogReadTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="cdetail."))

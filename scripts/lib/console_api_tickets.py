@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from console_api import session_entry as _session_entry
+from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -26,7 +26,6 @@ CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # The look-behind keeps a long run of word characters linear: a match cannot restart inside it.
 EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
-ACTIVE_STATES = frozenset({"starting", "running", "idle"})
 CLOSED_WINDOW = timedelta(days=14)
 CLOSED_LIMIT = 100
 FIELD_LIMIT = 16 * 1024
@@ -315,7 +314,16 @@ def is_planner_of(record: dict, identifier: str) -> bool:
 
 
 def _live(record: dict) -> bool:
-    return record.get("state") in ACTIVE_STATES
+    """Whether a record can still be a live session, from the record alone (`console_api.record_open`)."""
+    return record_open(record)
+
+
+def session_state_of(rec: dict, src: Sources) -> str:
+    """The one session state of a record (`console_api.session_state`), as every count uses it.
+    A record that is closed by its own fields is `ended` without any backend read."""
+    if not record_open(rec):
+        return "ended"
+    return _live_entry(rec, src)["state"]
 
 
 def raw_release(bead: dict) -> dict | None:
@@ -574,7 +582,8 @@ def tickets_data(src: Sources) -> dict[str, Any]:
                           "session": line(lock.get("session"), src, 120) if lock.get("held") else None},
         "settings": settings,
         "settings_invalid": invalid,
-        "live_leads": sum(1 for rec in records if rec.get("role") == "lead" and _live(rec)),
+        "live_leads": sum(1 for rec in records if rec.get("role") == "lead"
+                          and session_state_of(rec, src) != "ended"),
     }
 
 
@@ -777,8 +786,8 @@ def _live_entry(rec: dict, src: Sources) -> dict[str, Any]:
     except Exception:
         signal = None
     full = src.session_entry(rec, classification, signal, src.redact, src.scrub_secrets)
-    return {"name": full.get("name"), "role": full.get("role"), "status": full.get("status"),
-            "lifecycle_state": full.get("lifecycle_state"), "started_at": full.get("started_at"),
+    return {"name": full.get("name"), "role": full.get("role"), "state": full.get("state"),
+            "status": full.get("status"), "lifecycle_state": full.get("lifecycle_state"), "started_at": full.get("started_at"),
             "ended_at": full.get("ended_at")}
 
 

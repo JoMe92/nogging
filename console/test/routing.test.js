@@ -4,7 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultsRows, entryRow, fileSummary, modelTable, overrideSummary, roleRows, sessionRows } from '../web/settings-model.js';
+import { defaultsRows, entryRow, fileSummary, modelTable, overrideSummary, roleRows } from '../web/settings-model.js';
 import { createRoutingReader, routingBody } from '../server/routes/routing.js';
 import { createConsoleServer } from '../server/server.js';
 import { createNoggClient } from '../server/nogg-client.js';
@@ -80,12 +80,6 @@ test('the file summary says no routing file, present, or invalid', () => {
   assert.equal(fileSummary(EXAMPLE.data).kind, 'present');
   const invalid = fileSummary({ routing_file: { status: 'invalid', path: 'r.json', error: 'roles.lead: empty' } });
   assert.deepEqual([invalid.kind, invalid.error], ['invalid', 'roles.lead: empty']);
-});
-
-test('running sessions show a dash for what is not recorded', () => {
-  assert.deepEqual(sessionRows([{ name: 'a', harness: 'pi', model: null, tier: null, profile_label: null }]),
-    [{ name: 'a', harness: 'pi', model: '—', tier: '—', profile: '—' }]);
-  assert.deepEqual(sessionRows(undefined), []);
 });
 
 test('the reader keeps the last good answer and marks it stale when a read fails', async () => {

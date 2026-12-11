@@ -4,6 +4,7 @@
 // commit), how an action's progress reads, and the progress panel: per Bead of the change its
 // status, its Lead session and that session's live status, joined from the live session stream
 // (live-state.js) so it moves without a reload. No DOM here; the view puts every string in as text.
+import { isActive, stateText } from './format.js';
 import { plainText } from './ticket-format.js';
 import { roleRoute } from './ticket-plan.js';
 
@@ -11,7 +12,6 @@ import { roleRoute } from './ticket-plan.js';
 export const RELEASE_STAGE = 'plan-review';
 /** `console.max_leads` when the board did not say: the default of design Decision 8. */
 export const DEFAULT_MAX_LEADS = 5;
-const LIVE_STATES = Object.freeze(['starting', 'running', 'idle']);
 const WORDS = Object.freeze(['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']);
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -29,7 +29,7 @@ export function liveIndex(liveState) {
   return index;
 }
 
-const isLive = (entry) => LIVE_STATES.includes(asObject(entry).lifecycle_state);
+const isLive = (entry) => isActive(asObject(entry));
 
 /**
  * The progress panel's rows: per Bead of the change its status, ready mark and Lead sessions.
@@ -48,7 +48,7 @@ export function progressRows(ticket, liveState = null) {
       const current = index.get(s.name) ?? s;
       return {
         name: plainText(String(s.name), 120),
-        status: plainText(String(current.status ?? current.lifecycle_state ?? 'unknown'), 40),
+        status: plainText(stateText(asObject(current)), 80),
         live: isLive(current),
       };
     });

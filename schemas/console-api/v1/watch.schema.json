@@ -140,6 +140,7 @@
             "tier",
             "profile_label",
             "lifecycle_state",
+            "state",
             "status",
             "status_source",
             "started_at",
@@ -221,6 +222,13 @@
                 "null"
               ]
             },
+            "state": {
+              "enum": [
+                "running",
+                "idle",
+                "ended"
+              ]
+            },
             "status": {
               "enum": [
                 "working",
@@ -279,6 +287,12 @@
                 "planning",
                 "execution",
                 "loop"
+              ]
+            },
+            "last_output": {
+              "type": [
+                "string",
+                "null"
               ]
             }
           },
@@ -398,6 +412,7 @@
         "tier",
         "profile_label",
         "lifecycle_state",
+        "state",
         "status",
         "status_source",
         "started_at",
@@ -479,6 +494,13 @@
             "null"
           ]
         },
+        "state": {
+          "enum": [
+            "running",
+            "idle",
+            "ended"
+          ]
+        },
         "status": {
           "enum": [
             "working",
@@ -537,6 +559,12 @@
             "planning",
             "execution",
             "loop"
+          ]
+        },
+        "last_output": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },

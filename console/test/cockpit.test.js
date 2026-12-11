@@ -14,7 +14,7 @@ import { REPO_DIR } from './helpers/root.js';
 globalThis.fetch = () => { throw new Error('a pure test must not read'); };
 globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
 const { needsYouNodes, cockpitMenu } = await import('../web/views/cockpit.js');
-await import('../web/views/overview.js');
+await import('../web/views/agents.js');
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
 const example = () => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'attention.json'), 'utf8'));
@@ -28,16 +28,19 @@ test('The start page is the Cockpit', () => {
   for (const hash of ['', '#', '#/', '#/cockpit']) assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
   const marked = NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
   assert.deepEqual(marked.map((entry) => entry.view), ['cockpit']);
-  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'overview', 'board', 'roadmap', 'settings']);
+  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'agents', 'board', 'roadmap', 'settings']);
   assert.ok(getView('cockpit'), 'the Cockpit view is registered');
 });
 
-test('The Overview keeps its content', () => {
-  assert.deepEqual(parseRoute('#/overview'), { view: 'overview', params: {} });
-  const overview = getView('overview');
-  assert.equal(overview.title, 'Overview');
-  assert.equal(typeof overview.render, 'function');
-  assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/overview'))).map((entry) => entry.view), ['overview']);
+test('Both addresses open Agents', () => {
+  for (const hash of ['#/overview', '#/agents']) {
+    assert.deepEqual(parseRoute(hash), { view: 'agents', params: {} }, hash);
+    assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.view), ['agents'], hash);
+  }
+  const agents = getView('agents');
+  assert.equal(agents.title, 'Agents');
+  assert.equal(typeof agents.render, 'function');
+  assert.equal(getView('overview'), undefined, 'the old view name is gone; only the address stays');
 });
 
 test('An unknown sub-page is not found', () => {

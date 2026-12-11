@@ -120,13 +120,13 @@ test('The release dialog shows the cap', () => {
 test('Progress updates live', () => {
   const t = ticket('in-work', [bead(1, { status: 'in_progress', sessions: [lead('lead-1', 'SPEC-e001')] }), bead(2)], RELEASED);
   let state = fromSnapshot({ groups: { execution: [lead('lead-1', 'SPEC-e001')] } });
-  assert.equal(progressRows(t, state)[0].sessions[0].status, 'working');
+  assert.equal(progressRows(t, state)[0].sessions[0].status, 'running · working');
   state = applyChange(state, { type: 'session.changed', session: { ...lead('lead-1', 'SPEC-e001', 'blocked'), group: 'execution' } });
-  assert.deepEqual(progressRows(t, state)[0].sessions, [{ name: 'lead-1', status: 'blocked', live: true }]);
-  assert.match(texts(releaseSection(t, { liveState: state })), /live · blocked/);
+  assert.deepEqual(progressRows(t, state)[0].sessions, [{ name: 'lead-1', status: 'idle · signalled blocked', live: true }]);
+  assert.match(texts(releaseSection(t, { liveState: state })), /idle · signalled blocked/);
   // A Lead the stream shows for a Bead the answer did not know yet joins its row.
   state = applyChange(state, { type: 'session.changed', session: { ...lead('lead-2', 'SPEC-e002'), group: 'execution' } });
-  assert.deepEqual(progressRows(t, state)[1].sessions, [{ name: 'lead-2', status: 'working', live: true }]);
+  assert.deepEqual(progressRows(t, state)[1].sessions, [{ name: 'lead-2', status: 'running · working', live: true }]);
   assert.deepEqual(readyUnheld(t, state), []);
 });
 

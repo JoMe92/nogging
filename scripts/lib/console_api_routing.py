@@ -11,9 +11,8 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Iterable
 
-from console_api import clean
+from console_api import clean, record_open
 
-ACTIVE_STATES = frozenset({"starting", "running", "idle"})
 SELECTION_KEYS = ("model", "effort")
 # A settings request Bead (console_ticket_settings.py): its label and its metadata mark.
 SETTINGS_LABEL = "nogg:settings"
@@ -95,23 +94,6 @@ def models_data(entries: Iterable[dict[str, Any]] | None, redact, scrub_secrets)
     return out
 
 
-def running_sessions(records: Iterable[dict[str, Any]], redact, scrub_secrets) -> list[dict[str, Any]]:
-    """What each running session actually uses, from its record."""
-    out = []
-    for rec in records:
-        if not isinstance(rec, dict) or not rec.get("name") or rec.get("state") not in ACTIVE_STATES:
-            continue
-        out.append({
-            "name": _text(rec.get("name"), redact, scrub_secrets, 120),
-            "harness": _text(rec.get("agent") or "claude", redact, scrub_secrets, 40),
-            "model": _text(rec.get("requested_model"), redact, scrub_secrets, 120),
-            "tier": _text(rec.get("selection_tier"), redact, scrub_secrets, 40),
-            "profile_label": _text("FULL-ACCESS" if rec.get("floor_lifted") else rec.get("profile"),
-                                   redact, scrub_secrets, 80),
-        })
-    return sorted(out, key=lambda item: item["name"] or "")
-
-
 def _mark(bead: dict[str, Any]) -> dict[str, Any] | None:
     meta = bead.get("metadata")
     if isinstance(meta, str):
@@ -132,7 +114,7 @@ def pending_settings(beads: Iterable[dict[str, Any]] | None, records: Iterable[d
         return None
     leads = {}
     for rec in records:
-        if isinstance(rec, dict) and rec.get("role") == "lead" and rec.get("state") in ACTIVE_STATES \
+        if isinstance(rec, dict) and rec.get("role") == "lead" and record_open(rec) \
                 and isinstance(rec.get("bead_id"), str):
             leads.setdefault(rec["bead_id"], rec.get("name"))
     out = []
@@ -170,6 +152,5 @@ def routing_data(*, routing: dict | None, errors: list[str], exists: bool, displ
         "default_backend": _text(default_backend, redact, scrub_secrets, 40) or "tmux",
         "roles": {} if errors else roles_data(routing, redact, scrub_secrets),
         "models": models_data(model_entries, redact, scrub_secrets),
-        "sessions": running_sessions(records, redact, scrub_secrets),
         "pending_settings": pending_settings(settings_beads, records, redact, scrub_secrets),
     }

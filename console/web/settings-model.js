@@ -97,17 +97,6 @@ export function overrideSummary(models) {
   return `${count === 1 ? '1 cell is' : `${count} cells are`} set by a project override (marked "project", with the table's value). The others come from the model table.`;
 }
 
-/** What each running session uses; unrecorded values show as a dash, not a guess. */
-export function sessionRows(sessions) {
-  return asArray(sessions).map((s) => ({
-    name: s?.name ?? '(unnamed)',
-    harness: s?.harness ?? null,
-    model: s?.model ?? '—',
-    tier: s?.tier ?? '—',
-    profile: s?.profile_label ?? '—',
-  }));
-}
-
 /**
  * The rows of "Defaults": a label, the value in force and where it is set, read from the routing
  * answer (harness, backend) and the board answer (`settings`). A value nobody read says so.

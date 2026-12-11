@@ -97,7 +97,7 @@ test('The reader keeps their place: the end follows only a reader at the end', (
 test('An old signal does not head the page', () => {
   const session = { ...example('session').data.session, status: 'working', status_source: 'event' };
   const data = { session, latest_signal: { event: 'blocked', timestamp: '2026-12-08T10:00:00Z', excerpt: 'waiting' }, signal_is_current: false };
-  assert.equal(statusText(session), 'Working · event', 'the headline is the live state alone');
+  assert.equal(statusText({ ...session, state: 'running' }), 'running · working · event', 'the headline is the live state alone');
   const summary = signalSummary(data, NOW, 'UTC');
   assert.equal(summary.before, true);
   assert.equal(summary.time.text, '10:00:00');

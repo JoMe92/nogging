@@ -167,26 +167,27 @@ test('Empty, loading and failed read the same everywhere', () => {
   assert.equal(domEmptyState, emptyState, 'dom.js hands out the shared empty state, so its callers do not change');
 });
 
-const { overviewNodes } = await import('../web/views/overview.js');
+const { agentsNodes } = await import('../web/views/agents.js');
+const { settingsNodes } = await import('../web/views/settings.js');
 const classesOf = (nodes) => new Set(findAll(nodes, () => true).flatMap((n) => n.className.split(/\s+/).filter(Boolean)));
 
-test('The Overview is built from the shared components', () => {
+test('The Agents page is built from the shared components', () => {
   const sessions = { groups: { orchestrator: [], planning: [], loop: [], execution: [
-    { name: 'lead-a', role: 'lead', bead_id: 'SPEC-a', harness: 'claude', backend: 'tmux', status: 'limit', limit_reset_at: null, status_source: 'event', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' },
+    { name: 'lead-a', role: 'lead', bead_id: 'SPEC-a', harness: 'claude', backend: 'tmux', state: 'idle', status: 'limit', limit_reset_at: null, status_source: 'event', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' },
   ] }, unmanaged: [{ harness: 'codex', status: 'idle', working_directory: 'project', terminal_title: HOSTILE }] };
-  const nodes = overviewNodes({ fetched_at: '2026-12-11T12:00:00Z', stale: false, live: false, data: sessions, error: null }, Date.parse('2026-12-11T12:00:00Z'));
+  const nodes = agentsNodes({ fetched_at: '2026-12-11T12:00:00Z', stale: false, live: false, data: sessions, error: null }, Date.parse('2026-12-11T12:00:00Z'));
   const classes = classesOf(nodes);
   for (const name of ['ds-card', 'ds-chip-agent-claude', 'ds-chip-agent-codex', 'ds-chip-status-limit', 'ds-chip-status-idle', 'ds-badge']) assert.ok(classes.has(name), name);
   for (const legacy of ['badge', 'card', 'group-count']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);
   const status = find(nodes, (n) => hasClass(n, 'card-status'));
-  assert.equal(textOf(status), 'Usage limit · event', 'the status line reads as before');
+  assert.equal(textOf(status), 'idle · usage limit', 'the state word first, then its note');
   assert.equal(findAll(nodes, (n) => n.tag === 'img').length, 0, 'a terminal title stays text');
 });
 
-test('A failed or empty Overview and a failed login use the shared states', () => {
-  const failed = overviewNodes({ fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } }, 0);
+test('A failed or empty Agents page and a failed login use the shared states', () => {
+  const failed = agentsNodes({ fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } }, 0);
   assert.ok(hasClass(failed[0], 'ds-state-error'));
-  const empty = overviewNodes({ fetched_at: '2026-12-11T12:00:00Z', stale: false, live: false, data: { groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [] }, error: null }, Date.parse('2026-12-11T12:00:00Z'));
+  const empty = agentsNodes({ fetched_at: '2026-12-11T12:00:00Z', stale: false, live: false, data: { groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [] }, error: null }, Date.parse('2026-12-11T12:00:00Z'));
   assert.ok(empty.some((n) => hasClass(n, 'ds-state-empty')));
 });
 
@@ -202,4 +203,13 @@ test('A live field changes its problem and counter in place', () => {
   setField(node, { problem: '' });
   assert.ok(!hasClass(node, 'ds-field-invalid') && hasClass(node, 'filter'));
   assert.equal(textOf(find(node, (n) => n.getAttribute('id') === 'f-counter')), '9 / 3', 'a counter left out stays');
+});
+
+test('Settings lists no session', () => {
+  const answer = { fetched_at: '2026-12-11T12:00:00Z', stale: false, data: { routing_file: { status: 'absent' }, default_harness: 'claude',
+    default_backend: 'tmux', roles: {}, models: {}, sessions: [{ name: 'lead-secret-name', harness: 'claude' }], pending_settings: [] }, error: null };
+  const nodes = settingsNodes('routing', answer, Date.parse('2026-12-11T12:00:00Z'));
+  const text = findAll(nodes, () => true).map((n) => textOf(n)).join(' ');
+  assert.doesNotMatch(text, /lead-secret-name|running session/i);
+  assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 0, 'no session table');
 });
