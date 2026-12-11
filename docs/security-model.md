@@ -475,6 +475,10 @@ changes state. `nogg api attention` derives its list from local state on every r
 no provider probe and no agent, and returns no owner, author, address or token; every string in it is
 shown as text, and a link is followed only when it is a Console address.
 
+The Graph page is read-only as well: `nogg api graph` reads Beads once through `bd --readonly`, and
+its route answers `GET` and `HEAD` only. A node carries no person: no owner, assignee, creator,
+description or note, and its title passes the redactor and the secret scrubber.
+
 Who can do what:
 
 | Who | Login link, network bind, always-on service |

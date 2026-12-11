@@ -18,10 +18,11 @@ Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh in
    Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
    (Network, Service).
-4. Follow the work as tickets: the Board and Roadmap list every Bead and change, a ticket's
+4. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
+   them, a ticket's
    detail view hands it to a planner, releases its plan to Leads and shows their pull
-   requests, CI state, summaries and screenshots (Board, Roadmap, Ticket, Actions, Planning a
-   ticket, Releasing a plan, Results).
+   requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
+   Planning a ticket, Releasing a plan, Results).
 
 The Console needs Node.js 18 or newer and nothing else: `init` and `update` install
 `console/` with the rest of Nogging, and no `npm install` is needed.
@@ -411,6 +412,39 @@ blocking it. The Roadmap only shows; it has no control. It uses the shared cards
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
 Repository text is shown as text like every other string.
+
+## Graph
+
+The Graph (`#/graph`, after Roadmap in the navigation) is a 2D map of the whole Beads graph, from
+`nogg api graph`. It opens on the changes: each change is one card with its open and closed counts,
+next to a "Tickets" card for the human tickets and an "Other" card per issue type for the rest, and
+arrows between cards show that Beads of one wait on Beads of another. The cards are in reading
+order, left to right and then the next row, by the creation of their first Bead, so reading across
+the map follows the history. Activating a card (a click, a tap, Enter or Space) opens the change into
+its Beads: each Bead sits one column after the deepest Bead of the change it waits on, and its edges
+are drawn by type (`blocks` solid, `parent-child` dashed, `discovered-from` and `related` dotted).
+"Back to all changes" closes it. The positions come from the server and stay put across refreshes.
+
+Drag to pan, and zoom with the wheel, a pinch or the "+", "−" and "Fit" buttons. Every card and
+Bead is focusable and named by its id and title (a card by its name and counts). Enter on a Bead, or
+a click, opens its panel beside the map (a sheet at the bottom on a phone): its title, status, kind,
+change, task, type, priority, creation and close time, the Beads it depends on and the Beads that
+need it as links within the map, and a link to its ticket page. Escape or "Close" closes the panel.
+`#/graph/<id>` opens the map on that Bead's change with its panel. When Beads holds more than 5000
+Beads the page says how many it shows: the open ones first, then the newest.
+
+The map is hand-written SVG built through the Console's one DOM helper, with the layout computed once
+by `nogg api graph`. A graph library (Cytoscape.js, sigma.js, d3, ELK.js, vis-network) would add a
+vendored file of 30 KB to 1.4 MB under the strict content security policy, most of them draw on a
+canvas that a screen reader cannot read, and d3 would lay the graph out again in every browser;
+3D and canvas carry no data the order of work needs and are harder to use on a phone or by keyboard.
+SVG draws today's ~800 Beads and the default view of ~30 cards easily; a canvas layer is a later
+decision should a view pass about 3000 visible nodes. Every label enters as text, and the colours
+come from the design tokens by class, with no inline style.
+
+The Graph only shows; it has no control that changes anything. The page asks every 60 seconds while
+it is open; the Console reads `nogg api graph` at most once every 60 seconds, from one refresher, only
+while a browser looked within the last 5 minutes.
 
 ## Ticket
 

@@ -11,6 +11,13 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Console has a Graph page (`#/graph`, after Roadmap): a 2D map of the whole Beads graph,
+  drawn as SVG with no library. It opens on the changes as cards with their open and closed counts,
+  opens a change into its Beads in a layered layout, pans, zooms and pinches, and every node is
+  reachable by keyboard with a panel of its fields, its edges and a link to its ticket. The new
+  read-only `nogg api graph` returns the nodes (no person, titles cut to 120 characters), the typed
+  edges, the clusters and a deterministic layout, cut to 5000 nodes with `truncated` and `total`.
+  (SPEC-ofxl)
 - The Product Owner requests a model or effort change for one tier and harness from the
   Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
   value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead

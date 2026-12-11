@@ -131,6 +131,7 @@ test('A node is reached by keyboard', () => {
   }
   const edge = find(panel, (n) => n.tag === 'a' && textOf(n) === 'SPEC-a');
   assert.equal(edge.getAttribute('href'), '#/graph/SPEC-a', 'an edge is a link to the other Bead');
+  assert.deepEqual(parseRoute(edge.getAttribute('href')), { view: 'graph', params: { node: 'SPEC-a' } });
   panel.listeners.keydown[0]({ key: 'Escape' });
   assert.equal(panelOfPage(made), null, 'Escape closes it');
 });

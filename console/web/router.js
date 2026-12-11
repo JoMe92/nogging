@@ -5,6 +5,7 @@
 //   #/agents        settings {page: routing}
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
 //   #/board         board           #/roadmap       roadmap
+//   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; not in NAV)
 // parseRoute() is pure, so the routing table is tested without a browser.
 
@@ -14,6 +15,7 @@ export const NAV = Object.freeze([
   { view: 'overview', label: 'Overview', href: '#/overview' },
   { view: 'board', label: 'Board', href: '#/board' },
   { view: 'roadmap', label: 'Roadmap', href: '#/roadmap' },
+  { view: 'graph', label: 'Graph', href: '#/graph' },
   { view: 'settings', label: 'Settings', href: '#/settings' },
 ]);
 
@@ -41,6 +43,15 @@ const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
 const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
+/** A path part decoded, or '' when it is not valid percent-encoding. */
+function decoded(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return '';
+  }
+}
+
 /**
  * @param {string} hash the location's fragment, with or without its leading `#`
  * @returns {{view: string, params: Record<string, string>}}
@@ -62,15 +73,16 @@ export function parseRoute(hash) {
   if (path === '/board') return { view: 'board', params: {} };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
   if (path === '/design') return { view: 'design', params: {} };
+  if (path === '/graph') return { view: 'graph', params: {} };
   const ticket = /^\/ticket\/(.+)$/.exec(path);
   if (ticket) {
-    let id;
-    try {
-      id = decodeURIComponent(ticket[1]);
-    } catch {
-      id = '';
-    }
+    const id = decoded(ticket[1]);
     if (BEAD_ID.test(id)) return { view: 'ticket', params: { id } };
+  }
+  const node = /^\/graph\/(.+)$/.exec(path);
+  if (node) {
+    const id = decoded(node[1]);
+    if (BEAD_ID.test(id)) return { view: 'graph', params: { node: id } };
   }
   const session = /^\/session\/(.+)$/.exec(path);
   if (session) {
