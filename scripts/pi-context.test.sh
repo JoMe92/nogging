@@ -4,7 +4,10 @@
 # 1. small (Node): .pi/extensions/nogging-context.ts primes Beads at start, after
 #    compaction and after a reload, appends path rules, bounds `bd prime` and is
 #    inert where it must be (scripts/pi-context.test.mjs, fake pi and stub bd).
-# 2. medium (stub pi): scripts/session-launch loads the context extension after
+# 2. small: every SKILL.md the installer ships under .agents/skills carries the
+#    frontmatter Pi needs to load it (name pattern, description), and the check
+#    fails on a throwaway invalid SKILL.md.
+# 3. medium (stub pi): scripts/session-launch loads the context extension after
 #    the lifecycle extension and only warns when it is missing.
 #
 # Offline: no real pi, bd, model or network. Like floor-parity.test.sh, the Node
@@ -45,7 +48,67 @@ else
   fi
 fi
 
-# --- 2. the launcher loads it -------------------------------------------------
+# --- 2. the shipped skills load in Pi -----------------------------------------
+# Pi loads a SKILL.md only with a frontmatter description, and its name must be
+# lowercase letters, digits and single hyphens, at most 64 characters (Pi's
+# docs/skills.md, the Agent Skills specification). Prints one line per problem.
+check_skills() {
+  python3 - "$@" <<'PY'
+import re, sys
+from pathlib import Path
+
+NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+problems, seen = [], 0
+for top in map(Path, sys.argv[1:]):
+    for skill in sorted(top.rglob("SKILL.md")):
+        seen += 1
+        lines = skill.read_text(encoding="utf-8").splitlines()
+        end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), None) \
+            if lines and lines[0].strip() == "---" else None
+        if end is None:
+            problems.append(f"{skill}: no frontmatter"); continue
+        fields = {}
+        for line in lines[1:end]:
+            m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
+            if m: fields[m.group(1)] = m.group(2).strip().strip("'\"")
+        name, description = fields.get("name", ""), fields.get("description", "")
+        if not NAME.match(name) or len(name) > 64:
+            problems.append(f"{skill}: name {name!r} is not lowercase letters, digits and single hyphens of at most 64")
+        if not description:
+            problems.append(f"{skill}: description is missing")
+        elif len(description) > 1024:
+            problems.append(f"{skill}: description is longer than 1024 characters")
+for p in problems:
+    print(p)
+if not seen:
+    print("no SKILL.md found")
+sys.exit(1 if problems or not seen else 0)
+PY
+}
+
+# The installer's .agents/skills is the union of these sources (bin/lib/manifest.js:
+# verbatimDirs and the lean-ceremony skills).
+if out=$(check_skills "$root/.agents/skills" "$root/templates/antigravity/skills" "$root/templates/skills"); then
+  ok "every shipped SKILL.md carries the frontmatter Pi accepts"
+else
+  bad "a shipped SKILL.md is not valid for Pi: $out"
+fi
+mkdir -p "$work/skills/good" "$work/skills/broken" "$work/skills/badname"
+printf -- '---\nname: good\ndescription: Fine.\n---\nbody\n' >"$work/skills/good/SKILL.md"
+printf -- '---\nname: broken\n---\nbody\n' >"$work/skills/broken/SKILL.md"
+if out=$(check_skills "$work/skills"); then
+  bad "a SKILL.md without a description passed the check"
+else
+  [[ $out == *"skills/broken/SKILL.md: description is missing"* ]] \
+    && ok "a SKILL.md without a description fails, naming that file" \
+    || bad "the check did not name the broken file: $out"
+fi
+rm -r "$work/skills/broken"
+printf -- '---\nname: Bad_Name\ndescription: x\n---\n' >"$work/skills/badname/SKILL.md"
+out=$(check_skills "$work/skills") && bad "a SKILL.md with an invalid name passed" \
+  || { [[ $out == *"badname/SKILL.md: name 'Bad_Name'"* ]] && ok "an invalid skill name fails" || bad "invalid name not named: $out"; }
+
+# --- 3. the launcher loads it -------------------------------------------------
 mkdir -p "$work/bin"
 cat >"$work/bin/pi" <<'STUB'
 #!/usr/bin/env python3

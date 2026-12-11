@@ -173,6 +173,17 @@ set to another runtime) and in a specialist child. It keeps no process-global
 running `bd prime` in `session_shutdown`, so after `/reload` exactly one priming
 is active. A missing file only warns at launch: the session then runs unprimed.
 
+## Skills
+
+Pi discovers the skills the installer ships under `.agents/skills/` (and
+`.pi/skills/`), from the working directory up to the repository root, but only
+in a trusted project. A supervised launch passes `--approve`, which counts as
+trust for that run; a Pi you start yourself needs `/trust` once. Pi lists each
+skill's name and description to the model and loads the full `SKILL.md` when a
+task fits; `/skill:<name>` loads one on demand. `.claude/skills/` is not
+discovered by Pi. Pi skips a `SKILL.md` without a description or with an invalid
+name, so `scripts/pi-context.test.sh` checks every shipped skill's frontmatter.
+
 ## The guard extension — `.pi/extensions/nogging-guard.ts`
 
 Pi extensions can intercept the `tool_call` event before a tool runs — the
@@ -264,9 +275,6 @@ are reported back to the Lead Agent as discoveries.
   for Pi is floor-only, not network- or filesystem-isolated.
 - **No Pi CI job** — there is none, and none is needed: the mechanical CI
   subset (`invariants`, `acceptance`) is already agent-neutral.
-- **Skills auto-discovery is not verified for Pi.** Codex's
-  `.agents/skills/**/SKILL.md` auto-loading was confirmed hands-on, but the
-  equivalent for Pi was not checked and should not be assumed until it is.
 
 ## Agent notes
 
