@@ -15,7 +15,7 @@ export const API_VERSION = 1;
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket']);
-export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings']);
 
 /** The one verb that returns file bytes may print this much: a 5 MiB screenshot, base64 encoded. */
 export const EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
@@ -117,7 +117,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * The one write call: `nogg ticket <verb> <args>` with its own timeout (300 s) and
    * output cap (256 KiB). Resolves with the envelope's `data`, rejects with a NoggError that
    * carries the verb's error code (`not_allowed`, `bad_grant`, ...) or one of the client's own.
-   * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework'} verb
+   * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework' | 'settings'} verb
    * @param {string[]} args
    * @returns {Promise<unknown>}
    */

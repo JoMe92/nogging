@@ -34,7 +34,7 @@ test('Only two command words are started', async () => {
   const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
   assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
   // Each console-board-actions task adds its own verbs; `link` is never among them.
-  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework']);
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings']);
   assert.ok(!TICKET_VERBS.includes('link'));
   // Every spawn() names nogg with the checked command word, or systemctl for the service.
   const text = read(join(CONSOLE_DIR, 'server', 'nogg-client.js'));

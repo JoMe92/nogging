@@ -23,11 +23,18 @@ def identity(value):
     return value
 
 
-def build(routing=None, errors=(), exists=False, entries=None, records=(), location="/repo/.nogging/agent-routing.json"):
+def build(routing=None, errors=(), exists=False, entries=None, records=(), location="/repo/.nogging/agent-routing.json",
+          settings_beads=None):
     return view.routing_data(
         routing=routing, errors=list(errors), exists=exists, display_path=".nogging/agent-routing.json",
         location=location, default_harness="claude", default_backend="tmux", model_entries=entries,
-        records=records, redact=identity, scrub_secrets=identity)
+        records=records, redact=identity, scrub_secrets=identity, settings_beads=settings_beads)
+
+
+def settings_bead(identifier, status="open", mark=None, labels=("nogg:settings",)):
+    mark = mark if mark is not None else {"tier": "routine", "agent": "claude", "model": None, "effort": "low"}
+    return {"id": identifier, "status": status, "labels": list(labels), "metadata": {"nogg_settings": mark},
+            "owner": "someone@example.org", "description": "not shown"}
 
 
 def load(text):
@@ -121,12 +128,34 @@ class RoutingViewTests(unittest.TestCase):
         self.assertEqual(data["sessions"][0]["model"], "tok-[redacted]")
         self.assertNotIn("\x1b", data["sessions"][0]["name"])
 
+    def test_pending_settings_requests_are_listed(self):
+        records = [{"name": "lead-spec-st01", "role": "lead", "bead_id": "SPEC-st01", "state": "running"},
+                   {"name": "old-lead", "role": "lead", "bead_id": "SPEC-st02", "state": "stopped"}]
+        beads = [settings_bead("SPEC-st01"),
+                 settings_bead("SPEC-st02", status="in_progress",
+                               mark={"tier": "complex", "agent": "codex", "model": "gpt-6-luna", "effort": None}),
+                 settings_bead("SPEC-st03", status="closed"), settings_bead("SPEC-st04", labels=()),
+                 {**settings_bead("SPEC-st05"), "metadata": json.dumps({"nogg_settings": {"tier": "standard"}})}]
+        data = build(records=records, settings_beads=beads)
+        self.assertEqual(data["pending_settings"][0], {"id": "SPEC-st01", "tier": "routine", "agent": "claude",
+                                                       "model": None, "effort": "low", "status": "open",
+                                                       "lead": "lead-spec-st01"})
+        self.assertEqual([item["id"] for item in data["pending_settings"]], ["SPEC-st01", "SPEC-st02", "SPEC-st05"])
+        self.assertIsNone(data["pending_settings"][1]["lead"])
+        self.assertEqual(data["pending_settings"][2]["tier"], "standard")
+
+    def test_unread_settings_beads_are_not_an_empty_list(self):
+        self.assertIsNone(build()["pending_settings"])
+        self.assertEqual(build(settings_beads=[])["pending_settings"], [])
+
     def test_document_and_example_satisfy_the_schema(self):
         from console_api_test import validate_subset
         root = LIB.parents[1] / "schemas/console-api/v1"
         schema = json.loads((root / "routing.schema.json").read_text())
         routing, _, _ = load(json.dumps({"schema_version": 1, "roles": {"lead": [{"agent": "claude"}]}}))
         value = api.envelope(build(routing, exists=True, records=[{"name": "n", "state": "running"}]), now=NOW)
+        self.assertTrue(validate_subset(value, schema, schema))
+        value = api.envelope(build(routing, exists=True, settings_beads=[settings_bead("SPEC-st01")]), now=NOW)
         self.assertTrue(validate_subset(value, schema, schema))
         example = json.loads((root / "examples/routing.json").read_text())
         self.assertTrue(validate_subset(example, schema, schema))

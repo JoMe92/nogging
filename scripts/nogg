@@ -6107,11 +6107,18 @@ def console_routing_data(api, records, signals):
         default_harness = resolve_agent(None)
     except RuntimeError:
         default_harness = str(scfg("session_agent", "claude"))
+    # The open settings requests (TASK-CSP-003), read-only with Dolt auto-start off; a failed read
+    # is None, never an empty list.
+    try:
+        settings_beads = _ticket_bd_json("list", "--label", routing_view.SETTINGS_LABEL, "--status", "all",
+                                         "--limit", "0")
+    except Exception:
+        settings_beads = None
     return routing_view.routing_data(
         routing=loaded, errors=errors, exists=location.exists(), display_path=display,
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
-        records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
+        records=records, redact=redact, scrub_secrets=signals.scrub_secrets, settings_beads=settings_beads)
 def console_ticket_sources(api, records, signals, now_fn):
     """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
     ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
@@ -6348,7 +6355,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework|settings`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6397,6 +6404,8 @@ def console_ticket_command(args):
             data = console_ticket_review(args, claimed.get("doc"), via, now_fn)
         elif args.verb == "rework":
             data = console_ticket_rework(args.ticket, via, now_fn)
+        elif args.verb == "settings":
+            data = console_ticket_settings(args, claimed.get("doc"), via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6765,6 +6774,58 @@ def console_ticket_rework(ticket, via, now_fn):
                                              PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket),
                                              PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock"))
     return review.rework_ticket(read_facts, effects, redact=scrub)
+
+
+def console_ticket_settings(args, grant, via, now_fn):
+    """`nogg ticket settings` behind the gate (console-settings-and-polish Decision 3): the fields
+    from the grant (a command-line field must equal it) or the operator's flags, checked against
+    the `tier_overrides` rules; then, under the settings lock (and, for a Lead, the checkout-wide
+    release lock), one Beads read of the settings Beads and at most one settings Bead (its
+    description only through a private file) and one Lead on it within `console.max_leads`,
+    through this checkout's own `scripts/nogg session launch|kickoff`. Nothing here writes
+    `.nogging/config.json`, the model table, Git or docs/acceptance/."""
+    import console_ticket as ct
+    import console_ticket_settings as cs
+    import secrets
+    fields = cs.bind(grant, args, lambda: f"operator-{secrets.token_hex(12)}")
+    try:
+        request = cs.check_request(fields, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
+    except cs.Refused as refused:
+        # A `bad_setting` names the field and the rule, never the rejected value; the message also
+        # passes the shared scrub, so the Console's error body never echoes a rejected input.
+        import session_signals as signals
+        refused.message = (signals.clean_excerpt(refused.message, redact, limit=300)
+                           or "the request breaks a settings rule")
+        raise
+    actor = _ticket_actor(via)
+    run = lambda command: _ticket_bd(*command)
+    def read_facts():
+        current = [rec for _, rec in session_records(canonical_sessions_dir())]
+        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
+        live_names = set()
+        if leads and request.start_lead:
+            # Fail closed, as a release does: unknown liveness holds its Bead and its room.
+            found, unknown = session_liveness(leads)
+            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
+        console = CFG.get("console")
+        return cs.SettingsFacts(
+            overrides=CFG.get("tier_overrides", {}),
+            beads=_ticket_bd_json("list", "--label", cs.SETTINGS_LABEL, "--status", "all", "--limit", "0"),
+            records=current, via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
+    def exclusive(start_lead):
+        locks = [PLANNING_LOCKS / "tickets" / "settings.lock"]
+        if start_lead:
+            locks.append(PLANNING_LOCKS / "tickets" / "release.lock")
+        return ct.exclusive_files(*locks)
+    effects = cs.SettingsEffects(
+        create=cs.bd_create(actor, run),
+        note=lambda bead, text: _ticket_bd_write(bead, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
+        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
+        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
+                                                        ct.KICKOFF_TIMEOUT).code == 0,
+        exclusive=exclusive)
+    return cs.request_settings(request, read_facts, effects)
 
 
 def console_ticket_link(ticket, change, via, session):
@@ -14494,6 +14555,16 @@ def main():
                                     "(the operator or a Console grant)")
     trework.add_argument("ticket")
     trework.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tsettings = ticket_sub.add_parser("settings", help="request a model or effort change for one tier and harness "
+                                      "as one settings Bead (the operator or a Console grant)")
+    tsettings.add_argument("--tier", default=None, help="routine, standard or complex")
+    tsettings.add_argument("--agent", default=None, help="claude or codex")
+    tsettings.add_argument("--model", default=None, help="a model name, or `table` to use the table's again")
+    tsettings.add_argument("--effort", default=None, help="an effort of the agent, or `table` to use the table's again")
+    tsettings.add_argument("--start-lead", dest="start_lead", action="store_true",
+                           help="also start one Lead on the settings Bead within console.max_leads")
+    tsettings.add_argument("--key", default=None, help="an idempotency key")
+    tsettings.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")

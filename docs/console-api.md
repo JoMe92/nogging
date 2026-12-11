@@ -152,6 +152,11 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
 - `sessions`: for each running session (`starting`, `running`, `idle`) its `name`, `harness`,
   `model` (the recorded requested model), `tier` and `profile_label` (`FULL-ACCESS` when the
   permission floor is lifted), straight from its record.
+- `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but
+  `closed`, made by `nogg ticket settings`), each with its `id`, the requested `tier`, `agent`,
+  `model` and `effort` (a value, `table` for the table default, or null when not changed),
+  `status`, and `lead`, the name of a live Lead session on the Bead (null when none). Beads is read
+  with `bd --readonly --sandbox`; when it does not answer the field is null, never an empty list.
 
 Every string is redacted, scrubbed and stripped of control characters. See
 `schemas/console-api/v1/routing.schema.json` and the example beside it.
