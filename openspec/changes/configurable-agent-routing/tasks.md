@@ -67,7 +67,7 @@
 
 ## 4. Preview and cross-references (feat/)
 
-- [ ] TASK-RTG-004 [standard] nogg route preview, read-only admission and models cross-reference.
+- [x] TASK-RTG-004 [standard] nogg route preview, read-only admission and models cross-reference.
   Per design Decision 8 and the preview requirement: add a read-only "would
   admit" check to scripts/nogg_usage.py that evaluates observe() against the
   current reservations without writing the ledger. Add `nogg route` (no

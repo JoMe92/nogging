@@ -60,6 +60,14 @@ with tempfile.TemporaryDirectory() as temp:
     gate = ledger.admit(report(), cfg, 5)
     token = gate['reservation_id']
     assert ledger.admit(report(), cfg, 5)['decision'] == 'denied'
+    # would_admit decides over the same reservations and writes nothing (nogg route).
+    before = (root / 'ledger.json').read_bytes(), sorted(p.name for p in root.iterdir())
+    preview = ledger.would_admit(report(), cfg, 5)
+    assert preview['decision'] == 'denied' and 'reservation_id' not in preview, preview
+    assert before == ((root / 'ledger.json').read_bytes(), sorted(p.name for p in root.iterdir()))
+    fresh = u.Reservations(Path(temp) / 'never-written')
+    assert fresh.would_admit(report(), cfg, 5)['decision'] == 'admitted'
+    assert not (Path(temp) / 'never-written').exists(), 'a preview creates no ledger directory'
     # A short reset releases only the short bucket, never the weekly bucket.
     rolled = report()
     rolled['windows'][0]['resets_at'] = '2030-01-02T00:00:00Z'

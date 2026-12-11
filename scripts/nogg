@@ -4311,6 +4311,24 @@ def model_selection_entry(table, agent, tier, overrides=None):
             effort_source = "project"
     return {"agent": agent, "tier": tier, "model": entry["model"], "effort": effort,
             "effort_source": effort_source, "table_effort": table_effort}
+def model_routes(agent, tier):
+    """Routing entries that override `agent` at `tier` with their own `models`
+    selection, for the `models` cross-reference. A missing or invalid routing file
+    names none: `route check` is where its errors surface."""
+    try:
+        routing, errors = load_agent_routing()
+        location = agent_routing_path()
+    except RuntimeError:
+        return []
+    if errors:
+        return []
+    wanted = agent_routing_module().normalize_agent(agent)
+    return [{"role": role, "index": index, "backend": entry.get("backend"),
+             "model": selection.get("model"), "effort": selection.get("effort"), "file": str(location)}
+            for role, items in routing.items() for index, entry in enumerate(items, 1)
+            if entry["agent"] == wanted and tier in (entry.get("tiers") or MODEL_SELECTION_TIERS)
+            for selection in [(entry.get("models") or {}).get(tier)] if selection]
+
 def models_cmd(action, agent, tier, as_json, path=None):
     """`nogg models [check] [--agent A] [--tier T] [--json]`: print the table,
     a filtered view or one lookup; `check` only validates. Read-only, no probe."""
@@ -4332,9 +4350,11 @@ def models_cmd(action, agent, tier, as_json, path=None):
     agents = [agent] if agent else list(MODEL_SELECTION_AGENTS)
     tiers = [tier] if tier else list(MODEL_SELECTION_TIERS)
     entries = [model_selection_entry(table, a, t, overrides) for t in tiers for a in agents]
+    if agent and tier:
+        routes = model_routes(agent, tier)
     if as_json:
         if agent and tier:
-            print(json.dumps(entries[0], indent=2))
+            print(json.dumps({**entries[0], "routes": routes}, indent=2))
         elif not agent and not tier:
             print(json.dumps(table, indent=2))
         else:
@@ -4350,6 +4370,10 @@ def models_cmd(action, agent, tier, as_json, path=None):
         if e["effort_source"] == "project":
             effort += f" (project; table {e['table_effort']})"
         print(f"{e['tier']:<9} {e['agent']:<12} model={e['model']}{effort}")
+    for route in (routes if agent and tier else ()):
+        print(f"  route {route['role']}#{route['index']} overrides {agent} {tier}: "
+              f"model={route['model'] or '(table)'} effort={route['effort'] or '(table)'} "
+              f"[{route['file']}]")
     if not agent and not tier:
         for t in MODEL_SELECTION_TIERS:
             print(f"  {t}: {table['tiers'][t]['summary']}")
@@ -4396,6 +4420,63 @@ def load_agent_routing(path=None):
         location, main_checkout=location.parent,
         validate_model=validate_model_name, efforts_by_agent=MODEL_SELECTION_EFFORTS,
         tiers=MODEL_SELECTION_TIERS)
+
+ROUTE_PREVIEW_NOTICE = ("preview only: another launch can take the headroom first, "
+                        "and only the launch decides")
+
+def route_preview(args):
+    """`nogg route --role R ...`: the launch's routing decision through the same
+    probes, read-only. It writes no record, log, worktree, trust, settings or
+    reservation, and exits as the launch would (0, 75, 1)."""
+    role = args.role
+    def document(route=None, refused=None):
+        block = (route or {}).get("block") or getattr(refused, "block", None)
+        selection = (route or {}).get("selection")
+        chosen = block and block["chosen"]
+        if chosen:
+            chosen = {"index": chosen["index"], "agent": chosen["agent"],
+                      "backend": (route or {}).get("backend") or choose_launch_backend(
+                          False, None, CFG.get("session_backend", "tmux"))}
+        return {"preview": True, "notice": ROUTE_PREVIEW_NOTICE, "role": role,
+                "mode": block["mode"] if block else "unrouted", "file": block and block["file"],
+                "tier": args.tier, "chosen": chosen or None,
+                "skipped": block["skipped"] if block else [],
+                "skip_agents": block["skip_agents"] if block else list(args.skip_agent),
+                "selection": selection and {key: selection[key] for key in
+                                            ("model", "model_source", "effort", "effort_source")},
+                "usage": ((route or {}).get("gate") or {}).get("decision"),
+                "refusal": str(refused) if refused else None}
+    try:
+        route = route_launch(
+            role, args.agent, args.skip_agent, backend=args.backend, tier=args.tier, model=None,
+            effort=None, resume=None, profile=args.profile, prompt=None, full_access=args.full_access,
+            bead=args.bead, agent_state=(), planning_id=args.planning_id, description=args.description,
+            complexity=None, ignore_usage_gate=False, preview=True)
+    except RuntimeError as exc:   # UsageGateDenied is one: the launch's exit 75
+        if not args.json:
+            print(ROUTE_PREVIEW_NOTICE)
+            raise
+        print(json.dumps(document(refused=exc), indent=2))
+        raise SystemExit(75 if isinstance(exc, UsageGateDenied) else 1)
+    doc = document(route)
+    if args.json:
+        print(json.dumps(doc, indent=2))
+        return
+    print(f"route preview for {role}: {doc['mode']}" + (f" ({doc['file']})" if doc["file"] else ""))
+    chosen, selection = doc["chosen"], doc["selection"]
+    if chosen is None:
+        print(f"  no routing list for {role}: the launch uses its own agent selection")
+    else:
+        where = f"#{chosen['index']} " if chosen["index"] else "(off-list) "
+        line = f"  chosen: {where}{chosen['agent']}/{chosen['backend']}"
+        if selection:
+            line += (f" model={selection['model'] or '(runtime default)'} ({selection['model_source']})"
+                     f" effort={selection['effort'] or '(agent default)'} ({selection['effort_source']})")
+        print(line)
+    for item in doc["skipped"]:
+        print(f"  skipped: #{item['index']} {item['agent']}/{item['backend']}: "
+              f"{item['reason']} ({item['detail']})")
+    print(ROUTE_PREVIEW_NOTICE)
 
 def route_cmd(action, path=None):
     """`nogg route [check]`: validate the routing file, or list every role's
@@ -6893,7 +6974,8 @@ def usage_gate_config():
         return usage_module().gate_config(CFG.get("usage_gate"))
     except ValueError as exc:
         raise RuntimeError(f"invalid usage_gate in .nogging/config.json: {exc}; launch refused") from exc
-def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider=None, on_unknown=None):
+def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider=None, on_unknown=None,
+                         preview=False):
     """Admit or refuse a launch against the `usage_gate` config.
 
     Returns the decision recorded on the session. The config is validated for
@@ -6903,7 +6985,9 @@ def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider
     continues, or is denied with `on_unknown: "deny"`; a routing entry's own
     `on_unknown` replaces the configured one. `--ignore-usage-gate` skips
     observation and is recorded. Same-host reservations of running launches are
-    serialized through the same-host reservation ledger."""
+    serialized through the same-host reservation ledger. A `preview` (`nogg route`)
+    observes without probing and asks the ledger what it would admit; it reserves
+    nothing and writes nothing."""
     usage = usage_module()
     describe_denial, launch_estimate, observe = (
         usage.describe_denial, usage.launch_estimate, usage.observe)
@@ -6924,9 +7008,9 @@ def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider
         print("warning: --ignore-usage-gate: launching without usage admission; "
               "this is recorded on the session", file=sys.stderr)
         return {"decision": "ignored", **estimate}
-    obs = observe(agent, config, model=model, provider=provider)
+    obs = observe(agent, config, model=model, provider=provider, probe=False if preview else None)
     ledger = usage.Reservations()
-    gate = ledger.admit(obs, config, estimate["estimate_percent"])
+    gate = (ledger.would_admit if preview else ledger.admit)(obs, config, estimate["estimate_percent"])
     token = gate.get("reservation_id")
     if token:
         # Any failure between admission and a live session returns headroom,
@@ -7457,11 +7541,12 @@ def launch_selection(agent, spec, model, effort, tier_selection):
             reasoning_effort = tier_effort
             reasoning_effort_source = tier_reasoning_source
     return selected_model, model_source, reasoning_effort, reasoning_effort_source
-def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, on_unknown=None):
+def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, on_unknown=None,
+                       preview=False):
     """Usage admission; a ledger this caller cannot write is a launch refusal."""
     try:
         return usage_gate_admission(role_meta, agent, records, ignore, model=model, provider=provider,
-                                    on_unknown=on_unknown)
+                                    on_unknown=on_unknown, preview=preview)
     except OSError as exc:
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
@@ -7523,7 +7608,7 @@ def routing_preconditions(role_meta, bead, agent_state, planning_id, description
     return state
 def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resume, profile, prompt,
                  full_access, bead, agent_state, planning_id, description, complexity,
-                 ignore_usage_gate):
+                 ignore_usage_gate, preview=False):
     """The agent routing decision of one launch (design Decisions 4-6), made before
     any side effect, or None when the role has no list.
 
@@ -7537,7 +7622,9 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
     takes no `models` and, without an explicit value, no `allow`; any other resume
     resolves like a cold launch, so a Codex resume stays inside `allow`. An agent the
     list does not name launches as without routing (`off-list`). Only the chosen
-    entry's admission reserves: it is the last check."""
+    entry's admission reserves: it is the last check. A `preview` (`nogg route`) runs
+    the same decision with a read-only admission that reserves nothing; a refusal that
+    skipped every entry carries the decision as `.block`."""
     lists = {} if role in UNROUTED_ROLES else launch_routing_lists()
     role_meta = normalize_role(role)[0] if lists else None
     key = role_meta and role_meta.split(":", 1)[0]
@@ -7619,6 +7706,7 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
         try:
             gate = admit_launch_usage(role_meta, entry["agent"], records, ignore_usage_gate,
                                       selection["model"], on_unknown=entry.get("on_unknown"),
+                                      preview=preview,
                                       provider=entry_spec("pi").get("provider") if entry["agent"] == "pi" else None)
         except UsageGateDenied as exc:
             if pinned:
@@ -7650,8 +7738,11 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
         if decision["exit_code"] == mod.EXIT_USAGE_WAIT:
             if decision["retry_at"]:
                 lines.append(f"retry after {decision['retry_at']}")
-            raise UsageGateDenied("\n".join(lines + ["launch refused"]))
-        raise RuntimeError("\n".join(lines + ["launch refused"]))
+            refused = UsageGateDenied("\n".join(lines + ["launch refused"]))
+        else:
+            refused = RuntimeError("\n".join(lines + ["launch refused"]))
+        refused.block = block
+        raise refused
     block["chosen"] = {"index": index or chosen["index"], "agent": chosen["agent"]}
     selection = chosen["selection"]
     return {"agent": chosen["agent"], "backend": chosen["backend"], "block": block,
@@ -14370,6 +14461,16 @@ def main():
         help="inspect the agent routing file (no live probe; the launch decides)")
     rt.add_argument("action", nargs="?", choices=("check",),
         help="validate the routing file and exit non-zero on error")
+    rt.add_argument("--role", help="preview this role's launch decision read-only (exit 0, 75 or 1 "
+                                   "as the launch would); without it, list every role's entries")
+    rt.add_argument("--bead"); rt.add_argument("--tier")
+    rt.add_argument("--skip-agent", action="append", default=[],
+                    choices=("claude", "codex", "pi", "antigravity", "agy"))
+    rt.add_argument("--agent", choices=("claude", "codex", "pi", "antigravity", "agy"))
+    rt.add_argument("--backend"); rt.add_argument("--profile")
+    rt.add_argument("--planning-id"); rt.add_argument("--description")
+    rt.add_argument("--full-access", action="store_true")
+    rt.add_argument("--json", action="store_true", help="machine-readable preview (needs --role)")
     wt = sub.add_parser("worktree", help="allocate and safely manage isolated agent worktrees")
     wtsub = wt.add_subparsers(dest="worktree_command", required=True)
     wtp = wtsub.add_parser("plan", help="allocate a planning worktree from updated origin/develop")
@@ -14698,7 +14799,16 @@ def main():
             pi_ext_run(args.action, args.name)
     elif args.command == "session-hooks": session_hooks(args.action)
     elif args.command == "models": models_cmd(args.action, args.agent, args.tier, args.json)
-    elif args.command == "route": route_cmd(args.action)
+    elif args.command == "route":
+        if args.role is not None:
+            if args.action:
+                rt.error("route check takes no --role or launch options")
+            route_preview(args)
+        else:
+            if args.json or any((args.bead, args.tier, args.skip_agent, args.agent, args.backend,
+                                 args.profile, args.planning_id, args.description, args.full_access)):
+                rt.error("launch options and --json need --role")
+            route_cmd(args.action)
     elif args.command == "worktree":
         if args.worktree_command == "plan": planning_worktree(args.planning_id, args.description, args.path)
         elif args.worktree_command == "implement": implementation_worktree(args.bead_id, args.branch, args.path)
