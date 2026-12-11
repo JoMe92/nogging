@@ -116,6 +116,13 @@ and GitHub Releases for that history.
   is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
   triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
 
+- The Cockpit's "Today" page has a health panel: one line each for the host's load and memory, the
+  test slots (holders by stage and age, the queue, the last nightly run), the loops (next due run,
+  latest failure), a global pause and its end, the sessions per group as `running`, `idle` and
+  `ended`, and local `develop` against `origin/develop` with the age of the last fetch, each with a
+  level in words. It is backed by the new `nogg api health`, read every 15 seconds; it reads local
+  state only, changes nothing it reads, and a part it cannot read says Unknown. (SPEC-usvv)
+
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
   `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production

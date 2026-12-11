@@ -146,6 +146,27 @@ shows the error and the command to try. Every string is shown as text, and a lin
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
 
+Below "Needs you", **Today** has a *Health* panel that answers "is the system healthy?". It has one line
+per part, each with a level in words (OK, Watch, Act now, Unknown) and a sentence:
+
+| Line | What it says | Watch when |
+| --- | --- | --- |
+| Host | the 1-, 5- and 15-minute load, the cores and the share of memory in use | the 1-minute load is above the core count |
+| Tests | the heavy test slots held (each holder's stage and for how long), the runs waiting for one, and the last nightly run with its time and commit | more than 2 runs wait, or the last nightly run failed |
+| Loops | how many loops are active, paused, suspended or not running, the next due run and the latest failed one | a loop's last run failed, or it is suspended |
+| Pause | whether a global pause holds, until when, and the loops it keeps | the pause file cannot be used, so it pauses nothing |
+| Sessions | per group, the sessions `running` and `idle`, and those ended in the last 24 hours | (always OK) |
+| Develop | local `develop` against `origin/develop` and how long ago the last fetch was | it is both ahead and behind |
+
+A part that could not be read is Unknown and says so; the other lines still answer. The session
+counts are those of the Agents page for the same read, by the one session state (`running`, `idle`,
+`ended`). The panel only reads: loops come through the reader of `nogg loop list --json`, the pause
+through that of `nogg pause --status --json`, the test slots through the one `nogg test` uses, and
+the nightly run from its state file; nothing it reads is changed, and it never fetches. The page asks
+the Console every 15 seconds while Today is open, and the Console reads `nogg api health` at most
+once every 15 seconds from one refresher shared by every browser. A failed read keeps the last good
+answer, marked stale with its age.
+
 **Delivery** (`#/cockpit/delivery`) shows what is on its way into `develop`:
 
 - *Open pull requests* against `develop`, each with its check state as a chip with words (checks

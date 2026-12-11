@@ -355,6 +355,43 @@ included) each have `from`, `to`, a `total`, and `runtimes`, each with its `mode
 ten Beads by total tokens in the 7 days. There is no currency amount anywhere, and no owner, author or
 token in the answer.
 
+## health
+
+`nogg api health` reports the system's health for the health panel of the Cockpit's "Today" page. It
+reads local state only: no `git fetch`, no provider probe, no agent and no network, and it changes
+nothing it reads (it creates no test-slot directory and removes no queue ticket). It finishes within a
+few seconds. Schema `schemas/console-api/v1/health.schema.json`, example
+`schemas/console-api/v1/examples/health.json`.
+
+`sections` has six entries, each `{"state": "ok", "level": "ok" | "watch", ...}` or `{"state":
+"unavailable", "error": "source_error"}`; a source that cannot be read leaves only its own section
+unavailable and the verb exits 0. The level `act` is in the schema for later rules; no section uses it
+yet.
+
+- `host`: `load` (the 1-, 5- and 15-minute load), `cores` and `memory_used_percent` (`null` where
+  `/proc/meminfo` cannot be read). `watch` when the 1-minute load is above `cores`.
+- `tests`: `slots` (the configured heavy slots), `held` (each holder's `stage`, `since` and
+  `age_seconds`), `queue` (the runs waiting for a slot), read through the module `nogg test` uses, and
+  `nightly` (`status` `passed` or `failed`, `at`, `head` as 12 characters) from the nightly run's state
+  file, or `null`. `watch` when `queue` is more than 2 or the nightly run failed. A slot directory
+  `nogg test` would refuse makes the section unavailable.
+- `loops`: `total`, `active` (enabled or kept through a pause), `paused`, `suspended`, `inactive`
+  (disabled, unapproved or another host's), `next` (`loop` and `at` of the next due run of an active
+  loop, or `null`), `failing` (the loops whose last run failed or that are suspended, newest first, at
+  most 20) and `last_failed` (`loop`, `outcome` `failed`, `stopped-stale` or `suspended`, and `at`, or
+  `null`), all read through the reader of `nogg loop list --json`. `watch` while `failing` is not
+  empty.
+- `pause`: `paused`, `until`, `keep_loops` and `problem` (why the pause file cannot be used, else
+  `null`), read through the reader of `nogg pause --status --json`; who set the pause is left out.
+  `watch` when `problem` is set, because such a file pauses nothing.
+- `sessions`: `groups` (`orchestrator`, `planning`, `execution`, `loop`, each with `running`, `idle`
+  and `ended`) and the totals `running`, `idle` and `ended`, counted by each session's `state` in the
+  `sessions` answer of the same read, so they equal the Agents page's counts. `ended` covers the last
+  24 hours, as `sessions` lists them. Always `ok`.
+- `sync`: `ahead` and `behind` of local `develop` against `origin/develop`, from local refs, and
+  `fetched_at`, when the canonical checkout's `FETCH_HEAD` was last written (`null` if never). `watch`
+  when both `ahead` and `behind` are above 0.
+
 ## evidence
 
 `nogg api evidence <bead> <sha256>` is the only verb that returns file bytes. It prints one
