@@ -108,6 +108,37 @@ class ResultsTests(unittest.TestCase):
             self.gh_answer = {**GH_ANSWER, "url": url}
             self.assertIsNone(results.fetch_pr(1, self.gh, None, 10)["url"], url)
 
+    def test_a_pr_link_is_pinned_to_its_host_and_number(self):
+        good = "https://github.com/example/project/pull/482"
+        self.assertEqual(results.safe_url(good, 482), good)
+        for url in ("https://github.com/example/project/pull/483", "https://evil.example/example/project/pull/482",
+                    "https://github.com.evil.example/o/r/pull/482", "https://github.com:444/o/r/pull/482",
+                    "https://github.com/o/r/pull/482?x=1", "https://github.com/o/r/issues/482", "https://github.com/login"):
+            self.assertIsNone(results.safe_url(url, 482), url)
+        self.assertEqual(results.pr_host("git.corp.example"), "git.corp.example")
+        for configured in (None, "", "not a host", "https://git.corp.example", "a/b"):
+            self.assertEqual(results.pr_host(configured), "github.com", configured)
+        enterprise = "https://git.corp.example/o/r/pull/7"
+        self.assertEqual(results.safe_url(enterprise, 7, "git.corp.example"), enterprise)
+        self.assertIsNone(results.safe_url(enterprise, 7))
+
+    def test_the_cache_is_used_only_in_private_directories(self):
+        folder = self.base / "cache-root" / "console-pr" / "key"
+        folder.parent.mkdir(parents=True, mode=0o755)
+        results.fetch_pr(1, self.gh, results.PrCache(folder, now=self.clock), 10)
+        self.assertEqual([oct(p.stat().st_mode & 0o777) for p in (folder.parent, folder)], ["0o700", "0o700"])
+        # A cache directory that is a link is not used: gh is asked every time, nothing is written there.
+        other = self.base / "other"
+        other.mkdir(mode=0o700)
+        linked = self.base / "linked-root" / "console-pr"
+        linked.mkdir(parents=True, mode=0o700)
+        (linked / "key").symlink_to(other)
+        cache = results.PrCache(linked / "key", now=self.clock)
+        results.fetch_pr(1, self.gh, cache, 10)
+        results.fetch_pr(1, self.gh, cache, 10)
+        self.assertEqual(len(self.gh_calls), 3)
+        self.assertEqual(list(other.iterdir()), [])
+
     def test_the_cache_lasts_120_seconds(self):
         source = self.sources()
         beads = [{"bead_id": "SPEC-a1", "notes": "PR #482", "signal": None}]

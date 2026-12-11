@@ -348,6 +348,11 @@ def store(root: Path, bead: str, items: list[Item], now: datetime, uid: int | No
         lock_fd = os.open(".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=folder)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            # Every write happens under this lock, so a temporary file seen now was left by a
+            # writer that crashed: remove it.
+            for name in os.listdir(folder):
+                if name.startswith(".tmp-"):
+                    _unlink(folder, name)
             manifest = read_manifest(folder)
             known = {s["sha256"] for s in manifest["screenshots"]}
             fresh = _fresh(items, known)

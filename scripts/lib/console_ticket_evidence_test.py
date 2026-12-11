@@ -172,6 +172,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(len(self.notes), 1)
         self.assertIn("summary and 1 screenshot added by the Lead", self.notes[0])
 
+    def test_a_crashed_writers_temporary_file_is_removed(self):
+        self.add(summary=self.file("a.md", b"First."))
+        leftover = self.root / "SPEC-x1" / ".tmp-deadbeefdeadbeef"
+        leftover.write_bytes(b"half a file")
+        self.add(summary=self.file("b.md", b"Second."))
+        self.assertFalse(leftover.exists())
+
     def test_a_new_summary_replaces_the_old_one(self):
         self.add(summary=self.file("a.md", b"First."))
         self.add(summary=self.file("b.md", b"Second."))

@@ -659,10 +659,15 @@
       "description": "Group B3: per Bead of the linked change, its pull request, the Lead's summary and its screenshots.",
       "type": "object",
       "required": [
+        "pr_host",
         "beads"
       ],
       "additionalProperties": false,
       "properties": {
+        "pr_host": {
+          "description": "The only host a PR url may point at: github.com, or gh's GH_HOST.",
+          "type": "string"
+        },
         "beads": {
           "type": "array",
           "items": {

@@ -6068,10 +6068,11 @@ def console_ticket_results(now_fn):
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     # Keyed by the canonical checkout's real path, so two checkouts never share PR answers.
     key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
-    cache = results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn)
+    host = results.pr_host(os.environ.get("GH_HOST"))
+    cache = results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
-            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache))
+            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host))
     return build
 def console_evidence_add(args):
     """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets

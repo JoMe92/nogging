@@ -28,7 +28,7 @@ globalThis.document = {
 };
 
 const { resultsSection } = await import('../web/views/ticket.js');
-const { evidenceSrc, prLine, resultsPanel, safeHttpsUrl, sizeLabel } = await import('../web/ticket-results.js');
+const { evidenceSrc, prLine, resultsPanel, safePrUrl, sizeLabel } = await import('../web/ticket-results.js');
 
 const example = JSON.parse(readFileSync(join(REPO_DIR, 'schemas/console-api/v1/examples/ticket.json'), 'utf8')).data;
 const SHA = 'a'.repeat(64);
@@ -51,11 +51,16 @@ test('the results panel follows the shared example', () => {
   assert.deepEqual(resultsPanel({ kind: 'task' }), { available: false, rows: [] });
 });
 
-test('only an https link and only this Console\'s evidence address are passed on', () => {
-  for (const url of ['javascript:alert(1)', 'http://example.org/pull/1', 'https://user:pw@example.org/', 'data:text/html,x', 'https://', null]) {
-    assert.equal(safeHttpsUrl(url), null, String(url));
+test('only an https link to the PR on the allowed host and only this Console\'s evidence address are passed on', () => {
+  for (const url of ['javascript:alert(1)', 'http://github.com/o/r/pull/1', 'https://user:pw@github.com/o/r/pull/1', 'data:text/html,x',
+    'https://', null, 'https://evil.example/o/r/pull/1', 'https://github.com.evil.example/o/r/pull/1', 'https://github.com:444/o/r/pull/1',
+    'https://github.com/o/r/pull/1?x=1', 'https://github.com/o/r/issues/1', 'https://github.com/login']) {
+    assert.equal(safePrUrl(url, 'github.com', 1), null, String(url));
   }
-  assert.equal(safeHttpsUrl('https://example.org/pull/1'), 'https://example.org/pull/1');
+  assert.equal(safePrUrl('https://github.com/o/r/pull/1', 'github.com', 1), 'https://github.com/o/r/pull/1');
+  assert.equal(safePrUrl('https://github.com/o/r/pull/2', 'github.com', 1), null, 'another PR number');
+  assert.equal(safePrUrl('https://git.corp.example/o/r/pull/1', 'git.corp.example', 1), 'https://git.corp.example/o/r/pull/1');
+  assert.equal(safePrUrl('https://git.corp.example/o/r/pull/1', 'Not a host!', 1), null, 'a malformed host falls back to github.com');
   assert.equal(evidenceSrc('SPEC-a1', SHA), `/api/v1/evidence/SPEC-a1/${SHA}`);
   for (const [bead, sha] of [['../x', SHA], ['SPEC-a1', '../../etc/passwd'], ['SPEC-a1', SHA.toUpperCase()], ['-x', SHA]]) {
     assert.equal(evidenceSrc(bead, sha), null, `${bead} ${sha}`);
@@ -70,11 +75,11 @@ test('only an https link and only this Console\'s evidence address are passed on
 test('the view links the PR safely, shows the summary as text and the screenshots as images', () => {
   const markup = '<img src=x onerror="alert(1)"> **bold**';
   const ticket = { kind: 'ticket', results: { beads: [{ bead_id: 'SPEC-a1', summary: markup,
-    pr: { number: 9, url: 'https://example.org/pull/9', state: 'open', ci: 'failing' },
+    pr: { number: 9, url: 'https://github.com/o/r/pull/9', state: 'open', ci: 'failing' },
     screenshots: [{ sha256: SHA, type: 'image/png', size: 2048 }] }] } };
   const nodes = all(resultsSection(ticket));
   const link = nodes.find((n) => n.tag === 'a' && n.attrs.class === 'result-pr');
-  assert.equal(link.attrs.href, 'https://example.org/pull/9');
+  assert.equal(link.attrs.href, 'https://github.com/o/r/pull/9');
   assert.equal(link.attrs.rel, 'noopener noreferrer');
   const summary = nodes.find((n) => n.tag === 'pre');
   assert.deepEqual(summary.children.map((c) => [c.tag, c.text]), [['#text', markup]], 'markup stays one text node');

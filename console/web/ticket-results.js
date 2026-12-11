@@ -3,9 +3,10 @@
 // the Lead's summary and its screenshots. No DOM here, so the node tests run it directly; the
 // view puts every string in as text and every link through the checks below.
 //
-// Everything in an answer is untrusted: the URL is passed on only when it is `https://` with a
-// host, a screenshot only when its Bead id and hash have their exact patterns, so the image
-// address the view builds can only ever be this Console's own evidence route.
+// Everything in an answer is untrusted: the URL is passed on only when it is an `https://` link
+// to the PR on github.com (or the host `nogg` reports), a screenshot only when its Bead id and
+// hash have their exact patterns, so the image address the view builds can only ever be this
+// Console's own evidence route.
 import { plainText } from './ticket-format.js';
 
 const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -18,16 +19,27 @@ const CI_LABELS = Object.freeze({
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
-/** `value` when it is a plain `https://` URL with a host and no credentials, else null. */
-export function safeHttpsUrl(value) {
+const HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/**
+ * `value` when it is a plain `https://` link to pull request `number` on `host` (github.com, or
+ * the host `nogg` reports as `pr_host`): path `/<owner>/<repo>/pull/<number>`, no port, no
+ * credentials, no query. Anything else is null, so a link can only ever lead to the PR.
+ */
+export function safePrUrl(value, host = 'github.com', number = null) {
   if (typeof value !== 'string' || value.length > 300 || !value.startsWith('https://')) return null;
+  const allowed = typeof host === 'string' && HOST.test(host) ? host : 'github.com';
   let url;
   try {
     url = new URL(value);
   } catch {
     return null;
   }
-  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return null;
+  if (url.protocol !== 'https:' || url.hostname !== allowed || url.port || url.username || url.password || url.search || url.hash) {
+    return null;
+  }
+  const found = /^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/(\d{1,7})$/.exec(url.pathname);
+  if (!found || (number !== null && Number(found[1]) !== number)) return null;
   return url.href;
 }
 
@@ -46,13 +58,13 @@ export function sizeLabel(bytes) {
 }
 
 /** The PR line of one Bead: number, link (or null), state and CI state as labels. */
-export function prLine(pr) {
+export function prLine(pr, host = 'github.com') {
   if (!pr || typeof pr !== 'object' || !Number.isInteger(pr.number) || pr.number <= 0) return null;
   const ci = Object.hasOwn(CI_LABELS, pr.ci) ? pr.ci : 'unknown';
   return {
     number: pr.number,
     label: `PR #${pr.number}`,
-    url: safeHttpsUrl(pr.url),
+    url: safePrUrl(pr.url, host, pr.number),
     state: Object.hasOwn(PR_STATES, pr.state) ? PR_STATES[pr.state] : null,
     ci,
     ciLabel: CI_LABELS[ci],
@@ -76,7 +88,7 @@ export function resultsPanel(ticket) {
       screenshots.push({ src, alt: `Screenshot of ${item.bead_id}, ${sizeLabel(shot.size) || 'unknown size'}`, size: sizeLabel(shot.size) });
     }
     const summary = typeof item.summary === 'string' ? plainText(item.summary, 16 * 1024) : '';
-    rows.push({ beadId: item.bead_id, pr: prLine(item.pr), summary, screenshots });
+    rows.push({ beadId: item.bead_id, pr: prLine(item.pr, results.pr_host), summary, screenshots });
   }
   return { available: true, rows };
 }

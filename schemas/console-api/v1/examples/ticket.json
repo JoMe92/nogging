@@ -109,6 +109,7 @@
       ]
     },
     "results": {
+      "pr_host": "github.com",
       "beads": [
         {
           "bead_id": "SPEC-e001",

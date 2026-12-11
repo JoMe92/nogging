@@ -141,6 +141,7 @@ echo "ok   - nogg ticket plan launches once and notes; a non-planner cannot link
   cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_LOG"
+[[ -z "${STUB_BD_DOWN-}" ]] || { echo "dial tcp 127.0.0.1:3307: connect: connection refused" >&2; exit 1; }
 [[ "$1" == --readonly ]] && shift 2
 case "$1" in
   update) ;;
@@ -191,6 +192,13 @@ PY
   [[ "$(stat -c %a "$work/.nogging/state/evidence") $(stat -c %a "$folder") $(stat -c %a "$folder/$sha.png")" == "700 700 600" ]] \
     || { echo "FAIL - evidence modes"; exit 1; }
   grep -q '^update SPEC-x1 --append-notes evidence: summary and 1 screenshot added by the Lead' "$STUB_LOG"
+  # Beads down: the Lead's evidence is still stored, and the answer says the note failed.
+  printf 'Filters work, second take.\n' >"$work/in/summary2.md"
+  out="$(STUB_BD_DOWN=1 bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary2.md')"
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["summary"] is True and d["note"] == "failed", d' "$out"
+  grep -rqs 'second take' "$folder" || { echo "FAIL - evidence was not stored while Beads was down"; exit 1; }
+  printf 'Filters work.\n' >"$work/in/summary.md"
+  bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary.md' >/dev/null
   out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api evidence SPEC-x1 "$sha")"
   python3 -c 'import base64,json,sys; d=json.loads(sys.argv[1])["data"]; assert d["type"] == "image/png" and base64.b64decode(d["data"]) == open(sys.argv[2],"rb").read(), d' \
     "$out" "$work/in/shot.png"
