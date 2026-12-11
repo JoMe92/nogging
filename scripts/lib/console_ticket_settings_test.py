@@ -7,6 +7,7 @@ import unittest
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -230,6 +231,28 @@ class SettingsTests(unittest.TestCase):
     def test_a_lost_note_is_reported_not_fatal(self):
         data, _ = self.run_request(request(model="gpt-6-luna"), rec=Recorder(note_fails=True))
         self.assertEqual((data["outcome"], data["note"]), ("created", "failed"))
+
+
+class WiringTests(unittest.TestCase):
+    def test_the_create_argv_holds_no_description(self):
+        fields = {"title": "Settings: complex codex → model gpt-6-luna", "priority": 2, "labels": ["nogg:settings"],
+                  "metadata": {"nogg_settings": {"tier": "complex"}}, "description": "secret-free body"}
+        argv = settings.create_argv(fields, ["--actor", "nogg-console"], "/tmp/body.md")
+        self.assertIn("--title=Settings: complex codex → model gpt-6-luna", argv)
+        self.assertNotIn("secret-free body", " ".join(argv))
+        self.assertEqual(argv[-1], "--silent")
+
+    def test_a_grant_binds_the_fields_and_the_key(self):
+        grant = {"params": {"tier": "complex", "agent": "codex", "model": "gpt-6-luna", "start_lead": True,
+                            "key": "0123abcd-0000-4000-8000-000000000000"}}
+        args = SimpleNamespace(tier=None, agent=None, model=None, effort=None, key=None, start_lead=True)
+        self.assertEqual(settings.bind(grant, args, lambda: self.fail("made a key")),
+                         {"tier": "complex", "agent": "codex", "model": "gpt-6-luna", "start_lead": True})
+        with self.assertRaises(GateRefused):
+            settings.bind(grant, SimpleNamespace(**{**vars(args), "model": "other"}), lambda: "k")
+        operator = SimpleNamespace(tier="routine", agent="claude", model=None, effort="low", key=None, start_lead=False)
+        self.assertEqual(settings.bind(None, operator, lambda: "operator-0123456789ab"),
+                         {"tier": "routine", "agent": "claude", "effort": "low"})
 
 
 if __name__ == "__main__":

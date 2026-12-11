@@ -313,3 +313,47 @@ def _start_lead(request: SettingsRequest, settings: str, data: dict, facts: Sett
     except GateRefused:
         out["note"] = "failed"
     return out
+
+
+# --- the `bd` wiring of the effects (scripts/nogg passes `run`) -----------------------------
+
+def create_argv(fields: dict, actor: list[str], body_file: str) -> list[str]:
+    """`bd create` of a settings Bead: the title as one `--title=<t>` element, the description only
+    through the private file, its label and its mark."""
+    return ["create", f"--title={fields['title']}", "--type", "task", "--priority", str(fields["priority"]),
+            "--body-file", body_file, "--labels", ",".join(fields["labels"]),
+            "--metadata", json.dumps(fields["metadata"], separators=(",", ":")), *actor, "--silent"]
+
+
+def bd_create(actor: list[str], run: Callable[[list[str]], Any], tmpdir: str | None = None) -> Callable[[dict], str]:
+    """The `create` effect through `run(argv)`: one `bd create`, its id from `--silent`."""
+    from console_ticket_board import checked_write, private_body_file
+
+    def create(fields: dict) -> str:
+        with private_body_file(fields["description"], tmpdir) as path:
+            output = checked_write(run, create_argv(fields, actor, path))
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        if not lines or not BEAD_ID.match(lines[-1]):
+            raise Refused("beads_unavailable", "Beads did not name the created settings Bead")
+        return lines[-1]
+    return create
+
+
+def command_line_fields(args: Any) -> dict[str, Any]:
+    """The fields an operator (or the Console, beside its grant) gives on the command line."""
+    given = {name: getattr(args, name, None) for name in (*FIELDS, "key")}
+    if getattr(args, "start_lead", False):
+        given["start_lead"] = True
+    return {name: value for name, value in given.items() if value is not None}
+
+
+def bind(grant: dict | None, args: Any, make_key: Callable[[], str]) -> dict[str, Any]:
+    """The request's fields: the grant's (a command-line field must equal it) or the flags. A
+    grant always names `start_lead`; the key is checked like a create's."""
+    from console_ticket_board import resolve_key
+    from console_ticket_grants import bind_params
+    fields = bind_params(grant, command_line_fields(args))
+    key = resolve_key(grant, fields, getattr(args, "key", None), make_key)
+    fields.pop("key", None)
+    check_key(key)
+    return fields
