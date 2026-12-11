@@ -11,6 +11,13 @@ and GitHub Releases for that history.
 
 ### Added
 
+- Console stage two, tickets: the Board, the Roadmap and a ticket view that hands a human ticket
+  to a planner, releases its plan to at most five Leads and shows their results, each step a
+  confirmed, CSRF-protected and audited action (the entries below). A packed install runs
+  `nogg api tickets` against a stub `bd` and serves the ticket views
+  (`scripts/packed-console.test.sh`); `docs/console.md` and `docs/console-api.md` cover stage two,
+  README.md and the docs index link them, and an unsigned live acceptance is recorded in
+  `docs/acceptance/2026-12-11-console-tickets.md`. (SPEC-fpt7)
 - Results on a ticket: per Bead of its change, the Console shows the pull request link and CI
   state (one cached `gh pr view`, `unknown` without `gh`), the Lead's summary as text and its
   screenshots. `nogg evidence add` stores them for the Bead's own Lead or the operator (UTF-8
@@ -29,18 +36,16 @@ and GitHub Releases for that history.
   and the Console's gated acts admit only `operator` and `orchestrator`. An orchestrator
   link is printed once, lives 5 minutes and kills the previous one; every gated act is
   appended to `audit.jsonl` and shown by `nogg console service status`. A process inside
-  two sessions' trees gets no class. Agents are not yet denied the Console state: the deny
-  of `Read`, `Edit` and `Write` on `.nogging/state/console/` for every non-orchestrator
-  profile is follow-up SPEC-wgph (TASK-TKT-003), and no state-changing Console action ships
-  before it. See `docs/security-model.md`. (SPEC-rznf, SPEC-gtlq)
+  two sessions' trees gets no class. The file-tool fence around `.nogging/state/console/`
+  arrives with Console actions below (SPEC-wgph), before any state-changing action. See
+  `docs/security-model.md`. (SPEC-rznf, SPEC-gtlq)
 - Console actions: a state-changing request is a named action (`ticket.plan`,
   `ticket.release`) with a CSRF token (`GET /api/v1/csrf`, header `X-Nogg-Csrf`), an
   idempotency key, `202` and a status at `/api/v1/actions/<id>`, at most one per ticket and two
   in total, and a start and result line in `audit.jsonl` without secrets for every action that
   starts (requests refused before that are not audited). It reaches Nogging only through
   `nogg ticket plan|release` with a single-use grant; `nogg ticket` refuses every agent session
-  it can identify, the orchestrator included, and answers `not_built` behind the gate until the
-  planning and release tasks fill it. A file-tool fence around `.nogging/state/console/`:
+  it can identify, the orchestrator included. A file-tool fence around `.nogging/state/console/`:
   `Read`, `Edit` and `Write` deny rules in the restricted and trusted Claude profiles and a
   refusal in the Pi guard and `agy-guard` (whose shell-text match is an early guard, not a
   sandbox). Shell access stays a stated residual: a trusted Claude session can still drive an
