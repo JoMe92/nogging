@@ -80,18 +80,21 @@ reviewer launched by a sandboxed Lead.
 ## Model selection: a tier on every launch
 
 Before every sub-session launch (planning, lead or specialist) the orchestrator
-classifies the task into a tier — `routine`, `standard` or `complex` — records
-a one-line reason in the Bead note or operator update, optionally checks
-`scripts/nogg models --agent <agent> --tier <tier>`, and launches with
-`--tier <tier>`. When unsure it picks the higher tier, a relaunch after a
-failed or stalled attempt escalates one tier, and quota never lowers a tier.
-An explicit `--model` or `--effort` is used only on Product Owner
-instruction, and passed together with the honest `--tier` so attribution stays
-correct. Under the Product Owner's Codex cost policy, Codex defaults to
-`gpt-6-luna` (launch with `--tier <tier> --model gpt-6-luna --effort <level>`),
-and `gpt-6.1-sol` is used only with effort `low` and only for extremely hard
-tasks (launch with `--tier <tier> --model gpt-6.1-sol --effort low`). The full
-procedure is in `.nogging/launch-prompts/orchestrator.md` and
+classifies the task into a tier — `routine`, `standard` or `complex` — and
+records a one-line reason. It optionally previews the decision with
+`scripts/nogg route --role <role> --bead <id> --tier <tier>`, launches with
+`--tier <tier>` and **no `--agent`**, and copies the reason and the launch's
+`routing=` line into the Bead note. It passes `--agent` only on Product Owner
+instruction, for an exact `--resume`, or to use an allow-listed alternative
+model whose `note` condition holds, and then records why. A relaunch after a
+provider runtime limit keeps the tier and adds `--skip-agent <agent>`; a
+relaunch after a failed or stalled attempt escalates one tier; when unsure it
+picks the higher tier; quota never lowers a tier. An explicit `--model` or
+`--effort` is used only on Product Owner instruction, passed together with the
+honest `--tier` so attribution stays correct. It never edits the agent routing
+file on its own initiative: on an explicit Product Owner instruction it changes
+a tracked file through a `routine` Bead, or edits a host-local file and runs
+`scripts/nogg route check`. The full procedure is in `.nogging/launch-prompts/orchestrator.md` and
 `docs/operating-model.md` *Orchestration*; the table and its rationale are in
 `docs/model-selection.md`.
 

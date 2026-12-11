@@ -58,6 +58,31 @@ require(".claude/commands/orchestrate.md", *console_rules, "never reads the Cons
         "leaves no `nogg console` process running", "./scripts/nogg dashboard pair",
         "dashboard rules above are unchanged")
 
+# Generic routing guidance (configurable-agent-routing Decision 9): the procedure, not a fixed
+# Codex model, and no Product Owner Codex cost policy in any shipped prompt, command or doc.
+routing_phrases = ("--tier <tier>", "no `--agent`", "`routing=`", "--skip-agent <agent>",
+                   "scripts/nogg route check")
+require(".nogging/launch-prompts/orchestrator.md", *routing_phrases)
+require(".claude/commands/orchestrate.md", *routing_phrases)
+require("docs/operating-model.md", "`--tier <tier>` and no `--agent`", "`routing=`",
+        "--skip-agent <agent>", "route check")
+require("docs/model-selection.md", "Route precedence", "--skip-agent <agent>", "`routing=`")
+for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md",
+            "docs/operating-model.md", "docs/model-selection.md", "docs/using-with-codex.md",
+            "docs/configuration.md", "docs/running-work-in-sessions.md", "docs/commands.md",
+            "AGENTS.md", "templates/agents-block.md", "templates/claude-block.md"):
+    value = text(rel).casefold()
+    for old in ("product owner's codex cost policy", "product owner codex cost policy",
+                "product owner cost policy"):
+        if old in value:
+            bad.append(f"{rel}: still carries {old!r}")
+for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md",
+            "docs/operating-model.md", "docs/using-with-codex.md"):
+    value = text(rel)
+    for model in ("gpt-6-luna", "gpt-6.1-sol"):
+        if model in value:
+            bad.append(f"{rel}: prescribes the fixed Codex model {model!r}")
+
 for line in bad:
     print("FAIL -", line)
 if bad:

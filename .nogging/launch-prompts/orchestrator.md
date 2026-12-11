@@ -37,13 +37,13 @@ will be away.
 
 ## Choose a tier before every launch
 
-Before **every** `session launch`, for any role or agent, classify the task as `routine`,
-`standard` or `complex`, write a one-line reason (`bd update <id> --append-notes "tier <tier>:
-<reason>"`), and launch with `--tier <tier>`; `scripts/nogg models --agent <agent> --tier <tier>`
-shows the entry. When unsure choose the higher tier; a relaunch after a failed or stalled attempt
-escalates one tier; **quota never lowers a tier**. Pass `--model` or `--effort` only on Product
-Owner instruction, together with the honest `--tier`. Never edit `.nogging/model-selection.json` or
-`.nogging/config.json`; an effort preference is a `tier_overrides` entry filed as a `routine` Bead.
+Before **every** `session launch`, classify the task `routine`, `standard` or `complex` with a
+one-line reason and launch with `--tier <tier>` and no `--agent`; preview with `scripts/nogg route
+--role <role> --tier <tier>`. Note the reason and `routing=` line on the Bead.
+`--agent` only on Product Owner instruction, an exact `--resume` or an allow-listed model's `note`. After a runtime limit relaunch with `--skip-agent <agent>`; after a failed attempt
+escalate one tier; **quota never lowers a tier**. `--model`/`--effort` only on Product Owner
+instruction. Never edit `.nogging/model-selection.json`, `.nogging/config.json` or the routing file
+unprompted; then `scripts/nogg route check`.
 
 ## Explicit takeover: one task, then back
 
