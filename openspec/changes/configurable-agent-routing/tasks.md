@@ -110,7 +110,7 @@
 
 ## 6. Packaging, migration and integration (test/)
 
-- [ ] TASK-RTG-006 [standard] Packed install, update and legacy-launch regression coverage.
+- [x] TASK-RTG-006 [standard] Packed install, update and legacy-launch regression coverage.
   Per design Decision 11: prove in the packed suites that init scaffolds
   `agent_routing_file` and writes no routing file. Prove that update keeps an
   existing config without the key and an existing routing file unchanged, and

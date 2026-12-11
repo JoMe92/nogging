@@ -9,6 +9,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_evidence_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_usage_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_delivery_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -267,6 +269,8 @@ for verb, raw in zip(("tickets", "ticket", "roadmap"), sys.argv[2:]):
 ticket = json.loads(sys.argv[3])["data"]
 assert ticket["stage"] == "none" and "<address>" in ticket["notes"], ticket
 assert [c["name"] for c in json.loads(sys.argv[4])["data"]["changes"]] == ["board-filters"]
+flow = json.loads(sys.argv[4])["data"]["flow"]
+assert set(flow) == {"stages", "closed_7d", "oldest_in_progress"}, flow
 PY
   grep -q . "$work/bd.log"
   ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
@@ -348,6 +352,161 @@ PY
   [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)" == "$before" ]]
 )
 echo "ok   - nogg api attention: schema, listed items, read-only bd, repository unchanged"
+# `nogg api delivery` in a temporary repository with a stub `gh` and a stub `git` that refuses a fetch
+# (TASK-CKP-004): one valid document, two reads inside a minute make one `gh pr list`, the attention
+# read after them lists the failing pull request and calls no `gh`, and with no `gh` at all the page
+# still answers with its pull request sections unavailable. Nothing in the repository changes.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cdelivery.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin" "$work/cache"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  real_git="$(command -v git)"
+  cat >"$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+case "$1 $2" in
+  "pr list") cat "$STUB_PULLS" ;;
+  "run list") cat "$STUB_RUNS" ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+  printf '#!/usr/bin/env bash\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "refused: $*" >>"$STUB_LOG"; exit 9 ;; esac\nexec %q "$@"\n' "$real_git" >"$work/bin/git"
+  chmod +x "$work/bin/gh" "$work/bin/git"
+  cat >"$work/pulls.json" <<'JSON'
+[{"number":7,"title":"fix(loop): keep the slot [SPEC-ab12]","headRefName":"fix/loop","baseRefName":"develop","isDraft":false,"state":"OPEN","url":"https://github.com/o/r/pull/7","updatedAt":"2026-12-11T09:00:00Z","mergedAt":null,"author":{"login":"someone","name":"Some Person"},"statusCheckRollup":[{"status":"COMPLETED","conclusion":"FAILURE"}]},
+ {"number":6,"title":"<img src=x onerror=alert(1)> [SPEC-cd34]","headRefName":"feat/x","baseRefName":"develop","isDraft":false,"state":"MERGED","url":"https://evil.example/o/r/pull/6","updatedAt":"2026-12-10T09:00:00Z","mergedAt":"2026-12-10T09:30:00Z","statusCheckRollup":[]}]
+JSON
+  printf '[{"status":"completed","conclusion":"success","createdAt":"2026-12-10T10:00:00Z","headSha":"1a2b3c4d5e6f"}]\n' >"$work/runs.json"
+  "$real_git" init -q "$work"
+  export STUB_LOG="$work/gh.log" STUB_PULLS="$work/pulls.json" STUB_RUNS="$work/runs.json" XDG_CACHE_HOME="$work/cache" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -path ./cache -prune -o -path ./bin -prune -o -type f ! -name gh.log -print | sort | xargs sha256sum)"
+  first="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api delivery)"
+  second="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api delivery)"
+  python3 - "$here" "$first" "$second" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/delivery.schema.json").read_text())
+for raw in sys.argv[2:]:
+    doc = json.loads(raw)
+    assert "error" not in doc and helpers.validate_subset(doc, schema, schema), raw
+    sections = doc["data"]["sections"]
+    assert [i["number"] for i in sections["pulls"]["items"]] == [7], sections["pulls"]
+    assert sections["pulls"]["items"][0]["bead"] == "SPEC-ab12" and sections["pulls"]["items"][0]["ci"] == "failing"
+    merged = sections["merged"]["items"][0]
+    assert merged["title"].startswith("<img") and merged["url"] is None, merged
+    assert sections["develop_ci"]["ci"] == "passing" and sections["tests"]["state"] == "ok", sections
+    assert sections["sync"]["state"] == "unavailable", sections["sync"]
+    assert "someone" not in raw and "Some Person" not in raw
+PY
+  [[ "$(grep -c '^pr list ' "$work/gh.log")" -eq 1 && "$(grep -c '^run list ' "$work/gh.log")" -eq 1 ]]
+  ! grep -q '^refused' "$work/gh.log"
+  attention="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api attention)"
+  python3 - "$attention" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+failing = [i for i in data["items"] if i["kind"] == "ci-failing"]
+assert [i["ref"] for i in failing] == ["pr-7"], data["items"]
+assert failing[0]["target"] == {"kind": "pull_request", "href": "https://github.com/o/r/pull/7"}
+assert data["sections"]["ci"] == {"state": "ok"}, data["sections"]
+PY
+  [[ "$(grep -c '^pr list ' "$work/gh.log")" -eq 1 ]]
+  # No `gh` on PATH: the pull request sections are unavailable, the rest answers, exit 0.
+  rm -r -- "$work/cache" "$work/bin/gh"
+  mkdir "$work/cache"
+  down="$(cd "$work" && PATH="$work/bin:/usr/bin:/bin" NOGGING_ROOT="$work" ./scripts/nogg api delivery)"
+  python3 - "$down" <<'PY'
+import json, sys
+sections = json.loads(sys.argv[1])["data"]["sections"]
+for name in ("pulls", "merged", "develop_ci"):
+    assert sections[name] == {"state": "unavailable", "error": "gh_unavailable"}, sections[name]
+assert sections["tests"]["state"] == "ok", sections
+PY
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./cache -prune -o -path ./bin -prune -o -type f ! -name gh.log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api delivery: schema, one gh call for many reads, no fetch, attention from the cache, gh missing, repository unchanged"
+# `nogg api discoveries` in a temporary repository with a stub `bd` (TASK-CKP-005): one valid document,
+# the counts equal to those of `nogg discoveries` on the same Beads (an acknowledged one is left out
+# of both), every `bd` call of the verb read-only, no owner in the answer, and nothing in the
+# repository or in Beads changed.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cdiscoveries.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+args=("$@")
+[[ "${args[0]}" == "--readonly" ]] && args=("${args[@]:2}")
+case "${args[0]}" in
+  list) cat "$STUB_BEADS" ;;
+  show) printf '[{"id":"%s","notes":"a note"}]\n' "${args[1]}" ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd"
+  cat >"$work/beads.json" <<'JSON'
+[{"id":"SPEC-bb01","title":"A blocking discovery","status":"blocked","owner":"someone@example.org","created_by":"Some Person","updated_at":"2026-12-09T08:00:00Z","labels":["discovery","openspec:change:board-filters"],"notes":"first\nthe latest finding"},
+ {"id":"SPEC-bb02","title":"An open discovery","status":"open","owner":"someone@example.org","updated_at":"2026-12-10T08:00:00Z","labels":["discovery"]},
+ {"id":"SPEC-bb03","title":"A closed discovery","status":"closed","owner":"someone@example.org","updated_at":"2026-12-08T08:00:00Z","labels":["discovery"]},
+ {"id":"SPEC-bb04","title":"A reviewed discovery","status":"closed","updated_at":"2026-12-07T08:00:00Z","labels":["discovery"]},
+ {"id":"SPEC-bb05","title":"Not a discovery","status":"open","labels":[]}]
+JSON
+  git init -q "$work"
+  export STUB_LOG="$work/bd.log" STUB_BEADS="$work/beads.json" PATH="$work/bin:$PATH"
+  mkdir -p "$work/.nogging/state"
+  printf '{"SPEC-bb04": "2026-12-09T00:00:00+00:00"}\n' >"$work/.nogging/state/acknowledged-discoveries.json"
+  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api discoveries)"
+  # Only the verb must leave the repository as it was: `nogg discoveries` itself takes a lock file.
+  after="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  ! grep -v -e '^--readonly --sandbox list ' "$work/bd.log"
+  cli="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg discoveries)"
+  python3 - "$here" "$out" "$cli" <<'PY'
+import importlib.util, json, re, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/discoveries.schema.json").read_text())
+doc = json.loads(sys.argv[2])
+assert "error" not in doc, doc
+assert helpers.validate_subset(doc, schema, schema), sys.argv[2]
+data = doc["data"]
+assert [i["id"] for i in data["items"]] == ["SPEC-bb01", "SPEC-bb02", "SPEC-bb03"], data["items"]
+assert data["items"][0]["change"] == "board-filters" and data["items"][0]["note"].endswith("the latest finding"), data["items"][0]
+assert data["sections"]["discoveries"]["state"] == "ok", data["sections"]
+cli = re.search(r"(\d+) pending discoveries? \((\d+) blocking\)", sys.argv[3])
+closed = re.search(r"\((\d+) already closed", sys.argv[3])
+counts = data["counts"]
+assert (int(cli.group(1)), int(cli.group(2)), int(closed.group(1))) == (data["total"], counts["blocked"], counts["closed"]), (sys.argv[3], counts)
+assert "someone@example.org" not in sys.argv[2] and "Some Person" not in sys.argv[2] and "owner" not in sys.argv[2]
+PY
+  [[ "$after" == "$before" ]]
+)
+echo "ok   - nogg api discoveries: schema, counts agree with nogg discoveries, no owner, repository unchanged"
 # `nogg api usage` in a temporary repository with empty provider caches (TASK-CKP-003): one valid
 # document, every harness said as it is (never zero), no provider started (`agy`, `pi` and `curl`
 # are stubs that record a call and fail), and nothing in the repository changed.

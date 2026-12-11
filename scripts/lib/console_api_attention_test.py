@@ -1,7 +1,9 @@
 """Tests for `nogg api attention` (TASK-CKP-001). Pure: every fact is passed in."""
 import importlib.util
 import json
+import shutil
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +14,8 @@ sys.path.insert(0, str(LIB))
 
 import console_api as api  # noqa: E402
 import console_api_attention as view  # noqa: E402
+import console_api_delivery as delivery  # noqa: E402
+import console_api_evidence as evidence  # noqa: E402
 import console_api_tickets as tickets  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("console_api_test_helpers", LIB / "console_api_test.py")
@@ -32,6 +36,12 @@ def bead(identifier, status="open", labels=(), **extra):
             "created_at": ago(500), "updated_at": ago(5), "labels": list(labels)}
     item.update(extra)
     return item
+
+
+def pull(number, title, conclusion, state="OPEN"):
+    return {"number": number, "title": title, "headRefName": f"fix/branch-{number}", "baseRefName": "develop", "isDraft": False,
+            "state": state, "url": f"https://github.com/o/r/pull/{number}", "updatedAt": ago(3), "mergedAt": None,
+            "statusCheckRollup": [{"status": "COMPLETED", "conclusion": conclusion}]}
 
 
 def session(name, role="lead", state="running", **extra):
@@ -60,6 +70,7 @@ class Facts:
         self.develop = {"board-filters"}
         self.reports = []
         self.diverge = {"ahead": 0, "behind": 0}
+        self.pulls = []        # the open pull requests of the delivery cache
         self.calls = []
 
     def sources(self):
@@ -73,7 +84,7 @@ class Facts:
             on_develop=lambda name: name in self.develop, archived=lambda: [],
             redact=lambda value: value, scrub_secrets=lambda value: value, now=lambda: NOW)
         return view.AttentionSources(tickets=base, acceptance=lambda: self.reports,
-                                     sync=lambda: self.diverge, now=lambda: NOW)
+                                     sync=lambda: self.diverge, ci=lambda: self.pulls, now=lambda: NOW)
 
     def read(self):
         return view.attention_data(self.sources())
@@ -202,6 +213,66 @@ class DevelopTests(unittest.TestCase):
         for state in ({"ahead": 3, "behind": 0}, {"ahead": 0, "behind": 3}, {"ahead": 0, "behind": 0}):
             facts.diverge = state
             self.assertEqual(facts.kinds(), [])
+
+
+class PullRequestTests(unittest.TestCase):
+    """`ci-failing` (TASK-CKP-004): read from the delivery cache, with no `gh` call of its own."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="cattn.")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.calls = []
+        self.rows = [pull(7, "fix(loop): keep the slot [SPEC-ab12]", "FAILURE"), pull(8, "docs: words [SPEC-cd34]", "SUCCESS")]
+
+    def gh(self, name):
+        def call(timeout):
+            self.calls.append(name)
+            if name == "pr":
+                return self.rows
+            return []
+        return call
+
+    def delivery_sources(self):
+        return delivery.DeliverySources(
+            gh_pulls=self.gh("pr"), gh_runs=self.gh("run"), tests=lambda: [], sync=lambda: {"ahead": 0, "behind": 0},
+            clean=lambda text: text, cache=evidence.PrCache(Path(self.folder) / "a" / "b", now=lambda: NOW), now=lambda: NOW)
+
+    def attention(self, facts):
+        sources = facts.sources()
+        sources.ci = lambda: delivery.cached_open_pulls(evidence.PrCache(Path(self.folder) / "a" / "b", now=lambda: NOW), lambda: NOW)
+        return view.attention_data(sources)
+
+    def test_a_failing_pull_request_needs_the_product_owner(self):
+        delivery.delivery_data(self.delivery_sources())      # the Delivery page's read fills the cache
+        self.calls.clear()
+        data = self.attention(Facts())
+        self.assertEqual(self.calls, [], "the attention read made no gh call")
+        self.assertEqual([(i["kind"], i["level"], i["ref"]) for i in data["items"]], [("ci-failing", "act", "pr-7")])
+        item = data["items"][0]
+        self.assertEqual(item["target"], {"kind": "pull_request", "href": "https://github.com/o/r/pull/7"})
+        self.assertIn("#7", item["title"])
+        self.assertEqual(data["sections"]["ci"], {"state": "ok"})
+        self.assertEqual((data["act"], data["total"]), (1, 1))
+
+    def test_a_fixed_pull_request_disappears(self):
+        delivery.delivery_data(self.delivery_sources())
+        self.rows = [pull(7, "fix(loop): keep the slot [SPEC-ab12]", "SUCCESS")]
+        later = self.delivery_sources()
+        later.now = lambda: NOW + timedelta(seconds=61)
+        later.cache.now = later.now
+        delivery.delivery_data(later)
+        self.assertEqual(self.attention(Facts())["items"], [])
+
+    def test_nothing_cached_is_said_in_the_section(self):
+        data = self.attention(Facts())
+        self.assertEqual(data["sections"]["ci"], {"state": "unavailable", "error": "not_read"})
+        self.assertEqual(self.calls, [])
+
+    def test_a_failed_fill_is_gh_unavailable(self):
+        sources = self.delivery_sources()
+        sources.gh_pulls = lambda timeout: (_ for _ in ()).throw(RuntimeError("gh is not installed"))
+        delivery.delivery_data(sources)
+        self.assertEqual(self.attention(Facts())["sections"]["ci"], {"state": "unavailable", "error": "gh_unavailable"})
 
 
 class ListTests(unittest.TestCase):

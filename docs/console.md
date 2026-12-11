@@ -130,6 +130,7 @@ Cockpit), and how long it has been waiting. The kinds are:
 | `bead-blocked` | watch | a blocked Bead without it |
 | `acceptance-unsigned` | watch | an acceptance report with an empty `Signed-off-by:` line whose change is still under `openspec/changes/` |
 | `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
+| `ci-failing` | act now | an open pull request against `develop` has failing checks; the row links to the pull request |
 
 The list is computed on every read and stores nothing: an item disappears when its fact changes,
 and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
@@ -142,7 +143,42 @@ count uses the same read), and the Console reads `nogg api attention` at most on
 from one refresher shared by every browser, only while a browser looked within the last 5 minutes.
 A failed read keeps the last good list, marked stale with its age; with no good list yet the page
 shows the error and the command to try. Every string is shown as text, and a link is followed only
-when it is a Console address of a page that exists.
+when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
+one pull request).
+
+**Delivery** (`#/cockpit/delivery`) shows what is on its way into `develop`:
+
+- *Open pull requests* against `develop`, each with its check state as a chip with words (checks
+  passing, failing, running, none, unknown; a draft says so), the branch, how long ago it changed
+  and the ticket it belongs to. The ticket is the Bead token in the title (`[SPEC-abc]`), else one
+  in the branch name, and links to the ticket page; the pull request itself links to GitHub.
+- *Recently merged*: the last 10 pull requests merged into `develop`, with their ticket links.
+- *CI on develop*: the check state of the latest run on `develop`.
+- *Tests, last 7 days*: runs and failures per stage (`changed`, `commit`, `bead`, `full`) and how
+  long runs waited for a test slot, from the same records as `nogg test report`.
+- *Develop*: local `develop` against `origin/develop`, from local refs (no fetch).
+
+A failing pull request also appears under "Needs you" on Today, without anyone opening Delivery. All
+GitHub data comes through one `gh pr list` call and one `gh run list` call kept in a private cache
+for 60 seconds, however many browsers look; a missing or signed-out `gh` makes only the GitHub
+sections say so in words, and the test and develop sections still answer. The page asks the
+Console once a minute while it is open. Titles and branch names are shown as text, a pull request
+link is followed only when it is a plain `https://` pull request link on the configured host, and the
+page has no control: it never merges, re-runs or comments.
+
+**Discoveries** (`#/cockpit/discoveries`) lists the discoveries that wait for the next planning
+session: the Beads with the `discovery` label that no planning session has acknowledged, the same
+ones `nogg discoveries` counts. They come in three groups, blocking first (the task cannot finish as
+specified), then open and in progress, then closed and awaiting planning review, oldest first inside
+a group. The page says in words how many wait, and how many in each group. A row shows the Bead (a
+link to its ticket page), its title, its change when it has one, how long it has been waiting and the
+latest part of its notes, at most 600 bytes, as text; a cut note starts with an ellipsis. Two
+filters, group and change, narrow the list; they are the only controls on the page. The page
+acknowledges, closes and edits nothing, and shows no owner or author. Triage stays with
+`/discovery-review` in a planning session (`nogg discoveries --ack`). When Beads cannot be read the
+page says so in words rather than showing "0 wait". The page asks the Console every 60 seconds, and
+the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
+browser.
 
 ### Usage
 
@@ -246,7 +282,8 @@ Output, like every agent string, is shown as text.
 
 ## Settings
 
-Settings (`#/settings`) is read-only and
+Settings (`#/settings`) is read-only except for one form, the settings request on "Models per
+tier" ([Changing a setting](#changing-a-setting)), and
 has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
 sub-page is marked and Settings stays the current entry on all of them. The old address
 `#/agents` still works and shows Routing. An address such as `#/settings/nope` is "Nothing here".
@@ -255,7 +292,8 @@ Each sub-page with nothing to show says in words what is in force and where it i
 - **Models per tier** (`#/settings`, `#/settings/models`): a table of harness by tier from the
   model-selection table, with the model and effort of each cell and where each comes from: "table",
   or "project, table: ..." naming the table's value when a project `tier_overrides` entry changed it.
-  A sentence above the table says how many cells a project overrides, or that none is.
+  A sentence above the table says how many cells a project overrides, or that none is. Below it
+  are the pending settings requests and the form that requests a change.
 - **Routing** (`#/settings/routing`): for each role (`lead`, `specialist`, `planning`) the entries
   of the routing file in the order they are tried, with agent badge, backend (`default` when unset),
   eligible tiers, model selections, allowed models and notes. With no routing file the page says
@@ -266,8 +304,58 @@ Each sub-page with nothing to show says in words what is in force and where it i
 
 The sub-pages ask the Console every 30 seconds while open; the Console reads `nogg api routing` at
 most once every 15 seconds for all browsers together and keeps the last good answer when a read
-fails. Nothing here changes a setting: edit `.nogging/agent-routing.json` or the config file in a
-planning session and check routing with `nogg route check`. Every string is shown as text.
+fails. Nothing here writes a file: a model or effort change is requested as tracked work (below),
+and the routing file is edited in a planning session and checked with `nogg route check`. Every
+string is shown as text.
+
+## Changing a setting
+
+"Models per tier" has a form, **Request a change**, for one harness and tier:
+
+- **Harness**: Claude or Codex. Antigravity carries its effort in its model name and Pi has no
+  table entry, so neither is overridden here.
+- **Tier**: `routine`, `standard` or `complex`.
+- **Model**: keep it as it is, one of the models the table names for that harness, **Table
+  default** (remove the project's model for that tier, so the table's applies again), or
+  **Other…** with a name of 1 to 120 characters: a letter or digit, then only letters, digits
+  and `. _ : / @ + -`.
+- **Effort**: keep it as it is, **Table default**, or one effort of the harness.
+- **Start a Lead now**: also start one Lead on the request, within `console.max_leads`.
+
+**Request change** first asks for confirmation. The dialog names the exact key,
+`tier_overrides.<tier>.<harness>`, and the exact JSON value it will hold (or that the key is
+removed), says that nothing changes now and that the change lands only through a Lead's pull
+request, and, with "Start a Lead now", the Lead cap with the room left. Nothing is sent until you
+confirm. While the request runs the button says "Requesting…" and cannot be pressed again.
+
+The Console then runs the named action `ticket.settings`, which runs `nogg ticket settings
+--grant <g>` with the fields only in the grant. nogg checks the fields against the `tier_overrides`
+rules and then:
+
+- returns the open request when the same value is already requested, so a repeat makes no second
+  Bead;
+- refuses while another request for the same tier and harness is open (`settings_pending`, naming
+  its Bead), even one for the value in force: drop that ticket on the Board first, or let its Lead
+  finish;
+- answers **unchanged** when the project already has that value, and makes nothing;
+- otherwise makes one Bead labelled `nogg:settings`, titled "Settings: <tier> <harness> → <what>",
+  whose description names the key and the exact value and tells the Lead to change only that key
+  in `.nogging/config.json`, run `scripts/nogg models check` and open a pull request. Its note says
+  the request came from the Console or the operator, never who.
+
+With "Start a Lead now" one Lead starts on that Bead, on tier `routine`, the way **Back to the
+Leads** starts one: under the release lock, within the cap, in the `lead` routing order, with the configured
+`console.lead_access`. A full cap (`lead_cap_reached`) or a usage denial (`usage_denied`) keeps the
+Bead; a Lead already on it is the answer and nothing starts. The form's status line says what
+happened.
+
+**Pending settings requests**, under the table, lists every open request with its Bead (linked
+to the ticket), harness, tier, the requested value, its status and the Lead working on it (linked
+to its session). The Lead closes the Bead once its pull request is open, so a request leaves the
+list then, before the change is merged and in force. The Board shows the same Bead as a human ticket, where you can drop it. The
+Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
+merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
+[--effort <e>] [--start-lead]`, described with its answers in the commands reference.
 
 ## Board
 
@@ -313,7 +401,11 @@ reports: the changes with open tasks first, the done ones after them. Each chang
 its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
 with the Bead's status (a link to the ticket detail). The recently archived changes are listed
-last with their date. The Roadmap uses the shared cards, chips and states of the
+last with their date. A flow line on top shows the Beads closed in the last 7 days, the human
+tickets per stage ("2 tickets in work") and the oldest Bead in progress with its age. Under each open
+change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" line list the Beads
+that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
+blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
 [design system](console-design-system.md).
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most

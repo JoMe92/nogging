@@ -137,6 +137,25 @@ class GateTest(unittest.TestCase):
                 claim=lambda: self.fail("claimed")))
         self.refused("usage", lambda: grants.check_gate("create", "operator", ticket="SPEC-ab12"))
 
+    def test_the_orchestrator_cannot_request_a_settings_change(self):
+        # console-settings-and-polish Decision 3: the gate rows of `create`, on no ticket.
+        error = self.refused("not_allowed", lambda: grants.check_gate(
+            "settings", "orchestrator", ticket=None, grant_id=GRANT, claim=lambda: self.fail("claimed")))
+        self.assertEqual(error.document()["class"], "orchestrator")
+
+    def test_settings_follows_the_gate_rows(self):
+        self.assertEqual(grants.check_gate("settings", "operator", ticket=None), "operator")
+        claimed = []
+        self.assertEqual(grants.check_gate("settings", "unknown", ticket=None, grant_id=GRANT,
+                                           claim=lambda: claimed.append(1)), "grant")
+        self.assertEqual(claimed, [1])
+        self.refused("not_allowed", lambda: grants.check_gate("settings", "unknown", ticket=None))
+        for klass in ("session", None, "root"):
+            self.refused("not_allowed", lambda: grants.check_gate(
+                "settings", klass, ticket=None, record={"role": "lead"}, grant_id=GRANT,
+                claim=lambda: self.fail("claimed")))
+        self.refused("usage", lambda: grants.check_gate("settings", "operator", ticket="SPEC-ab12"))
+
     def test_a_malformed_ticket_id_is_refused_before_the_class(self):
         for ticket in ("../x", "", "x" * 65, "a b"):
             self.refused("unknown_ticket", lambda: grants.check_gate("plan", "operator", ticket=ticket))
@@ -245,6 +264,17 @@ class GrantTest(unittest.TestCase):
         self.assertEqual(self.dir.claim(action="ticket.create", ticket=None)["params"], params)
         self.dir.write(action="ticket.create", ticket="SPEC-ab12", params=params)
         self.refused(lambda: self.dir.claim(action="ticket.create", ticket=None))
+
+    def test_a_settings_grant_carries_only_its_own_fields(self):
+        params = {"tier": "complex", "agent": "codex", "model": "gpt-6-luna", "effort": "table",
+                  "start_lead": True, "key": "k" * 36}
+        self.dir.write(action="ticket.settings", ticket=None, params=params)
+        self.assertEqual(self.dir.claim(action="ticket.settings", ticket=None)["params"], params)
+        self.dir.write(action="ticket.settings", ticket=None, params={**params, "title": "x"})
+        self.refused(lambda: self.dir.claim(action="ticket.settings", ticket=None))
+        with self.assertRaises(grants.GateRefused) as caught:
+            grants.bind_params({"params": params}, {"model": "gpt-6-other"})
+        self.assertEqual(caught.exception.code, "bad_grant")
 
     def test_a_grant_over_32_kib_is_refused(self):
         self.dir.write(action="ticket.create", ticket=None, params={"title": "t", "description": "x" * (32 * 1024)})

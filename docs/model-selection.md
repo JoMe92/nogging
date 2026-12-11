@@ -84,8 +84,8 @@ Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with
 `model`, `effort` or both and at least one. Only `claude` and `codex`;
 `antigravity` (effort is in the model name), `pi`, `agy`, unknown tiers, unknown
 keys and an empty entry are rejected by name. Levels are the same sets
-`--effort` accepts. A model is a non-empty string of at most 120 characters
-with no whitespace and no leading `-`. An override replaces only the model or the
+`--effort` accepts. A model is 1 to 120 characters: a letter or digit, then
+only letters, digits and `. _ : / @ + -`. An override replaces only the model or the
 effort of the exact tier and agent it names; it never changes the table or its
 `table_version`. Absent or `{}` means no overrides. `.nogging/config.json` is per
 checkout, so an override applies to launches run from a checkout that carries it.

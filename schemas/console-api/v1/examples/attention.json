@@ -16,6 +16,18 @@
         }
       },
       {
+        "kind": "ci-failing",
+        "level": "act",
+        "ref": "pr-123",
+        "since": "2026-12-11T09:40:00Z",
+        "title": "Pull request #123 has failing checks \u2014 fix(loop): keep the slot [SPEC-ab12]",
+        "detail": null,
+        "target": {
+          "kind": "pull_request",
+          "href": "https://github.com/example-org/example-repo/pull/123"
+        }
+      },
+      {
         "kind": "plan-awaits-release",
         "level": "act",
         "ref": "SPEC-cd34",
@@ -52,8 +64,8 @@
         }
       }
     ],
-    "total": 4,
-    "act": 2,
+    "total": 5,
+    "act": 3,
     "watch": 2,
     "sections": {
       "sessions": {
@@ -70,6 +82,9 @@
         "error": "source_error"
       },
       "sync": {
+        "state": "ok"
+      },
+      "ci": {
         "state": "ok"
       }
     }

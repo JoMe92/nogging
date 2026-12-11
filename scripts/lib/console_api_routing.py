@@ -1,4 +1,4 @@
-"""`nogg api routing`: the read-only routing view for the Console's Agents page.
+"""`nogg api routing`: the read-only routing view for the Console's Settings area.
 
 Design Decision 8 (phase a). The module imports nothing from scripts/nogg: the CLI hands
 in what it already loads (the routing file through the existing loader, the default
@@ -8,12 +8,16 @@ anything, and a missing or invalid routing file is reported as data, never as a 
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Iterable
 
 from console_api import clean
 
 ACTIVE_STATES = frozenset({"starting", "running", "idle"})
 SELECTION_KEYS = ("model", "effort")
+# A settings request Bead (console_ticket_settings.py): its label and its metadata mark.
+SETTINGS_LABEL = "nogg:settings"
+SETTINGS_KEY = "nogg_settings"
 
 
 def _text(value: Any, redact, scrub_secrets, limit: int = 200):
@@ -108,12 +112,56 @@ def running_sessions(records: Iterable[dict[str, Any]], redact, scrub_secrets) -
     return sorted(out, key=lambda item: item["name"] or "")
 
 
+def _mark(bead: dict[str, Any]) -> dict[str, Any] | None:
+    meta = bead.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            return None
+    mark = meta.get(SETTINGS_KEY) if isinstance(meta, dict) else None
+    return mark if isinstance(mark, dict) else None
+
+
+def pending_settings(beads: Iterable[dict[str, Any]] | None, records: Iterable[dict[str, Any]], redact,
+                     scrub_secrets) -> list[dict[str, Any]] | None:
+    """The open settings request Beads (label `nogg:settings`, any status but closed) with the
+    requested tier, agent, model and effort, and the name of a live Lead on each. None when the
+    Beads could not be read: an unknown list is never shown as an empty one."""
+    if beads is None:
+        return None
+    leads = {}
+    for rec in records:
+        if isinstance(rec, dict) and rec.get("role") == "lead" and rec.get("state") in ACTIVE_STATES \
+                and isinstance(rec.get("bead_id"), str):
+            leads.setdefault(rec["bead_id"], rec.get("name"))
+    out = []
+    for bead in beads:
+        if not isinstance(bead, dict) or bead.get("status") == "closed":
+            continue
+        labels = bead.get("labels") if isinstance(bead.get("labels"), list) else []
+        mark = _mark(bead)
+        if SETTINGS_LABEL not in labels or mark is None or not isinstance(bead.get("id"), str):
+            continue
+        out.append({
+            "id": _text(bead["id"], redact, scrub_secrets, 64),
+            "tier": _text(mark.get("tier"), redact, scrub_secrets, 40),
+            "agent": _text(mark.get("agent"), redact, scrub_secrets, 40),
+            "model": _text(mark.get("model"), redact, scrub_secrets, 120),
+            "effort": _text(mark.get("effort"), redact, scrub_secrets, 40),
+            "status": _text(bead.get("status"), redact, scrub_secrets, 40),
+            "lead": _text(leads.get(bead["id"]), redact, scrub_secrets, 120),
+        })
+    return sorted(out, key=lambda item: item["id"] or "")
+
+
 def routing_data(*, routing: dict | None, errors: list[str], exists: bool, display_path: str, location: str,
                  default_harness: str, default_backend: str, model_entries: Iterable[dict] | None,
                  records: Iterable[dict], redact: Callable[[str], str],
-                 scrub_secrets: Callable[[str], str]) -> dict[str, Any]:
+                 scrub_secrets: Callable[[str], str], settings_beads: Iterable[dict] | None = None) -> dict[str, Any]:
     """The `data` of the routing document. An invalid routing file is shown with its error and
     contributes no roles; the rest of the document is unaffected."""
+    records = list(records)
     return {
         "routing_file": routing_file_data(routing, errors, exists=exists, display_path=display_path,
                                           location=location, redact=redact,
@@ -123,4 +171,5 @@ def routing_data(*, routing: dict | None, errors: list[str], exists: bool, displ
         "roles": {} if errors else roles_data(routing, redact, scrub_secrets),
         "models": models_data(model_entries, redact, scrub_secrets),
         "sessions": running_sessions(records, redact, scrub_secrets),
+        "pending_settings": pending_settings(settings_beads, records, redact, scrub_secrets),
     }

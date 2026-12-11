@@ -11,6 +11,19 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Product Owner requests a model or effort change for one tier and harness from the
+  Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
+  value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
+  labelled `nogg:settings` and, when asked, starts one Lead on it within `console.max_leads`. The
+  Console writes no file; the change lands through the Lead's pull request. A repeat returns the
+  same Bead, a different value while one is open is refused (`settings_pending`), and `nogg api
+  routing` lists the pending requests (`pending_settings`). (SPEC-vl9g)
+- The Roadmap shows the ready frontier and the flow: a flow line on top (Beads closed in 7 days,
+  tickets per stage, the oldest work in progress), and per change the counts, a "Ready now" line
+  and, for a waiting Bead, the Beads it waits for as links. `nogg api roadmap` adds `ready`,
+  `in_work`, `blocked`, `waiting` and `closed` per change, `ready` and `blockers` per task and a
+  `flow` section; no existing field changes. (SPEC-qg50)
+
 - The Console has one design system: shared tokens (feedback roles, type, radii, elevation, focus
   ring, motion that stops under reduced motion) and shared components with hover, focus, active,
   disabled and busy states, shown on a reference page at `#/design`. The app shell, the login and
@@ -76,6 +89,13 @@ and GitHub Releases for that history.
   --tier standard`. Without a routing file nothing changes.
 ### Added
 
+- The Cockpit has a "Delivery" sub-page (`#/cockpit/delivery`): the open pull requests against
+  `develop` with their check state and tickets, the recent merges, CI on `develop`, the 7-day test
+  trend with the time runs waited for a test slot, and `develop` against `origin/develop`. It is
+  read through the new `nogg api delivery`, which makes one cached `gh` call for every reader. A
+  pull request with failing checks is a new `ci-failing` item under "Needs you", read from that
+  cache. The page changes nothing. (SPEC-a5gi)
+
 - The Console opens on a Cockpit. Its "Today" page (`#/`, `#/cockpit`) lists everything that waits for
   the Product Owner, act-now items first and each linked to where it is handled: sessions waiting for
   input or blocked, plans and results waiting on a ticket, blocking discoveries, blocked Beads,
@@ -89,6 +109,12 @@ and GitHub Releases for that history.
   stale window is said in words (never shown as zero), and Pi and Antigravity show their cached
   snapshot or `not sampled` with the terminal command that samples it. Tokens only, no currency.
   (SPEC-l8pg)
+
+- The Cockpit has a "Discoveries" page (`#/cockpit/discoveries`). It lists the discoveries that wait
+  for the next planning session, blocking first, each with its Bead (linked to the ticket page),
+  change, age and the latest note as text, filterable by group and change, and says how many wait. It
+  is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
+  triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a

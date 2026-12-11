@@ -7,24 +7,28 @@ is read; it never changes the table. scripts/nogg and the Console's settings ver
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable, Mapping
 
 OVERRIDE_AGENTS = ("claude", "codex")
 OVERRIDE_KEYS = ("model", "effort")
 MODEL_MAX_LENGTH = 120
+# A model name: a letter or digit, then letters, digits and `. _ : / @ + -`, at most 120 characters.
+# No quote, backtick, backslash, `$`, `;`, space or control character can reach a Bead title, a
+# description or a kickoff. console/server/actions.js MODEL_NAME holds the same pattern.
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}")
 
 
 def model_problem(model: Any) -> str | None:
-    """Why `model` is not an acceptable model string, else None: non-empty, at most 120
-    characters, no whitespace or control character, no leading `-`."""
+    """Why `model` is not an acceptable model string, else None. The reason never repeats the
+    rejected value, so no answer or log echoes it."""
     if not isinstance(model, str) or not model:
-        return f"must be a non-empty model name, got {model!r}"
+        return "must be a non-empty model name"
     if len(model) > MODEL_MAX_LENGTH:
         return f"must be at most {MODEL_MAX_LENGTH} characters"
-    if model.startswith("-"):
-        return f"must not start with '-', got {model!r}"
-    if any(c.isspace() or not c.isprintable() for c in model):
-        return f"must not contain whitespace, got {model!r}"
+    if not MODEL_NAME.fullmatch(model):
+        return ("must start with a letter or digit and hold only letters, digits and the characters "
+                ". _ : / @ + -")
     return None
 
 

@@ -273,8 +273,8 @@ orchestrator picks up a new value at its next `orchestrator restart`.
 Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with tier
 `routine`, `standard` or `complex` and agent `claude` or `codex`. `model`, `effort` or
 both are accepted, at least one; Antigravity carries its effort in the model name and is
-not overridden. A model is a string of at most 120 characters with no whitespace and no
-leading `-`. An override never changes the model-selection table. A malformed block is
+not overridden. A model is 1 to 120 characters: a letter or digit, then only letters,
+digits and `. _ : / @ + -`. An override never changes the model-selection table. A malformed block is
 rejected by name.
 
 ```json
