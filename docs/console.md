@@ -12,7 +12,7 @@ Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh in
 
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
-2. Check the overview against `./scripts/nogg session list`; open a session and the
+2. Check the Agents page against `./scripts/nogg session list`; open a session and the
    Settings area (Agents, Live, Session, Settings).
 3. To reach it from a phone, enable it once on a private address, such as the host's
    Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
@@ -240,9 +240,18 @@ in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens ar
 
 ## Agents
 
-Each page has one job: the Cockpit says what needs you and how the system is, **Agents** lists every
-session and is the only page that counts them, the Board shows human tickets, the Roadmap the changes
-and their progress, and Settings configuration only (it lists no session).
+Each page has one job, and no list or count is shown on two pages:
+
+| Page | Address | Its one job | It does not show |
+| --- | --- | --- | --- |
+| Cockpit | `#/`, `#/cockpit/…` | What needs you now, and the system's health | single sessions, configuration |
+| Agents | `#/agents` (`#/overview` too) | Every session, live, grouped by role, with the session counts | configuration |
+| Board | `#/board` | Human tickets and their stages | execution Beads |
+| Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
+| Graph | `#/graph` | The whole Beads graph and its history | anything editable |
+| Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
+
+The navigation is Cockpit, Agents, Board, Roadmap, Graph, Settings.
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents

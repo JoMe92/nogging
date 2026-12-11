@@ -12,4 +12,6 @@ are routed, behind a login, see the [Console](console.md); its [Board](console.m
 planner, release its plan to Leads and show their results; you also
 [create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets
 there, [accept or reject](console.md#accepting-a-result) a result and
-[send it back](console.md#sending-a-result-back).
+[send it back](console.md#sending-a-result-back). The [Agents](console.md#agents) page counts
+every session, the Roadmap shows the [order of work](console.md#the-order-of-work) and the
+[Graph](console.md#graph) maps every Bead.

@@ -41,6 +41,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Console](console.md) | A browser view of every agent in this repository, behind a login, reading Nogging only through `nogg api` |
 | [Console tickets](console.md#board) | The Board, Roadmap and ticket view: hand a ticket to a planner, release its plan to Leads and see their results |
 | [Console board actions](console.md#creating-a-ticket) | [Create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets on the Board; [accept or reject](console.md#accepting-a-result) a result and [send it back](console.md#sending-a-result-back) |
+| [Console agents, order and graph](console.md#agents) | The [Agents](console.md#agents) page with one session state, the Roadmap's [order of work](console.md#the-order-of-work) and [how to change it](console.md#changing-the-order), and the [Graph](console.md#graph) of every Bead and its history |
 | [Model selection](model-selection.md) | Choose a model and effort level for a session |
 | [Agent identities](agent-identities.md) | Configure GitHub identities for agent personas |
 
@@ -61,7 +62,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Configuration](https://jome92.github.io/nogging/configuration/) | Configuration keys and defaults |
 | [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |
-| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap` and `evidence` |
+| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap`, `graph` and `evidence` |
 | [Console design system](console-design-system.md) | The Console's tokens, shared components and states, and the `#/design` reference page |
 
 ## Project & maintainers
