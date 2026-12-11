@@ -22,6 +22,7 @@ export function confirmationText(title, lines) {
  * @typedef {object} ActionDeps
  * @property {(url: string, init?: object) => Promise<{status: number, json: () => Promise<any>}>} fetch
  * @property {(text: string) => boolean} confirm
+ * @property {(text: string) => string | null} [prompt] asks for a line of text (a drop's reason)
  * @property {() => string} randomUUID
  * @property {(ms: number) => Promise<void>} wait
  * @property {(action: object) => void} [onProgress]
@@ -80,6 +81,7 @@ export function browserDeps(onProgress) {
   return {
     fetch: (url, init) => globalThis.fetch(url, init),
     confirm: (text) => globalThis.confirm(text),
+    prompt: (text) => globalThis.prompt(text),
     randomUUID: () => globalThis.crypto.randomUUID(),
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     onProgress,

@@ -158,7 +158,15 @@ started). `data` holds:
 - `tickets`: every Bead that is not closed, plus the newest 100 closed within the last 14 days. Each
   entry has `id`, `title`, `status` (`open`, `in_progress`, `blocked`, `deferred`, `closed`),
   `priority`, `type`, `labels`, `parent`, `ready` (listed by `bd ready`), `blocker_count` and
-  `dependent_count` (open ones), `kind`, `change`, `task_id` and `stage`.
+  `dependent_count` (open ones), `kind`, `change`, `task_id`, `stage`, `rank` and `next`.
+- The entries are in the Board's order: column by column in the status order above, and within a
+  column the human tickets with a rank in rank order, then every other Bead by priority (none last)
+  and id.
+- `rank` is a human ticket's place on the board, the integer in its `nogg_rank` metadata that `nogg
+  ticket order` writes (a lower rank comes first). It is null for an unranked ticket and for every
+  execution Bead.
+- `next` is true for exactly one entry: the open human ticket with the lowest rank. With no ranked
+  open human ticket, no entry carries it. It is a mark only: nothing starts because of it.
 - `kind` is `execution` for a Bead with an `openspec:task:` or `openspec:followup` label (its
   `change` is the `openspec:change:` label) and `ticket` for every other Bead, a human ticket (its
   `change` is the link below).
@@ -182,7 +190,7 @@ started). `data` holds:
 
 ## ticket
 
-`nogg api ticket <id>` prints one Bead: the fields above plus `description` (the first 16 KiB) and
+`nogg api ticket <id>` prints one Bead: the fields above except `rank` and `next`, plus `description` (the first 16 KiB) and
 `notes` (the last 16 KiB), `description_truncated` and `notes_truncated`, `created_at`, `updated_at`,
 `closed_at`, `dependencies` and `dependents` (each with `id`, `title`, `status`), `parent_ticket` and
 `children`. An unknown or malformed id is the error `unknown_ticket` (exit 1) and starts nothing.

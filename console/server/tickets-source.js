@@ -90,6 +90,18 @@ export function createRefresher({
       if (good === null && inflight) await inflight;
       return snapshot();
     },
+    /**
+     * Read once now, after an act changed the board (console-board-actions Decision 4): a read
+     * already in progress may have begun before the act, so it is waited for and one more
+     * follows. Timed reads keep their interval, so many browsers still cause one read.
+     */
+    async refreshNow() {
+      if (inflight) await inflight;
+      if (stopped) return snapshot();
+      attempted = null;
+      await refresh();
+      return snapshot();
+    },
     stop() {
       stopped = true;
       timers.clearTimeout(timer);

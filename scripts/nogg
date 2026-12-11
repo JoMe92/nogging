@@ -6151,7 +6151,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link|create|accept|reject|rework`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6194,6 +6194,8 @@ def console_ticket_command(args):
             data = console_ticket_release(args.ticket, plan_commit, via, now_fn)
         elif args.verb == "create":
             data = console_ticket_create(args, claimed.get("doc"), via, now_fn)
+        elif args.verb in ("move", "order"):
+            data = console_ticket_board_verb(api, args, claimed.get("doc"), via, now_fn)
         elif args.verb in ("accept", "reject"):
             data = console_ticket_review(args, claimed.get("doc"), via, now_fn)
         elif args.verb == "rework":
@@ -6426,6 +6428,62 @@ def console_ticket_create(args, grant, via, now_fn):
             raise ct.Refused("busy", "another create is running; try again in a moment")
         return board.create_ticket(fields, key=key, via=via, now=now_fn(),
                                    read=lambda argv: _ticket_bd_json(*argv), write=write)
+
+
+def console_ticket_board_verb(api, args, grant, via, now_fn):
+    """`nogg ticket move|order <id>` behind the gate (console-board-actions Decision 4): the
+    fields from the grant (a command-line field must equal it) or the operator's flags, one
+    board read for the ticket, its column and its derived stage, then the writes, under one
+    board lock so two moves never decide from the same read."""
+    import console_ticket as ct
+    import console_ticket_board as board
+    import console_ticket_grants as grants
+    given = board.move_command_fields(args) if args.verb == "move" else board.order_command_fields(args)
+    fields = grants.bind_params(grant, given)
+    write = lambda argv: board.checked_write(lambda argv: _ticket_bd(*argv), argv)
+    # Two presses on different cards come close together: wait up to 10 s for the other act.
+    for _attempt in range(50):
+        result = _console_ticket_board_locked(api, args, fields, via, now_fn, write)
+        if result is not None:
+            return result
+        time.sleep(0.2)
+    raise ct.Refused("busy", "another move or order is running; try again in a moment")
+
+
+def _console_ticket_board_locked(api, args, fields, via, now_fn, write):
+    """One try of a move or order under the board lock; None when another holds it."""
+    import console_ticket as ct
+    import console_ticket_board as board
+    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "board.lock") as held:
+        if not held:
+            return None
+        if args.verb == "order":
+            rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
+            bead = next((row for row in rows if row.get("id") == args.ticket), None)
+            return board.order_ticket(args.ticket, fields, bead=bead, rows=rows, via=via, write=write)
+        # A move changes the status that `ticket plan` and `ticket release` decide from: it holds
+        # the ticket's plan lock and the release lock too, so the three never act on one read.
+        with ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(args.ticket)) as planning, \
+                ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock") as releasing:
+            if not planning or not releasing:
+                raise ct.Refused("busy", "the ticket is being handed to a planner or released; try again in a moment")
+            return _console_ticket_move(api, args, fields, via, now_fn, write)
+
+
+def _console_ticket_move(api, args, fields, via, now_fn, write):
+    """A move under the board, plan and release locks: one board read for the ticket and its stage."""
+    import console_api_tickets as tickets
+    import console_ticket_board as board
+    import dataclasses
+    import session_signals as signals
+    rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
+    bead = next((row for row in rows if row.get("id") == args.ticket), None)
+    stage = None
+    if bead is not None:
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        src = dataclasses.replace(console_ticket_sources(api, records, signals, now_fn), beads=lambda: rows)
+        stage = tickets.stage_of(src, args.ticket)
+    return board.move_ticket(args.ticket, fields, bead=bead, stage=stage, via=via, now=now_fn(), write=write)
 
 
 def console_ticket_review(args, grant, via, now_fn):
@@ -14144,6 +14202,21 @@ def main():
     tcreate.add_argument("--priority", default=None, help="0 to 4 (default 2)")
     tcreate.add_argument("--key", default=None, help="an idempotency key: a repeat creates nothing")
     tcreate.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tmove = ticket_sub.add_parser("move", help="set a human ticket aside, bring it back, drop or reopen it")
+    tmove.add_argument("ticket")
+    tmove.add_argument("--to", default=None, help="open, deferred or closed")
+    tmove.add_argument("--reason-file", dest="reason_file", default=None,
+                       help="a drop's reason: UTF-8 text, 1 to 1024 bytes")
+    tmove.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    torder = ticket_sub.add_parser("order", help="place a human ticket in its column and set its priority")
+    torder.add_argument("ticket")
+    tplace = torder.add_mutually_exclusive_group()
+    tplace.add_argument("--top", action="store_true", help="first in its column: the next ticket")
+    tplace.add_argument("--bottom", action="store_true", help="last in its column")
+    tplace.add_argument("--before", default=None, metavar="ID", help="just before another ticket of the column")
+    tplace.add_argument("--after", default=None, metavar="ID", help="just after another ticket of the column")
+    torder.add_argument("--priority", default=None, help="0 to 4")
+    torder.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     taccept = ticket_sub.add_parser("accept", help="accept a ticket's result; signs nothing (the operator or a Console grant)")
     taccept.add_argument("ticket")
     taccept.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")

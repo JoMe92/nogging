@@ -134,3 +134,21 @@
 .field-problem { margin: 0; color: var(--status-blocked); }
 .field-problem:empty { display: none; }
 .new-ticket-actions { margin: 0; }
+
+/* Card controls (console-board-actions Decision 4): one wrapping row under the card's text,
+   each control a full touch target so a phone can press it. */
+.chip-next { border-color: currentColor; background: transparent; color: var(--status-ready); font-weight: 600; }
+.ticket-controls { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.card-control, .card-priority {
+  min-height: var(--target);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-1);
+}
+.card-control-drop { color: var(--status-blocked); }
+.card-control:disabled, .card-priority:disabled { opacity: 0.5; cursor: progress; }
+.board-acted:empty { display: none; }

@@ -33,10 +33,11 @@ GRANT_MAX_BYTES = 32 * 1024
 CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
-GRANT_VERBS = ("plan", "release", "create", "accept", "reject", "rework")
+GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
-           "accept": "ticket.accept", "reject": "ticket.reject", "rework": "ticket.rework"}
-TICKET_VERBS = ("plan", "release", "link", "create", "accept", "reject", "rework")
+           "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
+           "rework": "ticket.rework"}
+TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
 NEW_TICKET_VERBS = ("create",)
 # The fields a grant may carry in `params`, per action (design Decision 2).
@@ -44,6 +45,8 @@ GRANT_PARAMS = {
     "ticket.plan": (),
     "ticket.release": (),
     "ticket.create": ("title", "description", "type", "priority", "key"),
+    "ticket.move": ("to", "reason"),
+    "ticket.order": ("position", "other", "priority"),
     "ticket.accept": (),
     "ticket.reject": ("note", "key"),
     "ticket.rework": (),

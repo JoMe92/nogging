@@ -1,10 +1,14 @@
 // The Board (design Decision 1): every Bead as a card in the column of its status, filtered by
 // kind (human tickets by default), change, label, priority, type and text. It reads
 // /api/v1/tickets, which the server answers from one refresher, every 30 seconds while the page
-// is open; a browser causes no process. Its one write is the "New ticket" form
+// is open; a browser causes no process. Its writes are the "New ticket" form
 // (console-board-actions Decision 3), which runs the named action `ticket.create` and opens the
-// new ticket's detail view. On a phone one column shows at a time. Every string from the
-// answer goes in as text (dom.js).
+// new ticket's detail view, and the controls on a human ticket's card (Decisions 1 and 4):
+// "Make next", up, down and priority (`ticket.order`), "Later", "Back to open", "Drop" with a
+// reason and a confirmation, and "Reopen" (`ticket.move`), each disabled while an act on its
+// ticket runs. The open ticket ranked first carries a "Next" mark. An execution Bead's card has
+// no control. On a phone one column shows at a time. Every string from the answer goes in as
+// text (dom.js).
 import { registerView } from '../router.js';
 import { el, clear, emptyState } from '../dom.js';
 import {
@@ -12,6 +16,7 @@ import {
 } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import { browserDeps, runAction } from '../actions.js';
+import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
 import {
   DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts,
 } from '../ticket-create.js';
@@ -26,12 +31,48 @@ function chip(text, kind) {
   return text ? el('span', { class: `chip chip-${kind}` }, text) : null;
 }
 
-/** One card: the id links to the detail view; everything else is text. */
-export function card(ticket) {
+/** The tickets an act is running on: their controls stay disabled until it ends. */
+const busy = new Set();
+
+/**
+ * The controls of a human ticket's card: one button per control of cardControls() and the
+ * priority choice, all disabled while an act on the ticket runs.
+ * @param {object} ticket
+ * @param {object[]} column the tickets of its column as shown
+ * @param {(ticket: object, control: object) => void} onAct
+ */
+export function cardControlsNode(ticket, column, onAct) {
+  const controls = cardControls(ticket, column);
+  const running = busy.has(ticket.id);
+  const buttons = controls.map((control) => {
+    const button = el('button', {
+      type: 'button', class: control.drop ? 'card-control card-control-drop' : 'card-control',
+      disabled: running, title: control.title ?? control.label,
+      'aria-label': `${control.title ?? control.label}: ${ticket.id}`,
+    }, control.label);
+    button.addEventListener('click', () => onAct(ticket, control));
+    return button;
+  });
+  if (offersPriority(ticket)) {
+    const choice = el('select', { class: 'card-priority', 'aria-label': `Priority of ${ticket.id}`, disabled: running },
+      [0, 1, 2, 3, 4].map((p) => el('option', { value: String(p), selected: p === ticket.priority }, `P${p}`)));
+    choice.addEventListener('change', () => {
+      const control = priorityControl(ticket, choice.value);
+      if (control) onAct(ticket, control);
+    });
+    buttons.push(choice);
+  }
+  return buttons.length ? el('p', { class: 'ticket-controls', role: 'group', 'aria-label': `Board controls of ${ticket.id}` }, buttons) : null;
+}
+
+/** One card: the id links to the detail view; everything else is text. With `onAct`, a human
+ * ticket's card carries its board controls. */
+export function card(ticket, { column = [], onAct = null } = {}) {
   const facts = cardFacts(ticket);
   return el('article', { class: facts.execution ? 'ticket-card ticket-card-execution' : 'ticket-card' },
     el('p', { class: 'ticket-card-head' },
       el('a', { class: 'ticket-id', href: ticketHref(ticket.id) }, plainText(String(ticket.id), 80)),
+      facts.next ? chip('Next', 'next') : null,
       chip(facts.priority, 'priority'),
       chip(facts.type, 'type'),
       facts.ready ? chip('Ready', 'ready') : null),
@@ -40,7 +81,8 @@ export function card(ticket) {
       ? el('p', { class: 'ticket-meta' }, chip(facts.stage, 'stage'), facts.change ? chip(`change ${facts.change}`, 'change') : null)
       : null,
     facts.labels.length ? el('p', { class: 'ticket-labels' }, facts.labels.map((label) => chip(plainText(label, 80), 'label'))) : null,
-    facts.counts.length ? el('p', { class: 'ticket-counts' }, facts.counts.join(' · ')) : null);
+    facts.counts.length ? el('p', { class: 'ticket-counts' }, facts.counts.join(' · ')) : null,
+    onAct ? cardControlsNode(ticket, column, onAct) : null);
 }
 
 function select(name, label, options, value, onChange) {
@@ -75,7 +117,7 @@ function filterBar(tickets, onChange) {
 }
 
 /** The columns and, on a phone, the strip that picks the one shown. */
-export function columnsNodes(tickets, onPick) {
+export function columnsNodes(tickets, onPick, onAct = null) {
   const columns = boardColumns(tickets, filters);
   if (!columns.some((column) => column.status === activeColumn)) activeColumn = 'open';
   const tabs = el('div', { class: 'board-tabs', role: 'group', 'aria-label': 'Column' }, columns.map((column) => {
@@ -97,7 +139,7 @@ export function columnsNodes(tickets, onPick) {
       el('span', { class: 'group-count' }, String(column.tickets.length))),
     column.tickets.length === 0
       ? el('p', { class: 'group-empty' }, 'None.')
-      : el('div', { class: 'ticket-cards' }, column.tickets.map(card)))));
+      : el('div', { class: 'ticket-cards' }, column.tickets.map((ticket) => card(ticket, { column: column.tickets, onAct }))))));
   return [tabs, grid];
 }
 
@@ -191,14 +233,32 @@ registerView('board', {
         globalThis.location.hash = ticketHref(id);
       },
     });
+    const acted = el('p', { class: 'plan-progress board-acted', role: 'status', 'aria-live': 'polite' });
     container.append(el('div', { class: 'board-head' }, el('h1', { class: 'view-title' }, 'Board'), creator.toggle),
-      creator.form, status, bar, body);
+      creator.form, status, acted, bar, body);
     let timer = null;
+
+    // One act on a card: its ticket's controls are disabled until it ends; then the board is read
+    // again (the Console read it once when the act ended).
+    const act = async (ticket, control) => {
+      if (busy.has(ticket.id)) return;
+      busy.add(ticket.id);
+      paintColumns();
+      const ended = await runControl(ticket, control, browserDeps((action) => {
+        if (!closed) acted.textContent = `${ticket.id}: ${controlProgress(action)}`;
+      }));
+      busy.delete(ticket.id);
+      if (closed) return;
+      const text = controlProgress(ended);
+      acted.textContent = text ? `${ticket.id}: ${text}` : '';
+      paintColumns();
+      if (ended.state !== 'cancelled') await load();
+    };
 
     const paintColumns = () => {
       if (closed || !answer?.data) return;
       clear(body);
-      body.append(...columnsNodes(answer.data.tickets, paintColumns));
+      body.append(...columnsNodes(answer.data.tickets, paintColumns, act));
     };
     const paint = (rebuildBar = true) => {
       if (closed) return;

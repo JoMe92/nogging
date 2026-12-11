@@ -193,8 +193,11 @@ The Board (`#/board`) shows every Bead as a card in the column of its status: Op
 Blocked, Deferred and Closed (closed in the last 14 days, at most 100). A card shows the Bead id
 (a link to its detail view), the title, the priority, the type, the labels, the number of open
 blockers and dependents, a "Ready" mark when `bd ready` lists the Bead, its change, and for a
-human ticket its ticket stage. The page's one write is the **New ticket** button (see
-[Creating a ticket](#creating-a-ticket)); no card carries a control that edits a Bead.
+human ticket its ticket stage. The page's writes are the **New ticket** button (see
+[Creating a ticket](#creating-a-ticket)) and the controls on a human ticket's card that move and
+order it (see [Moving and ordering](#moving-and-ordering)); an execution Bead's card carries no
+control. In the Open and Deferred columns the human tickets come in board order, and the next
+ticket carries a "Next" mark.
 
 The Board opens on **human tickets** only: Beads that carry no `openspec:task:` or
 `openspec:followup` label. The kind filter also offers execution Beads and all. The other filters
@@ -326,8 +329,10 @@ serves nothing until `service enable` has recorded an address.
 
 A state-changing request is a **named action**, never a generic command: the names are
 `ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan),
-`ticket.create` (create a human ticket), `ticket.accept` and `ticket.reject` (judge a ticket's
-result), and `ticket.rework` (send a rejected result back to the Leads). Each one runs through the same frame:
+`ticket.create` (create a human ticket), `ticket.move` (set a ticket aside, bring it back, drop or
+reopen it), `ticket.order` (place it in its column, set its priority), `ticket.accept` and
+`ticket.reject` (judge a ticket's result), and `ticket.rework` (send a rejected result back to the
+Leads). Each one runs through the same frame:
 
 1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
@@ -355,6 +360,8 @@ also needs `idempotency_key`, a lower-case UUID.
 | `ticket.plan` | required | none |
 | `ticket.release` | required | `plan_commit` (optional, 7 to 64 hex characters) |
 | `ticket.create` | none | `title` (required, 1 to 200 characters after trimming), `description` (optional, at most 8 KiB of UTF-8), `type` (`feature`, `bug`, `task`, `chore` or `epic`), `priority` (an integer from 0 to 4) |
+| `ticket.move` | required | `to` (required: `open`, `deferred` or `closed`), `reason` (a drop's reason, at most 1024 bytes of UTF-8) |
+| `ticket.order` | required | `position` (`top`, `bottom`, `before` or `after`), `other` (the ticket id `before` and `after` name), `priority` (an integer from 0 to 4); at least one of `position` and `priority` |
 | `ticket.accept` | required | none |
 | `ticket.reject` | required | `note` (required, 1 to 4096 bytes of UTF-8, not only spaces) |
 | `ticket.rework` | required | none |
@@ -430,6 +437,56 @@ At a terminal the operator gives the same fields as flags: `nogg ticket create -
 [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]`; `nogg ticket create
 --help` lists them.
 
+## Moving and ordering
+
+A human ticket's column is its Beads status, and its place in the column is a rank, the integer
+in its `nogg_rank` metadata (a lower rank comes first). In the Open and Deferred columns the
+ranked tickets come first in rank order, then the others by priority and id. The open ticket with
+the lowest rank is the **next** ticket and carries a "Next" mark; it is only a mark: nothing
+starts because of it, and you still press "Hand to planner".
+
+Each human ticket card in the Open and Deferred columns carries these controls:
+
+- **Make next** (Open only) places the ticket at the top of its column.
+- **Up** and **Down** place it just before the human ticket shown above it, or just after the
+  one shown below it, so the request names the order you saw.
+- **Priority** sets its Beads priority, P0 to P4. The rank orders tickets on the board; the
+  priority stays what `bd ready` and the Leads use.
+- **Later** sets an open ticket aside into Deferred, at stage "No plan yet", "Planner ended" or
+  "Plan review". **Back to open** brings a deferred ticket back. A ticket that changes column
+  arrives unranked, among the unranked tickets by priority, so an old rank never makes it next.
+- **Drop** closes the ticket at stage "No plan yet" or "Planner ended". It asks for a reason (1 to
+  1024 bytes) and then for a confirmation, and sends nothing when either is cancelled. The reason
+  is stored in the Bead: it becomes the close reason and goes into the ticket's note, where
+  anyone who can read Beads reads it.
+
+A closed ticket in the Closed column carries **Reopen** when it has no linked change; one whose
+result was accepted is not reopened either. Every other move is refused: nothing moves a ticket
+into or out of In progress or Blocked, which belong to claims and agents, and a released plan's
+ticket is closed by accepting it, not by dropping it. An execution Bead's card has no control.
+
+Every control but "Drop" runs on one press with a fresh idempotency key. The ticket's controls are
+disabled while its act runs, and the line under the filters says how it ended. When the act has
+ended, the Console reads the board once, so the page shows the change at once; the timed reads
+keep their 30 second rule. A move to where the ticket already is, or a place it already has,
+writes nothing and reads "Nothing to change".
+
+`nogg ticket move` holds the ticket's plan lock and the release lock while it decides, so a move
+never acts on the same read as a "Hand to planner" or a release of that ticket; whichever comes
+second answers that the other is running. It checks the allow-list against the stage `nogg api`
+derives for the ticket and
+writes one status change with its note (a drop: the close reason and the note, each through a
+private `0600` file, never an argument). `nogg ticket order` normally writes one rank: ranks are
+1024 apart from a high first rank, so "Make next" keeps finding room above the top, and a new
+place takes the middle of its gap. When no gap is left, it renumbers the column's ranked tickets.
+Placing a ticket after an unranked one ranks the unranked ones before it, in the order shown.
+Either way, more than 200 writes answer `too_many`. Those writes are separate Beads writes, not
+one transaction: an order cut off halfway leaves some tickets renumbered, the board still in a
+consistent order, and pressing again finishes it. The priority choice works at any stage of an
+open or deferred ticket; it changes no column and starts nothing. The ticket's note gets one short line:
+"ranked first", "ranked after <id>" or "priority set to <n>". At a terminal the operator gives the
+same fields as flags: `nogg ticket move <id> --to open|deferred|closed [--reason-file <f>]` and
+`nogg ticket order <id> (--top | --bottom | --before <id> | --after <id>) [--priority <n>]`.
 ## Accepting a result
 
 Once a released ticket's change has every Bead closed, the ticket is at stage `review` and its

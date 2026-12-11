@@ -6,8 +6,8 @@
 //
 // - a table of body rules per action name: whether `ticket` is required and which further keys
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
-// - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`, `ticket.accept`
-//   `ticket.reject` and `ticket.rework`; the
+// - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
+//   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject` and `ticket.rework`; the
 //   act's own fields (`params`) travel to nogg only inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
@@ -36,7 +36,10 @@ export const STATES = Object.freeze(['running', 'done', 'refused', 'failed']);
 /** The per-ticket key of an action that makes a new ticket: at most one create runs at a time. */
 export const NEW_TICKET = 'new';
 export const TICKET_TYPES = Object.freeze(['feature', 'bug', 'task', 'chore', 'epic']);
-export const FIELD_LIMITS = Object.freeze({ titleChars: 200, descriptionBytes: 8 * 1024, noteBytes: 4096 });
+export const FIELD_LIMITS = Object.freeze({ titleChars: 200, descriptionBytes: 8 * 1024, reasonBytes: 1024, noteBytes: 4096 });
+/** The columns a ticket moves to, and the places an order names (console-board-actions Decision 4). */
+export const MOVE_TARGETS = Object.freeze(['open', 'deferred', 'closed']);
+export const POSITIONS = Object.freeze(['top', 'bottom', 'before', 'after']);
 /** Codes of the client itself: the call did not reach a verdict, so the action failed. */
 const CLIENT_FAILURES = new Set(['timeout', 'spawn_failed', 'bad_output', 'output_too_large', 'api_version_mismatch',
   'usage', 'exited', 'grant_unavailable', 'internal']);
@@ -73,6 +76,23 @@ export const BODY_RULES = Object.freeze({
         && !INVISIBLE.test(v),
       description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !INVISIBLE.test(v),
       type: (v) => TICKET_TYPES.includes(v),
+      priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,
+    },
+  },
+  'ticket.move': {
+    ticket: true,
+    required: ['to'],
+    fields: {
+      to: (v) => MOVE_TARGETS.includes(v),
+      reason: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.reasonBytes && !INVISIBLE.test(v),
+    },
+  },
+  'ticket.order': {
+    ticket: true,
+    anyOf: ['position', 'priority'],
+    fields: {
+      position: (v) => POSITIONS.includes(v),
+      other: (v) => typeof v === 'string' && TICKET_ID.test(v),
       priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,
     },
   },
@@ -117,6 +137,9 @@ export function parseActionBody(body, name) {
   if (rule.ticket && (typeof doc.ticket !== 'string' || !TICKET_ID.test(doc.ticket))) return bad('ticket must be a ticket id');
   const missing = (rule.required ?? []).filter((key) => doc[key] === undefined || doc[key] === null);
   if (missing.length) return bad(`${name} needs ${missing.join(', ')}`);
+  if (rule.anyOf && !rule.anyOf.some((key) => doc[key] !== undefined && doc[key] !== null)) {
+    return bad(`${name} needs one of ${rule.anyOf.join(', ')}`);
+  }
   const params = {};
   for (const [key, check] of Object.entries(rule.fields)) {
     const value = doc[key] ?? null;

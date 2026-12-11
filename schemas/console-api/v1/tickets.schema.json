@@ -125,7 +125,9 @@
         "kind",
         "change",
         "task_id",
-        "stage"
+        "stage",
+        "rank",
+        "next"
       ],
       "properties": {
         "id": {
@@ -215,6 +217,16 @@
               "type": "null"
             }
           ]
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "next": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
