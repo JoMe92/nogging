@@ -197,5 +197,248 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(board.resolve_key(None, {}, None, make), "operator-fresh-key")
 
 
+def ticket(identifier, status="open", rank=None, priority=2, labels=(), **extra):
+    row = {"id": identifier, "status": status, "priority": priority, "labels": list(labels), **extra}
+    if rank is not None:
+        row["metadata"] = {"nogg_rank": rank}
+    return row
+
+
+class MoveBd:
+    """Records each write; the private files a write names are read while they exist."""
+
+    def __init__(self):
+        self.calls = []
+        self.files = {}
+
+    def write(self, argv):
+        self.calls.append(list(argv))
+        for flag in ("--reason-file", "--file"):
+            if flag in argv:
+                path = argv[argv.index(flag) + 1]
+                self.files[flag] = (stat.S_IMODE(os.stat(path).st_mode), Path(path).read_text(encoding="utf-8"))
+        return ""
+
+
+def move(fields, bead, stage="none", via="grant"):
+    bd = MoveBd()
+    answer = board.move_ticket(bead["id"], fields, bead=bead, stage=stage, via=via, now=NOW, write=bd.write)
+    return answer, bd
+
+
+class MoveTest(unittest.TestCase):
+    def refused(self, code, fields, bead, stage="none"):
+        bd = MoveBd()
+        with self.assertRaises(grants.GateRefused) as caught:
+            board.move_ticket(bead["id"], fields, bead=bead, stage=stage, via="grant", now=NOW, write=bd.write)
+        self.assertEqual(caught.exception.code, code)
+        self.assertEqual(bd.calls, [], "a refused move writes nothing")
+        return caught.exception
+
+    def test_every_row_of_the_transition_table(self):
+        allowed = {("open", "deferred"): ("none", "planner-ended", "plan-review"),
+                   ("deferred", "open"): ("none", "planning", "planner-ended", "plan-review", "in-work", "review"),
+                   ("open", "closed"): ("none", "planner-ended"), ("deferred", "closed"): ("none", "planner-ended"),
+                   ("closed", "open"): ("done",)}
+        stages = ("none", "planning", "planner-ended", "plan-review", "in-work", "review", "done")
+        for source in ("open", "in_progress", "blocked", "deferred", "closed"):
+            for target in board.MOVE_TARGETS:
+                if source == target:
+                    continue
+                # A closed ticket is always at stage `done`, and only a closed one is.
+                for stage in [s for s in stages if (s == "done") == (source == "closed")]:
+                    fields = {"to": target, **({"reason": "not needed"} if target == "closed" else {})}
+                    with self.subTest(source=source, target=target, stage=stage):
+                        if stage in allowed.get((source, target), ()):
+                            answer, bd = move(fields, ticket("SPEC-ab12", status=source), stage=stage)
+                            self.assertEqual((answer["from"], answer["to"]), (source, target))
+                        else:
+                            self.refused("transition_not_allowed", fields, ticket("SPEC-ab12", status=source), stage)
+
+    def test_a_ticket_is_set_aside_for_later(self):
+        answer, bd = move({"to": "deferred"}, ticket("SPEC-ab12"))
+        self.assertEqual(answer, {"outcome": "moved", "ticket": "SPEC-ab12", "from": "open", "to": "deferred", "note": "done"})
+        self.assertEqual(bd.calls, [["update", "SPEC-ab12", "--status", "deferred", "--append-notes",
+                                     "set aside for later from the Console at 2026-12-11T09:30:00Z",
+                                     "--actor", "nogg-console"]])
+
+    def test_back_to_open_and_reopen(self):
+        answer, bd = move({"to": "open"}, ticket("SPEC-ab12", status="deferred"), stage="in-work", via="operator")
+        self.assertEqual(bd.calls[0][:4], ["update", "SPEC-ab12", "--status", "open"])
+        self.assertEqual(bd.calls[0][-2:], ["--actor", "nogg-operator"])
+        answer, bd = move({"to": "open"}, ticket("SPEC-ab12", status="closed"), stage="done")
+        self.assertEqual([call[0] for call in bd.calls], ["reopen", "update"])
+
+    def test_a_ticket_in_work_cannot_be_moved(self):
+        self.refused("transition_not_allowed", {"to": "deferred"}, ticket("SPEC-ab12"), stage="in-work")
+
+    def test_a_leads_bead_cannot_be_moved(self):
+        lead = ticket("SPEC-e001", labels=["openspec:change:x", "openspec:task:TASK-X-001"])
+        self.refused("not_a_ticket", {"to": "deferred"}, lead)
+        with self.assertRaises(grants.GateRefused) as caught:
+            board.move_ticket("SPEC-zz99", {"to": "deferred"}, bead=None, stage=None, via="grant", now=NOW, write=MoveBd().write)
+        self.assertEqual(caught.exception.code, "unknown_ticket")
+
+    def test_dropping_needs_a_reason(self):
+        for reason in (None, "", "  \n", "x" * 1025, "bad\x07bell", "hidden\u202e"):
+            error = self.refused("bad_field", {"to": "closed", **({"reason": reason} if reason is not None else {})},
+                                 ticket("SPEC-ab12"))
+            self.assertEqual(error.extra, {"field": "reason"})
+
+    def test_a_drop_writes_its_reason_only_through_private_files(self):
+        answer, bd = move({"to": "closed", "reason": "Not needed after all.\nSee the roadmap."}, ticket("SPEC-ab12"))
+        self.assertEqual([call[0] for call in bd.calls], ["close", "note"])
+        self.assertEqual(bd.files["--reason-file"], (0o600, "Not needed after all.\nSee the roadmap."))
+        self.assertEqual(bd.files["--file"][0], 0o600)
+        self.assertTrue(bd.files["--file"][1].startswith("dropped from the Console at 2026-12-11T09:30:00Z; reason: Not needed"))
+        self.assertFalse(any("Not needed" in arg for call in bd.calls for arg in call), "the reason is in no argument")
+        self.assertFalse(any(os.path.exists(arg) for call in bd.calls for arg in call if arg.startswith("/")))
+
+    def test_only_a_drop_takes_a_reason(self):
+        self.refused("bad_field", {"to": "deferred", "reason": "why"}, ticket("SPEC-ab12"))
+        self.refused("bad_field", {"to": "deferred", "colour": "red"}, ticket("SPEC-ab12"))
+        self.refused("bad_field", {"to": "in_progress"}, ticket("SPEC-ab12"))
+
+    def test_an_accepted_ticket_is_not_reopened(self):
+        accepted = ticket("SPEC-ab12", status="closed", metadata={"nogg_review": '{"verdict": "accepted", "round": 1}'})
+        self.refused("transition_not_allowed", {"to": "open"}, accepted, stage="done")
+        linked = ticket("SPEC-ab12", status="closed", labels=["nogg:change:board-filters"])
+        self.refused("transition_not_allowed", {"to": "open"}, linked, stage="done")
+
+    def test_moving_to_the_same_column_changes_nothing(self):
+        self.refused("unchanged", {"to": "deferred"}, ticket("SPEC-ab12", status="deferred"))
+
+    def test_a_move_grant_cannot_drop_a_ticket(self):
+        doc = {"action": "ticket.move", "ticket": "SPEC-ab12", "params": {"to": "deferred"}}
+        with self.assertRaises(grants.GateRefused) as caught:
+            grants.bind_params(doc, {"to": "closed"})
+        self.assertEqual(caught.exception.code, "bad_grant")
+        self.assertEqual(grants.bind_params(doc, {"to": "deferred"}), {"to": "deferred"})
+        self.assertEqual(grants.bind_params(doc, {}), {"to": "deferred"})
+
+
+def order(identifier, fields, rows, via="grant"):
+    bd = MoveBd()
+    bead = next(row for row in rows if row["id"] == identifier)
+    answer = board.order_ticket(identifier, fields, bead=bead, rows=rows, via=via, write=bd.write)
+    return answer, bd
+
+
+def ranks_of(bd):
+    found = {}
+    for call in bd.calls:
+        if "--set-metadata" in call:
+            found[call[1]] = int(call[call.index("--set-metadata") + 1].split("=", 1)[1])
+    return found
+
+
+class OrderTest(unittest.TestCase):
+    def column(self):
+        return [ticket("SPEC-a1", rank=1024), ticket("SPEC-a2", rank=2048), ticket("SPEC-a3", rank=3072)]
+
+    def test_make_next_puts_a_ticket_on_top(self):
+        answer, bd = order("SPEC-a3", {"position": "top"}, self.column())
+        self.assertEqual(answer["ranks"], {"SPEC-a3": 512})
+        self.assertEqual(bd.calls, [["update", "SPEC-a3", "--set-metadata", "nogg_rank=512",
+                                     "--append-notes", "ranked first", "--actor", "nogg-console"]])
+
+    def test_up_moves_before_its_neighbour(self):
+        answer, bd = order("SPEC-a2", {"position": "before", "other": "SPEC-a1"}, self.column())
+        self.assertEqual(answer["ranks"], {"SPEC-a2": 512})
+        answer, bd = order("SPEC-a1", {"position": "after", "other": "SPEC-a2"}, self.column())
+        self.assertEqual(answer["ranks"], {"SPEC-a1": 2560})
+        self.assertIn("ranked after SPEC-a2", bd.calls[-1])
+
+    def test_a_move_writes_one_bead(self):
+        answer, bd = order("SPEC-a3", {"position": "after", "other": "SPEC-a1"}, self.column())
+        self.assertEqual(answer["ranks"], {"SPEC-a3": 1536})
+        self.assertEqual(len(bd.calls), 1)
+
+    def test_ranking_twice_changes_nothing(self):
+        rows = self.column()
+        answer, bd = order("SPEC-a3", {"position": "top"}, rows)
+        rows[2]["metadata"] = {"nogg_rank": answer["ranks"]["SPEC-a3"]}
+        for fields in ({"position": "top"}, {"position": "before", "other": "SPEC-a1"}):
+            with self.assertRaises(grants.GateRefused) as caught:
+                order("SPEC-a3", fields, rows)
+            self.assertEqual(caught.exception.code, "unchanged")
+        with self.assertRaises(grants.GateRefused) as caught:
+            order("SPEC-a2", {"position": "after", "other": "SPEC-a1"}, rows)
+        self.assertEqual(caught.exception.code, "unchanged")
+
+    def test_unranked_tickets_before_the_place_are_ranked_in_their_order(self):
+        rows = [ticket("SPEC-u2", priority=1), ticket("SPEC-u1", priority=1), ticket("SPEC-u3", priority=3)]
+        answer, bd = order("SPEC-u3", {"position": "after", "other": "SPEC-u1"}, rows)
+        self.assertEqual(answer["ranks"], {"SPEC-u1": 1024, "SPEC-u3": 2048})
+        self.assertEqual([call[1] for call in bd.calls], ["SPEC-u1", "SPEC-u3"])
+        answer, bd = order("SPEC-u3", {"position": "top"}, rows)
+        self.assertEqual(answer["ranks"], {"SPEC-u3": 1024})
+
+    def test_renumbering_when_no_gap_is_left(self):
+        rows = [ticket("SPEC-a1", rank=0), ticket("SPEC-a2", rank=1), ticket("SPEC-a3", rank=5)]
+        answer, bd = order("SPEC-a3", {"position": "top"}, rows)
+        self.assertEqual(answer["ranks"], {"SPEC-a3": 1024, "SPEC-a1": 2048, "SPEC-a2": 3072})
+        self.assertEqual(bd.calls[-1][1], "SPEC-a3", "the ticket itself is written last, with the note")
+        answer, bd = order("SPEC-a3", {"position": "after", "other": "SPEC-a1"}, rows)
+        self.assertEqual(answer["ranks"], {"SPEC-a1": 1024, "SPEC-a3": 2048, "SPEC-a2": 3072})
+
+    def test_more_than_200_ranked_tickets_are_refused(self):
+        rows = [ticket(f"SPEC-r{n:03d}", rank=n) for n in range(201)] + [ticket("SPEC-zz", rank=500)]
+        with self.assertRaises(grants.GateRefused) as caught:
+            order("SPEC-zz", {"position": "top"}, rows)
+        self.assertEqual(caught.exception.code, "too_many")
+        rows = rows[:150] + [ticket("SPEC-zz", rank=500)]
+        answer, bd = order("SPEC-zz", {"position": "top"}, rows)
+        self.assertEqual(len(bd.calls), 151)
+
+    def test_a_position_in_another_column_is_refused(self):
+        rows = self.column() + [ticket("SPEC-d1", status="deferred", rank=10),
+                                ticket("SPEC-e1", labels=["openspec:task:TASK-X-001"], rank=1)]
+        for other in ("SPEC-d1", "SPEC-e1", "SPEC-a1x", "SPEC-a1"):
+            fields = {"position": "before", "other": other}
+            with self.subTest(other=other):
+                with self.assertRaises(grants.GateRefused) as caught:
+                    order("SPEC-a1" if other != "SPEC-a1" else "SPEC-a1", fields, rows)
+                self.assertEqual(caught.exception.code, "bad_position")
+        for fields in ({"position": "middle"}, {"position": "before"}, {"position": "top", "other": "SPEC-a1"}):
+            with self.assertRaises(grants.GateRefused) as caught:
+                order("SPEC-a1", fields, rows)
+            self.assertEqual(caught.exception.code, "bad_position")
+        rows.append(ticket("SPEC-p1", status="in_progress"))
+        with self.assertRaises(grants.GateRefused) as caught:
+            order("SPEC-p1", {"position": "top"}, rows)
+        self.assertEqual(caught.exception.code, "bad_position")
+        with self.assertRaises(grants.GateRefused) as caught:
+            order("SPEC-e1", {"position": "top"}, rows)
+        self.assertEqual(caught.exception.code, "not_a_ticket")
+
+    def test_a_priority_change(self):
+        answer, bd = order("SPEC-a2", {"priority": 0}, self.column(), via="operator")
+        self.assertEqual(answer, {"outcome": "ordered", "ticket": "SPEC-a2", "ranks": {}, "priority": 0})
+        self.assertEqual(bd.calls, [["update", "SPEC-a2", "--priority", "0", "--append-notes", "priority set to 0",
+                                     "--actor", "nogg-operator"]])
+        answer, bd = order("SPEC-a3", {"position": "top", "priority": "1"}, self.column())
+        self.assertEqual(bd.calls[0], ["update", "SPEC-a3", "--set-metadata", "nogg_rank=512", "--priority", "1",
+                                       "--append-notes", "ranked first; priority set to 1", "--actor", "nogg-console"])
+        for fields, code in (({"priority": 2}, "unchanged"), ({"priority": 7}, "bad_field"), ({}, "usage")):
+            with self.assertRaises(grants.GateRefused) as caught:
+                order("SPEC-a2", fields, self.column())
+            self.assertEqual(caught.exception.code, code)
+
+    def test_operator_flags(self):
+        self.assertEqual(board.order_command_fields(SimpleNamespace(top=True, bottom=False, before=None, after=None, priority=None)),
+                         {"position": "top"})
+        self.assertEqual(board.order_command_fields(SimpleNamespace(top=False, bottom=False, before=None, after="SPEC-a1",
+                                                                    priority="3")),
+                         {"position": "after", "other": "SPEC-a1", "priority": "3"})
+        with self.assertRaises(grants.GateRefused):
+            board.order_command_fields(SimpleNamespace(top=True, bottom=True, before=None, after=None, priority=None))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.txt"
+            path.write_text("Done elsewhere.", encoding="utf-8")
+            self.assertEqual(board.move_command_fields(SimpleNamespace(to="closed", reason_file=str(path))),
+                             {"to": "closed", "reason": "Done elsewhere."})
+
+
 if __name__ == "__main__":
     unittest.main()
