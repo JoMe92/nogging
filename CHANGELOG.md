@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Console has a Settings area with the sub-pages "Models per tier", "Routing" and "Defaults"
+  (`#/settings`, `#/settings/models|routing|defaults`). The Agents page moves into it, and
+  `#/agents` still opens Routing; the navigation is Overview, Board, Roadmap, Settings. A model or
+  effort a project overrides is marked "project, table: ..."; Defaults shows the default harness
+  and backend, the Lead cap and the Lead access with where each is set. (SPEC-u57p)
+
 - The session page shows the live status first, local times with their age, a compact lifecycle
   and the output in its own scrolling pane that keeps your place, and reads itself every 10 s
   while the session runs (with Pause and Refresh). A `done` or `blocked` signal older than the

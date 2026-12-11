@@ -1,6 +1,7 @@
 // The hash router. A view registers itself under a name with registerView(); the router maps
 // the location's fragment to a view name and its parameters and asks that view to render.
-//   #/              overview        #/agents        agents
+//   #/              overview        #/settings[/<page>]   settings {page}
+//   #/agents        settings {page: routing}
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
 //   #/board         board           #/roadmap       roadmap
 //   #/ticket/<id>   ticket {id}
@@ -9,10 +10,18 @@
 /** The navigation entries of the shell, in order. */
 export const NAV = Object.freeze([
   { view: 'overview', label: 'Overview', href: '#/' },
-  { view: 'agents', label: 'Agents', href: '#/agents' },
   { view: 'board', label: 'Board', href: '#/board' },
   { view: 'roadmap', label: 'Roadmap', href: '#/roadmap' },
+  { view: 'settings', label: 'Settings', href: '#/settings' },
 ]);
+
+/** The Settings sub-pages; `#/settings` shows the first. `#/agents`, the old address, shows Routing. */
+const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
+
+/** Whether a navigation entry is the current one: Settings is current on every Settings route. */
+export function isCurrentNav(entry, route) {
+  return entry.view === route.view;
+}
 
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
@@ -27,7 +36,10 @@ export function parseRoute(hash) {
   if (fragment.startsWith('login=') || fragment === '/login') return { view: 'login', params: {} };
   const path = fragment.split('?', 1)[0];
   if (path === '' || path === '/') return { view: 'overview', params: {} };
-  if (path === '/agents') return { view: 'agents', params: {} };
+  if (path === '/agents') return { view: 'settings', params: { page: 'routing' } };
+  if (path === '/settings') return { view: 'settings', params: { page: 'models' } };
+  const settings = /^\/settings\/([a-z]+)$/.exec(path);
+  if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/board') return { view: 'board', params: {} };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
   const ticket = /^\/ticket\/(.+)$/.exec(path);

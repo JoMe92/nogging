@@ -132,7 +132,7 @@ logged-in operator.
 
 ## routing
 
-`nogg api routing` prints the data behind the Console's Agents page. It reads, never writes, and
+`nogg api routing` prints the data behind the Console's Settings area. It reads, never writes, and
 a missing or invalid file is data, not a failure: the verb exits 0 and says what it found.
 
 - `routing_file`: `status` is `absent` (no file; every launch uses `default_harness`), `present`

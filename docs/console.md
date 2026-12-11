@@ -13,7 +13,7 @@ Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh in
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
 2. Check the overview against `./scripts/nogg session list`; open a session and the
-   Agents page (Overview, Live, Session, Agents).
+   Settings area (Overview, Live, Session, Settings).
 3. To reach it from a phone, enable it once on a private address, such as the host's
    Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
@@ -182,27 +182,30 @@ session-name pattern (letters, digits, `.`, `_`, `-`, at most 128 characters, no
 leading punctuation) or the Console answers 404 without starting a process.
 Output, like every agent string, is shown as text.
 
-## Agents
+## Settings
 
-The Agents page shows how launches are routed, read-only. It has four parts, each from one
-`nogg api routing` call:
+The navigation is Overview, Board, Roadmap and Settings. Settings (`#/settings`) is read-only and
+has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
+sub-page is marked and Settings stays the current entry on all of them. The old address
+`#/agents` still works and shows Routing. An address such as `#/settings/nope` is "Nothing here".
+Each sub-page with nothing to show says in words what is in force and where it is set.
 
-- **Routing order**: for each role (`lead`, `specialist`, `planning`) the entries of the routing
-  file in the order they are tried, with agent badge, backend (`default` when unset), eligible
-  tiers, model selections, allowed models and notes. With no routing file the page says
-  "No routing file: every launch uses" the default harness. An invalid file is shown with its
-  error and does not hide the rest of the page.
-- **Defaults**: the default harness and backend, used for a launch that is not routed.
-- **Model and effort per tier**: a table of harness by tier from the model-selection table. An
-  effort changed by a project `tier_overrides` entry is marked "project" and names the table's
-  value; the others are marked "table".
-- **Running sessions**: what each running session actually uses, from its record, linked to its
-  detail view.
+- **Models per tier** (`#/settings`, `#/settings/models`): a table of harness by tier from the
+  model-selection table, with the model and effort of each cell and where each comes from: "table",
+  or "project, table: ..." naming the table's value when a project `tier_overrides` entry changed it.
+  A sentence above the table says how many cells a project overrides, or that none is.
+- **Routing** (`#/settings/routing`): for each role (`lead`, `specialist`, `planning`) the entries
+  of the routing file in the order they are tried, with agent badge, backend (`default` when unset),
+  eligible tiers, model selections, allowed models and notes. With no routing file the page says
+  "No routing file: every launch uses" the default harness. An invalid file is shown with its error.
+  Below it, what each running session actually uses, from its record, linked to its detail view.
+- **Defaults** (`#/settings/defaults`): the default harness and backend, the Lead cap
+  (`console.max_leads`) and the Lead access (`console.lead_access`), each with where it is set.
 
-The page asks the Console every 30 seconds while it is open; the Console reads
-`nogg api routing` at most once every 15 seconds for all browsers together and keeps the last good
-answer when a read fails. Nothing here changes routing: edit `.nogging/agent-routing.json` in a
-planning session and check it with `nogg route check`. Every string is shown as text.
+The sub-pages ask the Console every 30 seconds while open; the Console reads `nogg api routing` at
+most once every 15 seconds for all browsers together and keeps the last good answer when a read
+fails. Nothing here changes a setting: edit `.nogging/agent-routing.json` or the config file in a
+planning session and check routing with `nogg route check`. Every string is shown as text.
 
 ## Board
 

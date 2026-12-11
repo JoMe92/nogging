@@ -2,7 +2,7 @@
 // Views and live updates register themselves from their own files (index.html loads every
 // script); this file only builds the frame and starts the router, so it is loaded last.
 import { el, clear } from './dom.js';
-import { NAV, startRouter, registerView } from './router.js';
+import { NAV, isCurrentNav, startRouter, registerView } from './router.js';
 import { applyTheme, nextTheme, setTheme, storedTheme } from './theme.js';
 
 const THEME_LABELS = { system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' };
@@ -38,7 +38,7 @@ function boot() {
   root.append(header, main);
   startRouter(main, (route) => {
     for (const link of links) {
-      if (link.getAttribute('data-view') === route.view) link.setAttribute('aria-current', 'page');
+      if (isCurrentNav({ view: link.getAttribute('data-view') }, route)) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
   });

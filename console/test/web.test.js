@@ -1,14 +1,18 @@
 // Small tests of the browser app's pure modules: the routing table, the theme cycle and the login view.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NAV, parseRoute } from '../web/router.js';
+import { NAV, isCurrentNav, parseRoute } from '../web/router.js';
 import { THEMES, knownTheme, nextTheme } from '../web/theme.js';
 
 test('the routing table', () => {
   assert.deepEqual(parseRoute(''), { view: 'overview', params: {} });
   assert.deepEqual(parseRoute('#'), { view: 'overview', params: {} });
   assert.deepEqual(parseRoute('#/'), { view: 'overview', params: {} });
-  assert.deepEqual(parseRoute('#/agents'), { view: 'agents', params: {} });
+  assert.deepEqual(parseRoute('#/settings'), { view: 'settings', params: { page: 'models' } });
+  assert.deepEqual(parseRoute('#/settings/models'), { view: 'settings', params: { page: 'models' } });
+  assert.deepEqual(parseRoute('#/settings/routing'), { view: 'settings', params: { page: 'routing' } });
+  assert.deepEqual(parseRoute('#/settings/defaults'), { view: 'settings', params: { page: 'defaults' } });
+  assert.deepEqual(parseRoute('#/agents'), { view: 'settings', params: { page: 'routing' } }, 'the old address shows Routing');
   assert.deepEqual(parseRoute('#/session/sf-lead-spec-8s54-20261208t1'), { view: 'session', params: { name: 'sf-lead-spec-8s54-20261208t1' } });
   assert.deepEqual(parseRoute('#/board'), { view: 'board', params: {} });
   assert.deepEqual(parseRoute('#/roadmap'), { view: 'roadmap', params: {} });
@@ -18,15 +22,23 @@ test('the routing table', () => {
 });
 
 test('an unknown or unsafe address is not found', () => {
-  for (const hash of ['#/nope', '#/session/', '#/session/..', '#/session/a%2Fb', '#/session/%zz', '#/session/<img>', '#/agents/x',
+  for (const hash of ['#/nope', '#/session/', '#/session/..', '#/session/a%2Fb', '#/session/%zz', '#/session/<img>', '#/agents/x', '#/settings/nope', '#/settings/', '#/settings/models/x', '#/settings/..', '#/settings/<img>',
     '#/ticket/', '#/ticket/..', '#/ticket/..%2Fx', '#/ticket/-x', '#/ticket/a%2Fb', '#/ticket/%zz', '#/ticket/<img>', `#/ticket/${'a'.repeat(65)}`, '#/board/x']) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);
   }
 });
 
-test('the navigation names Overview, Agents, Board and Roadmap', () => {
-  assert.deepEqual(NAV.map((entry) => entry.view), ['overview', 'agents', 'board', 'roadmap']);
+test('the navigation names Overview, Board, Roadmap and Settings', () => {
+  assert.deepEqual(NAV.map((entry) => entry.view), ['overview', 'board', 'roadmap', 'settings']);
   for (const entry of NAV) assert.equal(parseRoute(entry.href).view, entry.view);
+});
+
+test('the navigation marks Settings current on every Settings route', () => {
+  const settings = NAV.find((entry) => entry.view === 'settings');
+  for (const hash of ['#/settings', '#/settings/models', '#/settings/routing', '#/settings/defaults', '#/agents']) {
+    assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute(hash))), [settings], hash);
+  }
+  assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/board'))).map((entry) => entry.view), ['board']);
 });
 
 test('the theme cycles System, Light, Dark', () => {
