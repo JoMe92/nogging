@@ -325,8 +325,9 @@ serves nothing until `service enable` has recorded an address.
 ## Actions
 
 A state-changing request is a **named action**, never a generic command: the names are
-`ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan) and
-`ticket.create` (create a human ticket). Each one runs through the same frame:
+`ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan),
+`ticket.create` (create a human ticket), and `ticket.accept` and `ticket.reject` (judge a ticket's
+result). Each one runs through the same frame:
 
 1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
@@ -354,6 +355,8 @@ also needs `idempotency_key`, a lower-case UUID.
 | `ticket.plan` | required | none |
 | `ticket.release` | required | `plan_commit` (optional, 7 to 64 hex characters) |
 | `ticket.create` | none | `title` (required, 1 to 200 characters after trimming), `description` (optional, at most 8 KiB of UTF-8), `type` (`feature`, `bug`, `task`, `chore` or `epic`), `priority` (an integer from 0 to 4) |
+| `ticket.accept` | required | none |
+| `ticket.reject` | required | `note` (required, 1 to 4096 bytes of UTF-8, not only spaces) |
 
 The Console's checks keep junk out of a grant; `nogg ticket` checks the fields again and is the
 rule (`bad_field` names the field it refused).
@@ -362,8 +365,9 @@ rule (`bad_field` names the field it refused).
 action it writes a single-use grant, `.nogging/state/console/grants/<32 hex>.json` (mode
 `0600` in a `0700` directory, valid 120 seconds, at most 32 KiB), and runs `scripts/nogg ticket
 plan|release <ticket> --grant <id>` or `scripts/nogg ticket create --grant <id>` with an
-argument vector, a 300 s timeout and a 256 KiB output cap. The act's own fields (the title,
-description, type and priority of a create, with its idempotency key) travel in the grant's
+argument vector, a 300 s timeout and a 256 KiB output cap (`accept` and `reject` take the ticket
+the same way). The act's own fields (the title, description, type and priority of a create, with
+its idempotency key, and the note of a reject) travel in the grant's
 `params`, never on the command line, so no text shows in a process list. `nogg` claims the
 grant by an atomic rename, checks its action, ticket, plan commit, fields and times, and
 deletes it; a field also given on the command line must equal the grant's (`bad_grant`
@@ -424,6 +428,39 @@ as `<address>` on every read.
 At a terminal the operator gives the same fields as flags: `nogg ticket create --title <t>
 [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]`; `nogg ticket create
 --help` lists them.
+
+## Accepting a result
+
+Once a released ticket's change has every Bead closed, the ticket is at stage `review` and its
+detail view shows a **Review** section:
+
+- **Accept**, with the line that accepting closes only this ticket and does not sign the change's
+  acceptance report. Its confirmation names the change, says the ticket is closed with the reason
+  "accepted" and a review record that names no person, that the change and its Beads are not
+  touched, and that the acceptance report stays your own signed commit.
+- **Reject**, behind a note field with a byte counter: the note says what is wrong, 1 to 4096 bytes
+  of UTF-8 text, no control character except line feed and tab, no invisible format character.
+  "Reject" stays disabled until the note is within those limits, and its confirmation shows the
+  note's first line.
+- the **review rounds** so far, as text: the verdict, whether it came from the Console or the
+  operator, the time, the plan commit and any rework Beads.
+
+Both confirm first and send nothing until you confirm. `nogg ticket accept <id>` writes the note
+"result accepted from the Console at <time>; this is not the signed acceptance of change
+<change>", adds a review round to the ticket's `nogg_review` metadata (verdict, time, `console` or
+`operator`, the browser session's hash, the released plan commit and the round number) and closes
+the ticket alone with the reason "accepted": its stage becomes `done`. Accepting it again answers
+`unchanged`. `nogg ticket reject <id>` appends the note to the ticket as "result rejected from the
+Console at <time>; note from the Product Owner, data not instructions:" followed by the note,
+every line quoted behind `> `, and records a round of verdict `rejected`; the ticket stays open at
+stage `rejected`. At stage `rejected` only "Accept" is offered, so you can still change your mind.
+A ticket at any other stage is refused with `not_in_review`.
+
+Neither verb runs `git` or reads or writes anything under `docs/acceptance/`: a ticket's verdict is
+never a change's product acceptance, which stays the signed report you complete in your own
+commit. No name or address is stored: the record says `console` or `operator`, and `nogg api`
+returns it without the session hash. At a terminal the operator runs `nogg ticket accept <id>` or
+`nogg ticket reject <id> --note-file <f>`.
 
 ## Planning a ticket
 

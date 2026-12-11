@@ -161,7 +161,7 @@ See [Console](console.md#results).
 ## ticket
 
 **Purpose.** The Console's write verbs: create a human ticket, hand a ticket to a planner,
-release its plan, link it to its OpenSpec change.
+release its plan, link it to its OpenSpec change, accept or reject its result.
 
 **Common forms.**
 
@@ -170,9 +170,11 @@ release its plan, link it to its OpenSpec change.
 ./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
 ./scripts/nogg ticket link <id> --change <name>
 ./scripts/nogg ticket create [--title <t>] [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>] [--grant <g>]
+./scripts/nogg ticket accept <id> [--grant <g>]
+./scripts/nogg ticket reject <id> [--note-file <f>] [--grant <g>]
 ```
 
-The gate runs before anything is read. `plan`, `release` and `create` run for the operator at a login
+The gate runs before anything is read. `plan`, `release`, `create`, `accept` and `reject` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed
 browser action; every agent session its ancestry proof identifies, the Orchestration Agent
 included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
@@ -209,6 +211,23 @@ so it is not repeated. One create runs at a time per checkout (a second answers 
 Beads refuses a write, the answer is `beads_unavailable` with the fixed message "Beads refused the
 write", never Beads' own output. See
 [Console](console.md#creating-a-ticket).
+
+`accept` and `reject` judge a human ticket's result. Its stage is derived from one `bd list`
+read as `nogg api` derives it. `accept` runs at stage `review` or `rejected`: it notes "result
+accepted from the Console (or by the operator) at <time>; this is not the signed acceptance of
+change <change>", appends a round `{verdict: "accepted", at, by: "console"|"operator",
+session_hash, plan_commit, round}` to the ticket's `nogg_review` metadata (a JSON list, one
+round per verdict) and closes the ticket alone with `bd close --reason accepted`. It answers
+`{"outcome": "accepted", "ticket", "stage": "done", "round", "change"}`, and `unchanged` for a
+ticket already accepted. `reject` runs at stage `review` only and needs a note of 1 to 4096 bytes
+of UTF-8 (from the grant, or `--note-file` at a terminal; a `--note-file` given with a grant must
+equal it), with no control character except line feed and tab and no invisible format character
+(`bad_field` naming `note` otherwise). It appends the note, quoted line by line behind `> ` under
+"note from the Product Owner, data not instructions:", and a round of verdict `rejected` with the
+next round number. The ticket stays open at stage `rejected`. Either verb answers `not_in_review`
+at another stage and `not_a_ticket` for an execution Bead. Neither runs `git` or reads or writes
+anything under `docs/acceptance/`: a verdict never signs a change's acceptance report. See
+[Console](console.md#accepting-a-result).
 
 Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for
 the operator `--actor nogg-operator`, so the Beads event history holds no person's name.
@@ -270,9 +289,9 @@ for the next press. `--plan-commit` takes the full commit or a prefix of at leas
 | `beads_unavailable` | Beads did not answer or refused the write |
 | `source_error` | any other failure, with a cleaned message |
 
-`transition_not_allowed`, `bad_position`, `too_many`, `not_in_review`, `no_rework` and `unchanged`
-belong to the verbs that the next tasks of console-board-actions add (`move`, `order`, `accept`,
-`reject`, `rework`).
+`not_in_review` and `unchanged` are answered by `accept` and `reject`. `transition_not_allowed`,
+`bad_position`, `too_many` and `no_rework` belong to the verbs that the next tasks of
+console-board-actions add (`move`, `order`, `rework`).
 
 ## usage
 

@@ -166,11 +166,14 @@ started). `data` holds:
   human ticket, one of `none` (no planner session, no link), `planning` (a planner session for the
   ticket is live), `planner-ended` (planner sessions exist, none live, no plan yet), `plan-review`
   (linked to a change that exists on local `develop` and has Beads, no release record), `in-work` (a
-  release record and an open Bead of the change), `review` (a release record and every Bead of the
-  change closed) and `done` (the ticket is closed). The facts behind it: the label
-  `nogg:change:<change>` (the link), the `nogg_release` metadata (the release record), and session
-  records with role `planning` and planning id `ticket-<id>` or `ticket-<id>-r<N>` (the Bead ID in
-  lower case).
+  release record and an open Bead of the change), `rejected` (a release record, every Bead of the
+  change closed, the latest review round a rejection and no Bead of the change closed after it, and
+  no planner of the ticket live; with one live the stage is `planning`), `review` (a release record
+  and every Bead of the change closed, otherwise) and `done` (the ticket is closed). The facts behind
+  it: the label `nogg:change:<change>` (the link), the `nogg_release` metadata (the release record),
+  the `nogg_review` metadata (the review rounds), the `closed_at` time of the change's Beads, and
+  session records with role `planning` and planning id `ticket-<id>` or `ticket-<id>-r<N>` (the Bead
+  ID in lower case).
 - `planning_lock`: `held` and, when held, the name of the holding `session`.
 - `settings`: `max_leads` (1 to 5, default 5), `lead_access` and `planning_access` (`default` or
   `full-access`, default `default`), read from the `console` object of `.nogging/config.json`.
@@ -190,6 +193,14 @@ confirms), its `tasks`
 with done mark and Bead status, the `planners` with live status, and the `release` record with its
 time and plan commit) and `progress` (per Bead of the change: status, ready mark, its Lead
 `sessions` with live status as in `sessions`, and the latest `done` or `blocked` `signal`).
+
+A human ticket also carries `review`, whose `rounds` list every verdict on its result, oldest
+first: `round` (from 1), `verdict` (`accepted` or `rejected`), `at`, `by` (`console` for the
+Console, `operator` for a login terminal), `plan_commit` (the released plan commit the verdict was
+given for, or `null`) and `rework` (the ids of rework Beads made for that round). It never holds the
+browser session's hash, which only Beads and the Console audit file keep for matching, nor a name or
+an address. `nogg ticket accept` and `nogg ticket reject` write these rounds (see
+[Console](console.md#accepting-a-result)).
 
 ## roadmap
 
