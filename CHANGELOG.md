@@ -52,6 +52,14 @@ and GitHub Releases for that history.
   launch|kickoff` (planning id `ticket-<id>`, `-r<N>` on a retry), never a second one, never
   waiting for the planning lock; `nogg ticket link` lets only the ticket's own planner or the
   operator link its change. See `docs/console.md`. (SPEC-2rs3)
+- Release a ticket's plan from the Console: "Release plan" at `plan-review` and "Start next
+  ready tasks (N)" afterwards confirm the ready Beads, the room under `console.max_leads`, the
+  Lead routing order, the access level and the plan commit. `nogg ticket release` records the
+  release against that commit (`plan_changed` when the plan moved on), then launches one Lead
+  per ready Bead no live Lead holds, at most `console.max_leads` (1 to 5, default 5) live at
+  once, and reports each Bead it left waiting. The ticket's progress panel shows each Bead's
+  Lead and its live status without a reload. The `console.*` keys are documented in
+  `docs/configuration.md`. (SPEC-3oyx)
 - `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
   (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
   `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket

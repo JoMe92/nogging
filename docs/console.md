@@ -225,9 +225,9 @@ for a human ticket, its plan (see [Planning a ticket](#planning-a-ticket)) and i
 [Results](#results)). It reads `nogg api
 ticket <id>` when it opens, when the Refresh button is pressed and when an action it started
 ends, and never again on its own. A text that was cut is said to be cut (a description keeps
-its start, notes keep their end). Its only control that changes anything is "Hand to planner",
-which runs a confirmed [action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD
-only.
+its start, notes keep their end). Its only controls that change anything are "Hand to planner"
+and the release control (see [Releasing a plan](#releasing-a-plan)), each running a confirmed
+[action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
@@ -326,7 +326,7 @@ one runs through the same frame:
 1. **Confirm.** The browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
    room under the Lead cap) and sends nothing until you confirm. [Planning a
-   ticket](#planning-a-ticket) and the Releasing a plan section fill in those lines.
+   ticket](#planning-a-ticket) and [Releasing a plan](#releasing-a-plan) fill in those lines.
 2. **Send once.** It fetches this session's CSRF token from `GET /api/v1/csrf` and posts
    `POST /api/v1/actions/<name>` with a JSON body `{"ticket": "<id>", "idempotency_key":
    "<uuid>"}` (plus `plan_commit` for a release), the header `X-Nogg-Csrf` and its own
@@ -443,6 +443,52 @@ their patterns before any process starts, asks `nogg api evidence`, checks the b
 their magic bytes and answers with a `Content-Type` fixed from that check, `X-Content-Type-Options:
 nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`,
 `Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again.
+
+## Releasing a plan
+
+At *Plan review* nothing has started: no Lead runs for the change until you release it. The
+**Release and progress** section of the ticket view shows:
+
+- **Release plan**, offered at the stage *Plan review* (`plan-review`). After a release it
+  becomes **Start next ready tasks (N)** while N ready Beads of the change remain that no live
+  Lead holds; each press is a new confirmed, audited action, and it is the only way a next wave
+  starts.
+- Whether the plan was released, when, and for which plan commit.
+- **Progress**: per Bead of the change its status, its ready mark, its Lead sessions and their
+  live status. The panel follows the live session stream, so a Lead going from `working` to
+  `blocked` shows without a reload, and a Lead that just started joins its Bead's row.
+
+Pressing the control reads the board and the routing view and asks you to confirm: the change
+and its plan commit, the ready Beads no Lead holds, the Lead cap (`console.max_leads`), the Leads
+running now and the room left, how many Leads will start and how many Beads will wait ("four
+Leads will start and two Beads will wait"), the routing order for the Lead role, and the access
+level (`console.lead_access`: the restricted profile by default, which cannot push, so no pull
+request opens by itself; `--full-access` only when set to `full-access`). The action
+`ticket.release` then runs `nogg ticket release <id> --plan-commit <sha> --grant <g>`:
+
+- **Done**: the release was recorded (the first time, or for a changed plan) as `nogg_release`
+  metadata and a note on the ticket, and the status line names every Lead that started and the
+  Bead it works, and every Bead that waits and why (no room under the cap, the usage gate
+  refused it, the launch failed or did not say whether it started, or the call ran out of
+  time). Each Lead got the default Bead
+  kickoff plus one sentence naming the ticket; the ticket's own text never reaches a Lead
+  through the kickoff.
+- **Refused**: `plan_changed` (a newer planning commit of the change reached `develop` after the
+  dialog was shown: nothing is recorded or started; read the ticket and confirm again),
+  `lead_cap_reached` (the cap is full, so no Lead started, though a first release is still
+  recorded and the message says so: press again once a Lead ends), `not_planned`,
+  `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
+
+Only a Bead of a task in the change's `tasks.md` gets a Lead; a Bead that merely carries the
+change's label waits as *not a task of the plan* (see [Security
+model](security-model.md#launching-leads-from-the-console)). A ready Bead whose earlier Lead has
+ended counts as free and gets a new Lead, and the dialog of a later wave says so. The dialog says when a newer plan reached
+`develop` since the last release, because confirming then releases the new plan. The cap
+counts every live Lead session of the checkout, whoever launched it, and a Lead counts as live
+unless its backend proves it gone. A Lead started by hand at a terminal is counted but not held
+back. Pressing again
+never starts a second Lead for a Bead a live Lead holds, and two releases at the same moment
+cannot overrun the cap: the second answers `busy` and starts nothing.
 
 ## Security
 

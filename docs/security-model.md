@@ -648,6 +648,32 @@ keep an agent's shell out: shell access to the Console state stays a stated resi
   only its file tools.
 - Every action is visible in the audit file, in the ticket's Bead note and on the board.
 
+#### Launching Leads from the Console
+
+`ticket.release` is the one Console action that starts several agents at once, so it carries
+its own limits. What they guarantee and what they do not:
+
+- **Only planned tasks get a Lead.** A Bead is released only when its `openspec:change:` label
+  is the linked change and its `openspec:task:` label names a task in that change's `tasks.md`
+  on local `develop`. Labels alone are not enough, because whoever can write a Bead can label
+  it: a human ticket, a follow-up or a Bead with a made-up task id that carries the change's
+  label is skipped as `not_mapped`. A Lead's kickoff names the ticket by id only; the ticket's
+  text never reaches it through the kickoff. The Lead still reads its own Bead with `bd show`,
+  and a Bead's description is as untrusted as any ticket text.
+- **`console.max_leads` is a Console ceiling, not a hard limit.** `nogg ticket release`
+  counts every live Lead of the checkout, whoever launched it, and starts Leads only into the
+  room left. Two releases cannot overrun it: one checkout-wide lock (`flock`, not inherited
+  by the sessions it starts) serialises them, and the second answers `busy`. A Lead counts as
+  live unless its backend proves it gone, so a failed tmux query never frees room, and a launch
+  that timed out keeps its room. But `nogg session launch --role lead` run by hand, by the
+  operator or by the Orchestration Agent, does not check the cap and is not serialised with a
+  release, so such Leads can take the checkout above `max_leads`. Changing that would change
+  `session launch`, which the feature freeze rules out.
+- **The access level is the operator's.** `console.lead_access = full-access` starts every
+  released Lead with the trusted profile, so it can commit, push its branch and open a pull
+  request without asking. The confirmation names the access level and the room under the cap
+  before anything is sent, and every release is in the audit file and the ticket's notes.
+
 ## Beads data and privacy
 
 Beads keeps every Bead — titles, descriptions, notes, `bd remember` memories,
