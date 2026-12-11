@@ -53,3 +53,21 @@ including specialist children and cache, wall time, and peak CPU and memory.
 
 - **WHEN** the collector runs over a fixture run
 - **THEN** it opens no transcript or session file of a runtime and reports every field, or `unknown`
+
+### Requirement: The comparison covers planning and the same model where possible
+
+The live comparison SHALL run one small planning session per runtime beside
+the Lead tasks, and SHALL run Pi on the same model as Claude or Codex wherever
+the Product Owner has registered that provider in Pi, recording the model
+difference elsewhere. The Pi-first preset SHALL leave planning unrouted until
+a planning revision has read the report.
+
+#### Scenario: A registered provider gives a same-model run
+
+- **WHEN** the Anthropic credential is ready in Pi at the time of the comparison
+- **THEN** the Pi runs beside Claude use the same Claude model, and the report says so
+
+#### Scenario: The preset keeps planning where it is
+
+- **WHEN** `nogg route preset pi-first` prints its file
+- **THEN** the file routes Lead and specialist work and has no planning entry
