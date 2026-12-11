@@ -355,16 +355,23 @@ def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
     return rounds
 
 
-def _closed_after(graph: Graph, members: list[str], moment: datetime | None) -> bool:
-    """True when a Bead of the change was closed after `moment` (an unknown time never counts)."""
-    if moment is None:
+def rejected_unanswered(bead: dict, members: list[dict]) -> bool:
+    """True while a ticket's latest review round rejected its result and no Bead of its change
+    (`members`) is open or was closed after that rejection (design Decision 7). An unknown close
+    time never counts as after."""
+    latest = latest_review(bead)
+    if latest is None or latest.get("verdict") != "rejected":
         return False
-    for identifier in members:
-        bead = graph.beads.get(identifier) or {}
-        closed = _parse_time(bead.get("closed_at")) if bead.get("status") == "closed" else None
-        if closed is not None and closed > moment:
-            return True
-    return False
+    moment = _parse_time(latest.get("at"))
+    for member in members:
+        if not isinstance(member, dict):
+            continue
+        if member.get("status") != "closed":
+            return False
+        closed = _parse_time(member.get("closed_at"))
+        if moment is not None and closed is not None and closed > moment:
+            return False
+    return True
 
 
 def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Callable[[str], bool],
@@ -382,9 +389,7 @@ def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Call
     if has_release and link:
         if not members or graph.open_count(members):
             return "in-work"
-        latest = latest_review(bead)
-        if latest is not None and latest.get("verdict") == "rejected" \
-                and not _closed_after(graph, members, _parse_time(latest.get("at"))):
+        if rejected_unanswered(bead, [graph.beads[item] for item in members]):
             return "planning" if any(_live(rec) for rec in planners) else "rejected"
         return "review"
     if link and members and on_develop(link):

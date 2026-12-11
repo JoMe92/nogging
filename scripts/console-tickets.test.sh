@@ -482,12 +482,12 @@ assert data == {"outcome": "accepted", "ticket": "SPEC-ab12", "stage": "done", "
                 "change": "board-filters"}, data
 calls = open(sys.argv[2]).read().splitlines()
 writes = [c for c in calls if not c.startswith("--readonly")]
-assert writes[0].startswith("note SPEC-ab12 --file ") and writes[0].endswith(" --actor nogg-console"), writes
+assert writes[0].startswith("update SPEC-ab12 --set-metadata nogg_review=[{\"verdict\":\"accepted\""), writes
+assert '"by":"console","session_hash":"bbbbbbbbbbbbbbbb","plan_commit":"abc1234","round":1' in writes[0], writes
+assert writes[1].startswith("note SPEC-ab12 --file ") and writes[1].endswith(" --actor nogg-console"), writes
 note = open(sys.argv[3]).read()
 assert note.startswith("result accepted from the Console at "), note
 assert note.endswith("this is not the signed acceptance of change board-filters"), note
-assert writes[1].startswith("update SPEC-ab12 --set-metadata nogg_review=[{\"verdict\":\"accepted\""), writes
-assert '"by":"console","session_hash":"bbbbbbbbbbbbbbbb","plan_commit":"abc1234","round":1' in writes[1], writes
 assert writes[2] == "close SPEC-ab12 --reason accepted --actor nogg-console", writes
 assert len(writes) == 3 and not any("SPEC-e001" in c for c in writes), "only the ticket is written"
 PY

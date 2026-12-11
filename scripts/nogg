@@ -6438,15 +6438,23 @@ def console_ticket_review(args, grant, via, now_fn):
     effects = review.bd_effects(ticket, _ticket_actor(via), lambda command: _ticket_bd(*command))
     records = [rec for _, rec in session_records(canonical_sessions_dir())]
     session_hash = grant.get("session_hash") if isinstance(grant, dict) else None
+    note = key = None
+    if args.verb == "reject":
+        if grant is not None:
+            # With a grant the note and key are the grant's; a flag also given must equal them.
+            # With a grant the note and key are the grant's: a --note-file is refused unread, and
+            # a --key also given must equal the grant's.
+            if getattr(args, "note_file", None) is not None:
+                raise grants.GateRefused("bad_grant", "a granted reject takes its note from the grant")
+            fields = grants.bind_params(grant, {name: value for name, value in
+                                                (("key", getattr(args, "key", None)),) if value is not None})
+        else:
+            fields = {"note": review.read_note_file(args.note_file) if getattr(args, "note_file", None) else None,
+                      "key": getattr(args, "key", None)}
+        note, key = fields.get("note"), fields.get("key")
     def facts():
         return review.ReviewFacts(ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"),
-                                  records=records, via=via, now=now_fn(), session_hash=session_hash)
-    note = None
-    if args.verb == "reject":
-        given = {}
-        if getattr(args, "note_file", None) is not None:
-            given["note"] = review.read_note_file(args.note_file)
-        note = grants.bind_params(grant, given).get("note")
+                                  records=records, via=via, now=now_fn(), session_hash=session_hash, key=key)
     # One verdict per ticket at a time: the read, the check and the write-back of the rounds
     # happen under this lock, so a terminal and the Console pressing at once lose no round.
     with ct.exclusive_file(PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock") as held:
@@ -14090,6 +14098,7 @@ def main():
     treject = ticket_sub.add_parser("reject", help="reject a ticket's result with a note (the operator or a Console grant)")
     treject.add_argument("ticket")
     treject.add_argument("--note-file", dest="note_file", default=None, help="UTF-8 text, 1 to 4096 bytes")
+    treject.add_argument("--key", default=None, help="an idempotency key: a retry with it writes one note")
     treject.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")

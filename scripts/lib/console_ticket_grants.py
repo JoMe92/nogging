@@ -45,7 +45,7 @@ GRANT_PARAMS = {
     "ticket.release": (),
     "ticket.create": ("title", "description", "type", "priority", "key"),
     "ticket.accept": (),
-    "ticket.reject": ("note",),
+    "ticket.reject": ("note", "key"),
 }
 
 
