@@ -1,10 +1,13 @@
-/* The session detail view: a header with Refresh, labelled sections and the output as a
-   scrollable monospace block that wraps, so a phone never scrolls sideways. */
+/* The session detail view: a header with Pause and Refresh, the live status first, and the
+   output as a fixed-height monospace pane that scrolls on its own and wraps, so a phone never
+   scrolls sideways and the page does not jump as the output grows. */
 
 .detail-back { margin: 0; }
 .detail-back a { display: inline-block; min-height: var(--target); line-height: var(--target); }
 .detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.detail-refresh {
+.detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.detail-refresh,
+.detail-more {
   min-height: var(--target);
   padding: 0 var(--space-4);
   border: 1px solid var(--control-border);
@@ -16,6 +19,7 @@
   cursor: pointer;
 }
 .detail-refresh:disabled { opacity: 0.6; cursor: progress; }
+.detail-more { min-height: var(--target); padding: 0 var(--space-3); }
 
 .detail-lead { margin: 0 0 var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: 500; }
 .detail-section { margin: 0 0 var(--space-5); }
@@ -38,13 +42,17 @@
 .detail-history { margin: 0; padding-left: var(--space-5); }
 .detail-history li { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 .history-state { font-weight: 500; }
+.history-count { color: var(--text-2); }
+.signal-before { color: var(--text-2); }
 .signal-excerpt { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
 
 .detail-output {
   margin: 0;
   padding: var(--space-3) var(--space-4);
-  max-height: 70vh;
+  height: min(60vh, 32rem);
+  box-sizing: border-box;
   overflow: auto;
+  overscroll-behavior: contain;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);

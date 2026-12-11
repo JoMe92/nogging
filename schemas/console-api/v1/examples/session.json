@@ -24,6 +24,7 @@
       "working_directory": "nogging"
     },
     "history": [],
-    "latest_signal": null
+    "latest_signal": null,
+    "signal_is_current": false
   }
 }
