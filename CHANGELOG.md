@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Fixed
+
+- A packed install (`npx github:JoMe92/nogging#<tag> init` or `update`) now ships the Python modules
+  behind the Cockpit, the Graph, the Roadmap's order of work and the Board's ticket actions. v3.10.0
+  left eleven `scripts/lib/` modules out of the package and the installer, so in such an install
+  `nogg api attention`, `health`, `usage`, `delivery`, `discoveries`, `release`, `roadmap` and
+  `graph` answered `source_error` and the `nogg ticket` verbs that use them could not load; a
+  checkout was not affected. A package check now refuses an installed script that imports a module
+  the installer leaves out. (SPEC-6aie)
+
 ## [3.10.0] - 2026-12-11
 
 ### Added
