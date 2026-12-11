@@ -266,6 +266,8 @@ for verb, raw in zip(("tickets", "ticket", "roadmap"), sys.argv[2:]):
 ticket = json.loads(sys.argv[3])["data"]
 assert ticket["stage"] == "none" and "<address>" in ticket["notes"], ticket
 assert [c["name"] for c in json.loads(sys.argv[4])["data"]["changes"]] == ["board-filters"]
+flow = json.loads(sys.argv[4])["data"]["flow"]
+assert set(flow) == {"stages", "closed_7d", "oldest_in_progress"}, flow
 PY
   grep -q . "$work/bd.log"
   ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
