@@ -427,6 +427,24 @@ class ReleaseTicket(unittest.TestCase):
         self.assertIn("--screenshot", message)
         self.assertIn("only when you changed a user interface", message)
 
+    def test_a_rejected_result_is_not_released_again(self):
+        # console-board-actions Decision 6: after a rejection new work comes from a revision
+        # plan or a rework Bead first; a release at stage `rejected` records and starts nothing.
+        rejected = {**LINKED, "metadata": {"nogg_release": {"at": "2026-12-09T10:00:00Z", "plan_commit": PLAN},
+                                           "nogg_review": [{"verdict": "rejected", "at": "2026-12-11T08:00:00Z"}]}}
+        closed = [{**member(n, "closed"), "closed_at": "2026-12-10T08:00:00Z"} for n in (1, 2)]
+        error, rec = self.refused("not_in_review", lambda: release_facts(
+            bead=rejected, change_beads=lambda change: closed, ready=set(), confirmed=NEWER,
+            plan_commit=lambda change: NEWER))
+        self.assertEqual(error.extra, {"stage": "rejected"})
+        self.assertEqual(rec.calls, [], "nothing is recorded or launched")
+        # Once the revision's tasks exist (an open Bead), the release goes on as before.
+        revised = [*closed, member(3)]
+        data = ct.release_ticket(lambda: release_facts(bead=rejected, change_beads=lambda change: revised,
+                                                       ready={"SPEC-e003"}, confirmed=NEWER,
+                                                       plan_commit=lambda change: NEWER), ReleaseRecorder().effects())
+        self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e003"])
+
     def test_a_released_bead_is_not_launched_twice(self):
         rec = ReleaseRecorder()
         earlier = {**LINKED, "metadata": {"nogg_release": {"at": "2026-12-10T08:00:00Z", "plan_commit": PLAN, "by": "console"}}}

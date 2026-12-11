@@ -294,9 +294,90 @@ def release_record(bead: dict, src: Sources) -> dict | None:
             "plan_commit": line(raw.get("plan_commit") or raw.get("commit"), src, 64)}
 
 
+REVIEW_KEY = "nogg_review"
+VERDICTS = ("accepted", "rejected")
+REVIEW_BY = ("console", "operator")
+REVIEW_ROUNDS_MAX = 100
+
+
+def stored_reviews(bead: dict) -> list:
+    """The ticket's `nogg_review` metadata exactly as stored, as a list: a JSON list (or one
+    object, or a JSON string of either). `nogg ticket accept|reject` appends to this list and
+    writes it back whole, so nothing stored is dropped."""
+    metadata = bead.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            metadata = None
+    raw = metadata.get(REVIEW_KEY) if isinstance(metadata, dict) else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    if isinstance(raw, dict):
+        raw = [raw]
+    return raw if isinstance(raw, list) else []
+
+
+def raw_reviews(bead: dict) -> list[dict]:
+    """The valid review rounds of a ticket, oldest first: the one parser `nogg api` and `nogg
+    ticket accept|reject` share (console-board-actions Decisions 5 and 7). An item that is not a
+    round of a known verdict is skipped."""
+    return [item for item in stored_reviews(bead) if isinstance(item, dict) and item.get("verdict") in VERDICTS]
+
+
+def latest_review(bead: dict) -> dict | None:
+    rounds = raw_reviews(bead)
+    return rounds[-1] if rounds else None
+
+
+def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
+    """The `review` rounds `nogg api ticket` returns: verdict, time, `by`, plan commit and rework
+    Beads. The session hash stays in Beads and the audit file; no name or address is returned."""
+    rounds = []
+    valid = raw_reviews(bead)
+    # The newest 100 are returned, numbered by their place among every valid round.
+    first = max(0, len(valid) - REVIEW_ROUNDS_MAX)
+    for number, raw in enumerate(valid[first:], start=first + 1):
+        commit = raw.get("plan_commit")
+        rework = raw.get("rework")
+        rounds.append({
+            "round": number,
+            "verdict": raw["verdict"],
+            "at": line(raw.get("at"), src, 50),
+            "by": raw.get("by") if raw.get("by") in REVIEW_BY else None,
+            "plan_commit": commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None,
+            "rework": [item for item in rework if isinstance(item, str) and BEAD_ID.fullmatch(item)][:20]
+            if isinstance(rework, list) else [],
+        })
+    return rounds
+
+
+def rejected_unanswered(bead: dict, members: list[dict]) -> bool:
+    """True while a ticket's latest review round rejected its result and no Bead of its change
+    (`members`) is open or was closed after that rejection (design Decision 7). An unknown close
+    time never counts as after."""
+    latest = latest_review(bead)
+    if latest is None or latest.get("verdict") != "rejected":
+        return False
+    moment = _parse_time(latest.get("at"))
+    for member in members:
+        if not isinstance(member, dict):
+            continue
+        if member.get("status") != "closed":
+            return False
+        closed = _parse_time(member.get("closed_at"))
+        if moment is not None and closed is not None and closed > moment:
+            return False
+    return True
+
+
 def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Callable[[str], bool],
                  has_release: bool) -> str | None:
-    """The stage of a human ticket, derived from facts on every read (design Decision 1)."""
+    """The stage of a human ticket, derived from facts on every read (design Decision 1; the
+    stage `rejected` of console-board-actions Decision 7)."""
     if kind_of(bead) == "execution":
         return None
     if bead.get("status") == "closed":
@@ -304,11 +385,15 @@ def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Call
     identifier = bead["id"]
     link = link_of(bead)
     members = graph.by_change.get(link, []) if link else []
+    planners = [rec for rec in records if isinstance(rec, dict) and is_planner_of(rec, identifier)]
     if has_release and link:
-        return "review" if members and not graph.open_count(members) else "in-work"
+        if not members or graph.open_count(members):
+            return "in-work"
+        if rejected_unanswered(bead, [graph.beads[item] for item in members]):
+            return "planning" if any(_live(rec) for rec in planners) else "rejected"
+        return "review"
     if link and members and on_develop(link):
         return "plan-review"
-    planners = [rec for rec in records if isinstance(rec, dict) and is_planner_of(rec, identifier)]
     if any(_live(rec) for rec in planners):
         return "planning"
     return "planner-ended" if planners else "none"
@@ -612,6 +697,7 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
     data["children"] = _related(graph.children.get(identifier, []), graph, src)
     if data["kind"] == "ticket":
         data["plan"], data["progress"] = plan_and_progress(bead, graph, records, src)
+        data["review"] = {"rounds": review_rounds(bead, src)}
         if src.results is not None:
             members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
                         "signal": entry["signal"]} for entry in data["progress"]["beads"]]

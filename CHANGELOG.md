@@ -17,6 +17,13 @@ and GitHub Releases for that history.
   repeated idempotency key creates nothing, the ticket gets no label, every Beads write of a
   ticket verb passes a fixed actor, and the audit holds no ticket text. The action frame now
   checks a body rule per action name. (SPEC-z2cg)
+- Accept or reject a ticket's result from the Console: at stage `review` the ticket view offers
+  "Accept" (confirmed with the line that it does not sign the change's acceptance report) and
+  "Reject" with a note of up to 4096 bytes, through `nogg ticket accept` and `nogg ticket reject`.
+  A verdict is a review round in the ticket's `nogg_review` metadata that names `console` or
+  `operator`, never a person; accepting closes only the ticket, rejecting keeps it open at the new
+  stage `rejected`, and neither commits or touches `docs/acceptance/`. `nogg api ticket` adds the
+  `review` section. (SPEC-0kvf)
 
 ## [3.8.0] - 2026-12-11
 

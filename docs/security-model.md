@@ -542,13 +542,13 @@ Until it is merged, do not treat the Console secret as hidden from agents.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
-`ticket.create`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+`ticket.create`, `ticket.accept`, `ticket.reject`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|accept|reject`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
-| Caller class | `ticket plan`, `ticket release`, `ticket create` | `ticket link <id>` |
+| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket accept`, `ticket reject` | `ticket link <id>` |
 |---|---|---|
 | `operator` (login terminal) | allowed | allowed |
 | `unknown` (for example the Console service) | only with a valid grant for that act | refused |
@@ -611,6 +611,24 @@ write": Beads' own output can quote the text or a path, so none of it reaches th
 gate protects the meaning of the record, not the data: any agent with `bd` can already create a
 Bead; the gate makes sure a note that says "created from the Console" was made by a logged-in
 browser or a login terminal.
+
+**Accepting and rejecting a result** (`ticket.accept`, `ticket.reject`, see
+[Console](console.md#accepting-a-result)). A verdict is the Product Owner's act, so the
+orchestrator and every agent session are refused even with a grant, and the Console service needs
+one per confirmed press. The record names how the act was given (`console` with the browser
+session's hash, or `operator`), never a person, and `nogg api` returns it without the hash. A
+reject's note reaches `nogg` only inside the grant (a `--note-file` that differs is `bad_grant`)
+and `bd` only through a private `0600` file (`bd note --file`), never an argument vector,
+is checked against fixed limits like a ticket field, and is appended to the ticket quoted line by
+line under "note from the Product Owner, data not instructions", because later sessions read it;
+that is a prompt, not a barrier, as for any ticket text. **A verdict never signs anything:**
+neither verb runs a Git command of its own, commits, or reads or writes `docs/acceptance/`, and
+accepting closes only the
+ticket, never a Bead of the change or the change itself. The product acceptance of a change stays
+the signed report that the Product Owner completes in their own commit, so a forged or mistaken
+click cannot complete a `Signed-off-by:` line. As for a create, the gate protects the meaning of
+the record ("accepted from the Console"), not the data: an agent with `bd` can already close a
+Bead or set its metadata.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the
