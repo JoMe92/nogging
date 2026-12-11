@@ -8,6 +8,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_evidence_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_usage_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_delivery_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
 out="$(./scripts/nogg api version)"
@@ -506,3 +507,49 @@ PY
   [[ "$after" == "$before" ]]
 )
 echo "ok   - nogg api discoveries: schema, counts agree with nogg discoveries, no owner, repository unchanged"
+# `nogg api usage` in a temporary repository with empty provider caches (TASK-CKP-003): one valid
+# document, every harness said as it is (never zero), no provider started (`agy`, `pi` and `curl`
+# are stubs that record a call and fail), and nothing in the repository changed.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cusage.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin" "$work/cache" "$work/codex" "$work/home"
+  cp "$here/nogg" "$here/nogg_usage.py" "$here/nogg_usage_zai.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  for tool in agy pi curl; do
+    printf '#!/bin/sh\necho "%s $*" >>"$STUB_LOG"\nexit 9\n' "$tool" >"$work/bin/$tool"
+    chmod +x "$work/bin/$tool"
+  done
+  git init -q "$work"
+  export STUB_LOG="$work/probe.log" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)"
+  out="$(cd "$work" && HOME="$work/home" XDG_CACHE_HOME="$work/cache" CODEX_HOME="$work/codex" NOGGING_ROOT="$work" ./scripts/nogg api usage)"
+  python3 - "$here" "$out" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/usage.schema.json").read_text())
+doc = json.loads(sys.argv[2])
+assert "error" not in doc, doc
+assert helpers.validate_subset(doc, schema, schema), sys.argv[2]
+states = {h["harness"]: h["state"] for h in doc["data"]["quota"]["harnesses"]}
+assert states["claude"] == "unknown" and states["codex"] == "unknown", states
+assert states["pi"] == "not_sampled" and states["antigravity"] == "not_sampled", states
+for h in doc["data"]["quota"]["harnesses"]:
+    assert all(w["used_percent"] is None for w in h["windows"]), h
+assert doc["data"]["tokens"]["state"] == "unavailable", doc["data"]["tokens"]
+PY
+  [[ ! -e "$work/probe.log" ]]
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api usage: schema, unknown is not zero, nothing probed, repository unchanged"

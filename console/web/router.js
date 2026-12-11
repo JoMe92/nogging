@@ -29,6 +29,7 @@ export const COCKPIT_PAGES = Object.freeze([
   { page: 'today', label: 'Today', href: '#/cockpit' },
   { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' },
   { page: 'discoveries', label: 'Discoveries', href: '#/cockpit/discoveries' },
+  { page: 'usage', label: 'Usage', href: '#/cockpit/usage' },
 ]);
 
 /** Whether a navigation entry is the current one: Settings is current on every Settings route. */
