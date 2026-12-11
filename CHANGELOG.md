@@ -11,6 +11,13 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Console has a Graph page (`#/graph`, after Roadmap): a 2D map of the whole Beads graph,
+  drawn as SVG with no library. It opens on the changes as cards with their open and closed counts,
+  opens a change into its Beads in a layered layout, pans, zooms and pinches, and every node is
+  reachable by keyboard with a panel of its fields, its edges and a link to its ticket. The new
+  read-only `nogg api graph` returns the nodes (no person, titles cut to 120 characters), the typed
+  edges, the clusters and a deterministic layout, cut to 5000 nodes with `truncated` and `total`.
+  (SPEC-ofxl)
 - Every session has one state, `running`, `idle` or `ended`, from one rule: `nogg api sessions`,
   `session` and `watch` carry `state` (and a running session a `last_output` line), the Board's live
   Lead count uses it, and `status` stays as the note ("idle · signalled done"). The Console's

@@ -6434,6 +6434,16 @@ def console_discoveries_data(api, records, signals, now_fn):
     return discoveries.discoveries_data(discoveries.DiscoverySources(
         beads=pending_beads, acknowledged=acknowledged, redact=redact,
         scrub_secrets=signals.scrub_secrets, now=now_fn))
+def console_graph_data(api, records, signals, now_fn):
+    """`nogg api graph` (TASK-CFG-004): the whole Beads graph and its layout from one read-only
+    Beads read through the ticket reader (`bd --readonly --sandbox`, Dolt auto-start off); nothing
+    here writes."""
+    import console_api_graph as graph
+    base = console_ticket_sources(api, records, signals, now_fn)
+    def beads():
+        listed = base.beads()
+        return listed.get("issues", listed) if isinstance(listed, dict) else listed
+    return graph.graph_data(graph.GraphSources(beads=beads, redact=redact, scrub_secrets=signals.scrub_secrets))
 def console_usage_data(now_fn):
     """`nogg api usage` (TASK-CKP-003): quota windows and tokens from local observations only. The
     observation is `nogg usage --agent <a> --json`'s, asked with `probe=False` so neither Pi's
@@ -7094,6 +7104,14 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = console_loops_data(api, signals)
     elif verb == "usage":
         data = console_usage_data(now_fn)
+    elif verb == "graph":
+        import console_api_tickets as tickets
+        try:
+            data = console_graph_data(api, records, signals, now_fn)
+        except tickets.BeadsUnavailable:
+            print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb == "release":
         data = console_release_data(api, records, signals, now_fn)
     elif verb == "evidence":
@@ -15091,7 +15109,8 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
+                                                  "graph"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

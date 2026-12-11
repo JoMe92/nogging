@@ -1,0 +1,119 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-11T12:00:00Z",
+  "data": {
+    "nodes": [
+      {
+        "id": "SPEC-a",
+        "kind": "execution",
+        "cluster": "change:board-filters",
+        "change": "board-filters",
+        "task_id": "TASK-BRF-001",
+        "status": "closed",
+        "type": "task",
+        "priority": 2,
+        "title": "The filter bar reads its state from the address",
+        "created_at": "2026-12-01T09:00:00Z",
+        "closed_at": "2026-12-02T17:00:00Z",
+        "layer": 0,
+        "x": 112,
+        "y": 52
+      },
+      {
+        "id": "SPEC-b",
+        "kind": "execution",
+        "cluster": "change:board-filters",
+        "change": "board-filters",
+        "task_id": "TASK-BRF-002",
+        "status": "in_progress",
+        "type": "task",
+        "priority": 2,
+        "title": "A saved filter survives a reload",
+        "created_at": "2026-12-02T09:00:00Z",
+        "closed_at": null,
+        "layer": 1,
+        "x": 328,
+        "y": 52
+      },
+      {
+        "id": "SPEC-c",
+        "kind": "ticket",
+        "cluster": "tickets",
+        "change": "board-filters",
+        "task_id": null,
+        "status": "open",
+        "type": "feature",
+        "priority": 2,
+        "title": "Add a filter for the tickets of one change",
+        "created_at": "2026-12-03T09:00:00Z",
+        "closed_at": null,
+        "layer": 0,
+        "x": 112,
+        "y": 52
+      }
+    ],
+    "edges": [
+      {
+        "from": "SPEC-a",
+        "to": "SPEC-b",
+        "type": "blocks"
+      }
+    ],
+    "clusters": [
+      {
+        "id": "change:board-filters",
+        "kind": "change",
+        "label": "board-filters",
+        "change": "board-filters",
+        "total": 2,
+        "counts": {
+          "open": 0,
+          "in_progress": 1,
+          "blocked": 0,
+          "deferred": 0,
+          "closed": 1
+        },
+        "first_created_at": "2026-12-01T09:00:00Z",
+        "last_created_at": "2026-12-02T09:00:00Z",
+        "x": 136,
+        "y": 84,
+        "width": 440,
+        "height": 104
+      },
+      {
+        "id": "tickets",
+        "kind": "tickets",
+        "label": "Tickets",
+        "change": null,
+        "total": 1,
+        "counts": {
+          "open": 1,
+          "in_progress": 0,
+          "blocked": 0,
+          "deferred": 0,
+          "closed": 0
+        },
+        "first_created_at": "2026-12-03T09:00:00Z",
+        "last_created_at": "2026-12-03T09:00:00Z",
+        "x": 392,
+        "y": 84,
+        "width": 224,
+        "height": 104
+      }
+    ],
+    "layout": {
+      "width": 528,
+      "height": 168,
+      "node": {
+        "width": 168,
+        "height": 44
+      },
+      "cluster": {
+        "width": 208,
+        "height": 104
+      }
+    },
+    "total": 3,
+    "truncated": false
+  }
+}

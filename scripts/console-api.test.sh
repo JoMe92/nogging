@@ -12,6 +12,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_usage_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_delivery_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_graph_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_release_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
@@ -645,3 +646,66 @@ PY
   [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)" == "$before" ]]
 )
 echo "ok   - nogg api usage: schema, unknown is not zero, nothing probed, repository unchanged"
+# `nogg api graph` in a temporary repository with a stub `bd` (TASK-CFG-004): one valid document,
+# every `bd` call read-only, no person in the answer, and nothing in the repository or in Beads changed.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cgraph.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+args=("$@")
+[[ "${args[0]}" == "--readonly" ]] && args=("${args[@]:2}")
+case "${args[0]}" in
+  list) cat "$STUB_BEADS" ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd"
+  cat >"$work/beads.json" <<'JSON'
+[{"id":"SPEC-gg01","title":"Read the filter from the address","status":"closed","owner":"someone@example.org","created_by":"Some Person","created_at":"2026-12-01T08:00:00Z","closed_at":"2026-12-02T08:00:00Z","labels":["openspec:change:board-filters","openspec:task:TASK-BRF-001"],"description":"private text","notes":"a private note"},
+ {"id":"SPEC-gg02","title":"Keep a saved filter","status":"open","owner":"someone@example.org","created_at":"2026-12-03T08:00:00Z","labels":["openspec:change:board-filters","openspec:task:TASK-BRF-002"],"dependencies":[{"issue_id":"SPEC-gg02","depends_on_id":"SPEC-gg01","type":"blocks"}]},
+ {"id":"SPEC-gg03","title":"A human ticket","status":"open","created_at":"2026-12-04T08:00:00Z","labels":[]},
+ {"id":"SPEC-gg04","title":"The order of work","status":"open","issue_type":"chore","created_at":"2026-12-05T08:00:00Z","labels":["nogging:roadmap-plan"]}]
+JSON
+  git init -q "$work"
+  export STUB_LOG="$work/bd.log" STUB_BEADS="$work/beads.json" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api graph)"
+  after="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  [[ -s "$work/bd.log" ]]
+  ! grep -v -e '^--readonly --sandbox list ' "$work/bd.log"
+  python3 - "$here" "$out" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/graph.schema.json").read_text())
+assert len(sys.argv[2].strip().splitlines()) == 1, "one document"
+doc = json.loads(sys.argv[2])
+assert "error" not in doc, doc
+assert helpers.validate_subset(doc, schema, schema), sys.argv[2]
+data = doc["data"]
+nodes = {node["id"]: node for node in data["nodes"]}
+assert sorted(nodes) == ["SPEC-gg01", "SPEC-gg02", "SPEC-gg03"], sorted(nodes)
+assert nodes["SPEC-gg02"]["layer"] == nodes["SPEC-gg01"]["layer"] + 1, nodes
+assert data["edges"] == [{"from": "SPEC-gg01", "to": "SPEC-gg02", "type": "blocks"}], data["edges"]
+assert [cluster["id"] for cluster in data["clusters"]] == ["change:board-filters", "tickets"], data["clusters"]
+for private in ("someone@example.org", "Some Person", "private text", "a private note", "owner"):
+    assert private not in sys.argv[2], private
+PY
+  [[ "$after" == "$before" ]]
+)
+echo "ok   - nogg api graph: one valid document, read-only bd, no person, no plan record, repository unchanged"

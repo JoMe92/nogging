@@ -393,6 +393,40 @@ included) each have `from`, `to`, a `total`, and `runtimes`, each with its `mode
 ten Beads by total tokens in the 7 days. There is no currency amount anywhere, and no owner, author or
 token in the answer.
 
+## graph
+
+`nogg api graph` returns the whole Beads graph and its layout for the Console's Graph page. It reads
+Beads once, only through `bd --readonly --sandbox` with Dolt auto-start off, and changes nothing; a
+failed read is `beads_unavailable`. Schema `schemas/console-api/v1/graph.schema.json`, example
+`schemas/console-api/v1/examples/graph.json`.
+
+- `nodes`: every Bead, in id order, with `id`, `kind`, `cluster`, `change`, `task_id`, `status`
+  (`open`, `in_progress`, `blocked`, `deferred`, `closed`), `type` (the issue type), `priority`,
+  `title` (plain text, at most 120 characters), `created_at`, `closed_at` (only for a closed Bead),
+  and its place: `layer`, `x` and `y`. `kind` follows the Board: `execution` for a Bead with an
+  `openspec:task:` or `openspec:followup` label and its change's `openspec:change:` label, `ticket`
+  for every other Bead (a human ticket, whose `change` is its link), and `other` for an execution
+  Bead with no valid change label. The plan record of the order of work (label
+  `nogging:roadmap-plan`) is not a node.
+- `edges`: every dependency between two nodes, with `from`, `to` and `type` (`blocks`,
+  `parent-child`, `discovered-from`, `related` or another type Beads knows). `from` is the Bead that
+  is waited on (or the parent, or the Bead a discovery came from), `to` the one that depends on it.
+- `clusters`: one per change (`change:<name>`), one for the human tickets (`tickets`) and one per
+  issue type for the rest (`other:<type>`), each with `kind`, `label`, `change`, `total`, `counts`
+  per status, and the first and last creation time of its nodes.
+- `layout`: the size of the map of all clusters and of the node and cluster boxes. A cluster's `x`
+  and `y` are the centre of its card on that map; clusters sit in reading order, left to right and
+  then the next row, by the creation of their first node. A node's `x` and `y` are the centre of its
+  box inside its cluster's own frame, which starts at 0, 0 and is `width` by `height`: a Bead sits
+  one layer after the deepest Bead of its cluster it waits on by a `blocks` edge, two barycentre
+  sweeps order each layer, and a layer of more than 20 Beads wraps into further columns before the
+  next layer starts. The same Beads always give the same coordinates.
+- `total` and `truncated`: past 5000 Beads the answer keeps the open ones first, then the newest,
+  sets `truncated` to true and keeps the number before the cut in `total`.
+
+A node carries no owner, assignee, creator, description or note, and its title passes the cleaning of
+the ticket answers below.
+
 ## release
 
 `nogg api release` reports the facts of a release checklist (the Cockpit's "Release" page) and

@@ -28,7 +28,7 @@ test('The start page is the Cockpit', () => {
   for (const hash of ['', '#', '#/', '#/cockpit']) assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
   const marked = NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
   assert.deepEqual(marked.map((entry) => entry.view), ['cockpit']);
-  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'agents', 'board', 'roadmap', 'settings']);
+  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'agents', 'board', 'roadmap', 'graph', 'settings']);
   assert.ok(getView('cockpit'), 'the Cockpit view is registered');
 });
 

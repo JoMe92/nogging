@@ -79,8 +79,33 @@ test('the shell holds no inline script, inline style or external reference', () 
   const html = read(join(CONSOLE_DIR, 'web', 'index.html'));
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, 'inline script');
   assert.doesNotMatch(html, /<style|\sstyle=|\son[a-z]+=/i, 'inline style or handler');
+  // The SVG namespace is a name that is never fetched: dom.js names it once, and that one string is
+  // the only exception to the scan for remote addresses.
+  const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+  assert.equal(read(join(CONSOLE_DIR, 'web', 'dom.js')).split(SVG_NAMESPACE).length, 2, 'dom.js names the SVG namespace once');
   for (const file of files(join(CONSOLE_DIR, 'web'), (f) => ['.js', '.css', '.html'].includes(extname(f)))) {
-    assert.doesNotMatch(read(file), /\b(https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}/i, rel(file));
+    const source = rel(file) === join('web', 'dom.js') ? read(file).replace(SVG_NAMESPACE, '') : read(file);
+    assert.doesNotMatch(source, /\b(https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}/i, rel(file));
+  }
+});
+
+test('No library is loaded', async () => {
+  // The Graph (console-flow-and-graph Decision 7) draws its own SVG: its files are the Console's own,
+  // served from the shell, import only relative files, name no remote address and set no style.
+  const html = read(join(CONSOLE_DIR, 'web', 'index.html'));
+  for (const name of ['views/graph.js', 'graph-model.js', 'views/graph.css']) {
+    assert.ok(html.includes(`"/${name}"`), `the shell serves ${name}`);
+    const text = read(join(CONSOLE_DIR, 'web', name));
+    assert.doesNotMatch(text, /\b(https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}/i, `${name} names a remote address`);
+    if (name.endsWith('.js')) assert.doesNotMatch(text, /\.style\b|setAttribute\(\s*['"]style|[{,]\s*style\s*:/, `${name} sets a style`);
+    for (const match of text.matchAll(/\bfrom\s+(['"])([^'"]+)\1/g)) assert.ok(match[2].startsWith('./') || match[2].startsWith('../'), `${name} imports ${match[2]}`);
+  }
+  // Every served asset is a file of console/web, and none is a graph or drawing library.
+  const { loadAssets } = await import('../server/assets.js');
+  const served = [...loadAssets(join(CONSOLE_DIR, 'web')).keys()];
+  assert.ok(served.includes('/views/graph.js') && served.includes('/graph-model.js'));
+  for (const url of served) {
+    assert.doesNotMatch(url, /cytoscape|sigma|graphology|d3|three|vis-network|elk|dagre|\.min\.js$/i, url);
   }
 });
 
@@ -110,7 +135,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'release', 'ticket', 'evidence', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'ticket', 'evidence', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');
@@ -167,7 +192,7 @@ const STYLESHEETS = files(join(CONSOLE_DIR, 'web'), (f) => extname(f) === '.css'
 test('The stylesheet scan passes', () => {
   assert.ok(STYLESHEETS.includes('css/tokens.css') && STYLESHEETS.includes('css/components.css'), 'the scan sees the shared stylesheets');
   for (const name of NOT_YET_MOVED) assert.ok(STYLESHEETS.includes(name), `${name} is on the not-yet-moved list and exists`);
-  for (const name of ['css/base.css', 'views/agents.css', 'views/cockpit.css', 'views/board.css', 'views/roadmap.css', 'views/ticket.css', 'views/session.css', 'views/settings.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
+  for (const name of ['css/base.css', 'views/agents.css', 'views/cockpit.css', 'views/board.css', 'views/roadmap.css', 'views/ticket.css', 'views/session.css', 'views/settings.css', 'views/graph.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
   for (const name of STYLESHEETS) {
     const css = read(join(CONSOLE_DIR, 'web', name)).replace(/\/\*[\s\S]*?\*\//g, '');
     if (name === 'css/tokens.css') {

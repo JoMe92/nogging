@@ -1,0 +1,61 @@
+/* The Graph: layout only. The map is SVG; its colours come from the design tokens by class (the
+   status of a Bead, the kind of a cluster, the type of an edge). The panel is a card beside the map
+   on a wide screen and a sheet at the bottom on a phone. */
+
+.graph-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.graph-where { flex: 1 1 12rem; margin: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.graph-controls { display: flex; gap: var(--space-2); }
+.graph-back[hidden] { display: none; }
+.graph-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.graph-map { min-width: 0; }
+.graph-svg {
+  display: block; width: 100%; height: min(70vh, 48rem); min-height: 18rem;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: grab;
+}
+.graph-svg:active { cursor: grabbing; }
+
+.graph-item { cursor: pointer; }
+.graph-item:focus { outline: none; }
+.graph-item rect { fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }
+.graph-item:hover rect { fill: var(--hover); }
+.graph-item:focus-visible rect { stroke: var(--focus); stroke-width: 4; }
+.graph-item text { fill: var(--text); font-family: var(--font-body); font-size: var(--type-2); text-anchor: middle; dominant-baseline: middle; }
+.graph-item .graph-item-title { font-weight: var(--weight-bold); }
+.graph-item .graph-item-sub { fill: var(--text-2); font-size: var(--type-1); }
+.graph-group rect { fill: var(--surface-2); stroke: var(--accent); stroke-width: 2; }
+.graph-kind-tickets rect { stroke: var(--status-open); }
+.graph-kind-other rect { stroke: var(--status-closed); stroke-dasharray: 6 4; }
+.graph-status-open rect { stroke: var(--status-open); }
+.graph-status-in_progress rect { stroke: var(--status-in_progress); }
+.graph-status-blocked rect { stroke: var(--status-blocked); }
+.graph-status-deferred rect { stroke: var(--status-deferred); }
+.graph-status-closed rect { stroke: var(--status-closed); fill: var(--surface-2); }
+.graph-status-closed text { fill: var(--text-2); }
+.graph-selected rect { stroke-width: 4; }
+
+.graph-edge { fill: none; stroke: var(--text-2); stroke-width: 1.5; opacity: 0.7; }
+.graph-edge-parent-child { stroke-dasharray: 6 4; }
+.graph-edge-discovered-from, .graph-edge-related { stroke-dasharray: 2 4; }
+.graph-edge-between { stroke: var(--accent); opacity: 0.45; }
+.graph-edge-near { stroke: var(--focus); stroke-width: 3; opacity: 1; }
+.graph-arrow { fill: var(--text-2); }
+
+.graph-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.graph-panel-title { margin: 0; overflow-wrap: anywhere; }
+.graph-panel-subtitle { margin: var(--space-3) 0 var(--space-1); }
+.graph-panel-text, .graph-edge-list { overflow-wrap: anywhere; }
+.graph-edge-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
+.graph-edge-list a, .graph-ticket-link { min-height: var(--target); display: inline-flex; align-items: center; }
+.graph-edge-type, .graph-none { color: var(--text-2); }
+
+@media (min-width: 768px) {
+  .graph-has-panel { grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); }
+}
+
+@media (max-width: 767px) {
+  .graph-panel {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; max-height: 60vh; overflow: auto;
+    border-radius: var(--radius) var(--radius) 0 0; box-shadow: var(--elevation-2);
+  }
+}
