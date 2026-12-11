@@ -22,7 +22,8 @@ test('the table model follows the example: a row per harness, a cell per tier', 
   assert.equal(rows[0].cells[2].source, 'project');
   assert.match(rows[0].cells[2].sourceText, /^project, table: xhigh$/);
   assert.equal(rows[0].cells[1].sourceText, 'table');
-  assert.equal(rows[1].cells[1].source, 'table');
+  assert.equal(rows[1].cells[1].source, 'project', 'a model override is marked too');
+  assert.equal(rows[1].cells[1].sourceText, 'project, table: gpt-6-luna');
   assert.deepEqual(modelTable(null).rows, []);
 });
 
@@ -31,7 +32,7 @@ test('A project override is marked', () => {
   assert.deepEqual([both.rows[0].cells[2].source, both.rows[0].cells[2].sourceText], ['project', 'project, table: m-t · xhigh']);
   const model = modelTable({ codex: { standard: { model: 'm-x', effort: 'low', model_source: 'project', table_model: 'm-t', effort_source: 'table' } } });
   assert.equal(model.rows[0].cells[1].sourceText, 'project, table: m-t');
-  assert.match(overrideSummary(EXAMPLE.data.models), /^1 cell is set by a project override/);
+  assert.match(overrideSummary(EXAMPLE.data.models), /^2 cells are set by a project override/);
 });
 
 test('No override is said in words', () => {
