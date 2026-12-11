@@ -136,3 +136,62 @@ test('the Console runs on the standard library alone', () => {
     assert.doesNotMatch(text, /\brequire\s*\(/, `${rel(file)} uses require()`);
   }
 });
+
+// ---- the stylesheet scan (design Decision 9) ----------------------------------------------
+// Only css/tokens.css holds a raw colour. A view stylesheet holds layout only: no raw font size,
+// spacing, radius, shadow or letter spacing (a `var(--…)` is fine). While the pages move onto the
+// shared components, this list names the stylesheets that have not moved yet and are not held to
+// the layout-only rule. TASK-CSP-007 and 008 take their entries off; the task that removes the
+// last entry also removes this list and the check that reads it.
+const NOT_YET_MOVED = Object.freeze(['views/board.css', 'views/roadmap.css', 'views/settings.css', 'views/session.css', 'views/ticket.css']);
+const SHARED_CSS = Object.freeze(['css/tokens.css', 'css/components.css']);
+const RAW_COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\s*\(/;
+const RAW_LAYOUT_PROPERTY = /^(?:font-size|letter-spacing|margin(?:-[a-z]+)*|padding(?:-[a-z]+)*|gap|row-gap|column-gap|border(?:-[a-z]+)*-radius|box-shadow)$/;
+const RAW_LENGTH = /(?<![\w.-])-?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|pt|ch|ex)\b/;
+
+/** A stylesheet as `[property, value]` declarations, comments and `@font-face` blocks removed. */
+function declarations(css) {
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@font-face\s*\{[^}]*\}/g, '');
+  return [...bare.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)(?=[;}])/g)].map((m) => [m[1], m[2].trim()]);
+}
+
+/** The raw values a view stylesheet may not hold, as `property: value` lines. */
+function rawLayoutValues(css) {
+  return declarations(css)
+    .filter(([property, value]) => RAW_LAYOUT_PROPERTY.test(property) && RAW_LENGTH.test(value.replace(/var\([^)]*\)/g, '')))
+    .map(([property, value]) => `${property}: ${value}`);
+}
+
+const STYLESHEETS = files(join(CONSOLE_DIR, 'web'), (f) => extname(f) === '.css').map((f) => relative(join(CONSOLE_DIR, 'web'), f));
+
+test('The stylesheet scan passes', () => {
+  assert.ok(STYLESHEETS.includes('css/tokens.css') && STYLESHEETS.includes('css/components.css'), 'the scan sees the shared stylesheets');
+  for (const name of NOT_YET_MOVED) assert.ok(STYLESHEETS.includes(name), `${name} is on the not-yet-moved list and exists`);
+  for (const name of ['css/base.css', 'views/overview.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
+  for (const name of STYLESHEETS) {
+    const css = read(join(CONSOLE_DIR, 'web', name)).replace(/\/\*[\s\S]*?\*\//g, '');
+    if (name === 'css/tokens.css') {
+      assert.match(css, RAW_COLOUR, 'the tokens file holds the raw colours');
+      continue;
+    }
+    assert.doesNotMatch(css, RAW_COLOUR, `${name} holds a raw colour`);
+    if (SHARED_CSS.includes(name) || NOT_YET_MOVED.includes(name)) continue;
+    assert.deepEqual(rawLayoutValues(css), [], `${name} holds layout only`);
+  }
+});
+
+test('The stylesheet scan finds a raw value', () => {
+  assert.deepEqual(rawLayoutValues('.a { padding: 12px var(--space-2); font-size: 1.2rem; border-radius: 8px; gap: var(--space-1); margin: 0 auto; }'),
+    ['padding: 12px var(--space-2)', 'font-size: 1.2rem', 'border-radius: 8px']);
+  assert.deepEqual(rawLayoutValues('.a { padding: 0 var(--space-3); gap: var(--space-2); width: 40rem; min-width: 7em; }'), []);
+  assert.match('.a { color: #fff; }', RAW_COLOUR);
+  assert.match('.a { background: rgba(0, 0, 0, 0.5); }', RAW_COLOUR);
+});
+
+test('The Console refuses an inline style and every shared component keeps to dom.js', () => {
+  for (const file of SOURCE.filter((f) => f.includes(`${join('web', 'components.js')}`) || f.includes(join('views', 'design.js')))) {
+    assert.doesNotMatch(read(file), /\bstyle\b\s*[:=]|\.style\b|setAttribute\(\s*['"]style/, `${rel(file)} sets no style`);
+  }
+  const text = read(join(CONSOLE_DIR, 'web', 'dom.js'));
+  assert.match(text, /name === 'style'/, 'the DOM helper refuses a style attribute');
+});

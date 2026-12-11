@@ -5,15 +5,24 @@
 // browser never causes a process. Every agent string goes in as text (dom.js), never as markup.
 import { registerView } from '../router.js';
 import { createLiveClient } from '../live.js';
-import { el, clear, emptyState } from '../dom.js';
+import { el, clear } from '../dom.js';
+import { badge, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading } from '../components.js';
 import {
-  formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, modelText, sessionHref, statusText, workId,
+  formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, modelText, sessionHref, statusLabel, statusText, workId,
 } from '../format.js';
 
 export const POLL_MS = 15_000;
 
+/** The status of a card: a chip with the status, then the rest of the line ("resets 14:30 · rollout"). */
+function statusLine(session) {
+  const text = statusText(session);
+  const label = statusLabel(session.status);
+  return el('p', { class: 'card-status' },
+    chip({ kind: 'status', value: knownStatus(session.status), text: label }), text.slice(label.length));
+}
+
 function card(session, nowMs, { nested = false } = {}) {
-  const badge = harnessBadge(session.harness);
+  const harness = harnessBadge(session.harness);
   const ended = Boolean(session.ended_at);
   const age = formatAge(ended ? session.ended_at : session.started_at, nowMs);
   const facts = [
@@ -21,11 +30,11 @@ function card(session, nowMs, { nested = false } = {}) {
     workId(session) || null,
     age ? (ended ? `ended ${age} ago` : `up ${age}`) : null,
   ].filter(Boolean);
-  return el('div', { class: nested ? 'card card-nested' : 'card' },
+  return cardBox({ nested, class: 'session-card' },
     el('div', { class: 'card-head' },
       el('a', { class: 'card-name', href: sessionHref(session.name) }, session.name ?? '(unnamed)'),
-      el('span', { class: `badge badge-${badge.key}` }, badge.label)),
-    el('p', { class: `card-status status-${knownStatus(session.status)}` }, statusText(session)),
+      chip({ kind: 'agent', value: harness.key, text: harness.label })),
+    statusLine(session),
     modelText(session) ? el('p', { class: 'card-model' }, modelText(session)) : null,
     el('p', { class: 'card-facts' }, facts.join(' · ')));
 }
@@ -43,7 +52,7 @@ function activeCard({ session, children }, nowMs) {
 function group(entry, nowMs) {
   return el('section', { class: 'group', 'aria-labelledby': `group-${entry.key}` },
     el('h2', { id: `group-${entry.key}`, class: 'group-title' }, entry.title,
-      el('span', { class: 'group-count' }, String(entry.count))),
+      badge(entry.count)),
     entry.active.length === 0 && entry.ended.length === 0
       ? el('p', { class: 'group-empty' }, 'None.')
       : el('div', { class: 'cards' }, entry.active.map((item) => activeCard(item, nowMs))),
@@ -58,14 +67,14 @@ function unmanaged(list) {
   if (!Array.isArray(list) || list.length === 0) return null;
   return el('section', { class: 'group', 'aria-labelledby': 'group-unmanaged' },
     el('h2', { id: 'group-unmanaged', class: 'group-title' }, 'Not managed by Nogging',
-      el('span', { class: 'group-count' }, String(list.length))),
+      badge(list.length)),
     el('div', { class: 'cards' }, list.map((agent) => {
-      const badge = harnessBadge(agent.harness);
-      return el('div', { class: 'card' },
+      const harness = harnessBadge(agent.harness);
+      return cardBox({ class: 'session-card' },
         el('div', { class: 'card-head' },
           el('span', { class: 'card-name' }, agent.working_directory ?? '(unknown directory)'),
-          el('span', { class: `badge badge-${badge.key}` }, badge.label)),
-        el('p', { class: `card-status status-${knownStatus(agent.status)}` }, agent.status ?? 'unknown'),
+          chip({ kind: 'agent', value: harness.key, text: harness.label })),
+        el('p', { class: 'card-status' }, chip({ kind: 'status', value: knownStatus(agent.status), text: agent.status ?? 'unknown' })),
         agent.terminal_title ? el('p', { class: 'card-facts' }, agent.terminal_title) : null);
     })));
 }
@@ -82,7 +91,7 @@ export function freshness(answer, nowMs) {
 /** The whole overview for one answer of /api/v1/sessions. */
 export function overviewNodes(answer, nowMs) {
   if (answer.error && !answer.data) {
-    return [emptyState({
+    return [errorState({
       title: 'The session list is not available',
       text: `${answer.error.message}. The Console tries again every 15 seconds.`,
       hint: 'nogg api sessions',
@@ -108,9 +117,9 @@ registerView('overview', {
   title: 'Overview',
   render(container) {
     const body = el('div', { class: 'overview' });
-    const banner = el('p', { class: 'live-banner', role: 'alert', hidden: '' },
-      'Live updates have stopped arriving. This list may be out of date; the Console is reconnecting.');
-    container.append(el('h1', { class: 'view-title' }, 'Agents'), banner, body);
+    const banner = notice({ kind: 'warning', class: 'live-banner', hidden: '' },
+      el('p', null, 'Live updates have stopped arriving. This list may be out of date; the Console is reconnecting.'));
+    container.append(pageHeading('Agents'), banner, body);
     let answer = null;
     let timer = null;
     let closed = false;
@@ -121,7 +130,7 @@ registerView('overview', {
       if (closed) return;
       clear(body);
       if (answer === null) {
-        body.appendChild(el('p', { class: 'freshness', role: 'status' }, 'Loading…'));
+        body.appendChild(loadingState({ title: 'Loading…', text: 'Reading the session list.' }));
         return;
       }
       body.append(...overviewNodes(answer, Date.now()));

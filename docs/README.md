@@ -62,6 +62,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |
 | [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap` and `evidence` |
+| [Console design system](console-design-system.md) | The Console's tokens, shared components and states, and the `#/design` reference page |
 
 ## Project & maintainers
 

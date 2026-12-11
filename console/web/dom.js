@@ -41,13 +41,6 @@ export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-/**
- * The empty or waiting state of a view: a heading, a line of text and an optional hint.
- * @param {{title: string, text: string, hint?: string}} state
- */
-export function emptyState({ title, text, hint }) {
-  return el('section', { class: 'empty-state' },
-    el('h2', null, title),
-    el('p', null, text),
-    hint ? el('p', { class: 'empty-hint' }, el('code', null, hint)) : null);
-}
+// The empty state is a shared component (components.js); it is re-exported here so every caller
+// that imports it from this file keeps working.
+export { emptyState } from './components.js';

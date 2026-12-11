@@ -325,6 +325,12 @@ defaults:
       nav_order: 5
       description: The versioned read-only JSON contract of nogg api - the response envelope, error codes and the schema of each call that the Nogging Console reads.
   - scope:
+      path: "console-design-system.md"
+    values:
+      parent: Reference
+      nav_order: 6
+      description: The Nogging Console design system - tokens, shared components and their states, how a page uses them, the stylesheet scan and the reference page at #/design.
+  - scope:
       path: "project.md"
     values:
       title: Project & maintainers

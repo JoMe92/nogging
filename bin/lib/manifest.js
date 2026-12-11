@@ -159,6 +159,7 @@ module.exports = {
     { from: 'docs/dashboard.md', to: 'docs/nogging/dashboard.md' },
     { from: 'docs/console-api.md', to: 'docs/nogging/console-api.md' },
     { from: 'docs/console.md', to: 'docs/nogging/console.md' },
+    { from: 'docs/console-design-system.md', to: 'docs/nogging/console-design-system.md' },
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },
     { from: 'docs/test-control.md', to: 'docs/nogging/test-control.md' },

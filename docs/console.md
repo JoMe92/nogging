@@ -231,6 +231,15 @@ at most once every 30 seconds, from one refresher, and only while a browser look
 fails the page keeps the last good board and says so; with no good board yet it shows the error
 and the command to try. Every Bead string is shown as text.
 
+## Design system
+
+Every Console page is styled from one set of tokens and built from shared components (buttons,
+form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
+and error states). The app shell, the login and the Overview use them already; the other pages
+move one task at a time. A logged-in browser can open `#/design` to see every component in every
+state, in both themes. It is not in the navigation and reads nothing. See
+[Console design system](console-design-system.md).
+
 ## Roadmap
 
 The Roadmap (`#/roadmap`) lists the changes of `openspec/changes/` that `nogg api roadmap`

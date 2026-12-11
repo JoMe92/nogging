@@ -1,7 +1,9 @@
 /* Console design tokens: the Nogging brand colours, copied from scripts/dashboard/tokens.css
    (itself from docs/_sass/color_schemes/nogging*.scss). Light is the default; dark applies
    to the system preference unless the user chose Light, and to an explicit Dark choice
-   (theme.js sets data-theme on the root element). The two dark blocks stay identical. */
+   (theme.js sets data-theme on the root element). The two dark blocks stay identical, and every
+   token has the same name in light and dark (a contract test checks both). This file is the only
+   place that holds a raw colour; docs/console-design-system.md describes each token group. */
 :root {
   color-scheme: light dark;
   --bg: #F6F6F4;
@@ -30,11 +32,28 @@
   --status-blocked: #A40E26;
   --status-deferred: #6A4A78;
   --status-closed: #4A5B4C;
-  --agent-claude: #B85C00;
+  --agent-claude: #A85400;
   --agent-codex: #1F5FA8;
   --agent-pi: #00796B;
   --agent-agy: #8E3F8E;
   --agent-unknown: #4A5B4C;
+  --info-bg: #E8F0F9;
+  --info-border: #9DBBE0;
+  --info-text: #174C87;
+  --success-bg: #E9F2E6;
+  --success-border: #A5C79D;
+  --success-text: #2A5226;
+  --warning-bg: #FAF3E6;
+  --warning-border: #E3CB98;
+  --warning-text: #8C5A00;
+  --danger-bg: #FBEDEE;
+  --danger-border: #E0A5AC;
+  --danger-text: #A40E26;
+  --btn-hover: #2F4A2D;
+  --btn-active: #243A22;
+  --danger-btn: #A40E26;
+  --danger-btn-hover: #85091D;
+  --shadow: rgba(34, 48, 31, 0.18);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -48,11 +67,34 @@
   --type-4: 20px;
   --type-5: 24px;
   --type-6: 32px;
+  --type-code: 0.95em;
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-head: "Poppins", var(--font-body);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --radius: 8px;
   --target: 44px;
+  --leading-tight: 1.25;
+  --leading-body: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+  --radius-1: 4px;
+  --radius-pill: 999px;
+  --elevation-1: 0 1px 2px var(--shadow);
+  --elevation-2: 0 4px 12px var(--shadow);
+  --focus-ring: 3px solid var(--focus);
+  --focus-offset: 2px;
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --disabled-opacity: 0.6;
+}
+
+/* Reduced motion: every duration token is zero, so no component moves. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -88,6 +130,23 @@
     --agent-pi: #5CCFBC;
     --agent-agy: #D9A0D9;
     --agent-unknown: #B8C9B3;
+  --info-bg: #172433;
+  --info-border: #2F4F77;
+  --info-text: #8DBBEA;
+  --success-bg: #182A19;
+  --success-border: #35573A;
+  --success-text: #A9D7A0;
+  --warning-bg: #2A2215;
+  --warning-border: #5A4520;
+  --warning-text: #E8B45A;
+  --danger-bg: #2C1A1A;
+  --danger-border: #6B3A3A;
+  --danger-text: #FFA198;
+  --btn-hover: #4A6F46;
+  --btn-active: #2F4A2D;
+  --danger-btn: #B3243A;
+  --danger-btn-hover: #C93A50;
+  --shadow: rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -123,6 +182,23 @@
   --agent-pi: #5CCFBC;
   --agent-agy: #D9A0D9;
   --agent-unknown: #B8C9B3;
+  --info-bg: #172433;
+  --info-border: #2F4F77;
+  --info-text: #8DBBEA;
+  --success-bg: #182A19;
+  --success-border: #35573A;
+  --success-text: #A9D7A0;
+  --warning-bg: #2A2215;
+  --warning-border: #5A4520;
+  --warning-text: #E8B45A;
+  --danger-bg: #2C1A1A;
+  --danger-border: #6B3A3A;
+  --danger-text: #FFA198;
+  --btn-hover: #4A6F46;
+  --btn-active: #2F4A2D;
+  --danger-btn: #B3243A;
+  --danger-btn-hover: #C93A50;
+  --shadow: rgba(0, 0, 0, 0.5);
 }
 
 :root[data-theme="light"] {
