@@ -1,5 +1,5 @@
-"""The decisions behind `nogg ticket plan` and `nogg ticket link` (console-tickets
-design Decisions 6 and 7).
+"""The decisions behind `nogg ticket plan`, `nogg ticket link` and `nogg ticket release`
+(console-tickets design Decisions 6, 7 and 8).
 
 Pure functions with every fact and every effect passed in: the ticket Bead as `bd
 show` printed it, the session records and their liveness, the planning lock, the
@@ -18,6 +18,11 @@ second one is told a planner is being started and starts nothing.
 The ticket's title is written by whoever can write the ticket. The kickoff carries
 it as quoted data, marked as not being instructions; the planner reads the rest
 of the ticket itself with `bd show`.
+
+`release_ticket` records the release against the plan commit the Product Owner saw
+and starts one Lead per ready Bead of the change that no live Lead holds, while the
+live Leads of the checkout stay under `console.max_leads`. Its lock is checkout-wide,
+because the cap is. A Lead's kickoff names the ticket by id only.
 """
 from __future__ import annotations
 
@@ -25,14 +30,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
 import unicodedata
 from typing import Any, Callable, ContextManager, Iterator
 
-from console_api_tickets import (CHANGE_NAME, LINK_PREFIX, is_planner_of, kind_of, link_of,
-                                 planner_prefix)
+from console_api_tickets import (CHANGE_NAME, LINK_PREFIX, change_of, is_planner_of, kind_of, link_of,
+                                 planner_prefix, raw_release, task_id_of)
 from console_ticket_grants import BEAD_ID, GateRefused
 
 DESCRIPTION_LIMIT = 40
@@ -93,7 +99,9 @@ def exclusive_file(path: Path) -> Iterator[bool]:
     holder has it. The kernel drops the lock with the process, so it never goes stale."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    # O_CLOEXEC: a process the holder starts (`session launch`, a Lead) never inherits the
+    # lock, so the lock ends with the call that took it.
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -302,3 +310,243 @@ def link_ticket(facts: LinkFacts, effects: LinkEffects) -> dict[str, Any]:
     effects.note(f"linked to change {change} by {who}")
     return {"ticket": facts.ticket, "change": change, "changed": True,
             "replaced": [item[len(LINK_PREFIX):] for item in replaced]}
+
+
+# --- release (Decision 8) ------------------------------------------------------------------
+
+MAX_LEADS_DEFAULT = 5
+MAX_LEADS_RANGE = (1, 5)
+# The Console's write call ends after 300 s. The call keeps its own budget under that: a new Lead
+# is started only while its launch, its kickoff and the closing note still fit, so the answer
+# (with every started session) always comes back. The rest are skipped as `out_of_time` and
+# start with the next press.
+CONSOLE_WRITE_TIMEOUT = 300  # console/server/nogg-client.js TICKET_LIMITS.timeoutMs, pinned by its test
+CALL_BUDGET = 270
+LAUNCH_TIMEOUT = 90
+KICKOFF_TIMEOUT = 60
+NOTE_TIMEOUT = 20
+LAUNCH_WINDOW = CALL_BUDGET - LAUNCH_TIMEOUT - KICKOFF_TIMEOUT - NOTE_TIMEOUT
+TASK_NUMBER = re.compile(r"^TASK-([A-Z0-9]+)-(\d+)$")
+RELEASE_KEY = "nogg_release"
+
+
+def max_leads_of(config: dict[str, Any]) -> int:
+    """`console.max_leads`, an integer 1 to 5, default 5. A value out of range or of
+    another type is refused when it is read, never silently replaced."""
+    value = config.get("max_leads", MAX_LEADS_DEFAULT) if isinstance(config, dict) else MAX_LEADS_DEFAULT
+    low, high = MAX_LEADS_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise Refused("bad_config", f"console.max_leads in .nogging/config.json must be an integer from {low} to {high}",
+                      key="console.max_leads")
+    return value
+
+
+def release_of(bead: dict[str, Any]) -> dict[str, Any] | None:
+    """The `nogg_release` metadata a ticket carries, or None (the parser `nogg api` uses)."""
+    return raw_release(bead)
+
+
+def live_leads(records: list[dict[str, Any]], alive: set, unknown: set,
+               gone: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
+    """The Lead records that count as live for the cap and for holding a Bead. It fails
+    closed: a Lead in a live record state counts unless its backend listed it as dead and
+    `gone(record)` proves it, because tmux lists nothing at all when its query fails."""
+    found = []
+    for rec in records:
+        if not isinstance(rec, dict) or rec.get("role") != "lead" or rec.get("state") not in LIVE_STATES:
+            continue
+        name = rec.get("name")
+        if name in alive or name in unknown or not gone(rec):
+            found.append(rec)
+    return found
+
+
+def lead_arguments(bead: str, access: str) -> list[str]:
+    """The argument vector after `nogg` for one Lead: always the supervised launch path."""
+    argv = ["session", "launch", "--role", "lead", "--bead", bead]
+    if access == "full-access":
+        argv.append("--full-access")
+    return argv
+
+
+def lead_kickoff_text(default: str, ticket: str, change: str) -> str:
+    """The default Bead kickoff plus one line naming the ticket (Decision 8). It names the
+    ticket by id only: the ticket's own text never reaches a Lead through the kickoff."""
+    return (f"{default.rstrip()} "
+            f"This Bead belongs to the plan of human ticket {ticket} (change {change}), released by the Product Owner.")
+
+
+def _task_order(bead: dict[str, Any]) -> tuple:
+    task = next((label.split(":", 2)[2] for label in bead.get("labels") or []
+                 if isinstance(label, str) and label.startswith("openspec:task:")), "")
+    found = TASK_NUMBER.match(task)
+    return (found.group(1), int(found.group(2))) if found else ("~", 0)
+
+
+@dataclass
+class ReleaseFacts:
+    """Every fact `release_ticket` decides from."""
+    ticket: str
+    bead: dict[str, Any] | None
+    # The latest `develop` commit that touched the change's directory; None when the change
+    # is not on local `develop`.
+    plan_commit: Callable[[str], str | None] = lambda change: None
+    change_beads: Callable[[str], list[dict[str, Any]]] = lambda change: []
+    # The task ids of the change's tasks.md on local `develop`: the planner's mapped tasks.
+    mapped_tasks: Callable[[str], set[str]] = lambda change: set()
+    ready: set[str] = field(default_factory=set)
+    records: list[dict[str, Any]] = field(default_factory=list)
+    console_config: dict[str, Any] = field(default_factory=dict)
+    now: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    via: str = "operator"
+    # The plan commit the Product Owner confirmed, when the Console sends one.
+    confirmed: str | None = None
+    live: Callable[[dict[str, Any]], bool] = lambda record: record.get("state") in LIVE_STATES
+
+
+@dataclass
+class ReleaseEffects:
+    """The calls `release_ticket` may make. `record(doc)` writes the `nogg_release`
+    metadata; `default_kickoff(bead, change)` is `session kickoff`'s own Bead text;
+    `elapsed()` is the seconds since the call began. `live` in the facts must fail closed
+    (see `live_leads`)."""
+    launch: Callable[[list[str]], LaunchResult]
+    kickoff: Callable[[str, str], bool]
+    note: Callable[[str], None]
+    record: Callable[[dict[str, Any]], None]
+    default_kickoff: Callable[[str, str], str]
+    exclusive: Callable[[], ContextManager[bool]] = _always_held
+    elapsed: Callable[[], float] = lambda: 0.0
+
+
+def _when(now: datetime) -> str:
+    return now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def release_ticket(read_facts: Callable[[], ReleaseFacts], effects: ReleaseEffects, *,
+                   redact: Callable[[str], str] = lambda s: s) -> dict[str, Any]:
+    """Release a ticket's plan and start Leads within the cap (Decision 8); returns the
+    `data` document or raises Refused. One release runs at a time in a checkout (the lock
+    is checkout-wide, because the cap is), and the facts are read only once it is held."""
+    with effects.exclusive() as held:
+        if not held:
+            return {"ticket": None, "outcome": "busy", "launched": [], "skipped": [],
+                    "message": "another release is starting Leads right now; nothing was started"}
+        return _release_held(read_facts(), effects, redact)
+
+
+def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable[[str], str]) -> dict[str, Any]:
+    bead = _check_ticket(facts.ticket, facts.bead)
+    ticket = facts.ticket
+    change = link_of(bead)
+    if not change:
+        raise Refused("not_planned", f"ticket {ticket} has no linked change yet")
+    latest = facts.plan_commit(change)
+    if not latest:
+        raise Refused("plan_not_on_develop", f"change {change} is not on local develop", change=change)
+    # Only a Bead of a task the planner mapped gets a Lead: its change label is this change and
+    # its task label names a task of the change's tasks.md on `develop`. Labels alone are not
+    # enough, because whoever can write a Bead can label it; a human ticket or a follow-up
+    # with the change's label is text no planner turned into a task.
+    mapped = set(facts.mapped_tasks(change) or ())
+    labelled = [item for item in facts.change_beads(change)
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and BEAD_ID.match(item["id"])]
+    members = [item for item in labelled
+               if kind_of(item) == "execution" and change_of(item) == change and task_id_of(item) in mapped]
+    unmapped = sorted(item["id"] for item in labelled if item not in members
+                      and item["id"] in facts.ready and item.get("status") != "closed")
+    if not members:
+        raise Refused("no_beads", f"change {change} has no Beads of its mapped tasks yet", change=change)
+    # The Console sends the full commit it showed; an operator may type a prefix of it.
+    confirmed = facts.confirmed.lower() if isinstance(facts.confirmed, str) else None
+    if facts.confirmed is not None and not (confirmed and len(confirmed) >= 7 and latest.startswith(confirmed)):
+        raise Refused("plan_changed", f"the plan of change {change} changed after it was confirmed; "
+                      "read the ticket again and confirm the new plan", change=change, plan_commit=latest)
+    max_leads = max_leads_of(facts.console_config)
+    access = access_of(facts.console_config, "lead_access")
+
+    earlier = release_of(bead)
+    recorded = earlier is None or earlier.get("plan_commit") != latest
+    source = "console" if facts.via == "grant" else "operator"
+    if recorded:
+        release = {"at": _when(facts.now), "plan_commit": latest, "by": source}
+        word = "released" if earlier is None else "released again for a changed plan"
+        # The note goes first: should the record then fail, a retry records and notes again,
+        # so the ticket never carries a release without its note.
+        effects.note(f"plan of change {change} {word} at commit {latest[:12]} "
+                     f"{'from the Console' if source == 'console' else 'by the operator'} at {release['at']}")
+        effects.record(release)
+    else:
+        release = {key: earlier.get(key) for key in ("at", "plan_commit", "by")}
+
+    leads = [rec for rec in facts.records if isinstance(rec, dict) and rec.get("role") == "lead" and facts.live(rec)]
+    held_beads = {rec.get("bead_id") for rec in leads}
+    room = max(0, max_leads - len(leads))
+    candidates = sorted((item for item in members
+                         if item["id"] in facts.ready and item.get("status") != "closed"),
+                        key=lambda item: (_task_order(item), item["id"]))
+    skipped = [{"bead": bead_id, "reason": "not_mapped",
+                "message": "it carries the change's label but no task of the change's tasks.md"}
+               for bead_id in unmapped]
+    skipped += [{"bead": item["id"], "reason": "held", "message": "a live Lead already holds it"}
+                for item in candidates if item["id"] in held_beads]
+    candidates = [item for item in candidates if item["id"] not in held_beads]
+    base = {"ticket": ticket, "change": change, "plan_commit": latest,
+            "release": {**release, "recorded": recorded}, "max_leads": max_leads, "access": access}
+    if candidates and room == 0:
+        done = ("the plan is released, but " if recorded else "")
+        raise Refused("lead_cap_reached",
+                      f"{done}{len(leads)} Leads already run in this checkout (console.max_leads is {max_leads}), "
+                      f"so no Lead was started; {len(candidates)} ready Beads wait", **base,
+                      skipped=skipped + [{"bead": item["id"], "reason": "no_room"} for item in candidates])
+
+    launched: list[dict[str, Any]] = []
+    for item in candidates:
+        bead_id = item["id"]
+        if room == 0:
+            skipped.append({"bead": bead_id, "reason": "no_room"})
+            continue
+        if effects.elapsed() > LAUNCH_WINDOW:
+            skipped.append({"bead": bead_id, "reason": "out_of_time",
+                            "message": "not started in this call; press again to start it"})
+            continue
+        result = effects.launch(lead_arguments(bead_id, access))
+        if result.code == USAGE_DENIED_EXIT:
+            entry = {"bead": bead_id, "reason": "usage_denied",
+                     "message": _excerpt(result.output, redact) or "the usage gate refused the launch"}
+            found = RESET.search(result.output or "")
+            if found:
+                entry["reset"] = found.group(1)
+            skipped.append(entry)
+            continue
+        name_match = LAUNCHED.search(result.output or "")
+        if result.code != 0 or name_match is None:
+            # A launch cut off by its timeout, or one that ended without naming its session,
+            # may have started one: it keeps its room, so the cap is never overrun.
+            uncertain = result.code == 124 or (result.code == 0 and name_match is None)
+            if uncertain:
+                room -= 1
+            skipped.append({"bead": bead_id, "reason": "launch_uncertain" if uncertain else "launch_failed",
+                            "message": _excerpt(result.output, redact) or "nogg session launch failed"})
+            continue
+        name = name_match.group(1)
+        room -= 1
+        message = lead_kickoff_text(effects.default_kickoff(bead_id, change), ticket, change)
+        kicked = bool(effects.kickoff(name, message))
+        entry = {"bead": bead_id, "session": name, "kickoff": "sent" if kicked else "failed"}
+        if not kicked:
+            entry["kickoff_message"] = message
+        launched.append(entry)
+    if launched:
+        names = ", ".join(f"{entry['session']} for {entry['bead']}" for entry in launched)
+        note = f"started Lead {names} {'from the Console' if source == 'console' else 'by the operator'} at {_when(facts.now)}"
+        failed = [entry["session"] for entry in launched if entry["kickoff"] == "failed"]
+        if failed:
+            note += f"; the kickoff did not reach {', '.join(failed)}: resend it with `nogg session kickoff <name>`"
+        try:
+            effects.note(note)
+        except Refused:
+            # The Leads run: the answer still names them, so the Console and its audit do.
+            base["note"] = "failed"
+    return {**base, "outcome": "launched" if launched else "nothing_to_start",
+            "launched": launched, "skipped": skipped, "room": room}

@@ -184,7 +184,9 @@ started). `data` holds:
 `closed_at`, `dependencies` and `dependents` (each with `id`, `title`, `status`), `parent_ticket` and
 `children`. An unknown or malformed id is the error `unknown_ticket` (exit 1) and starts nothing.
 
-A human ticket also carries `plan` (the linked `change`, whether it is `on_develop`, its `tasks`
+A human ticket also carries `plan` (the linked `change`, whether it is `on_develop`, the `plan_commit` (the latest
+local `develop` commit that touched the change, `null` off `develop`: the commit a release
+confirms), its `tasks`
 with done mark and Bead status, the `planners` with live status, and the `release` record with its
 time and plan commit) and `progress` (per Bead of the change: status, ready mark, its Lead
 `sessions` with live status as in `sessions`, and the latest `done` or `blocked` `signal`).

@@ -3,14 +3,19 @@
 // their own detail, and the plan (Decision 7): the planner sessions with their live status, the
 // linked change and its tasks, and "Hand to planner" at the stages `none` and `planner-ended`.
 // It reads /api/v1/tickets/<id> on arrival, when Refresh is pressed and when an action ends,
-// and never again on its own. The one control that changes state is "Hand to planner": it
-// confirms first and runs the named action `ticket.plan` (actions.js). Every string goes in
-// as text (dom.js), never as markup.
+// and never again on its own. The release part (Decision 8) offers "Release plan" at
+// `plan-review` and "Start next ready tasks (N)" afterwards, and shows per Bead of the change its
+// status, Lead session and live status; that panel follows the live session stream (live.js), so
+// a Lead going from working to blocked shows without a reload. The controls that change state
+// confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). Every
+// string goes in as text (dom.js), never as markup.
 import { registerView } from '../router.js';
 import { el, clear, emptyState } from '../dom.js';
 import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
 import { readJson } from '../ticket-read.js';
 import { planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
+import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
+import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -94,6 +99,53 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
   return section;
 }
 
+function leadItem(session) {
+  return el('li', { class: 'progress-session' },
+    el('span', { class: 'plan-session' }, session.name), ' ',
+    el('span', { class: `chip ${session.live ? 'chip-live' : 'chip-ended'}` }, session.live ? `live · ${session.status}` : session.status));
+}
+
+function progressItem(row) {
+  return el('li', { class: 'task progress-bead', 'data-bead': row.beadId },
+    el('p', { class: 'task-head' },
+      el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
+      row.taskId ? el('span', { class: 'task-id' }, row.taskId) : null,
+      el('span', { class: `chip chip-status chip-status-${row.status}` }, statusLabel(row.status)),
+      row.ready ? el('span', { class: 'chip chip-ready' }, 'ready') : null),
+    el('p', { class: 'task-text' }, row.title),
+    row.sessions.length === 0
+      ? el('p', { class: 'detail-none' }, 'No Lead yet.')
+      : el('ul', { class: 'related-list' }, row.sessions.map(leadItem)));
+}
+
+/**
+ * The release section of a human ticket with a linked change: the release control when it is
+ * offered (`onRelease` is what pressing it does) and the progress panel, joined with `liveState`.
+ */
+export function releaseSection(ticket, { onRelease = null, liveState = null } = {}) {
+  const section = el('section', { class: 'detail-section ticket-release', 'aria-labelledby': 'ticket-release', 'data-release': '' },
+    el('h2', { id: 'ticket-release' }, 'Release and progress'));
+  if (ticket?.kind !== 'ticket' || !ticket.plan?.change) {
+    section.append(el('p', { class: 'detail-none' }, 'Nothing to release until a change is linked.'));
+    return section;
+  }
+  const offer = releaseOffer(ticket, liveState);
+  if (offer) {
+    section.append(el('p', { class: 'plan-offer' },
+      el('button', { type: 'button', class: 'detail-refresh release-start', 'data-action': 'ticket.release',
+        on: onRelease ? { click: onRelease } : null }, offer.label)));
+  }
+  const release = ticket.plan.release;
+  section.append(el('p', { class: 'detail-none' }, release
+    ? `Released${release.at ? ` at ${plainText(String(release.at), 40)}` : ''}${release.plan_commit ? ` for plan commit ${plainText(String(release.plan_commit), 64).slice(0, 12)}` : ''}.`
+    : 'Not released yet: no Lead starts until the plan is released.'));
+  const rows = progressRows(ticket, liveState);
+  section.append(rows.length === 0
+    ? el('p', { class: 'detail-none' }, 'The change has no Beads yet.')
+    : el('ul', { class: 'task-list progress-list' }, rows.map(progressItem)));
+  return section;
+}
+
 /** The detail for one answer of /api/v1/tickets/<id>. */
 export function ticketNodes(ticket, actions = {}) {
   const labels = asArray(ticket.labels).filter((label) => typeof label === 'string');
@@ -109,8 +161,8 @@ export function ticketNodes(ticket, actions = {}) {
     relatedSection('ticket-dependents', 'Dependents', ticket.dependents, 'Nothing waits for this ticket.'),
     relatedSection('ticket-parent', 'Parent', ticket.parent_ticket ? [ticket.parent_ticket] : [], 'No parent.'),
     relatedSection('ticket-children', 'Children', ticket.children, 'No children.'),
-    // The release progress is filled in by the release task.
     planSection(ticket, actions),
+    releaseSection(ticket, actions),
   ];
 }
 
@@ -132,6 +184,28 @@ registerView('ticket', {
     let reading = false;
     let acting = false;
     let shown = null;
+    let liveState = null;
+    let live = null;
+    // Only the release section follows the live stream; the rest of the view stays as read.
+    const redrawRelease = () => {
+      const current = body.querySelector?.('[data-release]');
+      if (!current || !shown) return;
+      const next = releaseSection(shown, { onRelease: release, liveState });
+      current.replaceWith(next);
+      // A redraw during an action keeps its control disabled until the action ends.
+      if (acting) next.querySelectorAll?.('button[data-action]').forEach((button) => { button.disabled = true; });
+    };
+    const follow = () => {
+      if (live || closed || !shown?.plan?.change) return;
+      live = createLiveClient({
+        onUpdate: ({ answer }) => {
+          if (closed) return;
+          liveState = answer?.data ?? null;
+          redrawRelease();
+        },
+      });
+      live.start();
+    };
     // "Hand to planner": read what the confirmation shows (the board answer for the settings and
     // the planning lock, the routing view), confirm, run the action, then read the ticket again.
     const handToPlanner = async (event) => {
@@ -149,6 +223,24 @@ registerView('ticket', {
       if (event?.target) event.target.disabled = false;
       if (ended.state !== 'cancelled') load();
     };
+    // "Release plan" / "Start next ready tasks": read the board (cap, live Leads, access level)
+    // and the routing view, confirm with the plan commit shown, run the action, read again.
+    async function release(event) {
+      if (acting || closed || !shown) return;
+      acting = true;
+      if (event?.target) event.target.disabled = true;
+      const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
+      const confirmation = releaseConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null, liveState);
+      const ended = await runAction({ name: 'ticket.release', ticket: id, planCommit: confirmation.planCommit,
+        title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
+        if (!closed) actionStatus.textContent = releaseProgress(action);
+      }));
+      acting = false;
+      if (closed) return;
+      actionStatus.textContent = releaseProgress(ended);
+      if (event?.target) event.target.disabled = false;
+      if (ended.state !== 'cancelled') load();
+    }
     const load = async () => {
       if (closed || reading) return;
       reading = true;
@@ -166,7 +258,8 @@ registerView('ticket', {
         status.textContent = 'Press Refresh to try again.';
       } else {
         shown = result.body.data;
-        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner }));
+        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, liveState }));
+        follow();
         status.textContent = `Read at ${new Date().toLocaleTimeString()}. Press Refresh to read again.`;
       }
       reading = false;
@@ -175,6 +268,8 @@ registerView('ticket', {
     refresh.addEventListener('click', load);
     leaveView = () => {
       closed = true;
+      live?.stop();
+      live = null;
     };
     load();
   },

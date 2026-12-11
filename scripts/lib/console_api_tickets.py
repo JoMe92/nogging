@@ -70,6 +70,8 @@ class Sources:
     redact: Callable[[str], str]
     scrub_secrets: Callable[[str], str]
     now: Callable[[], datetime] = field(default_factory=lambda: (lambda: datetime.now(timezone.utc)))
+    # The latest local `develop` commit that touched a change: the plan a release confirms.
+    plan_commit: Callable[[str], str | None] = field(default_factory=lambda: (lambda name: None))
     session_entry: Callable[..., dict] = field(default_factory=lambda: _session_entry)
 
 
@@ -261,8 +263,9 @@ def _live(record: dict) -> bool:
     return record.get("state") in ACTIVE_STATES
 
 
-def release_record(bead: dict, src: Sources) -> dict | None:
-    """The release record `nogg ticket release` writes into the Bead's `nogg_release` metadata."""
+def raw_release(bead: dict) -> dict | None:
+    """The raw `nogg_release` metadata of a Bead, the one parser `nogg api` and `nogg ticket
+    release` share: a JSON object, a JSON string of one, or a bare string read as its time."""
     metadata = bead.get("metadata")
     if isinstance(metadata, str):
         try:
@@ -275,7 +278,13 @@ def release_record(bead: dict, src: Sources) -> dict | None:
             raw = json.loads(raw)
         except ValueError:
             raw = {"at": raw}
-    if not isinstance(raw, dict):
+    return raw if isinstance(raw, dict) else None
+
+
+def release_record(bead: dict, src: Sources) -> dict | None:
+    """The release record `nogg ticket release` writes into the Bead's `nogg_release` metadata."""
+    raw = raw_release(bead)
+    if raw is None:
         return None
     # `who` names an actor: it is never returned.
     return {"at": line(raw.get("at") or raw.get("time"), src, 50),
@@ -556,7 +565,12 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
         developed = bool(link and src.on_develop(link))
     except Exception:
         developed = False
-    plan = {"change": link, "on_develop": developed, "tasks": tasks,
+    try:
+        commit = src.plan_commit(link) if developed else None
+    except Exception:
+        commit = None
+    commit = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None
+    plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release}
     progress = []
     for bead_id in change_beads:

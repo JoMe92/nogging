@@ -29,3 +29,9 @@
 .plan-session, .plan-change { font-weight: 600; overflow-wrap: anywhere; }
 .chip-live { color: var(--status-in_progress); }
 .chip-ended { color: var(--status-closed); }
+
+/* The release section (TASK-TKT-005): the release control and, per Bead of the change, its
+   status, its Lead sessions and their live status. */
+.progress-bead .task-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.progress-bead .related-list { margin-top: var(--space-1); }
+.progress-session { min-width: 0; overflow-wrap: anywhere; }

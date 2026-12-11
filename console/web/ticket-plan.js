@@ -15,23 +15,31 @@ export function canHandToPlanner(ticket) {
   return ticket?.kind === 'ticket' && ticket.status !== 'closed' && PLANNABLE_STAGES.includes(ticket.stage);
 }
 
-/** "claude (herdr) → codex": the planning routing order of `nogg api routing`, or the fallback. */
-export function planningRoute(routing) {
-  if (!routing || typeof routing !== 'object') return 'Routing order for planning: not known (the routing view did not answer).';
+/**
+ * "claude (herdr) → codex": the routing order of `nogg api routing` for one role (`planning` or
+ * `lead`), or the fallback; `noun` names who starts ("the planner", "each Lead").
+ */
+export function roleRoute(routing, role, noun) {
+  if (!routing || typeof routing !== 'object') return `Routing order for ${role}: not known (the routing view did not answer).`;
   const file = asObject(routing.routing_file);
   const fallback = plainText(String(routing.default_harness ?? 'claude'), 40);
-  const entries = file.status === 'present' ? asArray(asObject(routing.roles).planning) : [];
+  const entries = file.status === 'present' ? asArray(asObject(routing.roles)[role]) : [];
   if (entries.length === 0) {
     return file.status === 'invalid'
-      ? `Routing order for planning: the routing file is invalid, so the launch is refused until it is fixed.`
-      : `Routing order for planning: none set, so the planner runs on ${fallback}.`;
+      ? `Routing order for ${role}: the routing file is invalid, so the launch is refused until it is fixed.`
+      : `Routing order for ${role}: none set, so ${noun} runs on ${fallback}.`;
   }
   const names = entries.map((entry) => {
     const e = asObject(entry);
     const agent = plainText(String(e.agent ?? '?'), 40);
     return e.backend ? `${agent} (${plainText(String(e.backend), 20)})` : agent;
   });
-  return `Routing order for planning: ${names.join(' → ')}; the first one the usage gate admits starts.`;
+  return `Routing order for ${role}: ${names.join(' → ')}; the first one the usage gate admits starts.`;
+}
+
+/** The planning routing order of `nogg api routing`, or the fallback. */
+export function planningRoute(routing) {
+  return roleRoute(routing, 'planning', 'the planner');
 }
 
 /**
