@@ -46,13 +46,14 @@ change (a repository setting, a new advisory).
   per main flow. Everything else at the command level goes; cheap in-process unit tests of a kept
   rule may stay. Tasks 001 to 011 remove the reruns, packed reruns, never-run suites, wording tests
   and variant matrices, deeper than first planned. A new trim task then measures the suite on the
-  runner and removes, slowest first, whatever is outside the keep list until `scripts/test` takes
-  under 4 minutes in series.
+  runner and removes, slowest first, whatever is outside the keep list until the `scripts/test` step
+  takes under 4 minutes of wall time in the one required job (revised 2026-12-11 from 4 minutes in
+  series, which the keep list alone cannot meet).
 - **Stop the suite growing back.** `docs/testing-policy.md` gains rules against reruns, packed
   reruns, wording tests and variant matrices. The code reviewer checks them. A small static
   suite-shape test fails when a test file runs another test file or a second file builds a package.
-  `CONTRIBUTING.md` states the budget: pull-request CI under 5 minutes, `scripts/test` under 4
-  minutes in series.
+  `CONTRIBUTING.md` states the budget: pull-request CI under 5 minutes, the `scripts/test` step
+  under 4 minutes of wall time, unsharded.
 - **Spec changes:**
   - `test-isolation`: isolation is proven once, at the shared helper and by one poisoned run of the
     boundary sections, not by rerunning suites. The backend pin is proven by its static guard.

@@ -397,37 +397,6 @@ dependency SHALL be unaffected.
 - **THEN** no dependency check applies, regardless of any `--bead` value
   (which is ignored for this role in any case)
 
-### Requirement: A Claude-only hook refuses a blocked launch one step earlier
-
-A `PreToolUse` hook on the `Bash` tool SHALL detect a `scripts/nogg session
-launch` command carrying `--role lead` or a `--role specialist:` value
-together with a `--bead <id>` argument, and SHALL exit with a blocking
-status and a stderr message naming the blocking Bead ID(s) when that Bead
-has an unmet **blocking** recorded dependency (the same edge-type rule as
-`session launch`: type `blocks` or none recorded, status not `closed`),
-before the underlying `Bash` tool call runs. A non-matching `Bash` command,
-or a matching one for a ready Bead, SHALL proceed unaffected.
-
-#### Scenario: The hook blocks before the tool call runs
-
-- **WHEN** a Claude Code session attempts a `Bash` tool call whose command is
-  `scripts/nogg session launch --role lead --bead <id>` for a Bead with an
-  unmet blocking recorded dependency
-- **THEN** the tool call is blocked with a message naming the blocking Bead
-  ID
-- **AND** `scripts/nogg` itself is never invoked
-
-#### Scenario: A non-matching command is unaffected
-
-- **WHEN** a Claude Code session attempts any `Bash` tool call that is not a
-  matching `session launch` invocation
-- **THEN** the hook exits without blocking it
-
-#### Scenario: The hook ignores a parent-child epic
-
-- **WHEN** the matching launch targets a Bead whose only open recorded dependency is a `parent-child` link
-- **THEN** the hook exits without blocking it
-
 ### Requirement: `doctor` flags a running session whose Bead became blocked after launch
 
 `scripts/nogg doctor` SHALL report a `NOTE` for every currently `running`
