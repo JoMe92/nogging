@@ -50,8 +50,9 @@
 /* ---- form field, input, select, text area ---- */
 .ds-field { display: grid; gap: var(--space-1); min-width: 0; }
 .ds-label { font-weight: var(--weight-medium); }
-.ds-hint, .ds-counter { margin: 0; color: var(--text-2); font-size: var(--type-1); }
+.ds-hint, .ds-counter, .field-count { margin: 0; color: var(--text-2); font-size: var(--type-1); }
 .ds-counter { text-align: right; }
+.ds-problem:empty, .ds-counter:empty { display: none; }
 .ds-problem { margin: 0; color: var(--danger-text); font-size: var(--type-2); font-weight: var(--weight-medium); }
 .ds-control {
   width: 100%;
@@ -110,6 +111,10 @@ textarea.ds-control { min-height: calc(var(--target) * 2); resize: vertical; }
   font-weight: var(--weight-medium);
   text-align: center;
 }
+
+/* a choice list (radio buttons) inside a field */
+.ds-choices { margin: 0; padding: 0; border: 0; }
+.ds-choice { display: block; min-height: var(--target); padding: var(--space-2) 0; }
 
 /* ---- card and panel ---- */
 .ds-card {
