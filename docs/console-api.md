@@ -152,6 +152,11 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
 - `sessions`: for each running session (`starting`, `running`, `idle`) its `name`, `harness`,
   `model` (the recorded requested model), `tier` and `profile_label` (`FULL-ACCESS` when the
   permission floor is lifted), straight from its record.
+- `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but
+  `closed`, made by `nogg ticket settings`), each with its `id`, the requested `tier`, `agent`,
+  `model` and `effort` (a value, `table` for the table default, or null when not changed),
+  `status`, and `lead`, the name of a live Lead session on the Bead (null when none). Beads is read
+  with `bd --readonly --sandbox`; when it does not answer the field is null, never an empty list.
 
 Every string is redacted, scrubbed and stripped of control characters. See
 `schemas/console-api/v1/routing.schema.json` and the example beside it.
@@ -229,6 +234,64 @@ within that skew can leave the ticket at `rejected`, where it can still be accep
 `state` (`open`, or `done` when every mapped Bead is closed), `planned_at` (its newest planning
 commit) and the `linked_tickets`. Changes with open tasks come first, newest planning commit first;
 done changes come last. `archived` lists the ten most recent archived changes by `name` and `date`.
+
+The roadmap also reports the ready frontier and the flow (read-only, from the Beads read it already
+makes and the `bd ready` list). Each change has the counts `ready` (open and listed by `bd ready`),
+`in_work`, `blocked`, `waiting` (open, neither ready nor blocked) and `closed`, counted over its
+task Beads. Each task has `ready` (a boolean) and `blockers`, the ids of the open Beads it waits
+for (at most 20; empty when it is closed or waits for nothing). The top-level `flow` section has
+`stages` (human tickets per stage, as the board derives them; closed tickets are not counted),
+`closed_7d` (Beads closed in the last 7 days) and `oldest_in_progress` (`id` and `age_hours` of the
+Bead longest in progress since it started, or `null`). When the stages cannot be derived, `stages`
+is empty and the rest still answers. The fields that existed before keep their names and values;
+the schema does not require the new ones, so an earlier answer still validates.
+
+## attention
+
+`nogg api attention` lists what waits for the Product Owner (the Cockpit's "Needs you"). It derives its
+items on every read from local state, stores nothing, runs no `git fetch`, no provider probe and no
+agent, and changes nothing; it finishes within a few seconds. `items` holds at most 100, `act` first,
+then oldest first; `total`, `act` and `watch` count the whole list, so the cap never hides the number
+the navigation shows. An item has:
+
+- `kind`: `session-needs-input`, `session-blocked`, `session-limit`, `plan-awaits-release`,
+  `result-awaits-review`, `planner-ended`, `discovery-blocking`, `bead-blocked`, `acceptance-unsigned`,
+  `develop-diverged` (and `ci-failing`, which the delivery page adds);
+- `level`: `act` or `watch`;
+- `ref`: what it is about (a session name, a Bead id, a report file, `develop`);
+- `since`: when its fact began, or `null` when that is unknown (those sort last);
+- `title` and `detail`: plain text, `detail` or `null`;
+- `target`: `{"kind": "console", "href": "#/..."}`, a Console address.
+
+`sections` has one entry per source (`sessions`, `tickets`, `beads`, `acceptance`, `sync`), either
+`{"state": "ok"}` or `{"state": "unavailable", "error": "<code>"}` with `beads_unavailable` or
+`source_error`. A failing or slow source leaves only its own section unavailable and drops only its
+own items; the verb still exits 0. No item carries an owner, an author, an e-mail address or a token.
+
+## discoveries
+
+`nogg api discoveries` lists the discoveries that wait for the next planning session (the Cockpit's
+"Discoveries" page): the Beads with the `discovery` label, in any of the statuses `open`,
+`in_progress`, `blocked`, `deferred` and `closed`, that `nogg discoveries --ack` has not acknowledged,
+which are the ones `nogg discoveries` counts. It reads Beads only through `bd --readonly --sandbox`,
+reads the acknowledgement ledgers without merging them, runs no `git fetch`, no provider probe and no
+agent, and changes nothing. `items` holds at most 200, in the order of the three `group` values:
+`blocked`, then `open` (open, in progress or deferred), then `closed` (awaiting planning review),
+oldest first inside a group. `total` counts the whole list and `counts` has the number per group, so
+the cap never hides them. An item has:
+
+- `id`, `title` and `status`: the Bead's, as plain text;
+- `group`: `blocked`, `open` or `closed`;
+- `change`: the change of its task (`openspec:change:<change>`) or of its ticket, else `null`;
+- `since`: the Bead's last update, or `null`;
+- `note` and `note_cut`: the last 600 bytes of its notes as plain text (`null` when it has none) and
+  whether something before them was cut;
+- `target`: `{"kind": "console", "href": "#/ticket/<id>"}`.
+
+`sections` has one entry, `discoveries`, either `{"state": "ok"}` or `{"state": "unavailable",
+"error": "<code>"}` with `beads_unavailable` or `source_error` (an unreadable acknowledgement ledger
+is one); the list is then empty and the counts are 0, so read the section before the counts. No item
+carries an owner, an author, an assignee, an e-mail address or a token.
 
 ## evidence
 

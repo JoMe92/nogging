@@ -7,6 +7,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_detail_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_evidence_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -265,6 +267,8 @@ for verb, raw in zip(("tickets", "ticket", "roadmap"), sys.argv[2:]):
 ticket = json.loads(sys.argv[3])["data"]
 assert ticket["stage"] == "none" and "<address>" in ticket["notes"], ticket
 assert [c["name"] for c in json.loads(sys.argv[4])["data"]["changes"]] == ["board-filters"]
+flow = json.loads(sys.argv[4])["data"]["flow"]
+assert set(flow) == {"stages", "closed_7d", "oldest_in_progress"}, flow
 PY
   grep -q . "$work/bd.log"
   ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
@@ -292,3 +296,127 @@ PY
   python3 -c 'import json,sys; assert "error" in json.loads(sys.argv[1]), sys.argv[1]' "$out"
 )
 echo "ok   - nogg api tickets, ticket, roadmap: schemas, read-only bd, beads_unavailable, unknown ticket"
+# `nogg api attention` in a temporary repository with a stub `bd` (TASK-CKP-001): one valid document, a
+# blocked Bead and an unsigned report listed, every `bd` call read-only, and nothing in the repository
+# or in Beads changed. With no `origin/develop` the sync section is unavailable and the rest answers.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cattention.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin" "$work/openspec/changes/board-filters" "$work/docs/acceptance"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  printf '## Why\n\nThe board needs filters.\n' >"$work/openspec/changes/board-filters/proposal.md"
+  printf -- '- [ ] TASK-BF-001 [standard] Filters narrow the board.\n' >"$work/openspec/changes/board-filters/tasks.md"
+  printf '# Acceptance\n\nSigned-off-by:\n' >"$work/docs/acceptance/2026-12-12-board-filters.md"
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "${BEADS_DOLT_AUTO_START-unset}" "$*" >>"$STUB_LOG"
+[[ "$1" == "--readonly" && "$2" == "--sandbox" && "$3" == "list" ]] || { echo "unexpected: $*" >&2; exit 3; }
+cat "$STUB_BEADS"
+STUB
+  chmod +x "$work/bin/bd"
+  cat >"$work/beads.json" <<'JSON'
+[{"id":"SPEC-bb01","title":"A blocked Bead","status":"blocked","owner":"someone@example.org","created_by":"Some Person","labels":["discovery"]}]
+JSON
+  git init -q "$work"
+  export STUB_LOG="$work/bd.log" STUB_BEADS="$work/beads.json" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api attention)"
+  python3 - "$here" "$out" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/attention.schema.json").read_text())
+doc = json.loads(sys.argv[2])
+assert "error" not in doc, doc
+assert helpers.validate_subset(doc, schema, schema), sys.argv[2]
+data = doc["data"]
+assert [(i["kind"], i["ref"]) for i in data["items"]] == [
+    ("discovery-blocking", "SPEC-bb01"), ("acceptance-unsigned", "2026-12-12-board-filters.md")], data["items"]
+assert data["sections"]["sync"]["state"] == "unavailable" and data["sections"]["beads"]["state"] == "ok", data["sections"]
+assert "someone@example.org" not in sys.argv[2] and "Some Person" not in sys.argv[2]
+PY
+  ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api attention: schema, listed items, read-only bd, repository unchanged"
+# `nogg api discoveries` in a temporary repository with a stub `bd` (TASK-CKP-005): one valid document,
+# the counts equal to those of `nogg discoveries` on the same Beads (an acknowledged one is left out
+# of both), every `bd` call of the verb read-only, no owner in the answer, and nothing in the
+# repository or in Beads changed.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cdiscoveries.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+args=("$@")
+[[ "${args[0]}" == "--readonly" ]] && args=("${args[@]:2}")
+case "${args[0]}" in
+  list) cat "$STUB_BEADS" ;;
+  show) printf '[{"id":"%s","notes":"a note"}]\n' "${args[1]}" ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd"
+  cat >"$work/beads.json" <<'JSON'
+[{"id":"SPEC-bb01","title":"A blocking discovery","status":"blocked","owner":"someone@example.org","created_by":"Some Person","updated_at":"2026-12-09T08:00:00Z","labels":["discovery","openspec:change:board-filters"],"notes":"first\nthe latest finding"},
+ {"id":"SPEC-bb02","title":"An open discovery","status":"open","owner":"someone@example.org","updated_at":"2026-12-10T08:00:00Z","labels":["discovery"]},
+ {"id":"SPEC-bb03","title":"A closed discovery","status":"closed","owner":"someone@example.org","updated_at":"2026-12-08T08:00:00Z","labels":["discovery"]},
+ {"id":"SPEC-bb04","title":"A reviewed discovery","status":"closed","updated_at":"2026-12-07T08:00:00Z","labels":["discovery"]},
+ {"id":"SPEC-bb05","title":"Not a discovery","status":"open","labels":[]}]
+JSON
+  git init -q "$work"
+  export STUB_LOG="$work/bd.log" STUB_BEADS="$work/beads.json" PATH="$work/bin:$PATH"
+  mkdir -p "$work/.nogging/state"
+  printf '{"SPEC-bb04": "2026-12-09T00:00:00+00:00"}\n' >"$work/.nogging/state/acknowledged-discoveries.json"
+  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api discoveries)"
+  # Only the verb must leave the repository as it was: `nogg discoveries` itself takes a lock file.
+  after="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  ! grep -v -e '^--readonly --sandbox list ' "$work/bd.log"
+  cli="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg discoveries)"
+  python3 - "$here" "$out" "$cli" <<'PY'
+import importlib.util, json, re, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/discoveries.schema.json").read_text())
+doc = json.loads(sys.argv[2])
+assert "error" not in doc, doc
+assert helpers.validate_subset(doc, schema, schema), sys.argv[2]
+data = doc["data"]
+assert [i["id"] for i in data["items"]] == ["SPEC-bb01", "SPEC-bb02", "SPEC-bb03"], data["items"]
+assert data["items"][0]["change"] == "board-filters" and data["items"][0]["note"].endswith("the latest finding"), data["items"][0]
+assert data["sections"]["discoveries"]["state"] == "ok", data["sections"]
+cli = re.search(r"(\d+) pending discoveries? \((\d+) blocking\)", sys.argv[3])
+closed = re.search(r"\((\d+) already closed", sys.argv[3])
+counts = data["counts"]
+assert (int(cli.group(1)), int(cli.group(2)), int(closed.group(1))) == (data["total"], counts["blocked"], counts["closed"]), (sys.argv[3], counts)
+assert "someone@example.org" not in sys.argv[2] and "Some Person" not in sys.argv[2] and "owner" not in sys.argv[2]
+PY
+  [[ "$after" == "$before" ]]
+)
+echo "ok   - nogg api discoveries: schema, counts agree with nogg discoveries, no owner, repository unchanged"

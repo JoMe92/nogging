@@ -108,7 +108,7 @@ registerView('session', {
     const detailBox = el('div', { class: 'detail-rest' });
     const body = el('div', { class: 'detail-body' }, headline, signalBox, outputBox, detailBox);
     container.append(
-      el('p', { class: 'detail-back' }, el('a', { href: '#/' }, '← Overview')),
+      el('p', { class: 'detail-back' }, el('a', { href: '#/overview' }, '← Overview')),
       pageHeading(name, { actions: [pause, refresh] }),
       status, body);
 

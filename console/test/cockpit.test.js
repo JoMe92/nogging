@@ -1,0 +1,186 @@
+// TASK-CKP-001: the Cockpit's browser side. Small (pure): the routing table, the navigation count,
+// the "Needs you" model and view, and the shared feed. The server side is in cockpit-server.test.js.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { NAV, COCKPIT_PAGES, getView, isCurrentNav, parseRoute } from '../web/router.js';
+import { actCount, attentionRows, countLabel, countText, safeHref, summaryText, unavailableText } from '../web/cockpit-model.js';
+import { createAttentionFeed } from '../web/attention-feed.js';
+import { manualClock } from './helpers/clock.js';
+import { REPO_DIR } from './helpers/root.js';
+
+globalThis.fetch = () => { throw new Error('a pure test must not read'); };
+globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
+const { needsYouNodes, cockpitMenu } = await import('../web/views/cockpit.js');
+await import('../web/views/overview.js');
+
+const NOW = Date.parse('2026-12-11T12:00:00Z');
+const example = () => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'attention.json'), 'utf8'));
+const item = (fields) => ({ kind: 'bead-blocked', level: 'watch', ref: 'SPEC-a', since: '2026-12-11T09:00:00Z', title: 'SPEC-a: blocked', detail: null,
+  target: { kind: 'console', href: '#/ticket/SPEC-a' }, ...fields });
+const state = (data, extra = {}) => ({ reply: { fetched_at: '2026-12-11T11:59:30Z', stale: false, error: null, data }, failure: null, loggedOut: false, loaded: true, ...extra });
+
+// ---- routing and navigation ----------------------------------------------------------------
+
+test('The start page is the Cockpit', () => {
+  for (const hash of ['', '#', '#/', '#/cockpit']) assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
+  const marked = NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
+  assert.deepEqual(marked.map((entry) => entry.view), ['cockpit']);
+  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'overview', 'board', 'roadmap', 'settings']);
+  assert.ok(getView('cockpit'), 'the Cockpit view is registered');
+});
+
+test('The Overview keeps its content', () => {
+  assert.deepEqual(parseRoute('#/overview'), { view: 'overview', params: {} });
+  const overview = getView('overview');
+  assert.equal(overview.title, 'Overview');
+  assert.equal(typeof overview.render, 'function');
+  assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/overview'))).map((entry) => entry.view), ['overview']);
+});
+
+test('An unknown sub-page is not found', () => {
+  for (const hash of ['#/cockpit/unknown', '#/cockpit/today', '#/cockpit/usage', '#/cockpit/delivery', '#/cockpit/release', '#/cockpit/', '#/cockpit/a/b', '#/cockpit/%3Cimg%3E', '#/cockpit/..']) {
+    assert.equal(parseRoute(hash).view, 'not-found', hash);
+  }
+});
+
+test('The submenu lists only the landed sub-pages and marks the open one', () => {
+  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.label), ['Today', 'Discoveries']);
+  const menu = cockpitMenu('today');
+  const links = findAll(menu, (n) => n.tag === 'a');
+  assert.deepEqual(links.map(textOf), ['Today', 'Discoveries']);
+  assert.equal(links[0].getAttribute('href'), '#/cockpit');
+  assert.equal(links[0].getAttribute('aria-current'), 'page');
+  assert.equal(links[1].getAttribute('aria-current'), null);
+  assert.ok(hasClass(menu, 'ds-tabs'), 'it is the shared submenu component');
+  for (const entry of COCKPIT_PAGES) assert.equal(parseRoute(entry.href).view, 'cockpit', entry.href);
+});
+
+test('The navigation counts what needs the Product Owner', () => {
+  const data = { items: [], total: 5, act: 3, watch: 2 };
+  assert.equal(actCount({ data }), 3);
+  assert.equal(countText(3), '3');
+  assert.match(countLabel(3), /^3 items need you$/);
+  assert.equal(countLabel(1), '1 item needs you');
+  assert.equal(countText(250), '99+');
+  for (const reply of [null, {}, { data: null }, { data: { act: 0 } }, { data: { act: -2 } }, { data: { act: '3' } }, { data: { act: 1.5 } }]) {
+    assert.equal(actCount(reply), 0, JSON.stringify(reply));
+  }
+  assert.equal(countText(0), '', 'the count is hidden at zero');
+  assert.equal(countLabel(0), '');
+});
+
+// ---- the "Needs you" list -------------------------------------------------------------------
+
+test('Act items are listed with level, title, age and a link', () => {
+  const data = { items: [item({ kind: 'plan-awaits-release', level: 'act', ref: 'SPEC-t', title: 'SPEC-t: plan waits for release', since: '2026-12-11T09:00:00Z' }), item({})],
+    total: 2, act: 1, watch: 1, sections: {} };
+  const rows = attentionRows(data, NOW);
+  assert.deepEqual(rows.map((r) => [r.levelText, r.title, r.ageText, r.href]), [
+    ['Act now', 'SPEC-t: plan waits for release', '3 h ago', '#/ticket/SPEC-a'],
+    ['Watch', 'SPEC-a: blocked', '3 h ago', '#/ticket/SPEC-a'],
+  ]);
+  const nodes = needsYouNodes(state(data), NOW);
+  const links = findAll(nodes, (n) => n.tag === 'a');
+  assert.equal(links.length, 2);
+  assert.ok(findAll(nodes, (n) => hasClass(n, 'ds-chip')).some((n) => textOf(n) === 'Act now'), 'the level is a chip with its text');
+  assert.ok(findAll(nodes, (n) => hasClass(n, 'ds-table')).length === 1, 'the shared table');
+  assert.match(textOf(nodes), /2 items wait for the Product Owner: 1 to act on now, 1 to watch\./);
+});
+
+test('Nothing waits', () => {
+  const nodes = needsYouNodes(state({ items: [], total: 0, act: 0, watch: 0, sections: {} }), NOW);
+  assert.match(textOf(nodes), /Nothing waits for the Product Owner right now\./);
+  assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 0);
+  assert.equal(summaryText({ items: [], total: 0 }), 'Nothing waits for the Product Owner right now.');
+});
+
+test('A cut list says how many are shown, and an unreadable source is named', () => {
+  const data = { items: [item({})], total: 140, act: 30, watch: 110, sections: { acceptance: { state: 'unavailable', error: 'source_error' }, sync: { state: 'ok' } } };
+  assert.match(summaryText(data), /140 items wait/);
+  assert.match(summaryText(data), /Showing the first 1\./);
+  assert.match(unavailableText(data), /Could not read acceptance reports/);
+  assert.equal(unavailableText({ sections: { sync: { state: 'ok' } } }), '');
+  assert.match(textOf(needsYouNodes(state(data), NOW)), /Could not read acceptance reports/);
+});
+
+test('A stale list says so, and no answer yet is said in words', () => {
+  const stale = state({ items: [item({})], total: 1, act: 0, watch: 1, sections: {} });
+  stale.reply.stale = true;
+  assert.match(textOf(needsYouNodes(stale, NOW)), /the last refresh failed; showing the last good list/);
+  assert.match(textOf(needsYouNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Reading what needs you/);
+  const failed = needsYouNodes({ reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true }, NOW);
+  assert.match(textOf(failed), /The list is not available/);
+  assert.match(textOf(failed), /nogg api attention/);
+});
+
+test('Markup stays text and a link leaves nothing but a Console page', () => {
+  const nodes = needsYouNodes(state({ items: [item({ title: '<img src=x onerror=alert(1)>', detail: '<b>bold</b>' })], total: 1, act: 0, watch: 1, sections: {} }), NOW);
+  assert.equal(findAll(nodes, (n) => n.tag === 'img' || n.tag === 'b').length, 0);
+  assert.match(textOf(nodes), /<img src=x onerror=alert\(1\)>/);
+  for (const target of [null, 'x', { kind: 'console', href: 'https://example.org/x' }, { kind: 'console', href: '//example.org' }, { kind: 'console', href: 'javascript:alert(1)' },
+    { kind: 'console', href: '#/login' }, { kind: 'console', href: '#/nowhere' }, { kind: 'console', href: '#/ticket/<x>' }, { kind: 'pull_request', href: '#/board' }]) {
+    assert.equal(safeHref(target), null, JSON.stringify(target));
+  }
+  for (const href of ['#/cockpit', '#/ticket/SPEC-a', '#/session/sf-lead-a', '#/roadmap', '#/board']) assert.equal(safeHref({ kind: 'console', href }), href);
+  const unlinked = needsYouNodes(state({ items: [item({ target: { kind: 'console', href: 'https://example.org' } })], total: 1, act: 0, watch: 1, sections: {} }), NOW);
+  assert.equal(findAll(unlinked, (n) => n.tag === 'a').length, 0);
+});
+
+test('The published example renders', () => {
+  const nodes = needsYouNodes(state(example().data), NOW);
+  assert.equal(findAll(nodes, (n) => n.tag === 'tr').length, 1 + example().data.items.length);
+  assert.ok(find(nodes, (n) => hasClass(n, 'ds-panel')));
+});
+
+// ---- the shared feed -------------------------------------------------------------------------
+
+const answer = (act) => ({ body: { fetched_at: '2026-12-11T12:00:00Z', stale: false, error: null, data: { items: [], total: act, act, watch: 0, sections: {} } }, status: 200 });
+
+test('The page shares one read per interval, keeps the last answer on a failure and stops at a login', async () => {
+  const time = manualClock(NOW);
+  const results = [answer(2), { failure: 'The Console did not answer.', status: 0 }, answer(4), { failure: 'Your login has ended.', status: 401 }, answer(1)];
+  let reads = 0;
+  const feed = createAttentionFeed({ read: async () => results[reads++], intervalMs: 30_000, isVisible: () => true, timers: time.timers });
+  const seenA = [];
+  const seenB = [];
+  feed.subscribe((s) => seenA.push(actCount(s.reply)));
+  feed.subscribe((s) => seenB.push(actCount(s.reply)));   // the shell and the page: one reader
+  feed.start();
+  await time.advance(1);
+  assert.equal(reads, 1);
+  await time.advance(30_000);
+  assert.equal(reads, 2);
+  assert.equal(actCount(feed.state().reply), 2, 'a failed read keeps the last good answer');
+  assert.equal(feed.state().failure, 'The Console did not answer.');
+  await time.advance(30_000);
+  assert.equal(actCount(feed.state().reply), 4);
+  assert.equal(feed.state().failure, null);
+  await time.advance(30_000);
+  assert.equal(feed.state().loggedOut, true);
+  const stopped = reads;
+  await time.advance(5 * 60_000);
+  assert.equal(reads, stopped, 'a refused login stops the reads');
+  feed.start();
+  await time.advance(1);
+  assert.equal(reads, stopped + 1, 'the page resumes after a login');
+  assert.deepEqual(seenA, seenB);
+  feed.stop();
+  assert.equal(time.pending(), 0);
+});
+
+test('A hidden tab reads nothing', async () => {
+  const time = manualClock(NOW);
+  let reads = 0;
+  let visible = false;
+  const feed = createAttentionFeed({ read: async () => { reads++; return answer(0); }, intervalMs: 30_000, isVisible: () => visible, timers: time.timers });
+  feed.start();
+  await time.advance(120_000);
+  assert.equal(reads, 0);
+  visible = true;
+  await time.advance(30_000);
+  assert.ok(reads >= 1);
+  feed.stop();
+});

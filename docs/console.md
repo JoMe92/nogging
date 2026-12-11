@@ -105,9 +105,62 @@ There is no control socket: `nogg console login` writes the code's hash itself, 
 server deletes it on redemption. Any process running as the operator's user can read these
 files, as for the dashboard; see Security.
 
+## Cockpit
+
+The Cockpit is the Console's start page: `#/` opens it, and it answers "does anything need me?".
+The navigation is Cockpit, Overview, Board, Roadmap and Settings. The Cockpit has a submenu of its
+sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
+has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Overview moved,
+unchanged, to `#/overview`; a session's "← Overview" link goes there.
+
+**Today** (`#/cockpit`) lists everything that waits for the Product Owner under "Needs you", act-now
+items first and then watch items, oldest first, at most 100 with the total said in words. A row shows
+its level, a title that links to where it is handled (a session, a ticket, the Roadmap or the
+Cockpit), and how long it has been waiting. The kinds are:
+
+| Kind | Level | Fact |
+| --- | --- | --- |
+| `session-needs-input` | act now | a live session is waiting for input |
+| `session-blocked` | act now | a session's current signal is `blocked` |
+| `session-limit` | watch | a live session reached a usage limit (with its reset time) |
+| `plan-awaits-release` | act now | a human ticket's plan waits for release |
+| `result-awaits-review` | act now | a human ticket's result waits for review |
+| `planner-ended` | watch | a ticket's planner ended without a plan |
+| `discovery-blocking` | act now | a blocked Bead with the `discovery` label |
+| `bead-blocked` | watch | a blocked Bead without it |
+| `acceptance-unsigned` | watch | an acceptance report with an empty `Signed-off-by:` line whose change is still under `openspec/changes/` |
+| `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
+
+The list is computed on every read and stores nothing: an item disappears when its fact changes,
+and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
+in words. A source that cannot be read is named above the list ("Could not read ...") and only its
+own items are missing. The Cockpit entry of the navigation carries the number of act-now items, and
+no number at zero.
+
+The Cockpit only reads. The page asks the Console every 30 seconds while it is open (the navigation
+count uses the same read), and the Console reads `nogg api attention` at most once every 30 seconds
+from one refresher shared by every browser, only while a browser looked within the last 5 minutes.
+A failed read keeps the last good list, marked stale with its age; with no good list yet the page
+shows the error and the command to try. Every string is shown as text, and a link is followed only
+when it is a Console address of a page that exists.
+
+**Discoveries** (`#/cockpit/discoveries`) lists the discoveries that wait for the next planning
+session: the Beads with the `discovery` label that no planning session has acknowledged, the same
+ones `nogg discoveries` counts. They come in three groups, blocking first (the task cannot finish as
+specified), then open and in progress, then closed and awaiting planning review, oldest first inside
+a group. The page says in words how many wait, and how many in each group. A row shows the Bead (a
+link to its ticket page), its title, its change when it has one, how long it has been waiting and the
+latest part of its notes, at most 600 bytes, as text; a cut note starts with an ellipsis. Two
+filters, group and change, narrow the list; they are the only controls on the page. The page
+acknowledges, closes and edits nothing, and shows no owner or author. Triage stays with
+`/discovery-review` in a planning session (`nogg discoveries --ack`). When Beads cannot be read the
+page says so in words rather than showing "0 wait". The page asks the Console every 60 seconds, and
+the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
+browser.
+
 ## Overview
 
-The overview lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
+The overview (`#/overview`) lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
 under their Lead) and Loops, then "Not managed by Nogging" for herdr agents of this repository
 that no session record owns. A card shows the session name (a link to its detail view), a
 harness badge (Claude Code, Codex, Pi, Antigravity, or the harness's own name), model and tier,
@@ -184,7 +237,8 @@ Output, like every agent string, is shown as text.
 
 ## Settings
 
-The navigation is Overview, Board, Roadmap and Settings. Settings (`#/settings`) is read-only and
+Settings (`#/settings`) is read-only except for one form, the settings request on "Models per
+tier" ([Changing a setting](#changing-a-setting)), and
 has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
 sub-page is marked and Settings stays the current entry on all of them. The old address
 `#/agents` still works and shows Routing. An address such as `#/settings/nope` is "Nothing here".
@@ -193,7 +247,8 @@ Each sub-page with nothing to show says in words what is in force and where it i
 - **Models per tier** (`#/settings`, `#/settings/models`): a table of harness by tier from the
   model-selection table, with the model and effort of each cell and where each comes from: "table",
   or "project, table: ..." naming the table's value when a project `tier_overrides` entry changed it.
-  A sentence above the table says how many cells a project overrides, or that none is.
+  A sentence above the table says how many cells a project overrides, or that none is. Below it
+  are the pending settings requests and the form that requests a change.
 - **Routing** (`#/settings/routing`): for each role (`lead`, `specialist`, `planning`) the entries
   of the routing file in the order they are tried, with agent badge, backend (`default` when unset),
   eligible tiers, model selections, allowed models and notes. With no routing file the page says
@@ -204,8 +259,58 @@ Each sub-page with nothing to show says in words what is in force and where it i
 
 The sub-pages ask the Console every 30 seconds while open; the Console reads `nogg api routing` at
 most once every 15 seconds for all browsers together and keeps the last good answer when a read
-fails. Nothing here changes a setting: edit `.nogging/agent-routing.json` or the config file in a
-planning session and check routing with `nogg route check`. Every string is shown as text.
+fails. Nothing here writes a file: a model or effort change is requested as tracked work (below),
+and the routing file is edited in a planning session and checked with `nogg route check`. Every
+string is shown as text.
+
+## Changing a setting
+
+"Models per tier" has a form, **Request a change**, for one harness and tier:
+
+- **Harness**: Claude or Codex. Antigravity carries its effort in its model name and Pi has no
+  table entry, so neither is overridden here.
+- **Tier**: `routine`, `standard` or `complex`.
+- **Model**: keep it as it is, one of the models the table names for that harness, **Table
+  default** (remove the project's model for that tier, so the table's applies again), or
+  **Other…** with a name of 1 to 120 characters: a letter or digit, then only letters, digits
+  and `. _ : / @ + -`.
+- **Effort**: keep it as it is, **Table default**, or one effort of the harness.
+- **Start a Lead now**: also start one Lead on the request, within `console.max_leads`.
+
+**Request change** first asks for confirmation. The dialog names the exact key,
+`tier_overrides.<tier>.<harness>`, and the exact JSON value it will hold (or that the key is
+removed), says that nothing changes now and that the change lands only through a Lead's pull
+request, and, with "Start a Lead now", the Lead cap with the room left. Nothing is sent until you
+confirm. While the request runs the button says "Requesting…" and cannot be pressed again.
+
+The Console then runs the named action `ticket.settings`, which runs `nogg ticket settings
+--grant <g>` with the fields only in the grant. nogg checks the fields against the `tier_overrides`
+rules and then:
+
+- returns the open request when the same value is already requested, so a repeat makes no second
+  Bead;
+- refuses while another request for the same tier and harness is open (`settings_pending`, naming
+  its Bead), even one for the value in force: drop that ticket on the Board first, or let its Lead
+  finish;
+- answers **unchanged** when the project already has that value, and makes nothing;
+- otherwise makes one Bead labelled `nogg:settings`, titled "Settings: <tier> <harness> → <what>",
+  whose description names the key and the exact value and tells the Lead to change only that key
+  in `.nogging/config.json`, run `scripts/nogg models check` and open a pull request. Its note says
+  the request came from the Console or the operator, never who.
+
+With "Start a Lead now" one Lead starts on that Bead, on tier `routine`, the way **Back to the
+Leads** starts one: under the release lock, within the cap, in the `lead` routing order, with the configured
+`console.lead_access`. A full cap (`lead_cap_reached`) or a usage denial (`usage_denied`) keeps the
+Bead; a Lead already on it is the answer and nothing starts. The form's status line says what
+happened.
+
+**Pending settings requests**, under the table, lists every open request with its Bead (linked
+to the ticket), harness, tier, the requested value, its status and the Lead working on it (linked
+to its session). The Lead closes the Bead once its pull request is open, so a request leaves the
+list then, before the change is merged and in force. The Board shows the same Bead as a human ticket, where you can drop it. The
+Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
+merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
+[--effort <e>] [--start-lead]`, described with its answers in the commands reference.
 
 ## Board
 
@@ -223,7 +328,9 @@ The Board opens on **human tickets** only: Beads that carry no `openspec:task:` 
 `openspec:followup` label. The kind filter also offers execution Beads and all. The other filters
 narrow by change, label, priority, type and a text that matches the id, title, change, task id and
 labels. The filters stay while you move to a ticket and back. On a phone one column shows at a
-time, picked by the strip above the cards.
+time, picked by the shared tabs above the cards. The Board is built from the shared components of
+the [design system](console-design-system.md): its controls, fields, chips, cards and states look
+and behave like those of every other page, and a control whose act runs says so and waits.
 
 The page asks the Console every 30 seconds while it is open. The Console reads `nogg api tickets`
 at most once every 30 seconds, from one refresher, and only while a browser looked within the last
@@ -249,7 +356,12 @@ reports: the changes with open tasks first, the done ones after them. Each chang
 its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
 with the Bead's status (a link to the ticket detail). The recently archived changes are listed
-last with their date.
+last with their date. A flow line on top shows the Beads closed in the last 7 days, the human
+tickets per stage ("2 tickets in work") and the oldest Bead in progress with its age. Under each open
+change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" line list the Beads
+that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
+blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
+[design system](console-design-system.md).
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
@@ -266,7 +378,9 @@ ticket <id>` when it opens, when the Refresh button is pressed and when an actio
 ends, and never again on its own. A text that was cut is said to be cut (a description keeps
 its start, notes keep their end). Its only controls that change anything are "Hand to planner"
 and the release control (see [Releasing a plan](#releasing-a-plan)), each running a confirmed
-[action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only.
+[action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only. The page and all its
+forms use the shared components of the [design system](console-design-system.md): a button whose
+action runs says what runs and waits, and the reject note explains its problem in its field.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a

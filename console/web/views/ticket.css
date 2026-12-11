@@ -1,5 +1,6 @@
-/* The ticket detail: description and notes keep their line breaks and wrap, so a phone never
-   scrolls sideways. The detail layout classes (.detail-*) come from the session view's sheet. */
+/* The ticket detail: layout only. Description and notes keep their line breaks and wrap, so a phone
+   never scrolls sideways. The detail layout classes (.detail-*) come from the session view's sheet.
+   Buttons, fields, chips, cards, notices and the states are the shared components. */
 
 .ticket-text {
   margin: 0;
@@ -12,51 +13,34 @@
   color: var(--text);
   font-family: var(--font-body);
   font-size: var(--type-3);
-  line-height: 1.5;
+  line-height: var(--leading-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .related-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
 .related { min-width: 0; overflow-wrap: anywhere; }
-.related a { display: inline-block; min-height: var(--target); line-height: var(--target); font-weight: 600; }
+.related a { display: inline-block; min-height: var(--target); line-height: var(--target); font-weight: var(--weight-bold); }
 
-/* The plan section (TASK-TKT-004): the "Hand to planner" control, the action's progress line and
-   the planner sessions with their live status. */
-.ticket-plan h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--type-3); }
+/* The plan section: the "Hand to planner" control, the action's progress line and the planner sessions. */
+.ticket-plan h3, .ticket-review h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--type-3); }
 .plan-offer { margin: 0 0 var(--space-3); }
 .plan-progress:empty { display: none; }
-.plan-progress { margin: 0 0 var(--space-3); font-weight: 500; overflow-wrap: anywhere; }
-.plan-session, .plan-change { font-weight: 600; overflow-wrap: anywhere; }
-.chip-live { color: var(--status-in_progress); }
-.chip-ended { color: var(--status-closed); }
+.plan-progress { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
+.plan-session, .plan-change { font-weight: var(--weight-bold); overflow-wrap: anywhere; }
 
-/* The results section (TASK-TKT-006): per Bead its PR link and CI state, the Lead's summary and
-   its screenshots, which never grow wider than the column. */
-.result-pr { font-weight: 600; overflow-wrap: anywhere; }
+/* The results section: per Bead its PR link and CI state, the Lead's summary and its screenshots,
+   which never grow wider than the column. */
+.result-pr { font-weight: var(--weight-bold); overflow-wrap: anywhere; }
 .result-summary { margin-top: var(--space-2); max-height: 40vh; }
 .result-shots { margin: var(--space-2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--space-2);
   grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
 .result-shots img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); }
-.chip-ci-passing { color: var(--status-closed); }
-.chip-ci-failing { color: var(--status-blocked); }
-.chip-ci-pending { color: var(--status-in_progress); }
 
-/* The release section (TASK-TKT-005): the release control and, per Bead of the change, its
-   status, its Lead sessions and their live status. */
-.progress-bead .task-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* The release section: per Bead of the change its status, its Lead sessions and their live status. */
+.progress-bead { list-style: none; }
 .progress-bead .related-list { margin-top: var(--space-1); }
 .progress-session { min-width: 0; overflow-wrap: anywhere; }
 
-/* The review section (TASK-BRD-003): "Accept" with the line that it signs nothing, the reject note
-   with its byte counter, and the review rounds. */
-.ticket-review .field { display: grid; gap: var(--space-1); }
-.ticket-review textarea { width: 100%; box-sizing: border-box; font: inherit; }
-.ticket-review h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--type-3); }
+/* The review section: the note with its byte counter, where the result goes, the send-backs. */
+.ticket-review .ds-field { margin-bottom: var(--space-3); }
 .review-unsigned { margin-top: 0; }
-
-/* The send-back (TASK-BRD-004): where a rejected result goes, the two send-back controls at stage
-   `rejected`, and rework Beads marked in the progress panel. */
-.review-destination { border: 0; margin: 0 0 var(--space-3); padding: 0; }
-.review-destination .field-choice { display: block; padding: var(--space-1) 0; }
-.review-sendback { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.chip-rework { color: var(--status-blocked); }

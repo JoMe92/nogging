@@ -22,7 +22,9 @@
             "security": true,
             "size": 750,
             "bead_id": "SPEC-e001",
-            "bead_status": "closed"
+            "bead_status": "closed",
+            "ready": false,
+            "blockers": []
           },
           {
             "id": "TASK-BF-002",
@@ -32,7 +34,9 @@
             "security": false,
             "size": 800,
             "bead_id": "SPEC-e002",
-            "bead_status": "in_progress"
+            "bead_status": "in_progress",
+            "ready": false,
+            "blockers": []
           },
           {
             "id": "TASK-BF-003",
@@ -42,9 +46,18 @@
             "security": false,
             "size": null,
             "bead_id": "SPEC-e003",
-            "bead_status": "open"
+            "bead_status": "open",
+            "ready": false,
+            "blockers": [
+              "SPEC-e002"
+            ]
           }
-        ]
+        ],
+        "ready": 0,
+        "in_work": 1,
+        "blocked": 0,
+        "waiting": 1,
+        "closed": 1
       },
       {
         "name": "released-one",
@@ -65,7 +78,9 @@
             "security": false,
             "size": null,
             "bead_id": "SPEC-r001",
-            "bead_status": "closed"
+            "bead_status": "closed",
+            "ready": false,
+            "blockers": []
           },
           {
             "id": "TASK-RL-002",
@@ -75,9 +90,16 @@
             "security": false,
             "size": null,
             "bead_id": "SPEC-r002",
-            "bead_status": "open"
+            "bead_status": "open",
+            "ready": false,
+            "blockers": []
           }
-        ]
+        ],
+        "ready": 0,
+        "in_work": 0,
+        "blocked": 0,
+        "waiting": 1,
+        "closed": 1
       },
       {
         "name": "released-two",
@@ -98,9 +120,16 @@
             "security": false,
             "size": null,
             "bead_id": "SPEC-r003",
-            "bead_status": "closed"
+            "bead_status": "closed",
+            "ready": false,
+            "blockers": []
           }
-        ]
+        ],
+        "ready": 0,
+        "in_work": 0,
+        "blocked": 0,
+        "waiting": 0,
+        "closed": 1
       }
     ],
     "archived": [
@@ -116,6 +145,17 @@
         "name": "old-11",
         "date": "2026-11-11"
       }
-    ]
+    ],
+    "flow": {
+      "stages": {
+        "in-work": 2,
+        "plan-review": 1
+      },
+      "closed_7d": 5,
+      "oldest_in_progress": {
+        "id": "SPEC-e002",
+        "age_hours": 30
+      }
+    }
   }
 }

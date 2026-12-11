@@ -1,24 +1,25 @@
-/* The Roadmap: one block per change with its progress; the task list folds away. */
+/* The Roadmap: layout only. One block per change with its progress; the task list folds away.
+   Cards, chips, badges and the states are the shared components (css/components.css). */
 
-.roadmap-change, .roadmap-archived {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
+.roadmap-change, .roadmap-archived { margin: 0 0 var(--space-4); }
 .roadmap-change .group-title { flex-wrap: wrap; overflow-wrap: anywhere; }
 .roadmap-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-2); }
 .progress { width: min(100%, 16rem); height: 0.75rem; accent-color: var(--accent); }
-.progress-text { font-weight: 500; }
+.progress-text { font-weight: var(--weight-medium); }
 .roadmap-summary { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .roadmap-tasks { margin-top: var(--space-2); }
 .roadmap-tasks summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--text-2); }
 .task-list, .archived-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
-.task { padding: var(--space-2) var(--space-3); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
 .task p { margin: 0; overflow-wrap: anywhere; }
 .task-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.task-id { font-weight: 600; }
+.task-id { font-weight: var(--weight-bold); }
 .task-done .task-text { color: var(--text-2); }
 .task-bead { min-height: var(--target); display: inline-flex; align-items: center; }
-.archived-name { font-weight: 500; overflow-wrap: anywhere; }
+.archived-name { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.roadmap-flow { margin: 0 0 var(--space-4); }
+.flow-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin: 0; }
+.flow-item { overflow-wrap: anywhere; }
+.roadmap-frontier { margin: 0 0 var(--space-2); }
+.roadmap-frontier p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.roadmap-ready { font-weight: var(--weight-medium); }
+.roadmap-waiting { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); overflow-wrap: anywhere; }

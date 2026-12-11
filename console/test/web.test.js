@@ -5,9 +5,11 @@ import { NAV, isCurrentNav, parseRoute } from '../web/router.js';
 import { THEMES, knownTheme, nextTheme } from '../web/theme.js';
 
 test('the routing table', () => {
-  assert.deepEqual(parseRoute(''), { view: 'overview', params: {} });
-  assert.deepEqual(parseRoute('#'), { view: 'overview', params: {} });
-  assert.deepEqual(parseRoute('#/'), { view: 'overview', params: {} });
+  assert.deepEqual(parseRoute(''), { view: 'cockpit', params: { page: 'today' } });
+  assert.deepEqual(parseRoute('#'), { view: 'cockpit', params: { page: 'today' } });
+  assert.deepEqual(parseRoute('#/'), { view: 'cockpit', params: { page: 'today' } });
+  assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
+  assert.deepEqual(parseRoute('#/overview'), { view: 'overview', params: {} });
   assert.deepEqual(parseRoute('#/settings'), { view: 'settings', params: { page: 'models' } });
   assert.deepEqual(parseRoute('#/settings/models'), { view: 'settings', params: { page: 'models' } });
   assert.deepEqual(parseRoute('#/settings/routing'), { view: 'settings', params: { page: 'routing' } });
@@ -23,13 +25,13 @@ test('the routing table', () => {
 
 test('an unknown or unsafe address is not found', () => {
   for (const hash of ['#/nope', '#/session/', '#/session/..', '#/session/a%2Fb', '#/session/%zz', '#/session/<img>', '#/agents/x', '#/settings/nope', '#/settings/', '#/settings/models/x', '#/settings/..', '#/settings/<img>',
-    '#/ticket/', '#/ticket/..', '#/ticket/..%2Fx', '#/ticket/-x', '#/ticket/a%2Fb', '#/ticket/%zz', '#/ticket/<img>', `#/ticket/${'a'.repeat(65)}`, '#/board/x']) {
+    '#/ticket/', '#/ticket/..', '#/ticket/..%2Fx', '#/ticket/-x', '#/ticket/a%2Fb', '#/ticket/%zz', '#/ticket/<img>', `#/ticket/${'a'.repeat(65)}`, '#/board/x', '#/overview/x', '#/cockpit/x']) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);
   }
 });
 
-test('the navigation names Overview, Board, Roadmap and Settings', () => {
-  assert.deepEqual(NAV.map((entry) => entry.view), ['overview', 'board', 'roadmap', 'settings']);
+test('the navigation names Cockpit, Overview, Board, Roadmap and Settings', () => {
+  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'overview', 'board', 'roadmap', 'settings']);
   for (const entry of NAV) assert.equal(parseRoute(entry.href).view, entry.view);
 });
 

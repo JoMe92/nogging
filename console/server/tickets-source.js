@@ -8,6 +8,8 @@
 
 export const TICKETS_MS = 30_000;
 export const ROADMAP_MS = 60_000;
+export const ATTENTION_MS = 30_000;
+export const DISCOVERIES_MS = 60_000;
 export const IDLE_MS = 5 * 60_000;
 
 /**
@@ -112,26 +114,39 @@ export function createRefresher({
 
 export const createTicketsSource = (options) => createRefresher({ ...options, verb: 'tickets', intervalMs: options.intervalMs ?? TICKETS_MS });
 export const createRoadmapSource = (options) => createRefresher({ ...options, verb: 'roadmap', intervalMs: options.intervalMs ?? ROADMAP_MS });
+/** The "Needs you" list of the Cockpit (console-observability Decision 2): one read every 30 s. */
+export const createAttentionSource = (options) => createRefresher({ ...options, verb: 'attention', intervalMs: options.intervalMs ?? ATTENTION_MS });
+/** The pending discoveries of the Cockpit (console-observability Decision 2): one read every 60 s. */
+export const createDiscoveriesSource = (options) => createRefresher({ ...options, verb: 'discoveries', intervalMs: options.intervalMs ?? DISCOVERIES_MS });
 
 const created = new WeakMap();
 
 /**
- * The two refreshers of a route's `deps`: the ones the server was started with, or else one
- * pair per nogg client, made on first use. Their timers are unreferenced, so they never hold
- * the process open.
- * @returns {{tickets: ReturnType<typeof createRefresher> | null, roadmap: ReturnType<typeof createRefresher> | null}}
+ * The refreshers of a route's `deps`: the ones the server was started with, or else one set
+ * per nogg client, made on first use. Their timers are unreferenced, so they never hold the
+ * process open.
+ * @returns {{tickets: ReturnType<typeof createRefresher> | null, roadmap: ReturnType<typeof createRefresher> | null,
+ *            attention: ReturnType<typeof createRefresher> | null, discoveries: ReturnType<typeof createRefresher> | null}}
  */
 export function sourcesOf(deps) {
-  if (deps.ticketsSource || deps.roadmapSource) {
-    return { tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null };
+  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.discoveriesSource) {
+    return {
+      tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null, attention: deps.attentionSource ?? null,
+      discoveries: deps.discoveriesSource ?? null,
+    };
   }
-  if (!deps.nogg) return { tickets: null, roadmap: null };
-  let pair = created.get(deps.nogg);
-  if (!pair) {
-    pair = { tickets: createTicketsSource({ nogg: deps.nogg }), roadmap: createRoadmapSource({ nogg: deps.nogg }) };
-    created.set(deps.nogg, pair);
+  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, discoveries: null };
+  let set = created.get(deps.nogg);
+  if (!set) {
+    set = {
+      tickets: createTicketsSource({ nogg: deps.nogg }),
+      roadmap: createRoadmapSource({ nogg: deps.nogg }),
+      attention: createAttentionSource({ nogg: deps.nogg }),
+      discoveries: createDiscoveriesSource({ nogg: deps.nogg }),
+    };
+    created.set(deps.nogg, set);
   }
-  return pair;
+  return set;
 }
 
 /** What the operator is told for a failed read; the raw error text stays out of the page. */
@@ -143,6 +158,7 @@ export const ERROR_TEXT = Object.freeze({
   api_version_mismatch: 'nogg speaks another interface version than this Console',
   beads_unavailable: 'the Beads database is not reachable',
   unknown_ticket: 'no ticket has that id',
+  source_error: 'nogg could not read one of its sources',
 });
 
 /**

@@ -8,8 +8,10 @@ import csrf from './csrf.js';
 import actions from './actions.js';
 import tickets from './tickets.js';
 import roadmap from './roadmap.js';
+import attention from './attention.js';
+import discoveries from './discoveries.js';
 import ticket from './ticket.js';
 import evidence from './evidence.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, csrf, actions, tickets, roadmap, ticket, evidence, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, csrf, actions, tickets, roadmap, attention, discoveries, ticket, evidence, staticFiles]);

@@ -1,0 +1,15 @@
+/* The Cockpit: layout only. The panel, table, chip, tabs, notice and states are the shared
+   components (css/components.css); the freshness line is the one the other pages use. */
+
+.cockpit { display: grid; gap: var(--space-4); }
+.cockpit-summary { margin: 0 0 var(--space-3); color: var(--text-2); }
+.cockpit-what { display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+.cockpit-detail { color: var(--text-2); font-size: var(--type-2); }
+
+/* Discoveries: the two filters sit in a row on a desktop and stack on a phone; a note keeps its
+   line breaks and wraps. */
+.discovery-filters { display: grid; gap: var(--space-3); margin: 0 0 var(--space-3); }
+.discovery-note { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); font-size: var(--type-2); }
+@media (min-width: 768px) {
+  .discovery-filters { grid-template-columns: repeat(2, minmax(0, 16rem)); }
+}

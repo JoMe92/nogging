@@ -34,7 +34,7 @@ test('Only two command words are started', async () => {
   const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
   assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
   // Each console-board-actions task adds its own verbs; `link` is never among them.
-  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework']);
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings']);
   assert.ok(!TICKET_VERBS.includes('link'));
   // Every spawn() names nogg with the checked command word, or systemctl for the service.
   const text = read(join(CONSOLE_DIR, 'server', 'nogg-client.js'));
@@ -67,10 +67,10 @@ test('The sink scan passes', () => {
   const web = files(join(CONSOLE_DIR, 'web'), (f) => ['.js', '.html'].includes(extname(f)));
   assert.ok(web.length > 5, 'the scan sees the shell');
   const scanned = web.map((f) => relative(join(CONSOLE_DIR, 'web'), f));
-  for (const name of ['board', 'roadmap', 'ticket']) {
+  for (const name of ['board', 'roadmap', 'ticket', 'cockpit']) {
     assert.ok(scanned.includes(`views/${name}.js`), `the scan covers views/${name}.js`);
   }
-  for (const name of ['ticket-format.js', 'ticket-read.js']) assert.ok(scanned.includes(name), `the scan covers ${name}`);
+  for (const name of ['ticket-format.js', 'ticket-read.js', 'cockpit-model.js', 'attention-feed.js', 'discoveries-model.js', 'discoveries-feed.js', 'views/cockpit-discoveries.js']) assert.ok(scanned.includes(name), `the scan covers ${name}`);
   const sinks = /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write(ln)?|eval\s*\(|new\s+Function\b|DOMParser|createContextualFragment|srcdoc)\b/;
   for (const file of web) assert.doesNotMatch(read(file), sinks, rel(file));
 });
@@ -110,7 +110,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'csrf', 'actions', 'tickets', 'roadmap', 'ticket', 'evidence', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'discoveries', 'ticket', 'evidence', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');
@@ -141,9 +141,9 @@ test('the Console runs on the standard library alone', () => {
 // Only css/tokens.css holds a raw colour. A view stylesheet holds layout only: no raw font size,
 // spacing, radius, shadow or letter spacing (a `var(--…)` is fine). While the pages move onto the
 // shared components, this list names the stylesheets that have not moved yet and are not held to
-// the layout-only rule. TASK-CSP-007 and 008 take their entries off; the task that removes the
+// the layout-only rule. TASK-CSP-008 takes its entries off; the task that removes the
 // last entry also removes this list and the check that reads it.
-const NOT_YET_MOVED = Object.freeze(['views/board.css', 'views/roadmap.css', 'views/ticket.css']);
+const NOT_YET_MOVED = Object.freeze([]);
 const SHARED_CSS = Object.freeze(['css/tokens.css', 'css/components.css']);
 const RAW_COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\s*\(/;
 const RAW_LAYOUT_PROPERTY = /^(?:font-size|letter-spacing|margin(?:-[a-z]+)*|padding(?:-[a-z]+)*|gap|row-gap|column-gap|border(?:-[a-z]+)*-radius|box-shadow)$/;
@@ -167,7 +167,7 @@ const STYLESHEETS = files(join(CONSOLE_DIR, 'web'), (f) => extname(f) === '.css'
 test('The stylesheet scan passes', () => {
   assert.ok(STYLESHEETS.includes('css/tokens.css') && STYLESHEETS.includes('css/components.css'), 'the scan sees the shared stylesheets');
   for (const name of NOT_YET_MOVED) assert.ok(STYLESHEETS.includes(name), `${name} is on the not-yet-moved list and exists`);
-  for (const name of ['css/base.css', 'views/overview.css', 'views/session.css', 'views/settings.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
+  for (const name of ['css/base.css', 'views/overview.css', 'views/cockpit.css', 'views/board.css', 'views/roadmap.css', 'views/ticket.css', 'views/session.css', 'views/settings.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
   for (const name of STYLESHEETS) {
     const css = read(join(CONSOLE_DIR, 'web', name)).replace(/\/\*[\s\S]*?\*\//g, '');
     if (name === 'css/tokens.css') {

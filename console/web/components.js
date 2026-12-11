@@ -68,21 +68,54 @@ export const counterText = (value, max) => `${String(value ?? '').length} / ${ma
 /**
  * A form field: a label, an optional hint, the control, an optional problem (the danger role) and
  * an optional counter. The control gets the id, `aria-describedby` for the hint, problem and
- * counter that exist, and `aria-invalid` while there is a problem.
- * @param {{id: string, label: string, control: HTMLElement, hint?: string, problem?: string, counter?: string}} options
+ * counter that exist, and `aria-invalid` while there is a problem. With `live` the problem and
+ * counter slots always exist (empty ones are hidden), so a form that checks as the user types
+ * changes them with `setField` instead of building the field again.
+ * @param {{id: string, label: string, control: HTMLElement, hint?: string, problem?: string, counter?: string,
+ *   live?: boolean, class?: string}} options
  */
-export function field({ id, label, control, hint, problem, counter }) {
-  const ids = { hint: hint ? `${id}-hint` : null, problem: problem ? `${id}-problem` : null, counter: counter ? `${id}-counter` : null };
+export function field({ id, label, control, hint, problem, counter, live = false, class: extra }) {
+  const slots = { problem: live || problem, counter: live || counter };
+  const ids = { hint: hint ? `${id}-hint` : null, problem: slots.problem ? `${id}-problem` : null, counter: slots.counter ? `${id}-counter` : null };
   control.setAttribute('id', id);
   const described = [ids.hint, ids.problem, ids.counter].filter(Boolean).join(' ');
   if (described) control.setAttribute('aria-describedby', described);
   if (problem) control.setAttribute('aria-invalid', 'true');
-  return el('div', { class: join('ds-field', problem && 'ds-field-invalid') },
+  return el('div', { class: join('ds-field', problem && 'ds-field-invalid', extra) },
     el('label', { class: 'ds-label', for: id }, label),
     hint ? el('p', { class: 'ds-hint', id: ids.hint }, hint) : null,
     control,
-    problem ? el('p', { class: 'ds-problem', id: ids.problem, role: 'alert' }, problem) : null,
-    counter ? el('p', { class: 'ds-counter', id: ids.counter }, counter) : null);
+    slots.problem ? el('p', { class: 'ds-problem', id: ids.problem, role: 'alert' }, problem ?? '') : null,
+    slots.counter ? el('p', { class: 'ds-counter', id: ids.counter }, counter ?? '') : null);
+}
+
+const hasClass = (node, name) => String(node.className ?? '').split(/\s+/).includes(name);
+
+/**
+ * Change the problem and the counter of a `live` field: the text goes into its slots, the field
+ * and its control show the invalid state while there is a problem. An argument left out stays.
+ * @param {HTMLElement} node what `field` returned
+ * @param {{problem?: string, counter?: string}} state
+ */
+export function setField(node, { problem, counter } = {}) {
+  const children = Array.from(node.children);
+  const slot = (name) => children.find((child) => hasClass(child, name));
+  const control = children.find((child) => hasClass(child, 'ds-control'));
+  if (problem !== undefined) {
+    const target = slot('ds-problem');
+    if (target) target.textContent = problem;
+    const tokens = String(node.className).split(/\s+/).filter((token) => token && token !== 'ds-field-invalid');
+    if (problem) tokens.push('ds-field-invalid');
+    node.setAttribute('class', tokens.join(' '));
+    if (control) {
+      if (problem) control.setAttribute('aria-invalid', 'true');
+      else control.removeAttribute('aria-invalid');
+    }
+  }
+  if (counter !== undefined) {
+    const target = slot('ds-counter');
+    if (target) target.textContent = counter;
+  }
 }
 
 /**
@@ -99,10 +132,10 @@ export function chip({ kind = 'neutral', value, text }) {
 /** A count badge: a round figure beside a heading. */
 export const badge = (count) => el('span', { class: 'ds-badge' }, String(count));
 
-/** A card: a bordered surface. `nested` sits on the page colour inside another card. */
+/** A card: a bordered surface. `nested` sits on the page colour inside another card; `tag` picks the element. */
 export function card(options, ...children) {
-  const { nested = false, ...attrs } = options ?? {};
-  return el('div', { ...attrs, class: join('ds-card', nested && 'ds-card-nested', attrs.class) }, ...children);
+  const { nested = false, tag = 'div', ...attrs } = options ?? {};
+  return el(WORD.test(tag) ? tag : 'div', { ...attrs, class: join('ds-card', nested && 'ds-card-nested', attrs.class) }, ...children);
 }
 
 /** A panel: a card with its own heading (level 2 to 4), labelled by it. */
