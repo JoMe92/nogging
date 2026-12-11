@@ -4,7 +4,7 @@
 // markup stays text in the list.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import './helpers/fake-dom.js';
+import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 import {
   DAY_MS, FILTER_ALL, FILTER_OPEN, WEEK_DAYS, clampDay, dayText, defaultFilter, emptyText, filterChoices, historyOf,
   instantOf, knownFilter, listRows, mapView, panelOf, stepWeek, timelineOf,
@@ -45,6 +45,9 @@ function historyGraph() {
   const clusters = [cluster('change:alpha', 'change', 'alpha', 136, 4), cluster('tickets', 'tickets', 'Tickets', 392, 1), cluster('change:beta', 'change', 'beta', 648, 1)];
   return { nodes, edges, clusters, layout: { width: 784, height: 168, node: { width: 168, height: 44 }, cluster: { width: 208, height: 104 } }, total: 6, truncated: false };
 }
+
+globalThis.fetch = () => { throw new Error('a pure test must not read'); };
+const { HISTORY_NOTE, createGraphPage } = await import('../web/views/graph.js');
 
 const ids = (items) => items.map((item) => item.id);
 const places = (view) => new Map(view.items.map((item) => [item.id, [item.x, item.y]]));
@@ -190,4 +193,157 @@ test('An empty filter result is said in words', () => {
   const history = historyOf(data, { day: dayNumber('2026-10-01'), filter: 'change:beta' });
   assert.deepEqual([mapView(data, null, history).items, mapView(data, 'change:beta', history).items, listRows(data, history, 'change:beta')], [[], [], []],
     'a change before its first Bead');
+});
+
+// ---- the page ----------------------------------------------------------------------------
+
+const VIEWPORT = { width: 1000, height: 500 };
+const page = (data, options = {}) => {
+  const made = createGraphPage({ viewport: () => VIEWPORT, now: () => NOW, width: 1280, ...options });
+  made.show(data);
+  return made;
+};
+const byLabel = (made, label) => find(made.root, (n) => n.tag === 'button' && textOf(n) === label);
+const click = (node) => node.listeners.click.forEach((listener) => listener({ preventDefault() {} }));
+const slider = (made) => find(made.root, (n) => n.tag === 'input' && n.getAttribute('type') === 'range');
+const filterSelect = (made) => find(made.root, (n) => n.tag === 'select');
+const drawnBeads = (made) => findAll(made.root, (n) => hasClass(n, 'graph-bead'));
+const drawnIds = (made) => drawnBeads(made).map((n) => n.getAttribute('data-id'));
+const listTable = (made) => find(made.root, (n) => hasClass(n, 'graph-list'));
+const listIds = (made) => findAll(listTable(made), (n) => n.tag === 'th' && n.getAttribute('scope') === 'row').map((n) => textOf(n));
+const moveTo = (made, date) => {
+  const range = slider(made);
+  range.value = String(dayNumber(date) - dayNumber('2026-09-20'));
+  range.listeners.input.forEach((listener) => listener({}));
+};
+const choose = (made, value) => {
+  const control = filterSelect(made);
+  control.value = value;
+  control.listeners.change.forEach((listener) => listener({}));
+};
+
+test('The page replays the past on its timeline and says what a past day shows', () => {
+  const made = page(historyGraph());
+  const range = slider(made);
+  assert.deepEqual([range.getAttribute('min'), range.getAttribute('max'), range.value], ['0', String(dayNumber('2026-12-11') - dayNumber('2026-09-20')), String(dayNumber('2026-12-11') - dayNumber('2026-09-20'))]);
+  assert.equal(range.getAttribute('aria-valuetext'), 'Today, 2026-12-11');
+  assert.ok(textOf(made.root).includes(HISTORY_NOTE), 'the page says a Bead shows as open between creation and closing');
+  assert.match(HISTORY_NOTE, /open from its creation until it is closed/);
+  const hint = find(made.root, (n) => n.getAttribute('id') === range.getAttribute('aria-describedby'));
+  assert.equal(textOf(hint), HISTORY_NOTE, 'the sentence describes the timeline');
+  made.open('change:alpha');
+  moveTo(made, '2026-10-01');
+  assert.equal(made.state().day, dayNumber('2026-10-01'));
+  const shown = find(made.root, (n) => n.tag === 'time' && hasClass(n, 'ds-time') === false && n.getAttribute('datetime') === '2026-10-01');
+  assert.ok(shown, 'the date is a <time> element');
+  assert.equal(range.getAttribute('aria-valuetext'), '2026-10-01');
+  assert.deepEqual(drawnIds(made), ['SPEC-h1', 'SPEC-h2', 'SPEC-h3'], 'Beads created later are hidden');
+  assert.deepEqual(drawnBeads(made).map((n) => hasClass(n, 'graph-status-closed')), [true, false, false], 'Beads closed by then are marked closed');
+  assert.match(textOf(find(made.root, (n) => hasClass(n, 'graph-where'))), /alpha · 2 open · 1 closed/);
+  click(byLabel(made, 'Today'));
+  assert.equal(made.state().day, null);
+  assert.ok(hasClass(made.element('SPEC-h3'), 'graph-status-in_progress'), 'today shows the present status');
+});
+
+test('The map does not jump while the timeline moves', () => {
+  const made = page(historyGraph());
+  made.open('change:alpha');
+  const box = made.state().box;
+  const places = () => new Map(drawnBeads(made).map((n) => [n.getAttribute('data-id'), n.getAttribute('transform')]));
+  let before = places();
+  for (let step = 0; step < 14; step += 1) {
+    click(byLabel(made, 'A week back'));
+    const now = places();
+    for (const [id, place] of now) assert.equal(place, before.get(id) ?? place, `${id} keeps its place`);
+    assert.deepEqual(made.state().box, box, 'the view stays where it is');
+    before = new Map([...before, ...now]);
+  }
+  assert.equal(made.state().day, dayNumber('2026-09-20'), 'the steps stop at the first day');
+  assert.equal(slider(made).value, '0');
+  click(byLabel(made, 'A week forward'));
+  assert.equal(made.state().day, dayNumber('2026-09-27'));
+  for (let step = 0; step < 20; step += 1) click(byLabel(made, 'A week forward'));
+  assert.equal(made.state().day, null, 'and at today');
+  assert.deepEqual(made.state().box, box);
+});
+
+test('A phone opens on open work', () => {
+  const phone = page(historyGraph(), { width: 360 });
+  assert.equal(phone.state().filter, 'open');
+  assert.equal(filterSelect(phone).value, 'open');
+  assert.deepEqual(findAll(filterSelect(phone), (n) => n.tag === 'option').map((n) => [n.getAttribute('value'), textOf(n)]),
+    [['open', 'Open only'], ['all', 'All'], ['change:alpha', 'Change alpha'], ['change:beta', 'Change beta']]);
+  assert.deepEqual(findAll(phone.root, (n) => hasClass(n, 'graph-group')).map((n) => n.getAttribute('data-id')), ['change:alpha', 'change:beta'],
+    'the tickets, all closed, are not shown');
+  assert.deepEqual(listIds(phone), ['SPEC-h3', 'SPEC-h4', 'SPEC-b1']);
+  assert.equal(page(historyGraph(), { width: 1280 }).state().filter, 'all');
+});
+
+test('The list matches the map', () => {
+  const made = page(historyGraph());
+  choose(made, 'change:alpha');
+  assert.equal(made.state().open, 'change:alpha', 'one change opens its Beads');
+  assert.deepEqual(listIds(made), drawnIds(made));
+  assert.deepEqual(listIds(made), ['SPEC-h1', 'SPEC-h2', 'SPEC-h3', 'SPEC-h4']);
+  const row = find(listTable(made), (n) => n.tag === 'tr' && textOf(n).startsWith('SPEC-h1'));
+  const link = find(row, (n) => n.tag === 'a');
+  assert.equal(link.getAttribute('href'), '#/ticket/SPEC-h1', 'each Bead is linked');
+  assert.deepEqual(findAll(listTable(made), (n) => n.tag === 'th' && n.getAttribute('scope') === 'col').map(textOf),
+    ['Id', 'Title', 'Change', 'Status', 'Created', 'Closed']);
+  moveTo(made, '2026-10-01');
+  assert.deepEqual(listIds(made), drawnIds(made), 'and on a past day');
+  assert.match(textOf(listTable(made)), /3 Beads on 2026-10-01, as on the map/);
+  click(byLabel(made, 'Back to all changes'));
+  assert.deepEqual([made.state().open, made.state().filter], [null, 'all'], 'back from one change is back to the broad filter');
+  assert.deepEqual(listIds(made), ['SPEC-h1', 'SPEC-h2', 'SPEC-h3', 'SPEC-t1']);
+  choose(made, 'open');
+  assert.deepEqual(listIds(made), ['SPEC-h2', 'SPEC-h3']);
+  made.open('change:alpha');
+  choose(made, 'all');
+  assert.equal(made.state().open, 'change:alpha', 'between "Open only" and "All" the open change stays');
+});
+
+test('An empty filter result is said in words on the map and in the list', () => {
+  const made = page(historyGraph());
+  choose(made, 'change:beta');
+  moveTo(made, '2026-10-01');
+  const words = 'Nothing to show: no Bead in beta had been created by 2026-10-01.';
+  const empty = find(made.root, (n) => hasClass(n, 'graph-empty'));
+  assert.equal(textOf(empty), words);
+  assert.ok(!empty.hasAttribute('hidden'));
+  assert.equal(drawnBeads(made).length, 0);
+  assert.ok(textOf(listTable(made)).includes(words));
+  assert.equal(findAll(listTable(made), (n) => n.tag === 'table').length, 0, 'no empty table');
+  click(byLabel(made, 'Today'));
+  assert.ok(find(made.root, (n) => hasClass(n, 'graph-empty')).hasAttribute('hidden'));
+});
+
+test('A Bead the filter or the day hides is shown when it is asked for', () => {
+  const phone = page(historyGraph(), { width: 360, selected: 'SPEC-h1' });
+  assert.deepEqual([phone.state().filter, phone.state().open, phone.state().selected], ['all', 'change:alpha', 'SPEC-h1'],
+    'the address of a closed Bead on a phone turns the filter to "All"');
+  assert.ok(find(phone.root, (n) => hasClass(n, 'graph-panel')));
+  const made = page(historyGraph());
+  made.select('SPEC-h3');
+  moveTo(made, '2026-10-01');
+  assert.ok(find(made.root, (n) => hasClass(n, 'graph-panel')), 'SPEC-h3 exists that evening');
+  moveTo(made, '2026-09-27');
+  assert.equal(find(made.root, (n) => hasClass(n, 'graph-panel')), null, 'a Bead not created yet has no panel');
+  made.select('SPEC-h4');
+  assert.deepEqual([made.state().day, made.state().selected], [null, 'SPEC-h4'], 'selecting it brings the timeline to today');
+  choose(made, 'change:beta');
+  assert.equal(made.state().selected, null, 'another change drops the selection');
+  made.select('SPEC-h2');
+  assert.deepEqual([made.state().filter, made.state().open], ['change:alpha', 'change:alpha'], 'one change follows to the Bead\'s change');
+});
+
+test('Markup stays text in the list', () => {
+  const data = historyGraph();
+  const evil = '<img src=x onerror=alert(1)>';
+  data.nodes[0].title = evil;
+  data.nodes[0].change = `<script>${evil}</script>`;
+  const made = page(data);
+  assert.ok(textOf(listTable(made)).includes(evil));
+  assert.ok(textOf(listTable(made)).includes(`<script>${evil}</script>`));
+  assert.equal(findAll(made.root, (n) => ['img', 'script'].includes(n.tag)).length, 0);
 });

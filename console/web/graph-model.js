@@ -229,7 +229,7 @@ export function edgePath(a, b, size) {
  * edges between clusters; with one open it is that cluster's shown Beads at their layered places,
  * with their status on that day, and the edges between them. Positions never depend on the day or
  * the filter, so the map does not jump. Items come in reading order, which is the tab order.
- * @returns {{mode: 'clusters' | 'beads', cluster: object | null, frame: {width: number, height: number},
+ * @returns {{mode: 'clusters' | 'beads', cluster: object | null, counts?: string, frame: {width: number, height: number},
  *            size: {width: number, height: number}, items: object[], edges: object[]}}
  */
 export function mapView(data, openCluster = null, history = historyOf(data)) {
@@ -237,15 +237,15 @@ export function mapView(data, openCluster = null, history = historyOf(data)) {
   const box = sizes(data);
   const cluster = openCluster ? clusters.find((item) => item.id === openCluster) ?? null : null;
   const existing = asArray(data?.nodes).filter((node) => typeof node?.id === 'string' && history.status.has(node.id));
+  const counts = new Map();
+  const kept = new Set();
+  for (const node of existing) {
+    const tally = counts.get(node.cluster) ?? { open: 0, closed: 0 };
+    tally[history.status.get(node.id) === 'closed' ? 'closed' : 'open'] += 1;
+    counts.set(node.cluster, tally);
+    if (history.shown.has(node.id)) kept.add(node.cluster);
+  }
   if (!cluster) {
-    const counts = new Map();
-    const kept = new Set();
-    for (const node of existing) {
-      const tally = counts.get(node.cluster) ?? { open: 0, closed: 0 };
-      tally[history.status.get(node.id) === 'closed' ? 'closed' : 'open'] += 1;
-      counts.set(node.cluster, tally);
-      if (history.shown.has(node.id)) kept.add(node.cluster);
-    }
     const visible = clusters.filter((item) => kept.has(item.id));
     const places = byId(visible);
     const items = visible.map((item) => {
@@ -271,7 +271,7 @@ export function mapView(data, openCluster = null, history = historyOf(data)) {
   const edges = asArray(data?.edges)
     .filter((edge) => places.has(edge?.from) && places.has(edge?.to))
     .map((edge) => ({ from: edge.from, to: edge.to, type: text(edge.type, 40), path: edgePath(places.get(edge.from), places.get(edge.to), box.node) }));
-  return { mode: 'beads', cluster, frame: { width: number(cluster.width, 1), height: number(cluster.height, 1) }, size: box.node, items, edges };
+  return { mode: 'beads', cluster, counts: countsText({ counts: counts.get(cluster.id) }), frame: { width: number(cluster.width, 1), height: number(cluster.height, 1) }, size: box.node, items, edges };
 }
 
 /**
