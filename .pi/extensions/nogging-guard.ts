@@ -1,13 +1,18 @@
 /**
- * Nogging command-floor and openspec/ write-boundary guard for Pi.
+ * Nogging command-floor, authority and openspec/ write-boundary guard for Pi.
  *
  * Pi ships no native sandbox or execution-policy mechanism (unlike Codex's
  * execpolicy directory or Claude's PreToolUse hook), so this project-local
  * extension IS the floor for a Pi-supervised Nogging session: it
  * intercepts every `tool_call` event and denies a shell command matching
  * the Nogging command-floor patterns, or a write/edit under `openspec/`
- * while the write boundary is closed. Supervised launches explicitly load
- * this extension; project discovery in standalone Pi requires run approval.
+ * while the write boundary is closed. Under restricted authority (or a
+ * supervised session without one) it also denies the Bash denies of
+ * `.nogging/launch-profiles/restricted.json` and MCP tools, and in a
+ * read-only session the bash, write and edit tools. These are guard rules on
+ * Pi's tools, not an operating-system boundary. Supervised launches load this
+ * extension from a launch snapshot; project discovery in standalone Pi
+ * requires run approval.
  *
  * Deliberately over-inclusive on the shell-command matching: a false
  * positive just makes an operator explain themselves; a false negative is
@@ -15,7 +20,7 @@
  */
 import { dirname, resolve, sep } from "node:path";
 import { hostname } from "node:os";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -85,8 +90,159 @@ export function matchesFloor(command: string): string | undefined {
 	return FLOOR_PATTERNS.find((p) => p.test(command))?.name;
 }
 
+// --- Authority (pi-harness-parity Decision 2) --------------------------------
+// The launcher exports NOGG_SESSION_AUTHORITY and NOGG_SESSION_READ_ONLY. A
+// supervised session (NOGG_SESSION_NAME set) without a known authority fails
+// closed to `restricted`; standalone Pi keeps the floor and the write boundary.
+type Env = Record<string, string | undefined>;
+export type Authority = "restricted" | "trusted" | "standalone";
+
+export function sessionAuthority(env: Env = process.env): Authority {
+	const value = env.NOGG_SESSION_AUTHORITY;
+	if (value === "trusted") return "trusted";
+	if (value === "restricted" || env.NOGG_SESSION_NAME || value) return "restricted";
+	return "standalone";
+}
+
+export function readOnlySession(env: Env = process.env): boolean {
+	return env.NOGG_SESSION_READ_ONLY === "1";
+}
+
+const COMMIT_LOCALLY =
+	'commit locally and signal done with `./scripts/nogg session signal done "branch <name> committed, not pushed"`; the operator or the Orchestration Agent pushes';
+const BEADS_LOCALLY =
+	"keep Beads changes local (`bd update`, `bd close` reach the local server); a trusted session or the operator syncs the remote";
+
+// The Bash denies of .nogging/launch-profiles/restricted.json, one rule per
+// entry. scripts/floor-parity.test.sh reads that file and proves the guard
+// refuses each, so the two lists cannot drift.
+const RESTRICTED_RULES: Array<{ name: string; words: string[]; flag?: RegExp; advice: string }> = [
+	{ name: "git push", words: ["git", "push"], advice: COMMIT_LOCALLY },
+	{ name: "git remote", words: ["git", "remote"], advice: "work with the remotes as configured; if the task needs a remote change, signal blocked naming it" },
+	{ name: "git config", words: ["git", "config"], advice: "pass a one-off value with `git -c <key>=<value> <command>`; a configuration change is operator work" },
+	{ name: "bd sync", words: ["bd", "sync"], advice: BEADS_LOCALLY },
+	{ name: "bd dolt push", words: ["bd", "dolt", "push"], advice: BEADS_LOCALLY },
+	{ name: "bd dolt pull", words: ["bd", "dolt", "pull"], advice: BEADS_LOCALLY },
+	{ name: "bd dolt clone", words: ["bd", "dolt", "clone"], advice: BEADS_LOCALLY },
+	{ name: "dolt push", words: ["dolt", "push"], advice: BEADS_LOCALLY },
+	{ name: "dolt pull", words: ["dolt", "pull"], advice: BEADS_LOCALLY },
+	{ name: "dolt remote", words: ["dolt", "remote"], advice: BEADS_LOCALLY },
+	{ name: "gh", words: ["gh"], advice: `open no pull request; ${COMMIT_LOCALLY}` },
+	{ name: "chmod -R", words: ["chmod"], flag: /^(-[a-zA-Z]*R[a-zA-Z]*|--recursive)$/, advice: "change modes file by file, without -R, on files you created" },
+	{ name: "systemctl", words: ["systemctl"], advice: FLOOR_ADVICE_DEFAULT },
+	{ name: "chown", words: ["chown"], advice: FLOOR_ADVICE_DEFAULT },
+	{ name: "curl", words: ["curl"], advice: FLOOR_ADVICE.curl },
+	{ name: "wget", words: ["wget"], advice: FLOOR_ADVICE.wget },
+];
+
+// Words that run the command after them: a match is searched at every later
+// position, because their own option values cannot be told from a program.
+const WRAPPERS = new Set(["env", "command", "builtin", "exec", "nohup", "time", "nice", "ionice", "timeout",
+	"stdbuf", "xargs", "setsid", "flock", "watch", "doas", "sudo", "eval", "then", "do", "else", "elif", "if",
+	"while", "until", "!", "sh", "bash", "zsh", "dash", "ksh", "fish"]);
+// `find ... -exec <command>`: a command position anywhere in the words.
+const EXEC_OPTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+function program(word: string): string {
+	return word.slice(word.lastIndexOf("/") + 1);
+}
+
+/** The words of each simple command: split at `;`, `&&`, `||`, `|`, `&`, a newline, `$(`, backquotes,
+ * parentheses and braces, with quotes and backslash escapes removed. Deliberately over-inclusive. */
+export function shellCommands(command: string): string[][] {
+	const text = command.replace(/\\\n/g, " ").replace(/\\(.)/g, "$1").replace(/["']/g, "");
+	return text.split(/\|\||&&|\$\(|[;&|\n()`{}]/).map((s) => s.trim().split(/\s+/).filter(Boolean)).filter((w) => w.length);
+}
+
+// Where a program may start: after leading assignments, and anywhere after a
+// wrapper at a command position or an `-exec`-style option.
+function commandPositions(words: string[]): number[] {
+	let first = 0;
+	while (first < words.length && ASSIGNMENT.test(words[first])) first++;
+	const out: number[] = [];
+	let scanning = false;
+	for (let i = first; i < words.length; i++) {
+		const position = i === first || scanning;
+		if (position) out.push(i);
+		if ((position && WRAPPERS.has(program(words[i]))) || EXEC_OPTIONS.has(words[i])) scanning = true;
+	}
+	return out;
+}
+
+// The words that may be the subcommand at `from`: the first non-option word,
+// and the one after it when an option without `=` may have taken it as a value.
+function subcommandCandidates(words: string[], from: number): number[] {
+	const out: number[] = [];
+	let maybeValue = false;
+	for (let i = from; i < words.length; i++) {
+		if (words[i].startsWith("-")) { maybeValue = !words[i].includes("="); continue; }
+		out.push(i);
+		if (!maybeValue) break;
+		maybeValue = false;
+	}
+	return out;
+}
+
+function ruleMatches(words: string[], at: number, rule: (typeof RESTRICTED_RULES)[number]): boolean {
+	if (program(words[at]) !== rule.words[0]) return false;
+	if (rule.flag && !words.slice(at + 1).some((w) => rule.flag!.test(w))) return false;
+	const rest = (from: number, depth: number): boolean => depth === rule.words.length
+		|| subcommandCandidates(words, from).some((i) => words[i] === rule.words[depth] && rest(i + 1, depth + 1));
+	return rest(at + 1, 1);
+}
+
+/** The restricted.json Bash deny a command meets at a command position, else undefined. */
+export function matchesRestricted(command: string): string | undefined {
+	if (typeof command !== "string") return undefined;
+	for (const words of shellCommands(command)) {
+		for (const at of commandPositions(words)) {
+			const rule = RESTRICTED_RULES.find((r) => ruleMatches(words, at, r));
+			if (rule) return rule.name;
+		}
+	}
+	return undefined;
+}
+
+export function restrictedRefusal(hit: string): string {
+	const advice = RESTRICTED_RULES.find((r) => r.name === hit)?.advice ?? FLOOR_ADVICE_DEFAULT;
+	return `Nogging restricted authority refuses "${hit}"; allowed instead: ${advice}`;
+}
+
+/** Why a shell command is refused in this session: the floor always, the restricted denies under restricted authority. */
+export function shellRefusal(command: string, env: Env = process.env): string | undefined {
+	const floor = matchesFloor(command);
+	if (floor) return floorRefusal(floor);
+	if (sessionAuthority(env) !== "restricted") return undefined;
+	const hit = matchesRestricted(command);
+	return hit ? restrictedRefusal(hit) : undefined;
+}
+
+const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
+
+/** A tool this session may not call at all: bash, write and edit when read-only; MCP tools when restricted or read-only. */
+export function toolRefusal(toolName: string, env: Env = process.env): string | undefined {
+	const readOnly = readOnlySession(env);
+	if (readOnly && ["bash", "write", "edit"].includes(toolName)) {
+		return `Nogging read-only session refuses the ${toolName} tool; allowed instead: read, grep, find and ls, and report what you found in your reply`;
+	}
+	if ((readOnly || sessionAuthority(env) === "restricted")
+		&& (toolName.startsWith("mcp__") || MCP_RESOURCE_TOOLS.has(toolName))) {
+		return "Nogging restricted authority refuses MCP tools; allowed instead: the built-in tools, or ask the operator for a trusted session";
+	}
+	return undefined;
+}
+
+// A supervised session loads this file from its launch snapshot, so the CLI
+// helper comes from the checkout that launched it (NOGG_SESSION_ROOT).
+function helperPath(): string {
+	const root = process.env.NOGG_SESSION_NAME ? process.env.NOGG_SESSION_ROOT : undefined;
+	if (root && existsSync(resolve(root, "scripts/nogg"))) return resolve(root, "scripts/nogg");
+	return resolve(dirname(fileURLToPath(import.meta.url)), "../../scripts/nogg");
+}
+
 function repositoryState(cwd: string) {
-	const helper = resolve(dirname(fileURLToPath(import.meta.url)), "../../scripts/nogg");
+	const helper = helperPath();
 	const env = { ...process.env };
 	delete env.NOGGING_ROOT;
 	return JSON.parse(execFileSync("python3", [helper, "repo-state", "--cwd", cwd],
@@ -216,11 +372,19 @@ export default function (pi: ExtensionAPI) {
 			if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Console state", "warning");
 			return { block: true, reason: CONSOLE_STATE_REASON };
 		}
+		const refused = toolRefusal(event.toolName);
+		if (refused) {
+			if (ctx.hasUI) ctx.ui.notify(`Nogging guard blocked the ${event.toolName} tool`, "warning");
+			return { block: true, reason: refused };
+		}
 		if (event.toolName === "bash") {
-			const hit = matchesFloor(event.input.command as string);
-			if (hit) {
-				if (ctx.hasUI) ctx.ui.notify(`Nogging floor blocked: ${hit}`, "warning");
-				return { block: true, reason: floorRefusal(hit) };
+			const command = event.input.command as string;
+			const reason = shellRefusal(command);
+			if (reason) {
+				const hit = matchesFloor(command);
+				if (ctx.hasUI) ctx.ui.notify(hit ? `Nogging floor blocked: ${hit}`
+					: `Nogging restricted authority blocked: ${matchesRestricted(command)}`, "warning");
+				return { block: true, reason };
 			}
 			return undefined;
 		}
