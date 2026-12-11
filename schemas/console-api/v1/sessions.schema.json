@@ -302,6 +302,12 @@
             "execution",
             "loop"
           ]
+        },
+        "last_output": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false

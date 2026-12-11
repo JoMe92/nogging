@@ -238,6 +238,21 @@ def output_data(name: str, text: str, cut: bool, lines: Any, redact: Callable[[s
     return {"name": name, "lines": kept, "truncated": truncated}
 
 
+LAST_OUTPUT_LIMIT = 120
+
+
+def last_output_line(text: str, cut: bool, redact: Callable[[str], str],
+                     scrub_secrets: Callable[[str], str]) -> str | None:
+    """The last line with words in it of the end of a session's output, plain text, redacted and
+    scrubbed like `output_data`, cut to a line a card can show; None when there is none."""
+    rows = output_data("", text, cut, 40, redact, scrub_secrets)["lines"]
+    for row in reversed(rows):
+        row = " ".join(row.split())
+        if any(ch.isalnum() for ch in row):
+            return row if len(row) <= LAST_OUTPUT_LIMIT else row[:LAST_OUTPUT_LIMIT - 1] + "…"
+    return None
+
+
 def output_for(records: list[dict[str, Any]], name: Any, lines: Any, *,
                live_text: Callable[[dict[str, Any]], str | None],
                log_text: Callable[[dict[str, Any]], tuple[str, bool]],

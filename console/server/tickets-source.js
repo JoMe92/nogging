@@ -10,6 +10,7 @@ export const TICKETS_MS = 30_000;
 export const ROADMAP_MS = 60_000;
 export const ATTENTION_MS = 30_000;
 export const DISCOVERIES_MS = 60_000;
+export const LOOPS_MS = 60_000;
 export const IDLE_MS = 5 * 60_000;
 
 /**
@@ -119,6 +120,9 @@ export const createAttentionSource = (options) => createRefresher({ ...options, 
 /** The pending discoveries of the Cockpit (console-observability Decision 2): one read every 60 s. */
 export const createDiscoveriesSource = (options) => createRefresher({ ...options, verb: 'discoveries', intervalMs: options.intervalMs ?? DISCOVERIES_MS });
 
+/** The loop definitions of the Agents page's Loops group: one read every 60 s. */
+export const createLoopsSource = (options) => createRefresher({ ...options, verb: 'loops', intervalMs: options.intervalMs ?? LOOPS_MS });
+
 const created = new WeakMap();
 
 /**
@@ -129,13 +133,13 @@ const created = new WeakMap();
  *            attention: ReturnType<typeof createRefresher> | null, discoveries: ReturnType<typeof createRefresher> | null}}
  */
 export function sourcesOf(deps) {
-  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.discoveriesSource) {
+  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.discoveriesSource || deps.loopsSource) {
     return {
       tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null, attention: deps.attentionSource ?? null,
-      discoveries: deps.discoveriesSource ?? null,
+      discoveries: deps.discoveriesSource ?? null, loops: deps.loopsSource ?? null,
     };
   }
-  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, discoveries: null };
+  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, discoveries: null, loops: null };
   let set = created.get(deps.nogg);
   if (!set) {
     set = {
@@ -143,6 +147,7 @@ export function sourcesOf(deps) {
       roadmap: createRoadmapSource({ nogg: deps.nogg }),
       attention: createAttentionSource({ nogg: deps.nogg }),
       discoveries: createDiscoveriesSource({ nogg: deps.nogg }),
+      loops: createLoopsSource({ nogg: deps.nogg }),
     };
     created.set(deps.nogg, set);
   }

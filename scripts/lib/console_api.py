@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 API_VERSION = 1
 VERBS = ("version", "caller", "sessions", "watch", "session", "output", "routing",
-         "tickets", "ticket", "roadmap", "attention", "discoveries")
+         "tickets", "ticket", "roadmap", "attention", "discoveries", "loops")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 # The one session state (design Decision 2 of console-flow-and-graph). The three words every
 # page, count and card uses; `status` stays the note after the word.
@@ -231,8 +231,12 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
                   latest_signal: Callable[[dict[str, Any]], dict[str, Any] | None],
                   unmanaged: Callable[[set[str]], list[dict[str, Any]]],
                   redact: Callable[[str], str], scrub_secrets: Callable[[str], str],
-                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> dict[str, Any]:
-    """Build the allow-listed, grouped session snapshot from injected readers."""
+                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                  last_output: Callable[[dict[str, Any]], str | None] | None = None) -> dict[str, Any]:
+    """Build the allow-listed, grouped session snapshot from injected readers.
+
+    `last_output`, when given, is read once here for each `running` session and shared by every
+    client: its one-line, already scrubbed answer becomes the entry's `last_output`."""
     current = now().astimezone(timezone.utc)
     window = timedelta(hours=24)
     listed = []
@@ -253,7 +257,14 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
     for rec in listed:
         classification = classify(rec)
         signal = latest_signal(rec)
-        included.append(_session_entry(rec, classification or {}, signal, redact, scrub_secrets))
+        entry = _session_entry(rec, classification or {}, signal, redact, scrub_secrets)
+        if last_output is not None and entry["state"] == "running":
+            try:
+                line = last_output(rec)
+            except Exception:
+                line = None
+            entry["last_output"] = clean(line, redact, scrub_secrets, limit=120) if line else None
+        included.append(entry)
     first_record = {}
     for rec in records:
         if isinstance(rec, dict):
@@ -286,6 +297,33 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
     except Exception:
         unmanaged_items = []
     return {"groups": groups, "unmanaged": unmanaged_items}
+
+
+def loops_data(entries: list[dict[str, Any]], redact: Callable[[str], str],
+               scrub_secrets: Callable[[str], str]) -> dict[str, Any]:
+    """The `data` of `nogg api loops`: each loop definition with its state, schedule, last and next
+    run, as `nogg loop list` reads them. Loops are not sessions and carry no prompt, no host and
+    no person; every string is cleaned."""
+    def text(value: Any, limit: int = 120):
+        return clean(value, redact, scrub_secrets, limit=limit)
+
+    def moment(value: Any):
+        return text(value, 50) if _moment(value) is not None else None
+
+    out = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        schedule = entry.get("schedule") if isinstance(entry.get("schedule"), dict) else {}
+        every, at = schedule.get("every"), schedule.get("at")
+        when = (f"every {every}" if isinstance(every, str) else
+                "at " + ", ".join(str(x) for x in at) if isinstance(at, list) else None)
+        out.append({"name": text(entry.get("name")), "state": text(entry.get("state"), 80),
+                    "schedule": text(when, 120), "mode": text(entry.get("mode"), 20),
+                    "target": text(entry.get("target"), 80),
+                    "last_run_at": moment(entry.get("last_run_at")), "last_outcome": text(entry.get("last_outcome"), 40),
+                    "next_at": moment(entry.get("next_at"))})
+    return {"loops": out}
 
 
 def not_implemented(verb: str) -> dict[str, Any]:

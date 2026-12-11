@@ -22,6 +22,7 @@
 .card-name { font-weight: var(--weight-bold); overflow-wrap: anywhere; }
 a.card-name { display: inline-block; min-height: var(--target); line-height: var(--target); }
 .card-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: var(--weight-medium); }
+.card-output { font-family: var(--font-mono); font-size: var(--type-1); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-model, .card-facts { color: var(--text-2); font-size: var(--type-2); }
 .card-children { margin-top: var(--space-3); display: grid; gap: var(--space-2); }
 .card-children-title { color: var(--text-2); font-size: var(--type-1); text-transform: uppercase; }

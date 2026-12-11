@@ -288,6 +288,12 @@
                 "execution",
                 "loop"
               ]
+            },
+            "last_output": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "additionalProperties": false
@@ -553,6 +559,12 @@
             "planning",
             "execution",
             "loop"
+          ]
+        },
+        "last_output": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },

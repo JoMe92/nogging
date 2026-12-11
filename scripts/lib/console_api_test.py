@@ -212,6 +212,45 @@ class ConsoleApiTests(unittest.TestCase):
                                  lambda names: [], identity, identity, self.now)
         self.assertEqual([x["name"] for x in data["groups"]["execution"]], ["z-open", "a-ended"])
 
+    def test_a_running_session_carries_its_last_output_line_read_once(self):
+        reads = []
+        def last_output(rec):
+            reads.append(rec["name"])
+            return "  editing\tfile TOKEN-SECRET  " if rec["name"] == "lead-a" else "never shown"
+        records = [dict(self.records[0], name="lead-a"), dict(self.records[0], name="done-b", state="stopped",
+                                                             ended_at="2026-12-08T11:00:00Z")]
+        data = api.sessions_data(records, lambda r: {"state": "working", "source": "event"}, lambda r: None,
+                                 lambda names: [], identity, lambda text: text.replace("TOKEN-SECRET", "[redacted]"),
+                                 self.now, last_output=last_output)
+        rows = {x["name"]: x for x in data["groups"]["execution"]}
+        self.assertEqual(rows["lead-a"]["last_output"], "editing file [redacted]")
+        self.assertNotIn("last_output", rows["done-b"])
+        self.assertEqual(reads, ["lead-a"])
+
+    def test_a_failing_last_output_reader_leaves_the_card_without_a_line(self):
+        def boom(rec):
+            raise OSError("log gone")
+        data = api.sessions_data(self.records[:1], lambda r: {"state": "working", "source": "event"}, lambda r: None,
+                                 lambda names: [], identity, identity, self.now, last_output=boom)
+        self.assertIsNone(data["groups"]["execution"][0]["last_output"])
+
+    def test_loops_are_definitions_with_a_last_and_a_next_run_and_nothing_else(self):
+        entries = [{"name": "console-progress", "state": "enabled", "schedule": {"every": "30m"}, "mode": "send",
+                    "target": "orchestrator", "last_outcome": "delivered", "last_run_at": "2026-12-11T19:30:05Z",
+                    "next_at": "2026-12-11T20:00:00Z", "next_slot": "local text", "approved": True,
+                    "tier": None, "authority": None, "prompt": "never exposed"},
+                   {"name": "nightly TOKEN-SECRET", "state": "paused", "schedule": {"at": ["02:00", "14:00"]},
+                    "mode": "launch", "target": "claude", "last_outcome": "-", "last_run_at": None,
+                    "next_at": "not a time"}, {"state": "no name"}]
+        data = api.loops_data(entries, identity, lambda text: text.replace("TOKEN-SECRET", "[redacted]"))
+        self.assertEqual([x["name"] for x in data["loops"]], ["console-progress", "nightly [redacted]"])
+        first, second = data["loops"]
+        self.assertEqual((first["schedule"], first["last_run_at"], first["next_at"]),
+                         ("every 30m", "2026-12-11T19:30:05Z", "2026-12-11T20:00:00Z"))
+        self.assertEqual(set(first), {"name", "state", "schedule", "mode", "target", "last_run_at", "last_outcome", "next_at"})
+        self.assertEqual((second["schedule"], second["last_run_at"], second["next_at"]), ("at 02:00, 14:00", None, None))
+        self.assertIn("loops", api.VERBS)
+
     def test_unmanaged_agents_are_separate_and_scrubbed(self):
         data = self.result(unmanaged=[{"harness": "codex", "status": "working", "working_directory": "/tmp/agent",
                                       "terminal_title": "manual token=abc"}])

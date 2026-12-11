@@ -5999,6 +5999,14 @@ def console_unmanaged_agents(managed_names):
     workspaces = substrate._json("workspace", "list", ref=ref).get("workspaces", [])
     panes = substrate._panes(ref)
     return console_api_modules().unmanaged_from_workspace(workspaces, panes, repo_slug(), managed_names)
+def console_last_output(rec):
+    """The one-line last output of a running session for its Agents card: the end of its log
+    (a bounded read, never a pane capture), as `console_api_detail.last_output_line` cleans it."""
+    signals = signals_module()
+    import console_api_detail as detail
+    path = str(canonical_sessions_dir() / f"{rec['name']}.log")
+    text, cut = detail.read_log(path, 0, 8192)
+    return detail.last_output_line(text, cut, redact, signals.scrub_secrets)
 def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
     """`nogg api watch` (TASK-CON-004): wire this checkout's readers into the
     read-only watcher. herdr is reached only through an existing server whose
@@ -6044,7 +6052,7 @@ def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
         classify=classify, latest_signal=latest_signal, unmanaged=console_unmanaged_agents,
         fingerprint=lambda records: watch.stat_fingerprint(store, session_events_path, records),
         herdr_target=herdr_target, known_panes=known_panes,
-        redact=redact, scrub_secrets=scrub_secrets, now=now_fn)
+        redact=redact, scrub_secrets=scrub_secrets, now=now_fn, last_output=console_last_output)
     return watch.run(api, sources)
 def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
     """`nogg api session` and `nogg api output` (TASK-CON-006): wire this checkout's
@@ -6883,7 +6891,7 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         if verb == "watch":
             return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn)
         data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
-                                 redact, signals.scrub_secrets, now_fn)
+                                 redact, signals.scrub_secrets, now_fn, last_output=console_last_output)
     elif verb == "routing":
         data = console_routing_data(api, records, signals)
     elif verb in ("tickets", "ticket", "roadmap"):
@@ -6904,6 +6912,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = console_attention_data(api, records, signals, now_fn)
     elif verb == "discoveries":
         data = console_discoveries_data(api, records, signals, now_fn)
+    elif verb == "loops":
+        data = console_loops_data(api, signals)
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -6926,6 +6936,18 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         raise ValueError(f"unknown API verb: {verb}")
     print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
     return 0
+def console_loops_data(api, signals):
+    """`nogg api loops`: the loop definitions as `nogg loop list` reads them (read only; a missing
+    definitions file is an empty list)."""
+    lib = str(ROOT / "scripts/lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import loop_cli
+    import loop_config
+    defs = ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json")
+    config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
+    entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
+    return api.loops_data(entries, redact, signals.scrub_secrets)
 def console_api_command(verb, name=None, lines=None, extra=None):
     """Convert source failures to the API's one-document error contract."""
     try:
@@ -14875,7 +14897,7 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "discoveries"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "discoveries", "loops"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

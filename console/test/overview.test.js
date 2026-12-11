@@ -166,3 +166,16 @@ test('Counts name the state and ended sessions stay apart', () => {
   assert.equal(sessionState(old.groups.execution[0]), 'ended', 'an answer without `state` is read by the same rule');
   assert.deepEqual(groupSessions(old).find((entry) => entry.key === 'execution').active, []);
 });
+
+test('A running card shows its last output line, as text, and an idle one does not', async () => {
+  const { agentsNodes } = await import('../web/views/agents.js');
+  const { find, findAll, hasClass, textOf } = await import('./helpers/fake-dom.js');
+  const data = { groups: { orchestrator: [], planning: [], loop: [], execution: [
+    session({ name: 'lead-run', state: 'running', last_output: '<img src=x onerror=alert(1)> editing file' }),
+    finishedLead({ name: 'lead-idle', last_output: 'stale line' })] }, unmanaged: [] };
+  const nodes = agentsNodes({ fetched_at: '2026-12-08T12:00:00Z', stale: false, live: false, data, error: null }, NOW);
+  const lines = findAll(nodes, (n) => hasClass(n, 'card-output'));
+  assert.equal(lines.length, 1);
+  assert.equal(textOf(lines[0]), '<img src=x onerror=alert(1)> editing file');
+  assert.equal(findAll(nodes, (n) => n.tag === 'img').length, 0);
+});

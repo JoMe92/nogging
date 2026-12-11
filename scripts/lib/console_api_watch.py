@@ -235,6 +235,7 @@ class Sources:
     redact: Callable[[str], str] = lambda value: value
     scrub_secrets: Callable[[str], str] = lambda value: value
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+    last_output: Callable[[dict[str, Any]], str | None] | None = None
 
 
 def stat_fingerprint(records_dir: Path, events_path: Callable[[str], Path],
@@ -342,7 +343,8 @@ class Watcher:
             for gone in set(cache) - names:
                 del cache[gone]
         return self.api.sessions_data(self.records, classify, latest_signal, self.sources.unmanaged,
-                                      self.sources.redact, self.sources.scrub_secrets, self.sources.now)
+                                      self.sources.redact, self.sources.scrub_secrets, self.sources.now,
+                                      last_output=self.sources.last_output)
 
     def _remember(self, data: dict[str, Any]) -> None:
         self.entries = _flatten(data)

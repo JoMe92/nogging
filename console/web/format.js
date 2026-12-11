@@ -208,6 +208,32 @@ export function countText({ running, idle }) {
   return [running > 0 ? `${running} running` : null, idle > 0 ? `${idle} idle` : null].filter(Boolean).join(' · ');
 }
 
+/** "in 12 min", "in 3 h": the time until `iso`; "now" when it is due or past, "" when unreadable. */
+function formatUntil(iso, nowMs) {
+  const at = Date.parse(iso ?? '');
+  if (Number.isNaN(at)) return '';
+  const age = formatAge(new Date(nowMs - Math.max(0, at - nowMs)).toISOString(), nowMs);
+  return at <= nowMs ? 'now' : `in ${age}`;
+}
+
+/**
+ * The rows of the Loops group from `/api/v1/loops` data: loops are schedules, not sessions, so each
+ * row has its state, its schedule, its last run with the outcome and its next run.
+ * @param {{loops?: Array<Record<string, string | null>>} | null | undefined} data
+ * @param {number} nowMs
+ */
+export function loopRows(data, nowMs) {
+  return (Array.isArray(data?.loops) ? data.loops : []).filter((loop) => loop && typeof loop.name === 'string').map((loop) => {
+    const ago = loop.last_run_at ? formatAge(loop.last_run_at, nowMs) : '';
+    const outcome = loop.last_outcome && loop.last_outcome !== '-' ? loop.last_outcome : '';
+    return {
+      name: loop.name, state: loop.state ?? 'unknown', schedule: loop.schedule ?? '',
+      last: ago ? `${outcome || 'ran'} ${ago === 'now' ? 'just now' : `${ago} ago`}` : 'never run',
+      next: loop.next_at ? formatUntil(loop.next_at, nowMs) || 'not scheduled' : 'not scheduled',
+    };
+  });
+}
+
 /** True when the data lists no agent at all, managed or not. */
 export function isEmpty(data) {
   return groupSessions(data).every((group) => group.count === 0) && !(data?.unmanaged?.length > 0);
