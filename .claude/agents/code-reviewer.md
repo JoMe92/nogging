@@ -56,6 +56,10 @@ same severity scale (blocker / major / minor / nit), with the file and line:
 - **Per-case setup for input validation** — an API server, a database or a
   repository built for each case of a validator that could be called directly.
 - **`_v2` files** — a copied or renamed test file beside its original.
+- **Reruns** — a test file that executes another test file, instead of proving the rule once at the helper.
+- **Second packed or installed path** — a test that builds or installs a package to rerun checks the repository tests already make; the installed copy is checked once, in the one packed suite.
+- **Wording tests** — documentation asserted for headings, sentences or explanations where the words are not a contract (a launch prompt, a command file or a security statement).
+- **Variant matrices** — a command-level loop over every value of a rule (every effort level, every mode) when one or two representatives plus an in-process unit test would do.
 
 ## Return format
 

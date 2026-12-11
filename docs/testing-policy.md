@@ -83,6 +83,27 @@ Nogging runs tests in stages: the files you changed while you work, those plus
 lint before a commit, and the affected tests once per task. The full suite is
 for CI, releases and the nightly run, not for each task.
 
+## Keep the suite small
+
+A suite grows by repetition, not by need. Each rule below stops one kind of
+repeat from coming back.
+
+- **No test file runs another test file.** Prove an isolation or environment
+  rule once, at the helper that produces it.
+- **One installed or packed end-to-end path.** Build a package once and check
+  the installed copy there, not once per feature.
+- **One or two representative cases per rule at the command level.** The
+  variants (every value, every mode) live in a small in-process test that
+  enumerates them.
+- **No documentation wording unless the words are the contract.** A launch
+  prompt, a command file or a security statement may be pinned; headings,
+  sentence counts and explanations may not.
+- **A suite that cannot run in CI says why and guards a boundary, or goes.**
+  A suite that always skips and repeats checks made elsewhere protects nothing.
+- **Set a time budget for pull-request CI and check new tests against it.** The
+  project states the number and the last measured duration. A new test file
+  names the boundary or feature it protects in its header comment.
+
 ## Local runs and CI
 
 Several Leads share one delivery host, so a Lead runs only two stages locally:

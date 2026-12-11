@@ -64,4 +64,24 @@ it supersedes. The required checks are `checks` and `invariants`.
 The dependency steps (`npm audit` in `checks`, dependency review in
 `invariants`) are advisory: a finding is shown but does not fail the build.
 
+### CI time budget
+
+Pull-request CI finishes in under 5 minutes of wall time, in one required job
+(`checks`) without shards. Inside it, the `scripts/test` step takes under 4
+minutes of wall time on the CI runner; `scripts/test` already runs its files in
+parallel on the runner's CPUs, which is not sharding.
+
+Latest measurement: the `scripts/test` step took 2 min 8 s (128 s) and the
+`checks` job 2 min 29 s (149 s) in
+[run 48824101932](https://github.com/JoMe92/nogging/actions/runs/48824101932),
+the pull-request run of the last suite removal. Update this line when a change
+moves it.
+
+Keep the suite small ([testing policy](docs/testing-policy.md)): a new test
+file names the boundary or feature it protects in its header comment, and no
+test file runs another test file or builds a second package.
+`scripts/suite-shape.test.sh` fails on a test that runs another `*.test.sh` or
+runs `npm pack` outside `cli.test.sh`; an exception goes in its allow-list with
+a reason.
+
 The badge at the top of this file tracks the `main` branch.
