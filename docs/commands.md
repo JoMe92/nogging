@@ -237,7 +237,10 @@ ticket gets one note line: "ranked first", "ranked after <id>" or "priority set 
 answer is `{"outcome": "ordered", "ticket": <id>, "ranks": {<id>: <rank>}, "priority": <n>|null}`.
 With `--grant`, the fields of both verbs come from the grant, and a flag that is also given must
 equal it (`bad_grant` otherwise). One `move` or `order` runs at a time per checkout; a second
-waits up to 10 seconds for it and then answers `busy`. See [Console](console.md#moving-and-ordering).
+waits up to 10 seconds for it and then answers `busy`. A `move` also holds the ticket's plan lock
+and the checkout's release lock, so while `plan` or `release` runs for it, it answers `busy`
+at once (and they answer that a call is running). A renumbering is a series of single Beads
+writes, not one transaction; repeating an interrupted `order` finishes it. See [Console](console.md#moving-and-ordering).
 
 Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for
 the operator `--actor nogg-operator`, so the Beads event history holds no person's name.

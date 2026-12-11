@@ -452,7 +452,8 @@ Each human ticket card in the Open and Deferred columns carries these controls:
   arrives unranked, among the unranked tickets by priority, so an old rank never makes it next.
 - **Drop** closes the ticket at stage "No plan yet" or "Planner ended". It asks for a reason (1 to
   1024 bytes) and then for a confirmation, and sends nothing when either is cancelled. The reason
-  becomes the close reason and goes into the ticket's note.
+  is stored in the Bead: it becomes the close reason and goes into the ticket's note, where
+  anyone who can read Beads reads it.
 
 A closed ticket in the Closed column carries **Reopen** when it has no linked change; one whose
 result was accepted is not reopened either. Every other move is refused: nothing moves a ticket
@@ -465,13 +466,19 @@ ended, the Console reads the board once, so the page shows the change at once; t
 keep their 30 second rule. A move to where the ticket already is, or a place it already has,
 writes nothing and reads "Nothing to change".
 
-`nogg ticket move` checks the allow-list against the stage `nogg api` derives for the ticket and
+`nogg ticket move` holds the ticket's plan lock and the release lock while it decides, so a move
+never acts on the same read as a "Hand to planner" or a release of that ticket; whichever comes
+second answers that the other is running. It checks the allow-list against the stage `nogg api`
+derives for the ticket and
 writes one status change with its note (a drop: the close reason and the note, each through a
 private `0600` file, never an argument). `nogg ticket order` normally writes one rank: ranks are
 1024 apart from a high first rank, so "Make next" keeps finding room above the top, and a new
 place takes the middle of its gap. When no gap is left, it renumbers the column's ranked tickets.
 Placing a ticket after an unranked one ranks the unranked ones before it, in the order shown.
-Either way, more than 200 writes answer `too_many`. The ticket's note gets one short line:
+Either way, more than 200 writes answer `too_many`. Those writes are separate Beads writes, not
+one transaction: an order cut off halfway leaves some tickets renumbered, the board still in a
+consistent order, and pressing again finishes it. The priority choice works at any stage of an
+open or deferred ticket; it changes no column and starts nothing. The ticket's note gets one short line:
 "ranked first", "ranked after <id>" or "priority set to <n>". At a terminal the operator gives the
 same fields as flags: `nogg ticket move <id> --to open|deferred|closed [--reason-file <f>]` and
 `nogg ticket order <id> (--top | --bottom | --before <id> | --after <id>) [--priority <n>]`.

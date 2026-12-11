@@ -620,7 +620,10 @@ ticket (`not_a_ticket` for a Bead with an `openspec:task:` or `openspec:followup
 move only along the allow-list of the stage `nogg api` derives: nothing moves a Bead into or out
 of `in_progress` or `blocked`, which belong to claims and agents, and a released plan's ticket
 cannot be dropped. A drop's reason reaches `bd` only through private `0600` files (`bd close
---reason-file`, `bd note --file`), never an argument. Every write passes the fixed actor, the
+--reason-file`, `bd note --file`), never an argument, and is then stored in the Bead's close
+reason and notes, readable by anyone who reads Beads, as a ticket's description is. A move holds
+the ticket's plan lock and the release lock, so it never races a planner hand-over or a release
+of the same ticket. Every write passes the fixed actor, the
 audit line holds no reason, and "Make next" starts nothing: the next mark is read by people and
 by the Orchestration Agent through `nogg api tickets`, never acted on by Nogging itself. The
 Orchestration Agent is refused both verbs, as it is every `ticket` write.

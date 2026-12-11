@@ -257,6 +257,18 @@ test('An action without a CSRF token is refused', async () => {
   const crossSiteCreate = await call('POST', '/api/v1/actions/ticket.create', { body: JSON.stringify({ title: 'x', idempotency_key: KEY }),
     headers: { Origin: 'https://evil.example', 'X-Nogg-Csrf': valid } });
   assert.equal(crossSiteCreate.status, 403);
+  // A move and an order are refused the same way (console-board-actions TASK-BRD-002).
+  for (const [name, doc] of [['ticket.move', { ticket: 'SPEC-ab12', to: 'closed', reason: 'x' }],
+    ['ticket.order', { ticket: 'SPEC-ab12', position: 'top' }]]) {
+    for (const headers of [{}, { 'X-Nogg-Csrf': `${valid}x` }]) {
+      const answer = await post(name, { ...doc, idempotency_key: KEY }, headers);
+      assert.equal(answer.status, 403, `${name} ${JSON.stringify(headers)}`);
+      assert.equal(JSON.parse(answer.body).error.code, 'csrf_required');
+    }
+    const crossSiteBoard = await call('POST', `/api/v1/actions/${name}`, { body: JSON.stringify({ ...doc, idempotency_key: KEY }),
+      headers: { Origin: 'https://evil.example', 'X-Nogg-Csrf': valid } });
+    assert.equal(crossSiteBoard.status, 403, name);
+  }
   assert.deepEqual(ticketCalls(), [], 'no process starts');
 });
 
