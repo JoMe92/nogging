@@ -179,6 +179,13 @@ Full access removes that restriction. Read the
   [accept or reject its result](docs/console.md#accepting-a-result) and
   [send a rejected result back](docs/console.md#sending-a-result-back). Each step is a confirmed,
   audited [action](docs/console.md#actions).
+- The Console's [Settings](docs/console.md#settings) show the models per tier with where each
+  value comes from, the routing order and the defaults. From "Models per tier" you
+  [request a model or effort change](docs/console.md#changing-a-setting) for one tier
+  ([`nogg ticket settings`](docs/commands.md#ticket)); it lands through a Lead's pull request on
+  the project's [`tier_overrides`](docs/model-selection.md#project-overrides). A
+  [session page](docs/console.md#session) shows the live state first, readable times, a compact
+  lifecycle and the output in its own pane, and refreshes itself while the session runs.
 
 An optional always-on Orchestration Agent can drive these for you; see
 [Orchestration](docs/operating-model.md#orchestration). Session dispatch is on by

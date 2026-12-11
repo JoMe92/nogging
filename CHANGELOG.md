@@ -9,6 +9,14 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Changed
+
+- The Console guide is complete for the Settings area, settings requests and the session page:
+  README.md, the docs index and the guides link them, `docs/console.md` links the commands
+  reference, Model selection and the Console API, and `docs/console-design-system.md` lists every
+  page as moved. An unsigned live acceptance of the change is recorded in
+  `docs/acceptance/2026-12-11-console-settings-and-polish.md`. (SPEC-tf4q)
+
 ### Fixed
 
 - A packed install (`npx github:JoMe92/nogging#<tag> init` or `update`) now has every Console module
