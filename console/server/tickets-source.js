@@ -12,6 +12,7 @@ export const ATTENTION_MS = 30_000;
 export const DELIVERY_MS = 60_000;
 export const DISCOVERIES_MS = 60_000;
 export const USAGE_MS = 60_000;
+export const HEALTH_MS = 15_000;
 export const IDLE_MS = 5 * 60_000;
 
 /**
@@ -124,6 +125,8 @@ export const createDeliverySource = (options) => createRefresher({ ...options, v
 export const createUsageSource = (options) => createRefresher({ ...options, verb: 'usage', intervalMs: options.intervalMs ?? USAGE_MS });
 /** The pending discoveries of the Cockpit (console-observability Decision 2): one read every 60 s. */
 export const createDiscoveriesSource = (options) => createRefresher({ ...options, verb: 'discoveries', intervalMs: options.intervalMs ?? DISCOVERIES_MS });
+/** The health panel of "Today" (console-observability Decisions 2 and 4): one read every 15 s. */
+export const createHealthSource = (options) => createRefresher({ ...options, verb: 'health', intervalMs: options.intervalMs ?? HEALTH_MS });
 
 /**
  * The client the "Needs you" refresher reads through. `ci-failing` is read from the delivery
@@ -148,17 +151,19 @@ const created = new WeakMap();
  * process open.
  * @returns {{tickets: ReturnType<typeof createRefresher> | null, roadmap: ReturnType<typeof createRefresher> | null,
  *            attention: ReturnType<typeof createRefresher> | null, discoveries: ReturnType<typeof createRefresher> | null,
- *            delivery: ReturnType<typeof createRefresher> | null, usage: ReturnType<typeof createRefresher> | null}}
+ *            delivery: ReturnType<typeof createRefresher> | null, usage: ReturnType<typeof createRefresher> | null,
+ *            health: ReturnType<typeof createRefresher> | null}}
  */
 export function sourcesOf(deps) {
-  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.deliverySource || deps.discoveriesSource || deps.usageSource) {
+  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.deliverySource || deps.discoveriesSource
+    || deps.usageSource || deps.healthSource) {
     return {
       tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null,
       attention: deps.attentionSource ?? null, delivery: deps.deliverySource ?? null,
-      discoveries: deps.discoveriesSource ?? null, usage: deps.usageSource ?? null,
+      discoveries: deps.discoveriesSource ?? null, usage: deps.usageSource ?? null, health: deps.healthSource ?? null,
     };
   }
-  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null, discoveries: null, usage: null };
+  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null, discoveries: null, usage: null, health: null };
   let set = created.get(deps.nogg);
   if (!set) {
     const delivery = createDeliverySource({ nogg: deps.nogg });
@@ -169,6 +174,7 @@ export function sourcesOf(deps) {
       delivery,
       discoveries: createDiscoveriesSource({ nogg: deps.nogg }),
       usage: createUsageSource({ nogg: deps.nogg }),
+      health: createHealthSource({ nogg: deps.nogg }),
     };
     created.set(deps.nogg, set);
   }
