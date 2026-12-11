@@ -2,8 +2,8 @@
 # The project context of a Pi session (pi-harness-parity TASK-PIH-002):
 #
 # 1. small (Node): .pi/extensions/nogging-context.ts primes Beads at start, after
-#    compaction and after a reload, bounds `bd prime` and is inert where it must
-#    be (scripts/pi-context.test.mjs, fake pi and stub bd).
+#    compaction and after a reload, appends path rules, bounds `bd prime` and is
+#    inert where it must be (scripts/pi-context.test.mjs, fake pi and stub bd).
 #
 # Offline: no real pi, bd, model or network. Like floor-parity.test.sh, the Node
 # step prints a SKIP line where node cannot strip types, and fails under CI.

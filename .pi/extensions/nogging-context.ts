@@ -12,6 +12,10 @@
  *   message in every request, so a later prime replaces an earlier one instead
  *   of stacking. A failure, a timeout or a missing `bd` adds nothing and never
  *   holds a run up longer than the bound, like Claude's advisory SessionStart hook.
+ * - Path rules. A `.claude/rules/*.md` whose `paths:` globs match the path of a
+ *   `read`, `edit` or `write` call, taken relative to the checkout root, is
+ *   appended to the first such result of the session, and once more after each
+ *   compaction. A call the guard blocks produces no result, so it uses nothing up.
  *
  * Inert in a Pi child of another runtime (`NOGG_SESSION_AGENT` set and not
  * `pi`) and in a specialist child. It keeps no process-global "already loaded"
@@ -26,12 +30,13 @@
  */
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export const PRIME_TIMEOUT_MS = 10_000;
 export const PRIME_LIMIT_BYTES = 32 * 1024;
 export const CUSTOM_TYPE = "nogging-context";
+const RULE_TOOLS = new Set(["read", "edit", "write"]);
 
 type Env = Record<string, string | undefined>;
 type Clock = {
@@ -45,7 +50,7 @@ export type ContextOptions = {
 	timeoutMs?: number;
 	limitBytes?: number;
 };
-export type Rule = { file: string; globs: string[]; body: string };
+export type Rule = { file: string; globs: string[]; matchers: RegExp[]; body: string };
 type Prime = { generation: number; text: Promise<string | undefined>; cancel: () => void; claimed: boolean };
 
 /** True where the extension must stay silent: a child of another runtime, or a specialist child. */
@@ -72,6 +77,46 @@ function splitTopLevel(text: string): string[] {
 	return parts;
 }
 
+function globSource(glob: string): string {
+	let out = "";
+	for (let i = 0; i < glob.length; i++) {
+		const c = glob[i];
+		if (c === "*") {
+			if (glob[i + 1] === "*") {
+				const segmentStart = i === 0 || glob[i - 1] === "/";
+				i++;
+				if (segmentStart && glob[i + 1] === "/") {
+					out += "(?:.*/)?";
+					i++;
+				} else out += ".*";
+			} else out += "[^/]*";
+		} else if (c === "?") out += "[^/]";
+		else if (c === "{") {
+			let depth = 0;
+			let end = -1;
+			for (let j = i; j < glob.length; j++) {
+				if (glob[j] === "{") depth++;
+				if (glob[j] === "}" && --depth === 0) { end = j; break; }
+			}
+			if (end < 0) { out += "\\{"; continue; }
+			out += "(?:" + splitTopLevel(glob.slice(i + 1, end)).map(globSource).join("|") + ")";
+			i = end;
+		} else if (c === "[") {
+			const end = glob.indexOf("]", i + 2);
+			if (end < 0) { out += "\\["; continue; }
+			const body = glob.slice(i + 1, end).replace(/\\/g, "\\\\");
+			out += "[" + (body.startsWith("!") ? "^" + body.slice(1) : body) + "]";
+			i = end;
+		} else out += /[.+^$()|\\\]]/.test(c) ? "\\" + c : c;
+	}
+	return out;
+}
+
+/** A `paths:` glob as an anchored RegExp over a checkout-relative path with `/` separators. */
+export function globToRegExp(glob: string): RegExp {
+	return new RegExp("^" + globSource(glob.trim().replace(/^\.\//, "").replace(/^\/+/, "")) + "$");
+}
+
 function unquote(value: string): string {
 	const v = value.trim();
 	return /^(["']).*\1$/.test(v) ? v.slice(1, -1) : v;
@@ -81,7 +126,7 @@ function unquote(value: string): string {
 export function parseRule(file: string, text: string): Rule {
 	const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
 	const end = lines[0]?.trim() === "---" ? lines.findIndex((l, i) => i > 0 && l.trim() === "---") : -1;
-	if (end < 0) return { file, globs: [], body: text.trim() };
+	if (end < 0) return { file, globs: [], matchers: [], body: text.trim() };
 	const globs: string[] = [];
 	let inPaths = false;
 	for (const line of lines.slice(1, end)) {
@@ -95,7 +140,8 @@ export function parseRule(file: string, text: string): Rule {
 		const item = /^\s*-\s*(.+)$/.exec(line);
 		if (inPaths && item) globs.push(unquote(item[1]));
 	}
-	return { file, globs: globs.filter((g) => g !== ""), body: lines.slice(end + 1).join("\n").trim() };
+	const kept = globs.filter((g) => g !== "");
+	return { file, globs: kept, matchers: kept.map(globToRegExp), body: lines.slice(end + 1).join("\n").trim() };
 }
 
 function physicalPath(path: string): string {
@@ -132,6 +178,15 @@ export function loadRules(root: string): Rule[] {
 		try { rules.push(parseRule(`.claude/rules/${name}`, readFileSync(join(dir, name), "utf8"))); } catch { /* unreadable: skip */ }
 	}
 	return rules.filter((r) => r.body !== "");
+}
+
+/** A tool's path relative to the checkout root with `/` separators, or undefined outside it. */
+export function checkoutPath(root: string, cwd: string, input: unknown): string | undefined {
+	if (typeof input !== "string" || input.trim() === "") return undefined;
+	const target = physicalPath(resolve(cwd, input.replace(/^@/, "")));
+	const rel = relative(root, target);
+	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+	return rel.split(/[\\/]/).join("/");
 }
 
 /** Runs `bd prime`: its stdout, cut at the byte limit, or undefined on any failure or the timeout. */
@@ -209,6 +264,7 @@ export function createContextExtension(options: ContextOptions = {}) {
 		let rules: Rule[] = [];
 		let generation = 0;
 		let job: Prime | undefined;
+		const given = new Set<string>();
 
 		const message = (text: string, gen: number) => ({ customType: CUSTOM_TYPE, content: text, display: false, details: { generation: gen } });
 		const idle = (ctx: any) => { try { return ctx?.isIdle?.() !== false; } catch { return true; } };
@@ -240,11 +296,13 @@ export function createContextExtension(options: ContextOptions = {}) {
 			open = true;
 			root = checkoutRoot(typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd());
 			rules = loadRules(root);
+			given.clear();
 			startPrime(ctx);
 		});
 
 		on("session_compact", (_event, ctx) => {
 			if (!open) return;
+			given.clear();
 			startPrime(ctx);
 		});
 
@@ -268,10 +326,22 @@ export function createContextExtension(options: ContextOptions = {}) {
 			return kept.length === messages.length ? undefined : { messages: kept };
 		});
 
+		on("tool_result", (event, ctx) => {
+			if (!open || event?.parentToolCallId || !RULE_TOOLS.has(event?.toolName)) return undefined;
+			const path = checkoutPath(root, typeof ctx?.cwd === "string" ? ctx.cwd : root, event?.input?.path);
+			if (!path) return undefined;
+			const due = rules.filter((r) => r.matchers.length && !given.has(r.file) && r.matchers.some((m) => m.test(path)));
+			if (!due.length) return undefined;
+			for (const rule of due) given.add(rule.file);
+			const text = due.map((r) => `[Nogging path rule ${r.file}, for ${path}]\n\n${r.body}`).join("\n\n");
+			return { content: [...(Array.isArray(event.content) ? event.content : []), { type: "text", text }], structuredContent: event.structuredContent };
+		});
+
 		on("session_shutdown", () => {
 			open = false;
 			job?.cancel();
 			job = undefined;
+			given.clear();
 		});
 	};
 }

@@ -1,6 +1,7 @@
 // Small, offline tests of .pi/extensions/nogging-context.ts (pi-harness-parity
 // TASK-PIH-002): Beads priming at start, after compaction and after a reload,
-// the bounds on `bd prime`, and the inert cases. Driven through a fake `pi` and `ctx`; `bd` is a stub spawner
+// path rules on the first matching tool result, the bounds on `bd prime`, and
+// the inert cases. Driven through a fake `pi` and `ctx`; `bd` is a stub spawner
 // and the clock records live timers. Run by scripts/pi-context.test.sh.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const extension = process.argv[2] ?? new URL("../.pi/extensions/nogging-context.ts", import.meta.url).pathname;
-const { createContextExtension, parseRule, CUSTOM_TYPE } = await import(pathToFileURL(extension).href);
+const { createContextExtension, globToRegExp, parseRule, CUSTOM_TYPE } = await import(pathToFileURL(extension).href);
 
 const SUPERVISED = { NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi" };
 const PRIME = "# Beads Workflow Context\nbd ready";
@@ -158,6 +159,40 @@ test("A compaction while idle leaves the fresh prime to the next run", async (t)
 	assert.match(next.message.content, /PRIME TWO/);
 });
 
+test("A path rule reaches the model when it matters", async (t) => {
+	const s = session();
+	t.after(() => rmSync(s.root, { recursive: true, force: true }));
+	await s.pi.emit("session_start", { reason: "startup" }, s.ctx);
+	const edit = (path, toolName = "edit") =>
+		s.pi.emit("tool_result", { toolName, toolCallId: "c", input: { path }, content: [{ type: "text", text: "done" }], isError: false }, s.ctx);
+
+	const firstEdit = await edit("openspec/changes/x/tasks.md");
+	assert.match(resultText(firstEdit), /^done\n/);
+	assert.match(resultText(firstEdit), /\.claude\/rules\/openspec\.md/);
+	assert.match(resultText(firstEdit), /OPENSPEC RULE BODY/);
+	assert.equal(await edit("openspec/specs/y/spec.md"), undefined, "a second edit does not repeat it");
+
+	assert.equal(await edit("README.md", "read"), undefined, "an unmatched path carries nothing");
+	assert.equal(await edit("../outside/openspec/a.md", "read"), undefined, "a path outside the checkout carries nothing");
+	assert.equal(await edit("scripts/lib/a.test.sh", "grep"), undefined, "only read, edit and write results carry rules");
+	assert.match(resultText(await edit(join(s.root, "scripts/lib/a.test.sh"), "read")), /TESTS RULE BODY/, "an absolute path is normalized");
+
+	// After a compaction the rule is appended once more.
+	await s.pi.emit("session_compact", { reason: "threshold" }, s.ctx);
+	assert.match(resultText(await edit("openspec/changes/x/design.md", "write")), /OPENSPEC RULE BODY/);
+	assert.equal(await edit("openspec/changes/x/design.md", "write"), undefined);
+});
+
+test("A nested tool call does not use up a path rule", async (t) => {
+	const s = session();
+	t.after(() => rmSync(s.root, { recursive: true, force: true }));
+	await s.pi.emit("session_start", { reason: "startup" }, s.ctx);
+	const nested = await s.pi.emit("tool_result", { toolName: "read", toolCallId: "p/1", parentToolCallId: "p", input: { path: "openspec/a.md" }, content: [] }, s.ctx);
+	assert.equal(nested, undefined);
+	const direct = await s.pi.emit("tool_result", { toolName: "read", toolCallId: "d", input: { path: "openspec/a.md" }, content: [] }, s.ctx);
+	assert.match(resultText(direct), /OPENSPEC RULE BODY/);
+});
+
 test("A rule without paths is given with the Beads priming", async (t) => {
 	const s = session({ root: workspace({ globalRule: true }) });
 	t.after(() => rmSync(s.root, { recursive: true, force: true }));
@@ -256,9 +291,21 @@ test("Inert in a child of another runtime and in a specialist child", () => {
 	assert.equal(registered({}), true, "standalone Pi is primed");
 });
 
-test("Rule frontmatter", () => {
+test("Rule frontmatter and globs", () => {
 	assert.deepEqual(parseRule("r.md", '---\npaths: ["a/**", "b/*.{ts,tsx}"]\n---\nbody').globs, ["a/**", "b/*.{ts,tsx}"]);
 	assert.deepEqual(parseRule("r.md", "---\npaths: src/**\ndescription: x\n---\nbody").globs, ["src/**"]);
 	assert.deepEqual(parseRule("r.md", "no frontmatter").globs, []);
 	assert.equal(parseRule("r.md", "---\npaths:\n  - 'x/**'\n---\n\n  body  \n").body, "body");
+	const cases = [
+		["openspec/**", "openspec/changes/a/tasks.md", true],
+		["openspec/**", "docs/openspec/a.md", false],
+		["scripts/**/*.test.sh", "scripts/a.test.sh", true],
+		["scripts/**/*.test.sh", "scripts/lib/b.test.sh", true],
+		["scripts/**/*.test.sh", "scripts/a.sh", false],
+		["src/*.{ts,tsx}", "src/a.tsx", true],
+		["src/*.{ts,tsx}", "src/x/a.ts", false],
+		["./docs/?.md", "docs/a.md", true],
+		["a.b", "axb", false],
+	];
+	for (const [glob, path, expected] of cases) assert.equal(globToRegExp(glob).test(path), expected, `${glob} ~ ${path}`);
 });
