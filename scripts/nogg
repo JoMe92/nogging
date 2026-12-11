@@ -6288,6 +6288,25 @@ def console_attention_data(api, records, signals, now_fn):
         return {"ahead": int(ahead), "behind": int(behind)}
     return attention.attention_data(attention.AttentionSources(
         tickets=base, acceptance=acceptance, sync=sync, now=now_fn))
+def console_discoveries_data(api, records, signals, now_fn):
+    """`nogg api discoveries` (TASK-CKP-005): the discoveries `nogg discoveries` counts as pending,
+    read-only. Beads come through the read-only ticket reader and the acknowledgement ledgers are
+    only read (`nogg discoveries` itself merges them, which writes); a malformed ledger makes the
+    section unavailable rather than showing a wrong count."""
+    import console_api_discoveries as discoveries
+    base = console_ticket_sources(api, records, signals, now_fn)
+    def pending_beads():
+        listed = base.beads()
+        return listed.get("issues", listed) if isinstance(listed, dict) else listed
+    def acknowledged():
+        known = {}
+        for path in dict.fromkeys([acknowledgement_ledger(), STATE / "acknowledged-discoveries.json"]):
+            data, _raw = read_acknowledgements(path)
+            known.update(data)
+        return set(known)
+    return discoveries.discoveries_data(discoveries.DiscoverySources(
+        beads=pending_beads, acknowledged=acknowledged, redact=redact,
+        scrub_secrets=signals.scrub_secrets, now=now_fn))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -6822,6 +6841,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
             return 1
     elif verb == "attention":
         data = console_attention_data(api, records, signals, now_fn)
+    elif verb == "discoveries":
+        data = console_discoveries_data(api, records, signals, now_fn)
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -14783,7 +14804,7 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence", "attention"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "discoveries"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
