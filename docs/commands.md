@@ -158,6 +158,32 @@ under `refused`) refuses the whole call and stores nothing. The items go to
 gets one note per call. One JSON envelope like `nogg api` (exit 0 with `data`, 1 with `error`).
 See [Console](console.md#results).
 
+## roadmap
+
+**Purpose.** Record the conflicts that the Roadmap's order of work shows: two changes that must not
+run in parallel although neither depends on the other, for example because both rewrite
+`console/web/router.js`.
+
+**Common forms.**
+
+```bash
+./scripts/nogg roadmap conflict add <change-a> <change-b> --reason <text>
+./scripts/nogg roadmap conflict remove <change-a> <change-b>
+./scripts/nogg roadmap conflict list
+```
+
+`add` and `remove` are for the operator at a login terminal and for a planning session; a Lead, a
+specialist, the Orchestration Agent and the Console get `not_allowed` (with the caller `class`) and
+change nothing. `list` only reads and is open to every caller. A reason is text of at most 200
+characters (a longer one is cut), with control characters dropped and addresses replaced; it never names
+a person. The pair is unordered; adding a pair that is recorded already changes nothing and keeps its
+first reason (`remove` it first to change the reason). The conflicts live in the one plan record (label
+`nogging:roadmap-plan`, metadata `nogg_roadmap`), created on the first write; every write raises its
+`version` by one and runs under a lock, from a fresh read of Beads. Names are kebab case; a conflict with
+a change that is not open is kept and not shown. One JSON envelope like `nogg api` (`result` is `added`,
+`removed` or `unchanged`; exit 0 with `data`, 1 with `error`; error codes `not_allowed`, `usage`,
+`too_many`, `beads_unavailable`, `busy`). See [Console](console.md#the-order-of-work).
+
 ## ticket
 
 **Purpose.** The Console's write verbs: create a human ticket, move and order it on the board,

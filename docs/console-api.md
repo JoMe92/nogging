@@ -57,6 +57,19 @@ whose lifecycle state is `running`, `starting` or `idle` is never `done` from it
 for example when its backend does not answer; without a fresh `done` signal it shows its live
 status, or `unknown` with source `record`.
 
+Every entry carries `state`, one of `running`, `idle` or `ended`, from one rule (`console_api.session_state`):
+`ended` when the record has an end time, its lifecycle is terminal (`stopped`, `failed`, `ended`, `exited`,
+`done`, `completed`, `killed`) or the live classification proves the process gone (a record that still says
+`running` then has `status` `unknown`, shown as "record not closed"); `running` when not ended and the status
+is `working` (including waiting on background work) or the lifecycle is `starting`; `idle` otherwise, such as
+waiting for input, at a usage limit, after a `done` or `blocked` signal, or with an unknown status. `status`
+and `status_source` are unchanged and serve as the note after the state word. Every count of sessions that
+`nogg api` returns is a count by `state`, and no reader counts lifecycle states of its own. A `running`
+session also carries `last_output`, the last line with words in it from the end of its log, plain text,
+redacted and scrubbed, at most 120 characters (null when there is none); it is read once per answer and
+shared by every client. `state` and `last_output` are an additive, minor change of the version 1 schemas;
+no existing field changed.
+
 `unmanaged` contains agents from this repository's workspace in the dedicated
 herdr namespace that have no session record. Each entry has `harness`, `status`,
 working-directory basename and a scrubbed terminal title. Other repositories'
@@ -130,6 +143,15 @@ text is another agent's and can still contain absolute paths and other
 host-specific text** that no pattern recognises; the Console shows it only to a
 logged-in operator.
 
+## loops
+
+`nogg api loops` lists the loop definitions that `nogg loop list` shows, as `data.loops`: `name`, `state`
+(`enabled`, `paused`, `suspended`, `disabled`, `unapproved`, `other-host` or a global pause), `schedule`
+("every 30m", "at 02:00, 14:00"), `mode` (`send` or `launch`), `target`, `last_run_at` (when the loop was
+last evaluated; null when never), `last_outcome` and `next_at` (the next slot, UTC; null when unreadable).
+It reads, never writes; a prompt, a host and every person stay out. A missing definitions file is an empty
+list. See `schemas/console-api/v1/loops.schema.json`.
+
 ## routing
 
 `nogg api routing` prints the data behind the Console's Settings area. It reads, never writes, and
@@ -149,9 +171,8 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
   `tier_overrides` entry in `.nogging/config.json` changed the table's value, else `table`. A cell
   whose model is overridden also carries `table_model`, the table's model; `table_effort` is the
   table's effort. Empty when the table is missing or invalid; the rest of the document is unaffected.
-- `sessions`: for each running session (`starting`, `running`, `idle`) its `name`, `harness`,
-  `model` (the recorded requested model), `tier` and `profile_label` (`FULL-ACCESS` when the
-  permission floor is lifted), straight from its record.
+- No session is listed here: the `sessions` part is gone (a minor change of the schema, version 1).
+  What a session uses is on its entry of `nogg api sessions` and `nogg api session`.
 - `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but
   `closed`, made by `nogg ticket settings`), each with its `id`, the requested `tier`, `agent`,
   `model` and `effort` (a value, `table` for the table default, or null when not changed),
@@ -245,6 +266,23 @@ for (at most 20; empty when it is closed or waits for nothing). The top-level `f
 Bead longest in progress since it started, or `null`). When the stages cannot be derived, `stages`
 is empty and the rest still answers. The fields that existed before keep their names and values;
 the schema does not require the new ones, so an earlier answer still validates.
+
+`order` is the order of work of the open changes (a change that is `done` is not in it). The plan
+lives in one Beads record (label `nogging:roadmap-plan`, metadata `nogg_roadmap`), which no list or
+count of the API includes and which stores no person. `order` has:
+
+- `version`: the plan record's version, `0` while no plan has been recorded;
+- `steps`: numbered from 1 with no gaps, each `{step, changes: [{name, placement}]}` where
+  `placement` is `recorded` or `suggested`. A recorded step is kept; a change without one is suggested
+  one step after the last change it depends on (step 1 when it depends on nothing);
+- `dependencies`: `{change, depends_on, evidence}`, derived on every read. A change depends on another
+  when one of its open Beads waits, by `blocks` edges, directly or through other open Beads, on an open
+  Bead of the other; a closed Bead does not count. `evidence` is the shortest such chain: `bead`
+  waits on `waits_on` (with `task` and `waits_on_task`) through the Beads in `via`;
+- `conflicts`: `{changes: [a, b], reason}` between two open changes, recorded with `nogg roadmap
+  conflict`;
+- `warnings`: one per recorded step that a dependency contradicts, with `change`, `waits_on`, both
+  steps, a `message` and the `evidence`. The step is never changed silently.
 
 ## attention
 
@@ -388,6 +426,36 @@ failed read is `beads_unavailable`. Schema `schemas/console-api/v1/graph.schema.
 
 A node carries no owner, assignee, creator, description or note, and its title passes the cleaning of
 the ticket answers below.
+
+## release
+
+`nogg api release` reports the facts of a release checklist (the Cockpit's "Release" page) and
+decides nothing: it never says a release is ready and offers no way to cut one. It runs no `git
+fetch`, no provider probe and no agent, changes nothing but the delivery cache file, and finishes
+within 8 seconds. Its only network use is the `gh` calls of the delivery verb: `develop_ci` is read
+from the same 60-second private cache, so the Delivery page, "Needs you" and this verb cause one
+fill. `data` has `pr_host`, `github_read_at` and `sections`, each `{"state": "ok", ...}` or
+`{"state": "unavailable", "error": "<code>"}` (`gh_unavailable` for `develop_ci`, else `source_error`);
+a failing source leaves only its own section unavailable and the verb exits 0:
+
+- `tag`: `tag` (the newest version tag by version, a release candidate before its final release, or
+  `null` when none exists), its `date`, and `commits` on local `develop` since it (merge commits left
+  out) with `feat`, `fix` and `other` counted by Conventional Commit type. No subject is returned;
+- `changelog`: the lines under `## [Unreleased]` in `CHANGELOG.md`: `lines` (at most 200, each
+  `{"kind": "heading" | "entry", "text": ...}`, a wrapped bullet joined into one entry, cleaned like
+  every ticket text, at most 400 characters, an e-mail address replaced), `entries` (the number of
+  entries) and `truncated`;
+- `archive`: `ready` (the active changes whose mapped Beads are all closed, the rule of `nogg doctor`,
+  read through `bd --readonly --sandbox`) and `total`;
+- `acceptance`: per active change in `openspec/changes/` (not the archive) `items` of `change`,
+  `state` and `report`: the newest `docs/acceptance/<date>-<change>.md` is `signed` when a
+  `Signed-off-by:` line has a value, else `unsigned`, and a change without a report is `none`; with
+  `total` and a count per state;
+- `develop_ci`: `ci`, `at`, `commit` and `runs`, as in `delivery`;
+- `sync`: `ahead` and `behind` of local `develop` against `origin/develop`, from local refs.
+
+The page derives each check's level and "N of M checks pass" from these facts. No author, owner,
+e-mail address or token is returned. Schema: `release.schema.json`.
 
 ## evidence
 

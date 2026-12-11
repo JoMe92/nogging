@@ -261,6 +261,18 @@ class BoardTests(unittest.TestCase):
         self.facts.lock = {"held": False, "session": "ignored"}
         self.assertEqual(view.tickets_data(self.facts.sources())["planning_lock"], {"held": False, "session": None})
 
+    def test_a_signalled_lead_still_up_counts_like_the_sessions_answer(self):
+        """Counts agree: the Board's live Lead and `nogg api sessions` use the one state, so a
+        Lead that process-wise is gone is not counted live, and one that is up is."""
+        self.assertEqual(view.tickets_data(self.facts.sources())["live_leads"], 1)
+        self.facts.records = [dict(lead("SPEC-e002"), state="running")]
+        src = self.facts.sources()
+        src.classify = lambda rec: {"state": "ended", "source": "none"}
+        self.assertEqual(view.tickets_data(src)["live_leads"], 0)
+        src.classify = lambda rec: {"state": "idle", "source": "event"}
+        self.assertEqual(view.tickets_data(src)["live_leads"], 1)
+        self.assertEqual(view.session_state_of(self.facts.records[0], src), "idle")
+
     def test_launch_settings_default_and_validate(self):
         data = view.tickets_data(self.facts.sources())
         self.assertEqual(data["settings"], {"max_leads": 5, "lead_access": "default", "planning_access": "default"})
@@ -694,7 +706,7 @@ class RoadmapTests(unittest.TestCase):
                          {"id": "TASK-BF-001", "done": True, "text": "Filters narrow the board.", "tier": "standard",
                           "security": True, "size": 750, "bead_id": "SPEC-e001", "bead_status": "closed"})
         earlier = json.loads((SCHEMAS / "examples" / "roadmap.json").read_text())
-        del earlier["data"]["flow"]
+        del earlier["data"]["flow"], earlier["data"]["order"]
         for entry in earlier["data"]["changes"]:
             for key in ("ready", "in_work", "blocked", "waiting", "closed"):
                 del entry[key]
@@ -702,6 +714,58 @@ class RoadmapTests(unittest.TestCase):
                 del item["ready"], item["blockers"]
         schema = json.loads((SCHEMAS / "roadmap.schema.json").read_text())
         self.assertTrue(helpers.validate_subset(earlier, schema, schema))
+
+
+class OrderTests(unittest.TestCase):
+    """TASK-CFG-002: `order` on the roadmap, and the plan record kept out of everything else."""
+
+    def plan_record(self):
+        return bead("SPEC-plan", labels=["nogging:roadmap-plan"], status="deferred", issue_type="chore",
+                    metadata={"nogg_roadmap": {"version": 3, "steps": {"released-one": 1, "board-filters": 2},
+                                               "conflicts": [{"a": "board-filters", "b": "released-one", "reason": "both rewrite the router"}],
+                                               "updated_at": "2026-12-10T10:00:00Z"}})
+
+    def test_the_roadmap_carries_the_order(self):
+        facts = Facts()
+        facts.beads.append(bead("SPEC-r009", labels=task("TASK-RL-009", "released-one"), deps=["SPEC-e003"]))
+        order = view.roadmap_data(facts.sources())["order"]
+        self.assertEqual(order["version"], 0)
+        self.assertEqual([[c["name"] for c in step["changes"]] for step in order["steps"]], [["board-filters"], ["released-one"]])
+        self.assertEqual(order["dependencies"][0]["change"], "released-one")
+        self.assertEqual(order["dependencies"][0]["evidence"]["bead"], "SPEC-r009")
+        self.assertEqual(order["dependencies"][0]["evidence"]["waits_on"], "SPEC-e003")
+        self.assertEqual(order["dependencies"][0]["evidence"]["waits_on_task"], "TASK-BF-003")
+        self.assertNotIn("released-two", str(order["steps"]), "a done change leaves the chart")
+
+    def test_the_recorded_plan_and_its_conflicts_are_shown(self):
+        facts = Facts()
+        facts.beads.append(self.plan_record())
+        order = view.roadmap_data(facts.sources())["order"]
+        self.assertEqual(order["version"], 3)
+        self.assertEqual([[(c["name"], c["placement"]) for c in step["changes"]] for step in order["steps"]],
+                         [[("released-one", "recorded")], [("board-filters", "recorded")]])
+        self.assertEqual(order["conflicts"], [{"changes": ["board-filters", "released-one"], "reason": "both rewrite the router"}])
+
+    def test_the_plan_record_is_not_on_the_board_or_in_a_count(self):
+        facts = Facts()
+        without = (view.tickets_data(facts.sources()), view.roadmap_data(facts.sources()))
+        facts.beads.append(self.plan_record())
+        facts.ready.append("SPEC-plan")
+        board, roadmap = view.tickets_data(facts.sources()), view.roadmap_data(facts.sources())
+        self.assertNotIn("SPEC-plan", json.dumps(board))
+        self.assertEqual(board, without[0])
+        self.assertEqual(roadmap["changes"], without[1]["changes"])
+        self.assertEqual(roadmap["flow"], without[1]["flow"])
+        self.assertEqual(view.build_graph(facts.beads, facts.ready).beads.get("SPEC-plan"), None)
+
+    def test_a_reason_passes_the_redaction(self):
+        facts = Facts()
+        record = self.plan_record()
+        record["metadata"]["nogg_roadmap"]["conflicts"][0]["reason"] = "ask someone@example.org about it"
+        facts.beads.append(record)
+        text = json.dumps(view.roadmap_data(facts.sources())["order"])
+        self.assertNotIn("someone@example.org", text)
+        self.assertIn("<address>", text)
 
 
 class ExampleTests(unittest.TestCase):

@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api release",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "pr_host",
+        "github_read_at",
+        "sections"
+      ],
+      "properties": {
+        "pr_host": {
+          "type": "string"
+        },
+        "github_read_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sections": {
+          "type": "object",
+          "required": [
+            "tag",
+            "changelog",
+            "archive",
+            "acceptance",
+            "develop_ci",
+            "sync"
+          ],
+          "properties": {
+            "tag": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "tag",
+                    "date",
+                    "commits",
+                    "feat",
+                    "fix",
+                    "other"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "tag": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "date": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "commits": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "feat": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fix": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "other": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "changelog": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "entries",
+                    "truncated",
+                    "lines"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "entries": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "maxItems": 200,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "text"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "heading",
+                              "entry"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "archive": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "total",
+                    "ready"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "ready": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "acceptance": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "total",
+                    "none",
+                    "unsigned",
+                    "signed",
+                    "items"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "none": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "unsigned": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "signed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "change",
+                          "state",
+                          "report"
+                        ],
+                        "properties": {
+                          "change": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "enum": [
+                              "none",
+                              "unsigned",
+                              "signed"
+                            ]
+                          },
+                          "report": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "develop_ci": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "ci",
+                    "at",
+                    "commit",
+                    "runs"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "ci": {
+                      "enum": [
+                        "passing",
+                        "failing",
+                        "pending",
+                        "none",
+                        "unknown"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runs": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "sync": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "ahead",
+                    "behind"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "ahead": {
+                      "type": "integer"
+                    },
+                    "behind": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  }
+}

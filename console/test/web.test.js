@@ -9,12 +9,12 @@ test('the routing table', () => {
   assert.deepEqual(parseRoute('#'), { view: 'cockpit', params: { page: 'today' } });
   assert.deepEqual(parseRoute('#/'), { view: 'cockpit', params: { page: 'today' } });
   assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
-  assert.deepEqual(parseRoute('#/overview'), { view: 'overview', params: {} });
+  assert.deepEqual(parseRoute('#/overview'), { view: 'agents', params: {} });
+  assert.deepEqual(parseRoute('#/agents'), { view: 'agents', params: {} });
   assert.deepEqual(parseRoute('#/settings'), { view: 'settings', params: { page: 'models' } });
   assert.deepEqual(parseRoute('#/settings/models'), { view: 'settings', params: { page: 'models' } });
   assert.deepEqual(parseRoute('#/settings/routing'), { view: 'settings', params: { page: 'routing' } });
   assert.deepEqual(parseRoute('#/settings/defaults'), { view: 'settings', params: { page: 'defaults' } });
-  assert.deepEqual(parseRoute('#/agents'), { view: 'settings', params: { page: 'routing' } }, 'the old address shows Routing');
   assert.deepEqual(parseRoute('#/session/sf-lead-spec-8s54-20261208t1'), { view: 'session', params: { name: 'sf-lead-spec-8s54-20261208t1' } });
   assert.deepEqual(parseRoute('#/board'), { view: 'board', params: {} });
   assert.deepEqual(parseRoute('#/roadmap'), { view: 'roadmap', params: {} });
@@ -33,14 +33,14 @@ test('an unknown or unsafe address is not found', () => {
   }
 });
 
-test('the navigation names Cockpit, Overview, Board, Roadmap, Graph and Settings', () => {
-  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'overview', 'board', 'roadmap', 'graph', 'settings']);
+test('the navigation names Cockpit, Agents, Board, Roadmap, Graph and Settings', () => {
+  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'agents', 'board', 'roadmap', 'graph', 'settings']);
   for (const entry of NAV) assert.equal(parseRoute(entry.href).view, entry.view);
 });
 
 test('the navigation marks Settings current on every Settings route', () => {
   const settings = NAV.find((entry) => entry.view === 'settings');
-  for (const hash of ['#/settings', '#/settings/models', '#/settings/routing', '#/settings/defaults', '#/agents']) {
+  for (const hash of ['#/settings', '#/settings/models', '#/settings/routing', '#/settings/defaults']) {
     assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute(hash))), [settings], hash);
   }
   assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/board'))).map((entry) => entry.view), ['board']);

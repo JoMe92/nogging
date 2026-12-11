@@ -97,7 +97,7 @@ def session_items(src: AttentionSources) -> list[dict[str, Any]]:
     now = src.now().astimezone(timezone.utc)
     items = []
     for rec in tk._records(base):
-        live = rec.get("state") in tk.ACTIVE_STATES
+        live = tk.record_open(rec)
         if not live:
             ended = tk._parse_time(rec.get("ended_at"))
             if ended is None or now - ended > RECENT:

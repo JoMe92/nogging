@@ -1,8 +1,8 @@
 // The hash router. A view registers itself under a name with registerView(); the router maps
 // the location's fragment to a view name and its parameters and asks that view to render.
 //   #/              cockpit {page: today}   #/cockpit[/<page>]   cockpit {page} (today, delivery)
-//   #/overview      overview        #/settings[/<page>]   settings {page}
-//   #/agents        settings {page: routing}
+//   #/agents        agents          #/settings[/<page>]   settings {page}
+//   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
 //   #/board         board           #/roadmap       roadmap
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
@@ -12,14 +12,14 @@
 /** The navigation entries of the shell, in order. */
 export const NAV = Object.freeze([
   { view: 'cockpit', label: 'Cockpit', href: '#/cockpit' },
-  { view: 'overview', label: 'Overview', href: '#/overview' },
+  { view: 'agents', label: 'Agents', href: '#/agents' },
   { view: 'board', label: 'Board', href: '#/board' },
   { view: 'roadmap', label: 'Roadmap', href: '#/roadmap' },
   { view: 'graph', label: 'Graph', href: '#/graph' },
   { view: 'settings', label: 'Settings', href: '#/settings' },
 ]);
 
-/** The Settings sub-pages; `#/settings` shows the first. `#/agents`, the old address, shows Routing. */
+/** The Settings sub-pages; `#/settings` shows the first. */
 const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
 
 /**
@@ -32,6 +32,7 @@ export const COCKPIT_PAGES = Object.freeze([
   { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' },
   { page: 'discoveries', label: 'Discoveries', href: '#/cockpit/discoveries' },
   { page: 'usage', label: 'Usage', href: '#/cockpit/usage' },
+  { page: 'release', label: 'Release', href: '#/cockpit/release' },
 ]);
 
 /** Whether a navigation entry is the current one: Settings is current on every Settings route. */
@@ -61,12 +62,11 @@ export function parseRoute(hash) {
   if (fragment.startsWith('login=') || fragment === '/login') return { view: 'login', params: {} };
   const path = fragment.split('?', 1)[0];
   if (path === '' || path === '/' || path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
-  if (path === '/overview') return { view: 'overview', params: {} };
+  if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
   if (/^\/cockpit\/[^/]+$/.test(path)) {
     const known = COCKPIT_PAGES.find((entry) => entry.href === `#${path}`);
     return known ? { view: 'cockpit', params: { page: known.page } } : { view: 'not-found', params: { path } };
   }
-  if (path === '/agents') return { view: 'settings', params: { page: 'routing' } };
   if (path === '/settings') return { view: 'settings', params: { page: 'models' } };
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };

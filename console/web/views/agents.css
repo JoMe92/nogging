@@ -1,4 +1,4 @@
-/* The overview: layout only. Groups of cards, one column on a phone, more columns when there is room.
+/* The Agents page: layout only. Groups of cards, one column on a phone, more columns when there is room.
    Cards, chips, badges, the notice and the states are the shared components (css/components.css). */
 
 .freshness { margin: 0 0 var(--space-4); color: var(--text-2); font-size: var(--type-2); }
@@ -22,6 +22,7 @@
 .card-name { font-weight: var(--weight-bold); overflow-wrap: anywhere; }
 a.card-name { display: inline-block; min-height: var(--target); line-height: var(--target); }
 .card-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: var(--weight-medium); }
+.card-output { font-family: var(--font-mono); font-size: var(--type-1); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-model, .card-facts { color: var(--text-2); font-size: var(--type-2); }
 .card-children { margin-top: var(--space-3); display: grid; gap: var(--space-2); }
 .card-children-title { color: var(--text-2); font-size: var(--type-1); text-transform: uppercase; }
@@ -32,3 +33,5 @@ a.card-name { display: inline-block; min-height: var(--target); line-height: var
 
 @media (min-width: 640px) { .cards { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+
+.group-ended-count { color: var(--text-2); font-size: var(--type-2); font-weight: var(--weight-regular, 400); }

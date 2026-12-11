@@ -91,8 +91,8 @@ test('Empty, loading and failed read the same everywhere: an empty Settings sub-
   assert.ok(findAll(empty.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length === 1, 'the models page is empty in the shared way');
   assert.match(textOf(empty.flat(Infinity)), /The model table is not available here\. It is read from nogg models; the Console shows nothing it cannot read\./);
   const routing = settingsNodes('routing', answer({ ...EXAMPLE.data, roles: [], sessions: [] }), NOW);
-  assert.equal(findAll(routing.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length, 2, 'no routing order and no running session');
-  assert.match(textOf(routing.flat(Infinity)), /No session is running\. A session appears here with the model and tier its record holds\./);
+  assert.equal(findAll(routing.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length, 1, 'no routing order, and no session section at all');
+  assert.doesNotMatch(textOf(routing.flat(Infinity)), /session/i, 'Settings lists no session');
   const failed = settingsNodes('models', { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } }, NOW);
   assert.ok(hasClass(failed[0], 'ds-state-error'));
   assert.equal(failed[0].getAttribute('role'), 'alert');
@@ -139,9 +139,9 @@ test('The two stylesheets keep layout only and are off the not-yet-moved list', 
 test('[SPEC-2ptg] The Routing page returns flat nodes, so append never stringifies a nested array', () => {
   const nodes = settingsNodes('routing', answer(EXAMPLE.data), NOW);
   assert.ok(nodes.every((node) => !Array.isArray(node)), 'every node is a node, not an array of nodes');
-  assert.equal(nodes.length, 3, 'freshness line plus the two routing sections');
+  assert.equal(nodes.length, 2, 'freshness line plus the routing section');
   const text = textOf(nodes);
   assert.ok(!text.includes('[object'), 'no node is stringified');
   assert.match(text, /Routing order/);
-  assert.match(text, /What each running session uses/);
+  assert.doesNotMatch(text, /running session/);
 });
