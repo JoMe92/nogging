@@ -82,3 +82,63 @@ test('the ticket page has no control that edits a Bead', () => {
   for (const node of [...ticketNodes(ticket), card(ticket)]) walk(node, (n) => found.push(n.tag));
   for (const control of ['button', 'input', 'select', 'textarea', 'form']) assert.ok(!found.includes(control), control);
 });
+
+// A routine ticket (a bug, a chore, a task such as preparing a release) is worked without an
+// OpenSpec change. With no change linked and no planner, its plan, release and results sections
+// say no change is needed instead of reading as an unplanned ticket, and "Hand to planner" is a
+// secondary action. A feature, or a routine ticket a planner has already worked on, keeps the
+// texts that wait for a change.
+const unplanned = (type, extra = {}, plan = {}) => ({
+  ...ticket, title: 'Prepare a release', type, stage: 'none', labels: [], description: '', notes: '', parent_ticket: null,
+  dependencies: [], plan: { change: null, on_develop: false, plan_commit: null, tasks: [], planners: [], release: null, ...plan },
+  progress: { beads: [] }, review: { rounds: [] }, results: { beads: [] }, ...extra,
+});
+const sectionText = (nodes, marker) => {
+  const section = nodes.find((node) => marker in node.attrs);
+  assert.ok(section, `the ${marker} section is shown`);
+  return texts([section]).join('');
+};
+const buttonsOf = (nodes) => {
+  const found = [];
+  for (const node of nodes) walk(node, (n) => n.tag === 'button' && found.push(n));
+  return found;
+};
+const WAITING = ['No change is linked yet', 'Nothing to release until a change is linked', 'No results until a change is linked',
+  'No planner has worked on this ticket yet'];
+
+test('a routine ticket with no change says it needs none and offers the planner only as a secondary action', () => {
+  for (const type of ['bug', 'chore', 'task']) {
+    const nodes = ticketNodes(unplanned(type), { onHandToPlanner: () => {} });
+    const all = texts(nodes).join('');
+    for (const waiting of WAITING) assert.ok(!all.includes(waiting), `${type}: no "${waiting}"`);
+    assert.match(sectionText(nodes, 'data-plan'), /No change needed for a routine ticket/, type);
+    assert.match(sectionText(nodes, 'data-release'), /No change needed, so there is nothing to release/, type);
+    assert.match(sectionText(nodes, 'data-results'), /No change needed, so there are no Lead results/, type);
+    const hands = buttonsOf(nodes);
+    assert.equal(hands.length, 1, type);
+    assert.equal(hands[0].attrs['data-action'], 'ticket.plan', type);
+    assert.match(hands[0].attrs.class, /\bds-btn-secondary\b/, type);
+    assert.deepEqual(hands[0].listeners, ['click'], type);
+  }
+  // Closed, it still needs no change and offers nothing.
+  const closed = ticketNodes(unplanned('bug', { status: 'closed', stage: 'done' }));
+  assert.match(sectionText(closed, 'data-plan'), /No change needed for a routine ticket/);
+  assert.equal(buttonsOf(closed).length, 0);
+});
+
+test('a feature ticket, or a routine one a planner worked on, still waits for a change', () => {
+  for (const type of ['feature', 'epic', null]) {
+    const nodes = ticketNodes(unplanned(type), { onHandToPlanner: () => {} });
+    const all = texts(nodes).join('');
+    for (const waiting of WAITING) assert.ok(all.includes(waiting), `${type}: "${waiting}"`);
+    assert.ok(!all.includes('No change needed'), String(type));
+    assert.match(buttonsOf(nodes)[0].attrs.class, /\bds-btn-primary\b/, String(type));
+  }
+  const planner = { name: 'sf-planning-ticket-spec-ab12-tmux', role: 'planning', status: 'stopped', lifecycle_state: 'stopped',
+    started_at: '2026-12-11T09:00:00Z', ended_at: '2026-12-11T10:00:00Z' };
+  const handed = ticketNodes(unplanned('bug', { stage: 'planner-ended' }, { planners: [planner] }), { onHandToPlanner: () => {} });
+  assert.match(sectionText(handed, 'data-plan'), /No change is linked yet/);
+  assert.match(sectionText(handed, 'data-plan'), /sf-planning-ticket-spec-ab12-tmux/);
+  assert.ok(!texts(handed).join('').includes('No change needed'));
+  assert.match(buttonsOf(handed)[0].attrs.class, /\bds-btn-primary\b/);
+});
