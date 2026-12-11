@@ -57,6 +57,19 @@ whose lifecycle state is `running`, `starting` or `idle` is never `done` from it
 for example when its backend does not answer; without a fresh `done` signal it shows its live
 status, or `unknown` with source `record`.
 
+Every entry carries `state`, one of `running`, `idle` or `ended`, from one rule (`console_api.session_state`):
+`ended` when the record has an end time, its lifecycle is terminal (`stopped`, `failed`, `ended`, `exited`,
+`done`, `completed`, `killed`) or the live classification proves the process gone (a record that still says
+`running` then has `status` `unknown`, shown as "record not closed"); `running` when not ended and the status
+is `working` (including waiting on background work) or the lifecycle is `starting`; `idle` otherwise, such as
+waiting for input, at a usage limit, after a `done` or `blocked` signal, or with an unknown status. `status`
+and `status_source` are unchanged and serve as the note after the state word. Every count of sessions that
+`nogg api` returns is a count by `state`, and no reader counts lifecycle states of its own. A `running`
+session also carries `last_output`, the last line with words in it from the end of its log, plain text,
+redacted and scrubbed, at most 120 characters (null when there is none); it is read once per answer and
+shared by every client. `state` and `last_output` are an additive, minor change of the version 1 schemas;
+no existing field changed.
+
 `unmanaged` contains agents from this repository's workspace in the dedicated
 herdr namespace that have no session record. Each entry has `harness`, `status`,
 working-directory basename and a scrubbed terminal title. Other repositories'
@@ -130,6 +143,15 @@ text is another agent's and can still contain absolute paths and other
 host-specific text** that no pattern recognises; the Console shows it only to a
 logged-in operator.
 
+## loops
+
+`nogg api loops` lists the loop definitions that `nogg loop list` shows, as `data.loops`: `name`, `state`
+(`enabled`, `paused`, `suspended`, `disabled`, `unapproved`, `other-host` or a global pause), `schedule`
+("every 30m", "at 02:00, 14:00"), `mode` (`send` or `launch`), `target`, `last_run_at` (when the loop was
+last evaluated; null when never), `last_outcome` and `next_at` (the next slot, UTC; null when unreadable).
+It reads, never writes; a prompt, a host and every person stay out. A missing definitions file is an empty
+list. See `schemas/console-api/v1/loops.schema.json`.
+
 ## routing
 
 `nogg api routing` prints the data behind the Console's Settings area. It reads, never writes, and
@@ -149,9 +171,8 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
   `tier_overrides` entry in `.nogging/config.json` changed the table's value, else `table`. A cell
   whose model is overridden also carries `table_model`, the table's model; `table_effort` is the
   table's effort. Empty when the table is missing or invalid; the rest of the document is unaffected.
-- `sessions`: for each running session (`starting`, `running`, `idle`) its `name`, `harness`,
-  `model` (the recorded requested model), `tier` and `profile_label` (`FULL-ACCESS` when the
-  permission floor is lifted), straight from its record.
+- No session is listed here: the `sessions` part is gone (a minor change of the schema, version 1).
+  What a session uses is on its entry of `nogg api sessions` and `nogg api session`.
 - `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but
   `closed`, made by `nogg ticket settings`), each with its `id`, the requested `tier`, `agent`,
   `model` and `effort` (a value, `table` for the table default, or null when not changed),

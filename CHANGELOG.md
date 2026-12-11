@@ -11,6 +11,14 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- Every session has one state, `running`, `idle` or `ended`, from one rule: `nogg api sessions`,
+  `session` and `watch` carry `state` (and a running session a `last_output` line), the Board's live
+  Lead count uses it, and `status` stays as the note ("idle · signalled done"). The Console's
+  Overview becomes the **Agents** page at `#/agents` (`#/overview` still opens it): the only page that
+  lists and counts sessions, with group counts like "3 running · 4 idle" and ended sessions apart. Its
+  Loops group shows the loop definitions with their last and next run (new `nogg api loops`).
+  Settings › Routing lists no session and `nogg api routing` drops its `sessions` part. The session
+  page's lifecycle list is a fixed-height scrollable pane. (SPEC-q6uc)
 - The Product Owner requests a model or effort change for one tier and harness from the
   Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
   value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
