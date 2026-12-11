@@ -220,13 +220,18 @@ linked change, each with
   `PR #<n>`, else the last `PR #<n>` in the Bead's notes), `url` (only an `https://` address with a
   host, else `null`), `state` (`open`, `draft`, `merged`, `closed` or `unknown`) and `ci`
   (`passing`, `failing`, `pending`, `none` or `unknown`). They come from one `gh pr view <n> --json
-  url,state,isDraft,statusCheckRollup` per pull request with a 10-second timeout (all of one read
-  within 20 seconds), cached for 120 seconds under `$XDG_CACHE_HOME/nogging/console-pr/`; a
+  url,state,isDraft,statusCheckRollup` per pull request with a 10-second timeout, at most four at
+  a time, and all of one read within 6 seconds (a call that would start later is `unknown`), so the
+  read stays well inside the Console's 20-second limit; answers, failures included, are cached for
+  120 seconds under `$XDG_CACHE_HOME/nogging/console-pr/<checkout key>/`; a
   missing `gh`, a failing call or no network gives `url: null`, `state` and `ci` `unknown`, and
   never an error;
 - `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
   stored;
 - `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name).
+
+A time in the manifest that is not a plain UTC timestamp reads as `null`; no other manifest field
+reaches an answer.
 
 The cache directory is the only place these verbs write.
 

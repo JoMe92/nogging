@@ -420,8 +420,8 @@ per Bead of the change:
   `rel="noopener noreferrer"`) and shows its state (open, draft, merged, closed) and its CI state
   (passing, failing, running, no checks). Without `gh`, without network or when the call fails, the
   number shows without a link and the CI state reads *unknown*; the ticket still loads. `nogg`
-  asks `gh pr view` once per pull request with a 10-second timeout and keeps the answer for 120
-  seconds, so a Refresh does not ask again within that time.
+  asks `gh pr view` once per pull request, at most four at a time and all within 6 seconds, and
+  keeps each answer for 120 seconds, so a Refresh does not ask again within that time.
 - **Summary**: the text the Lead stored with `nogg evidence add --summary-file`, scrubbed like every
   ticket text and shown as text with its line breaks.
 - **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
@@ -441,8 +441,8 @@ A screenshot reaches only a logged-in browser: `GET /api/v1/evidence/<bead>/<sha
 the session check (no session cookie: 401, no image bytes), checks the Bead id and the hash against
 their patterns before any process starts, asks `nogg api evidence`, checks the bytes once more by
 their magic bytes and answers with a `Content-Type` fixed from that check, `X-Content-Type-Options:
-nosniff`, `Content-Security-Policy: sandbox`, `Content-Disposition: inline` and `Cache-Control:
-no-store`. At most two screenshot reads run at once; further ones are told to try again.
+nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`,
+`Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again.
 
 ## Security
 

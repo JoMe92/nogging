@@ -50,9 +50,9 @@ after(async () => {
   for (const cleanup of cleanups) await cleanup();
 });
 
-async function start(sessionCheck) {
-  const made = makeRoot({});
-  const nogg = createNoggClient({ root: made.root, env: stubEnv() });
+async function start(sessionCheck, stub = {}, limits = {}) {
+  const made = makeRoot(stub);
+  const nogg = createNoggClient({ root: made.root, env: stubEnv(), ...limits });
   const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, deps: { nogg }, ...(sessionCheck ? { sessionCheck } : {}) });
   const bound = await server.listen();
   cleanups.push(async () => {
@@ -85,7 +85,8 @@ test('A screenshot is served with a fixed type', async () => {
   assert.equal(answer.status, 200);
   assert.equal(answer.headers['content-type'], 'image/png');
   assert.equal(answer.headers['x-content-type-options'], 'nosniff');
-  assert.equal(answer.headers['content-security-policy'], 'sandbox');
+  assert.match(answer.headers['content-security-policy'], /^sandbox(;|$)/);
+  assert.match(answer.headers['content-security-policy'], /default-src 'none'/);
   assert.equal(answer.headers['cache-control'], 'no-store');
   assert.deepEqual(answer.body, PNG);
   assert.deepEqual(calls(), [`api evidence SPEC-e001 ${SHA}`]);
@@ -95,4 +96,19 @@ test('A screenshot is served with a fixed type', async () => {
   assert.equal((await get('/api/v1/evidence/SPEC-e001/manifest.json')).status, 404);
   assert.equal((await get('/api/v1/evidence/..%2F..%2Fetc/passwd')).status, 400);
   assert.equal(calls().length, 1);
+});
+
+test('At most two screenshot reads run at once', async () => {
+  const { get, calls } = await start({ check: () => ({ ok: true, session: { id: 'test-session' } }) },
+    { evidence: { hang: true } }, { timeoutMs: 1500, killGraceMs: 100, drainMs: 100 });
+  const path = `/api/v1/evidence/SPEC-e001/${SHA}`;
+  const held = [get(path), get(path)];
+  // Wait until both reads have started their process (each appends to calls.log first).
+  for (let i = 0; i < 200 && calls().length < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls().length, 2);
+  const third = await get(path);
+  assert.equal(third.status, 429);
+  assert.equal(third.headers['retry-after'], '1');
+  assert.equal(calls().length, 2, 'the third read started no process');
+  assert.deepEqual((await Promise.all(held)).map((answer) => answer.status), [502, 502]);
 });

@@ -95,7 +95,8 @@ export default {
         'Content-Type': image.type,
         'Content-Length': String(image.bytes.length),
         'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': 'sandbox',
+        // `sandbox` first, as the spec names it; the rest keeps the base policy's refusals.
+        'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
         'Content-Disposition': 'inline',
         'Cache-Control': 'no-store',
       });
