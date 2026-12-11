@@ -30,17 +30,19 @@ export function confirmationText(title, lines) {
 /**
  * Confirm, send and follow one action.
  * @param {{name: string, ticket?: string | null, planCommit?: string | null, fields?: object,
- *          confirm?: boolean, title?: string, lines?: string[]}} request
+ *          key?: string | null, confirm?: boolean, title?: string, lines?: string[]}} request
+ *   `key` reuses an idempotency key (a retry of the same form); without it each call makes one
  * @param {ActionDeps} deps
  * @returns {Promise<{state: 'cancelled'} | {state: 'error', code: string, message: string} | object>}
  *   the ended action (`done`, `refused` or `failed`), or why nothing ended
  */
-export async function runAction({ name, ticket = null, planCommit = null, fields = {}, confirm = true, title = '', lines = [] }, deps) {
+export async function runAction({ name, ticket = null, planCommit = null, fields = {}, key = null, confirm = true, title = '', lines = [] },
+  deps) {
   if (confirm && !deps.confirm(confirmationText(title, lines))) return { state: 'cancelled' };
   const tokenAnswer = await deps.fetch('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
   if (tokenAnswer.status !== 200) return errorOf(tokenAnswer, 'no_token');
   const { token } = await tokenAnswer.json();
-  const body = { ...fields, ...(ticket ? { ticket } : {}), idempotency_key: deps.randomUUID().toLowerCase(),
+  const body = { ...fields, ...(ticket ? { ticket } : {}), idempotency_key: (key ?? deps.randomUUID()).toLowerCase(),
     ...(planCommit ? { plan_commit: planCommit } : {}) };
   const posted = await deps.fetch(`/api/v1/actions/${encodeURIComponent(name)}`, {
     method: 'POST',

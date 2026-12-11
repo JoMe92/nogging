@@ -248,6 +248,15 @@ test('An action without a CSRF token is refused', async () => {
   const crossSite = await call('POST', '/api/v1/actions/ticket.plan', { body: JSON.stringify({ ticket: 'SPEC-ab12', idempotency_key: KEY }),
     headers: { Origin: 'https://evil.example', 'X-Nogg-Csrf': valid } });
   assert.equal(crossSite.status, 403);
+  // A create is refused the same way, without and with a wrong token, and across sites.
+  for (const headers of [{}, { 'X-Nogg-Csrf': `${valid}x` }]) {
+    const answer = await post('ticket.create', { title: 'Dark mode', idempotency_key: KEY }, headers);
+    assert.equal(answer.status, 403, JSON.stringify(headers));
+    assert.equal(JSON.parse(answer.body).error.code, 'csrf_required');
+  }
+  const crossSiteCreate = await call('POST', '/api/v1/actions/ticket.create', { body: JSON.stringify({ title: 'x', idempotency_key: KEY }),
+    headers: { Origin: 'https://evil.example', 'X-Nogg-Csrf': valid } });
+  assert.equal(crossSiteCreate.status, 403);
   assert.deepEqual(ticketCalls(), [], 'no process starts');
 });
 

@@ -20,6 +20,8 @@ export const DEFAULTS = Object.freeze({ title: '', description: '', type: 'task'
 const TITLE_BAD = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 // eslint-disable-next-line no-control-regex
 const DESCRIPTION_BAD = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
+/** Format characters (bidi overrides and isolates, zero-width marks, the byte-order mark). */
+export const INVISIBLE = /\p{Cf}/u;
 
 const bytes = (text) => new TextEncoder().encode(text).length;
 
@@ -38,10 +40,12 @@ export function formFacts(values) {
   if (titleChars === 0) problems.title = 'A title is needed.';
   else if (/[\r\n]/.test(title)) problems.title = 'A title is one line.';
   else if (TITLE_BAD.test(title)) problems.title = 'A title holds no control character.';
+  else if (INVISIBLE.test(title)) problems.title = 'A title holds no invisible formatting character.';
   else if (titleChars > TITLE_MAX_CHARS) problems.title = `A title is at most ${TITLE_MAX_CHARS} characters.`;
   const descriptionBytes = bytes(description);
   if (descriptionBytes > DESCRIPTION_MAX_BYTES) problems.description = 'A description is at most 8 KiB.';
   else if (DESCRIPTION_BAD.test(description)) problems.description = 'Only line breaks and tabs are allowed as control characters.';
+  else if (INVISIBLE.test(description)) problems.description = 'A description holds no invisible formatting character.';
   if (!TYPES.includes(type)) problems.type = 'Pick a type.';
   if (!Number.isInteger(priority) || priority < 0 || priority > 4) problems.priority = 'Pick a priority.';
   return {
@@ -62,6 +66,33 @@ export function createFields(values) {
   const description = String(values.description ?? '');
   if (description.trim()) fields.description = description;
   return fields;
+}
+
+/**
+ * The idempotency key of one form's create: the same key while the Product Owner retries the
+ * same fields, so a retry after a lost answer finds the ticket already made instead of making a
+ * second one; a new key once the fields change or a create succeeded.
+ * @param {() => string} randomUUID
+ */
+export function createKeys(randomUUID) {
+  let key = null;
+  let sent = null;
+  return {
+    /** The key for these fields. */
+    keyFor(fields) {
+      const text = JSON.stringify(fields);
+      if (key === null || sent !== text) {
+        key = randomUUID().toLowerCase();
+        sent = text;
+      }
+      return key;
+    },
+    /** Forget the key after a success: the next ticket is a new act. */
+    done() {
+      key = null;
+      sent = null;
+    },
+  };
 }
 
 /** The id of the ticket a finished create names, or '' (the view then opens its detail). */

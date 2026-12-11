@@ -196,8 +196,8 @@ earlier `nogg:change:` label and notes who linked.
 idempotency key come from the grant, and a flag that is also given must equal the grant's
 (`bad_grant` otherwise); at a terminal they come from the flags. The title is 1 to 200
 characters after trimming on one line with no control character; the description (from
-`--description-file`) is at most 8 KiB of UTF-8 with no control character except line feed and
-tab; `--type` is `feature`, `bug`, `task` (default), `chore` or `epic`; `--priority` is 0 to 4
+`--description-file`, a regular file) is at most 8 KiB of UTF-8 with no control character except
+line feed and tab; neither holds an invisible format character (Unicode category Cf); `--type` is `feature`, `bug`, `task` (default), `chore` or `epic`; `--priority` is 0 to 4
 (default 2). A field that breaks a rule answers `bad_field` naming the `field`, and nothing is
 written. When a ticket already carries the metadata `nogg_create_key` equal to the key, the
 answer is `{"outcome": "existing", "ticket": <id>}` and nothing is created; otherwise it runs
@@ -205,7 +205,9 @@ answer is `{"outcome": "existing", "ticket": <id>}` and nothing is created; othe
 {"nogg_create_key": "<key>"} --actor nogg-console|nogg-operator --silent`, notes "created from
 the Console" (or "by the operator") on the new ticket and answers `{"outcome": "created",
 "ticket": <id>, "note": "done"|"failed"}`. Without `--key` an operator's call makes its own key,
-so it is not repeated. One create runs at a time per checkout (a second answers `busy`). See
+so it is not repeated. One create runs at a time per checkout (a second answers `busy`). When
+Beads refuses a write, the answer is `beads_unavailable` with the fixed message "Beads refused the
+write", never Beads' own output. See
 [Console](console.md#creating-a-ticket).
 
 Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for

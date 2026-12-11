@@ -397,10 +397,17 @@ characters and bytes it will send; "Create" stays disabled until every field is 
 limit and while the action runs:
 
 - title: 1 to 200 characters after trimming, one line, no control character;
-- description: optional, at most 8 KiB of UTF-8, no control character except line feed and tab.
+- description: optional, at most 8 KiB of UTF-8, no control character except line feed and tab;
+- neither holds an invisible format character (a bidi override or isolate, a zero-width mark or
+  the byte-order mark), which could hide or reorder what a reader sees.
 
 Text that breaks a rule is refused, never rewritten. A create starts no agent, so it needs no
-further confirmation. When it is done, the Board opens the new ticket's detail view.
+further confirmation. When it is done, the Board opens the new ticket's detail view. If an
+attempt fails without a verdict (a timeout, a lost answer), pressing "Create" again with the
+same fields sends the same idempotency key, so a ticket the first attempt made is found rather
+than made twice; changing a field, or a successful create, starts a new key. The Console lets a
+key whose action `failed` start again; a `done` or `refused` action keeps its key for ten
+minutes.
 
 `nogg ticket create` makes one **human ticket**: `bd create` with no label (it can never carry an
 `openspec:` label), the title as one argument (`--title=<title>`, so a title that starts with `-`

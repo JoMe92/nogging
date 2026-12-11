@@ -13,7 +13,7 @@ import {
 import { readJson, freshnessText } from '../ticket-read.js';
 import { browserDeps, runAction } from '../actions.js';
 import {
-  DEFAULTS, PRIORITIES, TYPES, createFields, createProgress, createdTicket, formFacts,
+  DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts,
 } from '../ticket-create.js';
 
 export const POLL_MS = 30_000;
@@ -124,6 +124,7 @@ export function newTicketForm({ isClosed, onCreated }) {
   const create = el('button', { type: 'submit', class: 'detail-refresh new-ticket-create' }, 'Create');
   const cancel = el('button', { type: 'button', class: 'detail-refresh' }, 'Cancel');
   let running = false;
+  const keys = createKeys(() => globalThis.crypto.randomUUID());
   const values = () => ({ title: title.value, description: description.value, type: type.value, priority: Number(priority.value) });
   const check = () => {
     const facts = formFacts(values());
@@ -155,7 +156,8 @@ export function newTicketForm({ isClosed, onCreated }) {
     if (running || !check().ready) return;
     running = true;
     create.disabled = true;
-    const ended = await runAction({ name: 'ticket.create', fields: createFields(values()), confirm: false },
+    const fields = createFields(values());
+    const ended = await runAction({ name: 'ticket.create', fields, key: keys.keyFor(fields), confirm: false },
       browserDeps((action) => {
         if (!isClosed()) status.textContent = createProgress(action);
       }));
@@ -164,7 +166,10 @@ export function newTicketForm({ isClosed, onCreated }) {
     status.textContent = createProgress(ended);
     check();
     const id = createdTicket(ended);
-    if (id) onCreated(id);
+    if (id) {
+      keys.done();
+      onCreated(id);
+    }
   });
   check();
   return { toggle, form };

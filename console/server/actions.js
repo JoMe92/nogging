@@ -9,7 +9,9 @@
 // - a registry of named handlers: `ticket.plan`, `ticket.release` and `ticket.create`; the
 //   act's own fields (`params`) travel to nogg only inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
-//   action and calls nothing;
+//   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
+//   answer); then the key starts it again, and the nogg verb's own idempotency (a create's
+//   `nogg_create_key`) keeps the retry from doing the act twice;
 // - at most one running action per ticket and two in total; more answer 429;
 // - an action answers 202 with an id at once and runs on; `get(id)` reports `running`, `done`,
 //   `refused` or `failed` with a code, a message and the result; the last 100 are kept;
@@ -46,6 +48,8 @@ export function sessionHash(sessionId) {
 }
 
 const isText = (limit) => (value) => typeof value === 'string' && value.length <= limit;
+/** Format characters (bidi overrides and isolates, zero-width marks, the byte-order mark) hide or reorder text. */
+const INVISIBLE = /\p{Cf}/u;
 
 /**
  * Each action's body rule (console-board-actions Decision 2): whether `ticket` is required, and
@@ -61,8 +65,9 @@ export const BODY_RULES = Object.freeze({
     required: ['title'],
     fields: {
       // Characters are code points, as nogg counts them: an emoji is one.
-      title: (v) => isText(FIELD_LIMITS.titleChars * 4)(v) && [...v.trim()].length >= 1 && [...v.trim()].length <= FIELD_LIMITS.titleChars,
-      description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes,
+      title: (v) => isText(FIELD_LIMITS.titleChars * 4)(v) && [...v.trim()].length >= 1 && [...v.trim()].length <= FIELD_LIMITS.titleChars
+        && !INVISIBLE.test(v),
+      description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !INVISIBLE.test(v),
       type: (v) => TICKET_TYPES.includes(v),
       priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,
     },
@@ -263,6 +268,8 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
     action.result = outcome?.result ?? null;
     action.launched = Array.isArray(outcome?.launched) ? outcome.launched : [];
     action.endedAt = now();
+    const scope = `${action.sessionHash}\0${action.key}`;
+    if (state === 'failed' && keys.get(scope)?.id === action.id) keys.delete(scope);
     // A create's result line names the ticket it made; its start line said `new`.
     const made = action.ticket === NEW_TICKET && typeof outcome?.created === 'string' && TICKET_ID.test(outcome.created)
       ? outcome.created : action.ticket;
@@ -305,7 +312,7 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
     } catch {
       return refusal(503, 'audit_unavailable', 'the audit file cannot be written, so nothing was started');
     }
-    const action = { id, name, ticket, sessionHash: hash, state: 'running', code: null, message: '', result: null,
+    const action = { id, name, ticket, key, sessionHash: hash, state: 'running', code: null, message: '', result: null,
       launched: [], startedAt: nowMs, endedAt: null };
     actions.set(id, action);
     keys.set(scope, { id, at: nowMs });

@@ -96,6 +96,20 @@ class CreateTest(unittest.TestCase):
         self.assertIn(f"--title={title}", made)
         self.assertEqual(sum(title in arg for arg in made), 1)
 
+    def test_a_beads_failure_sends_a_fixed_message(self):
+        leak = SimpleNamespace(returncode=1, stdout="", stderr="error: title 'Secret plan' at /home/someone/x: denied")
+        with self.assertRaises(board.Refused) as caught:
+            board.checked_write(lambda argv: leak, ["create", "--title=Secret plan"])
+        self.assertEqual(caught.exception.document(), {"code": "beads_unavailable", "message": "Beads refused the write"})
+
+        def timeout(argv):
+            raise board.subprocess.TimeoutExpired(argv, 60)
+        with self.assertRaises(board.Refused) as caught:
+            board.checked_write(timeout, ["create"])
+        self.assertEqual(caught.exception.message, "Beads did not answer")
+        ok = SimpleNamespace(returncode=0, stdout="SPEC-1\n", stderr="")
+        self.assertEqual(board.checked_write(lambda argv: ok, ["create"]), "SPEC-1\n")
+
     def test_a_failed_note_keeps_the_created_ticket(self):
         bd = FakeBd(fail_note=True)
         self.assertEqual(create({"title": "x"}, bd)["note"], "failed")
@@ -118,6 +132,9 @@ class FieldLimitTest(unittest.TestCase):
         self.refused({"title": "x" * 201}, "title")
         self.refused({"title": "bell\x07"}, "title")
         self.refused({"title": "\ud800x"}, "title")
+        for invisible in ("\u202e", "\u2066", "\u200b", "\u200d", "\ufeff"):
+            self.refused({"title": f"safe{invisible}name"}, "title")
+            self.refused({"title": "t", "description": f"text{invisible}more"}, "description")
         self.refused({}, "title")
         self.assertEqual(board.check_title("  " + "x" * 200 + " "), "x" * 200)
 

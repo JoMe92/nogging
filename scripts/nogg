@@ -6414,15 +6414,7 @@ def console_ticket_create(args, grant, via, now_fn):
     fields = grants.bind_params(grant, board.command_line_fields(args))
     key = board.resolve_key(grant, fields, getattr(args, "key", None),
                             lambda: f"operator-{secrets.token_hex(12)}")
-    def write(argv):
-        try:
-            done = _ticket_bd(*argv)
-        except (OSError, subprocess.TimeoutExpired):
-            raise ct.Refused("beads_unavailable", "Beads did not answer") from None
-        if done.returncode:
-            raise ct.Refused("beads_unavailable", "Beads refused the write: "
-                             + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
-        return done.stdout or ""
+    write = lambda argv: board.checked_write(lambda args: _ticket_bd(*args), argv)
     with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "create.lock") as held:
         if not held:
             raise ct.Refused("busy", "another create is running; try again in a moment")

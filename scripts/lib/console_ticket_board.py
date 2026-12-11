@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import stat as stat_module
+import subprocess
 import tempfile
 import unicodedata
 from typing import Any, Callable, Iterator
@@ -62,6 +63,12 @@ def _control(char: str) -> bool:
     return char in _BREAKS or unicodedata.category(char) == "Cc"
 
 
+def _invisible(char: str) -> bool:
+    """A format character (category Cf): bidi overrides and isolates, zero-width marks and
+    the byte-order mark can hide or reorder text, so ticket text holds none."""
+    return unicodedata.category(char) == "Cf"
+
+
 def check_title(value: Any) -> str:
     """1 to 200 characters after trimming, one line, no control character."""
     if not isinstance(value, str):
@@ -75,6 +82,8 @@ def check_title(value: Any) -> str:
         raise _bad_field("title", "a title is one line")
     if any(_control(char) for char in title):
         raise _bad_field("title", "a title holds no control character")
+    if any(_invisible(char) for char in title):
+        raise _bad_field("title", "a title holds no invisible format character")
     if not title.strip():
         raise _bad_field("title", "a title is 1 to 200 characters")
     if len(title) > TITLE_MAX:
@@ -96,6 +105,8 @@ def check_description(value: Any) -> str:
         raise _bad_field("description", "a description holds at most 8 KiB")
     if any(_control(char) and char not in "\n\t" for char in value):
         raise _bad_field("description", "a description holds no control character except line feed and tab")
+    if any(_invisible(char) for char in value):
+        raise _bad_field("description", "a description holds no invisible format character")
     return value
 
 
@@ -200,6 +211,19 @@ def create_argv(fields: CreateFields, key: str, actor: str, body_file: str | Non
         argv += ["--body-file", body_file]
     argv += ["--metadata", json.dumps({CREATE_KEY: key}, separators=(",", ":")), "--actor", actor, "--silent"]
     return argv
+
+
+def checked_write(run: Callable[[list[str]], Any], argv: list[str]) -> str:
+    """One `bd` write through `run(argv)` (a CompletedProcess-like answer). A failure is
+    `beads_unavailable` with a fixed message: Beads' own output can quote the ticket's text or
+    a path, so none of it reaches the browser."""
+    try:
+        done = run(argv)
+    except (OSError, TimeoutError, subprocess.TimeoutExpired):
+        raise Refused("beads_unavailable", "Beads did not answer") from None
+    if done.returncode:
+        raise Refused("beads_unavailable", "Beads refused the write")
+    return done.stdout or ""
 
 
 def _created_id(output: str) -> str:

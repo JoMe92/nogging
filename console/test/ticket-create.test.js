@@ -11,7 +11,7 @@ import { BODY_RULES, createActions, parseActionBody, stateAudit } from '../serve
 import { createHandler, createMessage } from '../server/actions/create.js';
 import { runAction } from '../web/actions.js';
 import {
-  DESCRIPTION_MAX_BYTES, createFields, createProgress, createdTicket, formFacts,
+  DESCRIPTION_MAX_BYTES, createFields, createKeys, createProgress, createdTicket, formFacts,
 } from '../web/ticket-create.js';
 
 const NOW = Date.parse('2026-12-11T09:30:00Z');
@@ -74,7 +74,8 @@ test('a create takes its fields within their limits and uses the per-ticket key 
   assert.equal(parseActionBody(body(create({ title: '🎉'.repeat(200) })), 'ticket.create').ok, true, 'an emoji is one character');
   for (const extra of [{ title: undefined }, { title: '   ' }, { title: 'x'.repeat(201) }, { title: 7 },
     { description: 'é'.repeat(4097) }, { type: 'story' }, { priority: 5 }, { priority: '1' }, { priority: 1.5 },
-    { labels: ['openspec:change:x'] }, { idempotency_key: 'x' }]) {
+    { labels: ['openspec:change:x'] }, { idempotency_key: 'x' }, { title: 'safe\u202ename' }, { title: 'zero\u200bwidth' },
+    { description: 'isolate\u2066here' }, { description: '\ufeffbom' }]) {
     assert.equal(parseActionBody(body(create(extra)), 'ticket.create').ok, false, JSON.stringify(extra));
   }
 });
@@ -158,6 +159,7 @@ test('the create form counts what it sends and holds it within the limits', () =
   assert.deepEqual([fine.ready, fine.titleCount, fine.descriptionCount], [true, '9 / 200 characters', `6 / ${DESCRIPTION_MAX_BYTES} bytes`]);
   for (const [values, field] of [[{ title: 'a\nb' }, 'title'], [{ title: 'x'.repeat(201) }, 'title'],
     [{ title: 't', description: 'é'.repeat(4097) }, 'description'], [{ title: 't', description: 'bell\u0007' }, 'description'],
+    [{ title: 't\u202e' }, 'title'], [{ title: 't', description: 'a\u200bb' }, 'description'],
     [{ title: 't', type: 'story' }, 'type'], [{ title: 't', priority: 7 }, 'priority']]) {
     const facts = formFacts(values);
     assert.equal(facts.ready, false, JSON.stringify(values));
@@ -166,4 +168,34 @@ test('the create form counts what it sends and holds it within the limits', () =
   assert.deepEqual(createFields({ title: ' T ', description: '  ', type: 'bug', priority: '3' }), { title: 'T', type: 'bug', priority: 3 });
   assert.equal(createProgress({ state: 'refused', code: 'bad_field', message: 'a title is one line' }), 'Refused: a title is one line.');
   assert.equal(createdTicket({ state: 'refused', result: { ticket: 'SPEC-x' } }), '');
+});
+
+test('a retried create keeps its key until the fields change or it succeeds', () => {
+  let n = 0;
+  const keys = createKeys(() => `AAAAAAAA-0000-4000-8000-00000000000${(n += 1)}`);
+  const first = keys.keyFor({ title: 'T' });
+  assert.equal(keys.keyFor({ title: 'T' }), first, 'a retry of the same fields sends the same key');
+  const changed = keys.keyFor({ title: 'T2' });
+  assert.notEqual(changed, first);
+  keys.done();
+  assert.notEqual(keys.keyFor({ title: 'T2' }), changed, 'after a success the next create is a new act');
+  assert.equal(first, first.toLowerCase());
+});
+
+test('a key whose action failed can start it again; a refused or done one cannot', async () => {
+  const outcomes = [{ state: 'failed', code: 'timeout' }, { state: 'done', code: 'ok' }];
+  const calls = [];
+  const runner = createActions({
+    handlers: new Map([['ticket.create', async () => { calls.push(1); return outcomes.shift(); }]]),
+    audit: { start() {}, result() {} },
+    now: () => NOW,
+  });
+  const request = { name: 'ticket.create', ticket: 'new', key: KEY, params: { title: 'T' }, sessionHash: 'h1' };
+  const failed = runner.submit(request);
+  await runner.settled(failed.action.id);
+  const retried = runner.submit(request);
+  assert.notEqual(retried.action.id, failed.action.id, 'the failed action does not hold its key');
+  await runner.settled(retried.action.id);
+  assert.equal(runner.submit(request).action.id, retried.action.id, 'a done action keeps its key');
+  assert.equal(calls.length, 2);
 });
