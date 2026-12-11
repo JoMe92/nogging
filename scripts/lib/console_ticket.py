@@ -369,11 +369,15 @@ def lead_arguments(bead: str, access: str) -> list[str]:
     return argv
 
 
-def lead_kickoff_text(default: str, ticket: str, change: str) -> str:
-    """The default Bead kickoff plus one line naming the ticket (Decision 8). It names the
-    ticket by id only: the ticket's own text never reaches a Lead through the kickoff."""
+def lead_kickoff_text(default: str, ticket: str, change: str, bead: str) -> str:
+    """The default Bead kickoff plus one line naming the ticket (Decision 8) and the evidence
+    step (Decision 9). It names the ticket by id only: the ticket's own text never reaches a
+    Lead through the kickoff."""
     return (f"{default.rstrip()} "
-            f"This Bead belongs to the plan of human ticket {ticket} (change {change}), released by the Product Owner.")
+            f"This Bead belongs to the plan of human ticket {ticket} (change {change}), released by the Product Owner. "
+            f"Before `nogg session signal done`, run `./scripts/nogg evidence add --bead {bead} --summary-file <file>` "
+            f"with a short summary of what you changed and how you verified it, for the ticket's results; "
+            f"add `--screenshot <file>` (PNG, JPEG or WebP) only when you changed a user interface.")
 
 
 def _task_order(bead: dict[str, Any]) -> tuple:
@@ -531,7 +535,7 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
             continue
         name = name_match.group(1)
         room -= 1
-        message = lead_kickoff_text(effects.default_kickoff(bead_id, change), ticket, change)
+        message = lead_kickoff_text(effects.default_kickoff(bead_id, change), ticket, change, bead_id)
         kicked = bool(effects.kickoff(name, message))
         entry = {"bead": bead_id, "session": name, "kickoff": "sent" if kicked else "failed"}
         if not kicked:

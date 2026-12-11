@@ -471,8 +471,8 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
   Bead it works, and every Bead that waits and why (no room under the cap, the usage gate
   refused it, the launch failed or did not say whether it started, or the call ran out of
   time). Each Lead got the default Bead
-  kickoff plus one sentence naming the ticket; the ticket's own text never reaches a Lead
-  through the kickoff.
+  kickoff plus one sentence naming the ticket and one asking for its evidence before `done` (see
+  [Results](#results)); the ticket's own text never reaches a Lead through the kickoff.
 - **Refused**: `plan_changed` (a newer planning commit of the change reached `develop` after the
   dialog was shown: nothing is recorded or started; read the ticket and confirm again),
   `lead_cap_reached` (the cap is full, so no Lead started, though a first release is still
