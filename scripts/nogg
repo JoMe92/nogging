@@ -606,6 +606,20 @@ def launch_profile_notes():
                 f"launch profile {path.name} has permissions.defaultMode "
                 f"{mode!r}, expected {expected!r} per docs/security-model.md")
     return notes
+def live_worktree_branch(record_path, record, target):
+    """The branch a recorded implementation worktree is really on. A Lead may
+    push under a different type prefix than the one it allocated with (a change
+    branch needs its own type, `chore/` is free), so the record's first name can
+    go stale. A valid, different, non-protected HEAD branch is adopted and
+    written back, keeping the allocated name as `allocated_branch`."""
+    recorded = record.get("branch")
+    head = run("git", "-C", str(target), "branch", "--show-current", check=False).stdout.strip()
+    if not head or head == recorded or head in {"main", "develop"} or not IMPLEMENT_BRANCH_RE.fullmatch(head):
+        return recorded
+    if record.get("kind") == "implementation" and record_path is not None:
+        record = {**record, "allocated_branch": record.get("allocated_branch", recorded), "branch": head}
+        write_worktree_record(record_path, record)
+    return head
 def cleanup_worktree(record_name):
     """Retire only a clean recorded worktree whose branch reached develop."""
     path = WORKTREE_STATE / record_name
@@ -621,6 +635,9 @@ def cleanup_worktree(record_name):
         raise RuntimeError(f"recorded worktree is not available for safe cleanup: {target}")
     if run("git", "-C", str(target), "status", "--porcelain", check=False).stdout.strip():
         raise RuntimeError(f"refusing to clean dirty worktree: {target}")
+    allocated = branch
+    if record.get("kind") == "implementation":
+        branch = live_worktree_branch(path, record, target)
     develop = resolve_ref("develop") or resolve_ref("origin/develop")
     if develop is None or run("git", "merge-base", "--is-ancestor", branch, develop, check=False).returncode:
         raise RuntimeError(f"refusing to clean branch not integrated into develop: {branch}")
@@ -631,6 +648,10 @@ def cleanup_worktree(record_name):
     # origin/develop, so delete the exact verified local ref without consulting
     # that stale upstream relationship.
     run("git", "branch", "-D", branch)
+    # The name the worktree was allocated with may survive beside the renamed one.
+    if allocated != branch and branch_exists(allocated) and not run(
+            "git", "merge-base", "--is-ancestor", allocated, develop, check=False).returncode:
+        run("git", "branch", "-D", allocated)
     path.unlink()
     print(f"worktree retired: {target} ({branch})")
 
@@ -702,6 +723,7 @@ def worktree_rebase(record_name=None, mode="start", allow_live_session=False):
     target = Path(target_value).resolve()
     if str(target) not in git_worktree_paths() or not target.is_dir():
         raise RuntimeError(f"target is not a registered implementation worktree: {target}")
+    branch = live_worktree_branch(record_path, record, target) if mode == "start" else branch
     head_branch = run("git", "-C", str(target), "branch", "--show-current", check=False).stdout.strip()
     if ((not head_branch or head_branch != branch) and mode == "start") or branch in {"main", "develop"}:
         raise RuntimeError(f"worktree HEAD must be on recorded implementation branch {branch}")
@@ -4311,6 +4333,24 @@ def model_selection_entry(table, agent, tier, overrides=None):
             effort_source = "project"
     return {"agent": agent, "tier": tier, "model": entry["model"], "effort": effort,
             "effort_source": effort_source, "table_effort": table_effort}
+def model_routes(agent, tier):
+    """Routing entries that override `agent` at `tier` with their own `models`
+    selection, for the `models` cross-reference. A missing or invalid routing file
+    names none: `route check` is where its errors surface."""
+    try:
+        routing, errors = load_agent_routing()
+        location = agent_routing_path()
+    except RuntimeError:
+        return []
+    if errors:
+        return []
+    wanted = agent_routing_module().normalize_agent(agent)
+    return [{"role": role, "index": index, "backend": entry.get("backend"),
+             "model": selection.get("model"), "effort": selection.get("effort"), "file": str(location)}
+            for role, items in routing.items() for index, entry in enumerate(items, 1)
+            if entry["agent"] == wanted and tier in (entry.get("tiers") or MODEL_SELECTION_TIERS)
+            for selection in [(entry.get("models") or {}).get(tier)] if selection]
+
 def models_cmd(action, agent, tier, as_json, path=None):
     """`nogg models [check] [--agent A] [--tier T] [--json]`: print the table,
     a filtered view or one lookup; `check` only validates. Read-only, no probe."""
@@ -4332,9 +4372,11 @@ def models_cmd(action, agent, tier, as_json, path=None):
     agents = [agent] if agent else list(MODEL_SELECTION_AGENTS)
     tiers = [tier] if tier else list(MODEL_SELECTION_TIERS)
     entries = [model_selection_entry(table, a, t, overrides) for t in tiers for a in agents]
+    if agent and tier:
+        routes = model_routes(agent, tier)
     if as_json:
         if agent and tier:
-            print(json.dumps(entries[0], indent=2))
+            print(json.dumps({**entries[0], "routes": routes}, indent=2))
         elif not agent and not tier:
             print(json.dumps(table, indent=2))
         else:
@@ -4350,6 +4392,10 @@ def models_cmd(action, agent, tier, as_json, path=None):
         if e["effort_source"] == "project":
             effort += f" (project; table {e['table_effort']})"
         print(f"{e['tier']:<9} {e['agent']:<12} model={e['model']}{effort}")
+    for route in (routes if agent and tier else ()):
+        print(f"  route {route['role']}#{route['index']} overrides {agent} {tier}: "
+              f"model={route['model'] or '(table)'} effort={route['effort'] or '(table)'} "
+              f"[{route['file']}]")
     if not agent and not tier:
         for t in MODEL_SELECTION_TIERS:
             print(f"  {t}: {table['tiers'][t]['summary']}")
@@ -4396,6 +4442,63 @@ def load_agent_routing(path=None):
         location, main_checkout=location.parent,
         validate_model=validate_model_name, efforts_by_agent=MODEL_SELECTION_EFFORTS,
         tiers=MODEL_SELECTION_TIERS)
+
+ROUTE_PREVIEW_NOTICE = ("preview only: another launch can take the headroom first, "
+                        "and only the launch decides")
+
+def route_preview(args):
+    """`nogg route --role R ...`: the launch's routing decision through the same
+    probes, read-only. It writes no record, log, worktree, trust, settings or
+    reservation, and exits as the launch would (0, 75, 1)."""
+    role = args.role
+    def document(route=None, refused=None):
+        block = (route or {}).get("block") or getattr(refused, "block", None)
+        selection = (route or {}).get("selection")
+        chosen = block and block["chosen"]
+        if chosen:
+            chosen = {"index": chosen["index"], "agent": chosen["agent"],
+                      "backend": (route or {}).get("backend") or choose_launch_backend(
+                          False, None, CFG.get("session_backend", "tmux"))}
+        return {"preview": True, "notice": ROUTE_PREVIEW_NOTICE, "role": role,
+                "mode": block["mode"] if block else "unrouted", "file": block and block["file"],
+                "tier": args.tier, "chosen": chosen or None,
+                "skipped": block["skipped"] if block else [],
+                "skip_agents": block["skip_agents"] if block else list(args.skip_agent),
+                "selection": selection and {key: selection[key] for key in
+                                            ("model", "model_source", "effort", "effort_source")},
+                "usage": ((route or {}).get("gate") or {}).get("decision"),
+                "refusal": str(refused) if refused else None}
+    try:
+        route = route_launch(
+            role, args.agent, args.skip_agent, backend=args.backend, tier=args.tier, model=None,
+            effort=None, resume=None, profile=args.profile, prompt=None, full_access=args.full_access,
+            bead=args.bead, agent_state=(), planning_id=args.planning_id, description=args.description,
+            complexity=None, ignore_usage_gate=False, preview=True)
+    except RuntimeError as exc:   # UsageGateDenied is one: the launch's exit 75
+        if not args.json:
+            print(ROUTE_PREVIEW_NOTICE)
+            raise
+        print(json.dumps(document(refused=exc), indent=2))
+        raise SystemExit(75 if isinstance(exc, UsageGateDenied) else 1)
+    doc = document(route)
+    if args.json:
+        print(json.dumps(doc, indent=2))
+        return
+    print(f"route preview for {role}: {doc['mode']}" + (f" ({doc['file']})" if doc["file"] else ""))
+    chosen, selection = doc["chosen"], doc["selection"]
+    if chosen is None:
+        print(f"  no routing list for {role}: the launch uses its own agent selection")
+    else:
+        where = f"#{chosen['index']} " if chosen["index"] else "(off-list) "
+        line = f"  chosen: {where}{chosen['agent']}/{chosen['backend']}"
+        if selection:
+            line += (f" model={selection['model'] or '(runtime default)'} ({selection['model_source']})"
+                     f" effort={selection['effort'] or '(agent default)'} ({selection['effort_source']})")
+        print(line)
+    for item in doc["skipped"]:
+        print(f"  skipped: #{item['index']} {item['agent']}/{item['backend']}: "
+              f"{item['reason']} ({item['detail']})")
+    print(ROUTE_PREVIEW_NOTICE)
 
 def route_cmd(action, path=None):
     """`nogg route [check]`: validate the routing file, or list every role's
@@ -6151,7 +6254,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6169,10 +6272,14 @@ def console_ticket_command(args):
         klass = api.caller_class(None if proof_failed else session, refusal,
                                  orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
         plan_commit = getattr(args, "plan_commit", None)
+        ticket = getattr(args, "ticket", None)
         grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
-        claim = lambda: grants.claim_grant(grants_dir, args.grant, action=grants.ACTIONS[args.verb],
-                                           ticket=args.ticket, plan_commit=plan_commit, now=now_fn)
-        via = grants.check_gate(args.verb, klass, ticket=args.ticket,
+        claimed = {}
+        def claim():
+            claimed["doc"] = grants.claim_grant(grants_dir, args.grant, action=grants.ACTIONS[args.verb],
+                                                ticket=ticket, plan_commit=plan_commit, now=now_fn)
+            return claimed["doc"]
+        via = grants.check_gate(args.verb, klass, ticket=ticket,
                                 record=session if klass == "session" else None,
                                 grant_id=getattr(args, "grant", None),
                                 claim=claim if args.verb in grants.GRANT_VERBS else None)
@@ -6188,6 +6295,14 @@ def console_ticket_command(args):
             data = console_ticket_plan(api, args.ticket, via, now_fn)
         elif args.verb == "release":
             data = console_ticket_release(args.ticket, plan_commit, via, now_fn)
+        elif args.verb == "create":
+            data = console_ticket_create(args, claimed.get("doc"), via, now_fn)
+        elif args.verb in ("move", "order"):
+            data = console_ticket_board_verb(api, args, claimed.get("doc"), via, now_fn)
+        elif args.verb in ("accept", "reject"):
+            data = console_ticket_review(args, claimed.get("doc"), via, now_fn)
+        elif args.verb == "rework":
+            data = console_ticket_rework(args.ticket, via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6227,10 +6342,16 @@ def console_ticket_bead(ticket):
     return doc if isinstance(doc, dict) else None
 
 
-def _ticket_bd_write(ticket, *args, timeout=60):
+def _ticket_actor(via):
+    """The fixed Beads actor of a `nogg ticket` write (console-board-actions Decision 2): the
+    event history then holds no person's name. A planner's own `link` keeps the session's."""
+    return {"grant": ["--actor", "nogg-console"], "operator": ["--actor", "nogg-operator"]}.get(via, [])
+
+
+def _ticket_bd_write(ticket, *args, timeout=60, via=None):
     import console_ticket as ct
     try:
-        done = _ticket_bd("update", ticket, *args, timeout=timeout)
+        done = _ticket_bd("update", ticket, *args, *_ticket_actor(via), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         raise ct.Refused("beads_unavailable", "Beads did not answer") from None
     if done.returncode:
@@ -6269,11 +6390,13 @@ def console_ticket_plan(api, ticket, via, now_fn):
             ticket=ticket, bead=bead, records=current,
             planning_lock=console_ticket_sources(api, current, signals, now_fn).planning_lock(),
             console_config=console if isinstance(console, dict) else {}, now=now_fn(), via=via,
-            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive)
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive,
+            change_beads=lambda change: _ticket_bd_json("list", "--label", f"openspec:change:{change}",
+                                                        "--status", "all", "--limit", "0"))
     effects = ct.PlanEffects(
         launch=lambda argv: call(argv, 200),
         kickoff=lambda name, message: call(["session", "kickoff", name, "--message", message], 80).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text),
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via),
         exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket)))
     return ct.plan_ticket(read_facts, effects, redact=scrub)
 
@@ -6381,13 +6504,173 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
         launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
         kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
                                                         ct.KICKOFF_TIMEOUT).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT),
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
         record=lambda doc: _ticket_bd_write(ticket, "--set-metadata",
-                                            f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}"),
+                                            f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}", via=via),
         default_kickoff=_compose_kickoff_message,
         exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock"),
         elapsed=lambda: _time.monotonic() - started)
     return ct.release_ticket(read_facts, effects, redact=scrub)
+
+
+def console_ticket_create(args, grant, via, now_fn):
+    """`nogg ticket create` behind the gate (console-board-actions Decision 3): the fields from
+    the grant (a command-line field must equal it) or from the operator's flags, the
+    idempotency key from the grant or `--key`, one board read, then one `bd create` with a
+    private body file and one note, under a lock so two calls with one key create once."""
+    import console_ticket as ct
+    import console_ticket_board as board
+    import console_ticket_grants as grants
+    import secrets
+    fields = grants.bind_params(grant, board.command_line_fields(args))
+    key = board.resolve_key(grant, fields, getattr(args, "key", None),
+                            lambda: f"operator-{secrets.token_hex(12)}")
+    write = lambda argv: board.checked_write(lambda args: _ticket_bd(*args), argv)
+    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "create.lock") as held:
+        if not held:
+            raise ct.Refused("busy", "another create is running; try again in a moment")
+        return board.create_ticket(fields, key=key, via=via, now=now_fn(),
+                                   read=lambda argv: _ticket_bd_json(*argv), write=write)
+
+
+def console_ticket_board_verb(api, args, grant, via, now_fn):
+    """`nogg ticket move|order <id>` behind the gate (console-board-actions Decision 4): the
+    fields from the grant (a command-line field must equal it) or the operator's flags, one
+    board read for the ticket, its column and its derived stage, then the writes, under one
+    board lock so two moves never decide from the same read."""
+    import console_ticket as ct
+    import console_ticket_board as board
+    import console_ticket_grants as grants
+    given = board.move_command_fields(args) if args.verb == "move" else board.order_command_fields(args)
+    fields = grants.bind_params(grant, given)
+    write = lambda argv: board.checked_write(lambda argv: _ticket_bd(*argv), argv)
+    # Two presses on different cards come close together: wait up to 10 s for the other act.
+    for _attempt in range(50):
+        result = _console_ticket_board_locked(api, args, fields, via, now_fn, write)
+        if result is not None:
+            return result
+        time.sleep(0.2)
+    raise ct.Refused("busy", "another move or order is running; try again in a moment")
+
+
+def _console_ticket_board_locked(api, args, fields, via, now_fn, write):
+    """One try of a move or order under the board lock; None when another holds it."""
+    import console_ticket as ct
+    import console_ticket_board as board
+    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "board.lock") as held:
+        if not held:
+            return None
+        if args.verb == "order":
+            rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
+            bead = next((row for row in rows if row.get("id") == args.ticket), None)
+            return board.order_ticket(args.ticket, fields, bead=bead, rows=rows, via=via, write=write)
+        # A move changes the status that `ticket plan` and `ticket release` decide from: it holds
+        # the ticket's plan lock and the release lock too, so the three never act on one read.
+        with ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(args.ticket)) as planning, \
+                ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock") as releasing:
+            if not planning or not releasing:
+                raise ct.Refused("busy", "the ticket is being handed to a planner or released; try again in a moment")
+            return _console_ticket_move(api, args, fields, via, now_fn, write)
+
+
+def _console_ticket_move(api, args, fields, via, now_fn, write):
+    """A move under the board, plan and release locks: one board read for the ticket and its stage."""
+    import console_api_tickets as tickets
+    import console_ticket_board as board
+    import dataclasses
+    import session_signals as signals
+    rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
+    bead = next((row for row in rows if row.get("id") == args.ticket), None)
+    stage = None
+    if bead is not None:
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        src = dataclasses.replace(console_ticket_sources(api, records, signals, now_fn), beads=lambda: rows)
+        stage = tickets.stage_of(src, args.ticket)
+    return board.move_ticket(args.ticket, fields, bead=bead, stage=stage, via=via, now=now_fn(), write=write)
+
+
+def console_ticket_review(args, grant, via, now_fn):
+    """`nogg ticket accept|reject <id>` behind the gate (console-board-actions Decision 5): the
+    ticket's stage from one Beads read, as `nogg api` derives it, then a note, the review round
+    and, for an accept, closing the ticket alone. The note of a reject comes from the grant (a
+    `--note-file` must equal it) or from the operator's `--note-file`; it reaches `bd` only through
+    a private file. The verb commits nothing and reads or writes nothing under docs/acceptance/:
+    a verdict is not the signed acceptance."""
+    import console_ticket as ct
+    import console_ticket_grants as grants
+    import console_ticket_review as review
+    ticket = args.ticket
+    effects = review.bd_effects(ticket, _ticket_actor(via), lambda command: _ticket_bd(*command))
+    records = [rec for _, rec in session_records(canonical_sessions_dir())]
+    session_hash = grant.get("session_hash") if isinstance(grant, dict) else None
+    note = key = None
+    if args.verb == "reject":
+        if grant is not None:
+            # With a grant the note and key are the grant's; a flag also given must equal them.
+            # With a grant the note and key are the grant's: a --note-file is refused unread, and
+            # a --key also given must equal the grant's.
+            if getattr(args, "note_file", None) is not None:
+                raise grants.GateRefused("bad_grant", "a granted reject takes its note from the grant")
+            fields = grants.bind_params(grant, {name: value for name, value in
+                                                (("key", getattr(args, "key", None)),) if value is not None})
+        else:
+            fields = {"note": review.read_note_file(args.note_file) if getattr(args, "note_file", None) else None,
+                      "key": getattr(args, "key", None)}
+        note, key = fields.get("note"), fields.get("key")
+    def facts():
+        return review.ReviewFacts(ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"),
+                                  records=records, via=via, now=now_fn(), session_hash=session_hash, key=key)
+    # One verdict per ticket at a time: the read, the check and the write-back of the rounds
+    # happen under this lock, so a terminal and the Console pressing at once lose no round.
+    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock") as held:
+        if not held:
+            raise ct.Refused("busy", f"another verdict on {ticket} is being recorded; try again in a moment")
+        if args.verb == "accept":
+            return review.accept_ticket(facts(), effects)
+        return review.reject_ticket(facts(), note, effects)
+
+
+def console_ticket_rework(ticket, via, now_fn):
+    """`nogg ticket rework <id>` behind the gate (console-board-actions Decision 6): under the
+    checkout-wide release lock, one Beads read and the session records; then at most one rework
+    Bead for the latest rejection round (its description, with the Product Owner's note, only
+    through a private file) and one Lead on it within `console.max_leads`, through this
+    checkout's own `scripts/nogg session launch|kickoff`, as a release starts its Leads."""
+    import console_ticket as ct
+    import console_ticket_review as review
+    import session_signals as signals
+    home = str(Path.home())
+    def scrub(text):
+        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
+        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
+    actor = _ticket_actor(via)
+    run = lambda command: _ticket_bd(*command)
+    def read_facts():
+        current = [rec for _, rec in session_records(canonical_sessions_dir())]
+        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
+        live_names = set()
+        if leads:
+            # Fail closed, as a release does: unknown liveness holds its Bead and its room.
+            found, unknown = session_liveness(leads)
+            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
+        console = CFG.get("console")
+        return review.ReworkFacts(
+            ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"), records=current,
+            via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
+    verdicts = review.bd_effects(ticket, actor, run)
+    effects = review.ReworkEffects(
+        create=review.bd_rework_create(actor, run),
+        record=verdicts.record,
+        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
+        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
+                                                        ct.KICKOFF_TIMEOUT).code == 0,
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
+        default_kickoff=_compose_kickoff_message,
+        exclusive=lambda: ct.exclusive_files(PLANNING_LOCKS / "tickets" / "release.lock",
+                                             PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket),
+                                             PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock"))
+    return review.rework_ticket(read_facts, effects, redact=scrub)
 
 
 def console_ticket_link(ticket, change, via, session):
@@ -6403,11 +6686,13 @@ def console_ticket_link(ticket, change, via, session):
     def exists(name):
         return any((Path(place) / "openspec" / "changes" / name).is_dir() for place in places)
     def labels(remove, add):
-        _ticket_bd_write(ticket, *[arg for label in remove for arg in ("--remove-label", label)], "--add-label", add)
+        _ticket_bd_write(ticket, *[arg for label in remove for arg in ("--remove-label", label)], "--add-label", add,
+                         via=via)
     facts = ct.LinkFacts(ticket=ticket, change=change, bead=console_ticket_bead(ticket), via=via,
                          session=session.get("name") if isinstance(session, dict) else None,
                          change_exists=exists)
-    return ct.link_ticket(facts, ct.LinkEffects(labels=labels, note=lambda text: _ticket_bd_write(ticket, "--append-notes", text)))
+    return ct.link_ticket(facts, ct.LinkEffects(labels=labels,
+                                                note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via)))
 def _console_api_command(verb, name=None, lines=None, extra=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -6424,10 +6709,15 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = api.caller_data(session, refusal, redact, signals.scrub_secrets,
                                orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
     elif verb in ("sessions", "watch"):
+        live_names = []
         def classify_api(rec):
             try:
-                detail = classify_session_detail(rec)
-                return detail
+                if verb == "sessions":
+                    # One backend query per snapshot, not one per record (SPEC-oir9).
+                    if not live_names:
+                        live_names.append(tmux_sessions())
+                    return classify_session_detail(rec, live_names[0])
+                return classify_session_detail(rec)
             except Exception:
                 return {"state": rec.get("state", "unknown"), "source": "record"}
         def signal_api(rec):
@@ -6706,7 +6996,8 @@ def usage_gate_config():
         return usage_module().gate_config(CFG.get("usage_gate"))
     except ValueError as exc:
         raise RuntimeError(f"invalid usage_gate in .nogging/config.json: {exc}; launch refused") from exc
-def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider=None, on_unknown=None):
+def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider=None, on_unknown=None,
+                         preview=False):
     """Admit or refuse a launch against the `usage_gate` config.
 
     Returns the decision recorded on the session. The config is validated for
@@ -6716,7 +7007,9 @@ def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider
     continues, or is denied with `on_unknown: "deny"`; a routing entry's own
     `on_unknown` replaces the configured one. `--ignore-usage-gate` skips
     observation and is recorded. Same-host reservations of running launches are
-    serialized through the same-host reservation ledger."""
+    serialized through the same-host reservation ledger. A `preview` (`nogg route`)
+    observes without probing and asks the ledger what it would admit; it reserves
+    nothing and writes nothing."""
     usage = usage_module()
     describe_denial, launch_estimate, observe = (
         usage.describe_denial, usage.launch_estimate, usage.observe)
@@ -6737,9 +7030,9 @@ def usage_gate_admission(role_meta, agent, records, ignore, model=None, provider
         print("warning: --ignore-usage-gate: launching without usage admission; "
               "this is recorded on the session", file=sys.stderr)
         return {"decision": "ignored", **estimate}
-    obs = observe(agent, config, model=model, provider=provider)
+    obs = observe(agent, config, model=model, provider=provider, probe=False if preview else None)
     ledger = usage.Reservations()
-    gate = ledger.admit(obs, config, estimate["estimate_percent"])
+    gate = (ledger.would_admit if preview else ledger.admit)(obs, config, estimate["estimate_percent"])
     token = gate.get("reservation_id")
     if token:
         # Any failure between admission and a live session returns headroom,
@@ -7270,11 +7563,12 @@ def launch_selection(agent, spec, model, effort, tier_selection):
             reasoning_effort = tier_effort
             reasoning_effort_source = tier_reasoning_source
     return selected_model, model_source, reasoning_effort, reasoning_effort_source
-def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, on_unknown=None):
+def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, on_unknown=None,
+                       preview=False):
     """Usage admission; a ledger this caller cannot write is a launch refusal."""
     try:
         return usage_gate_admission(role_meta, agent, records, ignore, model=model, provider=provider,
-                                    on_unknown=on_unknown)
+                                    on_unknown=on_unknown, preview=preview)
     except OSError as exc:
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
@@ -7336,7 +7630,7 @@ def routing_preconditions(role_meta, bead, agent_state, planning_id, description
     return state
 def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resume, profile, prompt,
                  full_access, bead, agent_state, planning_id, description, complexity,
-                 ignore_usage_gate):
+                 ignore_usage_gate, preview=False):
     """The agent routing decision of one launch (design Decisions 4-6), made before
     any side effect, or None when the role has no list.
 
@@ -7350,7 +7644,9 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
     takes no `models` and, without an explicit value, no `allow`; any other resume
     resolves like a cold launch, so a Codex resume stays inside `allow`. An agent the
     list does not name launches as without routing (`off-list`). Only the chosen
-    entry's admission reserves: it is the last check."""
+    entry's admission reserves: it is the last check. A `preview` (`nogg route`) runs
+    the same decision with a read-only admission that reserves nothing; a refusal that
+    skipped every entry carries the decision as `.block`."""
     lists = {} if role in UNROUTED_ROLES else launch_routing_lists()
     role_meta = normalize_role(role)[0] if lists else None
     key = role_meta and role_meta.split(":", 1)[0]
@@ -7432,6 +7728,7 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
         try:
             gate = admit_launch_usage(role_meta, entry["agent"], records, ignore_usage_gate,
                                       selection["model"], on_unknown=entry.get("on_unknown"),
+                                      preview=preview,
                                       provider=entry_spec("pi").get("provider") if entry["agent"] == "pi" else None)
         except UsageGateDenied as exc:
             if pinned:
@@ -7463,8 +7760,11 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
         if decision["exit_code"] == mod.EXIT_USAGE_WAIT:
             if decision["retry_at"]:
                 lines.append(f"retry after {decision['retry_at']}")
-            raise UsageGateDenied("\n".join(lines + ["launch refused"]))
-        raise RuntimeError("\n".join(lines + ["launch refused"]))
+            refused = UsageGateDenied("\n".join(lines + ["launch refused"]))
+        else:
+            refused = RuntimeError("\n".join(lines + ["launch refused"]))
+        refused.block = block
+        raise refused
     block["chosen"] = {"index": index or chosen["index"], "agent": chosen["agent"]}
     selection = chosen["selection"]
     return {"agent": chosen["agent"], "backend": chosen["backend"], "block": block,
@@ -13353,7 +13653,7 @@ def run_quiet_shown(argv):
         arg = SECRET_VALUE_RE.sub(lambda m: (m.group(1) + " ***") if m.group(1) else "***", arg)
         shown.append(arg)
     return shlex.join(shown)
-def run_quiet(command, log=None, tail=40):
+def run_quiet(command, log=None, tail=40, nice=0):
     """Run `command` (an argv list; no shell) blocking, with stdin from
     /dev/null and stdout+stderr merged into a log file. Print exactly one
     summary line, plus the last `tail` log lines on failure, and return the
@@ -13361,7 +13661,8 @@ def run_quiet(command, log=None, tail=40):
     127 for a command that is not found and 126 for one that cannot start.
     SIGINT/SIGTERM are forwarded to the command, and the summary still
     printed once it exits. A passing run's default log is removed; a `--log`
-    file and every failing run's log are kept."""
+    file and every failing run's log are kept. A positive `nice` lowers the
+    command's priority by that much, so a test run yields to service reads."""
     shown = run_quiet_shown(command)
     if log:
         path = Path(os.path.abspath(os.path.expanduser(log)))
@@ -13392,7 +13693,8 @@ def run_quiet(command, log=None, tail=40):
         with os.fdopen(fd, "wb") as out:
             try:
                 child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out,
-                                         stderr=subprocess.STDOUT)
+                                         stderr=subprocess.STDOUT,
+                                         preexec_fn=(lambda: os.nice(nice)) if nice > 0 else None)
             except OSError as exc:
                 missing = isinstance(exc, FileNotFoundError)
                 reason = "command not found" if missing else (exc.strerror or str(exc))
@@ -13650,23 +13952,43 @@ def test_bead(explicit, rec, settings, runs):
         return explicit or rec["bead_id"]
     subjects = test_git("log", "--format=%s", "-n", "200", f"origin/{settings['ci']['branch']}..HEAD")
     return runs.bead_from_subjects(subjects.splitlines()) if subjects else None
-def test_slot(slots, settings, stage, finish):
-    """Take a heavy slot for this run: (descriptor, seconds waited). It stays held
-    until this process exits, however it exits. No slot in time ends the run."""
+TEST_SLOT_HELD = "NOGG_TEST_SLOT_HELD"   # set for the children of a run that holds a slot
+TEST_NICE = 10
+def test_slot(slots, settings, stage, refused):
+    """Take a test slot for this run: (descriptor, seconds waited). It stays held
+    until this process exits, however it exits. The run's tests get
+    NOGG_TEST_JOBS = cores / slots unless the caller set it. No slot in time calls
+    `refused(seconds waited)`, which ends the run. A run inside one that already
+    holds a slot takes none, so a nested call never waits on its own parent."""
+    if os.environ.get(TEST_SLOT_HELD):
+        return None, 0.0
     root, count = slots.slot_root(), settings["max_parallel_heavy"]
     wait = settings["slot_wait_seconds"]
-    def waiting(held):
-        print(f"waiting for a heavy test slot, held by {', '.join(held) or 'another run'}; up to {wait} s", flush=True)
+    os.environ.setdefault("NOGG_TEST_JOBS", str(slots.jobs_per_slot(os.cpu_count(), count)))
+    def waiting(held, place):
+        print(f"waiting for a test slot (position {place}), held by {', '.join(held) or 'another run'}; "
+              f"up to {wait} s", flush=True)
     try:
         fd, waited = slots.acquire(root, count, stage, wait, waiting, slots.poll_seconds())
     except slots.SlotsUnusable as exc:
-        print(f"running without a heavy test slot: {exc}", flush=True)
+        print(f"running without a test slot: {exc}", flush=True)
         return None, 0.0
     if fd is None:
-        print(f"no heavy test slot after {waited:.0f} s (testing.slot_wait_seconds), held by "
+        print(f"no test slot after {waited:.0f} s (testing.slot_wait_seconds), held by "
               f"{', '.join(slots.holders(root, count)) or 'another run'}", file=sys.stderr)
-        finish("refused", TEST_EXIT_NO_SLOT, wait_seconds=waited)
+        refused(waited)
+    os.environ[TEST_SLOT_HELD] = "1"
     return fd, waited
+def run_quiet_slot(argv):
+    """`run-quiet` of a suite or a build takes a test slot as a stage does, and
+    runs it niced: (descriptor or None, nice). Any other command runs as before."""
+    slots = testing_modules()[2]
+    if not slots.suite_command(argv):
+        return None, 0
+    settings = testing_modules()[0].parse_testing(CFG.get("testing"))[0]
+    def refused(_waited):
+        sys.exit(TEST_EXIT_NO_SLOT)
+    return test_slot(slots, settings, "run-quiet", refused)[0], TEST_NICE
 def test_stage(args):
     """Run one stage and leave one record. A stage's own exit code is the result;
     nothing after the commands (detail, budget, record, logs) can change it."""
@@ -13730,12 +14052,15 @@ def test_stage(args):
             print(f"refusing: the wrapped command could run {denied}, which this session's deny rules or the "
                   "command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it", file=sys.stderr)
             finish("refused", TEST_EXIT_REFUSED)
-        slot, waited = test_slot(slots, settings, stage, finish) if stage in settings["heavy_stages"] else (None, 0.0)
+        gated = stage in settings["heavy_stages"]
+        slot, waited = test_slot(slots, settings, stage, lambda waited: finish(
+            "refused", TEST_EXIT_NO_SLOT, wait_seconds=waited)) if gated else (None, 0.0)
         logs, ran, code = test_log_dir(), [], 0
         start = time.monotonic()
         for number, step in enumerate(steps):
             ran.append(step)
-            code = run_quiet(step["argv"], str(logs / f"{stage}-{run_id}.{number}.log") if logs else None)
+            code = run_quiet(step["argv"], str(logs / f"{stage}-{run_id}.{number}.log") if logs else None,
+                             nice=TEST_NICE if gated else 0)
             if code:
                 break
         seconds = time.monotonic() - start
@@ -14007,6 +14332,41 @@ def main():
     trel.add_argument("ticket")
     trel.add_argument("--plan-commit", dest="plan_commit", default=None, help="the plan commit the Product Owner saw")
     trel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tcreate = ticket_sub.add_parser("create", help="create a human ticket (the operator or a Console grant)")
+    tcreate.add_argument("--title", default=None, help="one line, 1 to 200 characters")
+    tcreate.add_argument("--description-file", dest="description_file", default=None,
+                         help="UTF-8 text, at most 8 KiB")
+    tcreate.add_argument("--type", default=None, help="feature, bug, task, chore or epic (default task)")
+    tcreate.add_argument("--priority", default=None, help="0 to 4 (default 2)")
+    tcreate.add_argument("--key", default=None, help="an idempotency key: a repeat creates nothing")
+    tcreate.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tmove = ticket_sub.add_parser("move", help="set a human ticket aside, bring it back, drop or reopen it")
+    tmove.add_argument("ticket")
+    tmove.add_argument("--to", default=None, help="open, deferred or closed")
+    tmove.add_argument("--reason-file", dest="reason_file", default=None,
+                       help="a drop's reason: UTF-8 text, 1 to 1024 bytes")
+    tmove.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    torder = ticket_sub.add_parser("order", help="place a human ticket in its column and set its priority")
+    torder.add_argument("ticket")
+    tplace = torder.add_mutually_exclusive_group()
+    tplace.add_argument("--top", action="store_true", help="first in its column: the next ticket")
+    tplace.add_argument("--bottom", action="store_true", help="last in its column")
+    tplace.add_argument("--before", default=None, metavar="ID", help="just before another ticket of the column")
+    tplace.add_argument("--after", default=None, metavar="ID", help="just after another ticket of the column")
+    torder.add_argument("--priority", default=None, help="0 to 4")
+    torder.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    taccept = ticket_sub.add_parser("accept", help="accept a ticket's result; signs nothing (the operator or a Console grant)")
+    taccept.add_argument("ticket")
+    taccept.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    treject = ticket_sub.add_parser("reject", help="reject a ticket's result with a note (the operator or a Console grant)")
+    treject.add_argument("ticket")
+    treject.add_argument("--note-file", dest="note_file", default=None, help="UTF-8 text, 1 to 4096 bytes")
+    treject.add_argument("--key", default=None, help="an idempotency key: a retry with it writes one note")
+    treject.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    trework = ticket_sub.add_parser("rework", help="send a rejected result back to the Leads as one rework Bead "
+                                    "(the operator or a Console grant)")
+    trework.add_argument("ticket")
+    trework.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
@@ -14087,7 +14447,7 @@ def main():
     te = sub.add_parser("test", help="run one test stage under its budget and leave a run record",
         description="Run the commands of one test stage through run-quiet: changed and commit over the "
                     "uncommitted work, bead over the branch as well, full over everything. Budgets report and "
-                    "never kill. Exits with the stage's own code, 77 when refused and 75 with no heavy slot. "
+                    "never kill. Exits with the stage's own code, 77 when refused and 75 with no test slot. "
                     "`bead` ends with the integrity rule; `integrity` runs it alone; `report` prints the "
                     "daily trend of the run records. nightly is one firing of the nightly timer: it decides "
                     "whether to run the full stage in a retained worktree, for repositories whose CI runs no tests.")
@@ -14123,6 +14483,16 @@ def main():
         help="inspect the agent routing file (no live probe; the launch decides)")
     rt.add_argument("action", nargs="?", choices=("check",),
         help="validate the routing file and exit non-zero on error")
+    rt.add_argument("--role", help="preview this role's launch decision read-only (exit 0, 75 or 1 "
+                                   "as the launch would); without it, list every role's entries")
+    rt.add_argument("--bead"); rt.add_argument("--tier")
+    rt.add_argument("--skip-agent", action="append", default=[],
+                    choices=("claude", "codex", "pi", "antigravity", "agy"))
+    rt.add_argument("--agent", choices=("claude", "codex", "pi", "antigravity", "agy"))
+    rt.add_argument("--backend"); rt.add_argument("--profile")
+    rt.add_argument("--planning-id"); rt.add_argument("--description")
+    rt.add_argument("--full-access", action="store_true")
+    rt.add_argument("--json", action="store_true", help="machine-readable preview (needs --role)")
     wt = sub.add_parser("worktree", help="allocate and safely manage isolated agent worktrees")
     wtsub = wt.add_subparsers(dest="worktree_command", required=True)
     wtp = wtsub.add_parser("plan", help="allocate a planning worktree from updated origin/develop")
@@ -14417,7 +14787,8 @@ def main():
         if denied:
             rq.error(f"refusing: the wrapped command could run {denied}, which this session's deny "
                      "rules or the command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it")
-        sys.exit(run_quiet(run_quiet_command, args.log, args.tail))
+        slot, nice = run_quiet_slot(run_quiet_command)
+        sys.exit(run_quiet(run_quiet_command, args.log, args.tail, nice=nice))
     elif args.command == "test":
         if args.stage != "full" and (args.release or args.nightly or args.allow_full is not None):
             te.error("--release, --nightly and --allow-full apply only to the full stage")
@@ -14450,7 +14821,16 @@ def main():
             pi_ext_run(args.action, args.name)
     elif args.command == "session-hooks": session_hooks(args.action)
     elif args.command == "models": models_cmd(args.action, args.agent, args.tier, args.json)
-    elif args.command == "route": route_cmd(args.action)
+    elif args.command == "route":
+        if args.role is not None:
+            if args.action:
+                rt.error("route check takes no --role or launch options")
+            route_preview(args)
+        else:
+            if args.json or any((args.bead, args.tier, args.skip_agent, args.agent, args.backend,
+                                 args.profile, args.planning_id, args.description, args.full_access)):
+                rt.error("launch options and --json need --role")
+            route_cmd(args.action)
     elif args.command == "worktree":
         if args.worktree_command == "plan": planning_worktree(args.planning_id, args.description, args.path)
         elif args.worktree_command == "implement": implementation_worktree(args.bead_id, args.branch, args.path)

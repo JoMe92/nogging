@@ -35,6 +35,9 @@ TASK_LIMIT = 200
 DEFAULT_MAX_LEADS = 5
 ACCESS_VALUES = ("default", "full-access")
 LINK_PREFIX = "nogg:change:"
+RANK_KEY = "nogg_rank"
+# A rank is a non-negative integer that fits in a JSON number of every reader.
+RANK_MAX = 2 ** 53 - 1
 CHANGE_PREFIX = "openspec:change:"
 TASK_PREFIX = "openspec:task:"
 FOLLOWUP = "openspec:followup"
@@ -166,6 +169,50 @@ def link_of(bead: dict) -> str | None:
     return sorted(found)[-1] if found else None
 
 
+def metadata_of(bead: dict) -> dict:
+    """A Bead's metadata as an object: `bd` prints it as an object or as a JSON string."""
+    metadata = bead.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def rank_of(bead: dict) -> int | None:
+    """A human ticket's board rank, the `nogg_rank` metadata (console-board-actions Decision 1):
+    a non-negative integer, or digits as text; anything else, and every execution Bead, has none."""
+    if kind_of(bead) != "ticket":
+        return None
+    raw = metadata_of(bead).get(RANK_KEY)
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,16}", raw.strip()):
+        raw = int(raw.strip())
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= RANK_MAX:
+        return None
+    return raw
+
+
+def _priority(bead: dict) -> int | None:
+    value = bead.get("priority")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def board_key(bead: dict) -> tuple:
+    """The place of a Bead within its column: ranked human tickets in rank order, then the
+    others by priority (none last) and id."""
+    rank = rank_of(bead)
+    if rank is not None:
+        return (0, rank, bead.get("id", ""))
+    priority = _priority(bead)
+    return (1, priority if priority is not None else 99, bead.get("id", ""))
+
+
+def column_of(bead: dict) -> str:
+    status = bead.get("status")
+    return status if status in STATUSES else "open"
+
+
 def change_of(bead: dict) -> str | None:
     """The change of an execution Bead (label `openspec:change:<change>`)."""
     for label in _labels(bead):
@@ -269,13 +316,7 @@ def _live(record: dict) -> bool:
 def raw_release(bead: dict) -> dict | None:
     """The raw `nogg_release` metadata of a Bead, the one parser `nogg api` and `nogg ticket
     release` share: a JSON object, a JSON string of one, or a bare string read as its time."""
-    metadata = bead.get("metadata")
-    if isinstance(metadata, str):
-        try:
-            metadata = json.loads(metadata)
-        except ValueError:
-            metadata = None
-    raw = metadata.get("nogg_release") if isinstance(metadata, dict) else None
+    raw = metadata_of(bead).get("nogg_release")
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -294,9 +335,90 @@ def release_record(bead: dict, src: Sources) -> dict | None:
             "plan_commit": line(raw.get("plan_commit") or raw.get("commit"), src, 64)}
 
 
+REVIEW_KEY = "nogg_review"
+VERDICTS = ("accepted", "rejected")
+REVIEW_BY = ("console", "operator")
+REVIEW_ROUNDS_MAX = 100
+
+
+def stored_reviews(bead: dict) -> list:
+    """The ticket's `nogg_review` metadata exactly as stored, as a list: a JSON list (or one
+    object, or a JSON string of either). `nogg ticket accept|reject` appends to this list and
+    writes it back whole, so nothing stored is dropped."""
+    metadata = bead.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            metadata = None
+    raw = metadata.get(REVIEW_KEY) if isinstance(metadata, dict) else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    if isinstance(raw, dict):
+        raw = [raw]
+    return raw if isinstance(raw, list) else []
+
+
+def raw_reviews(bead: dict) -> list[dict]:
+    """The valid review rounds of a ticket, oldest first: the one parser `nogg api` and `nogg
+    ticket accept|reject` share (console-board-actions Decisions 5 and 7). An item that is not a
+    round of a known verdict is skipped."""
+    return [item for item in stored_reviews(bead) if isinstance(item, dict) and item.get("verdict") in VERDICTS]
+
+
+def latest_review(bead: dict) -> dict | None:
+    rounds = raw_reviews(bead)
+    return rounds[-1] if rounds else None
+
+
+def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
+    """The `review` rounds `nogg api ticket` returns: verdict, time, `by`, plan commit and rework
+    Beads. The session hash stays in Beads and the audit file; no name or address is returned."""
+    rounds = []
+    valid = raw_reviews(bead)
+    # The newest 100 are returned, numbered by their place among every valid round.
+    first = max(0, len(valid) - REVIEW_ROUNDS_MAX)
+    for number, raw in enumerate(valid[first:], start=first + 1):
+        commit = raw.get("plan_commit")
+        rework = raw.get("rework")
+        rounds.append({
+            "round": number,
+            "verdict": raw["verdict"],
+            "at": line(raw.get("at"), src, 50),
+            "by": raw.get("by") if raw.get("by") in REVIEW_BY else None,
+            "plan_commit": commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None,
+            "rework": [item for item in rework if isinstance(item, str) and BEAD_ID.fullmatch(item)][:20]
+            if isinstance(rework, list) else [],
+        })
+    return rounds
+
+
+def rejected_unanswered(bead: dict, members: list[dict]) -> bool:
+    """True while a ticket's latest review round rejected its result and no Bead of its change
+    (`members`) is open or was closed after that rejection (design Decision 7). An unknown close
+    time never counts as after."""
+    latest = latest_review(bead)
+    if latest is None or latest.get("verdict") != "rejected":
+        return False
+    moment = _parse_time(latest.get("at"))
+    for member in members:
+        if not isinstance(member, dict):
+            continue
+        if member.get("status") != "closed":
+            return False
+        closed = _parse_time(member.get("closed_at"))
+        if moment is not None and closed is not None and closed > moment:
+            return False
+    return True
+
+
 def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Callable[[str], bool],
                  has_release: bool) -> str | None:
-    """The stage of a human ticket, derived from facts on every read (design Decision 1)."""
+    """The stage of a human ticket, derived from facts on every read (design Decision 1; the
+    stage `rejected` of console-board-actions Decision 7)."""
     if kind_of(bead) == "execution":
         return None
     if bead.get("status") == "closed":
@@ -304,11 +426,15 @@ def derive_stage(bead: dict, graph: Graph, records: list[dict], on_develop: Call
     identifier = bead["id"]
     link = link_of(bead)
     members = graph.by_change.get(link, []) if link else []
+    planners = [rec for rec in records if isinstance(rec, dict) and is_planner_of(rec, identifier)]
     if has_release and link:
-        return "review" if members and not graph.open_count(members) else "in-work"
+        if not members or graph.open_count(members):
+            return "in-work"
+        if rejected_unanswered(bead, [graph.beads[item] for item in members]):
+            return "planning" if any(_live(rec) for rec in planners) else "rejected"
+        return "review"
     if link and members and on_develop(link):
         return "plan-review"
-    planners = [rec for rec in records if isinstance(rec, dict) and is_planner_of(rec, identifier)]
     if any(_live(rec) for rec in planners):
         return "planning"
     return "planner-ended" if planners else "none"
@@ -320,8 +446,8 @@ def _entry(identifier: str, graph: Graph, stages: dict[str, str | None], src: So
     return {
         "id": identifier,
         "title": line(bead.get("title"), src, 300),
-        "status": bead.get("status") if bead.get("status") in STATUSES else "open",
-        "priority": bead.get("priority") if isinstance(bead.get("priority"), int) and not isinstance(bead.get("priority"), bool) else None,
+        "status": column_of(bead),
+        "priority": _priority(bead),
         "type": line(bead.get("issue_type"), src, 40),
         "labels": [item for item in (line(label, src, 120) for label in _labels(bead)) if item][:40],
         "parent": bead.get("parent") if isinstance(bead.get("parent"), str) and bead["parent"] in graph.beads else None,
@@ -333,6 +459,15 @@ def _entry(identifier: str, graph: Graph, stages: dict[str, str | None], src: So
         "task_id": line(task_id_of(bead), src, 80),
         "stage": stages.get(identifier),
     }
+
+
+def _board_entry(identifier: str, graph: Graph, stages: dict[str, str | None], src: Sources,
+                 next_id: str | None) -> dict[str, Any]:
+    """A `nogg api tickets` entry: the ticket fields plus its rank and the next mark."""
+    entry = _entry(identifier, graph, stages, src)
+    entry["rank"] = rank_of(graph.beads[identifier])
+    entry["next"] = identifier == next_id
+    return entry
 
 
 def _listed(graph: Graph, now: datetime) -> list[str]:
@@ -347,6 +482,26 @@ def _listed(graph: Graph, now: datetime) -> list[str]:
             closed.append((moment, identifier))
     closed.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return open_ids + [identifier for _, identifier in closed[:CLOSED_LIMIT]]
+
+
+def board_order(graph: Graph, identifiers: list[str]) -> list[str]:
+    """The Board's order (console-board-actions Decision 1): column by column, and within a
+    column ranked human tickets in rank order, then the others by priority and id. The Closed
+    column keeps the order it was listed in, newest closed first (the sort is stable)."""
+    columns = {status: index for index, status in enumerate(STATUSES)}
+
+    def key(identifier: str) -> tuple:
+        bead = graph.beads[identifier]
+        column = column_of(bead)
+        return (columns[column], () if column == "closed" else board_key(bead))
+    return sorted(identifiers, key=key)
+
+
+def next_ticket(graph: Graph) -> str | None:
+    """The open human ticket with the lowest rank; with no ranked open human ticket, none."""
+    ranked = [(rank_of(bead), identifier) for identifier, bead in graph.beads.items()
+              if bead.get("status") == "open" and rank_of(bead) is not None]
+    return min(ranked)[1] if ranked else None
 
 
 def _settings(config: dict) -> tuple[dict[str, Any], list[str]]:
@@ -385,6 +540,15 @@ def _stages(graph: Graph, records: list[dict], src: Sources, only: str | None = 
     return stages
 
 
+def stage_of(src: Sources, identifier: str) -> str | None:
+    """The stage of one ticket, derived as `nogg api tickets` derives it; `nogg ticket move`
+    checks its allow-list against this, so the Board and the verb never disagree."""
+    graph = build_graph(src.beads(), [])
+    if identifier not in graph.beads:
+        return None
+    return _stages(graph, _records(src), src, only=identifier).get(identifier)
+
+
 def _records(src: Sources) -> list[dict]:
     return [rec for rec in src.records() if isinstance(rec, dict) and rec.get("name")]
 
@@ -397,8 +561,10 @@ def tickets_data(src: Sources) -> dict[str, Any]:
     now = src.now().astimezone(timezone.utc)
     lock = src.planning_lock() or {}
     settings, invalid = _settings(src.console_config())
+    next_id = next_ticket(graph)
     return {
-        "tickets": [_entry(identifier, graph, stages, src) for identifier in _listed(graph, now)],
+        "tickets": [_board_entry(identifier, graph, stages, src, next_id)
+                    for identifier in board_order(graph, _listed(graph, now))],
         "planning_lock": {"held": bool(lock.get("held")),
                           "session": line(lock.get("session"), src, 120) if lock.get("held") else None},
         "settings": settings,
@@ -612,6 +778,7 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
     data["children"] = _related(graph.children.get(identifier, []), graph, src)
     if data["kind"] == "ticket":
         data["plan"], data["progress"] = plan_and_progress(bead, graph, records, src)
+        data["review"] = {"rounds": review_rounds(bead, src)}
         if src.results is not None:
             members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
                         "signal": entry["signal"]} for entry in data["progress"]["beads"]]

@@ -9,4 +9,7 @@ optional read-only web view of Beads, their graph, sessions, tokens, commits and
 To watch every agent in the repository live, open a session's output and see how launches
 are routed, behind a login, see the [Console](console.md); its [Board](console.md#board),
 [Roadmap](console.md#roadmap) and [ticket view](console.md#ticket) also hand a ticket to a
-planner, release its plan to Leads and show their results.
+planner, release its plan to Leads and show their results; you also
+[create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets
+there, [accept or reject](console.md#accepting-a-result) a result and
+[send it back](console.md#sending-a-result-back).

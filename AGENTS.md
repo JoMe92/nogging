@@ -14,10 +14,11 @@ the rest applies to every runtime — Claude Code, Codex, or another.
    in `.nogging/config.json`; `./scripts/nogg task-sizing` prints it), is a
    Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`), and holds
    the tests for the code it changes. Test in stages, following the
-   [test policy](docs/testing-policy.md): `./scripts/nogg test changed` while
-   working, `./scripts/nogg test commit` before each commit, and
-   `./scripts/nogg test bead` once per Bead, before closing it. The full
-   suite is CI's job: `./scripts/nogg test full` is only for a release, the
+   [test policy](docs/testing-policy.md): locally a Lead runs only
+   `./scripts/nogg test changed` while working and `./scripts/nogg test commit`
+   before each commit; `./scripts/nogg test bead` is left to CI unless a
+   reason is noted. The full suite is CI's job:
+   `./scripts/nogg test full` is only for a release, the
    nightly run or an explicit recorded reason. Weakening a test — deleting
    it, adding a skip, dropping assertions — takes a `Test-Integrity:
    <reason>` commit trailer and a discovery note on the Bead. Run a long command (a suite, a build) as one

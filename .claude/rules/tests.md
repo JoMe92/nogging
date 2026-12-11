@@ -16,8 +16,9 @@ The rules are in [docs/testing-policy.md](../../docs/testing-policy.md). In shor
   nothing smaller can. Mock only real process boundaries, never your own modules.
 - Weakening a test (deleting it, adding a skip, dropping assertions) takes a `Test-Integrity:
   <reason>` commit trailer and a discovery note on the Bead.
-- Stage the runs: `./scripts/nogg test changed` while working, `./scripts/nogg test commit` before
-  each commit, `./scripts/nogg test bead` once per Bead before closing it. `./scripts/nogg test full`
-  is for a release, the nightly run or a recorded reason; CI runs the suite.
+- Stage the runs: locally only `./scripts/nogg test changed` while working and `./scripts/nogg test
+  commit` before each commit. `./scripts/nogg test bead` is left to CI unless a reason is recorded in
+  the Bead note. `./scripts/nogg test full` is for a release, the nightly run or a recorded reason;
+  CI runs the suite.
 - Run one file with `scripts/test --only <path>`. Run a long command as one blocking call
   (`./scripts/nogg run-quiet -- <command>`) and never poll it.

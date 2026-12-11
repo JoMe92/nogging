@@ -373,8 +373,8 @@ An optional object. Every key is optional, an absent key takes its default, and
 | --- | --- | --- | --- |
 | `stages` | object | `{}` | `changed`, `commit`, `bead` and `full`, each a command string or a list run in order that stops at the first failure. A stage with no entry uses its fallback. |
 | `budgets` | object | as above | Seconds per stage. A run above its budget is reported and keeps its exit code. |
-| `max_parallel_heavy` | integer | `2` | Heavy runs at once on this host, for this user. |
-| `heavy_stages` | list | `["bead", "full"]` | The stages that take a slot. |
+| `max_parallel_heavy` | integer | `2` | Heavy runs at once on this host, for this user. Each holds cores ÷ this value as `NOGG_TEST_JOBS`. |
+| `heavy_stages` | list | `["bead", "full"]` | The stages that take a slot. List all four to share a small host among several Leads. |
 | `slot_wait_seconds` | integer | `3600` | How long a heavy run waits for a slot before it exits 75. |
 | `full_lock` | string | `auto` | `auto` locks `nogg test full` where a CI configuration file exists or a nightly run is in use; `always` locks; `never` does not. |
 | `integrity` | string | `report` | `enforce` makes a test-integrity finding fail the stage. |

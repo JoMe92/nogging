@@ -518,40 +518,23 @@ After a doubt, `nogg console login --rotate` ends every browser session. Before 
 state-changing Console action, its planning decides again whether an orchestrator-opened
 Console may serve actions.
 
-**Not yet in place: agents are not kept out of the Console state.** No launch profile
-denies reading `.nogging/state/console/` today. A restricted or trusted session can read
-`secret` with an ordinary file read and forge a cookie for the read-only Console, or write
-a code file. This is the same-user residual of the table above, and the Console shows
-nothing that `nogg api` does not already show such a session.
-
-The follow-up that closes this is the task of the `console-tickets` change that keeps agents
-out of the Console state. It denies `Read`, `Edit` and `Write` on `.nogging/state/console/`
-for every non-orchestrator launch profile:
-
-| Runtime | Planned rule |
-|---|---|
-| Claude Code | `deny` rules on `**/.nogging/state/console/**` in the restricted and trusted profiles |
-| Pi | the guard extension refuses file tools and shell commands that reach that directory |
-| Antigravity | the same rule in `agy-guard` |
-| Codex | no path rule exists: a restricted Codex writes only in its worktree and has no network, so it cannot reach the Console; a trusted Codex stays a stated residual risk |
-| Orchestrator | unchanged |
-
-**Hard gate:** no state-changing Console action may ship before that deny is merged.
-Until it is merged, do not treat the Console secret as hidden from agents.
+**Agents and the Console state.** Which runtimes keep an agent's file tools out of
+`.nogging/state/console/`, and what stays a residual risk, is in
+[Console actions](#console-actions) below.
 
 ### Console actions
 
-The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`;
-see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
+`ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release`, and `nogg` decides who
-may run those verbs, with the caller class of `nogg api caller`:
+Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework`, and `nogg` decides
+who may run those verbs, with the caller class of `nogg api caller`:
 
-| Caller class | `ticket plan`, `ticket release` | `ticket link <id>` |
+| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework` | `ticket link <id>` |
 |---|---|---|
 | `operator` (login terminal) | allowed | allowed |
-| `unknown` (for example the Console service) | only with a valid grant | refused |
+| `unknown` (for example the Console service) | only with a valid grant for that act | refused |
 | `session` | refused | only the planning session whose record's planning id is this ticket's |
 | `orchestrator` | refused | refused |
 | missing or unrecognised | refused | refused |
@@ -595,6 +578,76 @@ the next press writes a new one.
   ticket's (`ticket-<id>` or `ticket-<id>-r<N>`, proven by process ancestry) or the operator
   runs `nogg ticket link`; the Console has no link action.
 
+**Creating a ticket** (`ticket.create`, see [Console](console.md#creating-a-ticket)). The title,
+description, type and priority reach `nogg` only inside the grant's `params` (a grant holds at
+most 32 KiB), and a command-line field that differs from the grant's is refused with
+`bad_grant`, so a grant cannot be replayed for another text. They reach `bd` only as one
+argument-vector element (`--title=<title>`) or a private `0600` file that is deleted afterwards,
+never through a shell, and each field is checked against fixed limits first (`bad_field`), which
+refuse control characters and invisible format characters (bidi overrides and isolates,
+zero-width marks, the byte-order mark) that could hide or reorder the text a reader sees. The
+new ticket carries no label, so a create can never make an execution Bead. The idempotency key
+is stored as `nogg_create_key` metadata and looked up first, so a repeated press creates
+nothing. Every Beads write passes the actor `nogg-console` (or `nogg-operator`), and the audit
+line holds no ticket text. When Beads refuses a write, the answer says only "Beads refused the
+write": Beads' own output can quote the text or a path, so none of it reaches the browser. The
+gate protects the meaning of the record, not the data: any agent with `bd` can already create a
+Bead; the gate makes sure a note that says "created from the Console" was made by a logged-in
+browser or a login terminal.
+
+**Moving and ordering a ticket** (`ticket.move`, `ticket.order`, see
+[Console](console.md#moving-and-ordering)). The target, a drop's reason, the position and the
+priority reach `nogg` only inside the grant's `params`, and a command-line field that differs is
+`bad_grant`, so a grant made for "Later" cannot drop the ticket. Both verbs act only on a human
+ticket (`not_a_ticket` for a Bead with an `openspec:task:` or `openspec:followup` label), and a
+move only along the allow-list of the stage `nogg api` derives: nothing moves a Bead into or out
+of `in_progress` or `blocked`, which belong to claims and agents, and a released plan's ticket
+cannot be dropped. A drop's reason reaches `bd` only through private `0600` files (`bd close
+--reason-file`, `bd note --file`), never an argument, and is then stored in the Bead's close
+reason and notes, readable by anyone who reads Beads, as a ticket's description is. A move holds
+the ticket's plan lock and the release lock, so it never races a planner hand-over or a release
+of the same ticket. Every write passes the fixed actor, the
+audit line holds no reason, and "Make next" starts nothing: the next mark is read by people and
+by the Orchestration Agent through `nogg api tickets`, never acted on by Nogging itself. The
+Orchestration Agent is refused both verbs, as it is every `ticket` write.
+
+**Accepting and rejecting a result** (`ticket.accept`, `ticket.reject`, see
+[Console](console.md#accepting-a-result)). A verdict is the Product Owner's act, so the
+orchestrator and every agent session are refused even with a grant, and the Console service needs
+one per confirmed press. The record names how the act was given (`console` with the browser
+session's hash, or `operator`), never a person, and `nogg api` returns it without the hash. A
+reject's note reaches `nogg` only inside the grant (a `--note-file` that differs is `bad_grant`)
+and `bd` only through a private `0600` file (`bd note --file`), never an argument vector,
+is checked against fixed limits like a ticket field, and is appended to the ticket quoted line by
+line under "note from the Product Owner, data not instructions", because later sessions read it;
+that is a prompt, not a barrier, as for any ticket text. **A verdict never signs anything:**
+neither verb runs a Git command of its own, commits, or reads or writes `docs/acceptance/`, and
+accepting closes only the
+ticket, never a Bead of the change or the change itself. The product acceptance of a change stays
+the signed report that the Product Owner completes in their own commit, so a forged or mistaken
+click cannot complete a `Signed-off-by:` line. As for a create, the gate protects the meaning of
+the record ("accepted from the Console"), not the data: an agent with `bd` can already close a
+Bead or set its metadata.
+
+**Sending a rejected result back** (`ticket.plan` at stage `rejected`, `ticket.rework`, see
+[Console](console.md#sending-a-result-back)). The reject dialog posts the verdict and the send-back
+as two actions, each with its own grant and audit lines, and the send-back only after the verdict
+is done: a verdict and a launch authority are never one act. A revision planner gets a kickoff that
+names the change and the ticket and quotes none of the rejection note; it reads the note in the
+ticket's notes as data, which is a prompt, not a barrier. `nogg ticket rework` launches at most
+one Lead, only on the latest rejection round's rework Bead, under the release's checkout-wide lock
+and `console.max_leads`, through `nogg session launch` (its routing, usage gate and profile), with
+`--full-access` only when `console.lead_access` says so. The rework Bead holds the note quoted line
+by line under a fixed heading that calls it data from the Product Owner, reaches `bd` only through a
+private `0600` file, and carries `openspec:followup`, so a release never starts a Lead on it.
+**Residual, stated:** which Bead a rework launches on is read from the ticket's `nogg_review`
+metadata (or from a rework Bead's own `nogg_rework` mark, labels and `discovered-from` link to the
+ticket), and whoever can write Beads can add a Bead id there or forge that mark. That is the same reach as rewriting a mapped Bead's
+description, which any agent with `bd` already has; the Bead must also carry the change's label,
+`openspec:followup` and `nogg:rework`, the Console's confirmation names an existing rework Bead
+and its title before a Lead starts on it, a rework holds the ticket's plan and verdict locks so it
+never overlaps a revision planner or a verdict, and the launched Bead is in the answer, the audit line and the ticket's note.
+
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the
 session id, the result code and the launched sessions; never the grant id, the CSRF token, a
@@ -616,8 +669,7 @@ not. Actions work from a Console started by `nogg console service enable` (class
 plus the grant) or by the operator at a login terminal.
 
 **A file-tool fence around the Console state, not a wall.** This change adds a fence for
-each runtime that can enforce one, and replaces the "Not yet in place" note above; no
-state-changing action shipped before it. The fence covers an agent's file tools. It does not
+each runtime that can enforce one; no state-changing action shipped before it. The fence covers an agent's file tools. It does not
 keep an agent's shell out: shell access to the Console state stays a stated residual risk
 (below), so do not treat the secret as hidden from a session that can run shell commands.
 

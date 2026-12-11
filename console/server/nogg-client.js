@@ -4,8 +4,9 @@
 // redactor and session proof work), a timeout and an output cap. A contract test checks that
 // no other module imports node:child_process.
 //
-// Its one write call (console-tickets Decision 4) runs `<root>/scripts/nogg ticket plan|release
-// ...` and nothing else: the command words are the two below, and the contract test pins them.
+// Its one write call (console-tickets Decision 4) runs `<root>/scripts/nogg ticket <verb> ...`
+// with an allow-listed verb and nothing else: the command words and the verbs are below, the
+// contract test pins them, and `link` (an agent and operator verb) is never among them.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -14,7 +15,7 @@ export const API_VERSION = 1;
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket']);
-export const TICKET_VERBS = Object.freeze(['plan', 'release']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework']);
 
 /** The one verb that returns file bytes may print this much: a 5 MiB screenshot, base64 encoded. */
 export const EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
@@ -113,10 +114,10 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   }
 
   /**
-   * The one write call: `nogg ticket plan|release <args>` with its own timeout (300 s) and
+   * The one write call: `nogg ticket <verb> <args>` with its own timeout (300 s) and
    * output cap (256 KiB). Resolves with the envelope's `data`, rejects with a NoggError that
    * carries the verb's error code (`not_allowed`, `bad_grant`, ...) or one of the client's own.
-   * @param {'plan' | 'release'} verb
+   * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework'} verb
    * @param {string[]} args
    * @returns {Promise<unknown>}
    */

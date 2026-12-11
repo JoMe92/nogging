@@ -3,7 +3,9 @@
 // 32 lower-case hex characters from 16 random bytes, the file is created exclusively with mode
 // 0600 (never through a link) in a 0700 directory, and it holds the action, the ticket, the plan
 // commit of a release, the creation and expiry times (120 s), the action id and the session
-// hash. `nogg` claims the file by an atomic rename, checks every field and deletes it, so a grant
+// hash. Since console-board-actions Decision 2 it also holds the act's own fields (`params`,
+// the text of a create), so text never appears in an argument vector; `ticket` is null for an
+// act that makes a new ticket, and a grant holds at most 32 KiB. `nogg` claims the file by an atomic rename, checks every field and deletes it, so a grant
 // works once. The Console removes its own grant after the call and sweeps expired ones when it
 // starts and every ten minutes.
 import { randomBytes } from 'node:crypto';
@@ -14,6 +16,7 @@ import { ensurePrivateDir } from './secret.js';
 export const GRANTS_DIR = 'grants';
 export const GRANT_TTL_MS = 120_000;
 export const SWEEP_INTERVAL_MS = 10 * 60_000;
+export const GRANT_MAX_BYTES = 32 * 1024;
 const GRANT_NAME = /^([0-9a-f]{32})\.json$/;
 
 /** The grant directory under the Console state directory. */
@@ -24,27 +27,32 @@ export function grantsDir(stateDir) {
 /**
  * Write one grant and return its id.
  * @param {string} stateDir
- * @param {{action: string, ticket: string, planCommit?: string | null, actionId: string, sessionHash: string}} grant
+ * @param {{action: string, ticket: string | null, planCommit?: string | null, params?: object | null,
+ *          actionId: string, sessionHash: string}} grant
  * @param {{now?: () => number}} [options]
  */
-export function writeGrant(stateDir, { action, ticket, planCommit = null, actionId, sessionHash }, { now = Date.now } = {}) {
-  const dir = grantsDir(stateDir);
-  ensurePrivateDir(dir);
-  const id = randomBytes(16).toString('hex');
+export function writeGrant(stateDir, { action, ticket, planCommit = null, params = null, actionId, sessionHash },
+  { now = Date.now } = {}) {
   const created = now();
   const doc = {
     action,
-    ticket,
+    ticket: ticket ?? null,
     ...(planCommit ? { plan_commit: planCommit } : {}),
+    ...(params && Object.keys(params).length ? { params } : {}),
     created_at: new Date(created).toISOString(),
     expires_at: new Date(created + GRANT_TTL_MS).toISOString(),
     action_id: actionId,
     session_hash: sessionHash,
   };
+  const text = JSON.stringify(doc);
+  if (Buffer.byteLength(text, 'utf8') > GRANT_MAX_BYTES) throw new Error('a grant holds at most 32 KiB');
+  const dir = grantsDir(stateDir);
+  ensurePrivateDir(dir);
+  const id = randomBytes(16).toString('hex');
   // eslint-disable-next-line no-bitwise
   const fd = openSync(join(dir, `${id}.json`), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    writeSync(fd, JSON.stringify(doc));
+    writeSync(fd, text);
   } finally {
     closeSync(fd);
   }

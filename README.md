@@ -42,7 +42,7 @@ Sources and detail: [docs/comparison.md](docs/comparison.md).
 
 From nothing to a closed first Bead. Each step links to its details below.
 
-1. Install the toolchain and Nogging on a fresh machine, pinned to a release: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.8.0/scripts/bootstrap | bash` ([details](#install)).
+1. Install the toolchain and Nogging on a fresh machine, pinned to a release: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.9.0/scripts/bootstrap | bash` ([details](#install)).
 2. Check that the machine is ready: `./scripts/nogg doctor` ([details](#install)).
 3. Plan a change with the Planning Agent: `/plan` in Claude Code ([details](#plan-a-change)).
 4. Find the work the plan created: `bd ready` ([details](#launch-a-lead)).
@@ -62,7 +62,7 @@ whole toolchain (Node via `nvm`, the agent CLIs, `bd`, Dolt, `git`/`tmux`/`gh`)
 and then runs `init` for you; on a terminal it offers a short wizard:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.8.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.9.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`. Add
@@ -80,7 +80,7 @@ existing Git repository instead. The command is pinned because the initial
 distribution is GitHub-only:
 
 ```bash
-npx github:JoMe92/nogging#v3.8.0 init --no-systemd
+npx github:JoMe92/nogging#v3.9.0 init --no-systemd
 ./scripts/nogg doctor
 ./scripts/nogg validate
 ```
@@ -96,8 +96,8 @@ one is missing, and merges the guard, `.gitignore`, `CLAUDE.md` and
 `AGENTS.md` idempotently. It never touches `openspec/changes/`, `.beads/`, or
 your `package.json`.
 
-Refresh with `npx github:JoMe92/nogging#v3.8.0 update`; remove the managed
-payload with `npx github:JoMe92/nogging#v3.8.0 remove`.
+Refresh with `npx github:JoMe92/nogging#v3.9.0 update`; remove the managed
+payload with `npx github:JoMe92/nogging#v3.9.0 remove`.
 
 The full reference is in [docs/installation.md](docs/installation.md).
 
@@ -165,8 +165,12 @@ Full access removes that restriction. Read the
   Bead as a ticket and every change with its progress. From a [ticket](docs/console.md#ticket)
   you [hand it to a planner](docs/console.md#planning-a-ticket),
   [release its plan](docs/console.md#releasing-a-plan) to at most five Leads and see their
-  [results](docs/console.md#results); each step is a confirmed, audited
-  [action](docs/console.md#actions).
+  [results](docs/console.md#results). On the Board you
+  [create a ticket](docs/console.md#creating-a-ticket) and
+  [move and order](docs/console.md#moving-and-ordering) human tickets; on a ticket you
+  [accept or reject its result](docs/console.md#accepting-a-result) and
+  [send a rejected result back](docs/console.md#sending-a-result-back). Each step is a confirmed,
+  audited [action](docs/console.md#actions).
 
 An optional always-on Orchestration Agent can drive these for you; see
 [Orchestration](docs/operating-model.md#orchestration). Session dispatch is on by

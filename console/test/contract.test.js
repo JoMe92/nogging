@@ -33,7 +33,9 @@ test('Only one module starts processes', () => {
 test('Only two command words are started', async () => {
   const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
   assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
-  assert.deepEqual([...TICKET_VERBS], ['plan', 'release']);
+  // Each console-board-actions task adds its own verbs; `link` is never among them.
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework']);
+  assert.ok(!TICKET_VERBS.includes('link'));
   // Every spawn() names nogg with the checked command word, or systemctl for the service.
   const text = read(join(CONSOLE_DIR, 'server', 'nogg-client.js'));
   const spawns = [...text.matchAll(/\bspawn\(\s*([^,]+),\s*\[([^\]]*)\]/g)].map((m) => [m[1].trim(), m[2].trim()]);

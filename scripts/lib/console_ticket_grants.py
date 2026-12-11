@@ -7,7 +7,9 @@ grant directory and the clock. The module has no dependency on scripts/nogg;
 
 A grant is a file `<console_state_dir>/grants/<32 hex>.json` that the Console
 writes exclusively, mode 0600 in a 0700 directory, just before it runs `nogg
-ticket <verb> --grant <id>`. It proves a human act in a logged-in browser:
+ticket <verb> --grant <id>`. Since console-board-actions Decision 2 it also holds the
+act's own fields (`params`): the text of a create travels here, never in an argument vector, and
+a command-line field must equal the grant's. It proves a human act in a logged-in browser:
 only the Console writes into its state directory, and the launch profiles keep
 agents out of it. `claim_grant` takes the file by an atomic rename, so a second
 use finds nothing, checks every field against its own arguments and the clock,
@@ -26,14 +28,29 @@ from typing import Any, Callable
 
 GRANT_ID = re.compile(r"^[0-9a-f]{32}$")
 GRANT_TTL_SECONDS = 120
-GRANT_MAX_BYTES = 4096
+GRANT_MAX_BYTES = 32 * 1024
 # Clock skew between the Console and nogg is tolerated this much, never more.
 CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
-GRANT_VERBS = ("plan", "release")
-ACTIONS = {"plan": "ticket.plan", "release": "ticket.release"}
-TICKET_VERBS = ("plan", "release", "link")
+GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework")
+ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
+           "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
+           "rework": "ticket.rework"}
+TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework")
+# Verbs that act on no existing ticket: their grant holds `ticket: null`.
+NEW_TICKET_VERBS = ("create",)
+# The fields a grant may carry in `params`, per action (design Decision 2).
+GRANT_PARAMS = {
+    "ticket.plan": (),
+    "ticket.release": (),
+    "ticket.create": ("title", "description", "type", "priority", "key"),
+    "ticket.move": ("to", "reason"),
+    "ticket.order": ("position", "other", "priority"),
+    "ticket.accept": (),
+    "ticket.reject": ("note", "key"),
+    "ticket.rework": (),
+}
 
 
 class GateRefused(Exception):
@@ -60,7 +77,7 @@ def planning_id_owns_ticket(planning_id: Any, ticket: str) -> bool:
     return is_planner_of({"role": "planning", "planning_id": planning_id}, ticket)
 
 
-def check_gate(verb: str, caller_class: str, *, ticket: str, record: dict[str, Any] | None = None,
+def check_gate(verb: str, caller_class: str, *, ticket: str | None, record: dict[str, Any] | None = None,
                grant_id: str | None = None, claim: Callable[[], dict[str, Any]] | None = None) -> str:
     """Run the class table of Decision 5 for one `nogg ticket` call.
 
@@ -70,7 +87,10 @@ def check_gate(verb: str, caller_class: str, *, ticket: str, record: dict[str, A
     """
     if verb not in TICKET_VERBS:
         raise GateRefused("usage", f"not a ticket verb: {verb}")
-    if not isinstance(ticket, str) or not BEAD_ID.match(ticket):
+    if verb in NEW_TICKET_VERBS:
+        if ticket is not None:
+            raise GateRefused("usage", f"nogg ticket {verb} takes no ticket id")
+    elif not isinstance(ticket, str) or not BEAD_ID.match(ticket):
         raise GateRefused("unknown_ticket", "that is not a ticket id")
     if caller_class == "operator":
         return "operator"
@@ -111,7 +131,7 @@ def _private_dir(path: Path, uid: int) -> None:
         raise GateRefused("bad_grant", "the grant directory is not private to this user")
 
 
-def claim_grant(grants_dir: Path, grant_id: str, *, action: str, ticket: str, plan_commit: str | None,
+def claim_grant(grants_dir: Path, grant_id: str, *, action: str, ticket: str | None, plan_commit: str | None,
                 now: Callable[[], datetime], uid: int | None = None) -> dict[str, Any]:
     """Claim, check and delete one grant; return its document or raise GateRefused.
 
@@ -163,7 +183,7 @@ def claim_grant(grants_dir: Path, grant_id: str, *, action: str, ticket: str, pl
     return doc
 
 
-def check_grant(doc: Any, *, action: str, ticket: str, plan_commit: str | None, now: datetime) -> None:
+def check_grant(doc: Any, *, action: str, ticket: str | None, plan_commit: str | None, now: datetime) -> None:
     """Every field of a claimed grant against the call's own arguments and the clock."""
     if not isinstance(doc, dict):
         raise GateRefused("bad_grant", "the grant is not a JSON object")
@@ -171,6 +191,9 @@ def check_grant(doc: Any, *, action: str, ticket: str, plan_commit: str | None, 
         raise GateRefused("bad_grant", "the grant was made for another action")
     if doc.get("ticket") != ticket:
         raise GateRefused("bad_grant", "the grant was made for another ticket")
+    params = doc.get("params", {})
+    if not isinstance(params, dict) or set(params) - set(GRANT_PARAMS.get(action, ())):
+        raise GateRefused("bad_grant", "the grant holds fields its action does not take")
     granted_commit = doc.get("plan_commit")
     if action == ACTIONS["release"]:
         if granted_commit is not None and (not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit)):
@@ -197,6 +220,23 @@ def _unlink(path: Path) -> None:
         pass
 
 
-def not_built(verb: str) -> dict[str, Any]:
-    """What a ticket verb answers until its task fills it (TKT-004, TKT-005)."""
-    return {"code": "not_built", "message": f"nogg ticket {verb} passed the gate but is not built yet"}
+def _same(given: Any, granted: Any) -> bool:
+    # A flag is text; a grant's priority is a JSON integer: "1" equals 1, and nothing else does.
+    if isinstance(granted, int) and not isinstance(granted, bool) and isinstance(given, str):
+        return given == str(granted)
+    return given == granted
+
+
+def bind_params(doc: dict[str, Any] | None, given: dict[str, Any]) -> dict[str, Any]:
+    """The act's fields (design Decision 2). Without a grant they are the command-line fields.
+    With one they are the grant's `params`, and any field also given on the command line must
+    equal the grant's, or the answer is `bad_grant`: a grant cannot be replayed for another act."""
+    if doc is None:
+        return dict(given)
+    granted = doc.get("params", {})
+    if not isinstance(granted, dict):
+        raise GateRefused("bad_grant", "the grant holds no fields")
+    for name, value in given.items():
+        if name not in granted or not _same(value, granted[name]):
+            raise GateRefused("bad_grant", f"the {name} on the command line is not the grant's")
+    return dict(granted)

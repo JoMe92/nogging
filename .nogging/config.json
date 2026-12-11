@@ -38,6 +38,8 @@
   "tier_overrides": {"complex": {"claude": {"effort": "high"}}},
   "testing": {
     "integrity": "enforce",
+    "heavy_stages": ["changed", "commit", "bead", "full"],
+    "max_parallel_heavy": 2,
     "stages": {
       "changed": "scripts/test --only {test_files}",
       "commit": "scripts/test --only {test_files}",

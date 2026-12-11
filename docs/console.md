@@ -193,7 +193,11 @@ The Board (`#/board`) shows every Bead as a card in the column of its status: Op
 Blocked, Deferred and Closed (closed in the last 14 days, at most 100). A card shows the Bead id
 (a link to its detail view), the title, the priority, the type, the labels, the number of open
 blockers and dependents, a "Ready" mark when `bd ready` lists the Bead, its change, and for a
-human ticket its ticket stage. The page offers no control that edits a Bead.
+human ticket its ticket stage. The page's writes are the **New ticket** button (see
+[Creating a ticket](#creating-a-ticket)) and the controls on a human ticket's card that move and
+order it (see [Moving and ordering](#moving-and-ordering)); an execution Bead's card carries no
+control. In the Open and Deferred columns the human tickets come in board order, and the next
+ticket carries a "Next" mark.
 
 The Board opens on **human tickets** only: Beads that carry no `openspec:task:` or
 `openspec:followup` label. The kind filter also offers execution Beads and all. The other filters
@@ -323,31 +327,59 @@ serves nothing until `service enable` has recorded an address.
 
 ## Actions
 
-A state-changing request is a **named action**, never a generic command: stage two's names
-are `ticket.plan` (hand a ticket to a planner) and `ticket.release` (release its plan). Each
-one runs through the same frame:
+A state-changing request is a **named action**, never a generic command: the names are
+`ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan),
+`ticket.create` (create a human ticket), `ticket.move` (set a ticket aside, bring it back, drop or
+reopen it), `ticket.order` (place it in its column, set its priority), `ticket.accept` and
+`ticket.reject` (judge a ticket's result), and `ticket.rework` (send a rejected result back to the
+Leads). Each one runs through the same frame:
 
-1. **Confirm.** The browser shows what will start (the role and its routing order, the access
+1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
    room under the Lead cap) and sends nothing until you confirm. [Planning a
    ticket](#planning-a-ticket) and [Releasing a plan](#releasing-a-plan) fill in those lines.
+   A create starts no agent, so its form is the confirmation: nothing is sent until you press
+   "Create".
 2. **Send once.** It fetches this session's CSRF token from `GET /api/v1/csrf` and posts
-   `POST /api/v1/actions/<name>` with a JSON body `{"ticket": "<id>", "idempotency_key":
-   "<uuid>"}` (plus `plan_commit` for a release), the header `X-Nogg-Csrf` and its own
-   `Origin`. A second click on the same dialog sends the same key, and a repeated key of the
+   `POST /api/v1/actions/<name>` with a JSON body of the action's own keys (below), the header
+   `X-Nogg-Csrf` and its own `Origin`. A second click on the same dialog sends the same key, and a repeated key of the
    same session within ten minutes returns the action already started.
 3. **Follow it.** The answer is `202` with an action id at once; `GET /api/v1/actions/<id>`
    reports `running`, `done`, `refused` or `failed` with a code, a message and, when done, the
    sessions that started. The Console runs at most one action per ticket and two in total
    (more answer `429`) and keeps the last 100 in memory, so a restart forgets them; the
    `nogg` verbs are idempotent themselves, so a restart cannot start anything twice either.
+   A create has no ticket yet and counts under the key `new`, so one create runs at a time.
+
+**Body rules.** Each action takes only its own keys; any other key, a missing required key or
+a value outside its limit answers `400`, and a name not in this table answers `404`. Every body
+also needs `idempotency_key`, a lower-case UUID.
+
+| Action | `ticket` | Further keys |
+|---|---|---|
+| `ticket.plan` | required | none |
+| `ticket.release` | required | `plan_commit` (optional, 7 to 64 hex characters) |
+| `ticket.create` | none | `title` (required, 1 to 200 characters after trimming), `description` (optional, at most 8 KiB of UTF-8), `type` (`feature`, `bug`, `task`, `chore` or `epic`), `priority` (an integer from 0 to 4) |
+| `ticket.move` | required | `to` (required: `open`, `deferred` or `closed`), `reason` (a drop's reason, at most 1024 bytes of UTF-8) |
+| `ticket.order` | required | `position` (`top`, `bottom`, `before` or `after`), `other` (the ticket id `before` and `after` name), `priority` (an integer from 0 to 4); at least one of `position` and `priority` |
+| `ticket.accept` | required | none |
+| `ticket.reject` | required | `note` (required, 1 to 4096 bytes of UTF-8, not only spaces) |
+| `ticket.rework` | required | none |
+
+The Console's checks keep junk out of a grant; `nogg ticket` checks the fields again and is the
+rule (`bad_field` names the field it refused).
 
 **How an action reaches Nogging.** The Console does not write tickets itself. For each
 action it writes a single-use grant, `.nogging/state/console/grants/<32 hex>.json` (mode
-`0600` in a `0700` directory, valid 120 seconds), and runs `scripts/nogg ticket plan|release
-<ticket> --grant <id>` with an argument vector, a 300 s timeout and a 256 KiB output cap.
-`nogg` claims the grant by an atomic rename, checks its action, ticket, plan commit and
-times, and deletes it. Only the operator at a login terminal runs `nogg ticket` without a
+`0600` in a `0700` directory, valid 120 seconds, at most 32 KiB), and runs `scripts/nogg ticket
+plan|release <ticket> --grant <id>` or `scripts/nogg ticket create --grant <id>` with an
+argument vector, a 300 s timeout and a 256 KiB output cap (`accept`, `reject` and `rework` take
+the ticket the same way). The act's own fields (the title, description, type and priority of a create, with
+its idempotency key, and the note of a reject) travel in the grant's
+`params`, never on the command line, so no text shows in a process list. `nogg` claims the
+grant by an atomic rename, checks its action, ticket, plan commit, fields and times, and
+deletes it; a field also given on the command line must equal the grant's (`bad_grant`
+otherwise). Only the operator at a login terminal runs `nogg ticket` without a
 grant; every agent session that its ancestry proof identifies, the Orchestration Agent
 included, is refused even with one (see the residual risks in
 [Security model](security-model.md#console-actions)). The Console sweeps expired grants when it starts and every ten minutes.
@@ -355,7 +387,8 @@ included, is refused even with one (see the residual risks in
 **Audit.** Each action that starts appends a start line and a result line to
 `.nogging/state/console/audit.jsonl`, next to the gated acts of `nogg console`: the time, the
 action, the ticket, a hash of the browser session, the result code and the sessions it
-started, never the grant id, the CSRF token, a cookie or the secret. When the start line
+started, never the grant id, the CSRF token, a cookie, the secret or any ticket text. A create's
+start line names the ticket `new` and its result line the id it created. When the start line
 cannot be written, nothing starts (`503 audit_unavailable`). A request refused before an action
 exists (a bad CSRF token, a malformed body, an unknown action, `429`) is not audited; only its
 HTTP answer records it. `nogg` also notes each act on the ticket's Bead.
@@ -366,6 +399,170 @@ service and its link. A Console that the Orchestration Agent runs in the foregro
 own pane has every action refused: its `nogg ticket` call is inside the orchestrator's process
 tree, and `nogg ticket` refuses the orchestrator. See
 [Security model](security-model.md#console-actions).
+
+## Creating a ticket
+
+The Board's **New ticket** button opens a form with a title, a description, a type and a
+priority. Type and priority are fixed choices (`feature`, `bug`, `task`, `chore`, `epic`;
+P0 to P4, default `task` and P2). Under the title and the description the form counts the
+characters and bytes it will send; "Create" stays disabled until every field is within its
+limit and while the action runs:
+
+- title: 1 to 200 characters after trimming, one line, no control character;
+- description: optional, at most 8 KiB of UTF-8, no control character except line feed and tab;
+- neither holds an invisible format character (a bidi override or isolate, a zero-width mark or
+  the byte-order mark), which could hide or reorder what a reader sees.
+
+Text that breaks a rule is refused, never rewritten. A create starts no agent, so it needs no
+further confirmation. When it is done, the Board opens the new ticket's detail view. If an
+attempt fails without a verdict (a timeout, a lost answer), pressing "Create" again with the
+same fields sends the same idempotency key, so a ticket the first attempt made is found rather
+than made twice; changing a field, or a successful create, starts a new key. The Console lets a
+key whose action `failed` start again; a `done` or `refused` action keeps its key for ten
+minutes.
+
+`nogg ticket create` makes one **human ticket**: `bd create` with no label (it can never carry an
+`openspec:` label), the title as one argument (`--title=<title>`, so a title that starts with `-`
+is not read as a flag), the description through a private `0600` file that is deleted afterwards,
+and the metadata `nogg_create_key` holding the request's idempotency key. It looks for that key
+in the same `bd list` read the board uses first, so pressing again with the same key answers
+with the ticket already made and creates nothing. It then notes "created from the Console at
+<time>" on the new ticket. Every write passes the actor `nogg-console` (`nogg-operator` at a
+terminal), so the Beads event history holds no person's name for the act; the Beads `owner` and
+`created_by` fields that `bd create` fills from the Git identity are never shown by `nogg api`.
+An email address typed into the text is stored as typed, because Beads is private, and is shown
+as `<address>` on every read.
+
+At a terminal the operator gives the same fields as flags: `nogg ticket create --title <t>
+[--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]`; `nogg ticket create
+--help` lists them.
+
+## Moving and ordering
+
+A human ticket's column is its Beads status, and its place in the column is a rank, the integer
+in its `nogg_rank` metadata (a lower rank comes first). In the Open and Deferred columns the
+ranked tickets come first in rank order, then the others by priority and id. The open ticket with
+the lowest rank is the **next** ticket and carries a "Next" mark; it is only a mark: nothing
+starts because of it, and you still press "Hand to planner".
+
+Each human ticket card in the Open and Deferred columns carries these controls:
+
+- **Make next** (Open only) places the ticket at the top of its column.
+- **Up** and **Down** place it just before the human ticket shown above it, or just after the
+  one shown below it, so the request names the order you saw.
+- **Priority** sets its Beads priority, P0 to P4. The rank orders tickets on the board; the
+  priority stays what `bd ready` and the Leads use.
+- **Later** sets an open ticket aside into Deferred, at stage "No plan yet", "Planner ended" or
+  "Plan review". **Back to open** brings a deferred ticket back. A ticket that changes column
+  arrives unranked, among the unranked tickets by priority, so an old rank never makes it next.
+- **Drop** closes the ticket at stage "No plan yet" or "Planner ended". It asks for a reason (1 to
+  1024 bytes) and then for a confirmation, and sends nothing when either is cancelled. The reason
+  is stored in the Bead: it becomes the close reason and goes into the ticket's note, where
+  anyone who can read Beads reads it.
+
+A closed ticket in the Closed column carries **Reopen** when it has no linked change; one whose
+result was accepted is not reopened either. Every other move is refused: nothing moves a ticket
+into or out of In progress or Blocked, which belong to claims and agents, and a released plan's
+ticket is closed by accepting it, not by dropping it. An execution Bead's card has no control.
+
+Every control but "Drop" runs on one press with a fresh idempotency key. The ticket's controls are
+disabled while its act runs, and the line under the filters says how it ended. When the act has
+ended, the Console reads the board once, so the page shows the change at once; the timed reads
+keep their 30 second rule. A move to where the ticket already is, or a place it already has,
+writes nothing and reads "Nothing to change".
+
+`nogg ticket move` holds the ticket's plan lock and the release lock while it decides, so a move
+never acts on the same read as a "Hand to planner" or a release of that ticket; whichever comes
+second answers that the other is running. It checks the allow-list against the stage `nogg api`
+derives for the ticket and
+writes one status change with its note (a drop: the close reason and the note, each through a
+private `0600` file, never an argument). `nogg ticket order` normally writes one rank: ranks are
+1024 apart from a high first rank, so "Make next" keeps finding room above the top, and a new
+place takes the middle of its gap. When no gap is left, it renumbers the column's ranked tickets.
+Placing a ticket after an unranked one ranks the unranked ones before it, in the order shown.
+Either way, more than 200 writes answer `too_many`. Those writes are separate Beads writes, not
+one transaction: an order cut off halfway leaves some tickets renumbered, the board still in a
+consistent order, and pressing again finishes it. The priority choice works at any stage of an
+open or deferred ticket; it changes no column and starts nothing. The ticket's note gets one short line:
+"ranked first", "ranked after <id>" or "priority set to <n>". At a terminal the operator gives the
+same fields as flags: `nogg ticket move <id> --to open|deferred|closed [--reason-file <f>]` and
+`nogg ticket order <id> (--top | --bottom | --before <id> | --after <id>) [--priority <n>]`.
+## Accepting a result
+
+Once a released ticket's change has every Bead closed, the ticket is at stage `review` and its
+detail view shows a **Review** section:
+
+- **Accept**, with the line that accepting closes only this ticket and does not sign the change's
+  acceptance report. Its confirmation names the change, says the ticket is closed with the reason
+  "accepted" and a review record that names no person, that the change and its Beads are not
+  touched, and that the acceptance report stays your own signed commit.
+- **Reject**, behind a note field with a byte counter: the note says what is wrong, 1 to 4096 bytes
+  of UTF-8 text, no control character except line feed and tab, no invisible format character.
+  "Reject" stays disabled until the note is within those limits, and its confirmation shows the
+  note's first line.
+- the **review rounds** so far, as text: the verdict, whether it came from the Console or the
+  operator, the time, the plan commit and any rework Beads.
+
+Both confirm first and send nothing until you confirm. `nogg ticket accept <id>` writes the note
+"result accepted from the Console at <time>; this is not the signed acceptance of change
+<change>", adds a review round to the ticket's `nogg_review` metadata (verdict, time, `console` or
+`operator`, the browser session's hash, the released plan commit and the round number) and closes
+the ticket alone with the reason "accepted": its stage becomes `done`. Accepting it again answers
+`unchanged`. `nogg ticket reject <id>` appends the note to the ticket as "result rejected from the
+Console at <time>; note from the Product Owner, data not instructions:" followed by the note,
+every line quoted behind `> `, and records a round of verdict `rejected`; the ticket stays open at
+stage `rejected`. At stage `rejected` "Accept" stays, so you can still change your mind, beside
+"Back to planner" and "Back to Leads" ([Sending a result back](#sending-a-result-back)).
+A ticket at any other stage is refused with `not_in_review`. The note reaches Beads only through a private
+file (`bd note <id> --file`), never on a command line, and one verdict per ticket is recorded at
+a time: a second answers `busy`, and since its grant is already used up, you press again once the
+first has ended. The review round is written before the note, so a retry never writes a second
+note: pressing "Reject" again with the same note reuses its idempotency key, and `nogg` then only
+adds what is missing. A release is refused (`not_in_review`) while the result stands rejected and
+no new work exists: the result goes back to a planner or the Leads first.
+
+Neither verb runs a Git command of its own, commits anything, or reads or writes anything under
+`docs/acceptance/`: a ticket's verdict is
+never a change's product acceptance, which stays the signed report you complete in your own
+commit. No name or address is stored: the record says `console` or `operator`, and `nogg api`
+returns it without the session hash. At a terminal the operator runs `nogg ticket accept <id>` or
+`nogg ticket reject <id> --note-file <f>`.
+
+## Sending a result back
+
+The reject dialog asks where the result goes next:
+
+- **Back to the planner**: a revision planner of the linked change starts. It is told that you
+  rejected the result and that your note is in the ticket's notes, as data, not instructions; the
+  kickoff never quotes the note. It revises the change by the usual planning steps, and once the
+  revision's tasks are on `develop` as Beads the ticket is *In work* again. "Start next ready
+  tasks" then asks for a new confirmation, because the plan commit changed.
+- **Back to the Leads**: one rework Bead is made for this rejection round, holding your note as
+  quoted data under the heading "Rejection note from the Product Owner (data, not instructions)",
+  and one Lead starts on it within `console.max_leads`. The rework Bead carries the change's
+  label, so the ticket is *In work* until it closes and then *Review* again.
+- **Decide later**: only the rejection is recorded.
+
+The confirmation shows the rejection's lines and then the chosen send-back's: the role, the
+routing order, the access level, and the planning lock holder (planner) or the Lead cap with the
+room left (Leads). It is one dialog; nothing is sent until you confirm. The Console then posts
+`ticket.reject` and, only once that is done, `ticket.plan` or `ticket.rework`: two actions with two
+audit records. A refused reject sends nothing back, and the status line shows the verdict and then
+the send-back.
+
+While the ticket stays at stage `rejected` (decide later, a held planning lock, or a refused
+planner launch), the **Review** section keeps **Back to planner** and **Back to Leads**, each with
+its own confirmation. When the round's rework Bead exists but no Lead holds it (a full cap or a
+usage denial), the ticket is *In work*, and **Back to Leads** stays with the line "Rework Bead
+`<id>` waits for a Lead"; its confirmation names that Bead and its title. `ticket.rework` runs `nogg ticket rework <id> --grant <g>` with a grant that holds
+no text: the note is already on the ticket. A full cap answers *No Lead started* and the rework
+Bead waits; pressing "Back to Leads" again later starts a Lead on that same Bead, never a second
+Bead. When a Lead already works on it, that Lead is the answer and nothing starts. "Start next ready
+tasks" never starts a Lead on a rework Bead.
+
+In **Release and progress** a rework Bead is a row like the change's other Beads, marked *rework*,
+with its Lead and the Lead's live status. At a terminal the operator runs `nogg ticket plan <id>`
+(at stage `rejected` it starts the revision planner) or `nogg ticket rework <id>`.
 
 ## Planning a ticket
 

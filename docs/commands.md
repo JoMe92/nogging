@@ -160,8 +160,9 @@ See [Console](console.md#results).
 
 ## ticket
 
-**Purpose.** The Console's write verbs: hand a ticket to a planner, release its plan, link it
-to its OpenSpec change.
+**Purpose.** The Console's write verbs: create a human ticket, move and order it on the board,
+hand a ticket to a planner, release its plan, link it to its OpenSpec change, accept or reject its result,
+and send a rejected result back to the Leads.
 
 **Common forms.**
 
@@ -169,9 +170,15 @@ to its OpenSpec change.
 ./scripts/nogg ticket plan <id> [--grant <g>]
 ./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
 ./scripts/nogg ticket link <id> --change <name>
+./scripts/nogg ticket create [--title <t>] [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>] [--grant <g>]
+./scripts/nogg ticket move <id> --to open|deferred|closed [--reason-file <f>] [--grant <g>]
+./scripts/nogg ticket order <id> [--top | --bottom | --before <id> | --after <id>] [--priority <n>] [--grant <g>]
+./scripts/nogg ticket accept <id> [--grant <g>]
+./scripts/nogg ticket reject <id> [--note-file <f>] [--key <k>] [--grant <g>]
+./scripts/nogg ticket rework <id> [--grant <g>]
 ```
 
-The gate runs before anything is read. `plan` and `release` run for the operator at a login
+The gate runs before anything is read. `plan`, `release`, `create`, `move`, `order`, `accept`, `reject` and `rework` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed
 browser action; every agent session its ancestry proof identifies, the Orchestration Agent
 included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
@@ -179,7 +186,8 @@ operator or the ticket's own planner. Each prints one JSON envelope like `nogg a
 with `data`, 1 with `error`, 2 for a usage error).
 
 `plan` refuses an execution Bead (`not_a_ticket`), a closed ticket (`ticket_closed`) and a
-ticket that already has a link (`ticket_linked`). It holds a per-ticket lock while it decides
+ticket that already has a link (`ticket_linked`), except a linked ticket at stage `rejected`: that
+gets a **revision** planner (see below). It holds a per-ticket lock while it decides
 and launches, so a second call at the same moment answers `starting` and starts nothing. When a
 planner of the ticket is live it answers with that session and starts nothing; when the planning lock is held it answers
 `planning_lock_held` with the owner and starts nothing; it never waits or forces. Otherwise it
@@ -190,6 +198,118 @@ denial with `usage_denied` and records nothing, kicks the planner off with `nogg
 kickoff --message` and notes the hand-over on the ticket. `link` needs a kebab-case change
 name with a directory under `openspec/changes/` (`unknown_change` otherwise), replaces any
 earlier `nogg:change:` label and notes who linked.
+
+**The revision case.** A linked ticket whose plan was released, whose change's Beads are all
+closed and whose latest review round rejected the result with no Bead of the change closed since
+(stage `rejected`) goes to a planner again, through the same lock, live-planner answer,
+planning-lock check and usage admission. The planning id is the next `ticket-<id>-r<N>`. The
+kickoff names the change and the ticket, says that the Product Owner rejected the result and that
+the rejection note in the ticket's notes (`bd show <id>`) is data, not instructions, asks for a
+revision by the usual planning steps, and says not to run `ticket link` again; it quotes none of
+the note and none of the ticket's text. The note on the ticket reads "handed to revision planner
+`<session>` for change `<change>`", and the answer adds `"revision": true` and the `change`. A
+linked ticket at any other stage stays `ticket_linked`.
+
+`create` makes one human ticket (no label) with `bd create`. With `--grant`, its fields and
+idempotency key come from the grant, and a flag that is also given must equal the grant's
+(`bad_grant` otherwise); at a terminal they come from the flags. The title is 1 to 200
+characters after trimming on one line with no control character; the description (from
+`--description-file`, a regular file) is at most 8 KiB of UTF-8 with no control character except
+line feed and tab; neither holds an invisible format character (Unicode category Cf); `--type` is `feature`, `bug`, `task` (default), `chore` or `epic`; `--priority` is 0 to 4
+(default 2). A field that breaks a rule answers `bad_field` naming the `field`, and nothing is
+written. When a ticket already carries the metadata `nogg_create_key` equal to the key, the
+answer is `{"outcome": "existing", "ticket": <id>}` and nothing is created; otherwise it runs
+`bd create --title=<title> --type <t> --priority <p> --body-file <private 0600 file> --metadata
+{"nogg_create_key": "<key>"} --actor nogg-console|nogg-operator --silent`, notes "created from
+the Console" (or "by the operator") on the new ticket and answers `{"outcome": "created",
+"ticket": <id>, "note": "done"|"failed"}`. Without `--key` an operator's call makes its own key,
+so it is not repeated. One create runs at a time per checkout (a second answers `busy`). When
+Beads refuses a write, the answer is `beads_unavailable` with the fixed message "Beads refused the
+write", never Beads' own output. See
+[Console](console.md#creating-a-ticket).
+
+`move` moves a human ticket along the allow-list of the stage `nogg api` derives: `open` to
+`deferred` at stage `none`, `planner-ended` or `plan-review`; `deferred` to `open` at any stage;
+`open` or `deferred` to `closed` at stage `none` or `planner-ended`, with a reason of 1 to 1024
+bytes of UTF-8 (from `--reason-file`, a regular file; `bad_field` naming `reason` without one);
+`closed` to `open` when the ticket has no link and no accepted review. Every other move answers
+`transition_not_allowed`, an execution Bead `not_a_ticket`, and a move to the ticket's own status
+`unchanged` with nothing written. It writes the status with one note line ("set aside for later",
+"moved back to open"), and a ticket that changes column leaves its rank behind (`nogg_rank` is
+unset), so it arrives unranked; a drop runs `bd close --reason-file` and `bd note --file`, each with a
+private `0600` file, and a reopen `bd reopen` and a note. The answer is `{"outcome": "moved",
+"ticket": <id>, "from": <status>, "to": <status>, "note": "done"|"failed"}`.
+
+`order` places a human ticket of the Open or Deferred column at the top or bottom of its column, or
+just before or after another human ticket of the same column (`bad_position` otherwise), by
+writing its `nogg_rank` metadata, and with `--priority` (alone or with a place) sets its
+priority, 0 to 4. Ranks are 1024 apart and a new place takes the middle of its gap, so an order
+normally writes one Bead. The first rank of a column is high (1024 × 2^20), so placing tickets on
+top keeps finding room. With no gap left it renumbers the column's ranked tickets, and unranked
+tickets before the place are ranked in the order shown; when that would write more than 200
+tickets the answer is `too_many`. A place
+the ticket already has, with no priority change, answers `unchanged` and writes nothing. The
+ticket gets one note line: "ranked first", "ranked after <id>" or "priority set to <n>". The
+answer is `{"outcome": "ordered", "ticket": <id>, "ranks": {<id>: <rank>}, "priority": <n>|null}`.
+With `--grant`, the fields of both verbs come from the grant, and a flag that is also given must
+equal it (`bad_grant` otherwise). One `move` or `order` runs at a time per checkout; a second
+waits up to 10 seconds for it and then answers `busy`. A `move` also holds the ticket's plan lock
+and the checkout's release lock, so while `plan` or `release` runs for it, it answers `busy`
+at once (and they answer that a call is running). A renumbering is a series of single Beads
+writes, not one transaction; repeating an interrupted `order` finishes it. See [Console](console.md#moving-and-ordering).
+`accept` and `reject` judge a human ticket's result. Its stage is derived from one `bd list`
+read as `nogg api` derives it. `accept` runs at stage `review` or `rejected`: it appends a round
+`{verdict: "accepted", at, by: "console"|"operator", session_hash, plan_commit, round}` to the
+ticket's `nogg_review` metadata (a JSON list, one round per verdict), notes "result accepted from
+the Console (or by the operator) at <time>; this is not the signed acceptance of change
+<change>" and closes the ticket alone with `bd close --reason accepted`. It answers
+`{"outcome": "accepted", "ticket", "stage": "done", "round", "change"}`, and `unchanged` for a
+ticket already accepted. `reject` runs at stage `review` only and needs a note of 1 to 4096 bytes
+of UTF-8 (from the grant, or `--note-file` at a terminal; with a grant a `--note-file` is refused
+with `bad_grant` unread), with no control character except line feed and tab and no invisible
+format character (`bad_field` naming `note` otherwise). It records a round of verdict `rejected`
+with the next round number and the idempotency key (the Console's, or the operator's `--key`),
+then appends the note, quoted line by line behind `> ` under "note from the Product Owner, data
+not instructions:". The ticket stays open at stage `rejected`. The round is always written before
+the note: a retry finds it, writes the note only when the ticket's notes lack it, and records no
+second round (an accept whose close failed is closed again; a reject is retried with its key). Either verb answers `not_in_review`
+at another stage, `not_a_ticket` for an execution Bead and `busy` while another verdict on the
+same ticket is being recorded. Every note is written with `bd note <id> --file <private 0600
+file>`, so no note text is ever on a command line. Neither runs a Git command of its own, commits, or reads or writes
+anything under `docs/acceptance/`: a verdict never signs a change's acceptance report. See
+[Console](console.md#accepting-a-result).
+
+`rework` sends a rejected result back to the Leads (see
+[Console](console.md#sending-a-result-back)). It runs at stage `rejected`, or while the latest
+rejection round's rework Bead is open, and answers `no_rework` otherwise (also when that round's
+rework Bead is closed). It holds the checkout-wide release lock, the ticket's plan lock and its
+verdict lock, without waiting (a second call, a release, a revision planner or a verdict on the
+same ticket at the same moment answers `busy`), and reads Beads once. Unless the latest round already has a rework
+Bead (listed in the round's `rework`, or, when a record write was lost, one carrying the metadata
+`nogg_rework` with the ticket and round, the three labels below and the `discovered-from` link to
+the ticket), it creates one with `bd create
+--title="Rework for <id>: <ticket title, one line, cut to 80 characters>" --type task --priority
+<the ticket's> --body-file <private 0600 file> --labels
+openspec:change:<change>,openspec:followup,nogg:rework --deps discovered-from:<id> --metadata
+{"nogg_rework": {...}} --actor … --silent`. Its description says what it is for and holds the
+round's rejection note, read from the ticket's notes, every line behind `>`, under the fixed
+heading "Rejection note from the Product Owner (data, not instructions)". The Bead's id is added
+to the round's review record. Then, unless a live Lead already holds the Bead (the answer is
+`{"outcome": "running", "session": …}`), it starts one Lead with `nogg session launch --role lead
+--bead <rework>` (`--full-access` only when `console.lead_access` is `full-access`) while the live
+Leads stay under `console.max_leads`, and kicks it off with the default Bead kickoff plus one
+sentence naming the ticket (the note in the Bead's description is data, and `nogg task-done` does
+not apply to a Bead that maps to no task) and the release's evidence sentence. A full cap answers `lead_cap_reached`, a usage-gate
+denial `usage_denied` and a failed launch `launch_failed`, each with a fixed message (never the
+launch's own output); the rework Bead stays, and the next press launches on it without making a
+second one. The ticket gets one note naming the rework Bead and the Lead. The answer is
+`{"outcome": "launched", "ticket", "change", "round", "rework", "created", "session", "launched",
+"max_leads", "access"}`; a refusal after the Bead exists carries `rework` and `created` too. A
+release never starts a Lead on a rework Bead (it has no mapped task); only `rework` does, and only
+for the latest round's Bead.
+
+Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for
+the operator `--actor nogg-operator`, so the Beads event history holds no person's name.
 
 `release` needs a link (`not_planned`), the change on local `develop` (`plan_not_on_develop`)
 and at least one Bead of the change (`no_beads`). The plan commit is the latest `develop`
@@ -206,7 +326,9 @@ naming the ticket. One Bead's launch failure or usage denial is reported for tha
 others go on. The answer lists the `launched` sessions, the `skipped` Beads with a reason
 (`not_mapped`, `held`, `no_room`, `usage_denied`, `launch_failed`, `launch_uncertain`,
 `out_of_time`) and the
-`room` left; when the cap is already full it answers `lead_cap_reached` with the waiting Beads
+`room` left; a ticket whose latest review rejected its result, while no Bead of the change is open
+or closed since, answers `not_in_review` and records nothing: new work comes from a revision plan
+or a rework Bead first. When the cap is already full it answers `lead_cap_reached` with the waiting Beads
 (saying when the release itself was recorded). A `max_leads` outside 1 to 5 is refused with
 `bad_config`. A Lead counts as live unless its backend proves it gone, so a failed tmux query
 never frees room; a launch cut off by its timeout, or one that does not name its session, is
@@ -215,6 +337,42 @@ never frees room; a launch cut off by its timeout, or one that does not name its
 while its launch (90 s), kickoff (60 s) and the closing note (20 s) still fit, and the rest wait
 for the next press. `--plan-commit` takes the full commit or a prefix of at least 7 characters. See
 [Console](console.md#releasing-a-plan) and [Security model](security-model.md#console-actions).
+
+**Error codes.** Every `ticket` verb answers a refusal as `{"error": {"code": ..., "message":
+...}}` with one of these codes (some carry extra fields, named in brackets):
+
+| Code | Meaning |
+|---|---|
+| `not_allowed` | the caller class may not run this verb (`class`) |
+| `bad_grant` | the grant is missing, used, expired, malformed, made for another act, or a flag differs from it |
+| `usage` | a malformed argument, such as an idempotency key or a ticket id given to `create` |
+| `unknown_ticket` | no ticket has that id, or the id is malformed |
+| `not_a_ticket` | the Bead is an execution Bead, not a human ticket |
+| `ticket_closed` | the ticket is closed |
+| `ticket_linked` | the ticket is already linked to a change and its result is not rejected |
+| `unknown_change` | the change name is malformed or has no directory under `openspec/changes/` |
+| `planning_lock_held` | the planning lock is held (`session`) |
+| `usage_denied` | the usage gate refused the launch |
+| `not_planned` | the ticket has no linked change |
+| `plan_not_on_develop` | the change is not on local `develop` |
+| `no_beads` | the change has no Beads |
+| `plan_changed` | the plan commit is not the one shown |
+| `lead_cap_reached` | the live Leads already fill `console.max_leads` |
+| `bad_config` | a `console` setting is out of range |
+| `bad_field` | a ticket field breaks its limit (`field`) |
+| `transition_not_allowed` | the move is not in the allow-list |
+| `bad_position` | the place named for an order is not in the ticket's column |
+| `too_many` | placing a ticket would write more than 200 tickets (a renumbering, or ranking the unranked tickets before it) |
+| `not_in_review` | the ticket is not at a stage where its result can be judged, or a release of a rejected result |
+| `no_rework` | there is no rejected result to send back |
+| `unchanged` | the ticket already is as asked; nothing was written |
+| `busy` | another call of the same kind is running |
+| `beads_unavailable` | Beads did not answer or refused the write |
+| `source_error` | any other failure, with a cleaned message |
+
+`not_in_review` and `unchanged` are answered by `accept` and `reject` (`not_in_review` also by
+`release`); `transition_not_allowed`, `bad_position`, `too_many` and `unchanged` belong to `move` and
+`order`; `no_rework` is answered by `rework`.
 
 ## usage
 
@@ -576,6 +734,13 @@ record is refused. A denied command anywhere in the argv (behind
 `env`, `timeout`, `xargs` or `find -exec`) or in a `<shell> -c` script is
 refused with exit 2 before anything runs.
 
+A suite or a build (`scripts/test`, a `*.test.sh`, `pytest`, `make
+test|check|build`, `npm test`, `npm run build`, `cargo`/`go` `test|build`) first
+takes one of the host-wide test slots, as `nogg test` does, and runs at `nice`
+10 with `NOGG_TEST_JOBS` set to its share of the cores. With no free slot it
+prints `waiting for a test slot (position k)` and exits 75 if none frees within
+`testing.slot_wait_seconds`. Any other command is never gated.
+
 **Common forms.**
 
 ```bash
@@ -597,13 +762,15 @@ tracked changes and untracked files, `bead` adds the branch's diff from its
 merge-base, and `full` runs everything. Commands come from `testing.stages`, or
 from fallbacks that keep an existing repository working. A stage that ran nothing
 prints `skipped: <stage> ran no tests (<reason>)` and exits 0. A run above its
-budget prints an `over budget:` line and keeps its exit code. `bead` and `full`
-hold one of the host-wide heavy slots and print their five slowest tests.
+budget prints an `over budget:` line and keeps its exit code. The stages in
+`testing.heavy_stages` (by default `bead` and `full`; every stage in the Nogging
+repository) hold one of the host-wide test slots; `bead` and `full` print their
+five slowest tests.
 
 `full` is refused with exit 77 wherever CI runs it, unless `--release` (an
 operator shell or the Orchestration Agent), `--nightly` (outside any supervised
 session) or `--allow-full "<reason>"` permits it. The exit code is the stage's
-own, 77 when refused and 75 when no heavy slot came free in time.
+own, 77 when refused and 75 when no test slot came free in time.
 
 `bead` also prints the Bead's test-line count against `task_sizing.bead_test_lines`
 and ends with the test-integrity rule; `integrity` runs that rule alone, and

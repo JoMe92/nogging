@@ -12,6 +12,12 @@ import {
 } from '../actions.js';
 import { planHandler } from '../actions/plan.js';
 import { releaseHandler } from '../actions/release.js';
+import { createHandler } from '../actions/create.js';
+import { moveHandler } from '../actions/move.js';
+import { orderHandler } from '../actions/order.js';
+import { sourcesOf } from '../tickets-source.js';
+import { reviewHandler } from '../actions/review.js';
+import { reworkHandler } from '../actions/rework.js';
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
@@ -33,6 +39,14 @@ export function actionsFor(deps) {
     const handlers = defaultHandlers({ nogg: deps.nogg, stateDir: deps.stateDir });
     handlers.set('ticket.plan', planHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.release', releaseHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
+    handlers.set('ticket.create', createHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
+    // A move or an order reads the board once when it ends, so the browser sees it at once.
+    const refreshBoard = () => sourcesOf(deps).tickets?.refreshNow?.();
+    handlers.set('ticket.move', moveHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshBoard }));
+    handlers.set('ticket.order', orderHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshBoard }));
+    handlers.set('ticket.accept', reviewHandler('accept', { nogg: deps.nogg, stateDir: deps.stateDir }));
+    handlers.set('ticket.reject', reviewHandler('reject', { nogg: deps.nogg, stateDir: deps.stateDir }));
+    handlers.set('ticket.rework', reworkHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     runners.set(deps, createActions({
       handlers,
       audit: stateAudit(deps.stateDir),
@@ -88,11 +102,12 @@ export default {
     }
     const request = parseActionBody(ctx.body, name);
     if (!request.ok) {
-      ctx.sendJson(400, { error: { code: request.code, message: request.message } });
+      ctx.sendJson(request.status ?? 400, { error: { code: request.code, message: request.message } });
       return;
     }
     const outcome = runner.submit({
-      name, ticket: request.ticket, key: request.key, planCommit: request.planCommit, sessionHash: sessionHash(ctx.session.id),
+      name, ticket: request.ticket, key: request.key, planCommit: request.planCommit, params: request.params,
+      sessionHash: sessionHash(ctx.session.id),
     });
     if (outcome.error) {
       ctx.sendJson(outcome.status, { error: outcome.error });

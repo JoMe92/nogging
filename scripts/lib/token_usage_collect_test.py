@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import token_usage_collect as tc
-from token_usage_store import Store, StoreError, StoreUnavailable, fact
+from token_usage_store import Store, StoreError, StoreTimeout, StoreUnavailable, fact
 
 T0 = '2026-10-11T10:00:00+00:00'
 T1 = '2026-10-11T11:00:00+00:00'
@@ -316,6 +316,37 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(errors[0] and errors[1])
         self.assertEqual(self.pending_quarantine(), 1)
         self.assertEqual(self.collector.pending()['spooled_batches'], 0)
+
+    def test_store_outage_never_counts_toward_quarantine(self):
+        self.write(claude_line('m1', 'claude-a', '2026-10-11T10:30:00.000Z'))
+        self.store.unavailable = True
+        real_init = self.store.initialize
+        self.store.initialize = lambda: None  # the pass-start probe still succeeds
+        real_append = self.store.append
+        def append(records, owners=None):
+            if self.store.unavailable and any(t == 'usage_events' for t, _ in records):
+                self.store.initialize = real_init  # Dolt went down mid-drain: probe now fails
+                raise StoreUnavailable('down')
+            return real_append(records, owners)
+        self.store.append = append
+        for i in range(6):
+            report = self.collect(record('a', T0), now=NOW + dt.timedelta(minutes=i))
+            self.assertIn('unavailable', report['error'])
+        self.assertEqual(self.pending_quarantine(), 0)
+        self.assertGreaterEqual(self.collector.pending()['spooled_batches'], 1)
+        self.store.unavailable = False
+        self.assertIsNone(self.collect(record('a', T0))['error'])
+        self.assertEqual(len(self.store.facts('usage_events')), 1)
+
+    def test_timeout_never_counts_toward_quarantine(self):
+        self.write(claude_line('m1', 'claude-a', '2026-10-11T10:30:00.000Z'))
+        def append(records, owners=None):
+            raise StoreTimeout('slow', 1.0)
+        self.store.append = append
+        for i in range(5):
+            self.collect(record('a', T0), now=NOW + dt.timedelta(minutes=i))
+        self.assertEqual(self.pending_quarantine(), 0)
+        self.assertGreaterEqual(self.collector.pending()['spooled_batches'], 1)
 
     def test_batches_split_and_drain_respects_budget(self):
         self.write(*[claude_line(f'm{i}', 'claude-a', '2026-10-11T10:30:00.000Z') for i in range(120)])

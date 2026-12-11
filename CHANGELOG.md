@@ -9,6 +9,70 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-11
+
+### Added
+
+- Create a ticket from the Console: the Board's "New ticket" form runs the named action
+  `ticket.create`, which reaches `nogg ticket create --grant <g>` with its title, description,
+  type and priority only inside the single-use grant. Fields have fixed limits (`bad_field`), a
+  repeated idempotency key creates nothing, the ticket gets no label, every Beads write of a
+  ticket verb passes a fixed actor, and the audit holds no ticket text. The action frame now
+  checks a body rule per action name. (SPEC-z2cg)
+- Move and order tickets from the Board: a human ticket's card offers "Make next", up, down,
+  priority, "Later", "Back to open", "Drop" (with a reason and a confirmation) and "Reopen",
+  through the actions `ticket.move` and `ticket.order` and the new verbs `nogg ticket move` and
+  `nogg ticket order`. A move follows an allow-list by stage; the order is a `nogg_rank` metadata
+  rank, normally one write. `nogg api tickets` adds `rank` and `next` to each entry and lists the
+  entries in board order; the next ticket carries a "Next" mark, which starts nothing.
+  (SPEC-600m)
+- Accept or reject a ticket's result from the Console: at stage `review` the ticket view offers
+  "Accept" (confirmed with the line that it does not sign the change's acceptance report) and
+  "Reject" with a note of up to 4096 bytes, through `nogg ticket accept` and `nogg ticket reject`.
+  A verdict is a review round in the ticket's `nogg_review` metadata that names `console` or
+  `operator`, never a person; accepting closes only the ticket, rejecting keeps it open at the new
+  stage `rejected`, and neither commits or touches `docs/acceptance/`. `nogg api ticket` adds the
+  `review` section. (SPEC-0kvf)
+- Send a rejected result back from the Console: the reject dialog asks whether it goes back to the
+  planner, back to the Leads or waits, shows that send-back's role, routing, access and lock or
+  Lead room in its one confirmation, and posts it only after the reject is done; at stage
+  `rejected` "Back to planner" and "Back to Leads" stay. `nogg ticket plan` starts a revision
+  planner `ticket-<id>-r<N>` for a rejected linked ticket without quoting the note, and the new
+  `nogg ticket rework` (action `ticket.rework`) makes one rework Bead per rejection round with the
+  note as quoted data and starts one Lead on it within `console.max_leads`. (SPEC-fg1g)
+- Console board actions, complete: a packed install refuses `nogg ticket create` without a grant
+  (`not_allowed`) and serves a logged-in session a Board with the "New ticket" form
+  (`scripts/packed-console.test.sh`); README.md, the docs index and the guides link the new
+  Console headings; the Console section of `docs/security-model.md` drops its stale "Not yet in
+  place" note for a pointer to "Console actions"; an unsigned live acceptance is recorded in
+  `docs/acceptance/2026-12-11-console-board-actions.md`. (SPEC-v0it)
+- `nogg route --role <role>` previews a launch's routing decision: it runs the same probes with a
+  read-only admission over the usage reservation ledger, exits 0, 75 or 1 as the launch does and
+  writes no record, log, worktree or reservation. `nogg models --agent <agent> --tier <tier>`
+  names the routing entries that override the tier and adds `routes` to its JSON. (SPEC-382x)
+- Test runs wait in an ordered queue for a shared test slot and say where they stand (`waiting for
+  a test slot (position k)`); a gated run gives its tests an even share of the cores
+  (`NOGG_TEST_JOBS` = cores / slots, unless set) at `nice 10`, and `nogg run-quiet` takes a slot
+  when it wraps a suite or a build. This repository lists all four stages in
+  `testing.heavy_stages`; the shipped default stays `bead` and `full`. See
+  [test control](docs/test-control.md). (SPEC-0aig)
+
+### Changed
+
+- A Lead runs only `nogg test changed` and `nogg test commit` locally and leaves `nogg test bead`
+  to CI unless it records a reason in the Bead note. `AGENTS.md` hard rule 3, `CLAUDE.md`, the
+  tests path rule and [the testing policy](docs/testing-policy.md) say so; the rule on weakening a
+  test is unchanged. (SPEC-0aig)
+
+### Fixed
+
+- An outage of the Beads store no longer counts toward token-usage batch quarantine: a Dolt
+  timeout, or an error followed by a failing store probe, leaves the batch pending, so three
+  outages no longer quarantine a valid batch. (SPEC-ie0a)
+- A Lead rebases and cleans the worktree it allocated for its own Bead, under the branch the
+  worktree is really on (the allocated name is kept); the rebase broker accepts a Lead launched at
+  the repository root for that worktree. (SPEC-kb6l)
+
 ## [3.8.0] - 2026-12-11
 
 ### Added

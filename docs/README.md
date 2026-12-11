@@ -40,6 +40,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Dashboard](dashboard.md) | An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests |
 | [Console](console.md) | A browser view of every agent in this repository, behind a login, reading Nogging only through `nogg api` |
 | [Console tickets](console.md#board) | The Board, Roadmap and ticket view: hand a ticket to a planner, release its plan to Leads and see their results |
+| [Console board actions](console.md#creating-a-ticket) | [Create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets on the Board; [accept or reject](console.md#accepting-a-result) a result and [send it back](console.md#sending-a-result-back) |
 | [Model selection](model-selection.md) | Choose a model and effort level for a session |
 | [Agent identities](agent-identities.md) | Configure GitHub identities for agent personas |
 
