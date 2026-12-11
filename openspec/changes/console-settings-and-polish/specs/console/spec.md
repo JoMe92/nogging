@@ -104,3 +104,58 @@ SHALL list the pending requests with their Bead and live Lead, and SHALL NOT wri
 
 - **WHEN** a settings request Bead is open with a Lead working on it
 - **THEN** "Models per tier" lists it with the Bead id, the requested value and the Lead's name
+
+### Requirement: Every Console page is styled from shared design tokens
+
+The Console SHALL take every colour, spacing, type size, radius, elevation, focus ring and motion
+duration from one tokens file, with the same token names in the light and the dark theme. Only the
+tokens file SHALL hold a raw colour; a view stylesheet SHALL hold layout only. Text SHALL reach a
+contrast of 4.5:1, and control borders and the focus ring 3:1, against their background in both
+themes.
+
+#### Scenario: The stylesheet scan passes
+
+- **WHEN** the contract test scans the Console's stylesheets
+- **THEN** only the tokens file holds a raw colour, no view stylesheet holds a raw font size, spacing
+  or radius, and no view stylesheet remains on the not-yet-moved list
+
+#### Scenario: Both themes are readable
+
+- **WHEN** the contrast of each text, control border and focus token against its background is
+  computed for the light and the dark theme
+- **THEN** every text pair reaches 4.5:1 and every control pair 3:1
+
+#### Scenario: Reduced motion is respected
+
+- **WHEN** the browser prefers reduced motion
+- **THEN** every transition duration token is zero
+
+### Requirement: Every Console page uses shared components and states
+
+The Console SHALL build its controls and states from shared components (button, form field, chip,
+card, table, tabs, notice, page heading, time, and the empty, loading and error states). Every
+interactive component SHALL define hover, focus-visible, active, disabled and busy in both themes.
+Moving a page onto the components SHALL NOT change what it reads, says or does.
+
+#### Scenario: A busy control says so
+
+- **WHEN** a named action is running from a button
+- **THEN** the button is disabled, carries `aria-busy="true"` and its label says what runs, in the
+  same way on every page
+
+#### Scenario: A field explains its problem
+
+- **WHEN** a form field built from the shared component has a hint and a refused value
+- **THEN** the hint and the problem are text linked to the control through `aria-describedby`, and
+  the problem uses the danger role
+
+#### Scenario: Empty, loading and failed read the same everywhere
+
+- **WHEN** any view has nothing to show, is waiting for its first answer, or its read failed
+- **THEN** it shows the shared empty, loading or error state with a heading and a line of text
+
+#### Scenario: The reference page shows every component
+
+- **WHEN** a logged-in browser opens `#/design`
+- **THEN** every component appears in each of its states with invented text, the page reads nothing
+  from `nogg api`, and it is not listed in the navigation

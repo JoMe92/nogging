@@ -33,6 +33,8 @@ What exists:
   change lands as tracked, reviewed work.
 - Settings live in one Settings area with a submenu; the Overview stays light.
 - The session page is readable on desktop and phone and shows the live state first.
+- Every Console page, the Settings area and the session page included, is built from one design
+  system: shared tokens, components, spacing, typography and states (Decision 9).
 
 **Non-Goals:**
 
@@ -175,9 +177,60 @@ Suites are offline: stub `bd`, stub `session launch|kickoff`, injected clocks, n
 | 003 | `scripts/lib/console_ticket_settings.py`, `ticket settings` in `scripts/nogg`, `pending_settings` in `scripts/lib/console_api_routing.py`, the settings rows of `console_ticket_grants.py`, `console/server/actions/settings.js`, the `ticket.settings` rule in `console/server/actions.js`, `settings` in `console/server/nogg-client.js`, the form and pending list on the Models page |
 | 004 | `scripts/lib/console_api.py` `_status`, `scripts/lib/console_api_detail.py`, `console/web/views/session.*`, the time helpers in `console/web/format.js` |
 | 005 | `docs/acceptance/<date>-console-settings-and-polish.md`, final doc links |
+| 006 | `console/web/css/tokens.css`, a new `console/web/css/components.css`, a new `console/web/components.js`, the `#/design` reference view, the stylesheet scan in `console/test/contract.test.js`, the app shell in `console/web/app.js` and `console/web/css/base.css`, `console/web/login.js`, `console/web/views/overview.*`, a new `docs/console-design-system.md` |
+| 007 | `console/web/views/board.*`, `console/web/views/roadmap.*`, `console/web/views/ticket.*`, `console/web/ticket-*.js`, their entries in the scan's not-yet-moved list |
+| 008 | `console/web/views/session.*`, the Settings views and CSS, their entries in the scan's not-yet-moved list |
 
 001, 002 and 004 run in parallel. 003 needs 001 (the override it requests) and 002 (the page it
-extends). 005 needs 003 and 004. `CHANGELOG.md` gets one line per task; keep both sides on conflict.
+extends). 005 needs 003 and 004. 006 needs 002 and 004; 007 and 008 need 006 and run in parallel;
+003 also needs 008 and 005 also needs 007 and 008 (Decision 9). After 006, 003 builds its form from
+the shared components and adds no component CSS of its own. `CHANGELOG.md` gets one line per task;
+keep both sides on conflict.
+
+### Decision 9: One design system for every Console page
+
+Added 2026-12-11 as a follow-up planning (planning-id console-design-system) after 001, 002 and 004
+were in flight. The Console already has `console/web/css/tokens.css` (brand colours, a spacing and a
+type scale), but each view stylesheet re-declares its own buttons, chips, fields, tabs and notices
+with literal values, so the same control looks and behaves differently on the Board, a ticket and
+the Settings area. The design system makes one set of building blocks the only way to style a page.
+
+- **Tokens.** `console/web/css/tokens.css` stays the one place that holds a raw value: colours as
+  semantic roles (surface, text, border, focus, the feedback roles info, success, warning and
+  danger with their background, border and text, the existing status and agent colours), the
+  spacing scale, the type scale with line height and weight, radii, elevation, the focus ring,
+  motion durations (zero under `prefers-reduced-motion`), the touch target and the disabled
+  opacity. Light and dark keep identical names; dark stays a copy for both the system preference
+  and the explicit choice, as today.
+- **Components.** A shared stylesheet `console/web/css/components.css` and shared builders in
+  `console/web/components.js` (on top of `el` in `dom.js`, so every value still enters as text):
+  button (primary, secondary, quiet, danger), form field (label, control, hint, problem, counter,
+  wired with `aria-describedby`), select, input and text area, chip and badge (status, agent, CI,
+  live), card and panel, table with a scroll wrapper and caption, tabs and submenu (tabs from
+  768 CSS pixels, a stacked list below), notice (info, success, warning, danger), the page heading,
+  a `<time>` element that reuses the time helpers of 004, and the empty, loading and error states.
+- **States.** Every interactive component defines hover, focus-visible, active, disabled and busy
+  (`aria-busy`, a label that says what runs), in light and dark. Text and control colours meet WCAG
+  AA (4.5:1 for text, 3:1 for control borders and the focus ring) in both themes.
+- **Layout only in views.** A view stylesheet keeps only layout (grid, flex, order, widths); it holds
+  no raw colour, font size, spacing or radius. A contract test scans the stylesheets for this, the
+  same way the sink scan works; during the move a short list names the view stylesheets not yet
+  moved, and 008's merge leaves that list empty.
+- **Reference page.** `#/design` renders every component in every state with invented text. It is not
+  in the navigation and reads nothing from `nogg api`. It is where a reviewer checks a component in
+  both themes and at 360 CSS pixels.
+- **Behaviour is unchanged.** Moving a page changes markup classes and styles, not what the page
+  reads, says or does; existing view tests keep their assertions on text and behaviour.
+
+Sequencing (Product Owner decision, 2026-12-11): 006 starts after 002 and 004 are integrated, so the
+Settings area and the reworked session page exist before they move. 007 and 008 follow 006 and run in
+parallel. 003 builds its request form and pending list from the shared components, so it follows 008;
+005's live check follows 007 and 008.
+
+Rejected: a CSS framework or a component library (the Console has no runtime dependencies and a
+strict same-origin policy); moving each page in the task that last touched it (002 and 004 are in
+flight, and a split system drifts); a lint tool dependency for the scan (a small contract test
+suffices).
 
 ## Risks / Trade-offs
 
@@ -186,6 +239,9 @@ extends). 005 needs 003 and 004. `CHANGELOG.md` gets one line per task; keep bot
   and the pull request review are the safeguard, and "table" removes the override.
 - **Settings change only after a merge.** The request is tracked work, so it takes effect when the
   Lead's pull request lands. The pending list says so.
+- **Moving a page breaks a behaviour.** 007 and 008 change markup classes on pages with many tests.
+  The existing view tests assert text and behaviour, not classes, and stay unchanged; a test that
+  needs changing is a discovery, not a silent edit.
 - **Auto-refresh load.** Every open session page reads every 10 s. One read in flight, visible tabs
   only, and ended sessions stop.
 
