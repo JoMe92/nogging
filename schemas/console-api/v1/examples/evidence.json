@@ -1,0 +1,11 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-10T12:00:00Z",
+  "data": {
+    "bead_id": "SPEC-e001",
+    "sha256": "2830a4f2646a2ba8af852bb48bdeb86d0445cc33a8d2606c93a6017e128307c6",
+    "type": "image/png",
+    "size": 69,
+    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4//8/AAX+Av6n1qRZAAAAAElFTkSuQmCC"
+  }
+}

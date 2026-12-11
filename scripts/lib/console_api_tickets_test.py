@@ -391,6 +391,23 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(done["signal"]["event"], "done")
         self.assertEqual(done["signal"]["excerpt"], "PR #9 open")
 
+    def test_results_join_the_change_beads_with_their_signal_and_notes(self):
+        # TASK-TKT-006: the results reader gets each Bead of the change with its notes and the
+        # latest signal, and a clean function that scrubs like every other ticket text.
+        self.facts.records.append(lead("SPEC-e001", state="stopped"))
+        self.facts.beads[1]["notes"] = "PR #7 opened"
+        source = self.facts.sources()
+        source.latest_signal = lambda rec: {"event": "done", "excerpt": "PR #9 open"} \
+            if rec["name"] == "lead-spec-e001" else None
+        seen = []
+        source.results = lambda beads, clean: seen.extend(beads) or {"beads": [], "cleaned": clean("a@b.example\x07")}
+        data = view.ticket_data(source, "SPEC-ab12")
+        self.assertEqual(data["results"]["cleaned"], "<address>")
+        first = next(item for item in seen if item["bead_id"] == "SPEC-e001")
+        self.assertEqual((first["notes"], first["signal"]["excerpt"]), ("PR #7 opened", "PR #9 open"))
+        self.assertEqual(sorted(item["bead_id"] for item in seen), ["SPEC-e001", "SPEC-e002", "SPEC-e003"])
+        self.assertNotIn("results", view.ticket_data(source, "SPEC-e001"))
+
     def test_the_release_record_names_no_actor(self):
         release = self.ticket("SPEC-ij90")["plan"]["release"]
         self.assertEqual(release, {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"})

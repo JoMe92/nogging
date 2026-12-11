@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api evidence",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "bead_id",
+        "sha256",
+        "type",
+        "size",
+        "data"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bead_id": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "type": {
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp"
+          ]
+        },
+        "size": {
+          "type": "integer"
+        },
+        "data": {
+          "description": "The screenshot's bytes, base64 encoded, after its size, magic bytes and hash were checked again.",
+          "type": "string"
+        }
+      }
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

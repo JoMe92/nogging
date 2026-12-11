@@ -294,6 +294,9 @@
             }
           },
           "additionalProperties": false
+        },
+        "results": {
+          "$ref": "#/$defs/results"
         }
       },
       "additionalProperties": false
@@ -644,6 +647,129 @@
           "type": "null"
         }
       ]
+    },
+    "results": {
+      "description": "Group B3: per Bead of the linked change, its pull request, the Lead's summary and its screenshots.",
+      "type": "object",
+      "required": [
+        "beads"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "beads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "bead_id",
+              "pr",
+              "summary",
+              "summary_at",
+              "screenshots"
+            ],
+            "properties": {
+              "bead_id": {
+                "type": "string"
+              },
+              "pr": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "number",
+                      "url",
+                      "state",
+                      "ci"
+                    ],
+                    "properties": {
+                      "number": {
+                        "type": "integer"
+                      },
+                      "url": {
+                        "description": "Only an https:// URL; null when gh did not answer.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "open",
+                          "merged",
+                          "closed",
+                          "draft",
+                          "unknown"
+                        ]
+                      },
+                      "ci": {
+                        "enum": [
+                          "passing",
+                          "failing",
+                          "pending",
+                          "none",
+                          "unknown"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "summary_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "screenshots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sha256",
+                    "type",
+                    "size",
+                    "at"
+                  ],
+                  "properties": {
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "type": {
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp"
+                      ]
+                    },
+                    "size": {
+                      "type": "integer"
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

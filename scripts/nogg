@@ -6043,10 +6043,33 @@ def console_ticket_sources(api, records, signals, now_fn):
         records=lambda: records, classify=classify_api, latest_signal=signal_api,
         planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
         changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
-        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry)
+        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
+        results=console_ticket_results(now_fn))
 def console_evidence_root():
     """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
     return ORCHESTRATOR_HOME / ".nogging/state/evidence"
+def console_ticket_results(now_fn):
+    """The `results` reader of `nogg api ticket` (TASK-TKT-006): the evidence store, one
+    `gh pr view --json` per PR with a 10 s timeout, and a 120 s cache in `nogg`'s own cache
+    directory. A missing or failing `gh` is `unknown`, never an error."""
+    import console_api_evidence as results
+    def gh(number, timeout):
+        if not tool_on_path("gh"):
+            raise RuntimeError("gh is not installed")
+        done = subprocess.run(["gh", "pr", "view", str(int(number)), "--json", "url,state,isDraft,statusCheckRollup"],
+                              cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
+        if done.returncode:
+            raise RuntimeError("gh pr view failed")
+        return json.loads(done.stdout[:1 << 20] or "null")
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    cache = results.PrCache(Path(base) / "nogging" / "console-pr" / re.sub(r"[^A-Za-z0-9_.-]", "-", repo_slug()),
+                            now=now_fn)
+    def build(beads, clean):
+        return results.results_data(beads, results.ResultSources(
+            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache))
+    return build
 def console_evidence_add(args):
     """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets
     Decision 9): the operator, or the Lead whose own record ancestry proves holds that Bead. The
@@ -6274,7 +6297,7 @@ def console_ticket_link(ticket, change, via, session):
                          session=session.get("name") if isinstance(session, dict) else None,
                          change_exists=exists)
     return ct.link_ticket(facts, ct.LinkEffects(labels=labels, note=lambda text: _ticket_bd_write(ticket, "--append-notes", text)))
-def _console_api_command(verb, name=None, lines=None):
+def _console_api_command(verb, name=None, lines=None, extra=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
     api = console_api_modules()
@@ -6321,6 +6344,15 @@ def _console_api_command(verb, name=None, lines=None):
             print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
                                           now=now_fn), ensure_ascii=False))
             return 1
+    elif verb == "evidence":
+        import console_api_evidence as results
+        try:
+            data = results.evidence_data(console_evidence_root(), name, extra)
+        except results.UnknownEvidence:
+            print(json.dumps(api.envelope(error={"code": "unknown_evidence",
+                                                 "message": "no listed screenshot has that Bead and hash"},
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb in ("session", "output"):
         if not name:
             raise ValueError(f"nogg api {verb} requires a session name")
@@ -6334,10 +6366,10 @@ def _console_api_command(verb, name=None, lines=None):
         raise ValueError(f"unknown API verb: {verb}")
     print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
     return 0
-def console_api_command(verb, name=None, lines=None):
+def console_api_command(verb, name=None, lines=None, extra=None):
     """Convert source failures to the API's one-document error contract."""
     try:
-        return _console_api_command(verb, name, lines)
+        return _console_api_command(verb, name, lines, extra)
     except Exception as exc:
         api = console_api_modules()
         import session_signals as signals
@@ -13848,6 +13880,13 @@ def main():
     api_parser.add_argument("verb")
     api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs, ticket id for the ticket verb")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
+    api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
+    evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
+    evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
+    eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
+    eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
+    eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
+    eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
     ticket_parser = sub.add_parser("ticket", help="Console ticket writes: the operator or a single-use Console grant")
     ticket_sub = ticket_parser.add_subparsers(dest="verb", required=True)
     tplan = ticket_sub.add_parser("plan", help="hand a human ticket to a planner")
@@ -13860,12 +13899,6 @@ def main():
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
-    evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
-    evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
-    eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
-    eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
-    eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
-    eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
                        help="opt-in usage helpers (install-statusline, uninstall-statusline)")
@@ -14157,7 +14190,7 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap"):
+                                                  "tickets", "ticket", "roadmap", "evidence"):
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
@@ -14192,7 +14225,7 @@ def main():
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "api":
-        code = console_api_command(args.verb, args.name, args.lines)
+        code = console_api_command(args.verb, args.name, args.lines, args.extra)
         if code:
             sys.exit(code)
     elif args.command == "ticket":

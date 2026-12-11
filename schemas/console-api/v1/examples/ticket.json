@@ -106,6 +106,48 @@
           "signal": null
         }
       ]
+    },
+    "results": {
+      "beads": [
+        {
+          "bead_id": "SPEC-e001",
+          "pr": {
+            "number": 482,
+            "url": "https://github.com/example/project/pull/482",
+            "state": "merged",
+            "ci": "passing"
+          },
+          "summary": "Filters narrow the board by priority and label.\nTests: board filter cases pass.",
+          "summary_at": "2026-12-09T15:00:00Z",
+          "screenshots": [
+            {
+              "sha256": "9f2c00000000000000000000000000000000000000000000000000000000a1b2",
+              "type": "image/png",
+              "size": 48213,
+              "at": "2026-12-09T15:00:00Z"
+            }
+          ]
+        },
+        {
+          "bead_id": "SPEC-e002",
+          "pr": {
+            "number": 483,
+            "url": null,
+            "state": "unknown",
+            "ci": "unknown"
+          },
+          "summary": null,
+          "summary_at": null,
+          "screenshots": []
+        },
+        {
+          "bead_id": "SPEC-e003",
+          "pr": null,
+          "summary": null,
+          "summary_at": null,
+          "screenshots": []
+        }
+      ]
     }
   }
 }

@@ -2,6 +2,8 @@
 `gh` is a recorded answer, the clock is injected, the store is a temporary directory."""
 import base64
 import hashlib
+import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -15,6 +17,11 @@ sys.path.insert(0, str(LIB))
 import console_api_evidence as results  # noqa: E402
 import console_ticket_evidence as ev  # noqa: E402
 
+spec = importlib.util.spec_from_file_location("console_api_test_helpers", LIB / "console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+
+SCHEMAS = LIB.parents[1] / "schemas/console-api/v1"
 NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
 GH_ANSWER = {"url": "https://github.com/example/project/pull/482", "state": "OPEN", "isDraft": False,
@@ -145,6 +152,16 @@ class ResultsTests(unittest.TestCase):
         (self.root / "SPEC-a1" / f"{digest}.png").write_bytes(b"<svg onload=alert(1)>")
         with self.assertRaises(results.UnknownEvidence):
             results.evidence_data(self.root, "SPEC-a1", digest)
+
+    def test_the_examples_satisfy_their_schemas(self):
+        for name in ("ticket", "evidence"):
+            schema = json.loads((SCHEMAS / f"{name}.schema.json").read_text())
+            example = json.loads((SCHEMAS / "examples" / f"{name}.json").read_text())
+            self.assertTrue(helpers.validate_subset(example, schema, schema), name)
+        schema = json.loads((SCHEMAS / "ticket.schema.json").read_text())
+        self.store("SPEC-a1", summary=b"Done.", shots=[PNG])
+        section = results.results_data([{"bead_id": "SPEC-a1", "notes": "PR #482", "signal": None}], self.sources())
+        self.assertTrue(helpers.validate_subset(section, schema["$defs"]["results"], schema))
 
 
 if __name__ == "__main__":

@@ -71,6 +71,9 @@ class Sources:
     scrub_secrets: Callable[[str], str]
     now: Callable[[], datetime] = field(default_factory=lambda: (lambda: datetime.now(timezone.utc)))
     session_entry: Callable[..., dict] = field(default_factory=lambda: _session_entry)
+    # Group B3 (TASK-TKT-006): `results(beads, clean)` builds the `results` section from the
+    # change's Beads ({bead_id, notes, signal}); None leaves the section out.
+    results: Callable[[list, Callable[[str], str | None]], dict] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -595,6 +598,10 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
     data["children"] = _related(graph.children.get(identifier, []), graph, src)
     if data["kind"] == "ticket":
         data["plan"], data["progress"] = plan_and_progress(bead, graph, records, src)
+        if src.results is not None:
+            members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
+                        "signal": entry["signal"]} for entry in data["progress"]["beads"]]
+            data["results"] = src.results(members, lambda text: head_text(text, src)[0])
     return data
 
 
