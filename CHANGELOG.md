@@ -11,6 +11,14 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Product Owner requests a model or effort change for one tier and harness from the
+  Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
+  value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
+  labelled `nogg:settings` and, when asked, starts one Lead on it within `console.max_leads`. The
+  Console writes no file; the change lands through the Lead's pull request. A repeat returns the
+  same Bead, a different value while one is open is refused (`settings_pending`), and `nogg api
+  routing` lists the pending requests (`pending_settings`). (SPEC-vl9g)
+
 - The Console has one design system: shared tokens (feedback roles, type, radii, elevation, focus
   ring, motion that stops under reduced motion) and shared components with hover, focus, active,
   disabled and busy states, shown on a reference page at `#/design`. The app shell, the login and

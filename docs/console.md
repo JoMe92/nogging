@@ -223,7 +223,8 @@ Output, like every agent string, is shown as text.
 
 ## Settings
 
-Settings (`#/settings`) is read-only and
+Settings (`#/settings`) is read-only except for one form, the settings request on "Models per
+tier" ([Changing a setting](#changing-a-setting)), and
 has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
 sub-page is marked and Settings stays the current entry on all of them. The old address
 `#/agents` still works and shows Routing. An address such as `#/settings/nope` is "Nothing here".
@@ -232,7 +233,8 @@ Each sub-page with nothing to show says in words what is in force and where it i
 - **Models per tier** (`#/settings`, `#/settings/models`): a table of harness by tier from the
   model-selection table, with the model and effort of each cell and where each comes from: "table",
   or "project, table: ..." naming the table's value when a project `tier_overrides` entry changed it.
-  A sentence above the table says how many cells a project overrides, or that none is.
+  A sentence above the table says how many cells a project overrides, or that none is. Below it
+  are the pending settings requests and the form that requests a change.
 - **Routing** (`#/settings/routing`): for each role (`lead`, `specialist`, `planning`) the entries
   of the routing file in the order they are tried, with agent badge, backend (`default` when unset),
   eligible tiers, model selections, allowed models and notes. With no routing file the page says
@@ -243,8 +245,55 @@ Each sub-page with nothing to show says in words what is in force and where it i
 
 The sub-pages ask the Console every 30 seconds while open; the Console reads `nogg api routing` at
 most once every 15 seconds for all browsers together and keeps the last good answer when a read
-fails. Nothing here changes a setting: edit `.nogging/agent-routing.json` or the config file in a
-planning session and check routing with `nogg route check`. Every string is shown as text.
+fails. Nothing here writes a file: a model or effort change is requested as tracked work (below),
+and the routing file is edited in a planning session and checked with `nogg route check`. Every
+string is shown as text.
+
+## Changing a setting
+
+"Models per tier" has a form, **Request a change**, for one harness and tier:
+
+- **Harness**: Claude or Codex. Antigravity carries its effort in its model name and Pi has no
+  table entry, so neither is overridden here.
+- **Tier**: `routine`, `standard` or `complex`.
+- **Model**: keep it as it is, one of the models the table names for that harness, **Table
+  default** (remove the project's model for that tier, so the table's applies again), or
+  **Other…** with a name of 1 to 120 characters, no spaces, not starting with `-`.
+- **Effort**: keep it as it is, **Table default**, or one effort of the harness.
+- **Start a Lead now**: also start one Lead on the request, within `console.max_leads`.
+
+**Request change** first asks for confirmation. The dialog names the exact key,
+`tier_overrides.<tier>.<harness>`, and the exact JSON value it will hold (or that the key is
+removed), says that nothing changes now and that the change lands only through a Lead's pull
+request, and, with "Start a Lead now", the Lead cap with the room left. Nothing is sent until you
+confirm. While the request runs the button says "Requesting…" and cannot be pressed again.
+
+The Console then runs the named action `ticket.settings`, which runs `nogg ticket settings
+--grant <g>` with the fields only in the grant. nogg checks the fields against the `tier_overrides`
+rules and then:
+
+- answers **unchanged** when the project already has that value, and makes nothing;
+- returns the open request when the same value is already requested, so a repeat makes no second
+  Bead;
+- refuses a different value for the same tier and harness while a request is open
+  (`settings_pending`, naming its Bead): drop that ticket on the Board first, or let its Lead finish;
+- otherwise makes one Bead labelled `nogg:settings`, titled "Settings: <tier> <harness> → <what>",
+  whose description names the key and the exact value and tells the Lead to change only that key
+  in `.nogging/config.json`, run `scripts/nogg models check` and open a pull request. Its note says
+  the request came from the Console or the operator, never who.
+
+With "Start a Lead now" one Lead starts on that Bead the way **Back to the Leads** starts one:
+under the release lock, within the cap, in the `lead` routing order, with the configured
+`console.lead_access`. A full cap (`lead_cap_reached`) or a usage denial (`usage_denied`) keeps the
+Bead; a Lead already on it is the answer and nothing starts. The form's status line says what
+happened.
+
+**Pending settings requests**, under the table, lists every open request with its Bead (linked
+to the ticket), harness, tier, the requested value, its status and the Lead working on it (linked
+to its session). The Board shows the same Bead as a human ticket, where you can drop it. The
+Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
+merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
+[--effort <e>] [--start-lead]` ([Commands](commands.md)).
 
 ## Board
 
