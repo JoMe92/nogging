@@ -121,6 +121,43 @@ class Queue(Base):
         self.assertEqual(s.position(self.root, first), 1)
 
 
+class ReadOnly(Base):
+    """What the Console's health panel reads: holders with their stage and age, the queue
+    length, and a slot directory it would refuse. None of it may create or remove a file."""
+
+    def listing(self):
+        return sorted((path, os.stat(os.path.join(path, name)).st_mtime_ns, name)
+                      for path, _dirs, names in os.walk(self.root) for name in names)
+
+    def test_slot_holders_are_named_by_stage_with_when_they_took_it(self):
+        s.prepare(self.root)
+        self.hold("bead")
+        os.utime(os.path.join(self.root, "slot.1"), (1_000_000.0, 1_000_000.0))
+        self.assertEqual(s.held_slots(self.root, 2), [{"slot": 1, "stage": "bead", "since": 1_000_000.0}])
+        self.assertEqual(s.holders(self.root, 2), ["bead"])
+
+    def test_the_queue_counts_live_waiters_and_removes_nothing(self):
+        s.prepare(self.root)
+        live = [s.join_queue(self.root, now_ns=lambda n=n: n) for n in (1, 3)]
+        self.fds += [fd for fd, _ in live]
+        dead_fd, _ = s.join_queue(self.root, now_ns=lambda: 2)
+        os.close(dead_fd)
+        before = self.listing()
+        self.assertEqual(s.waiting(self.root), 2)
+        self.assertEqual(self.listing(), before, "a dead ticket is left for a waiting run to remove")
+
+    def test_a_missing_directory_is_empty_and_is_not_created(self):
+        self.assertFalse(s.readable(self.root))
+        self.assertEqual((s.waiting(self.root), s.held_slots(self.root, 2)), (0, []))
+        self.assertFalse(os.path.exists(self.root))
+
+    def test_a_directory_it_would_refuse_is_unusable(self):
+        os.mkdir(self.root, 0o755)
+        os.chmod(self.root, 0o755)
+        with self.assertRaises(s.SlotsUnusable):
+            s.readable(self.root)
+
+
 class Width(unittest.TestCase):
     def test_cores_split_over_slots_at_least_one(self):
         self.assertEqual([s.jobs_per_slot(c, n) for c, n in ((4, 2), (4, 1), (3, 2), (1, 2), (0, 2), (8, 0))],

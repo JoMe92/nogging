@@ -137,7 +137,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'ticket', 'evidence', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'evidence', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');

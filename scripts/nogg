@@ -6466,6 +6466,60 @@ def console_delivery_sources(api, now_fn):
         tests=test_records, sync=console_develop_sync,
         clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=delivery.TITLE_LIMIT),
         cache=console_pr_cache(results, now_fn, host), host=host, now=now_fn)
+def console_fetch_head_time():
+    """When the canonical checkout last fetched: the time `FETCH_HEAD` was written, in epoch
+    seconds, or None when it never fetched. A local read; it never fetches."""
+    done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "rev-parse", "--git-path", "FETCH_HEAD"],
+                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
+                          capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+    if done.returncode:
+        raise RuntimeError("git could not name FETCH_HEAD")
+    path = Path(done.stdout.strip())
+    try:
+        return (path if path.is_absolute() else ORCHESTRATOR_HOME / path).stat().st_mtime
+    except FileNotFoundError:
+        return None
+def console_health_data(api, records, signals, now_fn):
+    """`nogg api health` (TASK-CKP-002): the host, the test slots and the nightly run, the loops,
+    the global pause, the sessions per group and state, and `develop`'s sync. Every source is
+    local and read through the reader its own command uses (`nogg test`, `nogg loop list --json`,
+    `nogg pause --status --json`, `nogg api sessions`); nothing is written, fetched or probed."""
+    import console_api_health as health
+    stages, _runs, slots = testing_modules()
+    pause_module()
+    moment = now_fn()
+    paused = []
+    def pause():
+        if not paused:
+            paused.append(health.read_pause(pause_path(), moment))
+        return paused[0]
+    def heavy_slots():
+        count = stages.parse_testing(CFG.get("testing"))[0]["max_parallel_heavy"]
+        return health.read_slots(slots, slots.slot_root(), count)
+    live_names = []
+    def classify_api(rec):
+        # As `nogg api sessions` classifies, so the counts equal the Agents page's.
+        try:
+            if not live_names:
+                live_names.append(tmux_sessions())
+            return classify_session_detail(rec, live_names[0])
+        except Exception:
+            return {"state": rec.get("state", "unknown"), "source": "record"}
+    def signal_api(rec):
+        try:
+            return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
+        except Exception:
+            return None
+    return health.health_data(health.HealthSources(
+        load=os.getloadavg, cores=os.cpu_count, memory=health.read_memory, slots=heavy_slots,
+        nightly=lambda: health.read_nightly(TEST_STATE),
+        loops=lambda: health.loop_entries(ORCHESTRATOR_HOME, ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json"),
+                                          pause()[1]),
+        pause=lambda: pause()[0],
+        sessions=lambda: api.sessions_data(records, classify_api, signal_api, lambda _names: [], redact,
+                                           signals.scrub_secrets, now_fn),
+        sync=console_develop_sync, fetched=console_fetch_head_time,
+        clean=lambda text, limit: api.clean(text, redact, signals.scrub_secrets, limit=limit), now=lambda: moment))
 def console_discoveries_data(api, records, signals, now_fn):
     """`nogg api discoveries` (TASK-CKP-005): the discoveries `nogg discoveries` counts as pending,
     read-only. Beads come through the read-only ticket reader and the acknowledgement ledgers are
@@ -7157,6 +7211,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = console_loops_data(api, signals)
     elif verb == "usage":
         data = console_usage_data(now_fn)
+    elif verb == "health":
+        data = console_health_data(api, records, signals, now_fn)
     elif verb == "graph":
         import console_api_tickets as tickets
         try:
@@ -15173,7 +15229,7 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph"):
+                                                  "graph", "health"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
