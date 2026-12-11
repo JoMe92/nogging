@@ -33,13 +33,13 @@ GRANT_MAX_BYTES = 32 * 1024
 CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
-GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework")
+GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
-           "rework": "ticket.rework"}
-TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework")
+           "rework": "ticket.rework", "settings": "ticket.settings"}
+TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create",)
+NEW_TICKET_VERBS = ("create", "settings")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -50,6 +50,9 @@ GRANT_PARAMS = {
     "ticket.accept": (),
     "ticket.reject": ("note", "key"),
     "ticket.rework": (),
+    # A settings request (console-settings-and-polish Decision 3): one tier and harness, the
+    # requested model and effort (a value or `table`), whether a Lead starts, and the key.
+    "ticket.settings": ("tier", "agent", "model", "effort", "start_lead", "key"),
 }
 
 
