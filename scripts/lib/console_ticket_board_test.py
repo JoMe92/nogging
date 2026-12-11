@@ -313,6 +313,19 @@ class MoveTest(unittest.TestCase):
         answer, bd = move({"to": "open"}, ticket("SPEC-ab12", status="deferred"))
         self.assertNotIn("--unset-metadata", bd.calls[0], "an unranked ticket unsets nothing")
 
+    def test_a_reopen_whose_rank_is_not_cleared_fails(self):
+        def write(argv):
+            if argv[0] == "update":
+                raise board.Refused("beads_unavailable", "Beads refused the write")
+            return ""
+        with self.assertRaises(grants.GateRefused) as caught:
+            board.move_ticket("SPEC-ab12", {"to": "open"}, bead=ticket("SPEC-ab12", status="closed", rank=512),
+                              stage="done", via="grant", now=NOW, write=write)
+        self.assertEqual(caught.exception.code, "beads_unavailable")
+        answer = board.move_ticket("SPEC-ab12", {"to": "open"}, bead=ticket("SPEC-ab12", status="closed"),
+                                   stage="done", via="grant", now=NOW, write=write)
+        self.assertEqual(answer["note"], "failed", "without a rank, only the note is lost")
+
     def test_moving_to_the_same_column_changes_nothing(self):
         self.refused("unchanged", {"to": "deferred"}, ticket("SPEC-ab12", status="deferred"))
 

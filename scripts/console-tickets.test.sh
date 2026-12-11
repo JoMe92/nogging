@@ -490,3 +490,89 @@ PY
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - an order grant was not used up"; exit 1; }
 )
 echo "ok   - nogg ticket order with a grant writes one rank; a repeat writes none"
+
+# TASK-BRD-002, medium: `nogg ticket move <id> --grant <g>` in a temporary repository with a stub
+# `bd`. While another call holds the ticket's plan lock the move answers `busy` and writes
+# nothing; a move the allow-list refuses (a ticket in progress) writes nothing; a move it allows
+# writes one status change with its note. Every grant is used up.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cmove.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/bin" "$work/.nogging/state/sessions"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / ".nogging/config.json"
+config = json.loads(path.read_text())
+config.update({"beads_command": "bd", "session_repository_root": sys.argv[1], "session_state_dir": ".nogging/state/sessions"})
+path.write_text(json.dumps(config))
+rows = [{"id": "SPEC-m1", "status": "open", "priority": 2, "labels": []},
+        {"id": "SPEC-m2", "status": "in_progress", "priority": 2, "labels": []}]
+(Path(sys.argv[1]) / "rows.json").write_text(json.dumps(rows))
+PY
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ "$1" == --readonly ]] && shift 2
+case "$1" in
+  list) cat "$STUB_ROWS" ;;
+  ready) echo '[]' ;;
+  update) ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd"
+  git init -q "$work"
+  export STUB_LOG="$work/calls.log" STUB_ROWS="$work/rows.json" PATH="$work/bin:$PATH"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants" "$work/.nogging/locks/tickets"
+  chmod 700 "$work/.nogging/state/console" "$grants" "$work/.nogging/locks/tickets"
+  grant() {  # <id> <ticket>: a grant to move the ticket to deferred
+    python3 - "$grants/$1.json" "$2" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.move", "ticket": sys.argv[2], "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16, "params": {"to": "deferred"}}).encode())
+os.close(fd)
+PY
+  }
+  grant 11111111111111111111111111111111 SPEC-m1
+  grant 22222222222222222222222222222222 SPEC-m2
+  grant 33333333333333333333333333333333 SPEC-m1
+  # The first move runs while another process holds SPEC-m1's plan lock, as `ticket plan` does.
+  python3 - "$work" "$here/nogg" <<'PY' >>"$work/answers"
+import fcntl, os, subprocess, sys
+work, nogg = sys.argv[1], sys.argv[2]
+lock = os.open(os.path.join(work, ".nogging/locks/tickets/ticket-spec-m1.plan.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(lock, fcntl.LOCK_EX)
+done = subprocess.run([nogg, "ticket", "move", "SPEC-m1", "--grant", "1" * 32], cwd=work, stdin=subprocess.DEVNULL,
+                      env={**os.environ, "NOGGING_ROOT": work}, capture_output=True, text=True)
+print(done.stdout.strip())
+PY
+  for pair in "SPEC-m2 22222222222222222222222222222222" "SPEC-m1 33333333333333333333333333333333"; do
+    set -- $pair
+    out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket move "$1" --grant "$2" </dev/null)" || true
+    printf '%s\n' "$out" >>"$work/answers"
+  done
+  python3 - "$work/answers" "$STUB_LOG" <<'PY'
+import json, sys
+held, in_work, moved = (json.loads(line) for line in open(sys.argv[1]))
+assert held["error"]["code"] == "busy" and "planner" in held["error"]["message"], held
+assert in_work["error"]["code"] == "transition_not_allowed", in_work
+assert moved["data"] == {"outcome": "moved", "ticket": "SPEC-m1", "from": "open", "to": "deferred", "note": "done"}, moved
+writes = [c for c in open(sys.argv[2]).read().splitlines() if not c.startswith("--readonly")]
+assert len(writes) == 1 and writes[0].startswith("update SPEC-m1 --status deferred --append-notes set aside for later from the Console at "), writes
+assert writes[0].endswith("--actor nogg-console"), writes
+PY
+  [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a move grant was not used up"; exit 1; }
+)
+echo "ok   - nogg ticket move is busy while the ticket's plan lock is held, refuses a ticket in progress and moves once"

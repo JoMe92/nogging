@@ -6446,25 +6446,38 @@ def console_ticket_board_verb(api, args, grant, via, now_fn):
 
 def _console_ticket_board_locked(api, args, fields, via, now_fn, write):
     """One try of a move or order under the board lock; None when another holds it."""
-    import console_api_tickets as tickets
     import console_ticket as ct
     import console_ticket_board as board
-    import session_signals as signals
     with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "board.lock") as held:
         if not held:
             return None
-        rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
-        bead = next((row for row in rows if row.get("id") == args.ticket), None)
         if args.verb == "order":
+            rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
+            bead = next((row for row in rows if row.get("id") == args.ticket), None)
             return board.order_ticket(args.ticket, fields, bead=bead, rows=rows, via=via, write=write)
-        stage = None
-        if bead is not None:
-            records = [rec for _, rec in session_records(canonical_sessions_dir())]
-            src = console_ticket_sources(api, records, signals, now_fn)
-            import dataclasses
-            src = dataclasses.replace(src, beads=lambda: rows)
-            stage = tickets.stage_of(src, args.ticket)
-        return board.move_ticket(args.ticket, fields, bead=bead, stage=stage, via=via, now=now_fn(), write=write)
+        # A move changes the status that `ticket plan` and `ticket release` decide from: it holds
+        # the ticket's plan lock and the release lock too, so the three never act on one read.
+        with ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(args.ticket)) as planning, \
+                ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock") as releasing:
+            if not planning or not releasing:
+                raise ct.Refused("busy", "the ticket is being handed to a planner or released; try again in a moment")
+            return _console_ticket_move(api, args, fields, via, now_fn, write)
+
+
+def _console_ticket_move(api, args, fields, via, now_fn, write):
+    """A move under the board, plan and release locks: one board read for the ticket and its stage."""
+    import console_api_tickets as tickets
+    import console_ticket_board as board
+    import dataclasses
+    import session_signals as signals
+    rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
+    bead = next((row for row in rows if row.get("id") == args.ticket), None)
+    stage = None
+    if bead is not None:
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        src = dataclasses.replace(console_ticket_sources(api, records, signals, now_fn), beads=lambda: rows)
+        stage = tickets.stage_of(src, args.ticket)
+    return board.move_ticket(args.ticket, fields, bead=bead, stage=stage, via=via, now=now_fn(), write=write)
 
 
 def console_ticket_link(ticket, change, via, session):

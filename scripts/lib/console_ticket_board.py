@@ -419,6 +419,10 @@ def move_ticket(ticket: str, fields: dict[str, Any], *, bead: dict[str, Any] | N
         try:
             write(["update", ticket, *unrank, "--append-notes", f"reopened {origin} at {_stamp(now)}", "--actor", actor])
         except GateRefused:
+            if unrank:
+                # An old rank left on a reopened ticket could give it the next mark unasked.
+                raise Refused("beads_unavailable", "the ticket was reopened, but its old rank was not cleared; "
+                              "move it once more or clear nogg_rank at a terminal") from None
             note = "failed"
         return {"outcome": "moved", "ticket": ticket, "from": current, "to": target, "note": note}
     write(["update", ticket, "--status", target, *unrank, "--append-notes", line, "--actor", actor])
