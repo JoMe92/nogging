@@ -24,7 +24,8 @@ records its before and after timings (Decision 3).
   Product Owner's keep list at full strength.
 - Pull-request CI under 5 minutes wall time, unsharded, with as few billed minutes as possible
   (Product Owner, 2026-12-08, revised the same day from 8 minutes: CI was failing on exhausted
-  GitHub Actions minutes). `scripts/test` under 4 minutes in series on the runner.
+  GitHub Actions minutes). The `scripts/test` step under 4 minutes of wall time on the runner, in
+  one job without shards (revised 2026-12-11 from "in series"; Decision 12).
 - A workflow that fails only for reasons inside the change.
 - Rules and one mechanical check that stop the same kinds of test coming back.
 
@@ -194,7 +195,7 @@ section "Keep the suite small", with these rules:
 For this repository:
 
 - `CONTRIBUTING.md` states the budget: pull-request CI under 5 minutes wall time, `scripts/test`
-  under 4 minutes in series on the runner, no sharding. It says that a new test file states its keep class or feature in its header
+  step under 4 minutes of wall time on the runner, no sharding (Decision 12). It says that a new test file states its keep class or feature in its header
   comment.
 - The `code-reviewer` checklist adds reruns, packed reruns, wording tests and variant matrices.
 - A new `scripts/suite-shape.test.sh` (small, static, offline) fails when a `*.test.sh` invokes
@@ -280,6 +281,37 @@ TASK-TSL-014 runs after 001 to 011. It takes the per-file timings from a CI run 
 list until `scripts/test` takes under 4 minutes on the runner. Each removal names its rule in the
 `Test-Integrity:` trailer. If the keep list alone does not fit, it stops and records a blocking
 discovery with the measured numbers instead of cutting a keep-list check.
+
+### Decision 12: The budget counts the CI step, not a serial run (revised 2026-12-11)
+
+TASK-TSL-014 measured the tree after 001 to 011 (HEAD aad8d07, 154 files): 755 s in series on the
+4-CPU host, 350 s in parallel there, and 339 s for the `scripts/test` step of the `checks` job on
+`develop`. The keep list alone needs about 307 s in series, so the serial target of 210 s cannot be
+met without cutting keep-list checks, which Decision 11 forbids. The Bead stopped with a blocking
+discovery, as it should.
+
+The Product Owner's aim is pull-request CI under 5 minutes, in one job, without shards. `scripts/test`
+already runs its files in parallel on the runner's CPUs inside that one job; that is not sharding.
+So the budget becomes the wall time of the `scripts/test` step in `checks`: under 4 minutes, with
+3.5 minutes as the trim target. Cutting what is outside the keep list (about 360 s of the 755 s in
+series) projects the step to roughly 175 to 200 s; the longest single file (`cli.test.sh`, about
+60 s) stays well inside it. The serial total is still recorded, for information.
+
+Two families the earlier text did not name are decided here:
+
+- **Ceremony** (`ceremony-lite`, `-install`, `-cli`, `-quick`, about 89 s in series) is not a main
+  flow. Its write-boundary rule stays (a lite or quick change is refused outside a planning session or
+  under `always-full`), with in-process unit cases under a second; the other command-level cases go.
+- **Console** (`console`, `console-api`, `console-tickets`, `packed-console`, about 50 s) is the main
+  user interface now. Its authentication, CSRF, grant, gate, verb allow-list and privacy cases are
+  keep classes K3 and K4 and stay; display-only command-level cases go. `packed-console.test.sh` is a
+  second packed install, against Decision 4 and the suite-shape check of TASK-TSL-012: its Console
+  start folds into `cli.test.sh`'s packed path and the file goes.
+
+Rejected: raising the serial budget to about 6 minutes (it would not keep pull-request CI under 5
+minutes, because the `checks` job runs other steps too); cutting cases inside keep-list files (the
+Product Owner's keep list is the point of the change); sharding across jobs (more billed minutes,
+against Decision 9).
 
 ## Risks / Trade-offs
 
