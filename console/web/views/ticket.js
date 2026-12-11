@@ -9,8 +9,11 @@
 // a Lead going from working to blocked shows without a reload. The controls that change state
 // confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). The
 // review part (console-board-actions Decision 5) offers "Accept" at `review` and `rejected` and
-// "Reject" with a note at `review`, and lists the review rounds. Every string goes in as text
-// (dom.js), never as markup.
+// "Reject" with a note at `review`, and lists the review rounds. The reject dialog asks where the
+// result goes (Decision 6): back to the planner, back to the Leads or decide later; it confirms once
+// and posts the send-back only after the reject is done. At `rejected` "Back to planner" and "Back
+// to Leads" stay, and the progress panel marks rework Beads. Every string goes in as text (dom.js),
+// never as markup.
 import { registerView } from '../router.js';
 import { el, clear, emptyState } from '../dom.js';
 import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
@@ -18,10 +21,14 @@ import { readJson } from '../ticket-read.js';
 import { planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
 import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
-import { NOT_SIGNED, acceptConfirmation, noteFacts, rejectConfirmation, reviewPanel, reviewProgress } from '../ticket-review.js';
+import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
+import {
+  DESTINATIONS, canSendBack, chainProgress, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
+  sendBackProgress,
+} from '../ticket-sendback.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -144,11 +151,12 @@ function leadItem(session) {
     el('span', { class: `chip ${session.live ? 'chip-live' : 'chip-ended'}` }, session.live ? `live · ${session.status}` : session.status));
 }
 
-function progressItem(row) {
-  return el('li', { class: 'task progress-bead', 'data-bead': row.beadId },
+function progressItem(row, rework = false) {
+  return el('li', { class: rework ? 'task progress-bead progress-rework' : 'task progress-bead', 'data-bead': row.beadId },
     el('p', { class: 'task-head' },
       el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
       row.taskId ? el('span', { class: 'task-id' }, row.taskId) : null,
+      rework ? el('span', { class: 'chip chip-rework' }, 'rework') : null,
       el('span', { class: `chip chip-status chip-status-${row.status}` }, statusLabel(row.status)),
       row.ready ? el('span', { class: 'chip chip-ready' }, 'ready') : null),
     el('p', { class: 'task-text' }, row.title),
@@ -179,19 +187,32 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
     ? `Released${release.at ? ` at ${plainText(String(release.at), 40)}` : ''}${release.plan_commit ? ` for plan commit ${plainText(String(release.plan_commit), 64).slice(0, 12)}` : ''}.`
     : 'Not released yet: no Lead starts until the plan is released.'));
   const rows = progressRows(ticket, liveState);
+  const rework = reworkIds(ticket);
   section.append(rows.length === 0
     ? el('p', { class: 'detail-none' }, 'The change has no Beads yet.')
-    : el('ul', { class: 'task-list progress-list' }, rows.map(progressItem)));
+    : el('ul', { class: 'task-list progress-list' }, rows.map((row) => progressItem(row, rework.has(row.beadId)))));
   return section;
 }
 
+/** The reject dialog's choice of where the result goes; `onChange(value)` follows it. */
+function destinationChoice(onChange) {
+  return el('fieldset', { class: 'field review-destination' },
+    el('legend', { class: 'field-label' }, 'Where the result goes after the rejection'),
+    DESTINATIONS.map((entry) => el('label', { class: 'field-choice' },
+      el('input', { type: 'radio', name: 'review-destination', value: entry.value, checked: entry.value === 'later',
+        on: { change: () => onChange(entry.value) } }),
+      ` ${entry.label}`)));
+}
+
 /**
- * The review section of a human ticket (console-board-actions Decision 5): "Accept" with the line
- * that it signs nothing, "Reject" with a note field and its byte counter, and the review rounds
- * as text. `onAccept(event)` and `onReject(note, event)` are what pressing them does; both
- * confirm first. Null when there is nothing to offer and nothing recorded.
+ * The review section of a human ticket (console-board-actions Decisions 5 and 6): "Accept" with
+ * the line that it signs nothing, "Reject" with a note field, its byte counter and where the
+ * result goes, "Back to planner" and "Back to Leads" at stage `rejected`, and the review rounds as
+ * text. `onAccept(event)`, `onReject(note, destination, event)` and `onSendBack(destination, event)`
+ * are what pressing them does; each confirms first. Null when there is nothing to offer and
+ * nothing recorded.
  */
-export function reviewSection(ticket, { onAccept = null, onReject = null } = {}) {
+export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null } = {}) {
   const panel = reviewPanel(ticket);
   if (!panel.shown) return null;
   const section = el('section', { class: 'detail-section ticket-review', 'aria-labelledby': 'ticket-review', 'data-review': '' },
@@ -215,16 +236,26 @@ export function reviewSection(ticket, { onAccept = null, onReject = null } = {})
       reject.disabled = !facts.ready;
       return facts;
     };
+    let destination = 'later';
     note.addEventListener('input', check);
     reject.addEventListener('click', (event) => {
-      if (check().ready && onReject) onReject(note.value, event);
+      if (check().ready && onReject) onReject(note.value, destination, event);
     });
     section.append(
       el('label', { class: 'field', for: 'review-note' },
         el('span', { class: 'field-label' }, 'Note for a rejection (what is wrong, as you would tell the Lead)'), note, count),
       problem,
+      destinationChoice((value) => { destination = value; }),
       el('p', { class: 'plan-offer' }, reject));
     check();
+  }
+  if (canSendBack(ticket)) {
+    const press = (destination) => (onSendBack ? { click: (event) => onSendBack(destination, event) } : null);
+    section.append(el('p', { class: 'plan-offer review-sendback' },
+      el('button', { type: 'button', class: 'detail-refresh sendback-planner', 'data-action': 'ticket.plan', on: press('planner') },
+        'Back to planner'), ' ',
+      el('button', { type: 'button', class: 'detail-refresh sendback-leads', 'data-action': 'ticket.rework', on: press('leads') },
+        'Back to Leads')));
   }
   section.append(el('h3', null, 'Review rounds'),
     panel.rounds.length === 0
@@ -330,28 +361,67 @@ registerView('ticket', {
       if (event?.target) event.target.disabled = false;
       if (ended.state !== 'cancelled') load();
     }
-    // "Accept" and "Reject": confirm (the accept dialog says it signs nothing; the reject dialog
-    // shows the note), run the action with the note only in its fields, then read again.
+    // "Accept": confirm (the dialog says it signs nothing), run the action, then read again.
     // A reject retried with the same note reuses its idempotency key, so nogg writes the note once.
     const rejectKeys = createKeys(() => globalThis.crypto.randomUUID());
     const judge = async (name, confirmation, fields, event) => {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) event.target.disabled = true;
-      const key = name === 'ticket.reject' ? rejectKeys.keyFor(fields) : null;
-      const ended = await runAction({ name, ticket: id, fields, key, title: confirmation.title, lines: confirmation.lines },
+      const ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
         browserDeps((action) => {
           if (!closed) actionStatus.textContent = reviewProgress(action);
         }));
       acting = false;
       if (closed) return;
-      if (ended.state === 'done') rejectKeys.done();
       actionStatus.textContent = reviewProgress(ended);
       if (event?.target) event.target.disabled = false;
       if (ended.state !== 'cancelled') load();
     };
     const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), {}, event);
-    const reject = (note, event) => judge('ticket.reject', rejectConfirmation(shown, note), { note }, event);
+    // The board (settings, planning lock, live Leads) and the routing view, for a send-back's lines.
+    const sendBackFacts = async () => {
+      const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
+      return [board.body?.data ?? null, routing.body?.data ?? null];
+    };
+    // "Reject" with where the result goes: one confirmation, then the reject and, only once it is
+    // done, the chosen send-back. A retry of the same note reuses the reject's idempotency key.
+    const reject = async (note, destination, event) => {
+      if (acting || closed || !shown) return;
+      acting = true;
+      if (event?.target) event.target.disabled = true;
+      const [board, routing] = destination === 'later' ? [null, null] : await sendBackFacts();
+      const confirmation = rejectSendBackConfirmation(shown, note, destination, board, routing);
+      const fields = { note };
+      const ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields), confirmation },
+        browserDeps(), runAction, (step, action) => {
+          if (!closed) actionStatus.textContent = step === 'reject' ? reviewProgress(action) : sendBackProgress(action);
+        });
+      acting = false;
+      if (closed) return;
+      if (ended.reject.state === 'done') rejectKeys.done();
+      actionStatus.textContent = chainProgress(ended);
+      if (event?.target) event.target.disabled = false;
+      if (ended.reject.state !== 'cancelled') load();
+    };
+    // "Back to planner" / "Back to Leads" at stage `rejected`: confirm with the send-back's lines,
+    // run `ticket.plan` (a revision planner) or `ticket.rework`, then read again.
+    const sendBack = async (destination, event) => {
+      if (acting || closed || !shown) return;
+      acting = true;
+      if (event?.target) event.target.disabled = true;
+      const [board, routing] = await sendBackFacts();
+      const confirmation = sendBackConfirmation(destination, shown, board, routing);
+      const ended = await runAction({ name: confirmation.name, ticket: id, title: confirmation.title, lines: confirmation.lines },
+        browserDeps((action) => {
+          if (!closed) actionStatus.textContent = sendBackProgress(action);
+        }));
+      acting = false;
+      if (closed) return;
+      actionStatus.textContent = sendBackProgress(ended);
+      if (event?.target) event.target.disabled = false;
+      if (ended.state !== 'cancelled') load();
+    };
     const load = async () => {
       if (closed || reading) return;
       reading = true;
@@ -369,7 +439,8 @@ registerView('ticket', {
         status.textContent = 'Press Refresh to try again.';
       } else {
         shown = result.body.data;
-        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept, onReject: reject, liveState }));
+        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept, onReject: reject,
+          onSendBack: sendBack, liveState }));
         follow();
         status.textContent = `Read at ${new Date().toLocaleTimeString()}. Press Refresh to read again.`;
       }

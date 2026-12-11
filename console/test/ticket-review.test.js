@@ -228,9 +228,11 @@ test('the review section offers Accept with its unsigned line and Reject behind 
   assert.deepEqual(pressed, [['reject', 'The filter forgets its value'], 'accept']);
 });
 
-test('at stage rejected only Accept is offered, and no stage before review offers a control', () => {
+test('at stage rejected Accept and the send-backs are offered, and no stage before review offers a control', () => {
+  // TASK-BRD-004: at `rejected` the ticket keeps "Back to planner" and "Back to Leads" beside Accept.
   const rejected = reviewSection(ticket('rejected'));
-  assert.deepEqual(find(rejected, (n) => n.tag === 'button').map((b) => b.attrs['data-action']), ['ticket.accept']);
+  assert.deepEqual(find(rejected, (n) => n.tag === 'button').map((b) => b.attrs['data-action']),
+    ['ticket.accept', 'ticket.plan', 'ticket.rework']);
   assert.equal(find(rejected, (n) => n.tag === 'textarea').length, 0);
   for (const stage of ['planning', 'plan-review', 'in-work']) {
     const nodes = ticketNodes({ ...ticket(stage), title: 't', labels: [], dependencies: [], dependents: [], children: [] });

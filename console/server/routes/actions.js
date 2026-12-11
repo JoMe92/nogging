@@ -14,6 +14,7 @@ import { planHandler } from '../actions/plan.js';
 import { releaseHandler } from '../actions/release.js';
 import { createHandler } from '../actions/create.js';
 import { reviewHandler } from '../actions/review.js';
+import { reworkHandler } from '../actions/rework.js';
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
@@ -38,6 +39,7 @@ export function actionsFor(deps) {
     handlers.set('ticket.create', createHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.accept', reviewHandler('accept', { nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('ticket.reject', reviewHandler('reject', { nogg: deps.nogg, stateDir: deps.stateDir }));
+    handlers.set('ticket.rework', reworkHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     runners.set(deps, createActions({
       handlers,
       audit: stateAudit(deps.stateDir),

@@ -1,0 +1,244 @@
+// TASK-BRD-004: a rejected result goes back to a revision planner or to the Leads. The
+// `ticket.rework` action, its body rule, grant and audit; the reject dialog's destination choice and
+// confirmation lines; the reject-then-send-back chain; the send-back controls at stage `rejected`;
+// and the rework rows of the progress panel. Small (pure): the nogg client is a fake that reads
+// the grant it is given, and the view runs on a fake DOM.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { grantsDir } from '../server/grants.js';
+import { createActions, parseActionBody, stateAudit } from '../server/actions.js';
+import { reworkHandler, reworkMessage } from '../server/actions/rework.js';
+import { confirmationText } from '../web/actions.js';
+import {
+  DESTINATIONS, canSendBack, chainProgress, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
+  sendBackLines, sendBackProgress,
+} from '../web/ticket-sendback.js';
+
+class FakeNode {
+  constructor(tag, text = null) {
+    this.tag = tag;
+    this.text = text;
+    this.attrs = {};
+    this.children = [];
+    this.listeners = {};
+    this.value = '';
+    this.disabled = false;
+    this.textContent = text ?? '';
+  }
+
+  setAttribute(name, value) { this.attrs[name] = value; }
+  addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
+  appendChild(child) { this.children.push(child); return child; }
+  append(...nodes) { this.children.push(...nodes.filter((n) => n !== null && n !== undefined)); }
+  fire(type, event = {}) { for (const listener of this.listeners[type] ?? []) listener({ target: this, ...event }); }
+}
+globalThis.document = {
+  createElement: (tag) => new FakeNode(tag),
+  createTextNode: (text) => new FakeNode('#text', text),
+};
+const { releaseSection, reviewSection } = await import('../web/views/ticket.js');
+
+const NOW = Date.parse('2026-12-11T09:30:00Z');
+const KEY = '11111111-2222-4333-8444-555555555555';
+const cleanups = [];
+after(() => {
+  for (const fn of cleanups) fn();
+});
+
+const body = (doc) => Buffer.from(JSON.stringify(doc));
+const walk = (node, visit) => {
+  if (!node) return;
+  visit(node);
+  for (const child of node.children) walk(child, visit);
+};
+const find = (root, predicate) => {
+  const found = [];
+  walk(root, (n) => predicate(n) && found.push(n));
+  return found;
+};
+const textOf = (root) => find(root, (n) => n.tag === '#text').map((n) => n.text).join(' ');
+
+const ticket = (stage, extra = {}) => ({ id: 'SPEC-ab12', kind: 'ticket', status: 'open', stage,
+  plan: { change: 'board-filters', release: { at: '2026-12-09T10:00:00Z', plan_commit: '3f1c2b7a9d8e' } },
+  review: { rounds: [] }, ...extra });
+const board = (live = 1, extra = {}) => ({ settings: { max_leads: 2, lead_access: 'default', planning_access: 'default' },
+  live_leads: live, planning_lock: { held: false }, ...extra });
+const routing = { routing_file: { status: 'present' }, roles: { planning: [{ agent: 'claude' }], lead: [{ agent: 'codex', backend: 'tmux' }] } };
+
+test('a rework takes only its ticket', () => {
+  assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY }), 'ticket.rework'),
+    { ok: true, ticket: 'SPEC-ab12', key: KEY, planCommit: null, params: {} });
+  for (const extra of [{ note: 'x' }, { plan_commit: 'abc1234' }]) {
+    assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, ...extra }), 'ticket.rework').ok, false);
+  }
+  assert.equal(parseActionBody(body({ idempotency_key: KEY }), 'ticket.rework').ok, false, 'a rework names its ticket');
+});
+
+test('a rework runs nogg ticket rework with a grant that holds no text, and is audited', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'nogg-rework-'));
+  cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }));
+  const calls = [];
+  const nogg = { ticket: async (verb, args) => {
+    const grant = JSON.parse(readFileSync(join(grantsDir(stateDir), `${args[args.indexOf('--grant') + 1]}.json`), 'utf8'));
+    calls.push({ verb, args, grant });
+    return { outcome: 'launched', ticket: 'SPEC-ab12', rework: 'SPEC-rw01', created: true, session: 'lead-rw',
+      launched: [{ bead: 'SPEC-rw01', session: 'lead-rw', kickoff: 'sent' }] };
+  } };
+  const runner = createActions({ handlers: new Map([['ticket.rework', reworkHandler({ nogg, stateDir, now: () => NOW })]]),
+    audit: stateAudit(stateDir, { now: () => NOW }), now: () => NOW });
+  const started = runner.submit({ name: 'ticket.rework', ticket: 'SPEC-ab12', key: KEY, params: { note: 'smuggled' }, sessionHash: 'h1' });
+  await runner.settled(started.action.id);
+  const ended = runner.get(started.action.id);
+  assert.deepEqual([ended.state, ended.message, ended.launched],
+    ['done', 'sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw', ['lead-rw']]);
+  const [{ verb, args, grant }] = calls;
+  assert.deepEqual([verb, args.slice(0, -1), grant.action, grant.ticket, grant.params],
+    ['rework', ['SPEC-ab12', '--grant'], 'ticket.rework', 'SPEC-ab12', undefined]);
+  assert.deepEqual(readdirSync(grantsDir(stateDir)), [], 'the grant is removed after the call');
+  const lines = readFileSync(join(stateDir, 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((l) => [l.act, l.action, l.ticket, l.launched]),
+    [['action-start', 'ticket.rework', 'SPEC-ab12', []], ['action-result', 'ticket.rework', 'SPEC-ab12', ['lead-rw']]]);
+});
+
+test('the rework sentence names the Bead and its Lead', () => {
+  assert.equal(reworkMessage({ outcome: 'running', rework: 'SPEC-rw01', session: 'lead-rw' }),
+    'Lead lead-rw already works on rework Bead SPEC-rw01; nothing was started');
+  assert.equal(reworkMessage({ outcome: 'launched', rework: 'SPEC-rw01', created: false, session: 'lead-rw',
+    launched: [{ kickoff: 'failed' }] }),
+  'sent the result back to the Leads: rework Bead SPEC-rw01, started Lead lead-rw; the kickoff did not arrive at lead-rw, '
+    + 'resend it with nogg session kickoff');
+  assert.equal(reworkMessage({ outcome: 'launched', rework: '<b>x</b>', session: 'lead-rw' }), '');
+  assert.match(reworkMessage({ outcome: 'busy' }), /nothing was started/);
+});
+
+test("the dialog's destination choice and confirmation lines", () => {
+  assert.deepEqual(DESTINATIONS.map((d) => [d.value, d.action]), [['planner', 'ticket.plan'], ['leads', 'ticket.rework'], ['later', null]]);
+  const leads = rejectSendBackConfirmation(ticket('review'), 'The filter forgets its value', 'leads', board(), routing);
+  assert.equal(leads.title, 'Reject the result of SPEC-ab12 and send it back to the leads?');
+  assert.ok(leads.lines.includes('Note (28 bytes): The filter forgets its value'), 'the reject lines come first');
+  assert.ok(leads.lines.some((l) => l.startsWith('Then: back to the Leads.') && l.includes('Role: Lead')));
+  assert.ok(leads.lines.includes('Routing order for lead: codex (tmux); the first one the usage gate admits starts.'));
+  assert.ok(leads.lines.some((l) => l.startsWith('Access: default')));
+  assert.ok(leads.lines.includes('Lead cap: 2, running now: 1, room: 1.'));
+  const full = sendBackLines('leads', ticket('rejected'), board(2, { settings: { max_leads: 2, lead_access: 'full-access' } }), routing);
+  assert.ok(full.some((l) => l.includes('no room: the rework Bead is made, but no Lead starts')));
+  assert.ok(full.some((l) => l.startsWith('Access: FULL ACCESS')));
+  const planner = rejectSendBackConfirmation(ticket('review'), 'x', 'planner',
+    board(0, { planning_lock: { held: true, session: 'sf-planning-other' } }), routing);
+  assert.equal(planner.title, 'Reject the result of SPEC-ab12 and send it back to the planner?');
+  assert.ok(planner.lines.some((l) => l.includes('Role: revision planner of change board-filters')));
+  assert.ok(planner.lines.includes('Routing order for planning: claude; the first one the usage gate admits starts.'));
+  assert.ok(planner.lines.some((l) => l.includes('held by sf-planning-other')));
+  const later = rejectSendBackConfirmation(ticket('review'), 'x', 'later', null, null);
+  assert.equal(later.title, 'Reject the result of SPEC-ab12?');
+  assert.ok(later.lines.at(-1).startsWith('Then: nothing is sent back yet.'));
+  assert.deepEqual(sendBackConfirmation('leads', ticket('rejected'), board(), routing).name, 'ticket.rework');
+  assert.deepEqual(sendBackConfirmation('planner', ticket('rejected'), board(), routing).title,
+    'Send the rejected result of SPEC-ab12 back to the planner?');
+});
+
+function chainDeps(answers, confirmed = true) {
+  const seen = [];
+  const run = async (request, deps) => {
+    seen.push(request);
+    const action = answers[request.name];
+    deps.onProgress?.({ state: 'running' });
+    return action;
+  };
+  const deps = { confirm: (text) => { seen.push(['confirm', text]); return confirmed; } };
+  return { seen, run, deps };
+}
+
+test('A refused reject sends nothing back', async () => {
+  const { seen, run, deps } = chainDeps({ 'ticket.reject': { state: 'refused', code: 'not_in_review', message: 'no' } });
+  const confirmation = rejectSendBackConfirmation(ticket('review'), 'x', 'leads', board(), routing);
+  const ended = await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'leads', key: KEY, confirmation }, deps, run);
+  assert.deepEqual(seen.filter((s) => !Array.isArray(s)).map((r) => r.name), ['ticket.reject'], 'no ticket.rework is posted');
+  assert.equal(ended.sendBack, null);
+  assert.equal(chainProgress(ended), 'Refused: no.');
+});
+
+test('a done reject posts the chosen send-back after it, once confirmed', async () => {
+  const progress = [];
+  const { seen, run, deps } = chainDeps({ 'ticket.reject': { state: 'done', message: 'rejected' },
+    'ticket.rework': { state: 'done', message: 'sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw' } });
+  const confirmation = rejectSendBackConfirmation(ticket('review'), 'x', 'leads', board(), routing);
+  const ended = await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'leads', key: KEY, confirmation }, deps, run,
+    (step, action) => progress.push([step, action.state]));
+  assert.deepEqual(seen[0], ['confirm', confirmationText(confirmation.title, confirmation.lines)], 'one confirmation, first');
+  assert.deepEqual(seen.slice(1), [
+    { name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'x' }, key: KEY, confirm: false },
+    { name: 'ticket.rework', ticket: 'SPEC-ab12', confirm: false }]);
+  assert.deepEqual(progress, [['reject', 'running'], ['sendBack', 'running']]);
+  assert.equal(chainProgress(ended),
+    'Done: rejected. Sent back: sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw.');
+  // To the planner the send-back is `ticket.plan`; "decide later" posts only the reject.
+  const planner = chainDeps({ 'ticket.reject': { state: 'done' }, 'ticket.plan': { state: 'done' } });
+  await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'planner', confirmation }, planner.deps, planner.run);
+  assert.deepEqual(planner.seen.slice(1).map((r) => r.name), ['ticket.reject', 'ticket.plan']);
+  const later = chainDeps({ 'ticket.reject': { state: 'done' } });
+  await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'later', confirmation }, later.deps, later.run);
+  assert.deepEqual(later.seen.slice(1).map((r) => r.name), ['ticket.reject']);
+  const cancelled = chainDeps({}, false);
+  assert.deepEqual(await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'leads', confirmation },
+    cancelled.deps, cancelled.run), { reject: { state: 'cancelled' }, sendBack: null });
+  assert.equal(cancelled.seen.length, 1, 'a declined dialog posts nothing');
+});
+
+test('the send-back progress lines', () => {
+  assert.match(sendBackProgress({ state: 'running' }), /^Sending the result back/);
+  assert.equal(sendBackProgress({ state: 'refused', code: 'lead_cap_reached', message: '2 Leads already run' }),
+    'No Lead started: 2 Leads already run.');
+  assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Not sent back: held.');
+});
+
+test('the reject dialog asks where the result goes and hands the choice on', () => {
+  const pressed = [];
+  const section = reviewSection(ticket('review'), { onReject: (note, destination) => pressed.push([note, destination]) });
+  const radios = find(section, (n) => n.tag === 'input' && n.attrs.type === 'radio');
+  assert.deepEqual(radios.map((r) => [r.attrs.value, r.attrs.checked]), [['planner', undefined], ['leads', undefined], ['later', '']]);
+  assert.ok(textOf(section).includes('Back to the Leads'));
+  const [note] = find(section, (n) => n.tag === 'textarea');
+  const [reject] = find(section, (n) => n.attrs['data-action'] === 'ticket.reject');
+  note.value = 'Wrong colour';
+  note.fire('input');
+  reject.fire('click');
+  radios[1].fire('change');
+  reject.fire('click');
+  assert.deepEqual(pressed, [['Wrong colour', 'later'], ['Wrong colour', 'leads']]);
+  assert.equal(find(section, (n) => n.attrs.class?.includes('review-sendback')).length, 0, 'no send-back control at review');
+});
+
+test('Back to planner and Back to Leads stay at stage rejected', () => {
+  const pressed = [];
+  const section = reviewSection(ticket('rejected'), { onSendBack: (destination) => pressed.push(destination) });
+  const buttons = find(section, (n) => n.tag === 'button' && /sendback/.test(n.attrs.class));
+  assert.deepEqual(buttons.map((b) => [b.attrs['data-action'], textOf(b)]),
+    [['ticket.plan', 'Back to planner'], ['ticket.rework', 'Back to Leads']]);
+  buttons.forEach((b) => b.fire('click'));
+  assert.deepEqual(pressed, ['planner', 'leads']);
+  for (const stage of ['review', 'in-work', 'planning', 'done']) assert.equal(canSendBack(ticket(stage)), false, stage);
+  assert.equal(canSendBack(ticket('rejected', { status: 'closed' })), false);
+  assert.equal(canSendBack({ ...ticket('rejected'), kind: 'execution' }), false);
+});
+
+test("the progress panel's rework row", () => {
+  const shown = ticket('in-work', {
+    review: { rounds: [{ round: 1, verdict: 'rejected', rework: ['SPEC-rw01', '<b>'] }] },
+    progress: { beads: [
+      { bead_id: 'SPEC-e001', task_id: 'TASK-BF-001', title: 'Task', status: 'closed', sessions: [] },
+      { bead_id: 'SPEC-rw01', task_id: null, title: 'Rework for SPEC-ab12: Board', status: 'in_progress',
+        sessions: [{ name: 'lead-rw', lifecycle_state: 'running', status: 'working' }] }] },
+  });
+  assert.deepEqual([...reworkIds(shown)], ['SPEC-rw01']);
+  const section = releaseSection(shown);
+  const rows = find(section, (n) => n.tag === 'li' && n.attrs['data-bead']);
+  assert.deepEqual(rows.map((r) => [r.attrs['data-bead'], r.attrs.class]),
+    [['SPEC-e001', 'task progress-bead'], ['SPEC-rw01', 'task progress-bead progress-rework']]);
+  assert.ok(textOf(rows[1]).includes('rework'));
+  assert.ok(textOf(rows[1]).includes('lead-rw'), 'the rework row shows its Lead');
+  assert.ok(textOf(rows[1]).includes('live · working'), 'and its live status');
+});

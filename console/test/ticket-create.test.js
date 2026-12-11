@@ -52,7 +52,8 @@ test('A body key of another action is refused', () => {
 });
 
 test('ticket.plan and ticket.release keep their rules exactly', () => {
-  assert.deepEqual(Object.keys(BODY_RULES).sort(), ['ticket.accept', 'ticket.create', 'ticket.plan', 'ticket.reject', 'ticket.release']);
+  assert.deepEqual(Object.keys(BODY_RULES).sort(),
+    ['ticket.accept', 'ticket.create', 'ticket.plan', 'ticket.reject', 'ticket.release', 'ticket.rework']);
   assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, plan_commit: 'abc1234' }), 'ticket.release'),
     { ok: true, ticket: 'SPEC-ab12', key: KEY, planCommit: 'abc1234', params: {} });
   assert.equal(parseActionBody(body({ idempotency_key: KEY }), 'ticket.plan').ok, false, 'plan needs its ticket');
