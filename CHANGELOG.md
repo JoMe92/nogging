@@ -17,6 +17,10 @@ and GitHub Releases for that history.
   the Overview use them, and a stylesheet scan keeps view stylesheets to layout. What each page
   reads, says and does is unchanged. (SPEC-jl9o)
 
+- The session page and the three Settings sub-pages use the shared components (buttons, times,
+  notice, chips, tabs, tables and the empty and failed states) and their stylesheets keep layout
+  only. What each page reads, says and does is unchanged. (SPEC-zjkf)
+
 - The Console has a Settings area with the sub-pages "Models per tier", "Routing" and "Defaults"
   (`#/settings`, `#/settings/models|routing|defaults`). The Agents page moves into it, and
   `#/agents` still opens Routing; the navigation is Overview, Board, Roadmap, Settings. A model or
