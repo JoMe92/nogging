@@ -9,6 +9,8 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-11
+
 ### Added
 
 - Create a ticket from the Console: the Board's "New ticket" form runs the named action
@@ -44,6 +46,32 @@ and GitHub Releases for that history.
   Console headings; the Console section of `docs/security-model.md` drops its stale "Not yet in
   place" note for a pointer to "Console actions"; an unsigned live acceptance is recorded in
   `docs/acceptance/2026-12-11-console-board-actions.md`. (SPEC-v0it)
+- `nogg route --role <role>` previews a launch's routing decision: it runs the same probes with a
+  read-only admission over the usage reservation ledger, exits 0, 75 or 1 as the launch does and
+  writes no record, log, worktree or reservation. `nogg models --agent <agent> --tier <tier>`
+  names the routing entries that override the tier and adds `routes` to its JSON. (SPEC-382x)
+- Test runs wait in an ordered queue for a shared test slot and say where they stand (`waiting for
+  a test slot (position k)`); a gated run gives its tests an even share of the cores
+  (`NOGG_TEST_JOBS` = cores / slots, unless set) at `nice 10`, and `nogg run-quiet` takes a slot
+  when it wraps a suite or a build. This repository lists all four stages in
+  `testing.heavy_stages`; the shipped default stays `bead` and `full`. See
+  [test control](docs/test-control.md). (SPEC-0aig)
+
+### Changed
+
+- A Lead runs only `nogg test changed` and `nogg test commit` locally and leaves `nogg test bead`
+  to CI unless it records a reason in the Bead note. `AGENTS.md` hard rule 3, `CLAUDE.md`, the
+  tests path rule and [the testing policy](docs/testing-policy.md) say so; the rule on weakening a
+  test is unchanged. (SPEC-0aig)
+
+### Fixed
+
+- An outage of the Beads store no longer counts toward token-usage batch quarantine: a Dolt
+  timeout, or an error followed by a failing store probe, leaves the batch pending, so three
+  outages no longer quarantine a valid batch. (SPEC-ie0a)
+- A Lead rebases and cleans the worktree it allocated for its own Bead, under the branch the
+  worktree is really on (the allocated name is kept); the rebase broker accepts a Lead launched at
+  the repository root for that worktree. (SPEC-kb6l)
 
 ## [3.8.0] - 2026-12-11
 
