@@ -237,8 +237,10 @@ and the command to try. Every Bead string is shown as text.
 
 Every Console page is styled from one set of tokens and built from shared components (buttons,
 form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
-and error states). The app shell, the login and the Overview use them already; the other pages
-move one task at a time (the Board, the Roadmap and the ticket page have moved). A logged-in browser can open `#/design` to see every component in every
+and error states). The app shell, the login, the Overview, the session page and the Settings
+sub-pages use them already (Pause, Refresh and "Show all" are the shared buttons, the times the
+shared time, the source wording the shared chip, the submenu the shared tabs, the tables the shared
+table); the other pages move one task at a time. A logged-in browser can open `#/design` to see every component in every
 state, in both themes. It is not in the navigation and reads nothing. See
 [Console design system](console-design-system.md).
 

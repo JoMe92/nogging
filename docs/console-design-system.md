@@ -67,8 +67,8 @@ reach on the reference page also has an `is-hover`, `is-focus` or `is-active` cl
 `console/test/contract.test.js` ("The stylesheet scan passes") checks that only `tokens.css` holds a
 raw colour, and that a view stylesheet holds no raw font size, spacing, radius, shadow or letter
 spacing. While pages move, a short not-yet-moved list names the stylesheets still exempt from the
-layout-only rule: the session and Settings stylesheets. The task that removes the last entry also
-removes the list. The app shell, the login, the Overview, the Board, the Roadmap and the ticket page
+layout-only rule: none now; every stylesheet has moved (the list is gone). The app shell, the login, the
+Overview, the Board, the Roadmap, the ticket page, the session page and the three Settings sub-pages
 have moved.
 
 ## The reference page

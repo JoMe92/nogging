@@ -5,7 +5,8 @@
 // stops by itself once the session has ended. It has no input control: the Console has no route
 // that sends anything to a session. Every string goes in as text (dom.js), never as markup.
 import { registerView } from '../router.js';
-import { el, clear, emptyState } from '../dom.js';
+import { el, clear } from '../dom.js';
+import { button, card, chip, errorState, notice, pageHeading, setBusy, time } from '../components.js';
 import {
   REFRESH_MS, atBottom, collapseLifecycle, createRefresher, describeTime, harnessBadge, isActive, knownStatus,
   modelText, nextScrollTop, signalSummary, statusText, workId,
@@ -57,32 +58,25 @@ async function fetchJson(path) {
   return { failure: body?.error?.message ?? `the Console answered ${response.status}`, status: response.status };
 }
 
-/** A time as a `<time>` element: local clock and age as text, the full value in `datetime` and `title`. */
-function timeElement(iso, nowMs, text) {
-  const time = describeTime(iso, nowMs);
-  if (!time) return el('span', null, text ?? String(iso));
-  return el('time', { datetime: time.full, title: time.full }, text ?? (time.age ? `${time.text} (${time.age})` : time.text));
-}
-
 function fieldsList(session, nowMs) {
   const list = el('dl', { class: 'detail-fields' });
   for (const { label, value, iso } of detailFields(session, nowMs)) {
-    list.append(el('dt', null, label), el('dd', null, iso ? el('time', { datetime: iso, title: iso }, value) : value));
+    list.append(el('dt', null, label), el('dd', null, iso ? time(iso, { nowMs, text: value }) : value));
   }
-  return list;
+  return card(null, list);
 }
 
 function historyList(history, nowMs, showAll, onShowAll) {
   const { lines, hidden } = collapseLifecycle(history, { showAll });
   if (lines.length === 0) return el('p', { class: 'detail-none' }, 'No state changes recorded.');
   const items = lines.map((line) => el('li', null,
-    el('span', { class: 'history-state' }, line.state),
+    chip({ kind: 'neutral', text: line.state }),
     line.count > 1 ? el('span', { class: 'history-count' }, ` ×${line.count}`) : null, ' ',
-    timeElement(line.first, nowMs, describeTime(line.first, nowMs)?.text),
-    line.count > 1 ? [' – ', timeElement(line.last, nowMs, describeTime(line.last, nowMs)?.text)] : null));
+    time(line.first, { nowMs, text: describeTime(line.first, nowMs)?.text }),
+    line.count > 1 ? [' – ', time(line.last, { nowMs, text: describeTime(line.last, nowMs)?.text })] : null));
   return el('div', null,
     hidden > 0 ? el('p', { class: 'detail-none' }, `${hidden} earlier ${hidden === 1 ? 'line is' : 'lines are'} not shown. `,
-      el('button', { type: 'button', class: 'detail-more', on: { click: onShowAll } }, 'Show all')) : null,
+      button({ label: 'Show all', variant: 'quiet', on: { click: onShowAll } })) : null,
     el('ol', { class: 'detail-history' }, items));
 }
 
@@ -90,7 +84,7 @@ function signalBlock(summary, nowMs) {
   if (!summary) return el('p', { class: 'detail-none' }, 'No signal yet.');
   return el('div', { class: 'detail-signal' },
     el('p', null, el('strong', null, summary.event), ' ',
-      summary.time ? timeElement(summary.raw, nowMs) : summary.raw,
+      summary.time ? time(summary.raw, { nowMs }) : summary.raw,
       summary.before ? el('span', { class: 'signal-before' }, ' · before the current state') : null),
     summary.excerpt ? el('p', { class: 'signal-excerpt' }, summary.excerpt) : null);
 }
@@ -101,12 +95,12 @@ registerView('session', {
   title: 'Session',
   render(container, params) {
     const name = params.name;
-    const refresh = el('button', { type: 'button', class: 'detail-refresh' }, 'Refresh');
-    const pause = el('button', { type: 'button', class: 'detail-refresh' }, 'Pause');
+    const refresh = button({ label: 'Refresh' });
+    const pause = button({ label: 'Pause' });
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
     const headline = el('div', { class: 'detail-headline' });
-    const signalBox = el('section', { class: 'detail-section', 'aria-labelledby': 'detail-signal-title' },
-      el('h2', { id: 'detail-signal-title' }, 'Latest signal'), el('div', { class: 'detail-signal-body' }));
+    const signalBox = notice({ kind: 'info', role: null, class: 'detail-section', 'aria-labelledby': 'detail-signal-title' },
+      el('h2', { id: 'detail-signal-title', class: 'ds-notice-title' }, 'Latest signal'), el('div', { class: 'detail-signal-body' }));
     const output = el('pre', { class: 'detail-output', tabindex: '0', 'aria-label': 'Recent output' });
     const outputNote = el('p', { class: 'detail-none' });
     const outputBox = el('section', { class: 'detail-section', 'aria-labelledby': 'detail-output-title' },
@@ -115,7 +109,7 @@ registerView('session', {
     const body = el('div', { class: 'detail-body' }, headline, signalBox, outputBox, detailBox);
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/' }, '← Overview')),
-      el('div', { class: 'detail-head' }, el('h1', { class: 'view-title' }, name), el('div', { class: 'detail-actions' }, pause, refresh)),
+      pageHeading(name, { actions: [pause, refresh] }),
       status, body);
 
     let closed = false;
@@ -129,7 +123,7 @@ registerView('session', {
       clear(detailBox);
       signalBox.hidden = true;
       outputBox.hidden = true;
-      headline.appendChild(emptyState({
+      headline.appendChild(errorState({
         title: detail.status === 404 ? 'No such session' : 'The session is not available',
         text: detail.failure,
         hint: `nogg api session ${name}`,
@@ -157,8 +151,8 @@ registerView('session', {
       active = isActive(session);
       clear(headline);
       headline.append(el('p', { class: 'detail-lead' },
-        el('span', { class: `badge badge-${badge.key}` }, badge.label), ' ',
-        el('span', { class: `status-${knownStatus(session.status)}` }, statusText(session))));
+        chip({ kind: 'agent', value: badge.key, text: badge.label }), ' ',
+        chip({ kind: 'status', value: knownStatus(session.status), text: statusText(session) })));
       signalBox.hidden = false;
       const signalBody = signalBox.querySelector('.detail-signal-body');
       clear(signalBody);
@@ -184,7 +178,7 @@ registerView('session', {
 
     const read = async () => {
       if (closed) return;
-      refresh.disabled = true;
+      setBusy(refresh, true, 'Refreshing…');
       status.textContent = 'Reading…';
       try {
         const [detail, text] = await Promise.all([
@@ -204,7 +198,7 @@ registerView('session', {
       } catch {
         if (!closed) status.textContent = 'The Console did not answer. Press Refresh to try again.';
       } finally {
-        refresh.disabled = false;
+        setBusy(refresh, false);
       }
     };
 

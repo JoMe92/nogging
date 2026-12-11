@@ -22,6 +22,9 @@ and GitHub Releases for that history.
   status chip, and the empty, waiting and failed states. Their stylesheets keep layout only, and a
   control whose action runs now says so. What each page reads, says and does is unchanged.
   (SPEC-z45k)
+- The session page and the three Settings sub-pages use the shared components (buttons, times,
+  notice, chips, tabs, tables and the empty and failed states) and their stylesheets keep layout
+  only. What each page reads, says and does is unchanged. (SPEC-zjkf)
 
 - The Console has a Settings area with the sub-pages "Models per tier", "Routing" and "Defaults"
   (`#/settings`, `#/settings/models|routing|defaults`). The Agents page moves into it, and
