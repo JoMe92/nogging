@@ -4,6 +4,24 @@
   "data": {
     "tickets": [
       {
+        "id": "SPEC-ef56",
+        "title": "Title of SPEC-ef56",
+        "status": "open",
+        "priority": 2,
+        "type": "task",
+        "labels": [],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": null,
+        "task_id": null,
+        "stage": "planning",
+        "rank": 1024,
+        "next": true
+      },
+      {
         "id": "SPEC-ab12",
         "title": "Title of SPEC-ab12",
         "status": "open",
@@ -19,7 +37,29 @@
         "kind": "ticket",
         "change": "board-filters",
         "task_id": null,
-        "stage": "plan-review"
+        "stage": "plan-review",
+        "rank": 2048,
+        "next": false
+      },
+      {
+        "id": "SPEC-kl12",
+        "title": "Title of SPEC-kl12",
+        "status": "open",
+        "priority": 2,
+        "type": "task",
+        "labels": [
+          "nogg:change:released-two"
+        ],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": "released-two",
+        "task_id": null,
+        "stage": "review",
+        "rank": null,
+        "next": false
       },
       {
         "id": "SPEC-e002",
@@ -38,41 +78,9 @@
         "kind": "execution",
         "change": "board-filters",
         "task_id": "TASK-BF-002",
-        "stage": null
-      },
-      {
-        "id": "SPEC-ef56",
-        "title": "Title of SPEC-ef56",
-        "status": "open",
-        "priority": 2,
-        "type": "task",
-        "labels": [],
-        "parent": null,
-        "ready": false,
-        "blocker_count": 0,
-        "dependent_count": 0,
-        "kind": "ticket",
-        "change": null,
-        "task_id": null,
-        "stage": "planning"
-      },
-      {
-        "id": "SPEC-kl12",
-        "title": "Title of SPEC-kl12",
-        "status": "open",
-        "priority": 2,
-        "type": "task",
-        "labels": [
-          "nogg:change:released-two"
-        ],
-        "parent": null,
-        "ready": false,
-        "blocker_count": 0,
-        "dependent_count": 0,
-        "kind": "ticket",
-        "change": "released-two",
-        "task_id": null,
-        "stage": "review"
+        "stage": null,
+        "rank": null,
+        "next": false
       },
       {
         "id": "SPEC-mn34",
@@ -88,7 +96,9 @@
         "kind": "ticket",
         "change": null,
         "task_id": null,
-        "stage": "done"
+        "stage": "done",
+        "rank": null,
+        "next": false
       }
     ],
     "planning_lock": {
