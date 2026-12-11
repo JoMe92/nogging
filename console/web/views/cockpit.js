@@ -11,6 +11,9 @@ import {
   chip, emptyState, errorState, loadingState, notice, pageHeading, panel, table, tab, tabs, time,
 } from '../components.js';
 import { attentionFeed } from '../attention-feed.js';
+import { discoveriesFeed } from '../discoveries-feed.js';
+import { DEFAULT_FILTERS } from '../discoveries-model.js';
+import { discoveriesNodes } from './cockpit-discoveries.js';
 import { attentionRows, summaryText, unavailableText } from '../cockpit-model.js';
 import { formatAge } from '../format.js';
 
@@ -58,6 +61,21 @@ export function needsYouNodes(state, nowMs) {
 }
 
 let unsubscribe = null;
+/** The Discoveries filters, kept while the operator follows a link and comes back. */
+let discoveryFilters = { ...DEFAULT_FILTERS };
+
+/** "Discoveries": its own shared feed and the two filters; a change of filter paints again. */
+function showDiscoveries(body) {
+  const paint = (state) => {
+    clear(body);
+    body.append(...discoveriesNodes(state, Date.now(), discoveryFilters, (next) => {
+      discoveryFilters = next;
+      paint(discoveriesFeed.state());
+    }));
+  };
+  unsubscribe = discoveriesFeed.subscribe(paint);
+  discoveriesFeed.start();
+}
 
 registerView('cockpit', {
   title: 'Cockpit',
@@ -65,6 +83,10 @@ registerView('cockpit', {
     const page = COCKPIT_PAGES.some((entry) => entry.page === params.page) ? params.page : 'today';
     const body = el('div', { class: 'cockpit' });
     container.append(pageHeading('Cockpit'), cockpitMenu(page), body);
+    if (page === 'discoveries') {
+      showDiscoveries(body);
+      return;
+    }
     const paint = (state) => {
       clear(body);
       body.append(...needsYouNodes(state, Date.now()));

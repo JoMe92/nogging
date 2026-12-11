@@ -83,6 +83,12 @@ and GitHub Releases for that history.
   items. It is read-only, backed by the new `nogg api attention`. The Overview moves, unchanged, to
   `#/overview`. (SPEC-bjpv)
 
+- The Cockpit has a "Discoveries" page (`#/cockpit/discoveries`). It lists the discoveries that wait
+  for the next planning session, blocking first, each with its Bead (linked to the ticket page),
+  change, age and the latest note as text, filterable by group and change, and says how many wait. It
+  is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
+  triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
+
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
   `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production
