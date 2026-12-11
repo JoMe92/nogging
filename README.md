@@ -165,8 +165,12 @@ Full access removes that restriction. Read the
   Bead as a ticket and every change with its progress. From a [ticket](docs/console.md#ticket)
   you [hand it to a planner](docs/console.md#planning-a-ticket),
   [release its plan](docs/console.md#releasing-a-plan) to at most five Leads and see their
-  [results](docs/console.md#results); each step is a confirmed, audited
-  [action](docs/console.md#actions).
+  [results](docs/console.md#results). On the Board you
+  [create a ticket](docs/console.md#creating-a-ticket) and
+  [move and order](docs/console.md#moving-and-ordering) human tickets; on a ticket you
+  [accept or reject its result](docs/console.md#accepting-a-result) and
+  [send a rejected result back](docs/console.md#sending-a-result-back). Each step is a confirmed,
+  audited [action](docs/console.md#actions).
 
 An optional always-on Orchestration Agent can drive these for you; see
 [Orchestration](docs/operating-model.md#orchestration). Session dispatch is on by

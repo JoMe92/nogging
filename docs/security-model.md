@@ -518,26 +518,9 @@ After a doubt, `nogg console login --rotate` ends every browser session. Before 
 state-changing Console action, its planning decides again whether an orchestrator-opened
 Console may serve actions.
 
-**Not yet in place: agents are not kept out of the Console state.** No launch profile
-denies reading `.nogging/state/console/` today. A restricted or trusted session can read
-`secret` with an ordinary file read and forge a cookie for the read-only Console, or write
-a code file. This is the same-user residual of the table above, and the Console shows
-nothing that `nogg api` does not already show such a session.
-
-The follow-up that closes this is the task of the `console-tickets` change that keeps agents
-out of the Console state. It denies `Read`, `Edit` and `Write` on `.nogging/state/console/`
-for every non-orchestrator launch profile:
-
-| Runtime | Planned rule |
-|---|---|
-| Claude Code | `deny` rules on `**/.nogging/state/console/**` in the restricted and trusted profiles |
-| Pi | the guard extension refuses file tools and shell commands that reach that directory |
-| Antigravity | the same rule in `agy-guard` |
-| Codex | no path rule exists: a restricted Codex writes only in its worktree and has no network, so it cannot reach the Console; a trusted Codex stays a stated residual risk |
-| Orchestrator | unchanged |
-
-**Hard gate:** no state-changing Console action may ship before that deny is merged.
-Until it is merged, do not treat the Console secret as hidden from agents.
+**Agents and the Console state.** Which runtimes keep an agent's file tools out of
+`.nogging/state/console/`, and what stays a residual risk, is in
+[Console actions](#console-actions) below.
 
 ### Console actions
 
@@ -686,8 +669,7 @@ not. Actions work from a Console started by `nogg console service enable` (class
 plus the grant) or by the operator at a login terminal.
 
 **A file-tool fence around the Console state, not a wall.** This change adds a fence for
-each runtime that can enforce one, and replaces the "Not yet in place" note above; no
-state-changing action shipped before it. The fence covers an agent's file tools. It does not
+each runtime that can enforce one; no state-changing action shipped before it. The fence covers an agent's file tools. It does not
 keep an agent's shell out: shell access to the Console state stays a stated residual risk
 (below), so do not treat the secret as hidden from a session that can run shell commands.
 
