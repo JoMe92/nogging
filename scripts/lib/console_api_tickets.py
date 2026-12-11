@@ -46,6 +46,8 @@ TAG = re.compile(r"\[([^\]\n]{1,40})\]")
 SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")
 TIERS = frozenset({"fast", "routine", "standard", "complex"})
 ARCHIVE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+)$")
+FLOW_WINDOW = timedelta(days=7)
+BLOCKER_LIMIT = 20
 
 
 class BeadsUnavailable(Exception):
@@ -634,7 +636,8 @@ def _task_bead(graph: Graph, task_id: str, change: str) -> str | None:
     return pick[0] if pick else None
 
 
-def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True) -> dict[str, Any]:
+def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True,
+                 frontier: bool = True) -> dict[str, Any]:
     name = item["name"]
     tasks, mapped = [], []
     for task in parse_tasks(item.get("tasks")):
@@ -645,17 +648,79 @@ def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True
         tasks.append({"id": task["id"], "done": task["done"] or (bead or {}).get("status") == "closed",
                       "text": line(task["text"], src, TASK_LIMIT), "tier": task["tier"],
                       "security": task["security"], "size": task["size"],
-                      "bead_id": bead_id, "bead_status": (bead or {}).get("status")})
+                      "bead_id": bead_id, "bead_status": (bead or {}).get("status"),
+                      **({"ready": bool(bead_id) and is_ready(bead_id, graph),
+                          "blockers": open_blockers(bead_id, graph) if bead_id else []} if frontier else {})})
     done = bool(mapped) and all(graph.status(i) == "closed" for i in mapped)
+    counts = frontier_counts(sorted(set(mapped)), graph)
     entry = {"name": line(name, src, 120), "summary": line(proposal_summary(item.get("proposal")), src, SUMMARY_LIMIT) or "",
              "state": "done" if done else "open",
              "tasks_done": sum(1 for t in tasks if t["done"]), "tasks_total": len(tasks),
              "linked_tickets": [identifier for identifier in graph.linked.get(name, [])
                                 if graph.status(identifier) is not None],
-             "planned_at": None}
+             "planned_at": None, **(counts if frontier else {})}
     if with_tasks:
         entry["tasks"] = tasks
     return entry
+
+
+def is_ready(identifier: str, graph: Graph) -> bool:
+    """An open Bead that `bd ready` lists."""
+    return graph.status(identifier) == "open" and identifier in graph.ready
+
+
+def open_blockers(identifier: str, graph: Graph) -> list[str]:
+    """The ids of the open Beads an open Bead waits for (design Decision 9), at most 20."""
+    if graph.status(identifier) in (None, "closed"):
+        return []
+    return sorted({i for i in graph.blockers.get(identifier, []) if graph.status(i) not in (None, "closed")})[:BLOCKER_LIMIT]
+
+
+def frontier_counts(bead_ids: list[str], graph: Graph) -> dict[str, int]:
+    """The task Beads of one change by where they stand: `ready` (open and listed by `bd ready`),
+    `in_work`, `blocked`, `waiting` (open, neither ready nor blocked) and `closed`."""
+    counts = {"ready": 0, "in_work": 0, "blocked": 0, "waiting": 0, "closed": 0}
+    for identifier in bead_ids:
+        status = graph.status(identifier)
+        if status == "closed":
+            counts["closed"] += 1
+        elif status == "in_progress":
+            counts["in_work"] += 1
+        elif status == "blocked":
+            counts["blocked"] += 1
+        elif status == "open":
+            counts["ready" if identifier in graph.ready else "waiting"] += 1
+    return counts
+
+
+def flow_section(graph: Graph, src: Sources) -> dict[str, Any]:
+    """The `flow` of the roadmap (design Decision 9): human tickets per stage, Beads closed in the
+    last 7 days and the oldest Bead in progress. A stage that cannot be derived leaves `stages` empty."""
+    now = src.now().astimezone(timezone.utc)
+    try:
+        stages = _stages(graph, _records(src), src)
+    except Exception:
+        stages = {}
+    per_stage: dict[str, int] = {}
+    for identifier, stage in stages.items():
+        if stage and stage != "done" and graph.status(identifier) != "closed":
+            per_stage[stage] = per_stage.get(stage, 0) + 1
+    closed = 0
+    for bead in graph.beads.values():
+        if bead.get("status") == "closed":
+            moment = _parse_time(bead.get("closed_at")) or _parse_time(bead.get("updated_at"))
+            if moment is not None and timedelta(0) <= now - moment <= FLOW_WINDOW:
+                closed += 1
+    oldest = None
+    for identifier, bead in sorted(graph.beads.items()):
+        if bead.get("status") != "in_progress":
+            continue
+        moment = _parse_time(bead.get("started_at")) or _parse_time(bead.get("updated_at"))
+        if moment is not None and (oldest is None or moment < oldest[0]):
+            oldest = (moment, identifier)
+    return {"stages": dict(sorted(per_stage.items())), "closed_7d": closed,
+            "oldest_in_progress": None if oldest is None else
+            {"id": oldest[1], "age_hours": max(0, int((now - oldest[0]).total_seconds() // 3600))}}
 
 
 def roadmap_data(src: Sources) -> dict[str, Any]:
@@ -680,7 +745,7 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
         if match:
             archived.append({"name": line(match.group(2), src, 120), "date": match.group(1)})
     archived.sort(key=lambda a: (a["date"], a["name"]), reverse=True)
-    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT]}
+    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src)}
 
 
 # --- one ticket ---------------------------------------------------------------------------
@@ -728,7 +793,7 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     if link:
         item = next((c for c in src.changes() if isinstance(c, dict) and c.get("name") == link), None)
         if item is not None:
-            tasks = change_entry(item, graph, src)["tasks"]
+            tasks = change_entry(item, graph, src, frontier=False)["tasks"]
         change_beads = graph.by_change.get(link, [])
     try:
         developed = bool(link and src.on_develop(link))

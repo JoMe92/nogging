@@ -230,6 +230,17 @@ within that skew can leave the ticket at `rejected`, where it can still be accep
 commit) and the `linked_tickets`. Changes with open tasks come first, newest planning commit first;
 done changes come last. `archived` lists the ten most recent archived changes by `name` and `date`.
 
+The roadmap also reports the ready frontier and the flow (read-only, from the Beads read it already
+makes and the `bd ready` list). Each change has the counts `ready` (open and listed by `bd ready`),
+`in_work`, `blocked`, `waiting` (open, neither ready nor blocked) and `closed`, counted over its
+task Beads. Each task has `ready` (a boolean) and `blockers`, the ids of the open Beads it waits
+for (at most 20; empty when it is closed or waits for nothing). The top-level `flow` section has
+`stages` (human tickets per stage, as the board derives them; closed tickets are not counted),
+`closed_7d` (Beads closed in the last 7 days) and `oldest_in_progress` (`id` and `age_hours` of the
+Bead longest in progress since it started, or `null`). When the stages cannot be derived, `stages`
+is empty and the rest still answers. The fields that existed before keep their names and values;
+the schema does not require the new ones, so an earlier answer still validates.
+
 ## attention
 
 `nogg api attention` lists what waits for the Product Owner (the Cockpit's "Needs you"). It derives its

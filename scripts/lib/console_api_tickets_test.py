@@ -626,6 +626,83 @@ class RoadmapTests(unittest.TestCase):
         self.facts.changes.append({"name": "../escape", "proposal": "", "tasks": ""})
         self.assertNotIn("../escape", [c["name"] for c in self.roadmap()["changes"]])
 
+    def frontier_change(self):
+        self.facts.beads += [
+            bead("SPEC-fr01", labels=task("TASK-FR-001", "frontier")),
+            bead("SPEC-fr02", labels=task("TASK-FR-002", "frontier")),
+            bead("SPEC-fr03", labels=task("TASK-FR-003", "frontier"), deps=["SPEC-fr01", "SPEC-fr02", "SPEC-r001"]),
+            bead("SPEC-fr04", labels=task("TASK-FR-004", "frontier"), status="blocked"),
+            bead("SPEC-fr05", labels=task("TASK-FR-005", "frontier"), status="in_progress"),
+            bead("SPEC-fr06", labels=task("TASK-FR-006", "frontier"), status="closed")]
+        self.facts.ready += ["SPEC-fr01", "SPEC-fr02"]
+        self.facts.changes.append({"name": "frontier", "proposal": "## Why\n\nF.\n", "tasks": "".join(
+            f"- [ ] TASK-FR-00{n} [standard] Task {n}.\n" for n in range(1, 7))})
+        return next(c for c in self.roadmap()["changes"] if c["name"] == "frontier")
+
+    def test_ready_now(self):
+        change = self.frontier_change()
+        self.assertEqual({k: change[k] for k in ("ready", "in_work", "blocked", "waiting", "closed")},
+                         {"ready": 2, "in_work": 1, "blocked": 1, "waiting": 1, "closed": 1})
+        tasks = {t["id"]: t for t in change["tasks"]}
+        self.assertEqual([t for t, v in tasks.items() if v["ready"]], ["TASK-FR-001", "TASK-FR-002"])
+
+    def test_the_waiting_bead_lists_its_open_blockers_only(self):
+        tasks = {t["id"]: t for t in self.frontier_change()["tasks"]}
+        self.assertEqual(tasks["TASK-FR-003"]["blockers"], ["SPEC-fr01", "SPEC-fr02"])
+        self.assertEqual(tasks["TASK-FR-001"]["blockers"], [])
+        self.assertEqual(tasks["TASK-FR-006"]["blockers"], [])
+
+    def test_the_flow_line(self):
+        self.facts.beads += [bead(f"SPEC-z1{n}", status="closed", closed_at=ago(n)) for n in (0.5, 1, 3, 6.5)]
+        self.facts.beads.append(bead("SPEC-z2", status="in_progress", started_at=ago(3)))
+        self.facts.beads.append(bead("SPEC-z3", status="in_progress", started_at=ago(1)))
+        flow = self.roadmap()["flow"]
+        # SPEC-e001, SPEC-r001, SPEC-r003 and SPEC-mn34 closed within a day or two, SPEC-z1 four more.
+        self.assertEqual(flow["closed_7d"], sum(1 for b in self.facts.beads if b["status"] == "closed"
+                                                 and b["id"] != "SPEC-old1"))
+        self.assertEqual(flow["oldest_in_progress"], {"id": "SPEC-z2", "age_hours": 72})
+        self.assertEqual(flow["stages"].get("in-work"), 1)
+        self.assertNotIn("done", flow["stages"])
+
+    def test_two_tickets_at_in_work_show_as_two(self):
+        self.facts.beads.append(bead("SPEC-ij91", labels=["nogg:change:released-one"],
+                                     metadata={"nogg_release": {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"}}))
+        self.assertEqual(self.roadmap()["flow"]["stages"]["in-work"], 2)
+
+    def test_the_flow_of_an_idle_repository_is_empty(self):
+        self.facts.beads = []
+        self.facts.changes = []
+        self.assertEqual(self.roadmap()["flow"], {"stages": {}, "closed_7d": 0, "oldest_in_progress": None})
+
+    def test_a_stage_that_cannot_be_read_leaves_the_stage_counts_empty(self):
+        source = self.facts.sources()
+        source.records = lambda: (_ for _ in ()).throw(RuntimeError("no records"))
+        flow = view.roadmap_data(source)["flow"]
+        self.assertEqual(flow["stages"], {})
+        self.assertIsInstance(flow["closed_7d"], int)
+
+    def test_existing_roadmap_fields_are_unchanged(self):
+        """The fields of the earlier answer keep their names and values; the earlier example
+        (without the new fields) still validates against the extended schema."""
+        data = self.roadmap()
+        change = next(c for c in data["changes"] if c["name"] == "board-filters")
+        self.assertEqual({k: change[k] for k in ("name", "state", "tasks_done", "tasks_total", "linked_tickets", "planned_at")},
+                         {"name": "board-filters", "state": "open", "tasks_done": 1, "tasks_total": 3,
+                          "linked_tickets": ["SPEC-ab12"], "planned_at": "2026-12-10T09:00:00Z"})
+        first = change["tasks"][0]
+        self.assertEqual({k: first[k] for k in ("id", "done", "text", "tier", "security", "size", "bead_id", "bead_status")},
+                         {"id": "TASK-BF-001", "done": True, "text": "Filters narrow the board.", "tier": "standard",
+                          "security": True, "size": 750, "bead_id": "SPEC-e001", "bead_status": "closed"})
+        earlier = json.loads((SCHEMAS / "examples" / "roadmap.json").read_text())
+        del earlier["data"]["flow"]
+        for entry in earlier["data"]["changes"]:
+            for key in ("ready", "in_work", "blocked", "waiting", "closed"):
+                del entry[key]
+            for item in entry["tasks"]:
+                del item["ready"], item["blockers"]
+        schema = json.loads((SCHEMAS / "roadmap.schema.json").read_text())
+        self.assertTrue(helpers.validate_subset(earlier, schema, schema))
+
 
 class ExampleTests(unittest.TestCase):
     """The three examples satisfy their schemas, and a fixture-built answer does too."""

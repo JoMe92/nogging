@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Roadmap shows the ready frontier and the flow: a flow line on top (Beads closed in 7 days,
+  tickets per stage, the oldest work in progress), and per change the counts, a "Ready now" line
+  and, for a waiting Bead, the Beads it waits for as links. `nogg api roadmap` adds `ready`,
+  `in_work`, `blocked`, `waiting` and `closed` per change, `ready` and `blockers` per task and a
+  `flow` section; no existing field changes. (SPEC-qg50)
+
 - The Console has one design system: shared tokens (feedback roles, type, radii, elevation, focus
   ring, motion that stops under reduced motion) and shared components with hover, focus, active,
   disabled and busy states, shown on a reference page at `#/design`. The app shell, the login and
