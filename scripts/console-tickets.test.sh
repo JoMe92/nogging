@@ -106,7 +106,7 @@ assert launches == ["nogg session launch --role planning --planning-id ticket-sp
                     "board-filters-priority --bead SPEC-ab12"], calls
 assert sum(c.startswith("nogg session kickoff sf-planning-ticket-spec-ab12-tmux --message ") for c in calls) == 1, calls
 notes = [c for c in calls if c.startswith("update SPEC-ab12 --append-notes handed to planner sf-planning-ticket-spec-ab12-tmux from the Console at ")]
-assert len(notes) == 1, calls
+assert len(notes) == 1 and notes[0].endswith(" --actor nogg-console"), calls
 PY
   [[ ! -e "$grants/$grant.json" ]] || { echo "FAIL - the grant was not used up"; exit 1; }
   # A process that is not the ticket's planner (here class `unknown`) cannot link, and nothing is written.

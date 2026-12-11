@@ -30,7 +30,7 @@ test('Only one module starts processes', () => {
   assert.deepEqual(spawners, ['server/nogg-client.js']);
 });
 
-test('Only allow-listed command words are started', async () => {
+test('Only two command words are started', async () => {
   const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
   assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
   // Each console-board-actions task adds its own verbs; `link` is never among them.

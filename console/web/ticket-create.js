@@ -30,21 +30,22 @@ const bytes = (text) => new TextEncoder().encode(text).length;
  */
 export function formFacts(values) {
   const title = String(values?.title ?? '').trim();
+  const titleChars = [...title].length;  // code points, as nogg counts them
   const description = String(values?.description ?? '');
   const type = String(values?.type ?? DEFAULTS.type);
   const priority = Number(values?.priority ?? DEFAULTS.priority);
   const problems = {};
-  if (title.length === 0) problems.title = 'A title is needed.';
+  if (titleChars === 0) problems.title = 'A title is needed.';
   else if (/[\r\n]/.test(title)) problems.title = 'A title is one line.';
   else if (TITLE_BAD.test(title)) problems.title = 'A title holds no control character.';
-  else if (title.length > TITLE_MAX_CHARS) problems.title = `A title is at most ${TITLE_MAX_CHARS} characters.`;
+  else if (titleChars > TITLE_MAX_CHARS) problems.title = `A title is at most ${TITLE_MAX_CHARS} characters.`;
   const descriptionBytes = bytes(description);
   if (descriptionBytes > DESCRIPTION_MAX_BYTES) problems.description = 'A description is at most 8 KiB.';
   else if (DESCRIPTION_BAD.test(description)) problems.description = 'Only line breaks and tabs are allowed as control characters.';
   if (!TYPES.includes(type)) problems.type = 'Pick a type.';
   if (!Number.isInteger(priority) || priority < 0 || priority > 4) problems.priority = 'Pick a priority.';
   return {
-    titleCount: `${title.length} / ${TITLE_MAX_CHARS} characters`,
+    titleCount: `${titleChars} / ${TITLE_MAX_CHARS} characters`,
     descriptionCount: `${descriptionBytes} / ${DESCRIPTION_MAX_BYTES} bytes`,
     problems,
     ready: Object.keys(problems).length === 0,

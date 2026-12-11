@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat as stat_module
 import tempfile
 import unicodedata
 from typing import Any, Callable, Iterator
@@ -66,6 +67,10 @@ def check_title(value: Any) -> str:
     if not isinstance(value, str):
         raise _bad_field("title", "a title is text")
     title = value.strip(" ")
+    try:
+        title.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _bad_field("title", "a title is UTF-8 text") from None
     if any(char in "\n\r" or char in _BREAKS for char in title):
         raise _bad_field("title", "a title is one line")
     if any(_control(char) for char in title):
@@ -128,6 +133,20 @@ def check_key(value: Any) -> str:
     if not isinstance(value, str) or not KEY.match(value):
         raise Refused("usage", "an idempotency key is 8 to 64 letters, digits and dashes")
     return value
+
+
+def resolve_key(grant: dict[str, Any] | None, params: dict[str, Any], given: str | None,
+                make: Callable[[], str]) -> str:
+    """The idempotency key of a create: the grant's (a `--key` must equal it), else the
+    operator's `--key`, else a fresh one. A grant without a well-formed key is `bad_grant`."""
+    if grant is not None:
+        key = params.pop("key", None)
+        if not isinstance(key, str) or not KEY.match(key):
+            raise GateRefused("bad_grant", "the grant holds no valid idempotency key")
+        if given is not None and given != key:
+            raise GateRefused("bad_grant", "the key on the command line is not the grant's")
+        return key
+    return given if given is not None else make()
 
 
 def actor_for(via: str) -> str:
@@ -233,9 +252,15 @@ def command_line_fields(args: Any) -> dict[str, Any]:
     path = getattr(args, "description_file", None)
     if path is not None:
         try:
-            raw = Path(path).read_bytes()
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         except OSError:
             raise _bad_field("description", "the description file cannot be read") from None
+        try:
+            if not stat_module.S_ISREG(os.fstat(fd).st_mode):
+                raise _bad_field("description", "the description file is not a regular file")
+            raw = os.read(fd, DESCRIPTION_MAX_BYTES + 1)
+        finally:
+            os.close(fd)
         if len(raw) > DESCRIPTION_MAX_BYTES:
             raise _bad_field("description", "a description holds at most 8 KiB")
         try:

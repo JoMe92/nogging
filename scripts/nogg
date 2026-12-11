@@ -6410,14 +6410,10 @@ def console_ticket_create(args, grant, via, now_fn):
     import console_ticket as ct
     import console_ticket_board as board
     import console_ticket_grants as grants
+    import secrets
     fields = grants.bind_params(grant, board.command_line_fields(args))
-    given_key = getattr(args, "key", None)
-    key = fields.pop("key", None) if grant is not None else given_key
-    if grant is not None and given_key is not None and given_key != key:
-        raise grants.GateRefused("bad_grant", "the key on the command line is not the grant's")
-    if key is None:
-        import secrets
-        key = f"operator-{secrets.token_hex(12)}"
+    key = board.resolve_key(grant, fields, getattr(args, "key", None),
+                            lambda: f"operator-{secrets.token_hex(12)}")
     def write(argv):
         try:
             done = _ticket_bd(*argv)

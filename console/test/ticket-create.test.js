@@ -71,6 +71,7 @@ test('a create takes its fields within their limits and uses the per-ticket key 
     params: { title: 'Dark mode for the Board', description: 'Both themes.', type: 'feature', priority: 1 },
   });
   assert.deepEqual(parseActionBody(body({ title: 'Only a title', idempotency_key: KEY }), 'ticket.create').params, { title: 'Only a title' });
+  assert.equal(parseActionBody(body(create({ title: '🎉'.repeat(200) })), 'ticket.create').ok, true, 'an emoji is one character');
   for (const extra of [{ title: undefined }, { title: '   ' }, { title: 'x'.repeat(201) }, { title: 7 },
     { description: 'é'.repeat(4097) }, { type: 'story' }, { priority: 5 }, { priority: '1' }, { priority: 1.5 },
     { labels: ['openspec:change:x'] }, { idempotency_key: 'x' }]) {
@@ -152,6 +153,7 @@ test('the create form counts what it sends and holds it within the limits', () =
   const empty = formFacts({});
   assert.equal(empty.ready, false);
   assert.equal(empty.titleCount, '0 / 200 characters');
+  assert.deepEqual([formFacts({ title: '🎉'.repeat(200) }).ready, formFacts({ title: '🎉'.repeat(200) }).titleCount], [true, '200 / 200 characters']);
   const fine = formFacts({ title: '  Dark mode  ', description: 'é\n\tok', type: 'feature', priority: 1 });
   assert.deepEqual([fine.ready, fine.titleCount, fine.descriptionCount], [true, '9 / 200 characters', `6 / ${DESCRIPTION_MAX_BYTES} bytes`]);
   for (const [values, field] of [[{ title: 'a\nb' }, 'title'], [{ title: 'x'.repeat(201) }, 'title'],

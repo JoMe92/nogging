@@ -60,7 +60,8 @@ export const BODY_RULES = Object.freeze({
     ticket: false,
     required: ['title'],
     fields: {
-      title: (v) => isText(FIELD_LIMITS.titleChars * 2)(v) && v.trim().length >= 1 && v.trim().length <= FIELD_LIMITS.titleChars,
+      // Characters are code points, as nogg counts them: an emoji is one.
+      title: (v) => isText(FIELD_LIMITS.titleChars * 4)(v) && [...v.trim()].length >= 1 && [...v.trim()].length <= FIELD_LIMITS.titleChars,
       description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes,
       type: (v) => TICKET_TYPES.includes(v),
       priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,

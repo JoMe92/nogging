@@ -117,6 +117,7 @@ class FieldLimitTest(unittest.TestCase):
         self.refused({"title": "   "}, "title")
         self.refused({"title": "x" * 201}, "title")
         self.refused({"title": "bell\x07"}, "title")
+        self.refused({"title": "\ud800x"}, "title")
         self.refused({}, "title")
         self.assertEqual(board.check_title("  " + "x" * 200 + " "), "x" * 200)
 
@@ -154,15 +155,29 @@ class CommandLineTest(unittest.TestCase):
             with self.assertRaises(board.Refused):
                 board.command_line_fields(args)
 
-    def test_a_create_grant_cannot_carry_other_text(self):
-        grant = {"params": {"title": "Dark mode", "type": "feature", "priority": 1, "key": KEY}}
-        with self.assertRaises(grants.GateRefused) as caught:
-            grants.bind_params(grant, {"title": "Other"})
-        self.assertEqual(caught.exception.code, "bad_grant")
-        self.assertEqual(grants.bind_params(grant, {"title": "Dark mode", "priority": "1"}), grant["params"])
-        with self.assertRaises(grants.GateRefused):
-            grants.bind_params(grant, {"description": "not in the grant"})
-        self.assertEqual(grants.bind_params(None, {"title": "x"}), {"title": "x"})
+    def test_a_description_file_is_read_bounded_and_regular(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = SimpleNamespace(title=None, type=None, priority=None, description_file=tmp)
+            with self.assertRaises(board.Refused) as caught:
+                board.command_line_fields(args)
+            self.assertEqual(caught.exception.extra, {"field": "description"})
+            big = Path(tmp) / "big.md"
+            big.write_bytes(b"x" * (8 * 1024 + 1))
+            with self.assertRaises(board.Refused):
+                board.command_line_fields(SimpleNamespace(description_file=str(big)))
+
+    def test_the_create_key_comes_from_the_grant(self):
+        make = lambda: "operator-fresh-key"
+        params = {"title": "T", "key": KEY}
+        self.assertEqual(board.resolve_key({"params": params}, params, None, make), KEY)
+        self.assertNotIn("key", params, "the key is not a ticket field")
+        for grant_params, given in (({"title": "T"}, None), ({"title": "T", "key": "--x"}, None),
+                                    ({"title": "T", "key": KEY}, "other-key-123")):
+            with self.assertRaises(grants.GateRefused) as caught:
+                board.resolve_key({"params": grant_params}, dict(grant_params), given, make)
+            self.assertEqual(caught.exception.code, "bad_grant")
+        self.assertEqual(board.resolve_key(None, {}, "my-own-key-1", make), "my-own-key-1")
+        self.assertEqual(board.resolve_key(None, {}, None, make), "operator-fresh-key")
 
 
 if __name__ == "__main__":

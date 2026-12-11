@@ -247,6 +247,16 @@ class GrantTest(unittest.TestCase):
         self.dir.write(params={"title": "t"})
         self.refused(self.dir.claim)
 
+    def test_a_create_grant_cannot_carry_other_text(self):
+        grant = {"params": {"title": "Dark mode", "type": "feature", "priority": 1, "key": "k" * 36}}
+        with self.assertRaises(grants.GateRefused) as caught:
+            grants.bind_params(grant, {"title": "Other"})
+        self.assertEqual(caught.exception.code, "bad_grant")
+        self.assertEqual(grants.bind_params(grant, {"title": "Dark mode", "priority": "1"}), grant["params"])
+        with self.assertRaises(grants.GateRefused):
+            grants.bind_params(grant, {"description": "not in the grant"})
+        self.assertEqual(grants.bind_params(None, {"title": "x"}), {"title": "x"})
+
     def test_a_missing_grant_directory_is_refused(self):
         self.refused(lambda: grants.claim_grant(self.dir.path / "absent", GRANT, action="ticket.plan",
                                                 ticket="SPEC-ab12", plan_commit=None, now=lambda: NOW))
