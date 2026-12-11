@@ -122,6 +122,7 @@
                 "planner-ended",
                 "plan-review",
                 "in-work",
+                "rejected",
                 "review",
                 "done"
               ]
@@ -304,6 +305,9 @@
         },
         "results": {
           "$ref": "#/$defs/results"
+        },
+        "review": {
+          "$ref": "#/$defs/review"
         }
       },
       "additionalProperties": false
@@ -427,6 +431,7 @@
                 "planner-ended",
                 "plan-review",
                 "in-work",
+                "rejected",
                 "review",
                 "done"
               ]
@@ -782,6 +787,71 @@
           }
         }
       }
+    },
+    "review": {
+      "type": "object",
+      "description": "Every review round of a human ticket's result, oldest first. No session hash, name or address.",
+      "required": [
+        "rounds"
+      ],
+      "properties": {
+        "rounds": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "round",
+              "verdict",
+              "at",
+              "by",
+              "plan_commit",
+              "rework"
+            ],
+            "properties": {
+              "round": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "verdict": {
+                "enum": [
+                  "accepted",
+                  "rejected"
+                ]
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "by": {
+                "enum": [
+                  "console",
+                  "operator",
+                  null
+                ]
+              },
+              "plan_commit": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[0-9a-f]{7,64}$"
+              },
+              "rework": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

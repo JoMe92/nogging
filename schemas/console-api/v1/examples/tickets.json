@@ -75,6 +75,24 @@
         "stage": "review"
       },
       {
+        "id": "SPEC-op56",
+        "title": "Export the board as CSV",
+        "status": "open",
+        "priority": 2,
+        "type": "task",
+        "labels": [
+          "nogg:change:board-export"
+        ],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": "board-export",
+        "task_id": null,
+        "stage": "rejected"
+      },
+      {
         "id": "SPEC-mn34",
         "title": "Title of SPEC-mn34",
         "status": "closed",

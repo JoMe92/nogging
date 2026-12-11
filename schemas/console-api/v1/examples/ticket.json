@@ -108,6 +108,9 @@
         }
       ]
     },
+    "review": {
+      "rounds": []
+    },
     "results": {
       "pr_host": "github.com",
       "beads": [
