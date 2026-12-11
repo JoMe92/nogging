@@ -141,9 +141,9 @@ test('the Console runs on the standard library alone', () => {
 // Only css/tokens.css holds a raw colour. A view stylesheet holds layout only: no raw font size,
 // spacing, radius, shadow or letter spacing (a `var(--…)` is fine). While the pages move onto the
 // shared components, this list names the stylesheets that have not moved yet and are not held to
-// the layout-only rule. TASK-CSP-007 and 008 take their entries off; the task that removes the
+// the layout-only rule. TASK-CSP-008 takes its entries off; the task that removes the
 // last entry also removes this list and the check that reads it.
-const NOT_YET_MOVED = Object.freeze(['views/board.css', 'views/roadmap.css', 'views/settings.css', 'views/session.css', 'views/ticket.css']);
+const NOT_YET_MOVED = Object.freeze(['views/settings.css', 'views/session.css']);
 const SHARED_CSS = Object.freeze(['css/tokens.css', 'css/components.css']);
 const RAW_COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\s*\(/;
 const RAW_LAYOUT_PROPERTY = /^(?:font-size|letter-spacing|margin(?:-[a-z]+)*|padding(?:-[a-z]+)*|gap|row-gap|column-gap|border(?:-[a-z]+)*-radius|box-shadow)$/;
@@ -167,7 +167,7 @@ const STYLESHEETS = files(join(CONSOLE_DIR, 'web'), (f) => extname(f) === '.css'
 test('The stylesheet scan passes', () => {
   assert.ok(STYLESHEETS.includes('css/tokens.css') && STYLESHEETS.includes('css/components.css'), 'the scan sees the shared stylesheets');
   for (const name of NOT_YET_MOVED) assert.ok(STYLESHEETS.includes(name), `${name} is on the not-yet-moved list and exists`);
-  for (const name of ['css/base.css', 'views/overview.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
+  for (const name of ['css/base.css', 'views/overview.css', 'views/board.css', 'views/roadmap.css', 'views/ticket.css']) assert.ok(!NOT_YET_MOVED.includes(name), `${name} has moved`);
   for (const name of STYLESHEETS) {
     const css = read(join(CONSOLE_DIR, 'web', name)).replace(/\/\*[\s\S]*?\*\//g, '');
     if (name === 'css/tokens.css') {
