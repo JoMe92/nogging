@@ -542,13 +542,13 @@ Until it is merged, do not treat the Console secret as hidden from agents.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
-`ticket.create`, `ticket.accept`, `ticket.reject`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+`ticket.create`, `ticket.accept`, `ticket.reject`, `ticket.rework`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create|accept|reject`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|accept|reject|rework`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
-| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket accept`, `ticket reject` | `ticket link <id>` |
+| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket accept`, `ticket reject`, `ticket rework` | `ticket link <id>` |
 |---|---|---|
 | `operator` (login terminal) | allowed | allowed |
 | `unknown` (for example the Console service) | only with a valid grant for that act | refused |
@@ -629,6 +629,24 @@ the signed report that the Product Owner completes in their own commit, so a for
 click cannot complete a `Signed-off-by:` line. As for a create, the gate protects the meaning of
 the record ("accepted from the Console"), not the data: an agent with `bd` can already close a
 Bead or set its metadata.
+
+**Sending a rejected result back** (`ticket.plan` at stage `rejected`, `ticket.rework`, see
+[Console](console.md#sending-a-result-back)). The reject dialog posts the verdict and the send-back
+as two actions, each with its own grant and audit lines, and the send-back only after the verdict
+is done: a verdict and a launch authority are never one act. A revision planner gets a kickoff that
+names the change and the ticket and quotes none of the rejection note; it reads the note in the
+ticket's notes as data, which is a prompt, not a barrier. `nogg ticket rework` launches at most
+one Lead, only on the latest rejection round's rework Bead, under the release's checkout-wide lock
+and `console.max_leads`, through `nogg session launch` (its routing, usage gate and profile), with
+`--full-access` only when `console.lead_access` says so. The rework Bead holds the note quoted line
+by line under a fixed heading that calls it data from the Product Owner, reaches `bd` only through a
+private `0600` file, and carries `openspec:followup`, so a release never starts a Lead on it.
+**Residual, stated:** which Bead a rework launches on is read from the ticket's `nogg_review`
+metadata (or from a rework Bead's own `nogg_rework` mark and labels), and whoever can write Beads can
+add a Bead id there or forge that mark. That is the same reach as rewriting a mapped Bead's
+description, which any agent with `bd` already has; the Bead must also carry the change's label,
+`openspec:followup` and `nogg:rework`, the confirmation names the rework path before anything
+starts, and the launched Bead is in the answer, the audit line and the ticket's note.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the
