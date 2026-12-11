@@ -41,8 +41,11 @@ export const SETTINGS_SLOT = 'settings';
 /** The tiers and harnesses a settings request may name; Antigravity and Pi are never overridden. */
 export const SETTINGS_TIERS = Object.freeze(['routine', 'standard', 'complex']);
 export const SETTINGS_AGENTS = Object.freeze(['claude', 'codex']);
-/** A model name as nogg's tier_overrides rule takes it (or `table`): 1 to 120 printable characters, no space, no leading `-`. */
-export const MODEL_NAME = /^(?!-)[\x21-\x7e]{1,120}$/;
+/**
+ * A model name as nogg's tier_overrides rule takes it (or `table`): a letter or digit, then letters,
+ * digits and `. _ : / @ + -`, at most 120 characters (scripts/lib/tier_overrides.py MODEL_NAME).
+ */
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/;
 export const EFFORT_NAME = /^[a-z]{1,20}$/;
 export const TICKET_TYPES = Object.freeze(['feature', 'bug', 'task', 'chore', 'epic']);
 export const FIELD_LIMITS = Object.freeze({ titleChars: 200, descriptionBytes: 8 * 1024, reasonBytes: 1024, noteBytes: 4096 });

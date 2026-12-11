@@ -190,6 +190,15 @@ class SettingsTests(unittest.TestCase):
                 request(**fields)
             self.assertEqual((caught.exception.code, caught.exception.extra["field"]), ("bad_setting", name), fields)
 
+    def test_a_model_outside_the_name_rule_is_refused_unechoed(self):
+        for model in ("`x`", 'a"b', "$(x)", "a;b", "a\\b", "x\u200by", "-x", "has space"):
+            with self.assertRaises(GateRefused) as caught:
+                request(model=model)
+            self.assertEqual((caught.exception.code, caught.exception.extra["field"]), ("bad_setting", "model"), model)
+            self.assertNotIn(model, json.dumps(caught.exception.document(), ensure_ascii=False), model)
+        for model in ("gpt-6.1-sol", "claude-opus-5-5", "vendor/model:tag@v2+x_y"):
+            self.assertEqual(request(model=model).model, model)
+
     def test_the_value_in_force_is_unchanged(self):
         overrides = {"complex": {"codex": {"model": "gpt-6-luna", "effort": "high"}}}
         error, rec = self.refused("unchanged", request(model="gpt-6-luna"), overrides=overrides)

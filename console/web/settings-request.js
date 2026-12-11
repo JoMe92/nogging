@@ -19,7 +19,7 @@ export const EFFORTS = Object.freeze({
 export const KEEP = '';
 export const TABLE = 'table';
 export const OTHER = 'other';
-const MODEL = /^(?!-)[\x21-\x7e]{1,120}$/;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/;
 
 const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
@@ -75,7 +75,7 @@ export function requestFields(form) {
   if (form.model === OTHER) {
     const name = String(form.other ?? '').trim();
     if (!MODEL.test(name)) {
-      return { ok: false, field: 'model', problem: 'A model name has 1 to 120 characters, no spaces, and does not start with "-".' };
+      return { ok: false, field: 'model', problem: 'A model name starts with a letter or digit and holds only letters, digits and . _ : / @ + - (at most 120 characters).' };
     }
     fields.model = name;
   } else if (form.model && form.model !== KEEP) {

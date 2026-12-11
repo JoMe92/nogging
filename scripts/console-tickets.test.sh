@@ -951,6 +951,31 @@ assert (data["outcome"], data["bead"], data["created"], data["session"], data["l
 calls = open(sys.argv[2]).read().splitlines()
 assert not any(c.startswith(("create ", "nogg session launch", "update")) for c in calls), calls
 PY
+  # A crafted grant (the Console's body rule would refuse it) with a model outside the name rule:
+  # `bad_setting` naming the field, nothing made, and the answer does not echo the model.
+  python3 - "$grants/22222222222222222222222222222222.json" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.settings", "ticket": None, "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16,
+                         "params": {"tier": "routine", "agent": "claude", "model": "x`$(touch pwned)`;\"",
+                                    "start_lead": False, "key": "0b5c8f4e-1a2b-4c3d-8e9f-0123456789ab"}}).encode())
+os.close(fd)
+PY
+  : >"$STUB_LOG"
+  set +e
+  out="$(cd "$work" && "$here/nogg" ticket settings --grant 22222222222222222222222222222222 </dev/null)"
+  set -e
+  python3 - "$out" "$STUB_LOG" <<'PY'
+import json, sys
+error = json.loads(sys.argv[1])["error"]
+assert (error["code"], error["field"]) == ("bad_setting", "model"), error
+assert "pwned" not in sys.argv[1] and "$(" not in sys.argv[1] and "`" not in sys.argv[1], sys.argv[1]
+assert open(sys.argv[2]).read() == "", "nothing reached Beads or a launch"
+PY
   cmp -s "$work/config.before" "$work/.nogging/config.json" || { echo "FAIL - .nogging/config.json changed"; exit 1; }
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a settings grant was not used up"; exit 1; }
 )

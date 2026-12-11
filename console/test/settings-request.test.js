@@ -37,6 +37,7 @@ test('A settings request takes only its own keys', () => {
   const refused = parseActionBody(body({ ...doc, ticket: 'SPEC-ab12' }), 'ticket.settings');
   assert.deepEqual([refused.ok, refused.status], [false, 400]);
   for (const bad of [{ agent: 'antigravity' }, { tier: 'huge' }, { model: 'has space' }, { model: '-x' }, { model: 'm'.repeat(121) },
+    { model: '`x`' }, { model: 'a"b' }, { model: '$(x)' }, { model: 'a;b' }, { model: 'a\\b' },
     { effort: 'LOW' }, { start_lead: 'yes' }, { model: null, effort: null }, { tier: null }, { title: 'x' }]) {
     assert.equal(parseActionBody(body({ ...doc, ...bad }), 'ticket.settings').ok, false, JSON.stringify(bad));
   }
@@ -68,6 +69,11 @@ test('a settings request runs nogg ticket settings with its fields only in the g
   const lines = readFileSync(join(stateDir, 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(lines.map((l) => [l.act, l.action, l.ticket, l.launched]),
     [['action-start', 'ticket.settings', 'settings', []], ['action-result', 'ticket.settings', 'SPEC-st01', ['lead-st']]]);
+  for (const line of lines) {
+    assert.ok(!('model' in line) && !('effort' in line) && !('tier' in line) && !('agent' in line), 'the audit line holds no request field');
+  }
+  const raw = readFileSync(join(stateDir, 'audit.jsonl'), 'utf8');
+  assert.ok(!raw.includes('gpt-6-luna') && !raw.includes('complex'), 'the requested model and tier are not in the audit file');
 });
 
 test('the settings sentence names the Bead, the key and the Lead', () => {
@@ -93,7 +99,10 @@ test('the form makes one request, or says what is missing', () => {
     { ok: true, fields: { tier: 'routine', agent: 'claude', start_lead: false, effort: 'table' } });
   assert.equal(requestFields({ harness: 'antigravity', tier: 'routine', model: 'm' }).field, 'harness');
   assert.equal(requestFields({ harness: 'claude', tier: 'routine', model: '', effort: '' }).field, 'model');
-  assert.equal(requestFields({ harness: 'claude', tier: 'routine', model: 'other', other: 'has space', effort: '' }).field, 'model');
+  for (const name of ['has space', '`x`', 'a"b', '$(x)']) {
+    assert.equal(requestFields({ harness: 'claude', tier: 'routine', model: 'other', other: name, effort: '' }).field, 'model', name);
+  }
+  assert.ok(requestFields({ harness: 'codex', tier: 'routine', model: 'other', other: 'vendor/model:tag@v2+x_y', effort: '' }).ok);
   assert.equal(requestFields({ harness: 'claude', tier: 'routine', model: '', effort: 'ultra' }).field, 'effort');
 });
 

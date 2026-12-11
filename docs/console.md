@@ -272,7 +272,8 @@ string is shown as text.
 - **Tier**: `routine`, `standard` or `complex`.
 - **Model**: keep it as it is, one of the models the table names for that harness, **Table
   default** (remove the project's model for that tier, so the table's applies again), or
-  **Other…** with a name of 1 to 120 characters, no spaces, not starting with `-`.
+  **Other…** with a name of 1 to 120 characters: a letter or digit, then only letters, digits
+  and `. _ : / @ + -`.
 - **Effort**: keep it as it is, **Table default**, or one effort of the harness.
 - **Start a Lead now**: also start one Lead on the request, within `console.max_leads`.
 

@@ -6788,7 +6788,15 @@ def console_ticket_settings(args, grant, via, now_fn):
     import console_ticket_settings as cs
     import secrets
     fields = cs.bind(grant, args, lambda: f"operator-{secrets.token_hex(12)}")
-    request = cs.check_request(fields, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
+    try:
+        request = cs.check_request(fields, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
+    except cs.Refused as refused:
+        # A `bad_setting` names the field and the rule, never the rejected value; the message also
+        # passes the shared scrub, so the Console's error body never echoes a rejected input.
+        import session_signals as signals
+        refused.message = (signals.clean_excerpt(refused.message, redact, limit=300)
+                           or "the request breaks a settings rule")
+        raise
     actor = _ticket_actor(via)
     run = lambda command: _ticket_bd(*command)
     def read_facts():

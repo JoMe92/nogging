@@ -659,9 +659,12 @@ model or effort change for one tier and harness becomes one Bead labelled `nogg:
 config changes only when a Lead's pull request that edits that one key is reviewed and merged, so
 a settings change has the same review and history as code. The body takes only `tier`, `agent`,
 `model`, `effort` and `start_lead`; they travel only in the grant, and `nogg ticket settings`
-checks them again against the `tier_overrides` rules (`bad_setting`), so a model name with a
-space, a control character or a leading `-` never reaches a title, an argument or a description,
-and Antigravity and Pi are refused. The description is fixed text around the checked key and
+checks them again against the `tier_overrides` rules (`bad_setting`): a model name is a letter or
+digit followed only by letters, digits and `. _ : / @ + -`, so no space, quote, backtick,
+backslash, `$`, `;`, control character or leading `-` reaches a title, an argument or a
+description, and Antigravity and Pi are refused. A `bad_setting` names the field and the rule but
+never the rejected value, and its message passes the shared scrub, so the Console's error body
+echoes no input; the audit line holds no field of the request. The description is fixed text around the checked key and
 value, reaches `bd` only through a private `0600` file, and names no person; the gate is the one
 of every ticket verb (the orchestrator and any session are refused). With "Start a Lead now" the
 verb launches at most one Lead under the release's checkout-wide lock and `console.max_leads`,
