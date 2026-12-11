@@ -16,6 +16,8 @@ import { attentionFeed, deliveryFeed } from '../attention-feed.js';
 import { discoveriesFeed } from '../discoveries-feed.js';
 import { DEFAULT_FILTERS } from '../discoveries-model.js';
 import { discoveriesNodes } from './cockpit-discoveries.js';
+import { releaseFeed } from '../release-feed.js';
+import { releaseNodes } from './cockpit-release.js';
 import {
   attentionRows, developCi, mergedRows, pullRows, pullSummary, summaryText, syncSentence, testRows, testSummary,
   unavailableText, unavailableWords,
@@ -163,16 +165,16 @@ registerView('cockpit', {
       showDiscoveries(body);
       return;
     }
-    const feed = page === 'delivery' ? deliveryFeed : attentionFeed;
-    const nodes = page === 'delivery' ? deliveryNodes : needsYouNodes;
+    const feed = { delivery: deliveryFeed, release: releaseFeed }[page] ?? attentionFeed;
+    const nodes = { delivery: deliveryNodes, release: releaseNodes }[page] ?? needsYouNodes;
     const paint = (state) => {
       clear(body);
       body.append(...nodes(state, Date.now()));
     };
     unsubscribe = feed.subscribe(paint);
     feed.start();
-    // The shell keeps the attention feed running for its count; the Delivery feed runs only here.
-    leaveFeed = feed === deliveryFeed ? () => deliveryFeed.stop() : null;
+    // The shell keeps the attention feed running for its count; the other feeds run only here.
+    leaveFeed = feed === attentionFeed ? null : () => feed.stop();
   },
   leave() {
     unsubscribe?.();
