@@ -212,9 +212,15 @@ export function toMap(box, viewport, px, py) {
   return { x: box.x + (px - left) / scale, y: box.y + (py - top) / scale };
 }
 
-/** Zoom by `factor` (above 1 is closer) keeping `point` (map units, default the centre) in place. */
+/**
+ * Zoom by `factor` (above 1 is closer) keeping `point` (map units, default the centre) in place. The
+ * zoom stops at MIN_VIEW_WIDTH and MAX_VIEW_WIDTH, or where the box already is past them, so a step
+ * never turns round.
+ */
 export function zoomBox(box, factor, point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }) {
-  const width = Math.min(MAX_VIEW_WIDTH, Math.max(MIN_VIEW_WIDTH, box.width / factor));
+  const widest = Math.max(MAX_VIEW_WIDTH, box.width);
+  const narrowest = Math.min(MIN_VIEW_WIDTH, box.width);
+  const width = Math.min(widest, Math.max(narrowest, box.width / factor));
   const applied = box.width / width;
   return {
     x: point.x - (point.x - box.x) / applied,

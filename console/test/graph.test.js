@@ -190,6 +190,112 @@ test('A cut or empty graph says so in words', () => {
   assert.match(textOf(graphNotes({ ...example().data, nodes: [] })), /The graph is empty/);
 });
 
+// ---- pointer, wheel, address and focus ------------------------------------------------------
+
+const mapOf = (made) => find(made.root, (n) => n.tag === 'svg');
+const fire = (node, type, event) => node.listeners[type].forEach((listener) => listener({ preventDefault() {}, ...event }));
+const mouse = (id, x, y, buttons = 1) => ({ pointerId: id, pointerType: 'mouse', button: 0, buttons, clientX: x, clientY: y });
+const touch = (id, x, y) => ({ pointerId: id, pointerType: 'touch', button: 0, buttons: 1, clientX: x, clientY: y });
+
+test('A drag pans the map and is not a press on a node, a later press is', async () => {
+  const made = page(example().data);
+  const map = mapOf(made);
+  const start = made.state().box;
+  fire(map, 'pointerdown', mouse(1, 500, 250));
+  fire(map, 'pointermove', mouse(1, 502, 250));
+  assert.deepEqual(made.state().box, start, 'a move within the slop is still a click');
+  fire(map, 'pointermove', mouse(1, 600, 250));
+  assert.ok(made.state().box.x < start.x, 'dragging right shows what lies to the left');
+  fire(map, 'pointerup', mouse(1, 600, 250, 0));
+  fire(groups(made)[0], 'click', {});
+  assert.equal(made.state().open, null, 'the click that ends a drag opens nothing');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  fire(groups(made)[0], 'click', {});
+  assert.equal(made.state().open, 'change:board-filters', 'the next press does');
+});
+
+test('A mouse let go outside the map stops dragging it', () => {
+  const made = page(example().data);
+  const map = mapOf(made);
+  fire(map, 'pointerdown', mouse(1, 500, 250));
+  fire(map, 'pointermove', mouse(1, 520, 250));
+  const dropped = made.state().box;
+  fire(map, 'pointermove', mouse(1, 700, 250, 0));
+  fire(map, 'pointermove', mouse(1, 900, 250, 1));
+  assert.deepEqual(made.state().box, dropped, 'a hover after a lost release does not pan');
+});
+
+test('A pinch zooms, and lifting one of three fingers keeps pinching', () => {
+  const made = page(example().data);
+  const map = mapOf(made);
+  const start = made.state().box;
+  fire(map, 'pointerdown', touch(1, 400, 250));
+  fire(map, 'pointerdown', touch(2, 600, 250));
+  fire(map, 'pointerdown', touch(3, 500, 400));
+  fire(map, 'pointerup', touch(3, 500, 400));
+  fire(map, 'pointermove', touch(1, 300, 250));
+  fire(map, 'pointermove', touch(2, 700, 250));
+  assert.ok(Math.abs(made.state().box.width - start.width / 2) < 1e-6, 'fingers twice as far apart zoom twice as close');
+});
+
+test('The wheel and a Safari trackpad pinch zoom about the pointer', () => {
+  const made = page(example().data);
+  const map = mapOf(made);
+  const start = made.state().box;
+  fire(map, 'wheel', { deltaY: -100, deltaMode: 0, clientX: 250, clientY: 100 });
+  assert.ok(Math.abs(made.state().box.width - start.width / 1.25) < 1e-6);
+  assert.deepEqual(toMap(made.state().box, VIEWPORT, 250, 100), toMap(start, VIEWPORT, 250, 100));
+  made.fit();
+  fire(map, 'gesturestart', { clientX: 500, clientY: 250 });
+  fire(map, 'gesturechange', { scale: 2, clientX: 500, clientY: 250 });
+  assert.ok(Math.abs(made.state().box.width - start.width / 2) < 1e-6);
+});
+
+test('The address follows the panel, and an edge link selects in place', () => {
+  const addresses = [];
+  globalThis.history = { replaceState: (state, title, url) => addresses.push(url) };
+  try {
+    const made = page(example().data);
+    made.select('SPEC-b', { focusPanel: true });
+    assert.deepEqual(addresses, ['#/graph/SPEC-b']);
+    let prevented = false;
+    const link = find(panelOfPage(made), (n) => n.tag === 'a' && textOf(n) === 'SPEC-a');
+    link.listeners.click[0]({ preventDefault() { prevented = true; } });
+    assert.ok(prevented, 'the page does not reload the view');
+    assert.equal(made.state().selected, 'SPEC-a');
+    assert.equal(addresses.at(-1), '#/graph/SPEC-a');
+    made.close();
+    assert.equal(addresses.at(-1), '#/graph');
+  } finally {
+    delete globalThis.history;
+  }
+});
+
+test('A refresh that leaves the panel as it was does not rebuild it', () => {
+  const made = page(example().data);
+  made.select('SPEC-b');
+  const panel = panelOfPage(made);
+  const changed = example().data;
+  changed.nodes.find((node) => node.id === 'SPEC-c').title = 'A new title elsewhere';
+  made.show(changed);
+  assert.equal(panelOfPage(made), panel, 'its focus and scroll stay');
+  changed.nodes.find((node) => node.id === 'SPEC-b').status = 'closed';
+  made.show(JSON.parse(JSON.stringify(changed)));
+  assert.notEqual(panelOfPage(made), panel);
+  assert.match(textOf(panelOfPage(made)), /Closed/);
+});
+
+test('A node the keyboard reaches outside the view is brought into it', () => {
+  const made = page(example().data);
+  made.open('change:board-filters');
+  made.zoom(8);
+  made.zoom(8);
+  const node = beads(made).find((n) => n.getAttribute('data-id') === 'SPEC-b');
+  fire(node, 'focus', {});
+  const { box } = made.state();
+  assert.ok(box.x <= 328 && 328 <= box.x + box.width && box.y <= 52 && 52 <= box.y + box.height, JSON.stringify(box));
+});
+
 // ---- fit and zoom arithmetic --------------------------------------------------------------
 
 test('The model shows the clusters, or the Beads of one cluster with their edges, and a panel', () => {
@@ -222,6 +328,11 @@ test('Zoom keeps the point under the pointer and stops at its limits', () => {
   assert.deepEqual(zoomed, { x: 125, y: 50, width: 500, height: 250 });
   assert.deepEqual(toMap(zoomed, VIEWPORT, 250, 100), { x: 250, y: 100 });
   assert.equal(zoomBox(box, 1000).width, MIN_VIEW_WIDTH);
+  const huge = { x: 0, y: 0, width: 260_000, height: 130_000 };
+  assert.equal(zoomBox(huge, 1 / 1.25).width, 260_000, 'past the widest box "−" stays put, never zooms in');
+  assert.equal(zoomBox(huge, 1.25).width, 208_000);
+  const tiny = { x: 0, y: 0, width: 100, height: 50 };
+  assert.equal(zoomBox(tiny, 1.25).width, 100, 'past the narrowest box "+" stays put');
   assert.deepEqual(zoomBox(zoomBox(box, 1.25), 1 / 1.25), box, '"+" then "−" comes back');
   assert.equal(wheelFactor(-100), 1.25, 'a mouse notch towards the screen is one step closer');
   assert.equal(wheelFactor(3, 1), 1 / 1.25, 'three lines away is one step back');

@@ -154,7 +154,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_the_layout_is_deterministic(self):
         beads = [bead(f"SPEC-n{index:02d}", index % 7, change=f"change-{index % 3}",
-                      deps=[f"SPEC-n{(index * 5) % index:02d}"] if index else [],
+                      deps=[f"SPEC-n{index // 2:02d}", f"SPEC-n{index // 3:02d}"] if index else [],
                       status="closed" if index % 4 == 0 else "open") for index in range(40)]
         first = read(json.loads(json.dumps(beads)))
         shuffled = json.loads(json.dumps(beads))

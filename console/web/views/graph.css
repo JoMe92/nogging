@@ -11,7 +11,7 @@
 .graph-svg {
   display: block; width: 100%; height: min(70vh, 48rem); min-height: 18rem;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  touch-action: none; user-select: none; cursor: grab;
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: grab;
 }
 .graph-svg:active { cursor: grabbing; }
 

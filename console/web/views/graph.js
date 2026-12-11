@@ -12,12 +12,21 @@ import { button, card, chip, emptyState, notice, pageHeading, time } from '../co
 import { readJson, freshnessText } from '../ticket-read.js';
 import {
   DRAG_SLOP, POLL_MS, ZOOM_STEP, centreOn, clusterOf, countsText, fitBox, mapView, panBox, panelOf,
-  pinchBox, shortText, toMap, viewBoxText, wheelFactor, zoomBox,
+  graphHref, pinchBox, shortText, toMap, viewBoxText, wheelFactor, zoomBox,
 } from '../graph-model.js';
 
 const DEFAULT_VIEWPORT = Object.freeze({ width: 960, height: 600 });
 const ACTIVATE = new Set(['Enter', ' ']);
 const classWord = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 40);
+/** Move the focus without scrolling the page: the map brings a focused node into view itself. */
+const focusOn = (node) => node?.focus?.({ preventScroll: true });
+/**
+ * Keep the address on what is shown (`#/graph/<id>` with a Bead's panel open, else `#/graph`)
+ * without a `hashchange`, so a reload or "back" from a ticket comes back to the same Bead.
+ */
+function setAddress(hash) {
+  if (globalThis.location?.hash !== hash) globalThis.history?.replaceState?.(null, '', hash);
+}
 
 /** The arrow head every edge ends in; its colour comes from the stylesheet. */
 const arrowDefs = () => svg('defs', null,
@@ -40,6 +49,9 @@ export function createGraphPage({ viewport, selected = null } = {}) {
   const pointers = new Map();
   let gesture = null;   // {kind: 'drag' | 'pinch', start box, start points, moved}
   let suppressClick = false;
+  let safariGesture = null;   // the box when a Safari trackpad pinch began
+  let panelKey = null;        // the panel last drawn, as text: an unchanged one is not rebuilt
+  let panelHeading = null;
 
   const where = el('p', { class: 'graph-where', 'aria-live': 'polite' });
   const back = button({ label: 'Back to all changes', class: 'graph-back', hidden: true, on: { click: () => api.back() } });
@@ -51,7 +63,11 @@ export function createGraphPage({ viewport, selected = null } = {}) {
   const itemLayer = svg('g', { class: 'graph-items' });
   const map = svg('svg', {
     class: 'graph-svg', role: 'group', preserveAspectRatio: 'xMidYMid meet', focusable: 'false',
-    on: { wheel: onWheel, pointerdown: onPointerDown, pointermove: onPointerMove, pointerup: onPointerUp, pointercancel: onPointerUp },
+    on: {
+      wheel: onWheel, pointerdown: onPointerDown, pointermove: onPointerMove, pointerup: onPointerUp,
+      pointercancel: onPointerUp, lostpointercapture: onPointerUp,
+      gesturestart: onGestureStart, gesturechange: onGestureChange, gestureend: () => { safariGesture = null; },
+    },
   }, arrowDefs(), edgeLayer, itemLayer);
   const panelSlot = el('div', { class: 'graph-panel-slot' });
   const body = el('div', { class: 'graph-body' }, el('div', { class: 'graph-map' }, map), panelSlot);
@@ -81,13 +97,19 @@ export function createGraphPage({ viewport, selected = null } = {}) {
       class: classes.filter(Boolean).join(' '), transform: `translate(${item.x} ${item.y})`, tabindex: '0', role: 'button',
       'aria-label': item.name, 'data-id': item.id,
       on: {
-        click: () => { if (!suppressClick) activate(); },
+        click: () => {
+          if (suppressClick) {
+            suppressClick = false;
+            return;
+          }
+          activate();
+        },
         keydown: (event) => {
           if (!ACTIVATE.has(event.key)) return;
           event.preventDefault?.();
-          if (item.kind === 'group') api.open(item.id);
-          else api.select(item.id, { focusPanel: true });
+          activate();
         },
+        focus: () => reveal(item),
       },
     },
     svg('rect', { x: -width / 2, y: -height / 2, width, height, rx: '6' }),
@@ -98,6 +120,13 @@ export function createGraphPage({ viewport, selected = null } = {}) {
         svg('text', { class: 'graph-item-sub', y: '12' }, shortText(item.title, 24))]);
     elements.set(item.id, node);
     return node;
+  }
+
+  /** A node the keyboard reaches outside the shown part of the map is brought to its middle. */
+  function reveal(item) {
+    if (!box) return;
+    const outside = item.x < box.x || item.x > box.x + box.width || item.y < box.y || item.y > box.y + box.height;
+    if (outside) setBox(centreOn(box, item));
   }
 
   function draw() {
@@ -125,20 +154,41 @@ export function createGraphPage({ viewport, selected = null } = {}) {
     drawPanel(false);
   }
 
+  /**
+   * The panel of the selected Bead. An unchanged panel is left as it is, so a refresh keeps the
+   * focus and the scroll inside it; a changed one that held the focus gives it to its heading.
+   */
   function drawPanel(focus) {
+    const panel = selectedId && data && view?.mode === 'beads' ? panelOf(data, selectedId) : null;
+    const key = panel ? JSON.stringify(panel) : null;
+    if (key !== null && key === panelKey) {
+      if (focus) focusOn(panelHeading);
+      return;
+    }
+    const active = globalThis.document?.activeElement;
+    const heldFocus = Boolean(active && panelSlot.contains?.(active));
+    panelKey = key;
+    panelHeading = null;
     clear(panelSlot);
-    const panel = selectedId && data ? panelOf(data, selectedId) : null;
-    if (!panel || view?.mode !== 'beads') {
+    if (!panel) {
       body.setAttribute('class', 'graph-body');
       return;
     }
     body.setAttribute('class', 'graph-body graph-has-panel');
     const heading = el('h2', { id: 'graph-panel-title', class: 'graph-panel-title', tabindex: '-1' }, panel.id);
+    panelHeading = heading;
+    // An edge is a link to the other Bead: within the page it selects that Bead in place (no
+    // reload of the view); its address still opens it in a new tab.
+    const follow = (id) => (event) => {
+      event.preventDefault?.();
+      api.select(id, { focusPanel: true });
+    };
     const edgeList = (title, entries) => el('section', { class: 'graph-panel-edges', 'aria-label': title },
       el('h3', { class: 'graph-panel-subtitle' }, title),
       entries.length
         ? el('ul', { class: 'graph-edge-list' }, entries.map((entry) =>
-          el('li', null, el('a', { href: entry.href }, entry.id), ` ${entry.title}`, el('span', { class: 'graph-edge-type' }, ` (${entry.type})`))))
+          el('li', null, el('a', { href: entry.href, on: { click: follow(entry.id) } }, entry.id), ` ${entry.title}`,
+            el('span', { class: 'graph-edge-type' }, ` (${entry.type})`))))
         : el('p', { class: 'graph-none' }, 'None.'));
     const fields = el('dl', { class: 'detail-fields' });
     for (const [label, value] of panel.fields) fields.append(el('dt', null, label), el('dd', null, value));
@@ -155,7 +205,7 @@ export function createGraphPage({ viewport, selected = null } = {}) {
     edgeList('Needed by', panel.neededBy),
     el('p', null, el('a', { class: 'graph-ticket-link', href: panel.href }, `Open the ticket ${panel.id}`)));
     panelSlot.appendChild(aside);
-    if (focus) heading.focus?.();
+    if (focus || heldFocus) focusOn(heading);
   }
 
   function onWheel(event) {
@@ -177,6 +227,11 @@ export function createGraphPage({ viewport, selected = null } = {}) {
 
   function onPointerMove(event) {
     if (!gesture || !pointers.has(event.pointerId)) return;
+    // A mouse whose button is up lost its release (let go outside the map): the drag is over.
+    if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+      onPointerUp(event);
+      return;
+    }
     pointers.set(event.pointerId, point(event));
     if (gesture.kind === 'pinch' && pointers.size >= 2) {
       const [a, b] = [...pointers.values()];
@@ -193,10 +248,32 @@ export function createGraphPage({ viewport, selected = null } = {}) {
   }
 
   function onPointerUp(event) {
-    if (gesture?.moved) suppressClick = true;
+    if (!pointers.has(event.pointerId)) return;
+    if (gesture?.moved) {
+      // The click that ends a drag is not a press on a node; any later click is.
+      suppressClick = true;
+      globalThis.setTimeout?.(() => { suppressClick = false; }, 0);
+    }
     pointers.delete(event.pointerId);
     map.releasePointerCapture?.(event.pointerId);
-    gesture = pointers.size === 1 ? { kind: 'drag', start: box, points: [...pointers.values()], moved: true } : null;
+    const left = [...pointers.values()];
+    // The fingers still down carry on: two or more pinch on, one drags on, from where the map is.
+    gesture = left.length >= 2 ? { kind: 'pinch', start: box, points: left.slice(0, 2), moved: true }
+      : left.length === 1 ? { kind: 'drag', start: box, points: left, moved: true } : null;
+  }
+
+  // Safari on a Mac pinches a trackpad with its own gesture events, not with the wheel.
+  function onGestureStart(event) {
+    if (!box) return;
+    event.preventDefault?.();
+    safariGesture = { start: box, at: point(event) };
+  }
+
+  function onGestureChange(event) {
+    if (!safariGesture || !Number.isFinite(event.scale) || event.scale <= 0) return;
+    event.preventDefault?.();
+    const { start, at } = safariGesture;
+    setBox(zoomBox(start, event.scale, toMap(start, size(), at.x, at.y)));
   }
 
   const api = {
@@ -223,15 +300,16 @@ export function createGraphPage({ viewport, selected = null } = {}) {
         const target = selectedId ? view.items.find((item) => item.id === selectedId) : null;
         if (first && target) setBox(centreOn(box, target));
       }
-      if (focusedId && elements.has(focusedId)) elements.get(focusedId).focus?.();
+      if (focusedId && elements.has(focusedId)) focusOn(elements.get(focusedId));
     },
     /** Open one cluster into its Beads. */
     open(id) {
       openId = id;
       selectedId = null;
       draw();
+      setAddress('#/graph');
       setBox(fitBox(view.frame, size()));
-      if (view.items[0]) elements.get(view.items[0].id)?.focus?.();
+      if (view.items[0]) focusOn(elements.get(view.items[0].id));
     },
     /** Back to all changes, the cluster that was open focused. */
     back() {
@@ -239,8 +317,9 @@ export function createGraphPage({ viewport, selected = null } = {}) {
       openId = null;
       selectedId = null;
       draw();
+      setAddress('#/graph');
       setBox(fitBox(view.frame, size()));
-      if (was && elements.has(was)) elements.get(was).focus?.();
+      if (was && elements.has(was)) focusOn(elements.get(was));
     },
     /** Select one Bead: its panel opens (and takes the focus when asked). */
     select(id, { focusPanel = false } = {}) {
@@ -250,6 +329,7 @@ export function createGraphPage({ viewport, selected = null } = {}) {
       openId = cluster;
       selectedId = id;
       draw();
+      setAddress(graphHref(id));
       if (moved) setBox(fitBox(view.frame, size()));
       if (focusPanel) drawPanel(true);
     },
@@ -258,7 +338,8 @@ export function createGraphPage({ viewport, selected = null } = {}) {
       const was = selectedId;
       selectedId = null;
       draw();
-      if (was && elements.has(was)) elements.get(was).focus?.();
+      setAddress('#/graph');
+      if (was && elements.has(was)) focusOn(elements.get(was));
     },
     zoom(factor) { if (box) setBox(zoomBox(box, factor)); },
     fit() { if (view) setBox(fitBox(view.frame, size())); },
