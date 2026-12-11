@@ -10,6 +10,7 @@ from importlib.machinery import SourceFileLoader
 from unittest.mock import patch
 root = Path(sys.argv[1])
 m = SourceFileLoader('nogg_agr_test', str(root / 'scripts/nogg')).load_module()
+m.CFG['session_backend'] = 'tmux'  # these launches mock tmux; the repo default may be herdr
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     main, linked, home = tmp/'main', tmp/'linked', tmp/'home'

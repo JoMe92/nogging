@@ -366,7 +366,7 @@ def resolve_selection(entry, tier, explicit, baseline):
 
     `baseline` is the host's table / profile / runtime-default resolution for
     the candidate (keys `model`, `model_source`, `effort`, `effort_source`,
-    `tier_effort`, `tier_effort_source`, all optional). The entry's `models`
+    `tier_model_source`, `tier_effort`, `tier_effort_source`, all optional). The entry's `models`
     for the tier replace it with source `route`; an explicit launch value then
     wins for model and effort while the tier effort stays the entry's or the
     baseline's. An agent without efforts, such as Pi, records the tier with a
@@ -381,12 +381,14 @@ def resolve_selection(entry, tier, explicit, baseline):
            "effort": baseline.get("effort") if effort_agent else None,
            "effort_source": baseline.get("effort_source") if effort_agent else None,
            "tier": tier,
+           "tier_model_source": baseline.get("tier_model_source") if tier is not None else None,
            "tier_effort": None, "tier_effort_source": None}
     if tier is not None and effort_agent:
         sel["tier_effort"] = baseline.get("tier_effort")
         sel["tier_effort_source"] = baseline.get("tier_effort_source")
     if chosen.get("model") is not None:
         sel["model"], sel["model_source"] = chosen["model"], "route"
+        sel["tier_model_source"] = "route"
     if chosen.get("effort") is not None and effort_agent:
         sel["effort"] = sel["tier_effort"] = chosen["effort"]
         sel["effort_source"] = sel["tier_effort_source"] = "route"

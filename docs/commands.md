@@ -577,7 +577,9 @@ step of the Lead close protocol.
 
 For a closed fast-lane Bead (label `ceremony:fast`) there is no task line: the
 command ticks nothing, says so and exits zero. That applies only while
-`ceremony.mode` is not `always-full`.
+`ceremony.mode` is not `always-full`. It refuses, with `needs-spec`, a
+fast-lane Bead whose branch is over a limit (see
+[`fast-lane-check`](#fast-lane-check)).
 
 **Used by.** A Lead Agent, after `bd close`.
 
@@ -620,6 +622,28 @@ stderr and keeps the default.
 hooks that ask for the mode instead of parsing the file.
 
 **Read more.** [Configuration](configuration.md#ceremony).
+
+## fast-lane-check
+
+**Purpose.** Stop a fast-lane Bead that outgrew its limits. It exits 1 and prints
+`needs-spec`, the counts, the limit and the Lead's next steps when the Bead carries
+`ceremony:fast` and its branch changes more production files or lines than
+`ceremony.fast_lane.max_files` and `max_lines` allow. The count runs from the
+branch's merge point with `develop` plus what is staged; test files do not count.
+
+**Common forms.**
+
+```bash
+./scripts/nogg fast-lane-check <bead-id>
+```
+
+It is silent under `always-full` and for any other Bead, and where the tracker
+cannot be read it warns and exits zero.
+
+**Used by.** The commit hook, after its Bead-token check. `nogg test commit`,
+`nogg test bead` and `task-done` apply the same measurement.
+
+**Read more.** [Operating model](operating-model.md#when-a-fast-lane-bead-outgrows-its-limits).
 
 ## triage
 

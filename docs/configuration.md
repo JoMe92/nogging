@@ -92,7 +92,7 @@ and the Console never writes it. See [Console](console.md#releasing-a-plan).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `tier_overrides` | object | `{}` | Changes the reasoning effort of one tier and agent without touching the researched table. See [the block below](#tier_overrides). |
+| `tier_overrides` | object | `{}` | Changes the model, the reasoning effort or both of one tier and agent without touching the researched table. See [the block below](#tier_overrides). |
 | `model_selection.review_after_days` | integer | `42` | Age in days after which `doctor` notes that the installed model table's `researched_at` is due for review. A note only: `doctor` never edits the table. See [Model selection](model-selection.md#review). |
 | `doctor_agy_models_timeout_seconds` | integer | `15` | Time limit for the `agy models` probe that `doctor` runs when Antigravity is installed. |
 | `doctor_agy_models_cache_seconds` | number | `3600` | How long `doctor` reuses a successful `agy models` listing, per `agy` executable (cached under `$XDG_CACHE_HOME/nogging/`). A failed probe is never cached; `0` probes on every run. |
@@ -270,13 +270,15 @@ orchestrator picks up a new value at its next `orchestrator restart`.
 
 ### `tier_overrides`
 
-Shape: `{"<tier>": {"<agent>": {"effort": "<level>"}}}`, with tier `routine`,
-`standard` or `complex` and agent `claude` or `codex`. Only `effort` is
-accepted; Antigravity carries its effort in the model name, and an override
-never changes a model. A malformed block is rejected by name.
+Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with tier
+`routine`, `standard` or `complex` and agent `claude` or `codex`. `model`, `effort` or
+both are accepted, at least one; Antigravity carries its effort in the model name and is
+not overridden. A model is a string of at most 120 characters with no whitespace and no
+leading `-`. An override never changes the model-selection table. A malformed block is
+rejected by name.
 
 ```json
-"tier_overrides": {"complex": {"codex": {"effort": "medium"}}}
+"tier_overrides": {"complex": {"codex": {"model": "gpt-6.1-sol", "effort": "medium"}}}
 ```
 
 See [Model selection](model-selection.md).

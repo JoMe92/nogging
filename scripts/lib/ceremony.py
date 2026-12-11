@@ -196,3 +196,46 @@ def fast_kickoff(bead_id, title, criteria, max_files, max_lines):
             f"dedicated implementation worktree on a branch <type>/{fast_branch_slug(bead_id)}, "
             "and follow the validation/close/task-done/commit protocol; task-done ticks nothing "
             "for it.")
+
+
+# --- The escalation (design Decision 4) --------------------------------------
+NEEDS_SPEC = "needs-spec"
+
+
+def measure(numstat, is_test):
+    """The production change of a branch from `git diff --numstat -z --no-renames`.
+
+    Returns (production paths in diff order, changed production lines). A path
+    `is_test(path)` recognises is a test file and does not count; a binary
+    file (`-` counts) is a file with no lines."""
+    paths, lines = [], 0
+    for entry in str(numstat or "").split("\0"):
+        parts = entry.split("\t", 2)
+        if len(parts) != 3 or not parts[2] or is_test(parts[2]):
+            continue
+        paths.append(parts[2])
+        lines += sum(int(count) for count in parts[:2] if count.isdigit())
+    return paths, lines
+
+
+def escalation(bead_id, paths, lines, max_files, max_lines):
+    """The `needs-spec` refusal text for a fast-lane Bead over a limit, or None.
+
+    It prints the counts, the limit and the Lead's steps, which are the same
+    wherever the finding is raised (commit hook, test stages, task-done)."""
+    over = []
+    if len(paths) > max_files:
+        over.append(f"{len(paths)} production files ({', '.join(paths)}), limit {max_files}")
+    if lines > max_lines:
+        over.append(f"{lines} changed production lines, limit {max_lines}")
+    if not over:
+        return None
+    return (f"{NEEDS_SPEC}: fast-lane Bead {bead_id} has outgrown its limits: {'; '.join(over)} "
+            "(from the merge point with develop plus what is staged; test files do not count). "
+            f"Stop implementing. Add the labels {NEEDS_SPEC} and discovery to {bead_id} with a "
+            "prose note saying what grew and the counts "
+            f"(bd update {bead_id} --add-label {NEEDS_SPEC} --add-label discovery "
+            "--append-notes \"<prose>\"), set it blocked "
+            f"(bd update {bead_id} --status blocked), and signal blocked: "
+            f"./scripts/nogg session signal blocked \"{NEEDS_SPEC}\". A planning session then "
+            "triages the task again as lite or full.")

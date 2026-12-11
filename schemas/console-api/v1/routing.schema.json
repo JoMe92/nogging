@@ -62,7 +62,58 @@
           "type": "object"
         },
         "models": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "model",
+                "model_source",
+                "effort",
+                "effort_source",
+                "table_effort"
+              ],
+              "properties": {
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model_source": {
+                  "enum": [
+                    "table",
+                    "project"
+                  ]
+                },
+                "table_model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "effort_source": {
+                  "enum": [
+                    "table",
+                    "project"
+                  ]
+                },
+                "table_effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
         },
         "sessions": {
           "type": "array",
