@@ -1,4 +1,5 @@
 // TASK-CFG-002 (small, pure): the chart of the order of work built from `order` of the roadmap answer.
+// TASK-CFG-003 (small, pure): moving a change: the target check and the words of an outcome.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 
 const { roadmapNodes, orderSection } = await import('../web/views/roadmap.js');
-const { orderModel, stepOf, evidenceText, ORDER_NOTE } = await import('../web/roadmap-order.js');
+const {
+  orderModel, stepOf, evidenceText, ORDER_NOTE, moveContext, moveChoices, moveOutcome, moveTargets, proposedSteps, targetCheck,
+} = await import('../web/roadmap-order.js');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const example = JSON.parse(readFileSync(join(here, '../../schemas/console-api/v1/examples/roadmap.json'), 'utf8'));
@@ -101,4 +104,53 @@ test('The example order draws', () => {
   const chart = orderSection(example.data.order);
   assert.ok(chart, 'the example carries an order');
   assert.equal(findAll(chart, (n) => hasClass(n, 'order-step')).length, example.data.order.steps.length);
+});
+
+// --- TASK-CFG-003: moving a change -------------------------------------------------------------
+
+const moves = () => {
+  const calls = [];
+  return { calls, onMove: (...args) => calls.push(args) };
+};
+const controlsFor = (theOrder, extra = {}) => ({ context: moveContext(theOrder), ...moves(), ...extra });
+
+test('The browser check follows the rules of nogg', () => {
+  const context = moveContext(order());
+  assert.deepEqual([...context.steps], [['alpha', 1], ['beta', 1], ['gamma', 2], ['delta', 2]]);
+  assert.equal(context.version, 2);
+  const parallel = targetCheck(context, 'gamma', 'join', 1);
+  assert.equal(parallel.code, 'must_not_run_in_parallel');
+  assert.equal(parallel.reason, 'gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
+  const before = targetCheck(context, 'gamma', 'before', 1);
+  assert.equal(before.code, 'would_run_before_prerequisite');
+  assert.match(before.reason, /^gamma would run before alpha, which it depends on \(SPEC-c1/);
+  assert.match(targetCheck(context, 'alpha', 'after', 2).reason, /^alpha would run after (delta|gamma), which depends on it/);
+  assert.equal(targetCheck(context, 'gamma', 'join', 2).code, 'unchanged');
+  assert.equal(targetCheck(context, 'zeta', 'join', 1).code, 'unknown_change');
+  assert.equal(targetCheck(context, 'gamma', 'join', 3).code, 'plan_changed', 'a step the order shown does not have');
+  assert.deepEqual(targetCheck(context, 'gamma', 'after', 2), { allowed: true });
+  // A recorded conflict: beta may not join gamma, and the reason is the conflict's own.
+  const conflict = targetCheck(context, 'beta', 'join', 2);
+  assert.deepEqual(conflict, { allowed: false, code: 'must_not_run_in_parallel', reason: 'beta must not run in parallel with gamma: both rewrite the router' });
+  // The order after a move is nogg's: a new step before step 1, the rest following, no gap left.
+  assert.deepEqual([...proposedSteps(context.steps, 'delta', 'before', 1)], [['alpha', 2], ['beta', 2], ['gamma', 3], ['delta', 1]]);
+  assert.deepEqual(moveTargets(context).map((t) => t.label),
+    ['New step before step 1', 'Join step 1', 'New step before step 2', 'Join step 2', 'New step after step 2']);
+  assert.equal(moveContext(undefined), null);
+});
+
+test('The refusal is shown as the reason, and every ended move reads the order again', () => {
+  const reason = 'c must not run in parallel with a: c depends on a (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))';
+  assert.deepEqual(moveOutcome({ state: 'refused', code: 'must_not_run_in_parallel', message: reason }),
+    { kind: 'warning', text: `Not moved: ${reason}`, reread: true });
+  const stale = moveOutcome({ state: 'refused', code: 'plan_changed', message: 'the plan is at version 5, not 4; read the order again' });
+  assert.equal(stale.reread, true);
+  assert.match(stale.text, /^The order changed since it was read \(the plan is at version 5, not 4; read the order again\)\. The newer order is shown/);
+  assert.equal(moveOutcome({ state: 'done', code: 'ok', message: 'moved d to a new step 1 (plan version 1)' }).text,
+    'Moved d to a new step 1 (plan version 1).');
+  assert.equal(moveOutcome({ state: 'refused', code: 'unchanged', message: 'x' }).kind, 'info');
+  assert.deepEqual(moveOutcome({ state: 'failed', code: 'timeout', message: 'nogg ticket roadmap did not answer' }),
+    { kind: 'danger', text: 'The move did not finish: nogg ticket roadmap did not answer.', reread: true });
+  assert.equal(moveOutcome({ state: 'error', code: 'csrf_required', message: '' }).kind, 'danger');
+  assert.equal(moveOutcome({ state: 'cancelled' }), null);
 });
