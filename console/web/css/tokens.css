@@ -67,6 +67,7 @@
   --type-4: 20px;
   --type-5: 24px;
   --type-6: 32px;
+  --type-code: 0.95em;
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-head: "Poppins", var(--font-body);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;

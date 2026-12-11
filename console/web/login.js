@@ -3,7 +3,8 @@
 // from the address with history.replaceState before anything else happens, posts it once to
 // /api/v1/login, and opens the overview when the Console answers with a session cookie.
 import { registerView } from './router.js';
-import { clear, emptyState } from './dom.js';
+import { clear } from './dom.js';
+import { emptyState, errorState, loadingState } from './components.js';
 
 /** A code as `nogg console login` prints it: 43 characters of unpadded base64url. */
 const CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -76,7 +77,7 @@ registerView('login', {
       return;
     }
     posted.add(code);
-    container.appendChild(emptyState({ title: 'Logging in', text: 'Checking the one-time link…' }));
+    container.appendChild(loadingState({ title: 'Logging in', text: 'Checking the one-time link…' }));
     redeem(code).then((status) => {
       const outcome = loginOutcome(status);
       if (!outcome) {
@@ -85,7 +86,7 @@ registerView('login', {
       }
       if (active === token) {
         clear(container);
-        container.appendChild(emptyState(outcome));
+        container.appendChild(errorState(outcome));
       }
     });
   },
