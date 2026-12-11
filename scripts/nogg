@@ -6151,7 +6151,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link|create`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create|accept|reject`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6194,6 +6194,8 @@ def console_ticket_command(args):
             data = console_ticket_release(args.ticket, plan_commit, via, now_fn)
         elif args.verb == "create":
             data = console_ticket_create(args, claimed.get("doc"), via, now_fn)
+        elif args.verb in ("accept", "reject"):
+            data = console_ticket_review(args, claimed.get("doc"), via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6420,6 +6422,36 @@ def console_ticket_create(args, grant, via, now_fn):
             raise ct.Refused("busy", "another create is running; try again in a moment")
         return board.create_ticket(fields, key=key, via=via, now=now_fn(),
                                    read=lambda argv: _ticket_bd_json(*argv), write=write)
+
+
+def console_ticket_review(args, grant, via, now_fn):
+    """`nogg ticket accept|reject <id>` behind the gate (console-board-actions Decision 5): the
+    ticket's stage from one Beads read, as `nogg api` derives it, then a note, the review round
+    and, for an accept, closing the ticket alone. The note of a reject comes from the grant (a
+    `--note-file` must equal it) or from the operator's `--note-file`. No `git` runs and nothing
+    under docs/acceptance/ is read or written: a verdict is not the signed acceptance."""
+    import console_ticket_board as board
+    import console_ticket_grants as grants
+    import console_ticket_review as review
+    ticket = args.ticket
+    actor = _ticket_actor(via)
+    write = lambda *argv: board.checked_write(lambda command: _ticket_bd(*command), [*argv, *actor])
+    effects = review.ReviewEffects(
+        note=lambda text: write("update", ticket, "--append-notes", text),
+        record=lambda rounds: write("update", ticket, "--set-metadata", review.record_argument(rounds)),
+        close=lambda reason: write("close", ticket, "--reason", reason))
+    records = [rec for _, rec in session_records(canonical_sessions_dir())]
+    session_hash = grant.get("session_hash") if isinstance(grant, dict) else None
+    def facts():
+        return review.ReviewFacts(ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"),
+                                  records=records, via=via, now=now_fn(), session_hash=session_hash)
+    if args.verb == "accept":
+        return review.accept_ticket(facts(), effects)
+    given = {}
+    if getattr(args, "note_file", None) is not None:
+        given["note"] = review.read_note_file(args.note_file)
+    note = grants.bind_params(grant, given).get("note")
+    return review.reject_ticket(facts(), note, effects)
 
 
 def console_ticket_link(ticket, change, via, session):
@@ -14049,6 +14081,13 @@ def main():
     tcreate.add_argument("--priority", default=None, help="0 to 4 (default 2)")
     tcreate.add_argument("--key", default=None, help="an idempotency key: a repeat creates nothing")
     tcreate.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    taccept = ticket_sub.add_parser("accept", help="accept a ticket's result; signs nothing (the operator or a Console grant)")
+    taccept.add_argument("ticket")
+    taccept.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    treject = ticket_sub.add_parser("reject", help="reject a ticket's result with a note (the operator or a Console grant)")
+    treject.add_argument("ticket")
+    treject.add_argument("--note-file", dest="note_file", default=None, help="UTF-8 text, 1 to 4096 bytes")
+    treject.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
