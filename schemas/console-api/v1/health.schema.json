@@ -1,0 +1,552 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api health",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "sections"
+      ],
+      "properties": {
+        "sections": {
+          "type": "object",
+          "required": [
+            "host",
+            "tests",
+            "loops",
+            "pause",
+            "sessions",
+            "sync"
+          ],
+          "properties": {
+            "host": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "level",
+                    "load",
+                    "cores",
+                    "memory_used_percent"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "level": {
+                      "enum": [
+                        "ok",
+                        "watch",
+                        "act"
+                      ]
+                    },
+                    "load": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "cores": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "memory_used_percent": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "$ref": "#/$defs/unavailable"
+                }
+              ]
+            },
+            "tests": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "level",
+                    "slots",
+                    "held",
+                    "queue",
+                    "nightly"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "level": {
+                      "enum": [
+                        "ok",
+                        "watch",
+                        "act"
+                      ]
+                    },
+                    "slots": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "held": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/holder"
+                      }
+                    },
+                    "queue": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "nightly": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/nightly"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "$ref": "#/$defs/unavailable"
+                }
+              ]
+            },
+            "loops": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "level",
+                    "total",
+                    "active",
+                    "paused",
+                    "suspended",
+                    "inactive",
+                    "next",
+                    "failing",
+                    "last_failed"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "level": {
+                      "enum": [
+                        "ok",
+                        "watch",
+                        "act"
+                      ]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "active": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "paused": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "suspended": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "inactive": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "next": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/next_run"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "failing": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20
+                    },
+                    "last_failed": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/failed_run"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "$ref": "#/$defs/unavailable"
+                }
+              ]
+            },
+            "pause": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "level",
+                    "paused",
+                    "until",
+                    "keep_loops",
+                    "problem"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "level": {
+                      "enum": [
+                        "ok",
+                        "watch",
+                        "act"
+                      ]
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "until": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "keep_loops": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20
+                    },
+                    "problem": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "$ref": "#/$defs/unavailable"
+                }
+              ]
+            },
+            "sessions": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "level",
+                    "groups",
+                    "running",
+                    "idle",
+                    "ended"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "level": {
+                      "enum": [
+                        "ok",
+                        "watch",
+                        "act"
+                      ]
+                    },
+                    "groups": {
+                      "type": "object",
+                      "required": [
+                        "orchestrator",
+                        "planning",
+                        "execution",
+                        "loop"
+                      ],
+                      "properties": {
+                        "orchestrator": {
+                          "$ref": "#/$defs/counts"
+                        },
+                        "planning": {
+                          "$ref": "#/$defs/counts"
+                        },
+                        "execution": {
+                          "$ref": "#/$defs/counts"
+                        },
+                        "loop": {
+                          "$ref": "#/$defs/counts"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "running": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "idle": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "ended": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "$ref": "#/$defs/unavailable"
+                }
+              ]
+            },
+            "sync": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "level",
+                    "ahead",
+                    "behind",
+                    "fetched_at"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "level": {
+                      "enum": [
+                        "ok",
+                        "watch",
+                        "act"
+                      ]
+                    },
+                    "ahead": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "behind": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fetched_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "$ref": "#/$defs/unavailable"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "unavailable": {
+      "type": "object",
+      "required": [
+        "state",
+        "error"
+      ],
+      "properties": {
+        "state": {
+          "const": "unavailable"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "holder": {
+      "type": "object",
+      "required": [
+        "stage",
+        "since",
+        "age_seconds"
+      ],
+      "properties": {
+        "stage": {
+          "type": "string"
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "age_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "nightly": {
+      "type": "object",
+      "required": [
+        "status",
+        "at",
+        "head"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "next_run": {
+      "type": "object",
+      "required": [
+        "loop",
+        "at"
+      ],
+      "properties": {
+        "loop": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "failed_run": {
+      "type": "object",
+      "required": [
+        "loop",
+        "outcome",
+        "at"
+      ],
+      "properties": {
+        "loop": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "failed",
+            "stopped-stale",
+            "suspended"
+          ]
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "running",
+        "idle",
+        "ended"
+      ],
+      "properties": {
+        "running": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "idle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ended": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
