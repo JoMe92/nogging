@@ -263,6 +263,31 @@ the navigation shows. An item has:
 `source_error`. A failing or slow source leaves only its own section unavailable and drops only its
 own items; the verb still exits 0. No item carries an owner, an author, an e-mail address or a token.
 
+## discoveries
+
+`nogg api discoveries` lists the discoveries that wait for the next planning session (the Cockpit's
+"Discoveries" page): the Beads with the `discovery` label, in any of the statuses `open`,
+`in_progress`, `blocked`, `deferred` and `closed`, that `nogg discoveries --ack` has not acknowledged,
+which are the ones `nogg discoveries` counts. It reads Beads only through `bd --readonly --sandbox`,
+reads the acknowledgement ledgers without merging them, runs no `git fetch`, no provider probe and no
+agent, and changes nothing. `items` holds at most 200, in the order of the three `group` values:
+`blocked`, then `open` (open, in progress or deferred), then `closed` (awaiting planning review),
+oldest first inside a group. `total` counts the whole list and `counts` has the number per group, so
+the cap never hides them. An item has:
+
+- `id`, `title` and `status`: the Bead's, as plain text;
+- `group`: `blocked`, `open` or `closed`;
+- `change`: the change of its task (`openspec:change:<change>`) or of its ticket, else `null`;
+- `since`: the Bead's last update, or `null`;
+- `note` and `note_cut`: the last 600 bytes of its notes as plain text (`null` when it has none) and
+  whether something before them was cut;
+- `target`: `{"kind": "console", "href": "#/ticket/<id>"}`.
+
+`sections` has one entry, `discoveries`, either `{"state": "ok"}` or `{"state": "unavailable",
+"error": "<code>"}` with `beads_unavailable` or `source_error` (an unreadable acknowledgement ledger
+is one); the list is then empty and the counts are 0, so read the section before the counts. No item
+carries an owner, an author, an assignee, an e-mail address or a token.
+
 ## evidence
 
 `nogg api evidence <bead> <sha256>` is the only verb that returns file bytes. It prints one
