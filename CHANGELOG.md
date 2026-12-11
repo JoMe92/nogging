@@ -82,6 +82,13 @@ and GitHub Releases for that history.
   unsigned acceptance reports and a diverged `develop`. The navigation shows the number of act-now
   items. It is read-only, backed by the new `nogg api attention`. The Overview moves, unchanged, to
   `#/overview`. (SPEC-bjpv)
+- The Cockpit has a "Usage" page (`#/cockpit/usage`, backed by the new `nogg api usage`): each
+  harness's 5-hour and weekly quota as a bar with its used share, reset time and the age of the
+  reading, and the tokens spent today and in the last 7 days per runtime and model, with the ten
+  Beads that used the most. It reads local files only and never probes a provider: an unknown or
+  stale window is said in words (never shown as zero), and Pi and Antigravity show their cached
+  snapshot or `not sampled` with the terminal command that samples it. Tokens only, no currency.
+  (SPEC-l8pg)
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
