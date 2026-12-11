@@ -10,6 +10,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_evidence_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_delivery_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_release_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -506,3 +507,93 @@ PY
   [[ "$after" == "$before" ]]
 )
 echo "ok   - nogg api discoveries: schema, counts agree with nogg discoveries, no owner, repository unchanged"
+# `nogg api release` in a temporary repository with a version tag, commits since it, a changelog, two
+# active changes (one with every Bead closed) and acceptance reports, a stub `bd` that accepts only
+# read-only calls and a stub `gh` (TASK-CKP-007): one valid document with the facts of every check,
+# the tag's commits counted by type, a change ready to archive, the newest report deciding, no fetch,
+# one `gh` call pair for two reads, and nothing in the repository changed.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/crelease.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin" "$work/cache" "$work/docs/acceptance" \
+           "$work/openspec/changes/done-change" "$work/openspec/changes/open-change"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  real_git="$(command -v git)"
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+args=("$@")
+[[ "${args[0]}" == "--readonly" ]] && args=("${args[@]:2}")
+case "${args[0]}" in
+  list) cat "$STUB_BEADS" ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+  cat >"$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+case "$1 $2" in
+  "pr list") echo '[]' ;;
+  "run list") echo '[{"status":"completed","conclusion":"failure","createdAt":"2026-12-10T10:00:00Z","headSha":"1a2b3c4d5e6f"}]' ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+STUB
+  printf '#!/usr/bin/env bash\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "refused: $*" >>"$STUB_LOG"; exit 9 ;; esac\nexec %q "$@"\n' "$real_git" >"$work/bin/git"
+  chmod +x "$work/bin/bd" "$work/bin/gh" "$work/bin/git"
+  printf -- '- [x] TASK-DC-001 [standard] done\n' >"$work/openspec/changes/done-change/tasks.md"
+  printf -- '- [ ] TASK-OC-001 [standard] open\n' >"$work/openspec/changes/open-change/tasks.md"
+  cat >"$work/beads.json" <<'JSON'
+[{"id":"SPEC-dc01","title":"done","status":"closed","labels":["openspec:change:done-change","openspec:task:TASK-DC-001"]},
+ {"id":"SPEC-oc01","title":"open","status":"open","labels":["openspec:change:open-change","openspec:task:TASK-OC-001"]}]
+JSON
+  printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- A wrapped entry that\n  continues here <b>x</b>. Ask someone@example.org.\n\n## [1.0.0] - 2026-01-01\n\n- Old.\n' >"$work/CHANGELOG.md"
+  printf 'Signed-off-by:\n' >"$work/docs/acceptance/2026-12-01-open-change.md"
+  printf 'Signed-off-by:\n' >"$work/docs/acceptance/2026-12-02-gone-change.md"
+  printf 'Signed-off-by: The Product Owner\n' >"$work/docs/acceptance/2026-12-03-done-change.md"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  "$real_git" init -q -b develop "$work"
+  "$real_git" -C "$work" add -A
+  "$real_git" -C "$work" commit -q -m "chore: start"
+  "$real_git" -C "$work" tag -a v1.0.0 -m v1.0.0
+  for subject in "feat(x): one [SPEC-aa01]" "fix: two" "docs: three" "fix(y): four"; do
+    "$real_git" -C "$work" commit -q --allow-empty -m "$subject"
+  done
+  export STUB_LOG="$work/log" STUB_BEADS="$work/beads.json" XDG_CACHE_HOME="$work/cache" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -path ./cache -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)"
+  first="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api release)"
+  second="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api release)"
+  python3 - "$here" "$first" "$second" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/release.schema.json").read_text())
+for raw in sys.argv[2:]:
+    doc = json.loads(raw)
+    assert "error" not in doc and helpers.validate_subset(doc, schema, schema), raw
+    s = doc["data"]["sections"]
+    tag = s["tag"]
+    assert (tag["tag"], tag["commits"], tag["feat"], tag["fix"], tag["other"]) == ("v1.0.0", 4, 1, 2, 1), tag
+    assert [l["text"] for l in s["changelog"]["lines"]][1] == "A wrapped entry that continues here <b>x</b>. Ask [address].", s["changelog"]
+    assert s["archive"]["ready"] == ["done-change"], s["archive"]
+    items = {i["change"]: i["state"] for i in s["acceptance"]["items"]}
+    assert items == {"done-change": "signed", "open-change": "unsigned"}, items
+    assert s["develop_ci"]["ci"] == "failing" and s["sync"]["state"] == "unavailable", s
+    assert "someone@example.org" not in raw
+PY
+  [[ "$(grep -c '^pr list ' "$work/log")" -eq 1 && "$(grep -c '^run list ' "$work/log")" -eq 1 ]]
+  ! grep -q '^refused' "$work/log"
+  ! grep -v -e '^--readonly --sandbox list ' -e '^pr list ' -e '^run list ' "$work/log"
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./cache -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest report, one gh call pair, no fetch, repository unchanged"

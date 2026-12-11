@@ -6309,6 +6309,10 @@ def console_delivery_data(api, now_fn):
     `develop`, the latest run on `develop`, the 7-day test trend and `develop`'s sync. The only
     network is `gh`, behind a 60 s private cache; a missing `gh` makes its sections unavailable."""
     import console_api_delivery as delivery
+    return delivery.delivery_data(console_delivery_sources(api, now_fn))
+def console_delivery_sources(api, now_fn):
+    """The readers of the delivery document, shared by `nogg api delivery` and `nogg api release`."""
+    import console_api_delivery as delivery
     import console_api_evidence as results
     import session_signals as signals
     def gh(argv, timeout):
@@ -6328,7 +6332,7 @@ def console_delivery_data(api, now_fn):
                                     now + dt.timedelta(seconds=1))
         return [{key: record.get(key) for key in ("stage", "status", "at", "wait_seconds")} for record in found]
     host = results.pr_host(os.environ.get("GH_HOST"))
-    return delivery.delivery_data(delivery.DeliverySources(
+    return delivery.DeliverySources(
         gh_pulls=lambda timeout: gh(["pr", "list", "--base", "develop", "--state", "all", "--limit", "60", "--json",
                                      "number,title,headRefName,baseRefName,isDraft,state,url,updatedAt,mergedAt,statusCheckRollup"],
                                     timeout),
@@ -6336,7 +6340,7 @@ def console_delivery_data(api, now_fn):
                                     "status,conclusion,createdAt,headSha"], timeout),
         tests=test_records, sync=console_develop_sync,
         clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=delivery.TITLE_LIMIT),
-        cache=console_pr_cache(results, now_fn, host), host=host, now=now_fn))
+        cache=console_pr_cache(results, now_fn, host), host=host, now=now_fn)
 def console_discoveries_data(api, records, signals, now_fn):
     """`nogg api discoveries` (TASK-CKP-005): the discoveries `nogg discoveries` counts as pending,
     read-only. Beads come through the read-only ticket reader and the acknowledgement ledgers are
@@ -6356,6 +6360,51 @@ def console_discoveries_data(api, records, signals, now_fn):
     return discoveries.discoveries_data(discoveries.DiscoverySources(
         beads=pending_beads, acknowledged=acknowledged, redact=redact,
         scrub_secrets=signals.scrub_secrets, now=now_fn))
+def console_release_data(api, records, signals, now_fn):
+    """`nogg api release` (TASK-CKP-007): the facts of a release checklist and no verdict. The tag and
+    its commits come from local refs, the changelog and the acceptance reports from the canonical
+    checkout's files, the archive rule is `nogg doctor`'s over read-only Beads, and `develop_ci` and
+    `sync` are the delivery verb's (one cached `gh` call). No fetch, no probe, nothing written but
+    the delivery cache."""
+    import console_api_release as release
+    base = console_ticket_sources(api, records, signals, now_fn)
+    home = ORCHESTRATOR_HOME
+    def git_lines(*args):
+        done = subprocess.run(["git", "-C", str(home), *args], env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+                              encoding="utf-8", errors="replace", capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise RuntimeError("git could not answer")
+        return done.stdout.splitlines()
+    def tag():
+        # The newest version tag by version, a release candidate before its final release. Tags sit on
+        # the release branch, so "since" is what `develop` has that the tag's history does not.
+        names = git_lines("-c", "versionsort.suffix=-", "tag", "--list", "v[0-9]*", "--sort=-v:refname")
+        if not names:
+            return {"tag": None, "date": None, "subjects": []}
+        name = names[0].strip()
+        date = (git_lines("for-each-ref", "--format=%(creatordate:iso-strict)", f"refs/tags/{name}") or [None])[0]
+        return {"tag": name, "date": date,
+                "subjects": git_lines("log", "--no-merges", "--format=%s", f"refs/tags/{name}..develop")}
+    def changelog():
+        return (home / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")[:1 << 20]
+    def archive():
+        tasks, _duplicates = task_map(include_archived=True)
+        listed = base.beads()
+        issues = listed.get("issues", listed) if isinstance(listed, dict) else listed
+        return archive_ready_changes(tasks, issues)
+    def acceptance():
+        reports = []
+        for path in sorted((home / "docs/acceptance").glob("*.md")):
+            try:
+                reports.append({"file": path.name, "text": path.read_text(encoding="utf-8", errors="replace")[:1 << 20]})
+            except OSError:
+                continue
+        return reports
+    gate = console_delivery_sources(api, now_fn)
+    return release.release_data(release.ReleaseSources(
+        delivery=gate, tag=tag, changelog=changelog, archive=archive,
+        changes=lambda: [item["name"] for item in base.changes()], acceptance=acceptance,
+        clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=release.LINE_LIMIT)))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -6948,6 +6997,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = console_delivery_data(api, now_fn)
     elif verb == "discoveries":
         data = console_discoveries_data(api, records, signals, now_fn)
+    elif verb == "release":
+        data = console_release_data(api, records, signals, now_fn)
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -14919,7 +14970,7 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "release"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
