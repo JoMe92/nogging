@@ -62,7 +62,7 @@ test('every filter narrows the board', () => {
   assert.deepEqual(pick({ text: 'task-bf-002' }), ['SPEC-e002'], 'text also finds the task id');
   assert.deepEqual(pick({ change: 'board-filters', text: 'e002', type: 'task' }), ['SPEC-e002'], 'filters combine');
   assert.equal(matches(TICKETS[0]), true);
-  assert.equal(matches(TICKETS[1]), false, 'an execution Bead fails the default kind');
+  assert.equal(matches(TICKETS.find((t) => t.id === 'SPEC-e002')), false, 'an execution Bead fails the default kind');
 });
 
 test('the filter options are the distinct values on the board, sorted', () => {
@@ -81,7 +81,7 @@ test('a card shows priority, type, labels, counts, ready mark, change and stage'
     priority: 'P1', type: 'task', labels: ['nogg:change:board-filters'], counts: ['1 blocker', '3 dependents'],
     ready: true, change: 'board-filters', stage: 'Plan review', execution: false,
   });
-  const execution = cardFacts(TICKETS[1]);
+  const execution = cardFacts(TICKETS.find((t) => t.id === 'SPEC-e002'));
   assert.equal(execution.stage, '', 'an execution Bead has no ticket stage');
   assert.equal(execution.execution, true);
   assert.deepEqual(countLabels({ blocker_count: 0, dependent_count: 1 }), ['1 dependent']);

@@ -4,24 +4,6 @@
   "data": {
     "tickets": [
       {
-        "id": "SPEC-ef56",
-        "title": "Title of SPEC-ef56",
-        "status": "open",
-        "priority": 2,
-        "type": "task",
-        "labels": [],
-        "parent": null,
-        "ready": false,
-        "blocker_count": 0,
-        "dependent_count": 0,
-        "kind": "ticket",
-        "change": null,
-        "task_id": null,
-        "stage": "planning",
-        "rank": 1024,
-        "next": true
-      },
-      {
         "id": "SPEC-ab12",
         "title": "Title of SPEC-ab12",
         "status": "open",
@@ -38,6 +20,24 @@
         "change": "board-filters",
         "task_id": null,
         "stage": "plan-review",
+        "rank": 1024,
+        "next": true
+      },
+      {
+        "id": "SPEC-ef56",
+        "title": "Title of SPEC-ef56",
+        "status": "open",
+        "priority": 2,
+        "type": "task",
+        "labels": [],
+        "parent": null,
+        "ready": false,
+        "blocker_count": 0,
+        "dependent_count": 0,
+        "kind": "ticket",
+        "change": null,
+        "task_id": null,
+        "stage": "planning",
         "rank": 2048,
         "next": false
       },
