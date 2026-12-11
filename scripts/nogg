@@ -6162,10 +6162,10 @@ def console_ticket_bead(ticket):
     return doc if isinstance(doc, dict) else None
 
 
-def _ticket_bd_write(ticket, *args):
+def _ticket_bd_write(ticket, *args, timeout=60):
     import console_ticket as ct
     try:
-        done = _ticket_bd("update", ticket, *args)
+        done = _ticket_bd("update", ticket, *args, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         raise ct.Refused("beads_unavailable", "Beads did not answer") from None
     if done.returncode:
@@ -6281,11 +6281,12 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
         bead = console_ticket_bead(ticket)
         current = [rec for _, rec in session_records(canonical_sessions_dir())]
         leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
-        alive = set()
+        live_names = set()
         if leads:
-            # A Lead whose liveness is unknown counts as live: it holds its Bead and its room.
+            # Fail closed: tmux lists nothing when its query fails, so a Lead counts as dead
+            # only when its backend proves it gone. Unknown liveness holds its Bead and room.
             found, unknown = session_liveness(leads)
-            alive = found | unknown
+            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
         console = CFG.get("console")
         return ct.ReleaseFacts(
             ticket=ticket, bead=bead, plan_commit=console_ticket_plan_commit,
@@ -6294,12 +6295,12 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
             ready={row.get("id") for row in _ticket_bd_json("ready", "--limit", "0")},
             records=current, console_config=console if isinstance(console, dict) else {}, now=now_fn(),
             via=via, confirmed=plan_commit,
-            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive)
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
     effects = ct.ReleaseEffects(
         launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
         kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
                                                         ct.KICKOFF_TIMEOUT).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text),
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT),
         record=lambda doc: _ticket_bd_write(ticket, "--set-metadata",
                                             f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}"),
         default_kickoff=_compose_kickoff_message,

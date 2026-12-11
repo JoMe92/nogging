@@ -189,7 +189,11 @@ registerView('ticket', {
     // Only the release section follows the live stream; the rest of the view stays as read.
     const redrawRelease = () => {
       const current = body.querySelector?.('[data-release]');
-      if (current && shown) current.replaceWith(releaseSection(shown, { onRelease: release, liveState }));
+      if (!current || !shown) return;
+      const next = releaseSection(shown, { onRelease: release, liveState });
+      current.replaceWith(next);
+      // A redraw during an action keeps its control disabled until the action ends.
+      if (acting) next.querySelectorAll?.('button[data-action]').forEach((button) => { button.disabled = true; });
     };
     const follow = () => {
       if (live || closed || !shown?.plan?.change) return;

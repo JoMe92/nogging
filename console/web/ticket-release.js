@@ -115,6 +115,8 @@ export function releaseConfirmation(ticket, board, routing, liveState = null) {
   const starting = Math.min(ready.length, room);
   const waiting = ready.length - starting;
   const first = ticket?.stage === RELEASE_STAGE;
+  const released = asObject(plan.release).plan_commit;
+  const changed = !first && typeof released === 'string' && planCommit !== null && !planCommit.startsWith(released);
   return {
     title: first ? `Release the plan of ${id}?` : `Start the next ready tasks of ${id}?`,
     planCommit,
@@ -123,6 +125,7 @@ export function releaseConfirmation(ticket, board, routing, liveState = null) {
     lines: [
       change ? `Change: ${change}` : null,
       planCommit ? `Plan commit: ${planCommit.slice(0, 12)}. If the plan changes before this runs, nothing starts.` : 'Plan commit: not known; read the ticket again.',
+      changed ? `The plan changed since it was released at ${plainText(released, 64).slice(0, 12)}: confirming releases the new plan.` : null,
       `Ready Beads no Lead holds: ${ready.length}${ready.length ? ` (${ready.join(', ')})` : ''}.`,
       `Lead cap: ${cap}, running now: ${running}, room: ${room}.`,
       `${count(starting, 'Lead', 'Leads')} will start and ${count(waiting, 'Bead', 'Beads')} will wait.`,

@@ -433,15 +433,21 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
 - **Done**: the release was recorded (the first time, or for a changed plan) as `nogg_release`
   metadata and a note on the ticket, and the status line names every Lead that started and the
   Bead it works, and every Bead that waits and why (no room under the cap, the usage gate
-  refused it, the launch failed, or the call ran out of time). Each Lead got the default Bead
+  refused it, the launch failed or did not say whether it started, or the call ran out of
+  time). Each Lead got the default Bead
   kickoff plus one sentence naming the ticket; the ticket's own text never reaches a Lead
   through the kickoff.
 - **Refused**: `plan_changed` (a newer planning commit of the change reached `develop` after the
   dialog was shown: nothing is recorded or started; read the ticket and confirm again),
-  `lead_cap_reached` (the cap is full: press again once a Lead ends), `not_planned`,
+  `lead_cap_reached` (the cap is full, so no Lead started, though a first release is still
+  recorded and the message says so: press again once a Lead ends), `not_planned`,
   `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
 
-The cap counts every live Lead session of the checkout, whoever launched it. Pressing again
+Only execution Beads of the change get a Lead. The dialog says when a newer plan reached
+`develop` since the last release, because confirming then releases the new plan. The cap
+counts every live Lead session of the checkout, whoever launched it, and a Lead counts as live
+unless its backend proves it gone. A Lead started by hand at a terminal is counted but not held
+back. Pressing again
 never starts a second Lead for a Bead a live Lead holds, and two releases at the same moment
 cannot overrun the cap: the second answers `busy` and starts nothing.
 

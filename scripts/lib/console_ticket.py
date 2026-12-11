@@ -38,7 +38,7 @@ import unicodedata
 from typing import Any, Callable, ContextManager, Iterator
 
 from console_api_tickets import (CHANGE_NAME, LINK_PREFIX, is_planner_of, kind_of, link_of,
-                                 planner_prefix)
+                                 planner_prefix, raw_release)
 from console_ticket_grants import BEAD_ID, GateRefused
 
 DESCRIPTION_LIMIT = 40
@@ -314,12 +314,15 @@ def link_ticket(facts: LinkFacts, effects: LinkEffects) -> dict[str, Any]:
 
 MAX_LEADS_DEFAULT = 5
 MAX_LEADS_RANGE = (1, 5)
-# The Console's write call ends after 300 s: a new Lead is started only while this much of the
-# call is left, so the answer always comes back. The rest are skipped as `out_of_time` and start
-# with the next press.
+# The Console's write call ends after 300 s. The call keeps its own budget under that: a new Lead
+# is started only while its launch, its kickoff and the closing note still fit, so the answer
+# (with every started session) always comes back. The rest are skipped as `out_of_time` and
+# start with the next press.
+CALL_BUDGET = 270
 LAUNCH_TIMEOUT = 90
 KICKOFF_TIMEOUT = 60
-LAUNCH_WINDOW = 140
+NOTE_TIMEOUT = 20
+LAUNCH_WINDOW = CALL_BUDGET - LAUNCH_TIMEOUT - KICKOFF_TIMEOUT - NOTE_TIMEOUT
 TASK_NUMBER = re.compile(r"^TASK-([A-Z0-9]+)-(\d+)$")
 RELEASE_KEY = "nogg_release"
 
@@ -336,20 +339,23 @@ def max_leads_of(config: dict[str, Any]) -> int:
 
 
 def release_of(bead: dict[str, Any]) -> dict[str, Any] | None:
-    """The `nogg_release` metadata a ticket carries, or None."""
-    metadata = bead.get("metadata")
-    if isinstance(metadata, str):
-        try:
-            metadata = json.loads(metadata)
-        except ValueError:
-            metadata = None
-    raw = metadata.get(RELEASE_KEY) if isinstance(metadata, dict) else None
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            raw = None
-    return raw if isinstance(raw, dict) else None
+    """The `nogg_release` metadata a ticket carries, or None (the parser `nogg api` uses)."""
+    return raw_release(bead)
+
+
+def live_leads(records: list[dict[str, Any]], alive: set, unknown: set,
+               gone: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
+    """The Lead records that count as live for the cap and for holding a Bead. It fails
+    closed: a Lead in a live record state counts unless its backend listed it as dead and
+    `gone(record)` proves it, because tmux lists nothing at all when its query fails."""
+    found = []
+    for rec in records:
+        if not isinstance(rec, dict) or rec.get("role") != "lead" or rec.get("state") not in LIVE_STATES:
+            continue
+        name = rec.get("name")
+        if name in alive or name in unknown or not gone(rec):
+            found.append(rec)
+    return found
 
 
 def lead_arguments(bead: str, access: str) -> list[str]:
@@ -397,7 +403,8 @@ class ReleaseFacts:
 class ReleaseEffects:
     """The calls `release_ticket` may make. `record(doc)` writes the `nogg_release`
     metadata; `default_kickoff(bead, change)` is `session kickoff`'s own Bead text;
-    `elapsed()` is the seconds since the call began."""
+    `elapsed()` is the seconds since the call began. `live` in the facts must fail closed
+    (see `live_leads`)."""
     launch: Callable[[list[str]], LaunchResult]
     kickoff: Callable[[str, str], bool]
     note: Callable[[str], None]
@@ -432,11 +439,16 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     latest = facts.plan_commit(change)
     if not latest:
         raise Refused("plan_not_on_develop", f"change {change} is not on local develop", change=change)
+    # Only execution Beads of the change get a Lead: a human ticket that carries the change's
+    # label is untrusted text no planner saw, never a task.
     members = [item for item in facts.change_beads(change)
-               if isinstance(item, dict) and isinstance(item.get("id"), str) and BEAD_ID.match(item["id"])]
+               if isinstance(item, dict) and isinstance(item.get("id"), str) and BEAD_ID.match(item["id"])
+               and kind_of(item) == "execution"]
     if not members:
         raise Refused("no_beads", f"change {change} has no Beads yet", change=change)
-    if facts.confirmed is not None and facts.confirmed != latest:
+    # The Console sends the full commit it showed; an operator may type a prefix of it.
+    confirmed = facts.confirmed.lower() if isinstance(facts.confirmed, str) else None
+    if facts.confirmed is not None and not (confirmed and len(confirmed) >= 7 and latest.startswith(confirmed)):
         raise Refused("plan_changed", f"the plan of change {change} changed after it was confirmed; "
                       "read the ticket again and confirm the new plan", change=change, plan_commit=latest)
     max_leads = max_leads_of(facts.console_config)
@@ -447,10 +459,12 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     source = "console" if facts.via == "grant" else "operator"
     if recorded:
         release = {"at": _when(facts.now), "plan_commit": latest, "by": source}
-        effects.record(release)
         word = "released" if earlier is None else "released again for a changed plan"
+        # The note goes first: should the record then fail, a retry records and notes again,
+        # so the ticket never carries a release without its note.
         effects.note(f"plan of change {change} {word} at commit {latest[:12]} "
                      f"{'from the Console' if source == 'console' else 'by the operator'} at {release['at']}")
+        effects.record(release)
     else:
         release = {key: earlier.get(key) for key in ("at", "plan_commit", "by")}
 
@@ -466,9 +480,10 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     base = {"ticket": ticket, "change": change, "plan_commit": latest,
             "release": {**release, "recorded": recorded}, "max_leads": max_leads, "access": access}
     if candidates and room == 0:
+        done = ("the plan is released, but " if recorded else "")
         raise Refused("lead_cap_reached",
-                      f"{len(leads)} Leads already run in this checkout (console.max_leads is {max_leads}); "
-                      f"{len(candidates)} ready Beads wait", **base,
+                      f"{done}{len(leads)} Leads already run in this checkout (console.max_leads is {max_leads}), "
+                      f"so no Lead was started; {len(candidates)} ready Beads wait", **base,
                       skipped=skipped + [{"bead": item["id"], "reason": "no_room"} for item in candidates])
 
     launched: list[dict[str, Any]] = []
@@ -492,7 +507,12 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
             continue
         name_match = LAUNCHED.search(result.output or "")
         if result.code != 0 or name_match is None:
-            skipped.append({"bead": bead_id, "reason": "launch_failed",
+            # A launch cut off by its timeout, or one that ended without naming its session,
+            # may have started one: it keeps its room, so the cap is never overrun.
+            uncertain = result.code == 124 or (result.code == 0 and name_match is None)
+            if uncertain:
+                room -= 1
+            skipped.append({"bead": bead_id, "reason": "launch_uncertain" if uncertain else "launch_failed",
                             "message": _excerpt(result.output, redact) or "nogg session launch failed"})
             continue
         name = name_match.group(1)
@@ -509,6 +529,10 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
         failed = [entry["session"] for entry in launched if entry["kickoff"] == "failed"]
         if failed:
             note += f"; the kickoff did not reach {', '.join(failed)}: resend it with `nogg session kickoff <name>`"
-        effects.note(note)
+        try:
+            effects.note(note)
+        except Refused:
+            # The Leads run: the answer still names them, so the Console and its audit do.
+            base["note"] = "failed"
     return {**base, "outcome": "launched" if launched else "nothing_to_start",
             "launched": launched, "skipped": skipped, "room": room}

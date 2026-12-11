@@ -173,17 +173,21 @@ commit that touched `openspec/changes/<change>`; a `--plan-commit` that is not t
 answers `plan_changed` and records and starts nothing. On the first release, or when the plan
 commit changed since the last one, it writes the `nogg_release` metadata (time, plan commit,
 `console` or `operator`) and a note; a later call for the same commit records nothing. Then,
-for each ready Bead of the change that no live Lead holds, in task order and while the live
+for each ready execution Bead of the change that no live Lead holds, in task order and while the live
 Lead sessions of the checkout stay under `console.max_leads`, it runs `nogg session launch
 --role lead --bead <bead>` (`--full-access` only when `console.lead_access` is `full-access`)
 and `nogg session kickoff <name> --message` with the default Bead kickoff plus one sentence
 naming the ticket. One Bead's launch failure or usage denial is reported for that Bead and the
 others go on. The answer lists the `launched` sessions, the `skipped` Beads with a reason
-(`held`, `no_room`, `usage_denied`, `launch_failed`, `out_of_time`) and the `room` left; when
-the cap is already full it answers `lead_cap_reached` with the waiting Beads. A `max_leads`
-outside 1 to 5 is refused with `bad_config`. One release runs at a time per checkout (a second
-answers `busy`), and new Leads start only in the first 140 s of a call so the answer reaches
-the Console inside its 300 s limit; the rest wait for the next press. See
+(`held`, `no_room`, `usage_denied`, `launch_failed`, `launch_uncertain`, `out_of_time`) and the
+`room` left; when the cap is already full it answers `lead_cap_reached` with the waiting Beads
+(saying when the release itself was recorded). A `max_leads` outside 1 to 5 is refused with
+`bad_config`. A Lead counts as live unless its backend proves it gone, so a failed tmux query
+never frees room; a launch cut off by its timeout, or one that does not name its session, is
+`launch_uncertain` and keeps its room. One release runs at a time per checkout (a second answers
+`busy`). The call keeps a 270 s budget under the Console's 300 s limit: a new Lead starts only
+while its launch (90 s), kickoff (60 s) and the closing note (20 s) still fit, and the rest wait
+for the next press. `--plan-commit` takes the full commit or a prefix of at least 7 characters. See
 [Console](console.md#releasing-a-plan) and [Security model](security-model.md#console-actions).
 
 ## usage

@@ -106,6 +106,11 @@ test('The release dialog shows the cap', () => {
   assert.match(full.lines.join('\n'), /no Leads will start and six Beads will wait/);
   assert.match(full.lines.join('\n'), /FULL ACCESS/);
   assert.match(full.lines.join('\n'), /Routing order for lead: not known/);
+  // After a release, a newer plan on develop is named before it is released.
+  const moved = { ...ticket('in-work', six, { at: '2026-12-10T09:00:00Z', plan_commit: 'd'.repeat(40) }) };
+  assert.match(releaseConfirmation(moved, board, routing).lines.join('\n'),
+    /The plan changed since it was released at dddddddddddd: confirming releases the new plan\./);
+  assert.doesNotMatch(releaseConfirmation(ticket('in-work', six, RELEASED), board, routing).lines.join('\n'), /plan changed/);
 });
 
 test('Progress updates live', () => {

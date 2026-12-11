@@ -263,8 +263,9 @@ def _live(record: dict) -> bool:
     return record.get("state") in ACTIVE_STATES
 
 
-def release_record(bead: dict, src: Sources) -> dict | None:
-    """The release record `nogg ticket release` writes into the Bead's `nogg_release` metadata."""
+def raw_release(bead: dict) -> dict | None:
+    """The raw `nogg_release` metadata of a Bead, the one parser `nogg api` and `nogg ticket
+    release` share: a JSON object, a JSON string of one, or a bare string read as its time."""
     metadata = bead.get("metadata")
     if isinstance(metadata, str):
         try:
@@ -277,7 +278,13 @@ def release_record(bead: dict, src: Sources) -> dict | None:
             raw = json.loads(raw)
         except ValueError:
             raw = {"at": raw}
-    if not isinstance(raw, dict):
+    return raw if isinstance(raw, dict) else None
+
+
+def release_record(bead: dict, src: Sources) -> dict | None:
+    """The release record `nogg ticket release` writes into the Bead's `nogg_release` metadata."""
+    raw = raw_release(bead)
+    if raw is None:
         return None
     # `who` names an actor: it is never returned.
     return {"at": line(raw.get("at") or raw.get("time"), src, 50),

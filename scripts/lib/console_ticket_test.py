@@ -446,20 +446,25 @@ class ReleaseTicket(unittest.TestCase):
         self.assertTrue(data["release"]["recorded"])
 
     def test_nothing_launches_before_a_release(self):
-        # Only the release verb launches Leads: a plan or link call on a planned ticket starts none,
-        # and a refused release starts none either.
-        rec = ReleaseRecorder()
+        # A planned ticket at plan-review that nobody released: handing it to a planner again
+        # and linking it again start nothing; only `release_ticket` has a Lead launch.
+        plan = Recorder()
         with self.assertRaises(ct.Refused):
-            ct.plan_ticket(lambda: facts(bead=LINKED), Recorder().effects())
-        self.refused("plan_not_on_develop", lambda: release_facts(plan_commit=lambda change: None), rec)
-        self.assertEqual(rec.calls, [])
+            ct.plan_ticket(lambda: facts(bead=LINKED), plan.effects())
+        labels = []
+        ct.link_ticket(ct.LinkFacts(ticket="SPEC-ab12", change="board-filters", bead=LINKED,
+                                    change_exists=lambda name: True),
+                       ct.LinkEffects(labels=lambda remove, add: labels.append(add), note=labels.append))
+        self.assertEqual(plan.calls, [])
+        self.assertEqual(labels, [])
+        self.assertFalse(hasattr(ct.LinkEffects, "launch"))
 
     def test_a_ticket_that_is_not_planned_or_not_on_develop_is_refused(self):
         for read, code in ((lambda: release_facts(bead=ticket()), "not_planned"),
                            (lambda: release_facts(plan_commit=lambda change: None), "plan_not_on_develop"),
                            (lambda: release_facts(beads=0), "no_beads"),
                            (lambda: release_facts(bead=ticket(labels=["openspec:task:TASK-X-001"])), "not_a_ticket"),
-                           (lambda: release_facts(bead=None or {**LINKED, "status": "closed"}), "ticket_closed")):
+                           (lambda: release_facts(bead={**LINKED, "status": "closed"}), "ticket_closed")):
             _, rec = self.refused(code, read)
             self.assertEqual(rec.calls, [], code)
 
@@ -528,6 +533,72 @@ class ReleaseTicket(unittest.TestCase):
         self.assertEqual(data["launched"][0]["kickoff"], "failed")
         self.assertIn("human ticket SPEC-ab12", data["launched"][0]["kickoff_message"])
         self.assertIn("did not reach lead-spec-e001", rec.of("note")[-1][1])
+
+    def test_a_lead_counts_as_live_unless_proven_gone(self):
+        records = [lead("lead-a", "SPEC-e001"), lead("lead-b", "SPEC-e002"), lead("lead-c", "SPEC-e003"),
+                   lead("lead-d", "SPEC-e004", state="exited"), {"name": "sf-p", "role": "planning", "state": "running"}]
+        # The tmux query failed: nothing alive, nothing unknown, nothing proven gone.
+        self.assertEqual([r["name"] for r in ct.live_leads(records, set(), set(), lambda rec: False)],
+                         ["lead-a", "lead-b", "lead-c"])
+        # A listed or unknown Lead is live; an unlisted one only when gone is proven.
+        found = ct.live_leads(records, {"lead-a"}, {"lead-b"}, lambda rec: rec["name"] == "lead-c")
+        self.assertEqual([r["name"] for r in found], ["lead-a", "lead-b"])
+
+    def test_a_launch_cut_off_by_its_timeout_keeps_its_room(self):
+        rec = ReleaseRecorder(answers={"SPEC-e001": (124, "nogg session launch did not finish in 90 s"),
+                                       "SPEC-e002": (0, "starting\n")})
+        data = ct.release_ticket(lambda: release_facts(beads=4, console_config={"max_leads": 3}), rec.effects())
+        self.assertEqual([e["bead"] for e in data["launched"]], ["SPEC-e003"])
+        self.assertEqual([(s["bead"], s["reason"]) for s in data["skipped"]],
+                         [("SPEC-e001", "launch_uncertain"), ("SPEC-e002", "launch_uncertain"), ("SPEC-e004", "no_room")])
+
+    def test_a_failed_closing_note_keeps_the_launched_list(self):
+        rec = ReleaseRecorder()
+        effects = rec.effects()
+        notes = []
+
+        def note(text):
+            notes.append(text)
+            if text.startswith("started Lead"):
+                raise ct.Refused("beads_unavailable", "Beads refused the write")
+        effects.note = note
+        data = ct.release_ticket(lambda: release_facts(beads=2), effects)
+        self.assertEqual([e["session"] for e in data["launched"]], ["lead-spec-e001", "lead-spec-e002"])
+        self.assertEqual(data["note"], "failed")
+
+    def test_the_release_note_is_written_before_the_record(self):
+        rec = ReleaseRecorder()
+        ct.release_ticket(lambda: release_facts(beads=1), rec.effects())
+        self.assertEqual([call[0] for call in rec.calls][:2], ["note", "record"])
+
+    def test_a_full_cap_says_the_plan_is_released(self):
+        running = [lead("lead-0", "SPEC-x0")]
+        refused, rec = self.refused("lead_cap_reached",
+                                    lambda: release_facts(beads=1, records=running, console_config={"max_leads": 1}))
+        self.assertTrue(refused.message.startswith("the plan is released, but "))
+        self.assertTrue(refused.extra["release"]["recorded"])
+
+    def test_a_prefix_of_the_plan_commit_is_the_plan_commit(self):
+        rec = ReleaseRecorder()
+        data = ct.release_ticket(lambda: release_facts(beads=1, confirmed=PLAN[:12].upper()), rec.effects())
+        self.assertEqual(data["plan_commit"], PLAN)
+        self.refused("plan_changed", lambda: release_facts(confirmed=PLAN[:6]))
+
+    def test_a_human_ticket_with_the_change_label_gets_no_lead(self):
+        rec = ReleaseRecorder()
+        stray = {"id": "SPEC-zz99", "status": "open", "labels": ["openspec:change:board-filters"]}
+        members = [member(1), stray]
+        data = ct.release_ticket(lambda: release_facts(change_beads=lambda change: members,
+                                                       ready={"SPEC-e001", "SPEC-zz99"}), rec.effects())
+        self.assertEqual([e["bead"] for e in data["launched"]], ["SPEC-e001"])
+        self.assertNotIn("SPEC-zz99", [s["bead"] for s in data["skipped"]])
+
+    def test_the_release_record_is_read_like_the_api_reads_it(self):
+        self.assertEqual(ct.release_of({"metadata": {"nogg_release": "2026-12-10T08:00:00Z"}}), {"at": "2026-12-10T08:00:00Z"})
+        self.assertIsNone(ct.release_of({"metadata": "not json"}))
+
+    def test_the_call_budget_fits_the_console_limit(self):
+        self.assertLess(ct.LAUNCH_WINDOW + ct.LAUNCH_TIMEOUT + ct.KICKOFF_TIMEOUT + ct.NOTE_TIMEOUT, 300)
 
 
 if __name__ == "__main__":
