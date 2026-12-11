@@ -180,7 +180,7 @@
 
 ## 4. Trim to the budget and keep it small (after the removals)
 
-- [ ] TASK-TSL-014 [standard] [~0 loc: test removal; the test lines are set by measurement, above the test budget only if whole files go] The `scripts/test` step of the one required CI job finishes in under 4 minutes of wall time, unsharded: files and cases outside the keep list are cut, slowest first, until it fits, and the Console's packed check joins the one packed path.
+- [x] TASK-TSL-014 [standard] [~0 loc: test removal; the test lines are set by measurement, above the test budget only if whole files go] The `scripts/test` step of the one required CI job finishes in under 4 minutes of wall time, unsharded: files and cases outside the keep list are cut, slowest first, until it fits, and the Console's packed check joins the one packed path.
   Per design Decisions 4, 11 and 12 (revised 2026-12-11 after the blocking discovery on this Bead: the keep list needs about 307 s in series against a 210 s serial target). Starts after 001 to 011 are integrated into `develop`. Owns every `scripts/*.test.sh` and `scripts/lib/*_test.py` outside Decision 11's keep list, plus `scripts/packed-console.test.sh`; touches no keep-list check.
   - The budget is the wall time of the `scripts/test` step in the `checks` job, run as `scripts/test` runs it today (parallel on the runner's CPUs, one job, no shards). Target 3.5 minutes (210 s) for headroom. Take the before figure from the latest `checks` log on `develop` and the per-file serial times from `scripts/test --jobs 1 --timings` on the host; record both in the Bead.
   - Cut, slowest first, every file or case outside the keep list that Decision 12 does not keep, until the projected step time is under 3.5 minutes; stop cutting once it fits.
