@@ -7,7 +7,7 @@
 // - a table of body rules per action name: whether `ticket` is required and which further keys
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
 // - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
-//   `ticket.move`, `ticket.order`, `ticket.accept` and `ticket.reject`; the
+//   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject` and `ticket.rework`; the
 //   act's own fields (`params`) travel to nogg only inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
@@ -97,6 +97,8 @@ export const BODY_RULES = Object.freeze({
     },
   },
   'ticket.accept': { ticket: true, fields: {} },
+  // A send-back to the Leads carries no text: the rejection note is already on the ticket.
+  'ticket.rework': { ticket: true, fields: {} },
   'ticket.reject': {
     ticket: true,
     required: ['note'],

@@ -63,10 +63,14 @@ export function progressRows(ticket, liveState = null) {
   });
 }
 
-/** The ready Beads of the change that no live Lead holds, in the answer's order. */
+/**
+ * The ready Beads of the change that no live Lead holds, in the answer's order. Only a Bead of a
+ * mapped task counts, as `nogg ticket release` starts only those: a rework Bead (no task) gets its
+ * Lead only through the "Back to Leads" control, never through a release.
+ */
 export function readyUnheld(ticket, liveState = null) {
   return progressRows(ticket, liveState)
-    .filter((row) => row.ready && row.status !== 'closed' && !row.sessions.some((s) => s.live))
+    .filter((row) => row.taskId && row.ready && row.status !== 'closed' && !row.sessions.some((s) => s.live))
     .map((row) => row.beadId);
 }
 

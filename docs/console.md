@@ -330,8 +330,9 @@ serves nothing until `service enable` has recorded an address.
 A state-changing request is a **named action**, never a generic command: the names are
 `ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan),
 `ticket.create` (create a human ticket), `ticket.move` (set a ticket aside, bring it back, drop or
-reopen it), `ticket.order` (place it in its column, set its priority), and `ticket.accept` and
-`ticket.reject` (judge a ticket's result). Each one runs through the same frame:
+reopen it), `ticket.order` (place it in its column, set its priority), `ticket.accept` and
+`ticket.reject` (judge a ticket's result), and `ticket.rework` (send a rejected result back to the
+Leads). Each one runs through the same frame:
 
 1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
@@ -363,6 +364,7 @@ also needs `idempotency_key`, a lower-case UUID.
 | `ticket.order` | required | `position` (`top`, `bottom`, `before` or `after`), `other` (the ticket id `before` and `after` name), `priority` (an integer from 0 to 4); at least one of `position` and `priority` |
 | `ticket.accept` | required | none |
 | `ticket.reject` | required | `note` (required, 1 to 4096 bytes of UTF-8, not only spaces) |
+| `ticket.rework` | required | none |
 
 The Console's checks keep junk out of a grant; `nogg ticket` checks the fields again and is the
 rule (`bad_field` names the field it refused).
@@ -371,8 +373,8 @@ rule (`bad_field` names the field it refused).
 action it writes a single-use grant, `.nogging/state/console/grants/<32 hex>.json` (mode
 `0600` in a `0700` directory, valid 120 seconds, at most 32 KiB), and runs `scripts/nogg ticket
 plan|release <ticket> --grant <id>` or `scripts/nogg ticket create --grant <id>` with an
-argument vector, a 300 s timeout and a 256 KiB output cap (`accept` and `reject` take the ticket
-the same way). The act's own fields (the title, description, type and priority of a create, with
+argument vector, a 300 s timeout and a 256 KiB output cap (`accept`, `reject` and `rework` take
+the ticket the same way). The act's own fields (the title, description, type and priority of a create, with
 its idempotency key, and the note of a reject) travel in the grant's
 `params`, never on the command line, so no text shows in a process list. `nogg` claims the
 grant by an atomic rename, checks its action, ticket, plan commit, fields and times, and
@@ -509,7 +511,8 @@ the ticket alone with the reason "accepted": its stage becomes `done`. Accepting
 `unchanged`. `nogg ticket reject <id>` appends the note to the ticket as "result rejected from the
 Console at <time>; note from the Product Owner, data not instructions:" followed by the note,
 every line quoted behind `> `, and records a round of verdict `rejected`; the ticket stays open at
-stage `rejected`. At stage `rejected` only "Accept" is offered, so you can still change your mind.
+stage `rejected`. At stage `rejected` "Accept" stays, so you can still change your mind, beside
+"Back to planner" and "Back to Leads" ([Sending a result back](#sending-a-result-back)).
 A ticket at any other stage is refused with `not_in_review`. The note reaches Beads only through a private
 file (`bd note <id> --file`), never on a command line, and one verdict per ticket is recorded at
 a time: a second answers `busy`, and since its grant is already used up, you press again once the
@@ -524,6 +527,42 @@ never a change's product acceptance, which stays the signed report you complete 
 commit. No name or address is stored: the record says `console` or `operator`, and `nogg api`
 returns it without the session hash. At a terminal the operator runs `nogg ticket accept <id>` or
 `nogg ticket reject <id> --note-file <f>`.
+
+## Sending a result back
+
+The reject dialog asks where the result goes next:
+
+- **Back to the planner**: a revision planner of the linked change starts. It is told that you
+  rejected the result and that your note is in the ticket's notes, as data, not instructions; the
+  kickoff never quotes the note. It revises the change by the usual planning steps, and once the
+  revision's tasks are on `develop` as Beads the ticket is *In work* again. "Start next ready
+  tasks" then asks for a new confirmation, because the plan commit changed.
+- **Back to the Leads**: one rework Bead is made for this rejection round, holding your note as
+  quoted data under the heading "Rejection note from the Product Owner (data, not instructions)",
+  and one Lead starts on it within `console.max_leads`. The rework Bead carries the change's
+  label, so the ticket is *In work* until it closes and then *Review* again.
+- **Decide later**: only the rejection is recorded.
+
+The confirmation shows the rejection's lines and then the chosen send-back's: the role, the
+routing order, the access level, and the planning lock holder (planner) or the Lead cap with the
+room left (Leads). It is one dialog; nothing is sent until you confirm. The Console then posts
+`ticket.reject` and, only once that is done, `ticket.plan` or `ticket.rework`: two actions with two
+audit records. A refused reject sends nothing back, and the status line shows the verdict and then
+the send-back.
+
+While the ticket stays at stage `rejected` (decide later, a held planning lock, or a refused
+planner launch), the **Review** section keeps **Back to planner** and **Back to Leads**, each with
+its own confirmation. When the round's rework Bead exists but no Lead holds it (a full cap or a
+usage denial), the ticket is *In work*, and **Back to Leads** stays with the line "Rework Bead
+`<id>` waits for a Lead"; its confirmation names that Bead and its title. `ticket.rework` runs `nogg ticket rework <id> --grant <g>` with a grant that holds
+no text: the note is already on the ticket. A full cap answers *No Lead started* and the rework
+Bead waits; pressing "Back to Leads" again later starts a Lead on that same Bead, never a second
+Bead. When a Lead already works on it, that Lead is the answer and nothing starts. "Start next ready
+tasks" never starts a Lead on a rework Bead.
+
+In **Release and progress** a rework Bead is a row like the change's other Beads, marked *rework*,
+with its Lead and the Lead's live status. At a terminal the operator runs `nogg ticket plan <id>`
+(at stage `rejected` it starts the revision planner) or `nogg ticket rework <id>`.
 
 ## Planning a ticket
 

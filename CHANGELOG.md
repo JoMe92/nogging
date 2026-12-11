@@ -31,6 +31,13 @@ and GitHub Releases for that history.
   `operator`, never a person; accepting closes only the ticket, rejecting keeps it open at the new
   stage `rejected`, and neither commits or touches `docs/acceptance/`. `nogg api ticket` adds the
   `review` section. (SPEC-0kvf)
+- Send a rejected result back from the Console: the reject dialog asks whether it goes back to the
+  planner, back to the Leads or waits, shows that send-back's role, routing, access and lock or
+  Lead room in its one confirmation, and posts it only after the reject is done; at stage
+  `rejected` "Back to planner" and "Back to Leads" stay. `nogg ticket plan` starts a revision
+  planner `ticket-<id>-r<N>` for a rejected linked ticket without quoting the note, and the new
+  `nogg ticket rework` (action `ticket.rework`) makes one rework Bead per rejection round with the
+  note as quoted data and starts one Lead on it within `console.max_leads`. (SPEC-fg1g)
 
 ## [3.8.0] - 2026-12-11
 
