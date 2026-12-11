@@ -56,8 +56,10 @@ trailer='(^|'$'\n'')[Nn]ogging-[Ww]riter:[[:space:]]*(planning|sync)[[:space:]]*
 legacy_trailer='(^|'$'\n'')[Ss]pec[Ff]orge-[Ww]riter:[[:space:]]*(planning|sync)[[:space:]]*($|'$'\n'')'
 if [[ "$writer" != "planning" && "$writer" != "sync" ]] \
     && ! [[ "$body" =~ $trailer ]] && ! [[ "$body" =~ $legacy_trailer ]]; then
-  bead_token='\[[A-Za-z][A-Za-z0-9]*-[0-9a-z]+\]'
-  if ! [[ "$message" =~ $bead_token ]]; then
+  bead_token='\[([A-Za-z][A-Za-z0-9]*-[0-9a-z]+)\]'
+  if [[ "$message" =~ $bead_token ]]; then
+    bead_id="${BASH_REMATCH[1]}"
+  else
     {
       echo "Nogging: execution commits must name a real Beads issue ID in the subject, e.g. [SPEC-1cu]."
       echo "Rule: the subject must contain a token [<PREFIX>-<id>] whose prefix may be of either case"
@@ -68,5 +70,19 @@ if [[ "$writer" != "planning" && "$writer" != "sync" ]] \
       echo "sessions or the deterministic sync commit."
     } >&2
     exit 1
+  fi
+fi
+
+# A fast-lane Bead (label ceremony:fast, ceremony.mode not always-full) that has
+# outgrown its limits is refused with `needs-spec` (adaptive-ceremony, design
+# Decision 4). `nogg fast-lane-check` decides; it is silent under always-full and
+# for any other Bead, and where `bd` cannot be reached it warns and allows. Only a
+# commit that stages something is measured: CI replays messages with nothing
+# staged, and a merge in progress stages another branch's work.
+if [[ -n "${bead_id:-}" ]] && ! git diff --cached --quiet 2>/dev/null \
+    && ! git rev-parse --verify --quiet MERGE_HEAD >/dev/null 2>&1; then
+  nogg="$(git rev-parse --show-toplevel 2>/dev/null)/scripts/nogg"
+  if [[ -x "$nogg" ]]; then
+    "$nogg" fast-lane-check "$bead_id" >&2 || exit 1
   fi
 fi
