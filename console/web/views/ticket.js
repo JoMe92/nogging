@@ -26,7 +26,7 @@ import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import {
-  DESTINATIONS, chainProgress, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
+  DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
   sendBackOffer, sendBackProgress,
 } from '../ticket-sendback.js';
 
@@ -370,6 +370,8 @@ registerView('ticket', {
     // "Accept": confirm (the dialog says it signs nothing), run the action, then read again.
     // A reject retried with the same note reuses its idempotency key, so nogg writes the note once.
     const rejectKeys = createKeys(() => globalThis.crypto.randomUUID());
+    // A send-back keeps its key until it reaches a verdict, so a repeated post starts nothing twice.
+    const sendBackKeys = createSendBackKeys(() => globalThis.crypto.randomUUID());
     const judge = async (name, confirmation, fields, event) => {
       if (acting || closed || !shown) return;
       acting = true;
@@ -399,13 +401,16 @@ registerView('ticket', {
       const [board, routing] = destination === 'later' ? [null, null] : await sendBackFacts();
       const confirmation = rejectSendBackConfirmation(shown, note, destination, board, routing);
       const fields = { note };
-      const ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields), confirmation },
-        browserDeps(), runAction, (step, action) => {
+      // The send-back's round is the one this reject adds.
+      const next = { ...shown, review: { rounds: [...(shown.review?.rounds ?? []), { verdict: 'rejected' }] } };
+      const ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields),
+        sendBackKey: () => sendBackKeys.keyFor(next, destination), confirmation }, browserDeps(), runAction, (step, action) => {
           if (!closed) actionStatus.textContent = step === 'reject' ? reviewProgress(action) : sendBackProgress(action);
         });
       acting = false;
       if (closed) return;
       if (ended.reject.state === 'done') rejectKeys.done();
+      sendBackKeys.ended(ended.sendBack);
       actionStatus.textContent = chainProgress(ended);
       if (event?.target) event.target.disabled = false;
       if (ended.reject.state !== 'cancelled') load();
@@ -418,12 +423,13 @@ registerView('ticket', {
       if (event?.target) event.target.disabled = true;
       const [board, routing] = await sendBackFacts();
       const confirmation = sendBackConfirmation(destination, shown, board, routing, liveState);
-      const ended = await runAction({ name: confirmation.name, ticket: id, title: confirmation.title, lines: confirmation.lines },
-        browserDeps((action) => {
-          if (!closed) actionStatus.textContent = sendBackProgress(action);
-        }));
+      const ended = await runAction({ name: confirmation.name, ticket: id, key: sendBackKeys.keyFor(shown, destination),
+        title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
+        if (!closed) actionStatus.textContent = sendBackProgress(action);
+      }));
       acting = false;
       if (closed) return;
+      sendBackKeys.ended(ended);
       actionStatus.textContent = sendBackProgress(ended);
       if (event?.target) event.target.disabled = false;
       if (ended.state !== 'cancelled') load();

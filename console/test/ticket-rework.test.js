@@ -9,12 +9,17 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { grantsDir } from '../server/grants.js';
+import { createConsoleServer } from '../server/server.js';
+import { createNoggClient } from '../server/nogg-client.js';
+import { loadAssets } from '../server/assets.js';
+import { readOrCreateSecret } from '../server/secret.js';
+import { CONSOLE_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
 import { createActions, parseActionBody, stateAudit } from '../server/actions.js';
 import { reworkHandler, reworkMessage } from '../server/actions/rework.js';
 import { confirmationText } from '../web/actions.js';
 import { readyUnheld, releaseOffer } from '../web/ticket-release.js';
 import {
-  DESTINATIONS, canSendBack, chainProgress, pendingRework, rejectSendBackConfirmation, rejectThenSendBack, reworkIds,
+  DESTINATIONS, canSendBack, chainProgress, createSendBackKeys, pendingRework, rejectSendBackConfirmation, rejectThenSendBack, reworkIds,
   sendBackConfirmation, sendBackLines, sendBackOffer, sendBackProgress,
 } from '../web/ticket-sendback.js';
 
@@ -172,7 +177,7 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
   assert.deepEqual(seen[0], ['confirm', confirmationText(confirmation.title, confirmation.lines)], 'one confirmation, first');
   assert.deepEqual(seen.slice(1), [
     { name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'x' }, key: KEY, confirm: false },
-    { name: 'ticket.rework', ticket: 'SPEC-ab12', confirm: false }]);
+    { name: 'ticket.rework', ticket: 'SPEC-ab12', key: null, confirm: false }]);
   assert.deepEqual(progress, [['reject', 'running'], ['sendBack', 'running']]);
   assert.equal(chainProgress(ended),
     'Done: rejected. Sent back: sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw.');
@@ -279,4 +284,92 @@ test('A second press reuses the rework Bead: Back to Leads stays while it waits 
     assert.equal(pendingRework(shown), null);
     assert.equal(find(reviewSection(shown), (n) => n.tag === 'button').length, 0, 'the rounds show, no control');
   }
+});
+
+test('a send-back keeps its idempotency key until it reaches a verdict', async () => {
+  let n = 0;
+  const keys = createSendBackKeys(() => `00000000-0000-4000-8000-00000000000${(n += 1)}`);
+  const rejected = ticket('rejected', { review: { rounds: [{ round: 1, verdict: 'rejected' }] } });
+  const first = keys.keyFor(rejected, 'leads');
+  assert.equal(keys.keyFor(rejected, 'leads'), first, 'a double press posts the same key');
+  keys.ended({ state: 'failed' });
+  assert.equal(keys.keyFor(rejected, 'leads'), first, 'a call without a verdict is retried with its key');
+  keys.ended({ state: 'error' });
+  assert.equal(keys.keyFor(rejected, 'leads'), first);
+  assert.notEqual(keys.keyFor(rejected, 'planner'), first, 'another destination is another act');
+  const leads = keys.keyFor(rejected, 'leads');
+  keys.ended({ state: 'refused', code: 'lead_cap_reached' });
+  assert.notEqual(keys.keyFor(rejected, 'leads'), leads, 'after a refusal the next press is a new act');
+  // The chain posts the send-back with the key it is given, asked only after the reject is done.
+  const asked = [];
+  const { seen, run, deps } = chainDeps({ 'ticket.reject': { state: 'done' }, 'ticket.rework': { state: 'done' } });
+  await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'leads', confirmation: { title: 't', lines: [] },
+    sendBackKey: () => { asked.push(seen.length); return KEY; } }, deps, run);
+  assert.deepEqual(asked, [2], 'the key is made once the reject has run');
+  assert.equal(seen.at(-1).key, KEY);
+});
+
+// ---- route level: the real server, a stub `scripts/nogg` ----
+
+const assets = loadAssets(join(CONSOLE_DIR, 'web'));
+const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };
+const envelope = (data) => JSON.stringify({ api_version: 1, generated_at: '2026-12-11T09:30:00Z', data });
+
+async function startConsole(stub = {}) {
+  const made = makeRoot(stub);
+  const stateDir = join(made.root, 'state');
+  readOrCreateSecret(stateDir);
+  const nogg = createNoggClient({ root: made.root, env: { ...stubEnv(), CONSOLE_TEST_STATE_DIR: stateDir } });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, sessionCheck: fixedSession, deps: { nogg, stateDir } });
+  const bound = await server.listen();
+  cleanups.push(async () => {
+    await server.close();
+    made.remove();
+  });
+  const host = `127.0.0.1:${bound.port}`;
+  const call = (method, path, { body: text, headers = {} } = {}) => send({ port: bound.port, method, path, body: text,
+    headers: { Host: host, ...(text !== undefined ? { Origin: `http://${host}`, 'Content-Type': 'application/json' } : {}), ...headers } });
+  const token = async () => JSON.parse((await call('GET', '/api/v1/csrf')).body).token;
+  const post = (doc, headers) => call('POST', '/api/v1/actions/ticket.rework', { body: JSON.stringify(doc), headers });
+  const ticketCalls = () => made.calls().filter((line) => line.startsWith('ticket '));
+  const settle = async (id) => {
+    for (let i = 0; i < 400; i += 1) {
+      const answer = JSON.parse((await call('GET', `/api/v1/actions/${id}`)).body).action;
+      if (answer.state !== 'running') return answer;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    throw new Error('the action did not end');
+  };
+  return { call, token, post, ticketCalls, settle };
+}
+
+test('A rework without a CSRF token or from another site is refused', async () => {
+  const { token, post, call, ticketCalls } = await startConsole();
+  const valid = await token();
+  const doc = { ticket: 'SPEC-ab12', idempotency_key: KEY };
+  for (const headers of [{}, { 'X-Nogg-Csrf': `${valid}x` }]) {
+    const answer = await post(doc, headers);
+    assert.equal(answer.status, 403, JSON.stringify(headers));
+    assert.equal(JSON.parse(answer.body).error.code, 'csrf_required');
+  }
+  const crossSite = await call('POST', '/api/v1/actions/ticket.rework', { body: JSON.stringify(doc),
+    headers: { Origin: 'https://evil.example', 'X-Nogg-Csrf': valid } });
+  assert.equal(crossSite.status, 403);
+  assert.deepEqual(ticketCalls(), [], 'no process starts');
+});
+
+test('A double press of Back to Leads runs nogg ticket rework once', async () => {
+  const { token, post, ticketCalls, settle } = await startConsole({
+    'ticket rework': { stdout: envelope({ outcome: 'launched', ticket: 'SPEC-ab12', rework: 'SPEC-rw01', created: true,
+      session: 'lead-rw', launched: [{ bead: 'SPEC-rw01', session: 'lead-rw', kickoff: 'sent' }] }) } });
+  const headers = { 'X-Nogg-Csrf': await token() };
+  const doc = { ticket: 'SPEC-ab12', idempotency_key: KEY };
+  const [first, second] = await Promise.all([post(doc, headers), post(doc, headers)]);
+  const id = JSON.parse(first.body).action.id;
+  assert.equal(JSON.parse(second.body).action.id, id, 'the second press is the same action');
+  const ended = await settle(id);
+  assert.deepEqual([ended.state, ended.launched], ['done', ['lead-rw']]);
+  const calls = ticketCalls();
+  assert.equal(calls.length, 1, 'one nogg ticket rework, so one Lead at most');
+  assert.match(calls[0], /^ticket rework SPEC-ab12 --grant [0-9a-f]{32}$/);
 });

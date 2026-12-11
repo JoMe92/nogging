@@ -492,14 +492,17 @@ def _rework_held(facts: ReworkFacts, effects: ReworkEffects, redact: Callable[[s
     if result.code == ct.USAGE_DENIED_EXIT:
         if created:
             noted(f"{lead_note}; no Lead started: the usage gate refused the launch")
+        # Fixed text: the launch's own output can name paths, agents or a Bead's text, so none of it
+        # reaches the browser; only the reset time, matched as a timestamp, is passed on.
         found = ct.RESET.search(result.output or "")
-        raise Refused("usage_denied", ct._excerpt(result.output, redact) or "the usage gate refused the launch",
+        raise Refused("usage_denied", f"the usage gate refused the Lead's launch; rework Bead {rework} waits",
                       **base, **({"reset": found.group(1)} if found else {}))
     name_match = ct.LAUNCHED.search(result.output or "")
     if result.code != 0 or name_match is None:
         if created:
             noted(f"{lead_note}; no Lead started: the launch failed")
-        raise Refused("launch_failed", ct._excerpt(result.output, redact) or "nogg session launch failed", **base)
+        raise Refused("launch_failed", f"nogg session launch did not start a Lead (exit {result.code}); "
+                      f"rework Bead {rework} waits", **base)
     name = name_match.group(1)
     message = ct.rework_kickoff_text(effects.default_kickoff(rework, change), ticket, change, rework)
     kicked = bool(effects.kickoff(name, message))

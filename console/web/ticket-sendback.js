@@ -12,6 +12,7 @@ import { accessLine, lockLine, planningRoute, roleRoute } from './ticket-plan.js
 import { leadAccessLine, progressRows, roomLeft } from './ticket-release.js';
 import { rejectConfirmation, reviewProgress } from './ticket-review.js';
 import { confirmationText } from './actions.js';
+import { createKeys } from './ticket-create.js';
 
 /** The stage at which the send-back controls stay on the ticket. */
 export const SENDBACK_STAGE = 'rejected';
@@ -63,6 +64,27 @@ export function reworkIds(ticket) {
     for (const id of asArray(asObject(round).rework)) if (typeof id === 'string' && ID.test(id)) ids.add(id);
   }
   return ids;
+}
+
+/**
+ * The idempotency keys of the send-backs. A press of one send-back (its ticket, destination and
+ * rejection round) keeps its key until that action reaches a verdict (`done` or `refused`), so a
+ * repeated or retried post (a double press, a lost answer, a `failed` call) is the same action to
+ * the Console and starts nothing twice. After a verdict the next press is a new act with a new key:
+ * a rework refused for a full cap runs again once a Lead has ended.
+ * @param {() => string} randomUUID
+ */
+export function createSendBackKeys(randomUUID) {
+  const keys = createKeys(randomUUID);
+  return {
+    keyFor(ticket, destination) {
+      const rounds = asArray(asObject(ticket?.review).rounds);
+      return keys.keyFor({ ticket: String(ticket?.id ?? ''), destination, round: rounds.length });
+    },
+    ended(action) {
+      if (action?.state === 'done' || action?.state === 'refused') keys.done();
+    },
+  };
 }
 
 /**
@@ -124,15 +146,18 @@ export function sendBackConfirmation(destination, ticket, board, routing, liveSt
 }
 
 /**
- * Ask once, then post the reject and, only once it is done, the chosen send-back.
+ * Ask once, then post the reject and, only once it is done, the chosen send-back. `key` is the
+ * reject's idempotency key and `sendBackKey()` makes the send-back's, asked only once the reject is
+ * done (the review round it belongs to then exists).
  * @param {{ticket: string, note: string, destination: string, key?: string | null,
- *          confirmation: {title: string, lines: string[]}}} request
+ *          sendBackKey?: () => string | null, confirmation: {title: string, lines: string[]}}} request
  * @param {import('./actions.js').ActionDeps} deps
  * @param {Function} run runAction
  * @param {(step: 'reject' | 'sendBack', action: object) => void} [progress]
  * @returns {Promise<{reject: object, sendBack: object | null}>}
  */
-export async function rejectThenSendBack({ ticket, note, destination, key = null, confirmation }, deps, run, progress = () => {}) {
+export async function rejectThenSendBack({ ticket, note, destination, key = null, sendBackKey = () => null, confirmation }, deps, run,
+  progress = () => {}) {
   if (!deps.confirm(confirmationText(confirmation.title, confirmation.lines))) {
     return { reject: { state: 'cancelled' }, sendBack: null };
   }
@@ -140,7 +165,7 @@ export async function rejectThenSendBack({ ticket, note, destination, key = null
   const reject = await run({ name: 'ticket.reject', ticket, fields: { note }, key, confirm: false }, step('reject'));
   const chosen = destinationOf(destination);
   if (reject.state !== 'done' || !chosen.action) return { reject, sendBack: null };
-  const sendBack = await run({ name: chosen.action, ticket, confirm: false }, step('sendBack'));
+  const sendBack = await run({ name: chosen.action, ticket, key: sendBackKey(), confirm: false }, step('sendBack'));
   return { reject, sendBack };
 }
 

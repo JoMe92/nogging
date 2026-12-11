@@ -567,6 +567,7 @@ class ReworkTests(unittest.TestCase):
         error, rec = self.refused("usage_denied", rejected_world(), rec=rec)
         self.assertEqual(rec.kinds(), ["create", "record", "launch", "note"])
         self.assertEqual((error.extra["rework"], error.extra["reset"]), ("SPEC-rw01", "2026-12-11T12:00:00Z"))
+        self.assertEqual(error.message, "the usage gate refused the Lead's launch; rework Bead SPEC-rw01 waits")
         # The second press after the denial: no second Bead, one Lead.
         listed = [{**rejected_round(), "rework": ["SPEC-rw01"]}]
         data, rec = self.rework(rejected_world(rounds=listed, members=[rework_bead()]))
@@ -606,9 +607,11 @@ class ReworkTests(unittest.TestCase):
         self.assertEqual(rec.calls, [])
 
     def test_a_failed_launch_and_a_lost_kickoff(self):
-        rec = ReworkRecorder(code=1, output="tmux exploded\n")
+        rec = ReworkRecorder(code=1, output="tmux exploded in /home/someone/.secret\n")
         error, rec = self.refused("launch_failed", rejected_world(), rec=rec)
         self.assertEqual(error.extra["rework"], "SPEC-rw01")
+        # Fixed text with the exit code: nothing of the launch's own output reaches the answer.
+        self.assertEqual(error.message, "nogg session launch did not start a Lead (exit 1); rework Bead SPEC-rw01 waits")
         data, rec = self.rework(rejected_world(), rec=ReworkRecorder(kicked=False))
         self.assertEqual(data["launched"][0]["kickoff"], "failed")
         self.assertIn("Claim Bead SPEC-rw01", data["launched"][0]["kickoff_message"])

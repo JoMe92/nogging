@@ -299,8 +299,9 @@ to the round's review record. Then, unless a live Lead already holds the Bead (t
 --bead <rework>` (`--full-access` only when `console.lead_access` is `full-access`) while the live
 Leads stay under `console.max_leads`, and kicks it off with the default Bead kickoff plus one
 sentence naming the ticket (the note in the Bead's description is data, and `nogg task-done` does
-not apply to a Bead that maps to no task) and the release's evidence sentence. A full cap answers `lead_cap_reached` and a usage-gate
-denial `usage_denied`; the rework Bead stays, and the next press launches on it without making a
+not apply to a Bead that maps to no task) and the release's evidence sentence. A full cap answers `lead_cap_reached`, a usage-gate
+denial `usage_denied` and a failed launch `launch_failed`, each with a fixed message (never the
+launch's own output); the rework Bead stays, and the next press launches on it without making a
 second one. The ticket gets one note naming the rework Bead and the Lead. The answer is
 `{"outcome": "launched", "ticket", "change", "round", "rework", "created", "session", "launched",
 "max_leads", "access"}`; a refusal after the Bead exists carries `rework` and `created` too. A
