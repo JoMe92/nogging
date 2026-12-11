@@ -16,6 +16,7 @@ and GitHub Releases for that history.
   `#/agents` still opens Routing; the navigation is Overview, Board, Roadmap, Settings. A model or
   effort a project overrides is marked "project, table: ..."; Defaults shows the default harness
   and backend, the Lead cap and the Lead access with where each is set. (SPEC-u57p)
+
 ### Added
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
