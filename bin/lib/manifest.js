@@ -20,6 +20,7 @@ module.exports = {
     'scripts/nogg_usage_zai.py',
     'scripts/lib/session_backend.py',
     'scripts/lib/agent_routing.py',
+    'scripts/lib/tier_overrides.py',
     'scripts/lib/console_api.py',
     'scripts/lib/console_api_watch.py',
     'scripts/lib/console_api_detail.py',

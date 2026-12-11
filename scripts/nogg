@@ -4152,10 +4152,11 @@ def reject_effort(spec, origin):
         raise RuntimeError(
             f"{origin}: effort is Claude-only; launch refused")
 def select_session_model(cli_model, spec, tier_model=None):
-    """Model precedence: explicit `--model`, then the `--tier` table model,
-    then the profile `model`, then the runtime's native default (`None`).
+    """Model precedence: explicit `--model`, then the `--tier` model (the
+    project override, else the table's), then the profile `model`, then the runtime's native default (`None`).
     Returns `(model, source)` with source `launch`, `profile` or
-    `runtime-default`; a tier-derived model is a launch-time selection."""
+    `runtime-default`; a tier-derived model (a project `tier_overrides` model,
+    else the table's) is a launch-time selection."""
     if cli_model is not None:
         return validate_model_name(cli_model, "--model"), "launch"
     if tier_model is not None:
@@ -4273,45 +4274,18 @@ def load_model_selection(path=None):
         raise RuntimeError(f"model-selection table {path} is invalid:\n  "
                            + "\n  ".join(errors) + f"\n{remedy}")
     return table
+def tier_overrides_module():
+    """Import the pure tier-override rules, with the shipped scripts/lib importable."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import tier_overrides
+    return tier_overrides
 def tier_overrides_errors(block):
-    """Validate project tier effort overrides, naming each invalid key."""
-    errors = []
-    where = "tier_overrides"
-    if not isinstance(block, dict):
-        return [f"{where}: must be an object"]
-    for tier in sorted(block):
-        if tier not in MODEL_SELECTION_TIERS:
-            errors.append(f"{where}: unknown tier {tier!r}; choose one of "
-                          f"{', '.join(MODEL_SELECTION_TIERS)}")
-            continue
-        agents = block[tier]
-        tier_where = f"{where}.{tier}"
-        if not isinstance(agents, dict):
-            errors.append(f"{tier_where}: must be an object")
-            continue
-        for agent in sorted(agents):
-            agent_where = f"{tier_where}.{agent}"
-            if agent not in ("claude", "codex"):
-                if agent == "antigravity":
-                    errors.append(f"{agent_where}: effort is not allowed; Antigravity carries "
-                                  "effort in its model name")
-                else:
-                    errors.append(f"{tier_where}: unknown agent {agent!r}; choose claude or codex")
-                continue
-            value = agents[agent]
-            if not isinstance(value, dict):
-                errors.append(f"{agent_where}: must be an object")
-                continue
-            for key in sorted(set(value) - {"effort"}):
-                errors.append(f"{agent_where}: unknown key {key!r}")
-            if "effort" not in value:
-                errors.append(f"{agent_where}: missing key 'effort'")
-                continue
-            effort = value["effort"]
-            allowed = MODEL_SELECTION_EFFORTS[agent]
-            if not isinstance(effort, str) or effort not in allowed:
-                errors.append(f"{agent_where}.effort: {effort!r} is not one of {', '.join(allowed)}")
-    return errors
+    """Validate project tier overrides (`model`, `effort` or both per tier and
+    agent), naming each invalid key."""
+    return tier_overrides_module().override_errors(
+        block, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
 
 def model_selection_entry(table, agent, tier, overrides=None):
     """One validated lookup as {agent, tier, model, effort}; `agy` is an alias
@@ -4324,15 +4298,17 @@ def model_selection_entry(table, agent, tier, overrides=None):
         raise RuntimeError(f"unknown tier {tier!r}; choose one of {', '.join(MODEL_SELECTION_TIERS)}")
     entry = table["agents"][agent][tier]
     table_effort = entry.get("effort")
-    effort = table_effort
-    effort_source = None if agent == "antigravity" else "table"
-    if agent in ("claude", "codex"):
-        override = (overrides or {}).get(tier, {}).get(agent, {}).get("effort")
-        if override is not None:
-            effort = override
-            effort_source = "project"
-    return {"agent": agent, "tier": tier, "model": entry["model"], "effort": effort,
-            "effort_source": effort_source, "table_effort": table_effort}
+    if agent not in ("claude", "codex"):
+        return {"agent": agent, "tier": tier, "model": entry["model"], "model_source": "table",
+                "table_model": None, "effort": table_effort, "effort_source": None,
+                "table_effort": table_effort}
+    applied = tier_overrides_module().apply_override(
+        entry, tier_overrides_module().override_for(overrides, tier, agent))
+    return {"agent": agent, "tier": tier, "model": applied["model"],
+            "model_source": applied["model_source"],
+            "table_model": applied["table_model"] if applied["model_source"] == "project" else None,
+            "effort": applied["effort"], "effort_source": applied["effort_source"],
+            "table_effort": applied["table_effort"]}
 def model_routes(agent, tier):
     """Routing entries that override `agent` at `tier` with their own `models`
     selection, for the `models` cross-reference. A missing or invalid routing file
@@ -4366,8 +4342,8 @@ def models_cmd(action, agent, tier, as_json, path=None):
         print(f"model-selection table {location} is valid "
               f"(table_version {table['table_version']}, {len(MODEL_SELECTION_TIERS)} tiers x "
               f"{len(MODEL_SELECTION_AGENTS)} agents, "
-              f"{sum(len(v) for v in overrides.values())} tier override"
-              f"{'s' if sum(len(v) for v in overrides.values()) != 1 else ''})")
+              f"{tier_overrides_module().override_count(overrides)} tier override"
+              f"{'s' if tier_overrides_module().override_count(overrides) != 1 else ''})")
         return
     agents = [agent] if agent else list(MODEL_SELECTION_AGENTS)
     tiers = [tier] if tier else list(MODEL_SELECTION_TIERS)
@@ -4391,7 +4367,10 @@ def models_cmd(action, agent, tier, as_json, path=None):
         effort = f" effort={e['effort']}" if e["effort"] else ""
         if e["effort_source"] == "project":
             effort += f" (project; table {e['table_effort']})"
-        print(f"{e['tier']:<9} {e['agent']:<12} model={e['model']}{effort}")
+        model = e["model"]
+        if e["model_source"] == "project":
+            model += f" (project; table {e['table_model']})"
+        print(f"{e['tier']:<9} {e['agent']:<12} model={model}{effort}")
     for route in (routes if agent and tier else ()):
         print(f"  route {route['role']}#{route['index']} overrides {agent} {tier}: "
               f"model={route['model'] or '(table)'} effort={route['effort'] or '(table)'} "
@@ -4757,8 +4736,8 @@ def model_selection_notes():
     unavailable source is reported as unavailable, not as drift. Claude entries
     are only format-checked (by the loader); Claude has no list command.
     Project `tier_overrides` add two NOTEs (a malformed block, an override equal
-    to the table's effort) and never touch the drift findings: an override
-    cannot change a model."""
+    to the table's value) and never touch the drift findings, which are computed
+    from the table."""
     overrides = CFG.get("tier_overrides", {})
     override_errors = tier_overrides_errors(overrides)
     notes = []
@@ -4773,10 +4752,11 @@ def model_selection_notes():
     if not override_errors:
         for tier in MODEL_SELECTION_TIERS:
             for agent in ("claude", "codex"):
-                effort = overrides.get(tier, {}).get(agent, {}).get("effort")
-                if effort is not None and effort == table["agents"][agent][tier].get("effort"):
-                    notes.append(f"model-selection: tier_overrides.{tier}.{agent}.effort {effort} "
-                                 "equals the installed table's effort; it can be removed")
+                for key in ("model", "effort"):
+                    value = overrides.get(tier, {}).get(agent, {}).get(key)
+                    if value is not None and value == table["agents"][agent][tier].get(key):
+                        notes.append(f"model-selection: tier_overrides.{tier}.{agent}.{key} {value} "
+                                     f"equals the installed table's {key}; it can be removed")
     if table["table_version"] < PACKAGED_MODEL_SELECTION_TABLE_VERSION:
         notes.append(f"model-selection: installed table_version {table['table_version']} is older "
                      f"than the packaged {PACKAGED_MODEL_SELECTION_TABLE_VERSION}; review "
@@ -4818,9 +4798,9 @@ def resume_restores_selection(agent, resume):
     return bool(resume) and agent in ("claude", "antigravity")
 def resolve_launch_tier(tier, agent, resume=None, routed=False):
     """Resolve `session launch --tier` for an already resolved agent, before any
-    side effect. Returns `{tier, model, effort, effort_source, table_effort}`
-    (`effort` is the effective one: a project `tier_overrides` entry, else the
-    table's); refuses (with a remedy) an unknown tier, a missing or invalid
+    side effect. Returns `{tier, model, model_tier_source, effort,
+    effort_source, table_effort}` (`model` and `effort` are the effective ones:
+    a project `tier_overrides` entry, else the table's, each with its source); refuses (with a remedy) an unknown tier, a missing or invalid
     table, a malformed `tier_overrides` block, and an agent without entries
     (Pi) unless the launch is `routed` to an entry for it, which records the
     tier with no table lookup. An exact Claude/Antigravity resume keeps the
@@ -4829,8 +4809,8 @@ def resolve_launch_tier(tier, agent, resume=None, routed=False):
     require_launch_tier(tier)
     if agent not in MODEL_SELECTION_AGENTS:
         if routed:
-            return {"tier": tier, "model": None, "effort": None, "effort_source": None,
-                    "table_effort": None}
+            return {"tier": tier, "model": None, "model_tier_source": None, "effort": None,
+                    "effort_source": None, "table_effort": None}
         raise RuntimeError(f"--tier is not supported for agent {agent!r}: the model-selection table "
                            f"has no {agent} entries (its model namespace is provider-dependent); "
                            "drop --tier and select the model with --model or the launch profile, "
@@ -4853,14 +4833,19 @@ def resolve_launch_tier(tier, agent, resume=None, routed=False):
         effort = rec.get("selection_tier_effort")
         # Records predating the source field were table-derived.
         source = (rec.get("selection_tier_effort_source") or "table") if effort is not None else None
+        # Records predating the model source were table-derived.
+        model_source = (rec.get("selection_tier_model_source") or "table"
+                        if rec.get("requested_model") is not None else None)
         selection = {"tier": tier, "model": rec.get("requested_model"),
+                     "model_tier_source": model_source,
                      "effort": effort, "effort_source": source, "table_effort": None}
         if rec.get("model_source") == "route":
             selection["model_source"] = "route"
         return selection
     table, overrides = launch_tier_sources(tier)
     entry = model_selection_entry(table, agent, tier, overrides)
-    return {"tier": tier, "model": entry["model"], "effort": entry["effort"],
+    return {"tier": tier, "model": entry["model"], "model_tier_source": entry["model_source"],
+            "effort": entry["effort"],
             "effort_source": entry["effort_source"], "table_effort": entry["table_effort"]}
 CODEX_SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 CODEX_APPROVAL_POLICIES = ("on-request", "never")
@@ -7722,6 +7707,7 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
             name, spec, None, None, tier_selection)
         return {"model": chosen_model, "model_source": model_source,
                 "effort": chosen_effort, "effort_source": effort_source,
+                "tier_model_source": tier_selection and tier_selection["model_tier_source"],
                 "tier_effort": tier_selection and tier_selection["effort"],
                 "tier_effort_source": tier_selection and tier_selection["effort_source"]}
     def usage(entry, selection):
@@ -7770,7 +7756,9 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
     return {"agent": chosen["agent"], "backend": chosen["backend"], "block": block,
             "selection": selection, "gate": chosen["usage"]["gate"], "bead": (records, grants),
             "tier_selection": None if tier is None else {
-                "tier": tier, "model": selection["model"], "effort": selection["tier_effort"],
+                "tier": tier, "model": selection["model"],
+                "model_tier_source": selection["tier_model_source"],
+                "effort": selection["tier_effort"],
                 "effort_source": selection["tier_effort_source"], "table_effort": None}}
 def routing_line(block):
     """The one `routing=` line of a launch, for the orchestrator's Bead note."""
@@ -7909,6 +7897,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
             agent, launch_spec, model, effort, tier_selection)
     tier_effort = tier_selection and tier_selection["effort"]
     tier_effort_source = tier_selection and tier_selection["effort_source"]
+    tier_model_source = tier_selection and tier_selection["model_tier_source"]
     if agent == "codex" and resume is not None:
         codex_sandbox = "read-only" if read_only else codex_spec["sandbox"]
         validate_codex_resume_options(
@@ -8156,6 +8145,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
         # it is a tier_overrides entry, `table` otherwise; null without a tier and
         # for an agent without table efforts (Antigravity, Pi).
         "selection_tier_effort_source": tier_effort_source,
+        # Where the tier model came from: `project` for a tier_overrides entry,
+        # `table` otherwise, `route` when a routing entry supplied it; null
+        # without a tier or a tier model (Pi).
+        "selection_tier_model_source": tier_model_source,
         "usage_gate": usage_gate,
         "session_pid": None, "session_pid_start": None,
         # Usage attribution snapshot (session-token-usage-tracking): each launch,
@@ -8259,6 +8252,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     print(f"  attach: {' '.join(selected_backend.attach_argv(record['backend_ref']))}  (or: nogg session attach {name})")
     if tier_selection:
         print(f"  tier={tier_selection['tier']} model={selected_model}"
+              + (" (project)" if tier_model_source == "project" and model is None else "")
               + (f" effort={reasoning_effort}" if agent in ("codex", "claude") and reasoning_effort else ""))
     if route:
         print(f"  {routing_line(route['block'])}")
