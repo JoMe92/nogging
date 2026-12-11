@@ -67,6 +67,13 @@ and GitHub Releases for that history.
   --tier standard`. Without a routing file nothing changes.
 ### Added
 
+- The Console opens on a Cockpit. Its "Today" page (`#/`, `#/cockpit`) lists everything that waits for
+  the Product Owner, act-now items first and each linked to where it is handled: sessions waiting for
+  input or blocked, plans and results waiting on a ticket, blocking discoveries, blocked Beads,
+  unsigned acceptance reports and a diverged `develop`. The navigation shows the number of act-now
+  items. It is read-only, backed by the new `nogg api attention`. The Overview moves, unchanged, to
+  `#/overview`. (SPEC-bjpv)
+
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
   `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
   `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production
