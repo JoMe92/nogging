@@ -10,6 +10,7 @@ export const TICKETS_MS = 30_000;
 export const ROADMAP_MS = 60_000;
 export const ATTENTION_MS = 30_000;
 export const DELIVERY_MS = 60_000;
+export const DISCOVERIES_MS = 60_000;
 export const IDLE_MS = 5 * 60_000;
 
 /**
@@ -118,6 +119,8 @@ export const createRoadmapSource = (options) => createRefresher({ ...options, ve
 export const createAttentionSource = (options) => createRefresher({ ...options, verb: 'attention', intervalMs: options.intervalMs ?? ATTENTION_MS });
 /** The Delivery page (Decision 7): one read every 60 s, which is also the cache's lifetime. */
 export const createDeliverySource = (options) => createRefresher({ ...options, verb: 'delivery', intervalMs: options.intervalMs ?? DELIVERY_MS });
+/** The pending discoveries of the Cockpit (console-observability Decision 2): one read every 60 s. */
+export const createDiscoveriesSource = (options) => createRefresher({ ...options, verb: 'discoveries', intervalMs: options.intervalMs ?? DISCOVERIES_MS });
 
 /**
  * The client the "Needs you" refresher reads through. `ci-failing` is read from the delivery
@@ -141,17 +144,18 @@ const created = new WeakMap();
  * per nogg client, made on first use. Their timers are unreferenced, so they never hold the
  * process open.
  * @returns {{tickets: ReturnType<typeof createRefresher> | null, roadmap: ReturnType<typeof createRefresher> | null,
- *            attention: ReturnType<typeof createRefresher> | null,
+ *            attention: ReturnType<typeof createRefresher> | null, discoveries: ReturnType<typeof createRefresher> | null,
  *            delivery: ReturnType<typeof createRefresher> | null}}
  */
 export function sourcesOf(deps) {
-  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.deliverySource) {
+  if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.deliverySource || deps.discoveriesSource) {
     return {
       tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null,
       attention: deps.attentionSource ?? null, delivery: deps.deliverySource ?? null,
+      discoveries: deps.discoveriesSource ?? null,
     };
   }
-  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null };
+  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null, discoveries: null };
   let set = created.get(deps.nogg);
   if (!set) {
     const delivery = createDeliverySource({ nogg: deps.nogg });
@@ -160,6 +164,7 @@ export function sourcesOf(deps) {
       roadmap: createRoadmapSource({ nogg: deps.nogg }),
       attention: createAttentionSource({ nogg: attentionClient(deps.nogg, delivery) }),
       delivery,
+      discoveries: createDiscoveriesSource({ nogg: deps.nogg }),
     };
     created.set(deps.nogg, set);
   }

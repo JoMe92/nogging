@@ -21,7 +21,8 @@
         "default_backend",
         "roles",
         "models",
-        "sessions"
+        "sessions",
+        "pending_settings"
       ],
       "properties": {
         "routing_file": {
@@ -152,6 +153,66 @@
                 ]
               },
               "profile_label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "pending_settings": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "tier",
+              "agent",
+              "model",
+              "effort",
+              "status",
+              "lead"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "tier": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "agent": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "effort": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lead": {
                 "type": [
                   "string",
                   "null"

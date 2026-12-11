@@ -71,6 +71,26 @@
                 "items": {
                   "$ref": "#/$defs/task"
                 }
+              },
+              "ready": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "in_work": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "blocked": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "closed": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "additionalProperties": false
@@ -94,6 +114,52 @@
             },
             "additionalProperties": false
           }
+        },
+        "flow": {
+          "type": "object",
+          "required": [
+            "stages",
+            "closed_7d",
+            "oldest_in_progress"
+          ],
+          "properties": {
+            "stages": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "closed_7d": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "oldest_in_progress": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "age_hours"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "age_hours": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -181,6 +247,15 @@
               "type": "null"
             }
           ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false

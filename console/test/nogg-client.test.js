@@ -27,6 +27,14 @@ test('the Cockpit reads `nogg api attention`, a read verb of the api word only',
   assert.deepEqual(calls(), ['api attention'], 'the write call refuses it before any process');
 });
 
+test('the Cockpit reads `nogg api discoveries`, a read verb of the api word only', async () => {
+  const { nogg, calls } = client({ discoveries: { stdout: doc({ data: { items: [], total: 0, counts: { blocked: 0, open: 0, closed: 0 } } }) } });
+  assert.deepEqual(await nogg.call('discoveries'), { items: [], total: 0, counts: { blocked: 0, open: 0, closed: 0 } });
+  assert.deepEqual(calls(), ['api discoveries']);
+  await assert.rejects(nogg.ticket('discoveries'), { code: 'not_allowed' });
+  assert.deepEqual(calls(), ['api discoveries'], 'the write call refuses it before any process');
+});
+
 test('an argument stays one argument: no shell', async () => {
   const { nogg, calls } = client({ session: { stdout: doc({ data: {} }) } });
   await nogg.call('session', ['a b; touch pwned $(id)']);

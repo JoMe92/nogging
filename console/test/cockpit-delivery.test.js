@@ -38,7 +38,7 @@ const withSection = (name, section) => {
 test('Delivery is a landed sub-page of the Cockpit', () => {
   assert.deepEqual(COCKPIT_PAGES.find((entry) => entry.page === 'delivery'), { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' });
   assert.deepEqual(parseRoute('#/cockpit/delivery'), { view: 'cockpit', params: { page: 'delivery' } });
-  for (const hash of ['#/cockpit/discoveries', '#/cockpit/release', '#/cockpit/delivery/x', '#/cockpit/Delivery']) assert.equal(parseRoute(hash).view, 'not-found', hash);
+  for (const hash of ['#/cockpit/release', '#/cockpit/delivery/x', '#/cockpit/Delivery']) assert.equal(parseRoute(hash).view, 'not-found', hash);
 });
 
 // ---- the model ----------------------------------------------------------------------------------

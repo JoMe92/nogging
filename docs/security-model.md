@@ -530,13 +530,13 @@ Console may serve actions.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
-`ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+`ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`, `ticket.settings`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
-| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework` | `ticket link <id>` |
+| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework`, `ticket settings` | `ticket link <id>` |
 |---|---|---|
 | `operator` (login terminal) | allowed | allowed |
 | `unknown` (for example the Console service) | only with a valid grant for that act | refused |
@@ -652,6 +652,30 @@ description, which any agent with `bd` already has; the Bead must also carry the
 `openspec:followup` and `nogg:rework`, the Console's confirmation names an existing rework Bead
 and its title before a Lead starts on it, a rework holds the ticket's plan and verdict locks so it
 never overlaps a revision planner or a verdict, and the launched Bead is in the answer, the audit line and the ticket's note.
+
+**Requesting a settings change** (`ticket.settings`, see
+[Console](console.md#changing-a-setting)). The Console never writes `.nogging/config.json`: a
+model or effort change for one tier and harness becomes one Bead labelled `nogg:settings`, and the
+config changes only when a Lead's pull request that edits that one key is reviewed and merged, so
+a settings change has the same review and history as code. The body takes only `tier`, `agent`,
+`model`, `effort` and `start_lead`; they travel only in the grant, and `nogg ticket settings`
+checks them again against the `tier_overrides` rules (`bad_setting`): a model name is a letter or
+digit followed only by letters, digits and `. _ : / @ + -`, so no space, quote, backtick,
+backslash, `$`, `;`, control character or leading `-` reaches a title, an argument or a
+description, and Antigravity and Pi are refused. A `bad_setting` names the field and the rule but
+never the rejected value, and its message passes the shared scrub, so the Console's error body
+echoes no input; the audit line holds no field of the request. The description is fixed text around the checked key and
+value, reaches `bd` only through a private `0600` file, and names no person; the gate is the one
+of every ticket verb (the orchestrator and any session are refused). With "Start a Lead now" the
+verb launches at most one Lead under the release's checkout-wide lock and `console.max_leads`,
+through `nogg session launch` (routing, usage gate, profile), with `--full-access` only when
+`console.lead_access` says so, on tier `routine`. An open settings Bead is reused, and a Lead
+launched on it, only when its description is exactly the verb's fixed text for its own mark; a
+Bead that only looks like a request is a conflict (`settings_pending`), never a task. **Residual,
+stated:** whoever can write Beads can still edit a request's description after its Lead started,
+the same reach as rewriting any Bead a Lead works on; the Lead's change is still a pull request
+that `nogg models check` and review must pass, and the Bead it launched on is in the answer, the
+audit line and the Bead's note.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the

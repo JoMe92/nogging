@@ -16,7 +16,8 @@ echo "ok   - console ticket unit tests"
 # A process that is neither the operator at a login terminal nor a proven session is class
 # `unknown`: without a grant it is refused, and a grant that does not exist is refused too.
 cd "$root"
-for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234" "create --title x" "accept SPEC-ab12" "reject SPEC-ab12" "rework SPEC-ab12"; do
+for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234" "create --title x" "accept SPEC-ab12" "reject SPEC-ab12" "rework SPEC-ab12" \
+    "settings --tier routine --agent claude --effort low"; do
   set +e
   # shellcheck disable=SC2086
   out="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg ticket $args </dev/null)"
@@ -828,3 +829,154 @@ PY
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a rework grant was not used up"; exit 1; }
 )
 echo "ok   - nogg ticket rework: one rework Bead and one Lead, a concurrent call is busy, the cap holds, a repeat launches nothing"
+
+# TASK-CSP-003, medium: `nogg ticket settings --grant <g> --start-lead` in a temporary repository
+# with a stub `bd` that keeps the settings Beads, a stub `session launch|kickoff` and a stub `tmux`
+# that lists the Lead it started. The first grant creates one Bead labelled nogg:settings and
+# launches one Lead; a repeat with a new grant for the same value creates and launches nothing.
+# .nogging/config.json keeps its bytes: only the Lead's pull request changes it.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/csettings.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/bin" "$work/.nogging/state/sessions"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / ".nogging/config.json"
+config = json.loads(path.read_text())
+config.update({"beads_command": "bd", "session_repository_root": sys.argv[1], "session_tmux_command": "tmux",
+               "session_state_dir": ".nogging/state/sessions", "console": {"max_leads": 2},
+               "tier_overrides": {"routine": {"claude": {"effort": "medium"}}}})
+path.write_text(json.dumps(config, indent=2) + "\n")
+PY
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env python3
+import json, os, stat, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write(" ".join(args) + "\n")
+if args[:1] == ["--readonly"]:
+    args = args[2:]
+rows_path = Path(os.environ["STUB_ROWS"])
+rows = json.loads(rows_path.read_text()) if rows_path.exists() else []
+if args[0] == "list":
+    print(json.dumps(rows))
+elif args[0] == "create":
+    get = lambda flag: args[args.index(flag) + 1]
+    body = get("--body-file")
+    assert stat.S_IMODE(os.stat(body).st_mode) == 0o600, "the body file is private"
+    rows.append({"id": "SPEC-st0%d" % (len(rows) + 1), "status": "open", "labels": get("--labels").split(","),
+                 "metadata": json.loads(get("--metadata")), "description": Path(body).read_text()})
+    rows_path.write_text(json.dumps(rows))
+    print(rows[-1]["id"])
+elif args[0] != "update":
+    sys.exit(1)
+STUB
+  cat >"$work/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+for arg in "$@"; do [[ "$arg" == list-sessions ]] && { cat "$STUB_LIVE" 2>/dev/null; exit 0; }; done
+exit 1
+STUB
+  cat >"$work/scripts/nogg" <<'STUB'
+#!/usr/bin/env bash
+printf 'nogg %s\n' "$*" >>"$STUB_LOG"
+case "$1 $2" in
+  "session launch")
+    bead="${6:?}"; name="lead-$(printf '%s' "$bead" | tr 'A-Z' 'a-z')"
+    printf '{"name":"%s","role":"lead","bead_id":"%s","state":"running","backend":"tmux"}\n' "$name" "$bead" \
+      >"$STUB_SESSIONS/$name.json"
+    printf '%s\n' "$name" >>"$STUB_LIVE"
+    printf 'launched %s\n' "$name" ;;
+  "session kickoff") ;;
+  *) exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd" "$work/bin/tmux" "$work/scripts/nogg"
+  git -C "$work" init -q -b develop
+  export STUB_LOG="$work/calls.log" STUB_ROWS="$work/rows.json" STUB_LIVE="$work/live" \
+    STUB_SESSIONS="$work/.nogging/state/sessions" PATH="$work/bin:$PATH" NOGGING_ROOT="$work"
+  cp "$work/.nogging/config.json" "$work/config.before"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants"
+  chmod 700 "$work/.nogging/state/console" "$grants"
+  grant() {
+    python3 - "$grants/$1.json" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.settings", "ticket": None, "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16,
+                         "params": {"tier": "routine", "agent": "claude", "effort": "low", "start_lead": True,
+                                    "key": "0b5c8f4e-1a2b-4c3d-8e9f-0123456789ab"}}).encode())
+os.close(fd)
+PY
+  }
+  request() { (cd "$work" && "$here/nogg" ticket settings --grant "$1" --start-lead </dev/null); }
+  grant 0123456789abcdef0123456789abcdef
+  out="$(request 0123456789abcdef0123456789abcdef)"
+  python3 - "$out" "$STUB_LOG" "$STUB_ROWS" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert (data["outcome"], data["bead"], data["created"], data["session"], data["key"]) == \
+    ("launched", "SPEC-st01", True, "lead-spec-st01", "tier_overrides.routine.claude"), data
+[row] = json.load(open(sys.argv[3]))
+assert row["labels"] == ["nogg:settings"], row
+assert row["metadata"] == {"nogg_settings": {"tier": "routine", "agent": "claude", "model": None, "effort": "low"}}, row
+assert '{"effort": "low"}' in row["description"] and "tier_overrides.routine.claude" in row["description"], row
+calls = open(sys.argv[2]).read().splitlines()
+assert sum(c.startswith("create ") for c in calls) == 1, calls
+assert [c for c in calls if c.startswith("nogg session launch")] == \
+    ["nogg session launch --role lead --bead SPEC-st01 --tier routine"], calls
+assert any(c.startswith("nogg session kickoff lead-spec-st01 --message Claim Bead SPEC-st01") for c in calls), calls
+assert any(c.startswith("update SPEC-st01 --append-notes settings request from the console at ")
+           and c.endswith("--actor nogg-console") for c in calls), calls
+PY
+  : >"$STUB_LOG"
+  grant fedcba9876543210fedcba9876543210
+  out="$(request fedcba9876543210fedcba9876543210)"
+  python3 - "$out" "$STUB_LOG" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert (data["outcome"], data["bead"], data["created"], data["session"], data["launched"]) == \
+    ("running", "SPEC-st01", False, "lead-spec-st01", []), data
+calls = open(sys.argv[2]).read().splitlines()
+assert not any(c.startswith(("create ", "nogg session launch", "update")) for c in calls), calls
+PY
+  # A crafted grant (the Console's body rule would refuse it) with a model outside the name rule:
+  # `bad_setting` naming the field, nothing made, and the answer does not echo the model.
+  python3 - "$grants/22222222222222222222222222222222.json" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.settings", "ticket": None, "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16,
+                         "params": {"tier": "routine", "agent": "claude", "model": "x`$(touch pwned)`;\"",
+                                    "start_lead": False, "key": "0b5c8f4e-1a2b-4c3d-8e9f-0123456789ab"}}).encode())
+os.close(fd)
+PY
+  : >"$STUB_LOG"
+  set +e
+  out="$(cd "$work" && "$here/nogg" ticket settings --grant 22222222222222222222222222222222 </dev/null)"
+  set -e
+  python3 - "$out" "$STUB_LOG" <<'PY'
+import json, sys
+error = json.loads(sys.argv[1])["error"]
+assert (error["code"], error["field"]) == ("bad_setting", "model"), error
+assert "pwned" not in sys.argv[1] and "$(" not in sys.argv[1] and "`" not in sys.argv[1], sys.argv[1]
+assert open(sys.argv[2]).read() == "", "nothing reached Beads or a launch"
+PY
+  cmp -s "$work/config.before" "$work/.nogging/config.json" || { echo "FAIL - .nogging/config.json changed"; exit 1; }
+  [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a settings grant was not used up"; exit 1; }
+)
+echo "ok   - nogg ticket settings: one settings Bead and one Lead, a repeat creates and launches nothing, the config is unchanged"

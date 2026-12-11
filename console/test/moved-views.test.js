@@ -135,3 +135,13 @@ test('The two stylesheets keep layout only and are off the not-yet-moved list', 
   const list = contract.match(/NOT_YET_MOVED = Object\.freeze\(\[([^\]]*)\]/)[1];
   for (const name of ['views/session.css', 'views/settings.css']) assert.ok(!list.includes(name), `${name} has moved`);
 });
+
+test('[SPEC-2ptg] The Routing page returns flat nodes, so append never stringifies a nested array', () => {
+  const nodes = settingsNodes('routing', answer(EXAMPLE.data), NOW);
+  assert.ok(nodes.every((node) => !Array.isArray(node)), 'every node is a node, not an array of nodes');
+  assert.equal(nodes.length, 3, 'freshness line plus the two routing sections');
+  const text = textOf(nodes);
+  assert.ok(!text.includes('[object'), 'no node is stringified');
+  assert.match(text, /Routing order/);
+  assert.match(text, /What each running session uses/);
+});

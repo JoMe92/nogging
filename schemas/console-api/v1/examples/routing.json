@@ -37,7 +37,11 @@
       }
     },
     "sessions": [
-      {"name": "lead-spec-0001", "harness": "codex", "model": "gpt-6-luna", "tier": "standard", "profile_label": "restricted"}
+      {"name": "lead-spec-0001", "harness": "codex", "model": "gpt-6-luna", "tier": "standard", "profile_label": "restricted"},
+      {"name": "lead-spec-0002", "harness": "claude", "model": "claude-haiku-5-5", "tier": "routine", "profile_label": "restricted"}
+    ],
+    "pending_settings": [
+      {"id": "SPEC-0002", "tier": "routine", "agent": "claude", "model": null, "effort": "low", "status": "in_progress", "lead": "lead-spec-0002"}
     ]
   }
 }
