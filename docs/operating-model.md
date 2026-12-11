@@ -262,6 +262,27 @@ why it is fast. The steps:
 readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for
 it and never write for it.
 
+### When a fast-lane Bead outgrows its limits
+
+The limits count production files and changed production lines from the
+branch's merge point with `develop`, plus what is staged. A test file (the path
+rule of the test-integrity check) does not count, so a bug fix and its
+reproducing test fit. Three places apply the same measurement:
+
+- **The commit hook** refuses a commit whose `[<bead-id>]` token names a
+  fast-lane Bead over a limit. Where `bd` cannot be reached it warns and allows
+  the commit.
+- **`nogg test commit` and `nogg test bead`** print the same finding for a
+  fast-lane Bead; they keep their own exit code.
+- **`task-done`** refuses to finish a fast-lane Bead over a limit. This is the
+  backstop, because this repository's hooks path does not run the Nogging hooks.
+
+Each prints `needs-spec`, the counts, the limit and the Lead's next steps: stop
+implementing; add the labels `needs-spec` and `discovery` to the Bead with a
+prose note saying what grew; set the Bead `blocked`; signal
+`./scripts/nogg session signal blocked "needs-spec"`. A planning session then
+triages the task again as lite or full. CI does not repeat the check.
+
 ## Orchestration
 
 The **Orchestration Agent** is a third session persona, above the Planning Agent

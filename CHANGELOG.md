@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
+  `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
+  `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production
+  lines from its merge point with `develop` (test files do not count), `nogg test commit`
+  and `nogg test bead` print the same finding, and `task-done` refuses. The refusal names
+  the counts, the limit and the Lead's steps. The new `nogg fast-lane-check <bead>` is the
+  check the hook calls; with no tracker the hook warns and allows. (SPEC-2cz5)
+
 ## [3.9.0] - 2026-12-11
 
 ### Added
