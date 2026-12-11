@@ -766,6 +766,13 @@ A human ticket is handed to a planner from its detail view. The **Plan** section
 - **Change**: the change the planner linked, whether it is on `develop` yet, and its tasks with
   their Beads.
 
+A routine ticket, one of type `bug`, `chore` or `task` (preparing a release, say), is worked
+without an OpenSpec change. While it has no linked change and no planner has worked on it, the
+**Plan** section says *No change needed for a routine ticket* instead of listing the empty planner
+sessions and change, **Release and progress** and **Results** say there is nothing to release or
+report, and **Hand to planner** stays as a secondary action for a ticket that turns out to need a
+plan. Once a planner has worked on it, it reads like any other ticket.
+
 Pressing **Hand to planner** first reads the board and the routing view and asks you to confirm:
 the role (a planner that reads the ticket, plans it as an OpenSpec change and links the change),
 the routing order for the planning role, the access level (`console.planning_access`: the
