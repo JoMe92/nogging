@@ -57,116 +57,59 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 - If a required sync or push is blocked, stop and report the exact command and error.
 <!-- END BEADS INTEGRATION -->
 
+@AGENTS.md
 
 ## Lead Agent delegation
 
-This section sits **alongside** the managed Beads block above, not inside it, and
-does not change it. It defines how the Lead Agent (the default persona of this
-session — see `docs/operating-model.md` and `AGENTS.md`) uses the specialist
-subagents in `.claude/agents/`.
+This section is Claude-only and sits **alongside** the managed Beads block, not inside it. It
+defines how the Lead Agent (the default persona of this session; see `docs/operating-model.md` and
+the imported `AGENTS.md`) uses the specialists in `.claude/agents/`.
 
-After claiming a Bead with `bd update <id> --claim` and reading its task slice —
-`bd show <id>` gives the `openspec:task:<TASK-ID>` label, and you read only that
-one task line in `openspec/changes/<change>/tasks.md` plus the referenced spec
-excerpt, not the whole `proposal.md` / `design.md` — you decide:
+After claiming a Bead and reading only its task slice (the `openspec:task:<TASK-ID>` label from
+`bd show <id>`, that one task line in `openspec/changes/<change>/tasks.md`, and the referenced spec
+excerpt), you either:
 
-- **Implement it directly** — the default for anything that needs the context you
-  already hold.
-- **Delegate to one specialist via the Task tool** — only for genuinely isolated
-  work: a self-contained backend or frontend slice, a design question, a review
-  pass, a test run. Delegating trivially loses context, so it is the exception,
-  not the reflex.
+- **implement it directly**, the default for anything that needs the context you already hold; or
+- **delegate to one specialist via the Task tool**, only for genuinely isolated work: a
+  self-contained backend or frontend slice, a design question, a review pass or a test run.
 
-When you delegate, pass into the Task-tool prompt: the **Bead ID**, the **task
-slice**, and the **relevant spec excerpt** (plus any `ui-ux-designer` output for a
-frontend slice). The six specialists are `architect` (advisory, also usable by
-the Planning Agent), `ui-ux-designer` (advisory), `backend-engineer`,
-`frontend-engineer`, `code-reviewer` (advisory), and `test-runner`.
+Pass the specialist the **Bead ID**, the **task slice** and the **relevant spec excerpt** (plus any
+`ui-ux-designer` output for a frontend slice). The six specialists are `architect`,
+`ui-ux-designer`, `code-reviewer` (all advisory), `backend-engineer`, `frontend-engineer` and
+`test-runner`. A specialist returns a structured result and nothing else: it never claims, closes
+or re-statuses a Bead, never commits, and never writes `openspec/`.
 
-A specialist returns a structured result and nothing else. It never claims,
-closes, or re-statuses a Bead, never commits, and never writes `openspec/`. On
-the specialist's return **you**:
+On its return **you** validate in the stages of the [test policy](docs/testing-policy.md), commit
+in coherent steps (adding a `Co-authored-by: <persona name> <persona email>` trailer from the
+`personas` key of `.nogging/config.json` for each specialist whose work you incorporated), write the
+evidence note listing every commit SHA, and close the Bead, as hard rules 3 and 4 of `AGENTS.md`
+say. Run a long command as one blocking `Bash` call with a `timeout` that covers it, or with
+`run_in_background`, and never poll it. OpenSpec stays **read-only** for the Lead Agent.
 
-1. validate the work in stages, per the [test policy](docs/testing-policy.md):
-   `./scripts/nogg test changed` while working, `./scripts/nogg test commit`
-   before each commit, and `./scripts/nogg test bead` once per Bead before
-   closing it. The full suite is CI's job (`nogg test full` only for a
-   release, the nightly run or an explicit recorded reason). Weakening a test
-   takes a `Test-Integrity: <reason>` commit trailer and a discovery note. Run a long
-   command as one blocking `Bash` call with a `timeout` that covers it, or with
-   `run_in_background` and wait for the completion notification —
-   `./scripts/nogg run-quiet -- <command>` keeps its output to one line on
-   success — and never poll it;
-2. commit in coherent steps within the configured commit range
-   (`./scripts/nogg task-sizing`), each with a Conventional subject carrying
-   the `[<ID>]` token and the tests for the code it changes, adding a
-   `Co-authored-by: <persona name> <persona email>` trailer naming the
-   specialist whose delegated, incorporated work contributed to the commit
-   (roster in `.nogging/config.json`'s `personas` key — e.g. `Co-authored-by:
-   Nogging Backend Engineer <backend-engineer@nogging.bot>`);
-3. write the evidence note listing every commit SHA —
-   `bd update <id> --append-notes "commits <sha>, <sha>; <evidence>"`;
-4. `bd close <id>`.
+## Claude commands and path rules
 
-If a specialist reports a plan-relevant finding, you record the discovery per
-`AGENTS.md` (`bd update <id> --add-label discovery --append-notes "<prose>"`,
-`--status blocked` if it blocks). OpenSpec stays **read-only** for the Lead
-Agent; an agreed-intent change waits for a planning session.
-
-
-## The Orchestration Agent
-
-Above the Planning Agent and this Lead Agent persona sits the **Orchestration
-Agent** — a separate always-on session (`nogg-orchestrator-<slug>`, kept alive by
-a systemd user service, reachable from a phone via Remote Control), **Claude
-Code only**. Hierarchy: **Product Owner → Orchestration Agent → {Planning,
-Lead} → Specialists**. It is **orchestrate-only by default**: it reads the whole
-state and drives Planning and Lead sessions through `scripts/nogg`, and
-writes no `openspec/` file and no implementation code itself. Its command floor
-and `openspec/` boundary are lifted (the one documented exception, keyed to
-`--role orchestrator`; `session list` / `doctor` show it as `FULL-ACCESS`), so
-the discipline is prompt-borne — see `.nogging/launch-prompts/orchestrator.md`.
-It writes `openspec/` or code only under an explicit
-`/orchestrate takeover {plan|code}` instruction (one task, then back to
-orchestrate-only), and it never signs an acceptance report. Reach and drive it
-with `.claude/commands/orchestrate.md` and `scripts/nogg orchestrator
-{run,status,stop,restart}`. See `docs/operating-model.md` *Orchestration*.
-
-
-## Multi-machine mode
-
-When `.nogging/config.json` sets `"multi_machine": true` (default `false`), a
-`trusted` or orchestrator session — including this Lead Agent session when
-run with `--full-access` — runs `bd dolt pull` once at session start, before
-reading any Beads state, and `bd dolt push` before the session ends if it
-made any Bead write (create, update, claim, close). This keeps Beads state
-synchronized across machines that share one Dolt remote.
-
-`restricted` sessions are unaffected and need no change: they already cannot
-run `bd dolt push`/`pull`, and a `restricted` session's local Bead writes
-land in Dolt history exactly as before — they reach the remote via the same
-machine's next `trusted`/orchestrator session push, which pushes every
-pending local commit, not only its own. `./scripts/nogg doctor` separately
-prints a NOTE (never a failure) when local Dolt is ahead of its configured
-remote. See `docs/failure-recovery.md` for the recovery path if two machines
-write before either has pulled. Full detail: `AGENTS.md` *Multi-machine
-mode*.
-
+The operator commands are `.claude/commands/{plan,discovery-review,sync-now,orchestrate}.md`. Guidance
+that applies to particular paths loads from `.claude/rules/` (`openspec.md`, `tests.md`).
 
 ## Build & Test
 
-_Add your build and test commands here_
-
 ```bash
-# Example:
-# npm install
-# npm test
+./scripts/nogg test changed   # while working: tests for what you changed
+./scripts/nogg test commit    # before each commit
+./scripts/nogg test bead      # once per Bead, before closing it
+scripts/test --only <path>    # one test file, e.g. scripts/session.test.sh
 ```
+
+`nogg test full` is for a release, the nightly run or a recorded reason; CI runs the suite.
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+Nogging is a bash CLI (`scripts/nogg`) that coordinates OpenSpec (intent), Beads (work) and Git
+(implementation) for supervised agent sessions; `console/` holds the web Console. See
+[`docs/architecture.md`](docs/architecture.md).
 
 ## Conventions & Patterns
 
-_Add your project-specific conventions here_
+- Commit subjects are Conventional Commits carrying the Bead token, for example
+  `fix(session): refuse a stale lock [SPEC-abc]`.
+- A planning commit that touches `openspec/` carries a `Nogging-Writer: planning` trailer.

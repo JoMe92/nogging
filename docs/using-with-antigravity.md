@@ -178,3 +178,20 @@ exhausted buckets, so a still-exhausted weekly bucket outlasts the 5h reset.
 The pane adapter reports `idle`, `working`, `needs_input` and `limit` to
 `session list`/`watch`; the limit wording is imported, not observed live.
 Quota percentages are provider estimates for this account, not cost.
+
+## Agent notes
+
+The per-runtime notes that `AGENTS.md` points here for.
+
+`--agent antigravity` (alias `agy`) uses `.agy.toml` profiles and the Python
+`scripts/hooks/agy-guard` PreToolUse hook from `.agents/hooks.json`. Both levels
+retain the command floor and canonical planning-lock OpenSpec boundary.
+Restricted requires verified ask permissions; global always-proceed is refused.
+No filesystem/network isolation is validated; requested sandbox mode refuses.
+Launch prepares trust only for the selected worktree and refuses missing guards
+or failed trust writes. Workflow skills are `.agents/skills/nogging-{plan,discovery-review,sync-now}`.
+Specialists run separately with `scripts/nogg session launch --agent agy
+--role specialist:<type> --bead <id>` on exactly one already-claimed Bead;
+they never claim, re-status, close, commit or write OpenSpec. They return structured
+results and discoveries to the Main Worker. See *Validation limits* above for exact
+resume, lifecycle and pending acceptance/quota limitations.
