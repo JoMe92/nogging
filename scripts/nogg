@@ -6288,6 +6288,25 @@ def console_attention_data(api, records, signals, now_fn):
         return {"ahead": int(ahead), "behind": int(behind)}
     return attention.attention_data(attention.AttentionSources(
         tickets=base, acceptance=acceptance, sync=sync, now=now_fn))
+def console_usage_data(now_fn):
+    """`nogg api usage` (TASK-CKP-003): quota windows and tokens from local observations only. The
+    observation is `nogg usage --agent <a> --json`'s, asked with `probe=False` so neither Pi's
+    Z.ai request nor `agy` is ever started; the tokens are `nogg token-usage report`'s facts,
+    read once for both windows from the local store with a bound inside the verb's 8 seconds."""
+    import console_api_usage as usage_api
+    usage = usage_module()
+    rep = usage_report_module()
+    def stale_after():
+        return usage.gate_config(CFG.get("usage_gate"))["stale_seconds"]
+    loaded = []
+    def token_report(start, end):
+        if not loaded:
+            loaded.append(rep.load_facts(collect_store(), timeout=min(usage_query_timeout(), 6.0)))
+        meta, facts = loaded[0]
+        return rep.report(facts, meta, start, end, "bead", {}, now_fn())
+    return usage_api.usage_data(usage_api.UsageSources(
+        observe=lambda harness: usage_api.observe_local(usage, harness, stale_after()),
+        token_report=token_report, now=now_fn))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -6822,6 +6841,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
             return 1
     elif verb == "attention":
         data = console_attention_data(api, records, signals, now_fn)
+    elif verb == "usage":
+        data = console_usage_data(now_fn)
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -14783,7 +14804,7 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence", "attention"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "usage"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
