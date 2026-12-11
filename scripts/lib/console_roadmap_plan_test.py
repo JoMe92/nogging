@@ -221,5 +221,131 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual(plan.list_conflicts([]), {"version": 0, "conflicts": []})
 
 
+
+def move(change, placement, step, version):
+    return {"change": change, "placement": placement, "step": step, "version": version}
+
+
+class MoveTests(unittest.TestCase):
+    """`nogg ticket roadmap`'s decision (design Decision 4): checked against the Beads and the plan of
+    this moment; an allowed move writes the plan record only, once."""
+
+    def refused(self, beads, names, fields, code):
+        bd = FakeBd()
+        with self.assertRaises(plan.PlanRefused, msg=fields) as caught:
+            plan.move_change(beads, names, fields, bd.writes(), NOW)
+        self.assertEqual(caught.exception.code, code, caught.exception.message)
+        self.assertEqual(bd.calls, [], "a refused move writes nothing")
+        return caught.exception
+
+    def test_two_independent_changes_are_put_in_parallel(self):
+        beads = [task("a1", "a"), task("c1", "c"), record(version=3, steps={"a": 1, "c": 2})]
+        bd = FakeBd()
+        result = plan.move_change(beads, ["a", "c"], move("c", "join", 1, 3), bd.writes(), NOW)
+        self.assertEqual((result["result"], result["step"], result["from_step"], result["version"]), ("moved", 1, 2, 4))
+        self.assertEqual(result["steps"], [{"step": 1, "changes": ["a", "c"]}])
+        self.assertEqual(len(bd.calls), 1, "one Beads update of the plan record, nothing else")
+        kind, identifier, doc = bd.calls[0]
+        self.assertEqual((kind, identifier), ("update", "SPEC-plan"))
+        self.assertEqual(doc, {"version": 4, "steps": {"a": 1, "c": 1}, "conflicts": [], "updated_at": "2026-12-11T12:00:00Z"})
+        self.assertNotIn("a1", json.dumps(bd.calls), "no Bead of a change is written")
+
+    def test_a_move_to_the_same_place_changes_nothing(self):
+        beads = [task("a1", "a"), task("b1", "b"), task("c1", "c"), record(version=4, steps={"a": 1, "b": 1, "c": 2})]
+        for fields in (move("a", "join", 1, 4), move("c", "before", 2, 4), move("c", "after", 2, 4), move("c", "after", 1, 4)):
+            refusal = self.refused(beads, ["a", "b", "c"], fields, "unchanged")
+            self.assertEqual(refusal.document()["version"], 4)
+        # Nothing recorded yet: dropping a change onto the step it is suggested in writes no record either.
+        self.refused([task("a1", "a"), task("b1", "b")], ["a", "b"], move("a", "join", 1, 0), "unchanged")
+
+    def test_a_dependency_forbids_parallel_work(self):
+        beads = [task("SPEC-a1", "a", task_id="TASK-A-001"), task("SPEC-c1", "c", deps=["SPEC-a1"], task_id="TASK-C-001"),
+                 record(version=2, steps={"a": 1, "c": 2})]
+        refusal = self.refused(beads, ["a", "c"], move("c", "join", 1, 2), "must_not_run_in_parallel")
+        for word in ("a", "c", "SPEC-c1", "SPEC-a1", "TASK-C-001", "TASK-A-001"):
+            self.assertIn(word, refusal.message)
+        document = refusal.document()
+        self.assertEqual(document["changes"], ["c", "a"])
+        self.assertEqual((document["evidence"]["bead"], document["evidence"]["waits_on"]), ("SPEC-c1", "SPEC-a1"))
+        # The prerequisite joining its dependent is refused the same way.
+        self.assertEqual(self.refused(beads, ["a", "c"], move("a", "join", 2, 2), "must_not_run_in_parallel").document()["changes"], ["a", "c"])
+
+    def test_a_conflict_forbids_parallel_work(self):
+        beads = [task("a1", "a"), task("b1", "b"),
+                 record(version=5, steps={"a": 1, "b": 2}, conflicts=[{"a": "a", "b": "b", "reason": "both rewrite the router"}])]
+        refusal = self.refused(beads, ["a", "b"], move("b", "join", 1, 5), "must_not_run_in_parallel")
+        self.assertEqual(refusal.document()["reason"], "both rewrite the router")
+        self.assertEqual(refusal.message, "b must not run in parallel with a: both rewrite the router")
+
+    def test_a_prerequisite_cannot_come_later(self):
+        beads = [task("SPEC-a1", "a"), task("SPEC-c1", "c", deps=["SPEC-a1"]), record(version=1, steps={"a": 1, "c": 2})]
+        refusal = self.refused(beads, ["a", "c"], move("c", "before", 1, 1), "would_run_before_prerequisite")
+        self.assertIn("SPEC-c1", refusal.message)
+        self.assertEqual(refusal.document()["changes"], ["c", "a"])
+        # Nor may the prerequisite move after the change that waits on it.
+        self.assertIn("which depends on it", self.refused(beads, ["a", "c"], move("a", "after", 2, 1),
+                                                          "would_run_before_prerequisite").message)
+
+    def test_a_stale_plan_is_refused(self):
+        beads = [task("a1", "a"), task("c1", "c"), record(version=5, steps={"a": 1, "c": 2})]
+        refusal = self.refused(beads, ["a", "c"], move("c", "join", 1, 4), "plan_changed")
+        self.assertEqual(refusal.document()["version"], 5, "the answer names the current version")
+        # A step the current order no longer has is a changed plan too.
+        self.refused(beads, ["a", "c"], move("c", "join", 3, 5), "plan_changed")
+
+    def test_an_unknown_change_is_refused(self):
+        beads = [task("a1", "a"), task("z1", "z", status="closed")]
+        self.assertEqual(self.refused(beads, ["a"], move("z", "join", 1, 0), "unknown_change").document()["change"], "z")
+        self.refused(beads, [], move("a", "join", 1, 0), "unknown_change")
+
+    def test_the_fields_are_checked_strictly_and_never_echoed(self):
+        beads = [task("a1", "a"), task("b1", "b")]
+        for fields in (None, [], move("A", "join", 1, 0), move("a; rm -rf", "join", 1, 0), move("a" * 121, "join", 1, 0),
+                       move("a", "inside", 1, 0), move("a", "join", 0, 0), move("a", "join", True, 0), move("a", "join", 1.5, 0),
+                       move("a", "join", "1 ", 0), move("a", "join", 10_001, 0), move("a", "join", 1, -1), move("a", "join", 1, None),
+                       {"change": "a", "placement": "join", "step": 1}):
+            refusal = self.refused(beads, ["a", "b"], fields, "usage")
+            self.assertNotIn("rm -rf", refusal.message)
+        # Digits as text are what a command line gives; they count.
+        self.assertEqual(plan.check_move(move("a", "after", "2", "7")), plan.Move("a", "after", 2, 7))
+
+    def test_the_menu_moves_without_a_drag(self):
+        # "New step before step 1" on D: D is alone in the new step 1 and the others follow it.
+        beads = [task("a1", "a"), task("b1", "b"), task("c1", "c"), task("d1", "d")]
+        bd = FakeBd()
+        result = plan.move_change(beads, ["a", "b", "c", "d"], move("d", "before", 1, 0), bd.writes(), NOW)
+        self.assertEqual(result["steps"], [{"step": 1, "changes": ["d"]}, {"step": 2, "changes": ["a", "b", "c"]}])
+        kind, doc = bd.calls[0]
+        self.assertEqual(kind, "create", "the plan record is created on the first move")
+        self.assertEqual((doc["version"], doc["steps"]), (1, {"a": 2, "b": 2, "c": 2, "d": 1}))
+        after = plan.order_section([*beads, record(version=1, steps=doc["steps"])], ["a", "b", "c", "d"])
+        self.assertEqual(placed(after), [[("d", "recorded")], [("a", "recorded"), ("b", "recorded"), ("c", "recorded")]])
+
+    def test_a_new_step_between_two_steps_and_an_emptied_step_closes_up(self):
+        beads = [task("a1", "a"), task("b1", "b"), task("c1", "c"), record(version=1, steps={"a": 1, "b": 2, "c": 3})]
+        bd = FakeBd()
+        result = plan.move_change(beads, ["a", "b", "c"], move("a", "after", 2, 1), bd.writes(), NOW)
+        self.assertEqual(bd.calls[0][2]["steps"], {"b": 1, "a": 2, "c": 3})
+        self.assertEqual((result["step"], result["from_step"]), (2, 1))
+        # Another pair's existing order is not judged: c's contradicted step does not block moving a.
+        beads = [task("a1", "a"), task("b1", "b"), task("c1", "c", deps=["b1"]), record(version=1, steps={"a": 1, "b": 2, "c": 1})]
+        self.assertEqual(plan.move_change(beads, ["a", "b", "c"], move("a", "after", 2, 1), FakeBd().writes(), NOW)["result"], "moved")
+        # A change that is no longer open drops out of the written plan; the conflicts are kept.
+        beads = [task("a1", "a"), task("b1", "b"),
+                 record(version=1, steps={"a": 1, "b": 2, "gone": 1}, conflicts=[{"a": "gone", "b": "x", "reason": "r"}])]
+        bd = FakeBd()
+        plan.move_change(beads, ["a", "b"], move("b", "join", 1, 1), bd.writes(), NOW)
+        self.assertEqual(bd.calls[0][2]["steps"], {"a": 1, "b": 1})
+        self.assertEqual(bd.calls[0][2]["conflicts"], [{"a": "gone", "b": "x", "reason": "r"}])
+
+    def test_the_plan_record_holds_no_person(self):
+        beads = [task("a1", "a"), {**task("b1", "b"), "owner": "someone@example.org", "assignee": "Someone"},
+                 record(version=1, steps={"a": 1, "b": 2})]
+        bd = FakeBd()
+        plan.move_change(beads, ["a", "b"], move("b", "join", 1, 1), bd.writes(), NOW)
+        self.assertEqual(set(bd.calls[0][2]), {"version", "steps", "conflicts", "updated_at"})
+        self.assertNotIn("omeone", json.dumps(bd.calls))
+
+
 if __name__ == "__main__":
     unittest.main()
