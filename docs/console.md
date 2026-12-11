@@ -363,6 +363,20 @@ that `bd ready` offers, and each Bead that waits says "waits for" with a link to
 blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
 [design system](console-design-system.md).
 
+### The order of work
+
+Beside the list of changes (above it on a phone) a chart shows the open changes in numbered steps
+from `order` of `nogg api roadmap`. The changes of one step run in parallel and step 1 comes before
+step 2; there is no date, no duration and no length. On a phone the chart is a vertical list of
+steps above the list of changes. A change with no recorded step is marked "Suggested": it sits one
+step after the last change it waits on. "Waits on B" names the evidence, the Bead of this change that
+waits on the Bead of B (with their task ids, and the Beads between them when the wait is indirect). A
+recorded step that a newer dependency contradicts keeps its place and carries a warning ("now waits on
+B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
+is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
+from it. The chart only shows, with no drag yet; a planner or the operator records a conflict in the
+terminal (`nogg roadmap conflict`, see [commands](commands.md#roadmap)).
+
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
 Repository text is shown as text like every other string.

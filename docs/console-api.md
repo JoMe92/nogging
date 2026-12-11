@@ -246,6 +246,23 @@ Bead longest in progress since it started, or `null`). When the stages cannot be
 is empty and the rest still answers. The fields that existed before keep their names and values;
 the schema does not require the new ones, so an earlier answer still validates.
 
+`order` is the order of work of the open changes (a change that is `done` is not in it). The plan
+lives in one Beads record (label `nogging:roadmap-plan`, metadata `nogg_roadmap`), which no list or
+count of the API includes and which stores no person. `order` has:
+
+- `version`: the plan record's version, `0` while no plan has been recorded;
+- `steps`: numbered from 1 with no gaps, each `{step, changes: [{name, placement}]}` where
+  `placement` is `recorded` or `suggested`. A recorded step is kept; a change without one is suggested
+  one step after the last change it depends on (step 1 when it depends on nothing);
+- `dependencies`: `{change, depends_on, evidence}`, derived on every read. A change depends on another
+  when one of its open Beads waits, by `blocks` edges, directly or through other open Beads, on an open
+  Bead of the other; a closed Bead does not count. `evidence` is the shortest such chain: `bead`
+  waits on `waits_on` (with `task` and `waits_on_task`) through the Beads in `via`;
+- `conflicts`: `{changes: [a, b], reason}` between two open changes, recorded with `nogg roadmap
+  conflict`;
+- `warnings`: one per recorded step that a dependency contradicts, with `change`, `waits_on`, both
+  steps, a `message` and the `evidence`. The step is never changed silently.
+
 ## attention
 
 `nogg api attention` lists what waits for the Product Owner (the Cockpit's "Needs you"). It derives its
