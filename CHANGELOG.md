@@ -11,6 +11,13 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The session page shows the live status first, local times with their age, a compact lifecycle
+  and the output in its own scrolling pane that keeps your place, and reads itself every 10 s
+  while the session runs (with Pause and Refresh). A `done` or `blocked` signal older than the
+  live state no longer decides the status, and a running session is never listed `done` from its
+  record alone (a working Lead whose backend did not answer was shown `done`); `nogg api session`
+  adds `signal_is_current`. (SPEC-nonu)
+
 - The shipped orchestrator guidance no longer carries a Codex cost policy or fixed Codex model
   spellings. `.nogging/launch-prompts/orchestrator.md`, `/orchestrate`, `docs/operating-model.md`,
   `docs/model-selection.md` and `docs/using-with-codex.md` now state one generic routing

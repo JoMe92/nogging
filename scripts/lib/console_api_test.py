@@ -135,6 +135,32 @@ class ConsoleApiTests(unittest.TestCase):
         data = self.result(signals={"lead-a": {"event": "blocked", "excerpt": "waiting"}})
         self.assertEqual(data["groups"]["execution"][0]["status"], "blocked")
 
+    def test_a_resumed_lead_is_not_blocked(self):
+        """A `blocked` signal older than the live event does not decide the status."""
+        data = self.result({"lead-a": {"state": "working", "source": "event", "evidence_at": "2026-12-08T10:20:00Z"}},
+                           {"lead-a": {"event": "blocked", "timestamp": "2026-12-08T10:00:00Z", "excerpt": "waiting"}})
+        row = data["groups"]["execution"][0]
+        self.assertEqual((row["status"], row["status_source"]), ("working", "event"))
+
+    def test_a_fresh_signal_still_decides(self):
+        data = self.result({"lead-a": {"state": "idle", "source": "event", "evidence_at": "2026-12-08T10:20:00Z"}},
+                           {"lead-a": {"event": "done", "timestamp": "2026-12-08T10:40:00Z", "excerpt": "PR open"}})
+        row = next(x for x in data["groups"]["execution"] if x["name"] == "lead-a")
+        self.assertEqual((row["status"], row["status_source"]), ("done", "record"))
+
+    def test_a_running_lead_without_a_done_signal_is_not_done(self):
+        """SPEC-yxro: a running record whose backend does not answer classifies as `ended`;
+        that is not completion, whatever the events hold."""
+        data = self.result({"lead-a": {"state": "ended", "source": "none"}})
+        row = next(x for x in data["groups"]["execution"] if x["name"] == "lead-a")
+        self.assertEqual((row["lifecycle_state"], row["status"], row["status_source"]), ("running", "unknown", "record"))
+
+    def test_a_stopped_record_still_ends_as_done(self):
+        records = [dict(self.records[0], state="stopped", ended_at="2026-12-08T11:00:00Z")]
+        data = api.sessions_data(records, lambda r: {"state": "ended", "source": "none"}, lambda r: None,
+                                 lambda names: [], identity, identity, self.now)
+        self.assertEqual(data["groups"]["execution"][0]["status"], "stopped")
+
     def test_unmanaged_agents_are_separate_and_scrubbed(self):
         data = self.result(unmanaged=[{"harness": "codex", "status": "working", "working_directory": "/tmp/agent",
                                       "terminal_title": "manual token=abc"}])

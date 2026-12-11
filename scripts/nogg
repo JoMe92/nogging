@@ -6067,7 +6067,7 @@ def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
         return detail.session_data(records, name, entry=api.session_entry, classify=classify_api,
                                    latest_signal=signal_api, read_events=events_of,
                                    state_of=signals.event_state, redact=redact,
-                                   scrub_secrets=signals.scrub_secrets)
+                                   scrub_secrets=signals.scrub_secrets, decides=api.signal_decides)
     def live_text(rec):
         if rec.get("name") not in tmux_sessions():
             return None
@@ -9391,13 +9391,15 @@ def classify_session_detail(rec, live=None):
     name = rec.get("name")
     live = tmux_sessions() if live is None else live
     if name not in live:
-        return {"state": "ended", "source": "none", "pane": "", "excerpt": None, "until": None, "at": None}
+        return {"state": "ended", "source": "none", "pane": "", "excerpt": None, "until": None, "at": None,
+                "evidence_at": None}
     agent = rec.get("agent") or "claude"
     signals = signals_module()
     pane = session_pane_text(name)
     adapter = ADAPTERS.get(agent)
     pane_state = classify(pane, adapter) if adapter is not None else None
-    event_state, event = signals.latest_state(signals.read_events(session_events_path(name)))
+    events = signals.read_events(session_events_path(name))
+    event_state, event = signals.latest_state(events)
     excerpt = (event or {}).get("excerpt") if event_state in ("idle", "waiting_background", "limit") else None
     rollout_state, turn = None, None
     if agent == "codex" and event_state in (None, "idle"):
@@ -9419,7 +9421,13 @@ def classify_session_detail(rec, live=None):
         excerpt = None
     if state == "limit" and source != "rollout":
         until = resolve_clock_time(pane)
-    return {"state": state, "source": source, "pane": pane, "excerpt": excerpt, "until": until, "at": at}
+    # The time of the event that decided the state, so a signal older than it does not
+    # override it. A turn end that only closes the turn which signalled is not newer evidence.
+    evidence_at = event.get("timestamp") if source == "event" and event else None
+    if evidence_at and event_state == "idle" and signals.current_signal(events):
+        evidence_at = None
+    return {"state": state, "source": source, "pane": pane, "excerpt": excerpt, "until": until, "at": at,
+            "evidence_at": evidence_at}
 def classify_session(rec, live=None):
     """`(state, pane_text)` of `classify_session_detail`; `pane_text` is the real
     pane capture whichever source decided the state."""

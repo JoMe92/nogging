@@ -115,9 +115,11 @@ def session_data(records: list[dict[str, Any]], name: Any, *, entry: Callable[..
                  latest_signal: Callable[[dict[str, Any]], dict[str, Any] | None],
                  read_events: Callable[[dict[str, Any]], list[dict[str, Any]]],
                  state_of: Callable[[dict[str, Any]], Any],
-                 redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict[str, Any] | None:
-    """The listed fields of one session, its lifecycle history and its latest
-    signal; None when no record has that name."""
+                 redact: Callable[[str], str], scrub_secrets: Callable[[str], str],
+                 decides: Callable[[dict[str, Any], dict[str, Any] | None], bool] | None = None) -> dict[str, Any] | None:
+    """The listed fields of one session, its lifecycle history, its latest signal and
+    `signal_is_current` (true when that signal decided the status); None when no record has
+    that name. `decides` is the status rule's signal test; without one a signal is current."""
     record = find_record(records, name)
     if record is None:
         return None
@@ -129,7 +131,8 @@ def session_data(records: list[dict[str, Any]], name: Any, *, entry: Callable[..
         return " ".join(_CONTROL.sub(" ", value).split())[:limit] or None
 
     signal = latest_signal(record)
-    row = entry(record, classify(record) or {}, signal, redact, scrub_secrets)
+    classification = classify(record) or {}
+    row = entry(record, classification, signal, redact, scrub_secrets)
     role = str(record.get("role") or "")
     if role.startswith("specialist:"):
         row["parent"] = next((r.get("name") for r in records if isinstance(r, dict) and r.get("role") == "lead"
@@ -143,7 +146,8 @@ def session_data(records: list[dict[str, Any]], name: Any, *, entry: Callable[..
     if isinstance(signal, dict) and signal.get("event") in ("done", "blocked") and _seconds(signal.get("timestamp")) is not None:
         latest = {"event": signal["event"], "timestamp": clean(signal.get("timestamp"), limit=50),
                   "excerpt": clean(signal.get("excerpt"))}
-    return {"session": row, "history": _history(record, events, state_of, clean), "latest_signal": latest}
+    return {"session": row, "history": _history(record, events, state_of, clean), "latest_signal": latest,
+            "signal_is_current": latest is not None and (decides is None or bool(decides(classification, signal)))}
 
 
 def _read_tail(path: str, limit: int) -> tuple[bytes, bool] | None:

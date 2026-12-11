@@ -18,7 +18,8 @@
       "required": [
         "session",
         "history",
-        "latest_signal"
+        "latest_signal",
+        "signal_is_current"
       ],
       "properties": {
         "session": {
@@ -233,6 +234,9 @@
               "additionalProperties": false
             }
           ]
+        },
+        "signal_is_current": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

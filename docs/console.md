@@ -155,10 +155,27 @@ from the live state, so neither starts a process.
 ## Session
 
 Selecting a session in the overview opens `#/session/<name>`, an address that can
-be bookmarked. The page shows the session's fields, its lifecycle history, its
-latest `done` or `blocked` signal and its recent output as plain monospace text,
-from `nogg api session` and `nogg api output` (the last 200 lines). The Refresh
-button reads both again; nothing refreshes by itself. The page has no input
+be bookmarked. The page reads `nogg api session` and `nogg api output` (the last 200
+lines) and shows, in this order:
+
+- the **live status** with its source ("Working · event") as the headline;
+- the **latest `done` or `blocked` signal** with its time and age, marked "before the
+  current state" when the session has been active since (the signal no longer decides the
+  status; see `signal_is_current` in `docs/console-api.md`);
+- the **recent output** as plain monospace text in a fixed-height pane that scrolls on its
+  own. The first read starts at the end; a later read follows the end only when you were at
+  the end, and otherwise leaves you where you were;
+- the **lifecycle**: consecutive equal states collapse into one line with a count and the
+  first and last time, the last 20 lines show, and "Show all" lists the rest;
+- the session's fields.
+
+Every time is shown in your browser's local time (`HH:MM:SS`, with the date when it is not
+today) and its age ("5 min ago"); the full value is in the element's `datetime` and `title`.
+
+While the session runs and the tab is visible, the page reads again every 10 seconds, one
+read at a time, through the same routes and limits as before. "Pause" stops that and
+"Resume" restarts it; "Refresh" reads at once. Once the session has ended the page stops
+reading by itself; Refresh reads it again. The page has no input
 control and the Console has no route that sends text or keys to a session: the
 session routes accept GET and HEAD only. The name in the address must match the
 session-name pattern (letters, digits, `.`, `_`, `-`, at most 128 characters, no
