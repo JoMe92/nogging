@@ -6458,10 +6458,15 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = api.caller_data(session, refusal, redact, signals.scrub_secrets,
                                orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
     elif verb in ("sessions", "watch"):
+        live_names = []
         def classify_api(rec):
             try:
-                detail = classify_session_detail(rec)
-                return detail
+                if verb == "sessions":
+                    # One backend query per snapshot, not one per record (SPEC-oir9).
+                    if not live_names:
+                        live_names.append(tmux_sessions())
+                    return classify_session_detail(rec, live_names[0])
+                return classify_session_detail(rec)
             except Exception:
                 return {"state": rec.get("state", "unknown"), "source": "record"}
         def signal_api(rec):
