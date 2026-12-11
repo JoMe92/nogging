@@ -165,9 +165,26 @@ title> --bead <id>` (`ticket-<id>-r<N>` after an earlier planner ended without a
 denial with `usage_denied` and records nothing, kicks the planner off with `nogg session
 kickoff --message` and notes the hand-over on the ticket. `link` needs a kebab-case change
 name with a directory under `openspec/changes/` (`unknown_change` otherwise), replaces any
-earlier `nogg:change:` label and notes who linked. Until the release task lands, `release`
-answers `not_built` behind the gate. See [Console](console.md#planning-a-ticket) and
-[Security model](security-model.md#console-actions).
+earlier `nogg:change:` label and notes who linked.
+
+`release` needs a link (`not_planned`), the change on local `develop` (`plan_not_on_develop`)
+and at least one Bead of the change (`no_beads`). The plan commit is the latest `develop`
+commit that touched `openspec/changes/<change>`; a `--plan-commit` that is not that commit
+answers `plan_changed` and records and starts nothing. On the first release, or when the plan
+commit changed since the last one, it writes the `nogg_release` metadata (time, plan commit,
+`console` or `operator`) and a note; a later call for the same commit records nothing. Then,
+for each ready Bead of the change that no live Lead holds, in task order and while the live
+Lead sessions of the checkout stay under `console.max_leads`, it runs `nogg session launch
+--role lead --bead <bead>` (`--full-access` only when `console.lead_access` is `full-access`)
+and `nogg session kickoff <name> --message` with the default Bead kickoff plus one sentence
+naming the ticket. One Bead's launch failure or usage denial is reported for that Bead and the
+others go on. The answer lists the `launched` sessions, the `skipped` Beads with a reason
+(`held`, `no_room`, `usage_denied`, `launch_failed`, `out_of_time`) and the `room` left; when
+the cap is already full it answers `lead_cap_reached` with the waiting Beads. A `max_leads`
+outside 1 to 5 is refused with `bad_config`. One release runs at a time per checkout (a second
+answers `busy`), and new Leads start only in the first 140 s of a call so the answer reaches
+the Console inside its 300 s limit; the rest wait for the next press. See
+[Console](console.md#releasing-a-plan) and [Security model](security-model.md#console-actions).
 
 ## usage
 
