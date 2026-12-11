@@ -642,11 +642,12 @@ and `console.max_leads`, through `nogg session launch` (its routing, usage gate 
 by line under a fixed heading that calls it data from the Product Owner, reaches `bd` only through a
 private `0600` file, and carries `openspec:followup`, so a release never starts a Lead on it.
 **Residual, stated:** which Bead a rework launches on is read from the ticket's `nogg_review`
-metadata (or from a rework Bead's own `nogg_rework` mark and labels), and whoever can write Beads can
-add a Bead id there or forge that mark. That is the same reach as rewriting a mapped Bead's
+metadata (or from a rework Bead's own `nogg_rework` mark, labels and `discovered-from` link to the
+ticket), and whoever can write Beads can add a Bead id there or forge that mark. That is the same reach as rewriting a mapped Bead's
 description, which any agent with `bd` already has; the Bead must also carry the change's label,
-`openspec:followup` and `nogg:rework`, the confirmation names the rework path before anything
-starts, and the launched Bead is in the answer, the audit line and the ticket's note.
+`openspec:followup` and `nogg:rework`, the Console's confirmation names an existing rework Bead
+and its title before a Lead starts on it, a rework holds the ticket's plan and verdict locks so it
+never overlaps a revision planner or a verdict, and the launched Bead is in the answer, the audit line and the ticket's note.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the

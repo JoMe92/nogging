@@ -493,9 +493,11 @@ room left (Leads). It is one dialog; nothing is sent until you confirm. The Cons
 audit records. A refused reject sends nothing back, and the status line shows the verdict and then
 the send-back.
 
-While the ticket stays at stage `rejected` (decide later, a full cap, a held planning lock or a
-usage denial), the **Review** section keeps **Back to planner** and **Back to Leads**, each with its
-own confirmation. `ticket.rework` runs `nogg ticket rework <id> --grant <g>` with a grant that holds
+While the ticket stays at stage `rejected` (decide later, a held planning lock, or a refused
+planner launch), the **Review** section keeps **Back to planner** and **Back to Leads**, each with
+its own confirmation. When the round's rework Bead exists but no Lead holds it (a full cap or a
+usage denial), the ticket is *In work*, and **Back to Leads** stays with the line "Rework Bead
+`<id>` waits for a Lead"; its confirmation names that Bead and its title. `ticket.rework` runs `nogg ticket rework <id> --grant <g>` with a grant that holds
 no text: the note is already on the ticket. A full cap answers *No Lead started* and the rework
 Bead waits; pressing "Back to Leads" again later starts a Lead on that same Bead, never a second
 Bead. When a Lead already works on it, that Lead is the answer and nothing starts. "Start next ready

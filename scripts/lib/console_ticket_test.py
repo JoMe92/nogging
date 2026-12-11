@@ -320,6 +320,21 @@ class Concurrency(unittest.TestCase):
             with ct.exclusive_file(lock) as held:
                 self.assertTrue(held)
 
+    def test_several_locks_are_all_or_nothing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "a.lock", Path(tmp) / "b.lock"
+            with ct.exclusive_files(first, second) as held:
+                self.assertTrue(held)
+                with ct.exclusive_file(first) as again:
+                    self.assertFalse(again)
+            with ct.exclusive_file(second):
+                with ct.exclusive_files(first, second) as held:
+                    self.assertFalse(held)
+                # The first lock was given back when the second could not be had.
+                with ct.exclusive_file(first) as free:
+                    self.assertTrue(free)
+
     def test_the_lock_is_never_taken_through_a_link(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:

@@ -26,8 +26,8 @@ import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import {
-  DESTINATIONS, canSendBack, chainProgress, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
-  sendBackProgress,
+  DESTINATIONS, chainProgress, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
+  sendBackOffer, sendBackProgress,
 } from '../ticket-sendback.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -212,9 +212,10 @@ function destinationChoice(onChange) {
  * are what pressing them does; each confirms first. Null when there is nothing to offer and
  * nothing recorded.
  */
-export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null } = {}) {
+export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null, liveState = null } = {}) {
   const panel = reviewPanel(ticket);
-  if (!panel.shown) return null;
+  const offer = sendBackOffer(ticket, liveState);
+  if (!panel.shown && !offer.leads) return null;
   const section = el('section', { class: 'detail-section ticket-review', 'aria-labelledby': 'ticket-review', 'data-review': '' },
     el('h2', { id: 'ticket-review' }, 'Review'));
   if (panel.accept) {
@@ -249,13 +250,18 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
       el('p', { class: 'plan-offer' }, reject));
     check();
   }
-  if (canSendBack(ticket)) {
+  if (offer.planner || offer.leads) {
     const press = (destination) => (onSendBack ? { click: (event) => onSendBack(destination, event) } : null);
     section.append(el('p', { class: 'plan-offer review-sendback' },
-      el('button', { type: 'button', class: 'detail-refresh sendback-planner', 'data-action': 'ticket.plan', on: press('planner') },
-        'Back to planner'), ' ',
+      offer.planner
+        ? el('button', { type: 'button', class: 'detail-refresh sendback-planner', 'data-action': 'ticket.plan', on: press('planner') },
+          'Back to planner')
+        : null, ' ',
       el('button', { type: 'button', class: 'detail-refresh sendback-leads', 'data-action': 'ticket.rework', on: press('leads') },
-        'Back to Leads')));
+        'Back to Leads')),
+    offer.rework
+      ? el('p', { class: 'detail-none' }, `Rework Bead ${offer.rework.id} waits for a Lead: press "Back to Leads" to start one.`)
+      : null);
   }
   section.append(el('h3', null, 'Review rounds'),
     panel.rounds.length === 0
@@ -411,7 +417,7 @@ registerView('ticket', {
       acting = true;
       if (event?.target) event.target.disabled = true;
       const [board, routing] = await sendBackFacts();
-      const confirmation = sendBackConfirmation(destination, shown, board, routing);
+      const confirmation = sendBackConfirmation(destination, shown, board, routing, liveState);
       const ended = await runAction({ name: confirmation.name, ticket: id, title: confirmation.title, lines: confirmation.lines },
         browserDeps((action) => {
           if (!closed) actionStatus.textContent = sendBackProgress(action);

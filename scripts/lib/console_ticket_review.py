@@ -283,7 +283,9 @@ class ReworkFacts:
 class ReworkEffects:
     """The calls `rework_ticket` may make. `create(fields)` makes the rework Bead and answers its
     id; `record(rounds)` writes the ticket's review rounds; `default_kickoff(bead, change)` is
-    `session kickoff`'s own Bead text; `exclusive` takes the checkout-wide release lock."""
+    `session kickoff`'s own Bead text; `exclusive` takes the checkout-wide release lock, the
+    ticket's plan lock (so a revision planner and a rework never both start for one rejection)
+    and its verdict lock (so no accept or reject is lost under the rework's record write)."""
     create: Callable[[dict], str]
     record: Callable[[list], None]
     launch: Callable[[list[str]], Any]
@@ -353,9 +355,16 @@ def is_rework_bead(bead: Any, change: str) -> bool:
     return all(label in labels for label in (REWORK_LABEL, tickets.FOLLOWUP, tickets.CHANGE_PREFIX + change))
 
 
+def _discovered_from(bead: dict, ticket: str) -> bool:
+    deps = bead.get("dependencies")
+    return any(isinstance(dep, dict) and dep.get("type") == "discovered-from" and dep.get("depends_on_id") == ticket
+               for dep in (deps if isinstance(deps, list) else ()))
+
+
 def find_rework(beads: dict[str, dict], ticket: str, change: str, latest: dict, number: int) -> dict | None:
     """The rework Bead of the latest round: the one its review record lists, else one a create
-    marked with the ticket and round (a create whose record write was lost), else None."""
+    made for the ticket and round (its mark, its labels and its `discovered-from` link to the
+    ticket: a create whose record write was lost), else None."""
     listed = latest.get("rework")
     for identifier in reversed(listed if isinstance(listed, list) else []):
         bead = beads.get(identifier) if isinstance(identifier, str) else None
@@ -363,7 +372,8 @@ def find_rework(beads: dict[str, dict], ticket: str, change: str, latest: dict, 
             return bead
     mark = {"ticket": ticket, "round": number}
     for bead in beads.values():
-        if _metadata_of(bead).get(REWORK_KEY) == mark and is_rework_bead(bead, change):
+        if _metadata_of(bead).get(REWORK_KEY) == mark and is_rework_bead(bead, change) \
+                and _discovered_from(bead, ticket):
             return bead
     return None
 
@@ -415,7 +425,8 @@ def rework_ticket(read_facts: Callable[[], ReworkFacts], effects: ReworkEffects,
     with effects.exclusive() as held:
         if not held:
             return {"ticket": None, "outcome": "busy", "launched": [],
-                    "message": "a release or another rework is starting Leads right now; nothing was started"}
+                    "message": "a release, a planner, a verdict or another rework of this ticket is running "
+                               "right now; nothing was started"}
         return _rework_held(read_facts(), effects, redact)
 
 
@@ -490,7 +501,7 @@ def _rework_held(facts: ReworkFacts, effects: ReworkEffects, redact: Callable[[s
             noted(f"{lead_note}; no Lead started: the launch failed")
         raise Refused("launch_failed", ct._excerpt(result.output, redact) or "nogg session launch failed", **base)
     name = name_match.group(1)
-    message = ct.lead_kickoff_text(effects.default_kickoff(rework, change), ticket, change, rework)
+    message = ct.rework_kickoff_text(effects.default_kickoff(rework, change), ticket, change, rework)
     kicked = bool(effects.kickoff(name, message))
     entry = {"bead": rework, "session": name, "kickoff": "sent" if kicked else "failed"}
     if not kicked:

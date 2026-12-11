@@ -6506,7 +6506,9 @@ def console_ticket_rework(ticket, via, now_fn):
                                                         ct.KICKOFF_TIMEOUT).code == 0,
         note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
         default_kickoff=_compose_kickoff_message,
-        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock"))
+        exclusive=lambda: ct.exclusive_files(PLANNING_LOCKS / "tickets" / "release.lock",
+                                             PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket),
+                                             PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock"))
     return review.rework_ticket(read_facts, effects, redact=scrub)
 
 

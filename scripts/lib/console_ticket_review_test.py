@@ -436,11 +436,13 @@ def rejected_world(rounds=None, members=None, notes=True, extra=()):
     return [ticket, task, *(members or ()), *extra]
 
 
-def rework_bead(identifier="SPEC-rw01", status="open", round_number=1, labels=None):
+def rework_bead(identifier="SPEC-rw01", status="open", round_number=1, labels=None, linked=True):
     item = bead(identifier, status=status,
                 labels=labels or ["openspec:change:board-filters", "openspec:followup", "nogg:rework"],
                 metadata={"nogg_rework": {"ticket": "SPEC-ab12", "round": round_number}},
                 closed_at="2026-12-10T12:00:00Z")
+    if linked:
+        item["dependencies"] = [{"issue_id": identifier, "depends_on_id": "SPEC-ab12", "type": "discovered-from"}]
     return item
 
 
@@ -510,7 +512,9 @@ class ReworkTests(unittest.TestCase):
         self.assertEqual(rec.of("launch")[0][1], ["session", "launch", "--role", "lead", "--bead", "SPEC-rw01"])
         message = rec.of("kickoff")[0][2]
         self.assertIn("Claim Bead SPEC-rw01 of change board-filters.", message)
-        self.assertIn("human ticket SPEC-ab12", message)
+        self.assertIn("rework of human ticket SPEC-ab12 (change board-filters)", message)
+        self.assertIn("skip `nogg task-done`", message)
+        self.assertNotIn("released by the Product Owner", message)
         self.assertIn("nogg evidence add --bead SPEC-rw01", message)
         self.assertNotIn(INJECTED, message)
         self.assertEqual(rec.of("note")[0][1], "sent back to the Leads from the Console at 2026-12-11T09:30:00Z: "
@@ -544,9 +548,12 @@ class ReworkTests(unittest.TestCase):
         data, rec = self.rework(rejected_world(members=[rework_bead()]))
         self.assertEqual(rec.kinds(), ["record", "launch", "kickoff", "note"])
         self.assertEqual(rec.of("record")[0][1][-1]["rework"], ["SPEC-rw01"])
-        # A Bead with the mark but without the rework labels is not taken.
+        # A Bead with the mark but without the rework labels is not taken: a new one is made.
         _, rec = self.rework(rejected_world(members=[rework_bead(labels=["openspec:followup"])]))
         self.assertEqual(rec.kinds()[0], "create")
+        # Nor one without its discovered-from link to the ticket: no Lead is ever started on it.
+        error, rec = self.refused("no_rework", rejected_world(members=[rework_bead(linked=False)]))
+        self.assertEqual(rec.calls, [])
 
     def test_a_full_cap_keeps_the_rework_bead(self):
         leads = [live_lead("lead-a", "SPEC-x1"), live_lead("lead-b", "SPEC-x2")]

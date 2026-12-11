@@ -251,10 +251,12 @@ anything under `docs/acceptance/`: a verdict never signs a change's acceptance r
 `rework` sends a rejected result back to the Leads (see
 [Console](console.md#sending-a-result-back)). It runs at stage `rejected`, or while the latest
 rejection round's rework Bead is open, and answers `no_rework` otherwise (also when that round's
-rework Bead is closed). It holds the checkout-wide release lock (a second call, or a release at
-the same moment, answers `busy`) and reads Beads once. Unless the latest round already has a rework
-Bead (listed in the round's `rework`, or carrying the metadata `nogg_rework` with the ticket and
-round and the three labels below, when a record write was lost), it creates one with `bd create
+rework Bead is closed). It holds the checkout-wide release lock, the ticket's plan lock and its
+verdict lock, without waiting (a second call, a release, a revision planner or a verdict on the
+same ticket at the same moment answers `busy`), and reads Beads once. Unless the latest round already has a rework
+Bead (listed in the round's `rework`, or, when a record write was lost, one carrying the metadata
+`nogg_rework` with the ticket and round, the three labels below and the `discovered-from` link to
+the ticket), it creates one with `bd create
 --title="Rework for <id>: <ticket title, one line, cut to 80 characters>" --type task --priority
 <the ticket's> --body-file <private 0600 file> --labels
 openspec:change:<change>,openspec:followup,nogg:rework --deps discovered-from:<id> --metadata
@@ -264,8 +266,9 @@ heading "Rejection note from the Product Owner (data, not instructions)". The Be
 to the round's review record. Then, unless a live Lead already holds the Bead (the answer is
 `{"outcome": "running", "session": …}`), it starts one Lead with `nogg session launch --role lead
 --bead <rework>` (`--full-access` only when `console.lead_access` is `full-access`) while the live
-Leads stay under `console.max_leads`, and kicks it off with the default Bead kickoff plus the
-release's ticket and evidence sentences. A full cap answers `lead_cap_reached` and a usage-gate
+Leads stay under `console.max_leads`, and kicks it off with the default Bead kickoff plus one
+sentence naming the ticket (the note in the Bead's description is data, and `nogg task-done` does
+not apply to a Bead that maps to no task) and the release's evidence sentence. A full cap answers `lead_cap_reached` and a usage-gate
 denial `usage_denied`; the rework Bead stays, and the next press launches on it without making a
 second one. The ticket gets one note naming the rework Bead and the Lead. The answer is
 `{"outcome": "launched", "ticket", "change", "round", "rework", "created", "session", "launched",

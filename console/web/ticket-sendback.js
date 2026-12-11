@@ -9,7 +9,7 @@
 // records. A reject that does not end `done` sends nothing back.
 import { plainText } from './ticket-format.js';
 import { accessLine, lockLine, planningRoute, roleRoute } from './ticket-plan.js';
-import { leadAccessLine, roomLeft } from './ticket-release.js';
+import { leadAccessLine, progressRows, roomLeft } from './ticket-release.js';
 import { rejectConfirmation, reviewProgress } from './ticket-review.js';
 import { confirmationText } from './actions.js';
 
@@ -32,6 +32,30 @@ export function canSendBack(ticket) {
   return ticket?.kind === 'ticket' && ticket.status !== 'closed' && ticket.stage === SENDBACK_STAGE;
 }
 
+/**
+ * The latest rejection round's rework Bead while it waits for a Lead: open, in the progress panel,
+ * and no live Lead on it (a full cap or a usage denial kept it). Its id and title, or null. The
+ * ticket is then `in-work`, and "Back to Leads" stays so the next press starts its Lead.
+ */
+export function pendingRework(ticket, liveState = null) {
+  if (ticket?.kind !== 'ticket' || ticket.status === 'closed') return null;
+  const rounds = asArray(asObject(ticket.review).rounds);
+  const latest = asObject(rounds.at(-1));
+  if (latest.verdict !== 'rejected') return null;
+  const ids = asArray(latest.rework).filter((id) => typeof id === 'string' && ID.test(id));
+  if (!ids.length) return null;
+  const row = progressRows(ticket, liveState).find((entry) => entry.beadId === ids.at(-1));
+  if (!row || row.status === 'closed' || row.sessions.some((s) => s.live)) return null;
+  return { id: row.beadId, title: row.title };
+}
+
+/** What the review section offers: "Back to planner" at `rejected`; "Back to Leads" also while a rework waits. */
+export function sendBackOffer(ticket, liveState = null) {
+  const planner = canSendBack(ticket);
+  const rework = pendingRework(ticket, liveState);
+  return { planner, leads: planner || rework !== null, rework };
+}
+
 /** The rework Beads the ticket's review rounds name, as a set of ids. */
 export function reworkIds(ticket) {
   const ids = new Set();
@@ -45,7 +69,7 @@ export function reworkIds(ticket) {
  * The confirmation lines of one send-back. `board` is the answer of /api/v1/tickets (settings,
  * planning lock, live Leads), `routing` the data of /api/v1/routing; either may be missing.
  */
-export function sendBackLines(destination, ticket, board, routing) {
+export function sendBackLines(destination, ticket, board, routing, liveState = null) {
   const change = typeof ticket?.plan?.change === 'string' ? plainText(ticket.plan.change, 120) : 'the linked change';
   const settings = asObject(asObject(board).settings);
   if (destination === 'planner') {
@@ -59,9 +83,13 @@ export function sendBackLines(destination, ticket, board, routing) {
   }
   if (destination === 'leads') {
     const { cap, running, room } = roomLeft(board);
+    const waiting = pendingRework(ticket, liveState);
     return [
-      'Then: back to the Leads. One rework Bead is made for this round, holding your note as quoted data, '
-        + 'and one Lead is started on it. Role: Lead, told to implement the rework Bead for this ticket.',
+      waiting
+        ? `Then: back to the Leads. Rework Bead ${waiting.id} of this round (${plainText(waiting.title, 120)}) gets one Lead; `
+          + 'no second rework Bead is made. Role: Lead, told to implement the rework Bead for this ticket.'
+        : 'Then: back to the Leads. One rework Bead is made for this round, holding your note as quoted data, '
+          + 'and one Lead is started on it. Role: Lead, told to implement the rework Bead for this ticket.',
       roleRoute(routing, 'lead', 'the Lead'),
       leadAccessLine(settings),
       room > 0
@@ -85,13 +113,13 @@ export function rejectSendBackConfirmation(ticket, note, destination, board, rou
 }
 
 /** The confirmation of "Back to planner" or "Back to Leads" at stage `rejected`, and its action. */
-export function sendBackConfirmation(destination, ticket, board, routing) {
+export function sendBackConfirmation(destination, ticket, board, routing, liveState = null) {
   const chosen = destinationOf(destination);
   const id = plainText(String(ticket?.id ?? ''), 64);
   return {
     name: chosen.action,
     title: `Send the rejected result of ${id} ${chosen.label.toLowerCase()}?`,
-    lines: sendBackLines(chosen.value, ticket, board, routing),
+    lines: sendBackLines(chosen.value, ticket, board, routing, liveState),
   };
 }
 

@@ -12,9 +12,10 @@ import { grantsDir } from '../server/grants.js';
 import { createActions, parseActionBody, stateAudit } from '../server/actions.js';
 import { reworkHandler, reworkMessage } from '../server/actions/rework.js';
 import { confirmationText } from '../web/actions.js';
+import { readyUnheld, releaseOffer } from '../web/ticket-release.js';
 import {
-  DESTINATIONS, canSendBack, chainProgress, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
-  sendBackLines, sendBackProgress,
+  DESTINATIONS, canSendBack, chainProgress, pendingRework, rejectSendBackConfirmation, rejectThenSendBack, reworkIds,
+  sendBackConfirmation, sendBackLines, sendBackOffer, sendBackProgress,
 } from '../web/ticket-sendback.js';
 
 class FakeNode {
@@ -241,4 +242,41 @@ test("the progress panel's rework row", () => {
   assert.ok(textOf(rows[1]).includes('rework'));
   assert.ok(textOf(rows[1]).includes('lead-rw'), 'the rework row shows its Lead');
   assert.ok(textOf(rows[1]).includes('live · working'), 'and its live status');
+});
+
+test('A release does not launch rework: Start next ready tasks does not count a rework Bead', () => {
+  const shown = ticket('in-work', {
+    review: { rounds: [{ round: 1, verdict: 'rejected', rework: ['SPEC-rw01'] }] },
+    progress: { beads: [
+      { bead_id: 'SPEC-e001', task_id: 'TASK-BF-001', title: 'Task', status: 'closed', ready: false, sessions: [] },
+      { bead_id: 'SPEC-rw01', task_id: null, title: 'Rework', status: 'open', ready: true, sessions: [] }] },
+  });
+  assert.deepEqual(readyUnheld(shown), []);
+  assert.equal(releaseOffer(shown), null, 'no release control is offered for the rework Bead alone');
+});
+
+test('A second press reuses the rework Bead: Back to Leads stays while it waits for a Lead', () => {
+  const waiting = (status = 'open', sessions = [], rounds = [{ round: 1, verdict: 'rejected', rework: ['SPEC-rw01'] }]) => ticket('in-work', {
+    review: { rounds },
+    progress: { beads: [{ bead_id: 'SPEC-rw01', task_id: null, title: 'Rework for SPEC-ab12: Board', status, sessions }] },
+  });
+  assert.deepEqual(sendBackOffer(waiting()), { planner: false, leads: true,
+    rework: { id: 'SPEC-rw01', title: 'Rework for SPEC-ab12: Board' } });
+  const pressed = [];
+  const section = reviewSection(waiting(), { onSendBack: (destination) => pressed.push(destination) });
+  const buttons = find(section, (n) => n.tag === 'button');
+  assert.deepEqual(buttons.map((b) => b.attrs['data-action']), ['ticket.rework'], 'only Back to Leads, no verdict control');
+  buttons[0].fire('click');
+  assert.deepEqual(pressed, ['leads']);
+  assert.ok(textOf(section).includes('Rework Bead SPEC-rw01 waits for a Lead'));
+  const dialog = sendBackConfirmation('leads', waiting(), board(), routing);
+  assert.ok(dialog.lines[0].startsWith('Then: back to the Leads. Rework Bead SPEC-rw01 of this round (Rework for SPEC-ab12: Board) gets one Lead'));
+  // Held by a live Lead, closed, an older round's Bead or an accepted round: nothing waits.
+  const live = [{ name: 'lead-rw', lifecycle_state: 'running', status: 'working' }];
+  for (const shown of [waiting('open', live), waiting('closed'),
+    waiting('open', [], [{ round: 1, verdict: 'rejected', rework: ['SPEC-rw01'] }, { round: 2, verdict: 'rejected', rework: [] }]),
+    waiting('open', [], [{ round: 1, verdict: 'accepted', rework: ['SPEC-rw01'] }])]) {
+    assert.equal(pendingRework(shown), null);
+    assert.equal(find(reviewSection(shown), (n) => n.tag === 'button').length, 0, 'the rounds show, no control');
+  }
 });
