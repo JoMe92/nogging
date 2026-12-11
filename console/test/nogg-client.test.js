@@ -35,6 +35,15 @@ test('the Cockpit reads `nogg api discoveries`, a read verb of the api word only
   assert.deepEqual(calls(), ['api discoveries'], 'the write call refuses it before any process');
 });
 
+test('the write call runs `scripts/nogg ticket roadmap --grant <id>` and nothing else', async () => {
+  const { nogg, calls } = client({ 'ticket roadmap': { stdout: doc({ data: { result: 'moved', change: 'a', step: 1, version: 2 } }) } });
+  assert.deepEqual(await nogg.ticket('roadmap', ['--grant', 'f'.repeat(32)]), { result: 'moved', change: 'a', step: 1, version: 2 });
+  assert.deepEqual(calls(), [`ticket roadmap --grant ${'f'.repeat(32)}`]);
+  // `roadmap` is a ticket verb, never a read verb or a command word: `nogg roadmap conflict` is not reachable.
+  await assert.rejects(nogg.ticket('conflict', ['add', 'a', 'b']), { code: 'not_allowed' });
+  assert.deepEqual(calls(), [`ticket roadmap --grant ${'f'.repeat(32)}`], 'a refused verb starts no process');
+});
+
 test('an argument stays one argument: no shell', async () => {
   const { nogg, calls } = client({ session: { stdout: doc({ data: {} }) } });
   await nogg.call('session', ['a b; touch pwned $(id)']);

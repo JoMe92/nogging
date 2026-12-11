@@ -534,13 +534,13 @@ Console may serve actions.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
-`ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`, `ticket.settings`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
+`ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`, `ticket.settings`, `ticket.roadmap`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
-| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework`, `ticket settings` | `ticket link <id>` |
+| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework`, `ticket settings`, `ticket roadmap` | `ticket link <id>` |
 |---|---|---|
 | `operator` (login terminal) | allowed | allowed |
 | `unknown` (for example the Console service) | only with a valid grant for that act | refused |
@@ -680,6 +680,27 @@ stated:** whoever can write Beads can still edit a request's description after i
 the same reach as rewriting any Bead a Lead works on; the Lead's change is still a pull request
 that `nogg models check` and review must pass, and the Bead it launched on is in the answer, the
 audit line and the Bead's note.
+
+**Moving a change in the order of work** (`ticket.roadmap`, see
+[Console](console.md#changing-the-order)). The body takes only `change` (kebab case, at most 120
+characters), `placement` (`join`, `before`, `after`), `step` and `version` (whole numbers in range),
+all required; any other key, a ticket and any free text answer `400`. The four fields travel only in
+the single-use grant, which must hold exactly those four and no ticket; the command line is `nogg
+ticket roadmap --grant <id>`, so nothing the browser sent becomes an argument. The gate is the one of
+every ticket verb: the operator, or class `unknown` with a valid grant; a Lead, a planner, a
+specialist and the Orchestration Agent are refused with `not_allowed` even with a grant, which they
+never touch. `nogg` checks the fields again (a rejected value is never echoed), checks the move
+against the Beads read at that moment rather than the browser's view, and refuses a stale plan
+version (`plan_changed`), so two browsers cannot overwrite each other; the roadmap write lock
+serialises it with `nogg roadmap conflict`. An allowed move is one Beads update of the plan record
+under a fixed actor; it writes no change Bead, starts nothing, and stores no person in the plan, the
+Beads event, the audit line (which names the ticket `roadmap` and no field of the move) or the grant
+(the four fields, its times, the action id and the browser-session hash every grant holds). When a
+move creates the record, its Beads `owner` is the checkout's Git `user.email`, as for every Bead (see
+[Beads data and privacy](#beads-data-and-privacy)): the Console host's Git identity, never the
+browser's user. It needs no confirmation because it launches
+nothing and the next move undoes it. Until the feature freeze is lifted no dispatcher reads the order,
+so a move changes no work that starts.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the

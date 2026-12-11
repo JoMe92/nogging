@@ -7,9 +7,9 @@
 // - a table of body rules per action name: whether `ticket` is required and which further keys
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
 // - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
-//   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework` and
-//   `ticket.settings`; the act's own fields (`params`) travel to nogg only inside the single-use
-//   grant;
+//   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`,
+//   `ticket.settings` and `ticket.roadmap`; the act's own fields (`params`) travel to nogg only
+//   inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
 //   answer); then the key starts it again, and the nogg verb's own idempotency (a create's
@@ -41,6 +41,12 @@ export const SETTINGS_SLOT = 'settings';
 /** The tiers and harnesses a settings request may name; Antigravity and Pi are never overridden. */
 export const SETTINGS_TIERS = Object.freeze(['routine', 'standard', 'complex']);
 export const SETTINGS_AGENTS = Object.freeze(['claude', 'codex']);
+/** The per-ticket key of a move on the Roadmap's order of work (console-flow-and-graph Decision 6): one at a time. */
+export const ROADMAP_SLOT = 'roadmap';
+/** A move joins a step, or makes a new step before or after it; a change is named in kebab case. */
+export const ROADMAP_PLACEMENTS = Object.freeze(['join', 'before', 'after']);
+export const CHANGE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const ROADMAP_LIMITS = Object.freeze({ changeChars: 120, stepMax: 10_000, versionMax: 2 ** 31 - 1 });
 /**
  * A model name as nogg's tier_overrides rule takes it (or `table`): a letter or digit, then letters,
  * digits and `. _ : / @ + -`, at most 120 characters (scripts/lib/tier_overrides.py MODEL_NAME).
@@ -124,6 +130,20 @@ export const BODY_RULES = Object.freeze({
       model: (v) => typeof v === 'string' && MODEL_NAME.test(v),
       effort: (v) => typeof v === 'string' && EFFORT_NAME.test(v),
       start_lead: (v) => typeof v === 'boolean',
+    },
+  },
+  // A move on the Roadmap's order of work names the change, the placement, the step and the plan
+  // version the browser read; it carries no text. nogg checks the move against the Beads of that
+  // moment (`must_not_run_in_parallel`, `would_run_before_prerequisite`, `plan_changed`).
+  'ticket.roadmap': {
+    ticket: false,
+    slot: ROADMAP_SLOT,
+    required: ['change', 'placement', 'step', 'version'],
+    fields: {
+      change: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
+      placement: (v) => ROADMAP_PLACEMENTS.includes(v),
+      step: (v) => Number.isInteger(v) && v >= 1 && v <= ROADMAP_LIMITS.stepMax,
+      version: (v) => Number.isInteger(v) && v >= 0 && v <= ROADMAP_LIMITS.versionMax,
     },
   },
   'ticket.reject': {

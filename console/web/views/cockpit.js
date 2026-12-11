@@ -6,13 +6,15 @@
 // string from an answer goes in as text (dom.js); a link is followed only when it is a Console
 // address of a known page (cockpit-model.js). "Delivery" (console-observability Decision 7) shows
 // the open pull requests with their checks and Beads, the recent merges, CI on develop and the
-// 7-day test trend from /api/v1/delivery, one read per 60 seconds while the page is open.
+// 7-day test trend from /api/v1/delivery, one read per 60 seconds while the page is open. Below
+// "Needs you", the health panel (Decision 4) shows one line per part of the system with its level,
+// from /api/v1/health, one read per 15 seconds while "Today" is open.
 import { registerView, COCKPIT_PAGES } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
   chip, emptyState, errorState, loadingState, notice, pageHeading, panel, table, tab, tabs, time,
 } from '../components.js';
-import { attentionFeed, deliveryFeed } from '../attention-feed.js';
+import { attentionFeed, deliveryFeed, healthFeed } from '../attention-feed.js';
 import { usageFeed } from '../usage-feed.js';
 import { discoveriesFeed } from '../discoveries-feed.js';
 import { DEFAULT_FILTERS } from '../discoveries-model.js';
@@ -25,6 +27,7 @@ import {
 } from '../cockpit-model.js';
 import { harnessViews, tokenRows, topBeadRows, tokensUnavailableText } from '../usage-model.js';
 import { formatAge } from '../format.js';
+import { healthLines, healthSummary } from '../health-model.js';
 
 /** The submenu: one entry per landed sub-page, the open one current. */
 export function cockpitMenu(page) {
@@ -67,6 +70,38 @@ export function needsYouNodes(state, nowMs) {
         ? emptyState({ title: 'Nothing waits', text: 'No session, ticket, Bead, report or branch needs the Product Owner right now.' })
         : table({ caption: 'What waits for the Product Owner', head: ['Level', 'What', 'Waiting'], rows: rows.map((row) => rowCells(row, nowMs)) })),
   ].filter(Boolean);
+}
+
+/**
+ * The health panel for one answer of /api/v1/health, or the state of not having one: one line per
+ * section with its level in words, and an unread section said as unknown.
+ * @param {string} [timeZone] the zone a time of day is told in (the browser's own by default)
+ */
+export function healthNodes(state, nowMs, timeZone) {
+  const reply = state.reply;
+  if (!reply?.data) {
+    if (!state.loaded) return [loadingState({ title: 'Reading the health…', hint: 'nogg api health' })];
+    return [errorState({
+      title: 'The health is not available',
+      text: `${state.failure ?? 'The Console could not read it'}. The Console tries again shortly.`,
+      hint: 'nogg api health',
+    })];
+  }
+  const lines = healthLines(reply.data, nowMs, timeZone);
+  const age = formatAge(reply.fetched_at, nowMs);
+  const stale = reply.stale || state.failure;
+  const freshness = [age ? `Health read ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
+  if (stale) freshness.push('the last refresh failed; showing the last good reading');
+  return [
+    panel({ title: 'Health', id: 'cockpit-health' },
+      el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+      el('p', { class: 'cockpit-summary' }, healthSummary(lines)),
+      table({
+        caption: 'The health of the system, one line per part',
+        head: ['Level', 'Part', 'State'],
+        rows: lines.map((line) => [chip({ kind: 'status', value: line.status, text: line.levelText }), line.label, line.text]),
+      })),
+  ];
 }
 
 function windowNode(view, nowMs) {
@@ -250,16 +285,32 @@ registerView('cockpit', {
       leaveFeed = () => usageFeed.stop();
       return;
     }
-    const feed = { delivery: deliveryFeed, release: releaseFeed }[page] ?? attentionFeed;
-    const nodes = { delivery: deliveryNodes, release: releaseNodes }[page] ?? needsYouNodes;
-    const paint = (state) => {
-      clear(body);
-      body.append(...nodes(state, Date.now()));
+    const paged = { delivery: [deliveryFeed, deliveryNodes], release: [releaseFeed, releaseNodes] }[page];
+    if (paged) {
+      const [feed, nodes] = paged;
+      unsubscribe = feed.subscribe((state) => {
+        clear(body);
+        body.append(...nodes(state, Date.now()));
+      });
+      feed.start();
+      leaveFeed = () => feed.stop();
+      return;
+    }
+    // "Today": "Needs you" and the health panel, each painted from its own feed. The shell keeps
+    // the attention feed running for its count; the health feed runs only while "Today" is open.
+    const needs = el('div', { class: 'cockpit-needs' });
+    const health = el('div', { class: 'cockpit-health' });
+    body.append(needs, health);
+    const paintInto = (box, nodes) => (state) => {
+      clear(box);
+      box.append(...nodes(state, Date.now()));
     };
-    unsubscribe = feed.subscribe(paint);
-    feed.start();
-    // The shell keeps the attention feed running for its count; the other feeds run only here.
-    leaveFeed = feed === attentionFeed ? null : () => feed.stop();
+    const stopNeeds = attentionFeed.subscribe(paintInto(needs, needsYouNodes));
+    const stopHealth = healthFeed.subscribe(paintInto(health, healthNodes));
+    unsubscribe = () => { stopNeeds(); stopHealth(); };
+    attentionFeed.start();
+    healthFeed.start();
+    leaveFeed = () => healthFeed.stop();
   },
   leave() {
     unsubscribe?.();

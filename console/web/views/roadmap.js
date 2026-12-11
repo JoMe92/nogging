@@ -1,14 +1,22 @@
-// The Roadmap (design Decision 2, read-only): a flow line on top, then the open changes of OpenSpec
-// with their progress, a "Ready now" line and the Beads that wait, a task list that expands to each
-// task's Bead and its status, the done changes after them, and the recently archived changes. It reads /api/v1/roadmap, which the server answers from one
-// refresher, every 60 seconds while the page is open; a browser causes no process. Every string
+// The Roadmap (design Decision 2): a flow line on top, then the open changes of OpenSpec with their
+// progress, a "Ready now" line and the Beads that wait, a task list that expands to each task's Bead
+// and its status, the done changes after them, and the recently archived changes. Beside the list, the
+// chart of the order of work (console-flow-and-graph Decision 3), where the Product Owner moves a change
+// (Decision 4): by dragging its handle onto a step or the gap between two steps, or through the "Move"
+// menu on every item, which needs no drag. A target the browser already knows is forbidden is marked with
+// its reason before the drop and is never sent; an allowed move runs the named action `ticket.roadmap`
+// and the page reads the roadmap again when it ends. It reads /api/v1/roadmap, which the server answers
+// from one refresher, every 60 seconds while the page is open; a browser causes no process. Every string
 // from the answer, repository text included, goes in as text (dom.js).
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
-import { badge, card, chip, emptyState, pageHeading } from '../components.js';
+import { badge, button, card, chip, emptyState, notice, pageHeading } from '../components.js';
+import { browserDeps, runAction } from '../actions.js';
 import { blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
-import { ORDER_NOTE, orderModel } from '../roadmap-order.js';
+import {
+  ORDER_NOTE, createMover, moveChoices, moveContext, orderModel, targetCheck, targetLabel,
+} from '../roadmap-order.js';
 
 export const POLL_MS = 60_000;
 
@@ -91,44 +99,195 @@ function archivedSection(archived) {
         el('time', { datetime: plainText(String(entry.date ?? ''), 20) }, plainText(String(entry.date ?? ''), 20))))));
 }
 
-/** One change in the chart: its name and its marks as text, never by colour alone. */
-function orderItem(item) {
+/**
+ * The "Move" control of one item: a disclosure with one button per target that changes the order, a
+ * forbidden one disabled with its reason as text. While a move runs every item's control is a disabled
+ * button, and the moving item's says what runs.
+ * @param {{name: string}} item
+ * @param {{context: object, onMove: Function, busy?: {change: string, text: string} | null}} controls
+ */
+export function moveMenu(item, controls) {
+  if (!controls.context?.steps?.has(item.name)) return null;
+  if (controls.busy) {
+    const mine = controls.busy.change === item.name;
+    return button({ label: 'Move', variant: 'quiet', class: 'order-move-busy', disabled: true, busy: mine,
+      busyLabel: controls.busy.text, 'aria-label': mine ? `${controls.busy.text} ${item.name}` : `Move ${item.name}: wait for the running move` });
+  }
+  const choices = moveChoices(controls.context, item.name);
+  if (choices.length === 0) return null;
+  return el('details', { class: 'order-move' },
+    el('summary', { class: 'order-move-summary', 'aria-label': `Move ${item.name}` }, 'Move'),
+    el('ul', { class: 'order-move-list', 'aria-label': `Move ${item.name} to` }, choices.map((choice) => {
+      const reasonId = `order-reason-${item.name}-${choice.placement}-${choice.step}`;
+      return el('li', { class: 'order-move-choice' },
+        button({ label: choice.label, variant: 'quiet', class: 'order-move-button', disabled: !choice.allowed,
+          'data-placement': choice.placement, 'data-step': choice.step, 'aria-describedby': choice.allowed ? null : reasonId,
+          on: { click: () => controls.onMove(item.name, choice.placement, choice.step) } }),
+        choice.allowed ? null : el('p', { class: 'order-move-reason', id: reasonId }, `Not allowed: ${choice.reason}`));
+    })));
+}
+
+/** One change in the chart: its name and its marks as text, never by colour alone; with controls, its drag handle and "Move" menu. */
+function orderItem(item, controls) {
+  const marks = item.marks.filter((mark) => mark.kind !== 'suggested');
   return card({ tag: 'li', nested: true, class: 'order-item', 'data-change': item.name },
-    el('p', { class: 'order-name' }, item.name,
+    el('p', { class: 'order-name' },
+      controls && !controls.busy && controls.context?.steps?.has(item.name)
+        ? el('span', { class: 'order-handle', 'data-change': item.name, 'aria-hidden': 'true', title: `Drag ${item.name} onto a step or between two steps` }, '⠿')
+        : null,
+      item.name,
       item.suggested ? chip({ kind: 'neutral', text: 'Suggested' }) : null),
-    item.marks.filter((mark) => mark.kind !== 'suggested').length
-      ? el('ul', { class: 'order-marks' }, item.marks.filter((mark) => mark.kind !== 'suggested').map((mark) =>
-        el('li', { class: `order-mark order-mark-${mark.kind}` }, mark.text)))
-      : null);
+    marks.length
+      ? el('ul', { class: 'order-marks' }, marks.map((mark) => el('li', { class: `order-mark order-mark-${mark.kind}` }, mark.text)))
+      : null,
+    controls ? moveMenu(item, controls) : null);
+}
+
+/** A drop target's place for its reason, shown only while it is marked. */
+const targetReason = () => el('p', { class: 'order-target-reason', 'aria-hidden': 'true' });
+
+/** The gap before a step (or after the last one): a drop target for a new step, shown while a drag runs. */
+function gapTarget(placement, step) {
+  return el('li', { class: 'order-gap', 'data-drop': placement, 'data-step': step },
+    el('span', { class: 'order-gap-label' }, targetLabel(placement, step)), targetReason());
 }
 
 /**
  * The chart of the order of work (design Decision 3): numbered steps in reading order, each with the
  * changes that run in parallel in it. Beside the list on a wide screen, a vertical list of steps
- * above it on a phone (the stylesheet decides). No date, no length, no control.
+ * above it on a phone (the stylesheet decides). No date and no length. With `controls` (design
+ * Decision 4) each step and each gap between steps is a drop target, every item has its drag handle
+ * and its "Move" menu, and the outcome of the last move is a notice above the steps.
+ * @param {any} order
+ * @param {{context: object, onMove: Function, busy?: object | null, note?: {kind: string, text: string} | null} | null} [controls]
  */
-export function orderSection(order) {
+export function orderSection(order, controls = null) {
   const model = orderModel(order);
   if (!model) return null;
+  const steps = model.steps.filter((step) => step.items.length);
+  // The drop targets in reading order, as moveTargets() lists them: a gap before each step, the step, a gap after the last.
+  const rows = [];
+  for (const step of steps) {
+    if (controls) rows.push(gapTarget('before', step.number));
+    rows.push(el('li', { class: 'order-step', 'data-step': step.number, 'data-drop': controls ? 'join' : null },
+      el('h3', { class: 'order-step-title' }, `Step ${step.number}`),
+      el('ul', { class: 'order-items' }, step.items.map((item) => orderItem(item, controls))),
+      controls ? targetReason() : null));
+  }
+  if (controls && steps.length) rows.push(gapTarget('after', steps[steps.length - 1].number));
   return card({ tag: 'section', class: 'roadmap-order', 'aria-labelledby': 'roadmap-order' },
     el('h2', { id: 'roadmap-order', class: 'group-title' }, 'Order of work'),
     el('p', { class: 'order-note' }, ORDER_NOTE),
+    controls?.note ? notice({ kind: controls.note.kind, class: 'order-outcome' }, el('p', null, controls.note.text)) : null,
+    controls ? el('p', { class: 'order-drag-status', role: 'status', 'aria-live': 'polite' }) : null,
     model.empty
       ? el('p', { class: 'group-empty' }, 'No change is open.')
-      : el('ol', { class: 'order-steps' }, model.steps.filter((step) => step.items.length).map((step) =>
-        el('li', { class: 'order-step', 'data-step': step.number },
-          el('h3', { class: 'order-step-title' }, `Step ${step.number}`),
-          el('ul', { class: 'order-items' }, step.items.map(orderItem))))));
+      : el('ol', { class: 'order-steps' }, rows));
 }
 
-/** The whole page for one answer of /api/v1/roadmap. */
-export function roadmapNodes(data) {
+const hasClassName = (node, name) => (node.getAttribute('class') ?? '').split(/\s+/).includes(name);
+function setClass(node, name, on) {
+  const names = (node.getAttribute('class') ?? '').split(/\s+/).filter((entry) => entry && entry !== name);
+  node.setAttribute('class', [...names, ...(on ? [name] : [])].join(' '));
+}
+
+/** Every element under `root` whose attribute `name` is set, in document order (works on any DOM). */
+function withAttribute(root, attr) {
+  const found = [];
+  const visit = (node) => {
+    if (typeof node?.getAttribute !== 'function') return;
+    if (node.getAttribute(attr) !== null) found.push(node);
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(root);
+  return found;
+}
+
+/**
+ * One drag of one change over the chart: `over(target)` marks a drop target before the drop (allowed,
+ * or forbidden with its reason, from the evidence the browser holds) and clears the one before;
+ * `drop()` moves when the marked target is allowed and only says why when it is not; `cancel()` ends it.
+ * The verb checks the move again against the Beads of that moment.
+ * @param {HTMLElement} chart the `.roadmap-order` section
+ * @param {object} context moveContext() of the order shown
+ * @param {string} change
+ * @param {(change: string, placement: string, step: number) => void} onMove
+ */
+export function beginDrag(chart, context, change, onMove) {
+  const targets = withAttribute(chart, 'data-drop');
+  const status = withAttribute(chart, 'role').find((node) => hasClassName(node, 'order-drag-status')) ?? null;
+  const steps = withAttribute(chart, 'class').filter((node) => hasClassName(node, 'order-steps'));
+  const dragged = withAttribute(chart, 'data-change').filter((node) => hasClassName(node, 'order-item') && node.getAttribute('data-change') === change);
+  for (const node of steps) setClass(node, 'order-dragging', true);
+  for (const node of dragged) setClass(node, 'order-dragged', true);
+  let current = null;
+  const reasonOf = (node) => [...(node.children ?? [])]
+    .find((child) => typeof child.getAttribute === 'function' && hasClassName(child, 'order-target-reason')) ?? null;
+  const unmark = () => {
+    if (!current) return;
+    setClass(current.node, 'order-target-ok', false);
+    setClass(current.node, 'order-target-forbidden', false);
+    const reason = reasonOf(current.node);
+    if (reason) reason.textContent = '';
+    current = null;
+  };
+  const say = (text) => {
+    if (status) status.textContent = text;
+  };
+  const end = () => {
+    unmark();
+    for (const node of [...steps, ...dragged]) {
+      setClass(node, 'order-dragging', false);
+      setClass(node, 'order-dragged', false);
+    }
+  };
+  return {
+    /** @param {HTMLElement | null} node a drop target of this chart, or null when the pointer is over none */
+    over(node) {
+      if (current?.node === node) return current.verdict;
+      unmark();
+      if (!node || !targets.includes(node)) {
+        say('');
+        return null;
+      }
+      const placement = node.getAttribute('data-drop');
+      const step = Number(node.getAttribute('data-step'));
+      const verdict = targetCheck(context, change, placement, step);
+      const text = verdict.allowed ? `Drop to move ${change}: ${targetLabel(placement, step)}`
+        : verdict.code === 'unchanged' ? `${change} already is there` : `Not allowed: ${verdict.reason}`;
+      setClass(node, verdict.allowed ? 'order-target-ok' : 'order-target-forbidden', true);
+      const reason = reasonOf(node);
+      if (reason) reason.textContent = text;
+      say(text);
+      current = { node, placement, step, verdict };
+      return verdict;
+    },
+    drop() {
+      const target = current;
+      end();
+      if (!target) {
+        say('');
+        return null;
+      }
+      say(target.verdict.allowed || target.verdict.code === 'unchanged' ? '' : `Not moved: ${target.verdict.reason}`);
+      if (target.verdict.allowed) onMove(change, target.placement, target.step);
+      return target.verdict;
+    },
+    cancel() {
+      end();
+      say('');
+    },
+  };
+}
+
+/** The whole page for one answer of /api/v1/roadmap; `controls` makes the chart movable. */
+export function roadmapNodes(data, controls = null) {
   const changes = asArray(data?.changes);
   if (changes.length === 0 && asArray(data?.archived).length === 0) {
     return [emptyState({ title: 'The roadmap is empty', text: 'No change is planned yet.', hint: 'nogg api roadmap' })];
   }
   const list = [...changes.map(changeSection), archivedSection(data?.archived)].filter(Boolean);
-  const chart = orderSection(data?.order);
+  const chart = orderSection(data?.order, controls);
   // Without an `order` (an older server) the page is the list alone, as before.
   return [flowSection(data?.flow),
     chart ? el('div', { class: 'roadmap-layout' }, chart, el('div', { class: 'roadmap-list' }, list)) : null,
@@ -145,6 +304,28 @@ registerView('roadmap', {
     container.append(pageHeading('Roadmap'), status, body);
     let closed = false;
     let good = null;
+    let context = null;  // the order on the screen
+    let drag = null;     // the drag under way; a read that arrives meanwhile is painted when it ends
+    let pending = false;
+
+    const paint = () => {
+      if (closed || !good) return;
+      if (drag) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      context = moveContext(good.data.order);
+      // Keep the expanded task lists open across a refresh: note them by change name, then restore.
+      const open = new Set([...body.querySelectorAll('.roadmap-change')].filter((n) => n.querySelector('details[open]'))
+        .map((n) => n.getAttribute('data-change')));
+      clear(body);
+      body.append(...roadmapNodes(good.data, context ? { context, onMove: mover.move, busy: mover.state.moving, note: mover.state.note } : null));
+      for (const section of body.querySelectorAll('.roadmap-change')) {
+        if (open.has(section.getAttribute('data-change'))) section.querySelector('details')?.setAttribute('open', '');
+      }
+    };
+
     const load = async () => {
       if (closed || document.hidden) return;
       const result = await readJson('/api/v1/roadmap');
@@ -164,20 +345,64 @@ registerView('roadmap', {
       good = reply;
       status.className = reply.stale ? 'freshness freshness-stale' : 'freshness';
       status.textContent = freshnessText(reply, Date.now(), 'roadmap');
-      // Keep the expanded task lists open across a refresh: note them by change name, then restore.
-      const open = new Set([...body.querySelectorAll('.roadmap-change')].filter((n) => n.querySelector('details[open]'))
-        .map((n) => n.getAttribute('data-change')));
-      clear(body);
-      body.append(...roadmapNodes(reply.data));
-      for (const section of body.querySelectorAll('.roadmap-change')) {
-        if (open.has(section.getAttribute('data-change'))) section.querySelector('details')?.setAttribute('open', '');
-      }
+      paint();
     };
+
+    // One move at a time (design Decision 4): a target the browser knows is forbidden is only explained,
+    // never sent; an allowed one runs `ticket.roadmap` with the plan version of the order shown, and the
+    // roadmap is read again when it ends, so a `plan_changed` refusal shows the newer plan.
+    const mover = createMover({
+      shown: () => context,
+      latest: () => (good ? moveContext(good.data.order) : null),
+      run: (fields) => runAction({ name: 'ticket.roadmap', fields, confirm: false }, browserDeps()),
+      show: paint,
+      reread: load,
+      active: () => !closed,
+    });
+
+    // Drag and drop by pointer (mouse, pen or touch) on an item's handle; the "Move" menu is the path
+    // without a drag. Escape or a cancelled pointer ends a drag without moving.
+    const targetAt = (x, y) => document.elementFromPoint(x, y)?.closest?.('[data-drop]') ?? null;
+    const finish = (how) => {
+      if (!drag) return;
+      const current = drag;
+      drag = null;
+      current[how]();
+      if (pending) paint();
+    };
+    const listeners = {
+      pointerdown: (event) => {
+        const handle = event.target?.closest?.('.order-handle');
+        if (!handle || mover.state.moving || drag || !context || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        const chart = handle.closest('.roadmap-order');
+        if (!chart) return;
+        event.preventDefault();
+        handle.setPointerCapture?.(event.pointerId);
+        drag = beginDrag(chart, context, handle.getAttribute('data-change'), mover.move);
+      },
+      pointermove: (event) => {
+        if (drag) drag.over(targetAt(event.clientX, event.clientY));
+      },
+      pointerup: (event) => {
+        if (!drag) return;
+        drag.over(targetAt(event.clientX, event.clientY));
+        finish('drop');
+      },
+      pointercancel: () => finish('cancel'),
+    };
+    for (const [type, listener] of Object.entries(listeners)) body.addEventListener(type, listener);
+    const onKey = (event) => {
+      if (event.key === 'Escape') finish('cancel');
+    };
+    document.addEventListener('keydown', onKey);
+
     load();
     const timer = setInterval(load, POLL_MS);
     stopPolling = () => {
       closed = true;
+      drag = null;
       clearInterval(timer);
+      document.removeEventListener('keydown', onKey);
     };
   },
   leave() {

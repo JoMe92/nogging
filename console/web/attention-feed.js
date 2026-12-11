@@ -5,6 +5,7 @@
 // a 401 stops the reads until the page resumes them (after a login). Nothing here writes.
 import { readJson } from './ticket-read.js';
 import { COUNT_POLL_MS, DELIVERY_POLL_MS } from './cockpit-model.js';
+import { HEALTH_POLL_MS } from './health-model.js';
 
 /**
  * @typedef {object} FeedState
@@ -100,3 +101,6 @@ export const attentionFeed = createAttentionFeed();
 
 /** The Delivery page's feed: started when the page is shown, stopped when it is left. */
 export const deliveryFeed = createFeed({ read: () => readJson('/api/v1/delivery'), intervalMs: DELIVERY_POLL_MS });
+
+/** The health panel's feed on "Today" (Decision 4): started with the page, stopped when it is left. */
+export const healthFeed = createFeed({ read: () => readJson('/api/v1/health'), intervalMs: HEALTH_POLL_MS });

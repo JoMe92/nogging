@@ -19,7 +19,7 @@ Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh in
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
    (Network, Service).
 4. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
-   them, a ticket's
+   them and replays their history, a ticket's
    detail view hands it to a planner, releases its plan to Leads and shows their pull
    requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
    Planning a ticket, Releasing a plan, Results).
@@ -146,6 +146,27 @@ A failed read keeps the last good list, marked stale with its age; with no good 
 shows the error and the command to try. Every string is shown as text, and a link is followed only
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
+
+Below "Needs you", **Today** has a *Health* panel that answers "is the system healthy?". It has one line
+per part, each with a level in words (OK, Watch, Act now, Unknown) and a sentence:
+
+| Line | What it says | Watch when |
+| --- | --- | --- |
+| Host | the 1-, 5- and 15-minute load, the cores and the share of memory in use | the 1-minute load is above the core count |
+| Tests | the heavy test slots held (each holder's stage and for how long), the runs waiting for one, and the last nightly run with its time and commit | more than 2 runs wait, or the last nightly run failed |
+| Loops | how many loops are active, paused, suspended or not running, the next due run and the latest failed one | a loop's last run failed, or it is suspended |
+| Pause | whether a global pause holds, until when, and the loops it keeps | the pause file cannot be used, so it pauses nothing |
+| Sessions | per group, the sessions `running` and `idle`, and those ended in the last 24 hours | (always OK) |
+| Develop | local `develop` against `origin/develop` and how long ago the last fetch was | it is both ahead and behind |
+
+A part that could not be read is Unknown and says so; the other lines still answer. The session
+counts are those of the Agents page for the same read, by the one session state (`running`, `idle`,
+`ended`). The panel only reads: loops come through the reader of `nogg loop list --json`, the pause
+through that of `nogg pause --status --json`, the test slots through the one `nogg test` uses, and
+the nightly run from its state file; nothing it reads is changed, and it never fetches. The page asks
+the Console every 15 seconds while Today is open, and the Console reads `nogg api health` at most
+once every 15 seconds from one refresher shared by every browser. A failed read keeps the last good
+answer, marked stale with its age.
 
 **Delivery** (`#/cockpit/delivery`) shows what is on its way into `develop`:
 
@@ -437,8 +458,8 @@ last with their date. A flow line on top shows the Beads closed in the last 7 da
 tickets per stage ("2 tickets in work") and the oldest Bead in progress with its age. Under each open
 change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" line list the Beads
 that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
-blocking it. The Roadmap only shows; it has no control. It uses the shared cards, chips and states of the
-[design system](console-design-system.md).
+blocking it. The list only shows; the one control of the page is moving a change in the order of work
+(below). It uses the shared cards, chips and states of the [design system](console-design-system.md).
 
 ### The order of work
 
@@ -451,8 +472,46 @@ waits on the Bead of B (with their task ids, and the Beads between them when the
 recorded step that a newer dependency contradicts keeps its place and carries a warning ("now waits on
 B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
 is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
-from it. The chart only shows, with no drag yet; a planner or the operator records a conflict in the
-terminal (`nogg roadmap conflict`, described under `roadmap` in the command reference).
+from it. A planner or the operator records a conflict in the terminal (`nogg roadmap conflict`,
+described under `roadmap` in the command reference); the Console shows conflicts and does not change
+them.
+
+### Changing the order
+
+The Product Owner moves a change to another step, or into a new step of its own:
+
+- **By drag.** Each item of the chart has a handle (⠿). Drag it with a mouse, a pen or a finger onto a
+  step to **join** it (the change then runs in parallel with that step's changes), or onto the gap
+  between two steps (shown while the drag runs) for a **new step** there. While you drag, the target
+  under the pointer is marked before you drop: allowed ("Drop to move c: New step after step 2"), or
+  not allowed with its reason, for example "c must not run in parallel with a: c depends on a
+  (SPEC-xxx (TASK-ID) waits on SPEC-yyy (TASK-ID))". Dropping on a target that is not allowed
+  sends nothing and says why; Escape ends a drag.
+- **By the "Move" menu.** Every item has a **Move** menu, which needs no drag and works by keyboard
+  and on a phone: "New step before step N", "Join step N" for every step, and "New step after step N"
+  for the last. A choice that would change nothing is left out; a choice that is not allowed is
+  disabled with its reason under it.
+
+A move is not allowed when the change would share a step with a change it depends on, a change that
+depends on it, or a change it has a recorded conflict with (`must_not_run_in_parallel`), or when it
+would come before a change it depends on or after a change that depends on it
+(`would_run_before_prerequisite`). The browser checks this from the dependencies and conflicts it
+already shows; the move itself runs the named action `ticket.roadmap`, and `nogg ticket roadmap`
+checks it again against the Beads of that moment, so it is the rule. While a move runs, every Move
+control is disabled and the moving one says "Moving…"; one move runs at a time. The answer is a
+notice above the steps: the new place, or the refusal's reason. When someone else changed the plan
+since the page read it (`plan_changed`), the move is refused, the page reads the order again and
+shows the newer one, and you move again if you still want to; when a newer, different order arrives
+while you drag, the drop sends nothing and the newer order is shown. Every ended move reads the
+roadmap again. The plan version rises only when the plan is written, so when the order changes without
+a write (a change closes, or the suggested steps shift because the work changed), a step number can
+name another step than the one you saw: the move is still checked against every rule, the page shows
+where the change ended up, and the next move puts it right. A move needs no confirmation: it starts nothing, and the next move undoes it.
+
+An allowed move records the order as the chart shows it, with the move applied, in the one plan
+record: every open change gets its step there and the plan version rises by one. So after the first
+move no change is "Suggested" any more; a change that opens later is suggested until it is moved. No
+Bead of a change is written, and no person is stored in the plan.
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
@@ -477,6 +536,31 @@ change, task, type, priority, creation and close time, the Beads it depends on a
 need it as links within the map, and a link to its ticket page. Escape or "Close" closes the panel.
 `#/graph/<id>` opens the map on that Bead's change with its panel. When Beads holds more than 5000
 Beads the page says how many it shows: the open ones first, then the newest.
+
+**History.** Above the map a timeline replays the graph from the day the first Bead was created to
+today: drag the slider, or press "A week back", "A week forward" or "Today". The date it shows is a
+day in UTC, and the map shows that day as it ended. On a past day only the Beads created by then are
+drawn, those closed by then are marked closed, an edge is drawn when both its ends are, and a
+change's card counts its open and closed Beads of that day. Beads keeps when a Bead was created and
+when it was closed, not each change of status in between, so on a past day a Bead shows as open
+from its creation until its closing, and only today shows its present status (in progress, blocked,
+deferred); the page says so under the timeline. No history field is added for this: the creation
+and close times already in `nogg api graph` are enough. Nothing moves while the timeline does: every
+card and Bead keeps the place the server gave it, and the view stays where you left it.
+
+**Filters.** "Show" chooses "Open only", "All" or one change. "Open only" is the default below 768
+CSS pixels, so a phone opens on open work, and "All" on a wider screen. One change opens that change
+into its Beads, and "Back to all changes" returns to the filter before it. When the day and the
+filter leave nothing to show, the page says so in words, for example "Nothing to show: no Bead was
+open on 2026-10-01." A Bead asked for by its address or by a link in a panel that the day or the
+filter hides is brought into view: the timeline goes to today, or the filter to "All" or to the
+Bead's change.
+
+**List view.** Under the map, the list view is the text alternative to the picture: one table of
+exactly the Beads the map shows, with the same filter and the same day, in the map's reading order.
+Each row gives the id (a link to the ticket page), the title, the change, the status on that day, the
+creation time and the close time (a dash until the Bead is closed by that day). Titles are shown as
+text, like every other string.
 
 The map is hand-written SVG built through the Console's one DOM helper, with the layout computed once
 by `nogg api graph`. A graph library (Cytoscape.js, sigma.js, d3, ELK.js, vis-network) would add a
@@ -600,8 +684,9 @@ A state-changing request is a **named action**, never a generic command: the nam
 `ticket.plan` (hand a ticket to a planner), `ticket.release` (release its plan),
 `ticket.create` (create a human ticket), `ticket.move` (set a ticket aside, bring it back, drop or
 reopen it), `ticket.order` (place it in its column, set its priority), `ticket.accept` and
-`ticket.reject` (judge a ticket's result), and `ticket.rework` (send a rejected result back to the
-Leads). Each one runs through the same frame:
+`ticket.reject` (judge a ticket's result), `ticket.rework` (send a rejected result back to the
+Leads), `ticket.settings` (request a model or effort change) and `ticket.roadmap` (move a change in
+the Roadmap's order of work). Each one runs through the same frame:
 
 1. **Confirm.** For an act that starts an agent, the browser shows what will start (the role and its routing order, the access
    level, and for a planner the planning lock holder, for a release the ready Beads and the
@@ -634,6 +719,7 @@ also needs `idempotency_key`, a lower-case UUID.
 | `ticket.accept` | required | none |
 | `ticket.reject` | required | `note` (required, 1 to 4096 bytes of UTF-8, not only spaces) |
 | `ticket.rework` | required | none |
+| `ticket.roadmap` | none | `change` (required, kebab case, at most 120 characters), `placement` (required: `join`, `before` or `after`), `step` (required, an integer from 1 to 10000), `version` (required, the plan version read, an integer from 0) |
 
 The Console's checks keep junk out of a grant; `nogg ticket` checks the fields again and is the
 rule (`bad_field` names the field it refused).

@@ -34,8 +34,10 @@ test('Only two command words are started', async () => {
   const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
   assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
   // Each console-board-actions task adds its own verbs; `link` is never among them.
-  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings']);
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap']);
   assert.ok(!TICKET_VERBS.includes('link'));
+  // `roadmap` is a ticket verb only, never a command word of its own (`nogg roadmap conflict` stays a terminal act).
+  assert.ok(!COMMAND_WORDS.includes('roadmap'));
   // Every spawn() names nogg with the checked command word, or systemctl for the service.
   const text = read(join(CONSOLE_DIR, 'server', 'nogg-client.js'));
   const spawns = [...text.matchAll(/\bspawn\(\s*([^,]+),\s*\[([^\]]*)\]/g)].map((m) => [m[1].trim(), m[2].trim()]);
@@ -43,7 +45,7 @@ test('Only two command words are started', async () => {
   // Any other ticket verb is refused before a process starts (the nogg path does not exist).
   const { createNoggClient } = await import('../server/nogg-client.js');
   const client = createNoggClient({ root: '/nonexistent-console-root' });
-  for (const verb of ['link', 'evidence', '']) {
+  for (const verb of ['link', 'evidence', '', 'conflict', 'roadmap conflict']) {
     await assert.rejects(client.ticket(verb, ['SPEC-ab12']), { code: 'not_allowed' }, verb);
   }
 });
@@ -135,7 +137,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'ticket', 'evidence', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'evidence', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');

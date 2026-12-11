@@ -14,9 +14,10 @@ import usage from './usage.js';
 import graph from './graph.js';
 import delivery from './delivery.js';
 import discoveries from './discoveries.js';
+import health from './health.js';
 import release from './release.js';
 import ticket from './ticket.js';
 import evidence from './evidence.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, ticket, evidence, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, staticFiles]);

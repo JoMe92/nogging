@@ -33,13 +33,13 @@ GRANT_MAX_BYTES = 32 * 1024
 CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
-GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings")
+GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
-           "rework": "ticket.rework", "settings": "ticket.settings"}
-TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings")
+           "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap"}
+TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create", "settings")
+NEW_TICKET_VERBS = ("create", "settings", "roadmap")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -53,7 +53,12 @@ GRANT_PARAMS = {
     # A settings request (console-settings-and-polish Decision 3): one tier and harness, the
     # requested model and effort (a value or `table`), whether a Lead starts, and the key.
     "ticket.settings": ("tier", "agent", "model", "effort", "start_lead", "key"),
+    # A move on the Roadmap's order of work (console-flow-and-graph Decision 6): the change, the
+    # placement (`join`, `before`, `after`), the step it names and the plan version it was made on.
+    "ticket.roadmap": ("change", "placement", "step", "version"),
 }
+# Actions whose grant must hold every one of its fields: the grant alone decides the act.
+GRANT_PARAMS_REQUIRED = ("ticket.roadmap",)
 
 
 class GateRefused(Exception):
@@ -197,6 +202,8 @@ def check_grant(doc: Any, *, action: str, ticket: str | None, plan_commit: str |
     params = doc.get("params", {})
     if not isinstance(params, dict) or set(params) - set(GRANT_PARAMS.get(action, ())):
         raise GateRefused("bad_grant", "the grant holds fields its action does not take")
+    if action in GRANT_PARAMS_REQUIRED and set(params) != set(GRANT_PARAMS[action]):
+        raise GateRefused("bad_grant", "the grant does not hold every field of its action")
     granted_commit = doc.get("plan_commit")
     if action == ACTIONS["release"]:
         if granted_commit is not None and (not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit)):

@@ -1,0 +1,101 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-11T12:00:00Z",
+  "data": {
+    "sections": {
+      "host": {
+        "state": "ok",
+        "level": "watch",
+        "load": [
+          6.0,
+          3.52,
+          2.1
+        ],
+        "cores": 4,
+        "memory_used_percent": 61.4
+      },
+      "tests": {
+        "state": "ok",
+        "level": "ok",
+        "slots": 2,
+        "held": [
+          {
+            "stage": "bead",
+            "since": "2026-12-11T11:57:00Z",
+            "age_seconds": 180
+          }
+        ],
+        "queue": 2,
+        "nightly": {
+          "status": "passed",
+          "at": "2026-12-11T05:00:12Z",
+          "head": "5084e1e0c3a9"
+        }
+      },
+      "loops": {
+        "state": "ok",
+        "level": "watch",
+        "total": 3,
+        "active": 1,
+        "paused": 1,
+        "suspended": 0,
+        "inactive": 1,
+        "next": {
+          "loop": "morning-digest",
+          "at": "2026-12-12T07:00:00Z"
+        },
+        "failing": [
+          "weekly-sweep"
+        ],
+        "last_failed": {
+          "loop": "weekly-sweep",
+          "outcome": "failed",
+          "at": "2026-12-10T22:00:00Z"
+        }
+      },
+      "pause": {
+        "state": "ok",
+        "level": "ok",
+        "paused": true,
+        "until": "2026-12-14T08:00:00Z",
+        "keep_loops": [
+          "morning-digest"
+        ],
+        "problem": null
+      },
+      "sessions": {
+        "state": "ok",
+        "level": "ok",
+        "groups": {
+          "orchestrator": {
+            "running": 0,
+            "idle": 1,
+            "ended": 0
+          },
+          "planning": {
+            "running": 0,
+            "idle": 0,
+            "ended": 1
+          },
+          "execution": {
+            "running": 2,
+            "idle": 1,
+            "ended": 3
+          },
+          "loop": {
+            "running": 0,
+            "idle": 0,
+            "ended": 0
+          }
+        },
+        "running": 2,
+        "idle": 2,
+        "ended": 4
+      },
+      "sync": {
+        "state": "unavailable",
+        "error": "source_error"
+      }
+    }
+  }
+}

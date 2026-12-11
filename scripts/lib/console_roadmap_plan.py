@@ -334,3 +334,144 @@ def list_conflicts(beads: list[dict], clean: Callable[[str], str] = lambda value
     plan = read_plan(beads)
     return {"version": plan.version,
             "conflicts": [{"changes": [c["a"], c["b"]], "reason": clean(c["reason"])[:REASON_LIMIT]} for c in plan.conflicts]}
+
+
+# --- moving a change: the decision of `nogg ticket roadmap` (design Decision 4) --------------
+
+PLACEMENTS = ("join", "before", "after")
+CHANGE_MAX = 120
+VERSION_MAX = 2**31 - 1
+_DIGITS = re.compile(r"^[0-9]{1,10}$")
+
+
+@dataclass(frozen=True)
+class Move:
+    """One move as the verb takes it: the change, `join`, `before` or `after`, the displayed step
+    it names, and the plan version the mover saw."""
+    change: str
+    placement: str
+    step: int
+    version: int
+
+
+def _whole(value: Any, low: int, high: int) -> int | None:
+    """A whole number within bounds: a JSON integer (never a boolean) or a string of digits."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and _DIGITS.fullmatch(value):
+        value = int(value)
+    return value if isinstance(value, int) and low <= value <= high else None
+
+
+def check_move(fields: Any) -> Move:
+    """The four fields of a move, checked strictly. A rejected value is never echoed: the message
+    names the field and its rule only."""
+    if not isinstance(fields, dict):
+        raise PlanRefused("usage", "a move names a change, a placement, a step and the plan version")
+    change = fields.get("change")
+    if not isinstance(change, str) or len(change) > CHANGE_MAX or not CHANGE_NAME.fullmatch(change):
+        raise PlanRefused("usage", f"a move names one change in kebab case, at most {CHANGE_MAX} characters")
+    placement = fields.get("placement")
+    if placement not in PLACEMENTS:
+        raise PlanRefused("usage", "a move joins a step, or makes a new step before or after one")
+    step = _whole(fields.get("step"), 1, STEP_MAX)
+    if step is None:
+        raise PlanRefused("usage", f"a step is a whole number from 1 to {STEP_MAX}")
+    version = _whole(fields.get("version"), 0, VERSION_MAX)
+    if version is None:
+        raise PlanRefused("usage", "a move names the plan version it was made on, a whole number")
+    return Move(change=change, placement=placement, step=step, version=version)
+
+
+def proposed_steps(shown: dict[str, int], change: str, placement: str, step: int) -> dict[str, int]:
+    """The displayed order after one move, numbered from 1 with no gaps. Every other change keeps
+    its place relative to the rest; a step the move empties disappears."""
+    doubled = {name: 2 * number for name, number in shown.items() if name != change}
+    doubled[change] = {"join": 2 * step, "before": 2 * step - 1, "after": 2 * step + 1}[placement]
+    ranks = {value: index + 1 for index, value in enumerate(sorted(set(doubled.values())))}
+    return {name: ranks[value] for name, value in sorted(doubled.items())}
+
+
+def evidence_text(evidence: Any) -> str:
+    """One dependency chain as a sentence: "SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001)"."""
+    if not isinstance(evidence, dict):
+        return ""
+    def bead(identifier: Any, task: Any) -> str:
+        return f"{identifier} ({task})" if task else str(identifier)
+    via = [str(item) for item in evidence.get("via") or ()]
+    return (f"{bead(evidence.get('bead'), evidence.get('task'))} waits on "
+            f"{bead(evidence.get('waits_on'), evidence.get('waits_on_task'))}"
+            + (f" through {', '.join(via)}" if via else ""))
+
+
+def move_refusal(change: str, steps: dict[str, int], deps: dict[tuple[str, str], dict[str, Any]],
+                 conflicts: list[dict[str, str]], clean: Callable[[str], str] = lambda text: text) -> PlanRefused | None:
+    """Why the order `steps` must not hold `change` where it is, or None. Only the pairs with the
+    moved change are judged: a move never makes another pair's order worse. Each refusal names both
+    changes and the evidence (the Bead and task ids of a dependency, or a conflict's reason)."""
+    mine = steps[change]
+    for other in sorted(steps):
+        if other == change or steps[other] != mine:
+            continue
+        for waiting, ahead in ((change, other), (other, change)):
+            if (waiting, ahead) in deps:
+                evidence = deps[(waiting, ahead)]
+                return PlanRefused("must_not_run_in_parallel",
+                                   f"{change} must not run in parallel with {other}: {waiting} depends on {ahead} "
+                                   f"({evidence_text(evidence)})",
+                                   changes=[change, other], evidence=evidence)
+        pair = _pair(change, other)
+        conflict = next((c for c in conflicts if (c["a"], c["b"]) == pair), None)
+        if conflict is not None:
+            reason = clean(conflict["reason"])[:REASON_LIMIT]
+            return PlanRefused("must_not_run_in_parallel",
+                               f"{change} must not run in parallel with {other}: {reason or 'a recorded conflict'}",
+                               changes=[change, other], reason=reason)
+    for (waiting, ahead), evidence in sorted(deps.items()):
+        if waiting == change and ahead in steps and mine < steps[ahead]:
+            return PlanRefused("would_run_before_prerequisite",
+                               f"{change} would run before {ahead}, which it depends on ({evidence_text(evidence)})",
+                               changes=[change, ahead], evidence=evidence)
+        if ahead == change and waiting in steps and mine > steps[waiting]:
+            return PlanRefused("would_run_before_prerequisite",
+                               f"{change} would run after {waiting}, which depends on it ({evidence_text(evidence)})",
+                               changes=[change, waiting], evidence=evidence)
+    return None
+
+
+def move_change(beads: list[dict], open_changes: list[str] | set[str], fields: Any, writes: PlanWrites,
+                now: datetime, clean: Callable[[str], str] = lambda text: text) -> dict[str, Any]:
+    """Decide one move against the Beads and the plan read at this moment, never the browser's view,
+    and record an allowed one. The checks, in order: the fields (`usage`), the version the mover saw
+    (`plan_changed`), the change (`unknown_change`), the step it names (`plan_changed` when the
+    order no longer has it), a move that changes nothing (`unchanged`), then the rules
+    (`must_not_run_in_parallel`, `would_run_before_prerequisite`). An allowed move writes the order
+    as shown with the move applied, every open change at its step, and the next version, to the one
+    plan record in one update (the record is created first when it is missing). No Bead of a change
+    is written and no person is stored."""
+    move = check_move(fields)
+    plan = read_plan(beads)
+    if move.version != plan.version:
+        raise PlanRefused("plan_changed", f"the plan is at version {plan.version}, not {move.version}; "
+                          "read the order again", version=plan.version)
+    names = sorted({name for name in open_changes if isinstance(name, str) and CHANGE_NAME.fullmatch(name)})
+    if move.change not in names:
+        raise PlanRefused("unknown_change", f"{move.change} is not open on the Roadmap", change=move.change)
+    deps = derive_dependencies(beads, names)
+    shown = {name: number for name, (number, _how) in displayed_steps(names, deps, plan).items()}
+    last = max(shown.values())
+    if move.step > last:
+        raise PlanRefused("plan_changed", f"the order has {last} step{'s' if last != 1 else ''}, so there is "
+                          f"no step {move.step}; read the order again", version=plan.version)
+    steps = proposed_steps(shown, move.change, move.placement, move.step)
+    if steps == shown:
+        raise PlanRefused("unchanged", f"{move.change} already is there; nothing was written", version=plan.version)
+    refusal = move_refusal(move.change, steps, deps, plan.conflicts, clean)
+    if refusal is not None:
+        raise refusal
+    doc = plan.document(now, steps=steps)
+    _store(plan, doc, writes)
+    return {"result": "moved", "change": move.change, "placement": move.placement, "step": steps[move.change],
+            "from_step": shown[move.change], "version": doc["version"],
+            "steps": [{"step": number, "changes": sorted(name for name, at in steps.items() if at == number)}
+                      for number in sorted(set(steps.values()))]}

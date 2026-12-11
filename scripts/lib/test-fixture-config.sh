@@ -22,6 +22,7 @@ import json, pathlib, sys
 src, dest, backend = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
 config = json.loads(pathlib.Path(src).read_text())
 config["session_backend"] = backend
+config.pop("pi_extensions", None)  # owner opt-in; fixtures carry no extension files
 dest.parent.mkdir(parents=True, exist_ok=True)
 dest.write_text(json.dumps(config, indent=2) + "\n")
 PY
