@@ -1,17 +1,47 @@
-// The Roadmap (design Decision 2, read-only): the open changes of OpenSpec with their progress,
-// a task list that expands to each task's Bead and its status, the done changes after them, and
-// the recently archived changes. It reads /api/v1/roadmap, which the server answers from one
+// The Roadmap (design Decision 2, read-only): a flow line on top, then the open changes of OpenSpec
+// with their progress, a "Ready now" line and the Beads that wait, a task list that expands to each
+// task's Bead and its status, the done changes after them, and the recently archived changes. It reads /api/v1/roadmap, which the server answers from one
 // refresher, every 60 seconds while the page is open; a browser causes no process. Every string
 // from the answer, repository text included, goes in as text (dom.js).
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import { badge, card, chip, emptyState, pageHeading } from '../components.js';
-import { changeState, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
+import { blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 
 export const POLL_MS = 60_000;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
+
+const beadLink = (id) => el('a', { class: 'task-bead', href: ticketHref(id) }, plainText(String(id), 80));
+const linkList = (ids) => ids.flatMap((id, i) => [i ? ', ' : null, beadLink(id)]);
+
+/** The flow line on top (design Decision 9): tickets per stage, Beads closed in 7 days, the oldest work in progress. */
+export function flowSection(flow) {
+  const parts = flowParts(flow);
+  if (!parts) return null;
+  return card({ tag: 'section', class: 'roadmap-flow', 'aria-label': 'Flow' },
+    el('p', { class: 'flow-line' },
+      el('span', { class: 'flow-item' }, parts.closed),
+      parts.stages.map((text) => el('span', { class: 'flow-item' }, text)),
+      parts.oldest
+        ? el('span', { class: 'flow-item' }, 'Oldest in progress: ', beadLink(parts.oldest.id), ` (${parts.oldest.text})`)
+        : el('span', { class: 'flow-item' }, 'Nothing is in progress')));
+}
+
+/** One change's frontier: the counts, the "Ready now" line and each waiting Bead with what it waits for. */
+function frontierBlock(change) {
+  const frontier = change.state === 'done' ? null : frontierOf(change);
+  if (!frontier) return null;
+  return el('div', { class: 'roadmap-frontier' },
+    el('p', { class: 'ticket-counts' }, frontier.counts.join(' · ')),
+    el('p', { class: 'roadmap-ready' }, 'Ready now: ',
+      frontier.ready.length ? linkList(frontier.ready) : 'nothing'),
+    frontier.waiting.length
+      ? el('ul', { class: 'roadmap-waiting' }, frontier.waiting.map((entry) =>
+        el('li', null, beadLink(entry.id), ' waits for ', linkList(entry.blockers))))
+      : null);
+}
 
 function taskRow(task) {
   const line = taskLine(task);
@@ -22,7 +52,8 @@ function taskRow(task) {
       line.beadStatus ? chip({ kind: 'status', value: line.beadStatus, text: statusLabel(line.beadStatus) }) : null,
       line.beadId ? el('a', { class: 'task-bead', href: ticketHref(line.beadId) }, plainText(line.beadId, 80)) : null),
     el('p', { class: 'task-text' }, line.text),
-    line.facts ? el('p', { class: 'ticket-counts' }, line.facts) : null);
+    line.facts ? el('p', { class: 'ticket-counts' }, line.facts) : null,
+    !line.done && blockersOf(task).length ? el('p', { class: 'ticket-counts' }, 'Waits for ', linkList(blockersOf(task))) : null);
 }
 
 /** One change: name, state, progress, summary, linked tickets and the expandable task list. */
@@ -37,6 +68,7 @@ export function changeSection(change, index) {
     el('p', { class: 'roadmap-progress' },
       el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': `${progress.text} tasks done` }),
       el('span', { class: 'progress-text' }, progress.text, ' tasks done')),
+    frontierBlock(change),
     change.summary ? el('p', { class: 'roadmap-summary' }, plainText(change.summary, 400)) : null,
     linked.length
       ? el('p', { class: 'ticket-counts' }, 'Tickets: ', linked.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(String(id), 80))]))
@@ -64,7 +96,7 @@ export function roadmapNodes(data) {
   if (changes.length === 0 && asArray(data?.archived).length === 0) {
     return [emptyState({ title: 'The roadmap is empty', text: 'No change is planned yet.', hint: 'nogg api roadmap' })];
   }
-  return [...changes.map(changeSection), archivedSection(data?.archived)].filter(Boolean);
+  return [flowSection(data?.flow), ...changes.map(changeSection), archivedSection(data?.archived)].filter(Boolean);
 }
 
 let stopPolling = null;

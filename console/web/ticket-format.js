@@ -227,6 +227,65 @@ export function taskLine(task) {
     beadId: typeof task?.bead_id === 'string' ? task.bead_id : '', beadStatus: task?.bead_status ?? null };
 }
 
+const STAGE_PHRASES = Object.freeze({
+  none: 'without a plan',
+  planning: 'in planning',
+  'planner-ended': 'with the planner ended',
+  'plan-review': 'in plan review',
+  'in-work': 'in work',
+  review: 'in review',
+});
+
+const count = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+
+/** "30 h" under two days, "3 d" after that. */
+function ageText(hours) {
+  const h = count(hours);
+  return h < 48 ? `${h} h` : `${Math.floor(h / 24)} d`;
+}
+
+/**
+ * The flow line of the roadmap (design Decision 9): what the `flow` section says, as plain
+ * parts. An answer without a `flow` (an older one) has no line.
+ */
+export function flowParts(flow) {
+  if (!flow || typeof flow !== 'object') return null;
+  const stages = Object.entries(flow.stages && typeof flow.stages === 'object' ? flow.stages : {})
+    .filter(([, n]) => count(n) > 0)
+    .map(([stage, n]) => `${n} ${n === 1 ? 'ticket' : 'tickets'} ${STAGE_PHRASES[stage] ?? `at ${plainText(String(stage), 24)}`}`);
+  const oldest = flow.oldest_in_progress && typeof flow.oldest_in_progress === 'object' ? flow.oldest_in_progress : null;
+  return {
+    closed: `${count(flow.closed_7d)} closed in 7 days`,
+    stages,
+    oldest: oldest && typeof oldest.id === 'string'
+      ? { id: oldest.id, text: ageText(oldest.age_hours) } : null,
+  };
+}
+
+/**
+ * What a change has ready, what waits and what it waits for (design Decision 9), from the
+ * answer's task rows. `null` when the answer has none of the fields (an older answer).
+ */
+export function frontierOf(change) {
+  if (!change || typeof change !== 'object' || !('ready' in change)) return null;
+  const tasks = (Array.isArray(change.tasks) ? change.tasks : [])
+    .filter((task) => typeof task?.bead_id === 'string' && task.bead_id && task.done !== true);
+  return {
+    counts: [
+      [count(change.ready), 'ready'], [count(change.in_work), 'in work'], [count(change.blocked), 'blocked'],
+      [count(change.waiting), 'waiting'], [count(change.closed), 'closed'],
+    ].map(([n, label]) => `${n} ${label}`),
+    ready: tasks.filter((task) => task.ready === true).map((task) => task.bead_id),
+    waiting: tasks.filter((task) => task.ready !== true && blockersOf(task).length > 0)
+      .map((task) => ({ id: task.bead_id, blockers: blockersOf(task) })),
+  };
+}
+
+/** The ids a task's Bead waits for (design Decision 9); none for an older answer. */
+export function blockersOf(task) {
+  return (Array.isArray(task?.blockers) ? task.blockers : []).filter((id) => typeof id === 'string' && id);
+}
+
 /** The state of a change in words. */
 export function changeState(change) {
   return change?.state === 'done' ? 'Done' : 'Open';
