@@ -1,0 +1,309 @@
+// Tests of the always-on service (TASK-CON-008). Small: the unit rendering and the record.
+// Medium: the real entry point against a stub `scripts/nogg` (scripted `caller`) and a stub
+// `systemctl` first on PATH, with a temporary state directory and user unit directory. Nothing
+// talks to systemd, nothing binds beyond loopback, nothing sleeps.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { main } from '../bin/nogg-console.js';
+import {
+  EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, writeRecord,
+} from '../server/service.js';
+import { makeRoot, REPO_DIR, send } from './helpers/root.js';
+
+const T0 = Date.UTC(2026, 11, 10, 12, 0, 0);
+const OPERATOR = { supervised: false, class: 'operator', operator_terminal: { ok: true, reason: 'login terminal' } };
+const SUPERVISED = { supervised: true, class: 'session', name: 'sf-lead-spec-x-1', role: 'lead', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
+const ORCHESTRATOR = { supervised: true, class: 'orchestrator', name: 'nogg-orchestrator-x', role: 'orchestrator', operator_terminal: { ok: false, reason: 'inside a supervised session' } };
+const NOT_A_TERMINAL = { supervised: false, class: 'unknown', operator_terminal: { ok: false, reason: 'not a login terminal' } };
+
+// --- small ---------------------------------------------------------------------------------
+
+test('the unit restarts the Console whenever it ends, from the canonical checkout', () => {
+  const text = renderUnit({ name: 'nogging', workdir: '/home/op/src/nogging' });
+  assert.match(text, /^Restart=always$/m);
+  assert.match(text, /^RestartPreventExitStatus=78$/m);
+  assert.match(text, /^WorkingDirectory=\/home\/op\/src\/nogging$/m);
+  assert.match(text, /^ExecStart="\/home\/op\/src\/nogging\/scripts\/nogg" console service run$/m);
+  assert.match(text, /^\[Install\]\nWantedBy=default\.target$/m);
+  assert.match(text, /^Description=Nogging Console \(nogging\)$/m);
+  assert.doesNotMatch(text, /\{\{/);
+});
+
+test('the unit escapes % and refuses what a unit file cannot carry', () => {
+  assert.match(renderUnit({ name: 'a%b', workdir: '/srv/a%b' }), /^WorkingDirectory=\/srv\/a%%b$/m);
+  for (const workdir of ['relative/path', '/srv/a"b', '/srv/a\\b', '/srv/$HOME', '/srv/a\nb', '/srv/a ']) {
+    assert.throws(() => renderUnit({ name: 'x', workdir }), ServiceRefused, JSON.stringify(workdir));
+  }
+});
+
+test('the template file is the unit the Console renders', () => {
+  assert.equal(readFileSync(join(REPO_DIR, 'templates', 'systemd', 'nogg-console.service.tmpl'), 'utf8'), UNIT_TEMPLATE);
+});
+
+test('unit name and directory', () => {
+  assert.equal(slugify('My Repo_2'), 'my-repo-2');
+  assert.equal(slugify('---'), 'repo');
+  assert.equal(unitName('/home/op/src/Nogging'), 'nogg-console-nogging.service');
+  assert.equal(unitDir({ XDG_CONFIG_HOME: '/cfg', HOME: '/home/op' }), '/cfg/systemd/user');
+  assert.equal(unitDir({ XDG_CONFIG_HOME: 'relative', HOME: '/home/op' }), '/home/op/.config/systemd/user');
+  assert.throws(() => unitDir({}), ServiceRefused);
+});
+
+test('a record is read back only as a private 0600 file holding a private address', () => {
+  const made = makeRoot();
+  try {
+    const stateDir = join(made.root, 'state');
+    assert.equal(readRecord(stateDir), null);
+    const record = { schema: 1, bind: '100.64.0.7', port: 7480, unit: 'nogg-console-x.service', at: '2026-12-10T12:00:00.000Z' };
+    writeRecord(stateDir, record);
+    assert.equal(statSync(join(stateDir, 'service.json')).mode & 0o777, 0o600);
+    assert.equal(statSync(stateDir).mode & 0o777, 0o700);
+    assert.deepEqual(readRecord(stateDir), record);
+    chmodSync(join(stateDir, 'service.json'), 0o644);
+    assert.throws(() => readRecord(stateDir), /readable or writable by others/);
+    for (const bad of [{ ...record, bind: '8.8.8.8' }, { ...record, bind: '0.0.0.0' }, { ...record, port: 0 }, { ...record, schema: 2 }]) {
+      writeRecord(stateDir, bad);
+      assert.throws(() => readRecord(stateDir), /does not hold a private address/);
+    }
+  } finally {
+    made.remove();
+  }
+});
+
+// --- medium --------------------------------------------------------------------------------
+
+const STUB_SYSTEMCTL = `#!/bin/sh
+# A stub systemctl --user: logs each call; is-enabled/is-active answer from marker files.
+dir="$STUB_SYSTEMCTL_DIR"
+printf '%s\\n' "$*" >> "$dir/calls.log"
+[ "$1" = "--user" ] || { echo "stub systemctl: --user only" >&2; exit 2; }
+shift
+[ -e "$dir/fail-$1" ] && { echo "stub systemctl: $1 failed" >&2; exit 1; }
+case "$1" in
+  is-enabled) if [ -e "$dir/enabled" ]; then echo enabled; else echo disabled; exit 1; fi ;;
+  is-active) if [ -e "$dir/active" ]; then echo active; else echo inactive; exit 3; fi ;;
+  enable) touch "$dir/enabled"; [ "$2" = "--now" ] && touch "$dir/active" ;;
+  disable) rm -f "$dir/enabled"; [ "$2" = "--now" ] && rm -f "$dir/active" ;;
+  daemon-reload|restart) ;;
+  *) echo "stub systemctl: unknown $1" >&2; exit 2 ;;
+esac
+exit 0
+`;
+
+/** A temporary checkout with stub nogg and stub systemctl, and the environment that finds them. */
+function host(caller) {
+  const made = makeRoot({});
+  const stateDir = join(made.root, 'state', 'console');
+  const bin = join(made.root, 'bin');
+  const systemd = join(made.root, 'systemd-stub');
+  mkdirSync(bin);
+  mkdirSync(systemd);
+  writeFileSync(join(bin, 'systemctl'), STUB_SYSTEMCTL, { mode: 0o755 });
+  const envelope = (data) => ({ stdout: JSON.stringify({ api_version: 1, generated_at: '2026-12-10T12:00:00Z', data }) });
+  const script = (who) => writeFileSync(join(made.root, 'stub.json'), JSON.stringify({
+    version: envelope({ supported: [1], console_state_dir: stateDir }),
+    caller: envelope(who),
+  }));
+  script(caller);
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    STUB_SYSTEMCTL_DIR: systemd,
+    XDG_CONFIG_HOME: join(made.root, 'config'),
+  };
+  const unit = unitName(made.root);
+  const unitPath = join(made.root, 'config', 'systemd', 'user', unit);
+  const systemctlCalls = () => (existsSync(join(systemd, 'calls.log'))
+    ? readFileSync(join(systemd, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []);
+  const nothingDone = () => {
+    assert.equal(existsSync(unitPath), false, 'no unit is rendered');
+    assert.equal(existsSync(join(stateDir, 'service.json')), false, 'no address is recorded');
+    assert.deepEqual(systemctlCalls(), [], 'systemctl is never called');
+  };
+  return { ...made, stateDir, env, unit, unitPath, systemd, script, systemctlCalls, nothingDone };
+}
+
+function io(h, { isTTY = true, readCgroup } = {}) {
+  const out = [];
+  const err = [];
+  let listening;
+  const firstLine = new Promise((resolve) => { listening = resolve; });
+  return {
+    root: h.root, env: h.env, isTTY, now: () => T0, readCgroup, signals: new EventEmitter(),
+    out: (line) => { out.push(line); listening(line); },
+    err: (line) => err.push(line),
+    lines: { out, err },
+    firstLine,
+  };
+}
+
+test('enable records the address and calls systemctl --user enable --now', async () => {
+  const h = host(OPERATOR);
+  try {
+    const run = io(h);
+    assert.equal(await main(['service', 'enable', '--bind', '100.64.0.7', '--port', '7490'], run), 0, run.lines.err.join('\n'));
+    assert.deepEqual(readRecord(h.stateDir), { schema: 1, bind: '100.64.0.7', port: 7490, unit: h.unit, at: new Date(T0).toISOString() });
+    const unitText = readFileSync(h.unitPath, 'utf8');
+    assert.match(unitText, /^Restart=always$/m);
+    assert.equal(unitText, renderUnit({ name: h.root.split('/').at(-1), workdir: h.root }));
+    assert.deepEqual(h.systemctlCalls(), [
+      `--user is-enabled ${h.unit}`, `--user is-active ${h.unit}`, '--user daemon-reload', `--user enable --now ${h.unit}`,
+    ]);
+    assert.match(run.lines.out.join('\n'), /http:\/\/100\.64\.0\.7:7490\//);
+    assert.match(run.lines.out.join('\n'), /nogg console login --bind 100\.64\.0\.7 --port 7490/);
+    assert.ok(h.calls().includes('api caller'), 'nogg api caller decided');
+
+    // Enabling again with another address replaces the record and restarts the running unit.
+    const again = io(h);
+    assert.equal(await main(['service', 'enable', '--bind', '192.168.1.10'], again), 0, again.lines.err.join('\n'));
+    assert.equal(readRecord(h.stateDir).bind, '192.168.1.10');
+    assert.equal(h.systemctlCalls().at(-1), `--user restart ${h.unit}`);
+    assert.match(again.lines.out.join('\n'), /WARNING: this is plain HTTP/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('disable reverses it', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', 'fd00::7'], io(h)), 0);
+    assert.equal(readRecord(h.stateDir).bind, 'fd00::7');
+    const status = io(h);
+    assert.equal(await main(['service', 'status'], status), 0);
+    assert.match(status.lines.out.join('\n'), new RegExp(`${h.unit}: enabled, active; address fd00::7 port 7480`));
+    const run = io(h);
+    assert.equal(await main(['service', 'disable'], run), 0, run.lines.err.join('\n'));
+    assert.equal(existsSync(h.unitPath), false);
+    assert.equal(existsSync(join(h.stateDir, 'service.json')), false);
+    assert.deepEqual(h.systemctlCalls().slice(-2), [`--user disable --now ${h.unit}`, '--user daemon-reload']);
+    assert.equal(existsSync(join(h.systemd, 'enabled')), false);
+    const after = io(h);
+    assert.equal(await main(['service', 'status'], after), 0);
+    assert.match(after.lines.out.join('\n'), /disabled, inactive; no recorded address/);
+    const twice = io(h);
+    assert.equal(await main(['service', 'disable'], twice), 0);
+    assert.match(twice.lines.out.join('\n'), /not enabled; nothing to disable/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('the Orchestration Agent may disable it; another supervised session may not', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '100.64.0.7'], io(h)), 0);
+    h.script(SUPERVISED);
+    const lead = io(h);
+    assert.equal(await main(['service', 'disable'], lead), 1);
+    assert.match(lead.lines.err.join('\n'), /refusing `nogg console service disable`: the caller class is session/);
+    assert.ok(existsSync(h.unitPath));
+    h.script(ORCHESTRATOR);
+    assert.equal(await main(['service', 'disable'], io(h)), 0);
+    assert.equal(existsSync(h.unitPath), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('An agent cannot enable the service', async () => {
+  const h = host(SUPERVISED);
+  try {
+    const run = io(h);
+    assert.equal(await main(['service', 'enable', '--bind', '192.168.1.10'], run), 1);
+    assert.match(run.lines.err.join('\n'), /refusing `nogg console service enable`: the caller class is session/);
+    h.nothingDone();
+  } finally {
+    h.remove();
+  }
+});
+
+test('a non-terminal enable is refused', async () => {
+  const h = host(NOT_A_TERMINAL);
+  try {
+    const run = io(h);
+    assert.equal(await main(['service', 'enable', '--bind', '192.168.1.10'], run), 1);
+    assert.match(run.lines.err.join('\n'), /the caller class is unknown \(not a login terminal\)/);
+    h.nothingDone();
+    h.script(OPERATOR);
+    const piped = io(h, { isTTY: false });
+    assert.equal(await main(['service', 'enable', '--bind', '192.168.1.10'], piped), 1);
+    assert.match(piped.lines.err.join('\n'), /standard output is not a terminal/);
+    h.nothingDone();
+  } finally {
+    h.remove();
+  }
+});
+
+test('enable refuses a public, wildcard or hostname address and port 0, writing nothing', async () => {
+  const h = host(OPERATOR);
+  try {
+    for (const argv of [['--bind', '8.8.8.8'], ['--bind', '0.0.0.0'], ['--bind', 'localhost'], ['--bind', '::ffff:10.0.0.1'], ['--port', '0']]) {
+      const run = io(h);
+      assert.equal(await main(['service', 'enable', ...argv], run), 1, argv.join(' '));
+      assert.match(run.lines.err.join('\n'), /refusing/);
+      h.nothingDone();
+    }
+  } finally {
+    h.remove();
+  }
+});
+
+test('a failing systemctl is reported; the record says what to do next', async () => {
+  const h = host(OPERATOR);
+  try {
+    writeFileSync(join(h.systemd, 'fail-enable'), '');
+    const run = io(h);
+    assert.equal(await main(['service', 'enable', '--bind', '100.64.0.7'], run), 1);
+    assert.match(run.lines.err.join('\n'), /systemctl --user enable --now .* failed: stub systemctl: enable failed; the address is recorded/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('service run refuses a supervised caller, a foreign cgroup and a missing record (exit 78)', async () => {
+  const h = host(OPERATOR);
+  const inUnit = () => `0::/user.slice/user-1000.slice/user@1000.service/app.slice/${h.unit}\n`;
+  try {
+    const noRecord = io(h, { readCgroup: inUnit });
+    assert.equal(await main(['service', 'run'], noRecord), EX_CONFIG);
+    assert.match(noRecord.lines.err.join('\n'), /no address is recorded/);
+    writeRecord(h.stateDir, { schema: 1, bind: '127.0.0.1', port: 7480, unit: h.unit, at: 'x' });
+    const outside = io(h, { readCgroup: () => '0::/user.slice/user-1000.slice/session-3.scope\n' });
+    assert.equal(await main(['service', 'run'], outside), EX_CONFIG);
+    assert.match(outside.lines.err.join('\n'), new RegExp(`outside ${h.unit.replace(/\./g, '\\.')}`));
+    h.script(SUPERVISED);
+    const agent = io(h, { readCgroup: inUnit });
+    assert.equal(await main(['service', 'run'], agent), EX_CONFIG);
+    assert.match(agent.lines.err.join('\n'), /inside a supervised session/);
+    assert.deepEqual(h.systemctlCalls(), []);
+  } finally {
+    h.remove();
+  }
+});
+
+test('service run serves exactly the recorded address, prints no link, and stops on SIGTERM', async () => {
+  const h = host(OPERATOR);
+  try {
+    // Loopback only: the suite never binds a network address. A free port comes from a probe.
+    const probe = io(h, { isTTY: false });
+    const probing = main(['serve', '--port', '0'], probe);
+    const port = Number((await probe.firstLine).match(/:(\d+)\/$/)[1]);
+    probe.signals.emit('SIGTERM');
+    assert.equal(await probing, 0);
+    writeRecord(h.stateDir, { schema: 1, bind: '127.0.0.1', port, unit: h.unit, at: 'x' });
+    const run = io(h, { readCgroup: () => `0::/user.slice/user@1000.service/app.slice/${h.unit}\n` });
+    const serving = main(['service', 'run'], run);
+    assert.equal(await run.firstLine, `Nogging Console listening on http://127.0.0.1:${port}/`);
+    const answer = await send({ port, path: '/', headers: { host: `127.0.0.1:${port}` } });
+    assert.equal(answer.status, 200);
+    run.signals.emit('SIGTERM');
+    assert.equal(await serving, 0);
+    assert.doesNotMatch(run.lines.out.join('\n'), /#login=/);
+  } finally {
+    h.remove();
+  }
+});

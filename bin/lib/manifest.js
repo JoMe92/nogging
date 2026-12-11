@@ -24,6 +24,11 @@ module.exports = {
     'scripts/lib/console_api_watch.py',
     'scripts/lib/console_api_detail.py',
     'scripts/lib/console_api_routing.py',
+    'scripts/lib/console_api_tickets.py',
+    'scripts/lib/console_ticket_grants.py',
+    'scripts/lib/console_ticket.py',
+    'scripts/lib/console_ticket_evidence.py',
+    'scripts/lib/console_api_evidence.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/dashboard_cache.py',
@@ -84,12 +89,10 @@ module.exports = {
     'scripts/hooks/pre-rebase',
     'scripts/hooks/agy-guard',
     'scripts/hooks/pre-tool-use-openspec-guard',
-    'scripts/hooks/pre-tool-use-lead-launch-guard',
     'scripts/hooks/session-start-cloud-bootstrap',
     'scripts/hooks/commit-msg.test.sh',
     'scripts/pre-rebase-guard.test.sh',
     'scripts/hooks/branch-name.test.sh',
-    'scripts/hooks/pre-tool-use-lead-launch-guard.test.sh',
     'scripts/hooks/session-start-cloud-bootstrap.test.sh',
     'templates/claude/orchestrator-permissions.example.json',
     // The lite spec template `nogg lite` renders (adaptive-ceremony): read from
@@ -194,7 +197,6 @@ module.exports = {
     'scripts/hooks/pre-rebase',
     'scripts/hooks/agy-guard',
     'scripts/hooks/pre-tool-use-openspec-guard',
-    'scripts/hooks/pre-tool-use-lead-launch-guard',
     'scripts/hooks/session-start-cloud-bootstrap',
   ],
 
@@ -205,6 +207,17 @@ module.exports = {
     '.nogging/reports/',
     '__pycache__/',
     '*.py[cod]',
+  ],
+
+  // Shipped paths a release no longer ships. `update` removes one that still matches
+  // its recorded digest and keeps (and reports) a modified one. `hookMarker` names the
+  // Claude Code hook whose `.claude/settings.json` entry goes with the file.
+  retired: [
+    {
+      path: 'scripts/hooks/pre-tool-use-lead-launch-guard',
+      hookMarker: 'pre-tool-use-lead-launch-guard',
+    },
+    { path: 'scripts/hooks/pre-tool-use-lead-launch-guard.test.sh' },
   ],
 
   // Marker block maintained inside CLAUDE.md and AGENTS.md.

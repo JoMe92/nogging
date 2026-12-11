@@ -13,19 +13,19 @@
       "Bash(dolt pull:*)",
       "Bash(dolt remote:*)",
       "Bash(git config:*)",
-      "Bash(sudo:*)",
-      "Bash(rm -rf:*)",
-      "Bash(rm -fr:*)",
-      "Bash(dd:*)",
-      "Bash(mkfs:*)",
-      "Bash(shutdown:*)",
-      "Bash(reboot:*)",
       "Bash(systemctl:*)",
       "Bash(chown:*)",
       "Bash(chmod -R:*)",
       "Bash(curl:*)",
       "Bash(wget:*)",
-      "WebFetch"
+      "Bash(gh:*)",
+      "WebFetch",
+      "Read(**/.nogging/state/console/**)",
+      "Read(//**/.nogging/state/console/**)",
+      "Edit(**/.nogging/state/console/**)",
+      "Edit(//**/.nogging/state/console/**)",
+      "Write(**/.nogging/state/console/**)",
+      "Write(//**/.nogging/state/console/**)"
     ],
     "additionalDirectories": []
   }

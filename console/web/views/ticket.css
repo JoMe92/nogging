@@ -1,0 +1,48 @@
+/* The ticket detail: description and notes keep their line breaks and wrap, so a phone never
+   scrolls sideways. The detail layout classes (.detail-*) come from the session view's sheet. */
+
+.ticket-text {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--type-3);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.related-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+.related { min-width: 0; overflow-wrap: anywhere; }
+.related a { display: inline-block; min-height: var(--target); line-height: var(--target); font-weight: 600; }
+
+/* The plan section (TASK-TKT-004): the "Hand to planner" control, the action's progress line and
+   the planner sessions with their live status. */
+.ticket-plan h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--type-3); }
+.plan-offer { margin: 0 0 var(--space-3); }
+.plan-progress:empty { display: none; }
+.plan-progress { margin: 0 0 var(--space-3); font-weight: 500; overflow-wrap: anywhere; }
+.plan-session, .plan-change { font-weight: 600; overflow-wrap: anywhere; }
+.chip-live { color: var(--status-in_progress); }
+.chip-ended { color: var(--status-closed); }
+
+/* The results section (TASK-TKT-006): per Bead its PR link and CI state, the Lead's summary and
+   its screenshots, which never grow wider than the column. */
+.result-pr { font-weight: 600; overflow-wrap: anywhere; }
+.result-summary { margin-top: var(--space-2); max-height: 40vh; }
+.result-shots { margin: var(--space-2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--space-2);
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+.result-shots img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.chip-ci-passing { color: var(--status-closed); }
+.chip-ci-failing { color: var(--status-blocked); }
+.chip-ci-pending { color: var(--status-in_progress); }
+
+/* The release section (TASK-TKT-005): the release control and, per Bead of the change, its
+   status, its Lead sessions and their live status. */
+.progress-bead .task-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.progress-bead .related-list { margin-top: var(--space-1); }
+.progress-session { min-width: 0; overflow-wrap: anywhere; }

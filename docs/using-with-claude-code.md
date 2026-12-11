@@ -32,13 +32,13 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 
 ## What the installer places under `.claude/`
 
-`npx github:JoMe92/nogging#v3.7.0 init` (or `update`) installs:
+`npx github:JoMe92/nogging#v3.8.0 init` (or `update`) installs:
 
 | Path | Behaviour |
 | --- | --- |
 | `.claude/commands/{plan,discovery-review,sync-now,orchestrate}.md` | The four **slash commands**, copied verbatim and tracked in the manifest. A locally modified file is preserved as `<file>.nogging-new` on `update`. |
 | `.claude/agents/*.md` | The six **specialists**, copied the same way. |
-| `.claude/settings.json` | **Merged, never replaced.** Nogging adds two `PreToolUse` hooks, each exactly once, and leaves every other setting and hook of yours untouched. |
+| `.claude/settings.json` | **Merged, never replaced.** Nogging adds one `PreToolUse` hook, exactly once, and leaves every other setting and hook of yours untouched. |
 | `templates/claude/orchestrator-permissions.example.json` | A permissions fragment for *interactive* Orchestration Agent sessions. It is never applied automatically; see [Authority levels](#authority-levels-and-effort). |
 
 The merged `.claude/settings.json` wires:
@@ -46,11 +46,12 @@ The merged `.claude/settings.json` wires:
 - **`pre-tool-use-openspec-guard`**, matched on `Edit|Write`. It rejects a
   write under `openspec/` unless your own planning session lock is held, and
   prints a message naming the missing lock.
-- **`pre-tool-use-lead-launch-guard`**, matched on `Bash`. It refuses a
-  `scripts/nogg session launch --role lead` or `--role specialist:<type>`
-  command for a Bead that still has an unmet `blocks` dependency, before the
-  command runs. `session launch` makes the same check itself, so the hook is a
-  fast Claude-only backstop.
+
+A blocked Lead or specialist launch is refused by `scripts/nogg session launch`
+itself, for every agent (see [Operating model](operating-model.md)). Earlier
+releases also shipped a Claude-only `pre-tool-use-lead-launch-guard` hook that
+repeated the check; `npx nogging update` removes the unmodified hook and its
+`PreToolUse` entry and keeps a hook you changed.
 
 Nogging also makes sure `CLAUDE.md` carries the managed Beads block and the
 *Lead Agent delegation* section, so a Claude Code session loads the
@@ -151,7 +152,8 @@ deliberate action.
 
 A short **command floor** is merged into the deny list of every profile before
 launch: `rm -rf`, `rm -fr`, `sudo`, `dd`, `mkfs`, `mkfs.*`, `shutdown`,
-`reboot` and a fork bomb. For a Lead or specialist, the per-session deny rules
+`reboot`; the fork bomb is not in Claude's deny list, because Claude Code
+rejects a rule holding its parentheses. For a Lead or specialist, the per-session deny rules
 also fence `Edit`, `Write` and `MultiEdit` on `openspec/**`. The merged result
 is written to `.nogging/state/sessions/<name>.settings.json`, and that file,
 never the source profile, is passed to Claude.

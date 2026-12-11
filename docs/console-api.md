@@ -11,7 +11,10 @@ fields. A field removal or changed meaning requires a new API version.
 
 `nogg api version` reports `supported` API versions, the Nogging package
 version, canonical repository `root`, and `console_state_dir`. The Console
-stores its own state only under that directory.
+stores its own state only under that directory. In an installed repository the
+version is the one the installer recorded as `nogging_version` in
+`.nogging/config.json` (`unknown` when none is recorded); a `package.json` of
+the repository itself is never read as Nogging's.
 
 ## caller
 
@@ -19,6 +22,23 @@ stores its own state only under that directory.
 proof. When true, `name` and `role` identify the session. `operator_terminal`
 reports the existing operator-terminal check as `ok`, with a `reason` when it
 refuses. A supervised session does not count as an operator terminal.
+
+`class` is the caller class, decided in `nogg` from the proven session record
+alone:
+
+| Class | When |
+|---|---|
+| `orchestrator` | the ancestry-proven session has role and profile `orchestrator`, the command floor lifted, and is this checkout's `nogg-orchestrator-<slug>` |
+| `session` | any other proven session (Lead, planner, specialist, loop) |
+| `operator` | no session is proven and the operator-terminal check passes |
+| `unknown` | anything else: an ambiguous proof, a session name in the environment that ancestry does not confirm, a shell that is not an operator terminal |
+
+`NOGG_SESSION_NAME` alone never yields a class. A consumer treats a missing or
+unrecognised class as a refusal, so an older `nogg` without the field fails
+closed. The Console's gated acts accept only `operator` and `orchestrator`.
+`nogg console service status` prints the last five gated acts from the Console's
+audit file, each with its caller class and, for a session, the session name (for example
+the orchestrator's); it never prints a code, a link or the secret.
 
 ## sessions
 
@@ -127,6 +147,110 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
 
 Every string is redacted, scrubbed and stripped of control characters. See
 `schemas/console-api/v1/routing.schema.json` and the example beside it.
+
+## tickets
+
+`nogg api tickets` prints the board. Beads are the tickets. It reads, never writes: Beads are read
+only with `bd --readonly --sandbox` and Dolt auto-start off, one `list` and one `ready` call per
+read, and a Dolt server that does not answer is the error `beads_unavailable` (exit 1; nothing is
+started). `data` holds:
+
+- `tickets`: every Bead that is not closed, plus the newest 100 closed within the last 14 days. Each
+  entry has `id`, `title`, `status` (`open`, `in_progress`, `blocked`, `deferred`, `closed`),
+  `priority`, `type`, `labels`, `parent`, `ready` (listed by `bd ready`), `blocker_count` and
+  `dependent_count` (open ones), `kind`, `change`, `task_id` and `stage`.
+- `kind` is `execution` for a Bead with an `openspec:task:` or `openspec:followup` label (its
+  `change` is the `openspec:change:` label) and `ticket` for every other Bead, a human ticket (its
+  `change` is the link below).
+- `stage` is derived on every read and stored nowhere. It is null for an execution Bead and, for a
+  human ticket, one of `none` (no planner session, no link), `planning` (a planner session for the
+  ticket is live), `planner-ended` (planner sessions exist, none live, no plan yet), `plan-review`
+  (linked to a change that exists on local `develop` and has Beads, no release record), `in-work` (a
+  release record and an open Bead of the change), `review` (a release record and every Bead of the
+  change closed) and `done` (the ticket is closed). The facts behind it: the label
+  `nogg:change:<change>` (the link), the `nogg_release` metadata (the release record), and session
+  records with role `planning` and planning id `ticket-<id>` or `ticket-<id>-r<N>` (the Bead ID in
+  lower case).
+- `planning_lock`: `held` and, when held, the name of the holding `session`.
+- `settings`: `max_leads` (1 to 5, default 5), `lead_access` and `planning_access` (`default` or
+  `full-access`, default `default`), read from the `console` object of `.nogging/config.json`.
+  Nothing here writes them. A value that is out of range or unknown reads as its default and its key
+  is named in `settings_invalid`. `live_leads` counts the live Lead sessions of the checkout.
+
+## ticket
+
+`nogg api ticket <id>` prints one Bead: the fields above plus `description` (the first 16 KiB) and
+`notes` (the last 16 KiB), `description_truncated` and `notes_truncated`, `created_at`, `updated_at`,
+`closed_at`, `dependencies` and `dependents` (each with `id`, `title`, `status`), `parent_ticket` and
+`children`. An unknown or malformed id is the error `unknown_ticket` (exit 1) and starts nothing.
+
+A human ticket also carries `plan` (the linked `change`, whether it is `on_develop`, the `plan_commit` (the latest
+local `develop` commit that touched the change, `null` off `develop`: the commit a release
+confirms), its `tasks`
+with done mark and Bead status, the `planners` with live status, and the `release` record with its
+time and plan commit) and `progress` (per Bead of the change: status, ready mark, its Lead
+`sessions` with live status as in `sessions`, and the latest `done` or `blocked` `signal`).
+
+## roadmap
+
+`nogg api roadmap` prints the changes under `openspec/changes/` of the canonical checkout, without
+`archive/`. Each change has `name`, a `summary` (the first sentence of the proposal's `## Why`, at most
+300 characters), `tasks` (`id`, `done`, `text` (first sentence, at most 200 characters), `tier`,
+`security`, `size`, and the mapped `bead_id` with its `bead_status`), `tasks_done` and `tasks_total`,
+`state` (`open`, or `done` when every mapped Bead is closed), `planned_at` (its newest planning
+commit) and the `linked_tickets`. Changes with open tasks come first, newest planning commit first;
+done changes come last. `archived` lists the ten most recent archived changes by `name` and `date`.
+
+## evidence
+
+`nogg api evidence <bead> <sha256>` is the only verb that returns file bytes. It prints one
+screenshot a ticket's Lead stored with `nogg evidence add`: `bead_id`, `sha256`, `type`
+(`image/png`, `image/jpeg` or `image/webp`), `size` and `data`, the bytes base64 encoded. It answers
+only for a hash listed in that Bead's `manifest.json` under `.nogging/state/evidence/<bead>/` of the
+canonical checkout, after checking again that the file is a regular file of at most 5 MiB whose
+magic bytes are the listed type and whose SHA-256 is the hash. A malformed Bead id or hash, a hash
+that is not listed, or a file that no longer checks out is the error `unknown_evidence` (exit 1).
+The Console's client lets this verb alone print up to 8 MiB. Schema: `evidence.schema.json`.
+
+### results
+
+`nogg api ticket <id>` gives a human ticket a `results` section: `pr_host` (the one host a PR link
+may point at: `github.com`, or the host `GH_HOST` names) and `beads`, one entry per Bead of the
+linked change, each with
+
+- `bead_id`;
+- `pr`: `null` when no pull request is known, else `number` (from the Lead's latest `done` signal
+  `PR #<n>`, else the last `PR #<n>` in the Bead's notes), `url` (only an `https://` link on
+  `pr_host` with the path `/<owner>/<repo>/pull/<number>` of that number, else `null`), `state` (`open`, `draft`, `merged`, `closed` or `unknown`) and `ci`
+  (`passing`, `failing`, `pending`, `none` or `unknown`). They come from one `gh pr view <n> --json
+  url,state,isDraft,statusCheckRollup` per pull request with a 10-second timeout, at most four at
+  a time, and all of one read within 6 seconds (a call that would start later is `unknown`), so the
+  read stays well inside the Console's 20-second limit; answers, failures included, are cached for
+  120 seconds under `$XDG_CACHE_HOME/nogging/console-pr/<checkout key>/`; a
+  missing `gh`, a failing call or no network gives `url: null`, `state` and `ci` `unknown`, and
+  never an error;
+- `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
+  stored;
+- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name).
+
+A time in the manifest that is not a plain UTC timestamp reads as `null`; no other manifest field
+reaches an answer.
+
+The cache directory is the only place these verbs write.
+
+### Ticket answers carry no person data, and their text is plain text
+
+No ticket, roadmap or evidence answer has a field that names a person (owner, creator, assignee,
+closer or actor; the lock holder is a session name, under `session`); the release record's actor is
+dropped. Every free-text field (title, description, notes, labels, task text and the rest) passes the
+redactor and the secret scrubber, loses control characters except line breaks (descriptions and notes
+keep theirs), and has each email address replaced by `<address>`. **Only addresses and secrets are
+removed.** A name or any other text a human typed into a title, label, description or note stays as
+typed; nothing adds one.
+
+Every string is plain text, not markup: `<`, `>` and `&` come through unchanged (a title of
+`<img src=x onerror=...>` is returned as exactly that string). **A consumer must escape it or insert
+it as text** (the Console renders with text nodes only); never as HTML.
 
 ## Schemas and examples
 

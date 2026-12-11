@@ -122,8 +122,6 @@ make_root() {
   # which this file's dal-doctor scenario exercises via a real `doctor` call.
   git init -q "$r"
   # the launch profile / prompt files the bridge resolves and now reads
-  cp "$repo_root/.nogging/session-launch-profile.json" "$r/.nogging/" 2>/dev/null || true
-  cp "$repo_root/.nogging/session-launch-prompt.md" "$r/.nogging/" 2>/dev/null || true
   cp -r "$repo_root/.nogging/launch-profiles" "$r/.nogging/" 2>/dev/null || true
   cp -r "$repo_root/.nogging/launch-prompts" "$r/.nogging/" 2>/dev/null || true
   copy_host_config "$repo_root/.nogging/config.json" "$r/.nogging/config.json"
@@ -523,9 +521,12 @@ unset NOGGING_ROOT
 # Every deny entry in every shipped launch-profile is a syntactically valid rule
 # (SPEC-3m8 / SPEC-js9: trusted.json shipped an invalid fork-bomb string that
 # Claude Code rejected and that tripped a settings-warning dialog at launch).
+# Path rules for Claude's file tools (`Read|Edit|Write(<gitignore pattern>)`, the
+# Console-state fence of SPEC-wgph) are valid too; nested parentheses never are.
 prof_out=$(python3 - "$repo_root/.nogging/launch-profiles" <<'PY'
 import json, re, sys, pathlib
-valid = re.compile(r'^(Bash\([^()]*\S[^()]*\)|Bash|WebFetch)$')
+valid = re.compile(r'^(Bash\([^()]*\S[^()]*\)|(Read|Edit|Write)\([^()\s]+\)|Bash|WebFetch)$')
+assert not valid.match('Read(a(b)c)') and not valid.match('Read()') and not valid.match('Read(a b)')
 bad = {}
 for p in sorted(pathlib.Path(sys.argv[1]).glob("*.json")):
     deny = json.load(open(p)).get("permissions", {}).get("deny", [])

@@ -298,6 +298,25 @@ no file, branch or record. Do not retry it, force it or delete files by hand.
    `git -C <worktree> restore --source=HEAD --worktree -- .`, then run the
    cleanup again.
 
+## Read-only file system
+
+A Nogging command run in a sandboxed Codex session, or behind the mount fence,
+that cannot write because the file system is read-only prints one message and
+exits non-zero, with no traceback:
+
+```
+nogg: cannot write <path>: the file system is read-only here, so this path lies
+outside the session's writable roots (its sandbox). Next step: …
+```
+
+The path is outside the session's writable roots (see *Writable roots of a
+sandboxed Lead* in [using Nogging with Codex](using-with-codex.md)). Ask the
+operator to run the command or grant the path, or run
+`./scripts/nogg session signal blocked "read-only file system: <path>"`. For a
+path under `openspec/` the message says `openspec/` opens only in a planning
+session and points to a discovery note on the Bead. Do not retry the same
+command or switch runtime.
+
 ## A crashed or stuck supervised session
 
 `scripts/nogg session list` shows every Nogging-managed session and
@@ -732,3 +751,16 @@ Archiving a completed change is supported and keeps the audit clean; `sync` and
 `materialize` continue to ignore the archive directory. If `validate` ever
 reports "maps missing task" for a Bead whose change directory now lives under
 `archive/`, check that the archived `tasks.md` still contains the task line.
+
+## Leftover files under `.nogging/state/`
+
+`scripts/nogg doctor` prints one `NOTE state:` line naming the top-level entries of the
+canonical checkout's `.nogging/state/` that no Nogging command owns, each with its age in
+days. Typical entries are a branch list saved before a manual cleanup, an old log or a
+file copied there by hand. `doctor` never deletes, moves or rewrites any of them, and
+session records stay with `scripts/nogg session cleanup`.
+
+To clean up, an operator reads the entry, keeps what is still wanted somewhere else, and
+removes the rest by hand. The state directory is git-ignored, so a removed entry cannot
+come back from the repository. Never remove an owned entry (for example `sessions`,
+`worktrees`, `testing`, `loops` or `dispatch`) by hand; use the command that owns it.

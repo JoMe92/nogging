@@ -9,7 +9,7 @@ the table says otherwise; an absent key takes the default shown.
 `templates/nogging-config.json` and `update` preserves the values you changed.
 Keys the scaffold does not write (most of the session and usage keys) are read
 with the default shown, so add one only when you want a different value. The
-keys are grouped as identity and personas, sync, sessions, models, usage,
+keys are grouped as identity and personas, sync, sessions, the Console, models, usage,
 multi-machine, agent state and work sizing. The commands that read them are described in the
 [command reference](commands.md).
 
@@ -76,11 +76,24 @@ behind them.
 Timing keys outside their accepted range, booleans and non-numeric values are
 refused by name.
 
+## Console
+
+The `console` object sets what the Console's ticket actions may start. Only the operator sets
+it, in `.nogging/config.json`; `nogg ticket plan|release` read it, `nogg api tickets` shows it,
+and the Console never writes it. See [Console](console.md#releasing-a-plan).
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `console.max_leads` | integer | `5` | The most live Lead sessions of the checkout a release lets run at once, whoever launched them, from 1 to 5. A release starts Leads only into the room left under it. Any other value (0, 6, a string, a boolean) makes `nogg ticket release` refuse with `bad_config`, and `nogg api tickets` lists it in `settings_invalid`. |
+| `console.lead_access` | string | `default` | `default` launches each released Lead with the configured default profile (normally restricted: it asks before commands and cannot push, so its Bead gets no pull request by itself); `full-access` adds `--full-access`. Any other value counts as `default`. |
+| `console.planning_access` | string | `default` | The same choice for the planner that "Hand to planner" starts. With `full-access`, whoever can write a ticket steers a session that acts without asking; see [Security model](security-model.md#console-actions). |
+
 ## Models
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `tier_overrides` | object | `{}` | Changes the reasoning effort of one tier and agent without touching the researched table. See [the block below](#tier_overrides). |
+| `model_selection.review_after_days` | integer | `42` | Age in days after which `doctor` notes that the installed model table's `researched_at` is due for review. A note only: `doctor` never edits the table. See [Model selection](model-selection.md#review). |
 | `doctor_agy_models_timeout_seconds` | integer | `15` | Time limit for the `agy models` probe that `doctor` runs when Antigravity is installed. |
 | `doctor_agy_models_cache_seconds` | number | `3600` | How long `doctor` reuses a successful `agy models` listing, per `agy` executable (cached under `$XDG_CACHE_HOME/nogging/`). A failed probe is never cached; `0` probes on every run. |
 

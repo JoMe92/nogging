@@ -1,0 +1,787 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api ticket",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "status",
+        "priority",
+        "type",
+        "labels",
+        "parent",
+        "ready",
+        "blocker_count",
+        "dependent_count",
+        "kind",
+        "change",
+        "task_id",
+        "stage",
+        "description",
+        "description_truncated",
+        "notes",
+        "notes_truncated",
+        "created_at",
+        "updated_at",
+        "closed_at",
+        "dependencies",
+        "dependents",
+        "parent_ticket",
+        "children"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "open",
+            "in_progress",
+            "blocked",
+            "deferred",
+            "closed"
+          ]
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "blocker_count": {
+          "type": "integer"
+        },
+        "dependent_count": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "ticket",
+            "execution"
+          ]
+        },
+        "change": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "oneOf": [
+            {
+              "enum": [
+                "none",
+                "planning",
+                "planner-ended",
+                "plan-review",
+                "in-work",
+                "review",
+                "done"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description_truncated": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes_truncated": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "closed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/related"
+          }
+        },
+        "dependents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/related"
+          }
+        },
+        "parent_ticket": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/related"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/related"
+          }
+        },
+        "plan": {
+          "type": "object",
+          "required": [
+            "change",
+            "on_develop",
+            "plan_commit",
+            "tasks",
+            "planners",
+            "release"
+          ],
+          "properties": {
+            "change": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "on_develop": {
+              "type": "boolean"
+            },
+            "plan_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tasks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/task"
+              }
+            },
+            "planners": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/session"
+              }
+            },
+            "release": {
+              "$ref": "#/$defs/release"
+            }
+          },
+          "additionalProperties": false
+        },
+        "progress": {
+          "type": "object",
+          "required": [
+            "beads"
+          ],
+          "properties": {
+            "beads": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "bead_id",
+                  "task_id",
+                  "title",
+                  "status",
+                  "ready",
+                  "sessions",
+                  "signal"
+                ],
+                "properties": {
+                  "bead_id": {
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "open",
+                      "in_progress",
+                      "blocked",
+                      "deferred",
+                      "closed"
+                    ]
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "sessions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/session"
+                    }
+                  },
+                  "signal": {
+                    "$ref": "#/$defs/signal"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "results": {
+          "$ref": "#/$defs/results"
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "status",
+        "priority",
+        "type",
+        "labels",
+        "parent",
+        "ready",
+        "blocker_count",
+        "dependent_count",
+        "kind",
+        "change",
+        "task_id",
+        "stage"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "open",
+            "in_progress",
+            "blocked",
+            "deferred",
+            "closed"
+          ]
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "blocker_count": {
+          "type": "integer"
+        },
+        "dependent_count": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "ticket",
+            "execution"
+          ]
+        },
+        "change": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "oneOf": [
+            {
+              "enum": [
+                "none",
+                "planning",
+                "planner-ended",
+                "plan-review",
+                "in-work",
+                "review",
+                "done"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "related": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "open",
+            "in_progress",
+            "blocked",
+            "deferred",
+            "closed"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "session": {
+      "type": "object",
+      "required": [
+        "name",
+        "role",
+        "status",
+        "lifecycle_state",
+        "started_at",
+        "ended_at"
+      ],
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lifecycle_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "done",
+        "text",
+        "tier",
+        "security",
+        "size",
+        "bead_id",
+        "bead_status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "security": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bead_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bead_status": {
+          "oneOf": [
+            {
+              "enum": [
+                "open",
+                "in_progress",
+                "blocked",
+                "deferred",
+                "closed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "release": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "at",
+            "plan_commit"
+          ],
+          "properties": {
+            "at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "plan_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "signal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "event",
+            "session",
+            "excerpt",
+            "at"
+          ],
+          "properties": {
+            "event": {
+              "enum": [
+                "done",
+                "blocked"
+              ]
+            },
+            "session": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "excerpt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "results": {
+      "description": "Group B3: per Bead of the linked change, its pull request, the Lead's summary and its screenshots.",
+      "type": "object",
+      "required": [
+        "pr_host",
+        "beads"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pr_host": {
+          "description": "The only host a PR url may point at: github.com, or gh's GH_HOST.",
+          "type": "string"
+        },
+        "beads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "bead_id",
+              "pr",
+              "summary",
+              "summary_at",
+              "screenshots"
+            ],
+            "properties": {
+              "bead_id": {
+                "type": "string"
+              },
+              "pr": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "number",
+                      "url",
+                      "state",
+                      "ci"
+                    ],
+                    "properties": {
+                      "number": {
+                        "type": "integer"
+                      },
+                      "url": {
+                        "description": "Only an https:// URL; null when gh did not answer.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "open",
+                          "merged",
+                          "closed",
+                          "draft",
+                          "unknown"
+                        ]
+                      },
+                      "ci": {
+                        "enum": [
+                          "passing",
+                          "failing",
+                          "pending",
+                          "none",
+                          "unknown"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "summary_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "screenshots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sha256",
+                    "type",
+                    "size",
+                    "at"
+                  ],
+                  "properties": {
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "type": {
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp"
+                      ]
+                    },
+                    "size": {
+                      "type": "integer"
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -12,14 +12,12 @@
       "Bash(scripts/*)"
     ],
     "deny": [
-      "Bash(rm -rf:*)",
-      "Bash(rm -fr:*)",
-      "Bash(sudo:*)",
-      "Bash(dd:*)",
-      "Bash(mkfs:*)",
-      "Bash(mkfs.*:*)",
-      "Bash(shutdown:*)",
-      "Bash(reboot:*)"
+      "Read(**/.nogging/state/console/**)",
+      "Read(//**/.nogging/state/console/**)",
+      "Edit(**/.nogging/state/console/**)",
+      "Edit(//**/.nogging/state/console/**)",
+      "Write(**/.nogging/state/console/**)",
+      "Write(//**/.nogging/state/console/**)"
     ],
     "additionalDirectories": []
   },

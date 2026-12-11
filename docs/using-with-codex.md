@@ -139,6 +139,22 @@ alongside `--cd <worktree>`, so the shared checkout's `.git`/`.beads` stay
 writable from inside the worktree sandbox even at `restricted` — `bd` and local
 `git` commit still need that, independent of the network-access column above.
 
+### Writable roots of a sandboxed Lead
+
+A Codex session launched with `--bead <id>` under a `workspace-write` sandbox
+can write exactly these roots: its working directory, the Git common directory
+and its own gitdir, any `agent_state_roots` grant, **the implementation
+worktree for that Bead** and **`$XDG_CACHE_HOME/nogging/usage/reservations`**.
+No other `<checkout>-<id>` sibling and no other part of the usage cache is
+writable. The worktree root is the predictable sibling path that
+`nogg worktree implement <bead> <branch>` allocates
+(`<checkout>-<bead-id>`, lower-case); the launch creates it empty so the sandbox
+has a path to bind, and `worktree implement` accepts an empty directory but
+refuses a populated one. The launch output prints `writable-roots=…` and the
+session record keeps them (`session list` shows one `writable-root` line each).
+Read-only writes outside these roots are reported with the path and the next
+step; see *Read-only file system* in [failure recovery](failure-recovery.md).
+
 ### The execpolicy floor — `.codex/rules/nogging.rules`
 
 Codex loads every `*.rules` file under `<repo>/.codex/rules/` (once the
@@ -151,6 +167,11 @@ It forbids only:
 - destructive host commands (`rm -rf`/`rm -fr`, `dd`, `mkfs` and its `mkfs.*`
   variants, `shutdown`, `reboot`, `systemctl`, `chown`);
 - outbound network fetch (`curl`, `wget`).
+
+Each rule carries a `justification` that names the floor and an allowed way
+forward, which the agent reads when Codex refuses. codex-cli 0.169 accepts the
+argument; a build that rejects it needs the `justification=` arguments removed
+from the rules file, and its refusals then name only the rule.
 
 Remote/network operations (`git push`, `git remote`, `git config`, `bd sync`,
 `bd dolt push|pull|clone`, `dolt push|pull|remote`) are **not** in the floor —
@@ -427,6 +448,33 @@ discovered automatically or invoked by name (`$openspec-propose`).
 - **Repo-scoped custom prompts** — see *How the commands map* above.
 - **Codex CI job** — there is none, and none is needed: the mechanical CI
   subset (`invariants`, `acceptance`) is already agent-neutral.
+
+## Agent notes
+
+The per-runtime notes that `AGENTS.md` points here for.
+
+- **Write boundary.** Codex has no per-tool hook. `openspec/` stays read-only
+  through the filesystem write guard (the `.nogging/locks/openspec.readonly`
+  sentinel + the commit hooks); `plan-begin` / `plan-end` toggle it. The
+  command floor is `.codex/rules/nogging.rules` (execpolicy `prefix_rule`
+  lines), loaded once the project's `.codex/` layer is trusted.
+- **Specialists.** Codex has no in-process subagent mechanism. A specialist run
+  is a **separate supervised session**:
+  `scripts/nogg session launch --agent codex --role specialist:<type>
+  --bead <id>`, under every specialist boundary rule of `AGENTS.md`. The six
+  `.claude/agents/*.md` are Claude-Code-only and are not ported to Codex; there
+  is no MCP bridge. Where a separate session is overkill, the Lead Agent does
+  the work inline under the same constraints.
+- **Operator entry points.** `.codex/prompts/{plan,discovery-review,sync-now}.md`
+  (same persona and steps as the Claude commands). On a Codex build that reads
+  custom prompts only from `~/.codex/prompts/`, symlink or copy them there, or
+  run the `scripts/nogg` steps directly. Codex auto-loads the repo's
+  `.agents/skills/**/SKILL.md`, so the OpenSpec skills are available as-is.
+- **Long commands.** Give `exec_command` a `yield_time_ms` that covers the
+  run. If it still returns before the command ends, wait with one
+  `write_stdin` call with empty input and a yield of several minutes — never
+  a loop of one-second polls. Every poll re-sends the whole context: in one
+  consumer project half of all Codex tool calls were such polls.
 
 ## See also
 

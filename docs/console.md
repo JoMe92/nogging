@@ -6,8 +6,25 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console arrives in steps. This page has one heading per part; a part that has not
-arrived yet says so.
+The Console shows sessions, their output, how launches are routed, and every Bead as a ticket
+on a Board and a Roadmap, and it cannot stop or type into anything. Its only writes are named, confirmed actions on tickets, which reach
+Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh install to a phone:
+
+1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
+   link it prints (Start, Login).
+2. Check the overview against `./scripts/nogg session list`; open a session and the
+   Agents page (Overview, Live, Session, Agents).
+3. To reach it from a phone, enable it once on a private address, such as the host's
+   Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
+   run `./scripts/nogg console login --bind <address>` and open that link on the phone
+   (Network, Service).
+4. Follow the work as tickets: the Board and Roadmap list every Bead and change, a ticket's
+   detail view hands it to a planner, releases its plan to Leads and shows their pull
+   requests, CI state, summaries and screenshots (Board, Roadmap, Ticket, Actions, Planning a
+   ticket, Releasing a plan, Results).
+
+The Console needs Node.js 18 or newer and nothing else: `init` and `update` install
+`console/` with the rest of Nogging, and no `npm install` is needed.
 
 ## Start
 
@@ -29,7 +46,8 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 ## Login
 
 Every data request and event stream needs a login, on loopback too. A browser logs in
-only with a one-time link printed on the operator's own terminal:
+only with a one-time link printed on the operator's own terminal, or handed over by the
+Orchestration Agent in its conversation reply:
 
 ```bash
 ./scripts/nogg console                 # prints a first link after the address it serves
@@ -44,14 +62,30 @@ opens the overview. A code works **once** and for **10 minutes**; after that the
 the link does not work and names the command for a fresh one. The code rides in the
 fragment, so it never reaches a server log or a `Referer`.
 
-Who gets a link:
+Who gets a link: `nogg console login` runs `nogg api caller` from its own process and reads
+its caller class (see [Console API](console-api.md#caller)). Only two classes pass:
 
-- `nogg console login`, and `nogg console` when it prints its first link, run
-  `nogg api caller` from their own process and print a link only when it reports an
-  **operator terminal**: a login terminal, not inside a supervised session or the shared
-  tmux or herdr server. A supervised agent session is refused and no code is created.
-- The link is printed only when standard output is a terminal. Piped or redirected, `login`
-  refuses and creates no code, and `serve` prints only how to get a link.
+- **`operator`**: no supervised session is proven and the operator-terminal test passes (a
+  login terminal, not inside a supervised session or the shared tmux or herdr server). The
+  link is printed only when standard output is a terminal; piped or redirected, `login`
+  refuses and creates no code. The code works for **10 minutes**. `nogg console` prints a
+  first link only for this class at a terminal; otherwise it prints how to get one.
+- **`orchestrator`**: the process runs inside this checkout's Orchestration Agent session,
+  proven by process ancestry from its session record (role and profile `orchestrator`,
+  command floor lifted). Its tool output is never a terminal, so the link is printed once
+  to standard output either way. The code works for **5 minutes**, and creating it deletes
+  every earlier unredeemed orchestrator code: at most one orchestrator link works at a time.
+  It creates a link only when the Product Owner asks for one, and puts it only into its
+  reply (see [Orchestration](operating-model.md#orchestration)). A Console it starts prints no link.
+  "Only on request, one per request, only in the reply" is a rule of its prompt; the Console
+  enforces the 5 minutes, the single use and the replacement, not the request.
+  The link stays readable in its tool output, its transcript, the Remote Control relay and
+  its pane log (so `nogg session log` and this Console's session view can show it) until it
+  is used or expires. After a doubt, `nogg console login --rotate` signs every browser out.
+
+Every other caller is refused, naming its class, and no code is created: a Lead, planning,
+specialist or loop session (`session`), and anything without a proof (`unknown`), including a
+process that sets the orchestrator's session name in its environment.
 
 The session is a cookie named `nogg-console-<port>`, `HttpOnly`, `SameSite=Strict`,
 `Path=/`, valid for 30 days, and signed with the Console secret. `--rotate` replaces that
@@ -64,7 +98,8 @@ Files, all in the Console state directory (`.nogging/state/console/`, mode `0700
 | File | What it holds |
 |---|---|
 | `secret` | 32 random bytes that sign every cookie, mode `0600`. A copy with wider access is refused, not used. |
-| `login-codes/<sha256>` | One file per unused code, named by the code's hash and holding its expiry; deleted when the code is redeemed or found expired. The plain code is never stored. |
+| `login-codes/<sha256>` | One file per unused code, named by the code's hash and holding its expiry and the caller class that created it; deleted when the code is redeemed, found expired, or superseded by a newer orchestrator code. The plain code is never stored. |
+| `audit.jsonl` | One line per gated act (see Service), mode `0600`, append-only. |
 
 There is no control socket: `nogg console login` writes the code's hash itself, and the
 server deletes it on redemption. Any process running as the operator's user can read these
@@ -91,7 +126,31 @@ good list yet it shows the error and the command to try. Every agent string is s
 
 ## Live
 
-Not available yet.
+The overview follows changes as they happen. The Console runs exactly one `nogg api watch`
+(see [console-api](console-api.md#watch)) and keeps the state it builds in memory: the
+`snapshot` it prints first, then every `session.changed`, `session.removed` and `agent.changed`.
+If that process ends, or says nothing for 45 seconds (three missed heartbeats), the Console
+starts a new one after a wait of 0.5 s, doubling to at most 30 s, and the browsers receive its
+fresh snapshot. The wait starts again at 0.5 s once a watcher has stayed up for 30 s.
+
+A logged-in browser opens `GET /api/v1/events`, a Server-Sent Events stream behind the same
+session check as every data route. It answers `401` without a login. The stream sends
+
+- `snapshot` on connect (the state as it is now) and again after every watcher restart,
+- `change` for each change event, which the page applies to what it shows without a reload,
+- `heartbeat` whenever the watcher confirms it is alive, every 15 seconds,
+
+and a comment line every 15 seconds that also repeats the session check: when the secret was
+rotated (`nogg console login --rotate`) or the session ended, the stream closes at the next
+heartbeat. At most 8 streams are open at once, a cap apart from the request cap; further ones
+get `503`. A reader that does not read is disconnected, not buffered.
+
+The page shows "Live · last confirmed N s ago", counted from the last event it received. After
+30 seconds without any event it shows a banner that the list may be out of date, reads the list
+by polling in the meantime (the single 15-second refresher takes over while no watcher delivers
+data) and reconnects by itself; a stream the server refused is opened again after the same
+capped wait. While live data flows, the refresher is paused and `GET /api/v1/sessions` answers
+from the live state, so neither starts a process.
 
 ## Session
 
@@ -128,16 +187,313 @@ The page asks the Console every 30 seconds while it is open; the Console reads
 answer when a read fails. Nothing here changes routing: edit `.nogging/agent-routing.json` in a
 planning session and check it with `nogg route check`. Every string is shown as text.
 
+## Board
+
+The Board (`#/board`) shows every Bead as a card in the column of its status: Open, In progress,
+Blocked, Deferred and Closed (closed in the last 14 days, at most 100). A card shows the Bead id
+(a link to its detail view), the title, the priority, the type, the labels, the number of open
+blockers and dependents, a "Ready" mark when `bd ready` lists the Bead, its change, and for a
+human ticket its ticket stage. The page offers no control that edits a Bead.
+
+The Board opens on **human tickets** only: Beads that carry no `openspec:task:` or
+`openspec:followup` label. The kind filter also offers execution Beads and all. The other filters
+narrow by change, label, priority, type and a text that matches the id, title, change, task id and
+labels. The filters stay while you move to a ticket and back. On a phone one column shows at a
+time, picked by the strip above the cards.
+
+The page asks the Console every 30 seconds while it is open. The Console reads `nogg api tickets`
+at most once every 30 seconds, from one refresher, and only while a browser looked within the last
+5 minutes; any number of browsers share that one call and none starts a process. When a read
+fails the page keeps the last good board and says so; with no good board yet it shows the error
+and the command to try. Every Bead string is shown as text.
+
+## Roadmap
+
+The Roadmap (`#/roadmap`) lists the changes of `openspec/changes/` that `nogg api roadmap`
+reports: the changes with open tasks first, the done ones after them. Each change shows its state,
+its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
+tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
+with the Bead's status (a link to the ticket detail). The recently archived changes are listed
+last with their date.
+
+The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
+once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
+Repository text is shown as text like every other string.
+
+## Ticket
+
+A ticket's detail view (`#/ticket/<id>`) shows its fields (status, priority, type, kind, stage,
+change, ready mark, times), its labels, its description and notes as text with their line breaks
+kept, its dependencies, dependents, parent and children (each a link to its own detail) and,
+for a human ticket, its plan (see [Planning a ticket](#planning-a-ticket)) and its results (see
+[Results](#results)). It reads `nogg api
+ticket <id>` when it opens, when the Refresh button is pressed and when an action it started
+ends, and never again on its own. A text that was cut is said to be cut (a description keeps
+its start, notes keep their end). Its only controls that change anything are "Hand to planner"
+and the release control (see [Releasing a plan](#releasing-a-plan)), each running a confirmed
+[action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only.
+
+The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
+characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
+process, and at most four detail reads run at once; further ones are told to try again.
+
 ## Network
 
-Not available yet. The Console binds `127.0.0.1` only; any other `--bind` is refused and
-nothing is bound.
+```bash
+./scripts/nogg console --bind 100.101.102.103          # a Tailscale address
+./scripts/nogg console --bind 192.168.1.10 --port 7500
+```
+
+`--bind` takes one **literal** private address: `127.0.0.0/8`, `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `::1`,
+`fc00::/7`, or `fe80::/10` with a zone, as in `fe80::1%eth0`. Everything else is refused
+before anything is bound: a public address, a wildcard such as `0.0.0.0` or `::`, an
+IPv4-mapped address such as `::ffff:192.168.1.10`, and any hostname, `localhost` included.
+An IPv6 address is written back in its short lower-case form, the form a browser sends in
+`Host`. Most browsers cannot open a link-local IPv6 address, so prefer another one for a
+phone.
+
+Any address other than loopback is an act of the **operator** or the **Orchestration
+Agent**. `nogg console --bind` runs `nogg api caller` from its own process, with its own
+standard input and environment, and binds nothing, and creates no secret, unless the caller
+class is `operator` or `orchestrator`. Every other supervised session is refused, and so is
+anything else without a proof (a pipe for standard input, a pane of the shared tmux or herdr
+server outside the orchestrator). The address rules are the same for both classes. Start a
+network bind from your own login shell or an `ssh -t` session, or ask the Orchestration
+Agent. A bind that opens is recorded in `audit.jsonl`.
+
+The traffic is plain HTTP. On a Tailscale address (`100.64.0.0/10`) Tailscale encrypts it;
+on any other network address anyone who can read that network can read the pages. Get a
+login link for the address the Console serves with
+`nogg console login --bind <address> --port <port>`.
 
 ## Service
 
-Not available yet. `nogg console service enable`, `disable` and `status` are parsed and
-answer that they are not built yet. The installer renders `systemd/nogg-console-<slug>.service`
-as a placeholder that cannot be enabled, and its next steps never suggest it.
+```bash
+./scripts/nogg console service enable --bind 100.101.102.103   # port 7480
+./scripts/nogg console service enable --bind 192.168.1.10 --port 7500
+./scripts/nogg console service status
+./scripts/nogg console service disable
+```
+
+`service enable` keeps the Console running whenever you are logged in, without a terminal.
+It is an act of the operator or the Orchestration Agent, once: it refuses unless
+`nogg api caller` reports the caller class `operator` with standard output a terminal, or
+the class `orchestrator`; then it checks the address as `--bind` does (loopback is allowed
+too, for a Console reached through a tunnel). Only then does it:
+
+1. record the address and port in `.nogging/state/console/service.json` (mode `0600`);
+2. write `nogg-console-<slug>.service` into `~/.config/systemd/user/` (or
+   `$XDG_CONFIG_HOME/systemd/user/`), with the canonical checkout as working directory;
+3. run `systemctl --user daemon-reload` and `systemctl --user enable --now` on it, and
+   `restart` when it was already running, so a second `enable` moves it to the new address.
+
+A refusal writes nothing and calls no `systemctl`. The unit has `Restart=always`: when the
+Console process ends or is killed, systemd starts it again on the recorded address. Without
+user lingering (`loginctl enable-linger`) the service stops when you log out.
+
+The unit starts `nogg console service run`, which serves exactly the recorded address and
+port. It refuses, with exit status 78 on which systemd does not restart it, when it runs
+inside a supervised session, outside the unit's own cgroup, or without a valid record (a
+`0600` file of yours holding a private address). The service prints no login link: get one
+with `nogg console login --bind <address> --port <port>` at your terminal on the host.
+
+`service status` prints whether the unit is enabled and active, the recorded address, and
+the last five gated acts. It is read-only and open to every caller. `service disable`
+removes the record first (so a restart now refuses), runs `systemctl --user disable --now`,
+and deletes the unit file. Only the operator and the Orchestration Agent may enable or
+disable the service; every other session is refused. For the operator that means the full
+operator-terminal test, for `disable` too: a shell in a pane of the shared tmux server, a
+non-interactive `ssh` or a script is refused.
+
+Every gated act appends one line to `.nogging/state/console/audit.jsonl` (mode `0600`,
+created exclusively, append-only): a non-loopback bind, `service enable`, `service disable`,
+a created login code and a secret rotation. A line names the time, the act, the caller
+class, the session name when there is one, and the address and port. No line holds a login
+code, a link or the secret. An act that opens access (`service enable`, a login code) is
+recorded first and does not happen when it cannot be recorded; a bind is recorded once its
+socket is open and closed again when it cannot be. An act that closes access
+(`service disable`, `login --rotate`) is done first and recorded after, so a broken audit
+file never keeps the Console open; the command still fails when it cannot record, and a
+rotation then creates no new link.
+
+The installer also renders the same unit as `systemd/nogg-console-<slug>.service` in the
+checkout, for reference; its next steps never suggest it, and enabling that copy by hand
+serves nothing until `service enable` has recorded an address.
+
+## Actions
+
+A state-changing request is a **named action**, never a generic command: stage two's names
+are `ticket.plan` (hand a ticket to a planner) and `ticket.release` (release its plan). Each
+one runs through the same frame:
+
+1. **Confirm.** The browser shows what will start (the role and its routing order, the access
+   level, and for a planner the planning lock holder, for a release the ready Beads and the
+   room under the Lead cap) and sends nothing until you confirm. [Planning a
+   ticket](#planning-a-ticket) and [Releasing a plan](#releasing-a-plan) fill in those lines.
+2. **Send once.** It fetches this session's CSRF token from `GET /api/v1/csrf` and posts
+   `POST /api/v1/actions/<name>` with a JSON body `{"ticket": "<id>", "idempotency_key":
+   "<uuid>"}` (plus `plan_commit` for a release), the header `X-Nogg-Csrf` and its own
+   `Origin`. A second click on the same dialog sends the same key, and a repeated key of the
+   same session within ten minutes returns the action already started.
+3. **Follow it.** The answer is `202` with an action id at once; `GET /api/v1/actions/<id>`
+   reports `running`, `done`, `refused` or `failed` with a code, a message and, when done, the
+   sessions that started. The Console runs at most one action per ticket and two in total
+   (more answer `429`) and keeps the last 100 in memory, so a restart forgets them; the
+   `nogg` verbs are idempotent themselves, so a restart cannot start anything twice either.
+
+**How an action reaches Nogging.** The Console does not write tickets itself. For each
+action it writes a single-use grant, `.nogging/state/console/grants/<32 hex>.json` (mode
+`0600` in a `0700` directory, valid 120 seconds), and runs `scripts/nogg ticket plan|release
+<ticket> --grant <id>` with an argument vector, a 300 s timeout and a 256 KiB output cap.
+`nogg` claims the grant by an atomic rename, checks its action, ticket, plan commit and
+times, and deletes it. Only the operator at a login terminal runs `nogg ticket` without a
+grant; every agent session that its ancestry proof identifies, the Orchestration Agent
+included, is refused even with one (see the residual risks in
+[Security model](security-model.md#console-actions)). The Console sweeps expired grants when it starts and every ten minutes.
+
+**Audit.** Each action that starts appends a start line and a result line to
+`.nogging/state/console/audit.jsonl`, next to the gated acts of `nogg console`: the time, the
+action, the ticket, a hash of the browser session, the result code and the sessions it
+started, never the grant id, the CSRF token, a cookie or the secret. When the start line
+cannot be written, nothing starts (`503 audit_unavailable`). A request refused before an action
+exists (a bad CSRF token, a malformed body, an unknown action, `429`) is not audited; only its
+HTTP answer records it. `nogg` also notes each act on the ticket's Bead.
+
+Actions work from a Console that runs as the service (`nogg console service enable`) or that
+the operator started at a login terminal, including when the Orchestration Agent asked for the
+service and its link. A Console that the Orchestration Agent runs in the foreground from its
+own pane has every action refused: its `nogg ticket` call is inside the orchestrator's process
+tree, and `nogg ticket` refuses the orchestrator. See
+[Security model](security-model.md#console-actions).
+
+## Planning a ticket
+
+A human ticket is handed to a planner from its detail view. The **Plan** section shows:
+
+- **Hand to planner**, offered only while the ticket is open and at the stage *No plan yet*
+  (`none`) or *Planner ended* (`planner-ended`, a planner stopped without linking a change). At
+  *Planning* the control is gone and the planner's live status shows instead.
+- **Planner sessions**: every planning session of the ticket, oldest first, with its live status
+  (`live · working`, `stopped`, …).
+- **Change**: the change the planner linked, whether it is on `develop` yet, and its tasks with
+  their Beads.
+
+Pressing **Hand to planner** first reads the board and the routing view and asks you to confirm:
+the role (a planner that reads the ticket, plans it as an OpenSpec change and links the change),
+the routing order for the planning role, the access level (`console.planning_access`: the
+restricted profile by default, `--full-access` only when set to `full-access`) and, when the
+planning lock is held, who holds it. Nothing is sent until you confirm. The planner acts on the
+ticket's text, so with full access the dialog says that whoever wrote the ticket can steer a
+session that does not ask first; see [Security model](security-model.md#console-actions). The
+action `ticket.plan` then runs `nogg ticket plan <id> --grant <g>`, and the status line follows
+it until it ends:
+
+- **Started planner `<session>`**: `nogg session launch --role planning --planning-id
+  ticket-<id> --description <kebab title> --bead <id>` started it (routing and usage admission
+  are the launch's own), it was kicked off with the ticket (its title quoted as data, not as
+  instructions) and the instruction to run `nogg
+  ticket link <id> --change <change>` after committing and before `plan-end`, and the ticket got
+  a note "handed to planner `<session>` from the Console at `<time>`". A retry after a planner
+  ended without a link uses the planning id `ticket-<id>-r<N>`.
+  If the kickoff did not arrive, the result says so and carries its text
+  (`kickoff_message`); resend it at a terminal with `nogg session kickoff <session> --message
+  "<text>"`.
+- **Already working**: a planner of the ticket is live, so nothing started. Pressing again never
+  starts a second planner, also not when the Console and a terminal press at the same moment:
+  the second is told a planner is being started (`starting`).
+- **Refused**: `planning_lock_held` (another planner holds the lock: press again once it is free;
+  the Console never waits or forces it), `usage_denied` (the usage gate refused the launch;
+  nothing is recorded), `ticket_linked`, `ticket_closed` or `not_a_ticket`. A refused action
+  has used up its grant; pressing again writes a new one.
+
+When the planner links its change, the ticket carries the label `nogg:change:<change>` and the
+section shows the change and its tasks; once the change is on `develop` with Beads the stage
+becomes *Plan review*. Only the ticket's own planner, proven from its session record by process
+ancestry, or the operator at a login terminal may link: `nogg ticket link <id> --change <name>`.
+Any other session, the Console and the Orchestration Agent are refused.
+
+## Releasing a plan
+
+At *Plan review* nothing has started: no Lead runs for the change until you release it. The
+**Release and progress** section of the ticket view shows:
+
+- **Release plan**, offered at the stage *Plan review* (`plan-review`). After a release it
+  becomes **Start next ready tasks (N)** while N ready Beads of the change remain that no live
+  Lead holds; each press is a new confirmed, audited action, and it is the only way a next wave
+  starts.
+- Whether the plan was released, when, and for which plan commit.
+- **Progress**: per Bead of the change its status, its ready mark, its Lead sessions and their
+  live status. The panel follows the live session stream, so a Lead going from `working` to
+  `blocked` shows without a reload, and a Lead that just started joins its Bead's row.
+
+Pressing the control reads the board and the routing view and asks you to confirm: the change
+and its plan commit, the ready Beads no Lead holds, the Lead cap (`console.max_leads`), the Leads
+running now and the room left, how many Leads will start and how many Beads will wait ("four
+Leads will start and two Beads will wait"), the routing order for the Lead role, and the access
+level (`console.lead_access`: the restricted profile by default, which cannot push, so no pull
+request opens by itself; `--full-access` only when set to `full-access`). The action
+`ticket.release` then runs `nogg ticket release <id> --plan-commit <sha> --grant <g>`:
+
+- **Done**: the release was recorded (the first time, or for a changed plan) as `nogg_release`
+  metadata and a note on the ticket, and the status line names every Lead that started and the
+  Bead it works, and every Bead that waits and why (no room under the cap, the usage gate
+  refused it, the launch failed or did not say whether it started, or the call ran out of
+  time). Each Lead got the default Bead
+  kickoff plus one sentence naming the ticket and one asking for its evidence before `done` (see
+  [Results](#results)); the ticket's own text never reaches a Lead through the kickoff.
+- **Refused**: `plan_changed` (a newer planning commit of the change reached `develop` after the
+  dialog was shown: nothing is recorded or started; read the ticket and confirm again),
+  `lead_cap_reached` (the cap is full, so no Lead started, though a first release is still
+  recorded and the message says so: press again once a Lead ends), `not_planned`,
+  `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
+
+Only a Bead of a task in the change's `tasks.md` gets a Lead; a Bead that merely carries the
+change's label waits as *not a task of the plan* (see [Security
+model](security-model.md#launching-leads-from-the-console)). A ready Bead whose earlier Lead has
+ended counts as free and gets a new Lead, and the dialog of a later wave says so. The dialog says when a newer plan reached
+`develop` since the last release, because confirming then releases the new plan. The cap
+counts every live Lead session of the checkout, whoever launched it, and a Lead counts as live
+unless its backend proves it gone. A Lead started by hand at a terminal is counted but not held
+back. Pressing again
+never starts a second Lead for a Bead a live Lead holds, and two releases at the same moment
+cannot overrun the cap: the second answers `busy` and starts nothing.
+
+## Results
+
+Once a human ticket's change has Beads, its detail view shows a **Results** section with one row
+per Bead of the change:
+
+- **Pull request**: `PR #<n>`, taken from the Bead's Lead's latest `done` signal (`PR #<n> open`)
+  or else the last `PR #<n>` in the Bead's notes. When `gh` answered, the number links to the pull
+  request (only an `https://` link to that pull request on `github.com`, or the host `GH_HOST`
+  names, is ever linked; it opens in a new tab with `rel="noopener noreferrer"`) and shows its state (open, draft, merged, closed) and its CI state
+  (passing, failing, running, no checks). Without `gh`, without network or when the call fails, the
+  number shows without a link and the CI state reads *unknown*; the ticket still loads. `nogg`
+  asks `gh pr view` once per pull request, at most four at a time and all within 6 seconds, and
+  keeps each answer for 120 seconds, so a Refresh does not ask again within that time.
+- **Summary**: the text the Lead stored with `nogg evidence add --summary-file`, scrubbed like every
+  ticket text and shown as text with its line breaks.
+- **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
+  images.
+
+A Lead launched by a release is asked in its kickoff to run `nogg evidence add --bead <its Bead>
+--summary-file <file>` before it signals `done`, and to add `--screenshot <file>` only when it
+changed a user interface. `nogg evidence add` runs only for that Lead (proven from its own session
+record by process ancestry) or the operator; it accepts a UTF-8 summary of at most 16 KiB and PNG,
+JPEG or WebP screenshots of at most 5 MiB each, at most 10 per Bead, judged by their content, never
+by their file name, so an SVG or a renamed text file is refused. A call with any refused item
+stores nothing. The items are kept under `.nogging/state/evidence/<bead>/` of the canonical
+checkout, named by their SHA-256, with a `manifest.json`; directories are `0700` and files `0600`.
+A new summary replaces the old one.
+
+A screenshot reaches only a logged-in browser: `GET /api/v1/evidence/<bead>/<sha256>` sits behind
+the session check (no session cookie: 401, no image bytes), checks the Bead id and the hash against
+their patterns before any process starts, asks `nogg api evidence`, checks the bytes once more by
+their magic bytes and answers with a `Content-Type` fixed from that check, `X-Content-Type-Options:
+nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`,
+`Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again. What this guards and what it
+does not is in [Security model](security-model.md#ticket-results-and-evidence).
 
 ## Security
 
@@ -148,11 +504,34 @@ version, on loopback too.
   first: a signed cookie from a one-time login link (see Login). Without a valid cookie
   the answer is `401` and holds no session data. A process running as the operator's
   user can still read the secret or write a code file: Nogging uses no second user.
+- **Two callers may open it.** A network bind, a login link, a rotation and the service are
+  acts of the operator or the Orchestration Agent (Product Owner decision of 2026-12-10),
+  decided in `nogg` from the session record proven by process ancestry, never from an
+  environment variable or a flag. Every other session is refused. The class follows the
+  process tree: every descendant of the orchestrator's session process, its subagents and
+  any command that injected content made it run included, is `orchestrator`; a process
+  inside two sessions' trees is `unknown`. A compromised orchestrator can therefore open the
+  Console on a private address; see [Security model](security-model.md#the-console). The orchestrator runs
+  without a command fence, so it could reach the secret anyway; what the caller class adds
+  is visibility: every such act lands in `audit.jsonl` and `service status`, and
+  `service disable` and `login --rotate` undo it. The class is only as strong as the
+  session store it reads: a process running as the operator's user that can write a session
+  record could also write a code file directly, the residual risk stated above.
+- **A file-tool fence around the Console state.** The restricted and trusted Claude profiles
+  deny `Read`, `Edit` and `Write` on `.nogging/state/console/` of any checkout, and the Pi
+  guard extension and `agy-guard` refuse a file tool that reaches it. The two guards also
+  refuse a shell command whose text names it, an early guard, not a sandbox. The orchestrator
+  profile is unchanged. This is a fence, not a wall: shell access stays a stated residual. A
+  Claude shell command is not covered by the file rules, so a trusted Claude session can still
+  read the secret and drive an action. Codex has no path rule: a restricted Codex can read the
+  secret but can neither write a grant nor reach the Console, and a trusted Codex is not held
+  back. See [Security model](security-model.md#console-actions).
 - **Requests are checked before they are served.** The `Host` header must name the bound
   address and port exactly, or the answer is `421`; this stops a DNS-rebinding page. An
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are
-  accepted, plus `POST` on `/api/v1/login` with a JSON body and a matching `Origin`; any
-  other method is `405`. Request size, header count, concurrent connections and request
+  accepted, plus `POST` on `/api/v1/login` with a JSON body and a matching `Origin`, plus
+  `POST` on a named action `/api/v1/actions/<name>` with a JSON body, a matching `Origin`, a
+  logged-in session and the CSRF token (Actions); any other method or path is `405`. Request size, header count, concurrent connections and request
   time are bounded.
 - **Responses carry a strict policy.** Every answer carries
   `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
@@ -165,7 +544,9 @@ version, on loopback too.
   redacts secrets before anything leaves it. The browser renders every agent-originated
   string as text, and a test scans `console/web/` for HTML sinks.
 - **One process boundary.** Only `console/server/nogg-client.js` starts processes: it runs
-  `scripts/nogg api <verb>` with an argument vector (never a shell), the environment the
+  `scripts/nogg api <verb>`, `scripts/nogg ticket plan|release` for an action (a contract
+  test pins the two command words), and `systemctl --user` for the service, with an argument
+  vector (never a shell), the environment the
   Console was started with, a timeout and an output cap. A test checks that no other
   module imports `node:child_process` and that none reads `.nogging/`, `.beads/` or the
   herdr socket.

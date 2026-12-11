@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# The write side of the Console tickets (console-tickets design Decision 11): every
+# scripts/lib/console_ticket*_test.py by glob, so a later task adds a test file with no
+# wiring, plus the CLI contract of `nogg ticket`. Offline: no agent, Dolt, tmux or network.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/.." && pwd)"
+source "$here/lib/test-env.sh"
+
+shopt -s nullglob
+for test in "$here"/lib/console_ticket*_test.py; do
+  PYTHONDONTWRITEBYTECODE=1 python3 "$test"
+done
+echo "ok   - console ticket unit tests"
+
+# A process that is neither the operator at a login terminal nor a proven session is class
+# `unknown`: without a grant it is refused, and a grant that does not exist is refused too.
+cd "$root"
+for args in "plan SPEC-ab12" "release SPEC-ab12 --plan-commit abc1234"; do
+  set +e
+  # shellcheck disable=SC2086
+  out="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg ticket $args </dev/null)"
+  code=$?
+  set -e
+  [[ "$code" -eq 1 ]] || { echo "FAIL - nogg ticket $args exited $code"; exit 1; }
+  python3 -c 'import json,sys; e=json.loads(sys.argv[1])["error"]; assert e["code"] == "not_allowed", e; assert e["class"] == "unknown", e' "$out"
+done
+# Class `unknown` with a grant that was never written: the claim refuses it.
+set +e
+out="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg ticket plan SPEC-ab12 --grant 0123456789abcdef0123456789abcdef </dev/null)"
+set -e
+python3 -c 'import json,sys; e=json.loads(sys.argv[1])["error"]; assert e["code"] == "bad_grant", e' "$out"
+set +e
+./scripts/nogg ticket frobnicate SPEC-ab12 >/dev/null 2>&1
+code=$?
+set -e
+[[ "$code" -eq 2 ]] || { echo "FAIL - an unknown ticket verb exited $code"; exit 1; }
+echo "ok   - nogg ticket refuses a caller without the operator or a grant"
+
+# TASK-TKT-004, medium: `nogg ticket plan` and `nogg ticket link` in a temporary repository with
+# a stub `bd` on PATH and a stub `scripts/nogg` in that repository standing in for `session
+# launch|kickoff`; the real scripts/nogg runs with NOGGING_ROOT pointing at the repository.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cticket.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/bin" "$work/.nogging/state/sessions" "$work/openspec/changes/board-filters"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+work = Path(sys.argv[1])
+config = json.loads((work / ".nogging/config.json").read_text())
+config.update({"beads_command": "bd", "session_repository_root": str(work),
+               "session_state_dir": ".nogging/state/sessions", "console": {"planning_access": "default"}})
+(work / ".nogging/config.json").write_text(json.dumps(config))
+PY
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ "$1" == --readonly ]] && shift 2
+case "$1" in
+  show) printf '[{"id":"SPEC-ab12","title":"Board filters: priority!","status":"open","labels":["area:board"]}]\n' ;;
+  update) ;;
+  *) exit 1 ;;
+esac
+STUB
+  cat >"$work/scripts/nogg" <<'STUB'
+#!/usr/bin/env bash
+printf 'nogg %s\n' "$*" >>"$STUB_LOG"
+case "$1 $2" in
+  "session launch") printf 'launched sf-planning-ticket-spec-ab12-tmux\n  bead=SPEC-ab12 role=planning\n' ;;
+  "session kickoff") ;;
+  *) exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd" "$work/scripts/nogg"
+  git init -q "$work"
+  export STUB_LOG="$work/calls.log" PATH="$work/bin:$PATH"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants"
+  chmod 700 "$work/.nogging/state/console" "$grants"
+  grant=0123456789abcdef0123456789abcdef
+  python3 - "$grants/$grant.json" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.plan", "ticket": "SPEC-ab12", "created_at": now.isoformat(),
+                         "expires_at": (now + timedelta(seconds=120)).isoformat(), "action_id": "a" * 32,
+                         "session_hash": "b" * 16}).encode())
+os.close(fd)
+PY
+  out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket plan SPEC-ab12 --grant "$grant" </dev/null)"
+  python3 - "$out" "$STUB_LOG" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert data["outcome"] == "launched" and data["launched"] == ["sf-planning-ticket-spec-ab12-tmux"], data
+calls = open(sys.argv[2]).read().splitlines()
+launches = [c for c in calls if c.startswith("nogg session launch")]
+assert launches == ["nogg session launch --role planning --planning-id ticket-spec-ab12 --description "
+                    "board-filters-priority --bead SPEC-ab12"], calls
+assert sum(c.startswith("nogg session kickoff sf-planning-ticket-spec-ab12-tmux --message ") for c in calls) == 1, calls
+notes = [c for c in calls if c.startswith("update SPEC-ab12 --append-notes handed to planner sf-planning-ticket-spec-ab12-tmux from the Console at ")]
+assert len(notes) == 1, calls
+PY
+  [[ ! -e "$grants/$grant.json" ]] || { echo "FAIL - the grant was not used up"; exit 1; }
+  # A process that is not the ticket's planner (here class `unknown`) cannot link, and nothing is written.
+  : >"$STUB_LOG"
+  set +e
+  out="$(cd "$work" && NOGGING_ROOT="$work" NOGG_SESSION_NAME=sf-planning-ticket-spec-ab12-tmux "$here/nogg" ticket link SPEC-ab12 --change board-filters </dev/null)"
+  code=$?
+  set -e
+  [[ "$code" -eq 1 ]] || { echo "FAIL - nogg ticket link from a non-planner exited $code"; exit 1; }
+  python3 -c 'import json,sys; e=json.loads(sys.argv[1])["error"]; assert e["code"] == "not_allowed", e' "$out"
+  ! grep -q '^update' "$STUB_LOG" || { echo "FAIL - a refused link wrote to Beads"; exit 1; }
+)
+echo "ok   - nogg ticket plan launches once and notes; a non-planner cannot link"
+
+# TASK-TKT-006, medium: `nogg evidence add` from a Lead proven by ancestry (its record's PID is this
+# test's wrapper shell) stores a PNG privately, `nogg api evidence` returns it, and `nogg api ticket`
+# shows the PR from a stub `gh` with the screenshot. Stub `bd` and `gh` on PATH; no network.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cevidence.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/bin" "$work/.nogging/state/sessions" "$work/openspec/changes/board-filters" "$work/in"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$root/package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  printf -- '- [ ] TASK-BF-001 [standard] Filters narrow the board.\n' >"$work/openspec/changes/board-filters/tasks.md"
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ -z "${STUB_BD_DOWN-}" ]] || { echo "dial tcp 127.0.0.1:3307: connect: connection refused" >&2; exit 1; }
+[[ "$1" == --readonly ]] && shift 2
+case "$1" in
+  update) ;;
+  show) [[ "$2" == SPEC-x1 ]] && printf '[{"id":"SPEC-x1","status":"in_progress"}]\n' || { echo '{"error":"no issue found"}'; exit 1; } ;;
+  list) printf '%s\n' '[{"id":"SPEC-ab12","title":"A ticket","status":"open","labels":["nogg:change:board-filters"]},
+    {"id":"SPEC-x1","title":"TASK-BF-001","status":"in_progress","notes":"PR #482 open",
+     "labels":["openspec:change:board-filters","openspec:task:TASK-BF-001"]}]' ;;
+  ready) echo '[]' ;;
+  *) exit 1 ;;
+esac
+STUB
+  cat >"$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >>"$STUB_LOG"
+printf '%s\n' '{"url":"https://github.com/example/project/pull/482","state":"OPEN","isDraft":false,
+  "statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]}'
+STUB
+  chmod +x "$work/bin/bd" "$work/bin/gh"
+  git init -q "$work"
+  export STUB_LOG="$work/calls.log" PATH="$work/bin:$PATH" XDG_CACHE_HOME="$work/cache" EV_WORK="$work"
+  printf '\x89PNG\r\n\x1a\n0000000000000000' >"$work/in/shot.png"
+  printf 'Filters work.\n' >"$work/in/summary.md"
+  printf '<svg/>' >"$work/in/shot.svg"
+  # The Lead of SPEC-x1: a running record proven by the shell that then runs `nogg evidence add`.
+  lead_runs() {
+    python3 - "$$" <<'PY'
+import json, os, sys
+from pathlib import Path
+pid = sys.argv[1]
+start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+Path(os.environ["EV_WORK"], ".nogging/state/sessions/lead.json").write_text(json.dumps({
+    "name": "sf-lead-spec-x1", "role": "lead", "bead_id": "SPEC-x1", "profile": "restricted",
+    "floor_lifted": False, "state": "running", "backend": "tmux", "session_pid": int(pid),
+    "session_pid_start": start, "started_at": "2026-12-10T12:00:00Z"}))
+PY
+    (cd "$EV_WORK" && NOGGING_ROOT="$EV_WORK" ./scripts/nogg evidence add "$@" </dev/null)
+  }
+  export -f lead_runs
+  set +e
+  out="$(bash -c 'lead_runs --bead SPEC-x1 --screenshot in/shot.svg')"
+  code=$?
+  set -e
+  [[ "$code" -eq 1 && ! -e "$work/.nogging/state/evidence/SPEC-x1/manifest.json" ]] || { echo "FAIL - an SVG was stored: $out"; exit 1; }
+  out="$(bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary.md --screenshot in/shot.png')"
+  sha="$(sha256sum "$work/in/shot.png" | cut -d' ' -f1)"
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["via"] == "lead" and d["screenshots_added"] == [sys.argv[2]], d' "$out" "$sha"
+  folder="$work/.nogging/state/evidence/SPEC-x1"
+  [[ "$(stat -c %a "$work/.nogging/state/evidence") $(stat -c %a "$folder") $(stat -c %a "$folder/$sha.png")" == "700 700 600" ]] \
+    || { echo "FAIL - evidence modes"; exit 1; }
+  grep -q '^update SPEC-x1 --append-notes evidence: summary and 1 screenshot added by the Lead' "$STUB_LOG"
+  # Beads down: the Lead's evidence is still stored, and the answer says the note failed.
+  printf 'Filters work, second take.\n' >"$work/in/summary2.md"
+  out="$(STUB_BD_DOWN=1 bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary2.md')"
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["summary"] is True and d["note"] == "failed", d' "$out"
+  grep -rqs 'second take' "$folder" || { echo "FAIL - evidence was not stored while Beads was down"; exit 1; }
+  printf 'Filters work.\n' >"$work/in/summary.md"
+  bash -c 'lead_runs --bead SPEC-x1 --summary-file in/summary.md' >/dev/null
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api evidence SPEC-x1 "$sha")"
+  python3 -c 'import base64,json,sys; d=json.loads(sys.argv[1])["data"]; assert d["type"] == "image/png" and base64.b64decode(d["data"]) == open(sys.argv[2],"rb").read(), d' \
+    "$out" "$work/in/shot.png"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api ticket SPEC-ab12)"
+  python3 - "$out" "$sha" <<'PY'
+import json, sys
+results = json.loads(sys.argv[1])["data"]["results"]["beads"]
+entry = next(item for item in results if item["bead_id"] == "SPEC-x1")
+assert entry["pr"] == {"number": 482, "url": "https://github.com/example/project/pull/482", "state": "open", "ci": "passing"}, entry
+assert entry["summary"] == "Filters work.\n" and entry["screenshots"][0]["sha256"] == sys.argv[2], entry
+PY
+  [[ "$(grep -c '^gh pr view 482 --json' "$STUB_LOG")" -eq 1 ]] || { echo "FAIL - gh calls"; exit 1; }
+)
+echo "ok   - nogg evidence add stores a Lead's PNG privately; nogg api evidence and ticket return it"
+
+# TASK-TKT-005, medium: `nogg ticket release` in a temporary repository with a `develop` branch
+# holding the change, a stub `bd` that keeps the release metadata, a stub `tmux` that lists the
+# Leads the stub `session launch` started, and the real scripts/nogg. The first release with a
+# grant launches up to `console.max_leads` and records once; a second press with the same plan
+# commit records nothing new and launches only the ready Bead no live Lead holds.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/crelease.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/bin" "$work/.nogging/state/sessions" "$work/openspec/changes/board-filters"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  set_leads() {
+    python3 - "$work" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / ".nogging/config.json"
+config = json.loads(path.read_text())
+config.update({"beads_command": "bd", "session_repository_root": sys.argv[1], "session_tmux_command": "tmux",
+               "session_state_dir": ".nogging/state/sessions", "console": {"max_leads": int(sys.argv[2])}})
+path.write_text(json.dumps(config))
+PY
+  }
+  set_leads 2
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ "$1" == --readonly ]] && shift 2
+member() { printf '{"id":"SPEC-e00%s","status":"open","labels":["openspec:change:board-filters","openspec:task:TASK-BF-00%s"]}' "$1" "$1"; }
+case "$1" in
+  show) meta="$(cat "$STUB_META" 2>/dev/null || printf '{}')"
+        printf '[{"id":"SPEC-ab12","title":"Board filters","status":"open","labels":["nogg:change:board-filters"],"metadata":%s}]\n' "$meta" ;;
+  list|ready) printf '[%s,%s,%s]\n' "$(member 1)" "$(member 2)" "$(member 3)" ;;
+  update) if [[ "$3" == --set-metadata ]]; then
+            python3 -c 'import json,sys; k,v=sys.argv[1].split("=",1); print(json.dumps({k: v}))' "$4" >"$STUB_META"
+          fi ;;
+  *) exit 1 ;;
+esac
+STUB
+  cat >"$work/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+for arg in "$@"; do [[ "$arg" == list-sessions ]] && { cat "$STUB_LIVE" 2>/dev/null; exit 0; }; done
+exit 1
+STUB
+  cat >"$work/scripts/nogg" <<'STUB'
+#!/usr/bin/env bash
+printf 'nogg %s\n' "$*" >>"$STUB_LOG"
+case "$1 $2" in
+  "session launch")
+    bead="${6:?}"; name="lead-$(printf '%s' "$bead" | tr 'A-Z' 'a-z')"
+    printf '{"name":"%s","role":"lead","bead_id":"%s","state":"running","backend":"tmux"}\n' "$name" "$bead" \
+      >"$STUB_SESSIONS/$name.json"
+    printf '%s\n' "$name" >>"$STUB_LIVE"
+    printf 'launched %s\n' "$name" ;;
+  "session kickoff") ;;
+  *) exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd" "$work/bin/tmux" "$work/scripts/nogg"
+  printf -- '- [ ] TASK-BF-001 [standard] One.\n- [ ] TASK-BF-002 [standard] Two.\n- [ ] TASK-BF-003 [standard] Three.\n' \
+    >"$work/openspec/changes/board-filters/tasks.md"
+  git -C "$work" init -q -b develop
+  git -C "$work" add openspec
+  git -C "$work" -c user.name=t -c user.email=t@invalid commit -q -m "plan"
+  plan="$(git -C "$work" rev-parse HEAD)"
+  export STUB_LOG="$work/calls.log" STUB_META="$work/meta.json" STUB_LIVE="$work/live" \
+    STUB_SESSIONS="$work/.nogging/state/sessions" PATH="$work/bin:$PATH"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants"
+  chmod 700 "$work/.nogging/state/console" "$grants"
+  release() {
+    local grant="$1"
+    python3 - "$grants/$grant.json" "$plan" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.release", "ticket": "SPEC-ab12", "plan_commit": sys.argv[2],
+                         "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=120)).isoformat(),
+                         "action_id": "a" * 32, "session_hash": "b" * 16}).encode())
+os.close(fd)
+PY
+    (cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket release SPEC-ab12 --plan-commit "$plan" --grant "$grant" </dev/null)
+  }
+  out="$(release 0123456789abcdef0123456789abcdef)"
+  python3 - "$out" "$STUB_LOG" "$plan" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert [e["bead"] for e in data["launched"]] == ["SPEC-e001", "SPEC-e002"], data
+assert data["skipped"] == [{"bead": "SPEC-e003", "reason": "no_room"}], data
+assert data["release"]["recorded"] is True and data["plan_commit"] == sys.argv[3], data
+calls = open(sys.argv[2]).read().splitlines()
+assert [c for c in calls if c.startswith("nogg session launch")] == [
+    "nogg session launch --role lead --bead SPEC-e001", "nogg session launch --role lead --bead SPEC-e002"], calls
+assert sum("--set-metadata nogg_release=" in c for c in calls) == 1, calls
+PY
+  : >"$STUB_LOG"
+  set_leads 3
+  out="$(release fedcba9876543210fedcba9876543210)"
+  python3 - "$out" "$STUB_LOG" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert [e["bead"] for e in data["launched"]] == ["SPEC-e003"], data
+assert data["release"]["recorded"] is False, data
+assert {(s["bead"], s["reason"]) for s in data["skipped"]} == {("SPEC-e001", "held"), ("SPEC-e002", "held")}, data
+calls = open(sys.argv[2]).read().splitlines()
+assert [c for c in calls if c.startswith("nogg session launch")] == ["nogg session launch --role lead --bead SPEC-e003"], calls
+assert not any("--set-metadata" in c for c in calls), calls
+PY
+  [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a release grant was not used up"; exit 1; }
+)
+echo "ok   - nogg ticket release launches within the cap, records once and skips held Beads"

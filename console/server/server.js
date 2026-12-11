@@ -20,6 +20,7 @@ import { createSessionCheck } from './auth.js';
  * @property {Buffer | null} body the request body of a POST, already bounded
  * @property {Map<string, {body: Buffer, type: string}>} assets
  * @property {object} deps whatever serve() hands the routes (the nogg client, sources)
+ * @property {() => import('./auth.js').SessionVerdict} checkSession the session check again, for a stream that stays open
  * @property {(status: number, body: string | Buffer, headers?: object) => void} send
  * @property {(status: number, value: unknown, headers?: object) => void} sendJson
  */
@@ -35,6 +36,8 @@ import { createSessionCheck } from './auth.js';
  */
 export function createConsoleServer({ address, port, assets, sessionCheck = createSessionCheck(), routes = ROUTES, deps = {} }) {
   let host = expectedHost(address, port);
+  /** What a route's start(deps) hook returned, called when the server closes. */
+  const stoppers = [];
   const server = createServer({
     maxHeaderSize: LIMITS.maxHeaderBytes,
     // Node checks the header and request timeouts on this interval (30 s by default), so
@@ -122,6 +125,7 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
     /** @type {RouteContext} */
     const ctx = {
       req, res, pathname, params, session, body, assets, deps,
+      checkSession: () => sessionCheck.check(req),
       send: (status, payload, headers = {}) => reply(status, pathname, payload, headers),
       sendJson: (status, value, headers = {}) =>
         reply(status, pathname, JSON.stringify(value), { 'Content-Type': 'application/json', ...headers }),
@@ -139,11 +143,17 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
           server.off('error', reject);
           const bound = server.address();
           host = expectedHost(address, bound.port);
+          // A route may keep housekeeping of its own while the server listens (the action
+          // route sweeps expired grants); it starts here and stops on close().
+          for (const route of routes) {
+            if (typeof route.start === 'function') stoppers.push(route.start(deps));
+          }
           resolve({ address, port: bound.port });
         });
       });
     },
     close() {
+      for (const stop of stoppers.splice(0)) if (typeof stop === 'function') stop();
       return new Promise((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections?.();

@@ -9,6 +9,166 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-11
+
+### Added
+
+- Console stage two, tickets: the Board, the Roadmap and a ticket view that hands a human ticket
+  to a planner, releases its plan to at most five Leads and shows their results, each step a
+  confirmed, CSRF-protected and audited action (the entries below). A packed install runs
+  `nogg api tickets` against a stub `bd` and serves the ticket views
+  (`scripts/packed-console.test.sh`); `docs/console.md` and `docs/console-api.md` cover stage two,
+  README.md and the docs index link them, and an unsigned live acceptance is recorded in
+  `docs/acceptance/2026-12-11-console-tickets.md`. (SPEC-fpt7)
+- Results on a ticket: per Bead of its change, the Console shows the pull request link and CI
+  state (one cached `gh pr view`, `unknown` without `gh`), the Lead's summary as text and its
+  screenshots. `nogg evidence add` stores them for the Bead's own Lead or the operator (UTF-8
+  summary up to 16 KiB; PNG, JPEG or WebP by magic bytes, up to 5 MiB and 10 per Bead; `0600`
+  files under `.nogging/state/evidence/`); `nogg api evidence` returns one screenshot, and
+  `/api/v1/evidence/<bead>/<sha256>` serves it only to a logged-in browser with a fixed type,
+  `nosniff` and a sandboxing CSP.
+- The Console has a read-only Board page (every Bead in its status column, human tickets by
+  default, filters by kind, change, label, priority, type and text), a Roadmap page (OpenSpec
+  changes with task progress and the recently archived ones) and a ticket detail view
+  (`#/ticket/<id>`). They read `/api/v1/tickets`, `/api/v1/roadmap` and `/api/v1/tickets/<id>`,
+  answered from single refreshers (30 s and 60 s) so browsers start no process, and show every
+  Bead and repository text as text.
+- The Orchestration Agent can start, bind, log in to and switch off the Console for the
+  Product Owner: `nogg api caller` reports a caller `class` proven from the session record,
+  and the Console's gated acts admit only `operator` and `orchestrator`. An orchestrator
+  link is printed once, lives 5 minutes and kills the previous one; every gated act is
+  appended to `audit.jsonl` and shown by `nogg console service status`. A process inside
+  two sessions' trees gets no class. The file-tool fence around `.nogging/state/console/`
+  arrives with Console actions below (SPEC-wgph), before any state-changing action. See
+  `docs/security-model.md`. (SPEC-rznf, SPEC-gtlq)
+- Console actions: a state-changing request is a named action (`ticket.plan`,
+  `ticket.release`) with a CSRF token (`GET /api/v1/csrf`, header `X-Nogg-Csrf`), an
+  idempotency key, `202` and a status at `/api/v1/actions/<id>`, at most one per ticket and two
+  in total, and a start and result line in `audit.jsonl` without secrets for every action that
+  starts (requests refused before that are not audited). It reaches Nogging only through
+  `nogg ticket plan|release` with a single-use grant; `nogg ticket` refuses every agent session
+  it can identify, the orchestrator included. A file-tool fence around `.nogging/state/console/`:
+  `Read`, `Edit` and `Write` deny rules in the restricted and trusted Claude profiles and a
+  refusal in the Pi guard and `agy-guard` (whose shell-text match is an early guard, not a
+  sandbox). Shell access stays a stated residual: a trusted Claude session can still drive an
+  action, a restricted Codex can read the secret, and a trusted Codex is not fenced. See `docs/security-model.md`. (SPEC-wgph)
+- Hand a human ticket to a planner from the Console: the ticket view shows "Hand to planner" at
+  the stages `none` and `planner-ended`, confirms the planning routing order, access level and
+  planning lock holder, and shows the plan (planner sessions with live status, the linked change
+  and its tasks). `nogg ticket plan` launches and kicks off one planner through `nogg session
+  launch|kickoff` (planning id `ticket-<id>`, `-r<N>` on a retry), never a second one, never
+  waiting for the planning lock; `nogg ticket link` lets only the ticket's own planner or the
+  operator link its change. See `docs/console.md`. (SPEC-2rs3)
+- Release a ticket's plan from the Console: "Release plan" at `plan-review` and "Start next
+  ready tasks (N)" afterwards confirm the ready Beads, the room under `console.max_leads`, the
+  Lead routing order, the access level and the plan commit. `nogg ticket release` records the
+  release against that commit (`plan_changed` when the plan moved on), then launches one Lead
+  per ready Bead no live Lead holds, at most `console.max_leads` (1 to 5, default 5) live at
+  once, and reports each Bead it left waiting. The ticket's progress panel shows each Bead's
+  Lead and its live status without a reload. The `console.*` keys are documented in
+  `docs/configuration.md`. (SPEC-3oyx)
+- `nogg api tickets`, `nogg api ticket <id>` and `nogg api roadmap` print the Console's board
+  (every Bead as a ticket, with a derived ticket stage for human tickets, the planning lock and the
+  `console.max_leads`, `console.lead_access` and `console.planning_access` settings), one ticket
+  with its plan and progress, and the roadmap from OpenSpec. Read-only (`bd --readonly --sandbox`,
+  `beads_unavailable` when Dolt is down), with no person-name field and addresses replaced by
+  `<address>`; schemas and examples under `schemas/console-api/v1/`. (SPEC-tg86)
+- `nogg console --bind <address>` serves a literal private address (loopback, RFC 1918,
+  `169.254.0.0/16`, `100.64.0.0/10`, IPv6 unique-local, link-local with a zone), and
+  `nogg console service enable|disable|status` keeps the Console running as an always-on
+  user service (`Restart=always`) on the recorded address. Both are operator acts at a
+  login terminal: a supervised session is refused and binds, writes and enables nothing.
+  (SPEC-5hkm)
+- The Console overview updates live: the Console runs one `nogg api watch`, restarts it with
+  capped backoff when it ends, and pushes snapshots and changes to logged-in browsers on
+  `GET /api/v1/events` (Server-Sent Events, behind the session check, closed within one heartbeat
+  of a secret rotation, capped apart from the request cap). The page shows when the data was last
+  confirmed, a banner after 30 seconds of silence, and reconnects by itself; polling pauses while
+  live data flows. See `docs/console.md`. (SPEC-tbzg)
+- Permission rule sets, one spelling per runtime: `FLOOR_COMMANDS` in `scripts/nogg` is the
+  single command-floor list (the `rm -rf` spellings, `sudo`, `dd`, `mkfs`, `mkfs.*`, `shutdown`,
+  `reboot`). The restricted and trusted Claude profiles stop repeating it (the launch merge adds
+  it), the Codex rules, the Pi guard and the Antigravity guard cover the same list including the
+  fork bomb, and `scripts/floor-parity.test.sh` checks them against each other. The `restricted`
+  profile also denies the GitHub CLI. A restricted session now ends by committing and signalling
+  `done "branch <name> committed, not pushed"` (hard rule 6, the agent blocks, the lead-workflow
+  skill and the `no-autonomous-claim` prompt say so). `docs/security-model.md` gains a *Permission
+  rule sets* section that maps each rule set to what enforces it. (SPEC-2cdn)
+- `nogg doctor` prints NOTE lines, never failures, for local permission rules in
+  `.claude/settings.local.json` that a tracked allow already covers, that are malformed, that name
+  a missing script or directory, or that spell a floor deny non-canonically (a count and at most
+  three examples each; a credential-looking rule is masked; the file is never edited). It also
+  notes a model table whose `researched_at` is older than `model_selection.review_after_days`
+  (default 42) and the top-level `.nogging/state/` entries no command owns, each with its age.
+  Both are read-only. (SPEC-2cdn, SPEC-dqwc)
+- A sandboxed Codex Lead launched with `--bead` gets exactly two writable roots beyond its
+  sandbox: the worktree path that `nogg worktree implement` allocates for that Bead (created empty
+  at launch; `worktree implement` accepts an empty directory) and
+  `$XDG_CACHE_HOME/nogging/usage/reservations`. The launch output and the session record list
+  every writable root. A write that meets a read-only file system prints one message with the
+  path, the sandbox and the next step instead of a traceback; an `openspec/` path points to a
+  discovery note. See `docs/using-with-codex.md`, `docs/security-model.md` and
+  `docs/failure-recovery.md`. (SPEC-lmju)
+- `.claude/rules/openspec.md` and `.claude/rules/tests.md` carry Claude-only guidance for their
+  paths, and `scripts/instruction-budget.test.sh` keeps the instruction files within their size
+  budgets, the `@AGENTS.md` import in place, the placeholders out and each path rule's `paths:`
+  list intact. (SPEC-sj2e)
+
+### Removed
+
+- The Claude-only `pre-tool-use-lead-launch-guard` hook and its `Bash` `PreToolUse` entry, and the two
+  legacy files `.nogging/session-launch-profile.json` and `.nogging/session-launch-prompt.md`.
+  `session launch` still refuses a Lead or specialist launch for a Bead with an unmet blocking
+  dependency and names the blocking Bead IDs. `npx nogging update` removes the unmodified hook file
+  and only its settings entry, keeps a hook you changed and reports it. (SPEC-dqwc)
+
+### Changed
+
+- `scripts/test` runs the suites in parallel, one per CPU by default (`--jobs <n>` or
+  `NOGG_TEST_JOBS=<n>`; `1` is the old serial run). Each suite's output is printed whole when
+  it ends; names, `PASS`/`FAIL` lines, summary, exit code and `--timings` stay the same. A suite
+  that must run alone marks itself `# nogg-test: serial`. See `docs/testing-policy.md`.
+  (SPEC-kxky)
+- CI no longer runs a second time when a pull request merges into `develop`; pushes to `main`
+  still run. (SPEC-kxky)
+- Every Nogging refusal names the rule and an allowed way forward: the Claude OpenSpec guard, the
+  Pi guard, the Antigravity guard (which names the rule category and never echoes the command) and
+  the Codex floor rules. Hard rule 6 in `AGENTS.md`, the agents block template and the launch
+  prompts now say that a refusal naming an allowed alternative means use it once, and one naming
+  none means signal blocked; switching runtime or retrying the same command remain forbidden.
+  (SPEC-lmju)
+- `CLAUDE.md` imports `AGENTS.md` with one line, keeps the managed Beads block byte-identical and
+  the Lead delegation rules, drops its copies of the Orchestration Agent and multi-machine
+  sections, and fills the Build & Test, Architecture and Conventions sections (115 lines).
+  `AGENTS.md` keeps every hard rule word for word and falls to 215 lines by pointing at the
+  runtime guides, which now hold the Codex, Pi and Antigravity *Agent notes*, and the operating
+  model, which holds the full *Planning only* rule and the orchestrator reference. The
+  orchestrator launch prompt is under 9 000 bytes with every prohibition kept. (SPEC-sj2e)
+
+### Fixed
+
+- `nogg api version`, and with it `nogg console`, works in an installed repository: it
+  reported a `source_error` there because it read a `package.json` that only Nogging's own
+  checkout has, and in a repository with a `package.json` of its own it would have named
+  that project's version. It now names the version the installer recorded.
+  `scripts/packed-console.test.sh` packs Nogging, installs it with `init` and starts the
+  Console there without `node_modules`; `docs/console.md` opens with the path from a fresh
+  install to a phone, and README.md and the docs index link the Console and its API.
+  (SPEC-yxro)
+
+- The CI oldest-runtime job (Node 18, Python 3.9) runs on `ubuntu-24.04`, since the newer
+  default runner image has no Python 3.9. (SPEC-kxky, SPEC-quj7)
+- 39 tracked scripts, among them `scripts/hooks/agy-guard` and many `*.test.sh` files, carried
+  Git mode `100644`, so an installed or checked-out copy lost its executable bit. They are
+  `100755`, and `scripts/script-modes.test.sh` fails naming each tracked `scripts/` file with a
+  `#!` line or a `.test.sh` name that is not executable. (SPEC-lmju)
+- A sandboxed Codex launch refuses the Bead's worktree as a writable root when the Bead ID is
+  not a plain ID or the path is a symlink or leaves the checkout's parent, and `nogg worktree
+  implement` refuses a symlinked location. (SPEC-lmju)
+- The `commit-msg` hook exempts Dependabot dependency commits (a `chore(deps*)` subject with its
+  `Signed-off-by` trailer) from the Bead-token rule, which they cannot satisfy; every other
+  commit-message rule is unchanged. (SPEC-sx2u)
+
 ## [3.7.0] - 2026-12-10
 
 ### Fixed

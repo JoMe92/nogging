@@ -25,6 +25,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (linked / 'openspec').mkdir()
     (linked / 'alias').symlink_to(main / 'openspec', target_is_directory=True)
     (linked / 'alias with spaces').symlink_to(main / 'openspec', target_is_directory=True)
+    (main / '.nogging/state/console/grants').mkdir(parents=True)
+    console_alias = linked / 'console-alias'
+    console_alias.symlink_to(main / '.nogging/state/console', target_is_directory=True)
     env = {k:v for k,v in os.environ.items() if not k.startswith(('NOGG_', 'NOGGING_'))}
     env['NOGG_SESSION_WORKING_DIR'] = str(linked)
     def run(name, args, expected, raw=None):
@@ -36,14 +39,22 @@ with tempfile.TemporaryDirectory() as tmp:
     def floor_reason(command):
         result = subprocess.run(['python3', str(guard)], input=json.dumps({'toolCall': {'name':'run_command', 'args':{'CommandLine':command, 'Cwd':str(linked)}}}), text=True, capture_output=True, env=env, check=True)
         reason = json.loads(result.stdout)
-        assert reason['decision'] == 'deny' and reason['reason'] == 'Nogging: Nogging command floor', reason
-        assert 'sudo' not in reason['reason'] and 'reboot' not in reason['reason'], reason
+        assert reason['decision'] == 'deny' and reason['reason'].startswith('Nogging: Nogging command floor refuses'), reason
+        assert 'allowed instead:' in reason['reason'], reason          # every refusal names an allowed way forward
+        assert command not in reason['reason'], reason                 # and never echoes the command
+        return reason['reason']
     # The floor is denied identically for every authority, so run it under one.
     env['NOGG_SESSION_AUTHORITY'] = 'restricted'
     env['NOGG_SESSION_ROLE'] = 'lead'
     for command in floor:
         run('run_command', {'CommandLine':command, 'Cwd':str(linked)}, 'deny')
     floor_reason('sudo reboot')  # the reason never echoes the command
+    assert 'rm -r <path>' in floor_reason('rm -rf build/') and 'worktree cleanup' in floor_reason('rm -rf build/')
+    for command in floor:
+        floor_reason(command)
+    spec = subprocess.run(['python3', str(guard)], input=json.dumps({'toolCall': {'name':'write_to_file', 'args':{'TargetFile':str(main / 'openspec/a')}}}), text=True, capture_output=True, env=env, check=True)
+    spec = json.loads(spec.stdout)['reason']
+    assert 'planning session' in spec and 'discovery note' in spec, spec
     for authority in ('restricted', 'trusted'):
         env['NOGG_SESSION_AUTHORITY'] = authority
         env['NOGG_SESSION_ROLE'] = 'lead'
@@ -58,6 +69,20 @@ with tempfile.TemporaryDirectory() as tmp:
         run('multi_replace_file_content', {}, 'deny')
         run('unknown_tool', {}, 'deny')
         run('tool;reboot', {}, 'deny')  # a hostile tool name is denied (and sanitised in the reason)
+        # The Console state directory is closed to agents at both levels (console-tickets Decision 5).
+        run('write_to_file', {'TargetFile':'.nogging/state/console/grants/x.json', 'CodeContent':'{}'}, 'deny')
+        run('write_to_file', {'TargetFile':str(main / '.nogging/state/console/grants/x.json')}, 'deny')
+        run('view_file', {'AbsolutePath':str(main / '.nogging/state/console/secret')}, 'deny')
+        run('list_dir', {'DirectoryPath':str(console_alias)}, 'deny')
+        run('view_file', {'AbsolutePath':str(linked / 'normal')}, yes)
+        run('write_to_file', {'TargetFile':str(linked / 'notes.md'), 'CodeContent':'deny .nogging/state/console/'}, yes)
+        for command in ('cat .nogging/state/console/secret', 'cd .nogging && cat state/console/secret',
+                        'cat console-alias/secret', f'head -c 32 {main}/.nogging/state/console/secret'):
+            shell(command, 'deny')
+        for command in ('cat .nogging/state/*/secret', 'cat .nogging/state/cons*/secret', 'cd .nogging/state && cat console/secret'):
+            shell(command, 'deny')
+        shell('ls .nogging/state/sessions', yes)
+        run('write_to_file', {'TargetFile':str(linked / 'src/state/console/index.ts')}, yes)
         run('search_web', {'query': 'valid search query'}, yes)
         run('search_web', {'query': ''}, 'deny')
         run('read_url_content', {'Url':'https://example.com'}, yes)

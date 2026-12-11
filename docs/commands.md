@@ -134,6 +134,88 @@ The v1 envelope and field contract are documented in
 [Nogging Console API](console-api.md). `routing` is reserved for a later
 implementation task.
 
+## evidence
+
+**Purpose.** Store a ticket Lead's summary and screenshots for its Bead, shown on the ticket in
+the Console.
+
+**Common forms.**
+
+```bash
+./scripts/nogg evidence add --bead <id> --summary-file <file>
+./scripts/nogg evidence add --bead <id> --summary-file <file> --screenshot <png> [--screenshot <png>]...
+```
+
+It runs for the Lead whose own session record (proven by process ancestry) holds that Bead, or
+the operator; any other caller is refused with `not_allowed` before a file is read. A summary is
+UTF-8 text of at most 16 KiB; a screenshot is PNG, JPEG or WebP by its magic bytes, at most 5 MiB,
+at most 10 per Bead (more than 10 screenshots in one call are refused before any is read). An id
+Beads does not know is refused with `unknown_bead`; when Beads does not answer, the items are
+stored and the result says the note `failed`. Only regular files are read. Any refused item (`bad_evidence`, each named
+under `refused`) refuses the whole call and stores nothing. The items go to
+`.nogging/state/evidence/<id>/` of the canonical checkout, named by their SHA-256, with a
+`manifest.json`, directories `0700`, files `0600`; a new summary replaces the old one; the Bead
+gets one note per call. One JSON envelope like `nogg api` (exit 0 with `data`, 1 with `error`).
+See [Console](console.md#results).
+
+## ticket
+
+**Purpose.** The Console's write verbs: hand a ticket to a planner, release its plan, link it
+to its OpenSpec change.
+
+**Common forms.**
+
+```bash
+./scripts/nogg ticket plan <id> [--grant <g>]
+./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
+./scripts/nogg ticket link <id> --change <name>
+```
+
+The gate runs before anything is read. `plan` and `release` run for the operator at a login
+terminal, or for the Console service with a single-use grant it wrote for one confirmed
+browser action; every agent session its ancestry proof identifies, the Orchestration Agent
+included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
+operator or the ticket's own planner. Each prints one JSON envelope like `nogg api` (exit 0
+with `data`, 1 with `error`, 2 for a usage error).
+
+`plan` refuses an execution Bead (`not_a_ticket`), a closed ticket (`ticket_closed`) and a
+ticket that already has a link (`ticket_linked`). It holds a per-ticket lock while it decides
+and launches, so a second call at the same moment answers `starting` and starts nothing. When a
+planner of the ticket is live it answers with that session and starts nothing; when the planning lock is held it answers
+`planning_lock_held` with the owner and starts nothing; it never waits or forces. Otherwise it
+runs `nogg session launch --role planning --planning-id ticket-<id> --description <kebab
+title> --bead <id>` (`ticket-<id>-r<N>` after an earlier planner ended without a link;
+`--full-access` only when `console.planning_access` is `full-access`), answers a usage-gate
+denial with `usage_denied` and records nothing, kicks the planner off with `nogg session
+kickoff --message` and notes the hand-over on the ticket. `link` needs a kebab-case change
+name with a directory under `openspec/changes/` (`unknown_change` otherwise), replaces any
+earlier `nogg:change:` label and notes who linked.
+
+`release` needs a link (`not_planned`), the change on local `develop` (`plan_not_on_develop`)
+and at least one Bead of the change (`no_beads`). The plan commit is the latest `develop`
+commit that touched `openspec/changes/<change>`; a `--plan-commit` that is not that commit
+answers `plan_changed` and records and starts nothing. On the first release, or when the plan
+commit changed since the last one, it writes the `nogg_release` metadata (time, plan commit,
+`console` or `operator`) and a note; a later call for the same commit records nothing. Then,
+for each ready Bead of a task in the change's `tasks.md` on `develop` that no live Lead holds,
+in task order and while the live
+Lead sessions of the checkout stay under `console.max_leads`, it runs `nogg session launch
+--role lead --bead <bead>` (`--full-access` only when `console.lead_access` is `full-access`)
+and `nogg session kickoff <name> --message` with the default Bead kickoff plus one sentence
+naming the ticket. One Bead's launch failure or usage denial is reported for that Bead and the
+others go on. The answer lists the `launched` sessions, the `skipped` Beads with a reason
+(`not_mapped`, `held`, `no_room`, `usage_denied`, `launch_failed`, `launch_uncertain`,
+`out_of_time`) and the
+`room` left; when the cap is already full it answers `lead_cap_reached` with the waiting Beads
+(saying when the release itself was recorded). A `max_leads` outside 1 to 5 is refused with
+`bad_config`. A Lead counts as live unless its backend proves it gone, so a failed tmux query
+never frees room; a launch cut off by its timeout, or one that does not name its session, is
+`launch_uncertain` and keeps its room. One release runs at a time per checkout (a second answers
+`busy`). The call keeps a 270 s budget under the Console's 300 s limit: a new Lead starts only
+while its launch (90 s), kickoff (60 s) and the closing note (20 s) still fit, and the rest wait
+for the next press. `--plan-commit` takes the full commit or a prefix of at least 7 characters. See
+[Console](console.md#releasing-a-plan) and [Security model](security-model.md#console-actions).
+
 ## usage
 
 **Purpose.** Inspect read-only quota observations for an agent, and optionally

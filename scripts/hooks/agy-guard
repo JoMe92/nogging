@@ -14,20 +14,85 @@ from importlib.machinery import SourceFileLoader
 from functools import lru_cache
 
 
+FLOOR_ADVICE = {
+    'delete': ('forced recursive delete', 'use `rm -r <path>` on a directory you created, or `./scripts/nogg worktree cleanup`'),
+    'host': ('privilege or host control', 'run the work as your own user inside your worktree; if it truly needs the host, signal blocked naming what is needed'),
+    'network': ('network fetch', 'use `git fetch` or `bd` where your authority allows; otherwise signal blocked'),
+    'push': ('forced push', 'use a plain `git push` on your own feature branch; never rewrite shared history'),
+    'reset': ('hard reset', 'use `git restore <path>` for a file, or `git switch -c <branch>` to set work aside'),
+    'clean': ('forced clean', 'list with `git clean -n`, then `rm <file>` for files you created'),
+    'history': ('history rewrite', 'signal blocked; a history rewrite is operator work'),
+}
+
+
 def floor(command):
-    for pattern in (r'\bsudo\b', r'\bdd\b', r'\bmkfs(?:\.\w+)?\b',
-                    r'\bshutdown\b', r'\breboot\b', r'\bsystemctl\b',
-                    r'\bchown\b', r'\bcurl\b', r'\bwget\b',
-                    r'\bgit\s+filter-branch\b'):
+    """The FLOOR_ADVICE key of the first floor rule the command meets, else None."""
+    for kind, pattern in (('host', r':\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:'), ('host', r'\bsudo\b'), ('host', r'\bdd\b'), ('host', r'\bmkfs(?:\.\w+)?\b'),
+                          ('host', r'\bshutdown\b'), ('host', r'\breboot\b'), ('host', r'\bsystemctl\b'),
+                          ('host', r'\bchown\b'), ('network', r'\bcurl\b'), ('network', r'\bwget\b'),
+                          ('history', r'\bgit\s+filter-branch\b')):
         if re.search(pattern, command):
-            return True
+            return kind
     short = lambda char: bool(re.search(r'(^|\s)-[a-zA-Z]*' + char + r'[a-zA-Z]*(\s|$)', command, re.I))
     if re.search(r'\brm\b', command) and (short('r') or '--recursive' in command) and (short('f') or '--force' in command):
-        return True
-    return bool(re.search(r'\bgit\b', command) and (
-        ('push' in command and (short('f') or '--force' in command)) or
-        ('reset' in command and '--hard' in command) or
-        (re.search(r'\bgit\s+clean\b', command) and (short('f') or '--force' in command))))
+        return 'delete'
+    if re.search(r'\bgit\b', command):
+        if 'push' in command and (short('f') or '--force' in command):
+            return 'push'
+        if 'reset' in command and '--hard' in command:
+            return 'reset'
+        if re.search(r'\bgit\s+clean\b', command) and (short('f') or '--force' in command):
+            return 'clean'
+    return None
+
+
+# The Console state directory holds the Console secret, login codes and single-use
+# grants; no agent may read or write it (console-tickets Decision 5). A tool path is
+# resolved through links and refused inside such a directory; a shell command is also
+# matched by its text, deliberately over-inclusively (the same patterns as the Pi guard:
+# `.nogging/state/console`, a glob right under `.nogging/state/`, a bare `state/console`
+# and a bare `console/<secret|grants|login-codes|audit.jsonl|service.json>`).
+CONSOLE_STATE_TEXT = re.compile(r"""\.nogging[\\/]+state[\\/]+(console(?![\w.-])|[^\s\\/]*[*?[{])"""
+                                r"""|(^|[\s"'`=:(\\/])(\./)?state[\\/]+console(?![\w.-])"""
+                                r"""|(^|[\s"'`=:(])(\./)?console[\\/]+(secret|grants|login-codes|audit\.jsonl|service\.json)(?![\w.-])""")
+CONSOLE_STATE_SEGMENTS = ('.nogging', 'state', 'console')
+# Argument keys that name a file or directory; content arguments are never scanned.
+PATH_KEY = re.compile(r'(?i)(path|paths|file|files|dir|directory|cwd|uri|includes)$')
+
+
+def names_console_state(text):
+    return isinstance(text, str) and bool(CONSOLE_STATE_TEXT.search(text))
+
+
+def in_console_state(value, base):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        parts = (Path(base) / value.removeprefix('file://')).resolve().parts
+    except (OSError, RuntimeError, ValueError):
+        return True  # an unresolvable path cannot be shown to lie outside the directory
+    size = len(CONSOLE_STATE_SEGMENTS)
+    return any(parts[i:i + size] == CONSOLE_STATE_SEGMENTS for i in range(len(parts)))
+
+
+def touches_console_state(name, args, base):
+    """True when a tool call names the Console state: a shell command by its text and the
+    paths of its words, any other tool by its path arguments."""
+    if name == 'run_command':
+        command = args.get('CommandLine')
+        if names_console_state(command):
+            return True
+        try:
+            words = shlex.split(command, posix=True) if isinstance(command, str) else []
+        except ValueError:
+            return False  # the shell branch refuses an unparsable command itself
+        shell_base = args.get('Cwd') if isinstance(args.get('Cwd'), str) else base
+        return any(in_console_state(word, shell_base) for word in words if '/' in word)
+    values = []
+    for key, value in args.items():
+        if isinstance(key, str) and PATH_KEY.search(key):
+            values.extend(value if isinstance(value, list) else [value])
+    return any(in_console_state(value, base) for value in values)
 
 
 class GuardDenied(ValueError):
@@ -47,6 +112,8 @@ def decide(payload):
     name, args = call['name'], call['args']
     if not isinstance(args, dict):
         raise GuardDenied('invalid arguments')
+    if touches_console_state(name, args, cwd):
+        raise GuardDenied('the Console state directory is closed to agents')
 
     def check_path(value, base=cwd):
         if not isinstance(value, str) or not value or '\x00' in value:
@@ -55,7 +122,7 @@ def decide(payload):
         # Standalone calls never acquire an implicit planning role.
         if protected:
             if os.environ.get('NOGG_SESSION_ROLE') != 'planning' or not allowed:
-                raise GuardDenied('OpenSpec write requires own fresh planning lock')
+                raise GuardDenied('OpenSpec write boundary: openspec/ opens only in your own planning session; allowed instead: record a discovery note on your Bead')
             local = Path(state['checkout_root']) / '.nogging/locks/openspec.readonly'
             if local.exists() or local.is_symlink():
                 raise GuardDenied('local closed sentinel')
@@ -70,8 +137,10 @@ def decide(payload):
         command = args['CommandLine']
         if not isinstance(command, str) or not command.strip():
             raise GuardDenied('invalid command')
-        if floor(command):
-            raise GuardDenied('Nogging command floor')
+        kind = floor(command)
+        if kind:
+            label, advice = FLOOR_ADVICE[kind]
+            raise GuardDenied(f'Nogging command floor refuses a {label}; allowed instead: {advice}')
         if not isinstance(args.get('Cwd'), str) or not Path(args['Cwd']).is_absolute():
             raise GuardDenied('missing absolute shell cwd')
         base = Path(args['Cwd']).resolve()

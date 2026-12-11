@@ -2,6 +2,8 @@
 
 .freshness { margin: 0 0 var(--space-4); color: var(--text-2); font-size: var(--type-2); }
 .freshness-stale { color: var(--warn-text); }
+.live-banner { margin: 0 0 var(--space-4); padding: var(--space-3); border: 1px solid var(--warn-border); border-radius: 8px; background: var(--warn-bg); color: var(--warn-text); font-size: var(--type-2); }
+.live-banner[hidden] { display: none; }
 
 .group { margin: 0 0 var(--space-5); }
 .group-title {

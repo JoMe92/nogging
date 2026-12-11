@@ -53,6 +53,7 @@ const FLOOR_PATTERNS: Array<{ name: string; test: (cmd: string) => boolean }> = 
 	{ name: "mkfs", test: (c) => /\bmkfs(\.\w+)?\b/.test(c) },
 	{ name: "shutdown", test: (c) => /\bshutdown\b/.test(c) },
 	{ name: "reboot", test: (c) => /\breboot\b/.test(c) },
+	{ name: "fork bomb", test: (c) => /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(c) },
 	{ name: "systemctl", test: (c) => /\bsystemctl\b/.test(c) },
 	{ name: "chown", test: (c) => /\bchown\b/.test(c) },
 	{ name: "curl", test: (c) => /\bcurl\b/.test(c) },
@@ -62,6 +63,23 @@ const FLOOR_PATTERNS: Array<{ name: string; test: (cmd: string) => boolean }> = 
 	{ name: "git clean -f", test: isGitCleanForce },
 	{ name: "git filter-branch", test: (c) => /\bgit\s+filter-branch\b/.test(c) },
 ];
+
+// What to do instead, per floor rule, so a refusal always names an allowed way forward.
+const FLOOR_ADVICE: Record<string, string> = {
+	"rm -rf/-fr": "use `rm -r <path>` on a directory you created, or `./scripts/nogg worktree cleanup`",
+	"git push --force": "use a plain `git push` on your own feature branch; never rewrite shared history",
+	"git reset --hard": "use `git restore <path>` for a file, or `git switch -c <branch>` to set work aside",
+	"git clean -f": "list with `git clean -n`, then `rm <file>` for files you created",
+	"git filter-branch": "signal blocked; a history rewrite is operator work",
+	curl: "use `git fetch` or `bd` where your authority allows; otherwise signal blocked",
+	wget: "use `git fetch` or `bd` where your authority allows; otherwise signal blocked",
+};
+const FLOOR_ADVICE_DEFAULT =
+	"run the work as your own user inside your worktree; if it truly needs the host, signal blocked naming what is needed";
+
+export function floorRefusal(hit: string): string {
+	return `Nogging command floor refuses "${hit}"; allowed instead: ${FLOOR_ADVICE[hit] ?? FLOOR_ADVICE_DEFAULT}`;
+}
 
 export function matchesFloor(command: string): string | undefined {
 	return FLOOR_PATTERNS.find((p) => p.test(command))?.name;
@@ -150,13 +168,59 @@ export function openspecBoundaryOpen(cwd: string, role = process.env.NOGG_SESSIO
 	}
 }
 
+// The Console state directory (`.nogging/state/console/`) holds the Console secret,
+// its login codes and its single-use grants; no agent may read or write it
+// (console-tickets Decision 5). A file tool's path is resolved through links and
+// refused when it lies in such a directory. A shell command is matched by its text,
+// deliberately over-inclusively: `.nogging/state/console`, a glob right under
+// `.nogging/state/` (`state/*/secret`, `state/cons*`), a bare `state/console`
+// segment, and a bare `console/<secret|grants|login-codes|audit.jsonl|service.json>`
+// (`cd .nogging/state && cat console/secret`). A command that merely mentions the
+// path, such as a search for it, is refused too; that is the accepted cost.
+const CONSOLE_STATE_TEXT = /\.nogging[\\/]+state[\\/]+(console(?![\w.-])|[^\s\\/]*[*?[{])|(^|[\s"'`=:(\\/])(\.\/)?state[\\/]+console(?![\w.-])|(^|[\s"'`=:(])(\.\/)?console[\\/]+(secret|grants|login-codes|audit\.jsonl|service\.json)(?![\w.-])/;
+const CONSOLE_STATE_SEGMENTS = [".nogging", "state", "console"];
+// Tool input keys that name a file or directory; content keys are never scanned.
+const PATH_KEYS = new Set(["path", "file_path", "filePath", "paths", "glob", "dir", "directory", "cwd"]);
+const CONSOLE_STATE_REASON = "the Console state directory (.nogging/state/console) is closed to agents (Nogging guard)";
+
+export function namesConsoleState(text: string): boolean {
+	return typeof text === "string" && CONSOLE_STATE_TEXT.test(text);
+}
+
+export function pathInConsoleState(inputPath: string, cwd: string): boolean {
+	if (typeof inputPath !== "string") return false;
+	try {
+		const parts = physicalPath(resolve(cwd, inputPath)).split(sep);
+		return parts.some((_, i) => CONSOLE_STATE_SEGMENTS.every((segment, j) => parts[i + j] === segment));
+	} catch {
+		// A path that cannot be resolved cannot be shown to lie outside the directory.
+		return true;
+	}
+}
+
+/** True when a tool call names the Console state: a shell command by its text, any other tool by its path inputs. */
+export function touchesConsoleState(toolName: string, input: Record<string, unknown>, cwd: string): boolean {
+	if (!input || typeof input !== "object") return false;
+	if (toolName === "bash") return namesConsoleState(input.command as string);
+	const values: unknown[] = [];
+	for (const [key, value] of Object.entries(input)) {
+		if (PATH_KEYS.has(key)) values.push(...(Array.isArray(value) ? value : [value]));
+		else if (key === "pattern" && toolName === "find" && namesConsoleState(value as string)) return true;
+	}
+	return values.some((value) => typeof value === "string" && value !== "" && pathInConsoleState(value, cwd));
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
+		if (touchesConsoleState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
+			if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Console state", "warning");
+			return { block: true, reason: CONSOLE_STATE_REASON };
+		}
 		if (event.toolName === "bash") {
 			const hit = matchesFloor(event.input.command as string);
 			if (hit) {
 				if (ctx.hasUI) ctx.ui.notify(`Nogging floor blocked: ${hit}`, "warning");
-				return { block: true, reason: `Nogging floor: command matches "${hit}"` };
+				return { block: true, reason: floorRefusal(hit) };
 			}
 			return undefined;
 		}
@@ -173,7 +237,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (isUnderOpenspec(path, ctx.cwd) && !allowed) {
 				if (ctx.hasUI) ctx.ui.notify(`Blocked ${event.toolName} under openspec/: ${path}`, "warning");
-				return { block: true, reason: "openspec/ is read-only outside a planning session (Nogging write boundary)" };
+				return { block: true, reason: "Nogging write boundary: openspec/ is read-only outside a planning session; allowed instead: record a discovery note on your Bead" };
 			}
 			return undefined;
 		}

@@ -231,6 +231,42 @@ are reported back to the Lead Agent as discoveries.
   `.agents/skills/**/SKILL.md` auto-loading was confirmed hands-on, but the
   equivalent for Pi was not checked and should not be assumed until it is.
 
+## Agent notes
+
+The per-runtime notes that `AGENTS.md` points here for.
+
+- **Write boundary.** Pi has no per-tool hook and no execution-policy file.
+  `openspec/` writes are blocked by the project-local guard extension
+  (`.pi/extensions/nogging-guard.ts`), which intercepts the `tool_call`
+  event and rejects a write/edit under `openspec/` unless the
+  `.nogging/locks/openspec.readonly` sentinel is absent (a planning session
+  is active); `plan-begin` / `plan-end` toggle it. The same extension
+  enforces the Nogging command floor on the shell tool. A second extension,
+  `.pi/extensions/nogging-lifecycle.ts`, loaded beside it in every supervised
+  session, reports `agent_start`, `agent_settled`, prompts and shutdown through
+  `session emit` (never `agent_end`), so `session watch` classifies Pi; it is
+  inert outside a supervised session and a missing file only warns. Pi's `restricted`
+  authority level is **floor-only**: unlike Claude and Codex, there is no
+  network or filesystem sandbox at either authority level — the guard
+  extension and the `openspec/` write boundary are the only enforcement.
+- **Specialists.** Pi has no in-process subagent mechanism. A specialist run
+  is a **separate supervised session**:
+  `scripts/nogg session launch --agent pi --role specialist:<type>
+  --bead <id>`, under every specialist boundary rule of `AGENTS.md`. The six
+  `.claude/agents/*.md` are Claude-Code-only and are not ported to Pi. Where a
+  separate session is overkill, the Lead Agent does the work inline under the
+  same constraints.
+- **Optional extensions.** Opt-in features such as the `glm-usage` quota footer
+  live under `.pi/nogging/`; see [Pi extensions](pi-extensions.md).
+- **Operator entry points.** `.pi/prompts/{plan,discovery-review,sync-now}.md`
+  (same persona and steps as the Claude commands and Codex prompts). Pi reads
+  `.pi/prompts/` directly from the repository — no symlink helper is needed
+  (unlike Codex, which needs `codex-prompts-link` because it only reads
+  custom prompts from `~/.codex/prompts/`).
+- **Long commands.** Run a suite or build in one shell call that waits for it
+  to finish, with a timeout that covers the run; do not re-check a running
+  command.
+
 ## See also
 
 - [Pi extensions](pi-extensions.md) — the optional extensions home and the `glm-usage` quota footer.

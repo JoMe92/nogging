@@ -39,11 +39,21 @@ Phase (a), planned as executable tasks in this change, in four releasable groups
 - **Group A4 "On the phone":** a private-network bind and an always-on user service, both enabled
   once by the operator at a login terminal, then a packed install and a live acceptance on a phone.
 
+Amendment of 2026-12-10 (Product Owner decision, Decision 12 in `design.md`):
+
+- **Group A5 "The orchestrator starts it":** `nogg api caller` reports a caller class proven from the
+  supervised session record, and the Console accepts the `orchestrator` class besides the operator for
+  `login`, `login --rotate`, a private `--bind` and `service enable|disable`. Every other session stays
+  refused. An orchestrator link is single use, valid for 5 minutes, one at a time, and reaches the
+  phone only in the orchestrator's conversation reply. Every gated act is recorded in an audit file.
+  The orchestrator prompt, `/orchestrate`, `docs/console.md` and `docs/security-model.md` say so,
+  including the accepted trade-off. The dashboard rules are not touched.
+
 Phases (b) ticket board, (c) ticket to planner, (d) release to Lead and (e) review with evidence are
 designed as an outline in `design.md` and are planned in their own planning sessions when reached.
 
-Nothing in phase (a) changes dispatch, loops, session wake, tmux, the Orchestration Agent or the
-existing dashboard.
+Nothing in phase (a) changes dispatch, loops, session wake, tmux or the existing dashboard. The only
+change to the Orchestration Agent is the Console permission of group A5.
 
 ## Capabilities
 
@@ -56,7 +66,9 @@ existing dashboard.
 
 ### Modified Capabilities
 
-- None. The existing `dashboard` capability (still inside the unarchived `beads-dashboard` change)
+- `orchestration-agent`: the orchestrator may start and configure the Console for the Product Owner
+  and hands over a Console link only on request (amendment of 2026-12-10).
+- The existing `dashboard` capability (still inside the unarchived `beads-dashboard` change)
   is not touched.
 
 ## Impact
@@ -67,6 +79,11 @@ existing dashboard.
 - Small wiring: `scripts/nogg` (the `api` and `console` verbs), `bin/lib/manifest.js` and
   `package.json` (ship `console/`, the module and the schemas), one rendered systemd user unit
   template, `CHANGELOG.md`, `docs/commands.md`.
+- Amendment A5: `scripts/lib/console_api.py` and `scripts/nogg` (`caller` class),
+  `schemas/console-api/v1/caller.schema.json`, `console/bin/nogg-console.js`, `console/server/`
+  (`bind.js`, `service.js`, `login-codes.js`, new `audit.js`), `.nogging/launch-prompts/orchestrator.md`,
+  `.claude/commands/orchestrate.md`, `docs/console.md`, `docs/console-api.md`,
+  `docs/security-model.md`, `CHANGELOG.md`.
 - Related epics: SPEC-6puu (dashboard) stays as delivered; SPEC-hg53 (board views) and SPEC-kz1p
   (roadmap layer) are folded into phases (b) to (d) of this design; SPEC-jbec (own spec tool) is not
   needed now.

@@ -1,0 +1,166 @@
+// TASK-TKT-004: handing a ticket to a planner from the Console. Small and pure: the control
+// follows the stage, the confirmation says what will start, the progress line reads each end
+// state, and the `ticket.plan` handler writes a grant, calls the write verb once and names the
+// planner. A small fake document records what the view creates.
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+class FakeNode {
+  constructor(tag, text = null) {
+    this.tag = tag;
+    this.text = text;
+    this.attrs = {};
+    this.children = [];
+    this.listeners = [];
+  }
+
+  setAttribute(name, value) { this.attrs[name] = value; }
+  addEventListener(type) { this.listeners.push(type); }
+  appendChild(child) { this.children.push(child); return child; }
+  append(...nodes) { this.children.push(...nodes); }
+  get firstChild() { return this.children[0] ?? null; }
+}
+globalThis.document = {
+  createElement: (tag) => new FakeNode(tag),
+  createTextNode: (text) => new FakeNode('#text', text),
+};
+
+const { planSection } = await import('../web/views/ticket.js');
+const { canHandToPlanner, planConfirmation, planPanel, planProgress, planningRoute } = await import('../web/ticket-plan.js');
+const { confirmationText } = await import('../web/actions.js');
+const { planHandler, planMessage } = await import('../server/actions/plan.js');
+const { grantsDir } = await import('../server/grants.js');
+
+const cleanups = [];
+after(() => {
+  for (const fn of cleanups) fn();
+});
+
+const walk = (node, visit) => {
+  visit(node);
+  for (const child of node.children) walk(child, visit);
+};
+const buttons = (node) => {
+  const found = [];
+  walk(node, (n) => n.tag === 'button' && found.push(n));
+  return found;
+};
+const texts = (node) => {
+  const found = [];
+  walk(node, (n) => n.tag === '#text' && found.push(n.text));
+  return found.join('');
+};
+
+const planner = { name: 'sf-planning-ticket-spec-ab12-tmux', role: 'planning', status: 'working', lifecycle_state: 'running',
+  started_at: '2026-12-11T09:00:00Z', ended_at: null };
+const ticket = (stage, extra = {}) => ({
+  id: 'SPEC-ab12', title: 'Board filters', status: 'open', kind: 'ticket', stage,
+  plan: { change: null, on_develop: false, tasks: [], planners: [], release: null }, ...extra,
+});
+
+test('The button follows the stage', () => {
+  for (const stage of ['none', 'planner-ended']) {
+    assert.equal(canHandToPlanner(ticket(stage)), true, stage);
+    const section = planSection(ticket(stage), { onHandToPlanner: () => {} });
+    const [button] = buttons(section);
+    assert.equal(button?.attrs['data-action'], 'ticket.plan', stage);
+    assert.deepEqual(button.listeners, ['click']);
+  }
+  for (const stage of ['planning', 'plan-review', 'in-work', 'review', 'done', null]) {
+    assert.equal(canHandToPlanner(ticket(stage)), false, String(stage));
+    assert.equal(buttons(planSection(ticket(stage))).length, 0, String(stage));
+  }
+  assert.equal(canHandToPlanner(ticket('none', { status: 'closed' })), false, 'a closed ticket');
+  assert.equal(canHandToPlanner(ticket('none', { kind: 'execution' })), false, 'an execution Bead');
+  // At `planning` the planner's live status is shown instead.
+  const planning = planSection(ticket('planning', { plan: { planners: [planner], tasks: [] } }));
+  assert.match(texts(planning), /sf-planning-ticket-spec-ab12-tmux/);
+  assert.match(texts(planning), /live · working/);
+});
+
+test('the plan panel shows the linked change and its tasks', () => {
+  const linked = ticket('plan-review', { plan: {
+    change: 'board-filters', on_develop: true, release: null,
+    planners: [{ ...planner, status: 'stopped', lifecycle_state: 'stopped', ended_at: '2026-12-11T10:00:00Z' }],
+    tasks: [{ id: 'TASK-BF-001', done: false, text: 'Filter by priority', bead_id: 'SPEC-cd34', bead_status: 'open' }],
+  } });
+  const panel = planPanel(linked);
+  assert.equal(panel.change, 'board-filters');
+  assert.equal(panel.planners[0].live, false);
+  assert.deepEqual(panel.tasks.map((t) => t.id), ['TASK-BF-001']);
+  const shown = texts(planSection(linked));
+  for (const part of ['board-filters', 'on develop', 'TASK-BF-001', 'Filter by priority', 'stopped']) assert.ok(shown.includes(part), part);
+  assert.equal(buttons(planSection(linked)).length, 0);
+});
+
+test('the confirmation names the role, the routing order, the access level and the lock holder', () => {
+  const routing = { routing_file: { status: 'present' }, default_harness: 'claude',
+    roles: { planning: [{ agent: 'claude', backend: 'herdr' }, { agent: 'codex', backend: null }] } };
+  const board = { settings: { planning_access: 'full-access' }, planning_lock: { held: true, session: 'sf-planning-other' } };
+  const { title, lines } = planConfirmation(ticket('none'), board, routing);
+  const text = confirmationText(title, lines);
+  assert.match(text, /^Hand SPEC-ab12 to a planner\?/);
+  assert.match(text, /Role: planner/);
+  assert.match(text, /Routing order for planning: claude \(herdr\) → codex;/);
+  assert.match(text, /Access: FULL ACCESS/);
+  assert.match(text, /whoever wrote or edited this ticket can steer it/);
+  assert.match(text, /held by sf-planning-other/);
+  assert.match(text, /Start it now\?$/);
+  const plain = confirmationText(...Object.values(planConfirmation(ticket('none'), { settings: {}, planning_lock: { held: false } }, null)));
+  assert.match(plain, /Access: default/);
+  assert.doesNotMatch(plain, /steer/);
+  assert.match(plain, /The planning lock is free\./);
+  assert.match(plain, /not known/);
+  assert.match(planningRoute({ routing_file: { status: 'absent' }, default_harness: 'pi', roles: {} }), /none set, so the planner runs on pi/);
+  assert.match(planningRoute({ routing_file: { status: 'invalid' }, roles: {} }), /invalid/);
+});
+
+test('the progress line reads every end of the action', () => {
+  assert.equal(planProgress({ state: 'cancelled' }), '');
+  assert.match(planProgress({ state: 'running' }), /Starting the planner/);
+  assert.equal(planProgress({ state: 'done', message: 'started planner sf-p' }), 'Done: started planner sf-p.');
+  assert.equal(planProgress({ state: 'refused', code: 'planning_lock_held', message: 'the planning lock is held by sf-x' }),
+    'Refused: the planning lock is held by sf-x.');
+  assert.equal(planProgress({ state: 'failed', code: 'timeout', message: '' }), 'Failed: timeout.');
+  assert.equal(planProgress({ state: 'error', code: 'csrf_required', message: '' }), 'Not sent: csrf_required.');
+});
+
+test('the result names the planner that started or the one already running', () => {
+  assert.equal(planMessage({ outcome: 'launched', session: 'sf-p', kickoff: 'sent' }), 'started planner sf-p');
+  assert.match(planMessage({ outcome: 'launched', session: 'sf-p', kickoff: 'failed' }),
+    /kickoff did not arrive; resend it at a terminal with nogg session kickoff sf-p --message/);
+  assert.match(planMessage({ outcome: 'starting', session: null, launched: [] }), /starting a planner.*nothing was started$/);
+  assert.match(planMessage({ outcome: 'running', session: 'sf-p' }), /^planner sf-p is already working.*nothing was started$/);
+  assert.equal(planMessage(null), '');
+});
+
+test('the ticket.plan handler writes a grant, calls nogg ticket plan once and names the planner', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'nogg-plan-'));
+  cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }));
+  const calls = [];
+  const nogg = {
+    async ticket(verb, args) {
+      const grant = args[args.indexOf('--grant') + 1];
+      const doc = JSON.parse(readFileSync(join(grantsDir(stateDir), `${grant}.json`), 'utf8'));
+      calls.push({ verb, args, doc });
+      return { ticket: 'SPEC-ab12', outcome: 'launched', session: 'sf-p', launched: ['sf-p'], kickoff: 'sent' };
+    },
+  };
+  const outcome = await planHandler({ nogg, stateDir, now: () => Date.parse('2026-12-11T09:00:00Z') })({
+    ticket: 'SPEC-ab12', planCommit: 'abc1234', actionId: 'a'.repeat(32), sessionHash: 'h'.repeat(16) });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].verb, 'plan');
+  assert.deepEqual(calls[0].args.slice(0, 2), ['SPEC-ab12', '--grant'], 'a plan carries no plan commit');
+  assert.equal(calls[0].doc.action, 'ticket.plan');
+  assert.equal(calls[0].doc.plan_commit, undefined);
+  assert.deepEqual(outcome, { state: 'done', code: 'ok', message: 'started planner sf-p',
+    result: { ticket: 'SPEC-ab12', outcome: 'launched', session: 'sf-p', launched: ['sf-p'], kickoff: 'sent' }, launched: ['sf-p'] });
+  assert.deepEqual(readdirSync(grantsDir(stateDir)), [], 'the grant is gone after the call');
+  // A refusal of nogg stays a refusal with its own message.
+  const refusing = { ticket: async () => { throw Object.assign(new Error('the planning lock is held by sf-x'), { code: 'planning_lock_held' }); } };
+  const refused = await planHandler({ nogg: refusing, stateDir })({ ticket: 'SPEC-ab12', actionId: 'b'.repeat(32), sessionHash: 'h'.repeat(16) });
+  assert.deepEqual(refused, { state: 'refused', code: 'planning_lock_held', message: 'the planning lock is held by sf-x' });
+});

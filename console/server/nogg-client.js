@@ -3,11 +3,24 @@
 // argument vector (never a shell), the environment the Console was started with (so nogg's
 // redactor and session proof work), a timeout and an output cap. A contract test checks that
 // no other module imports node:child_process.
+//
+// Its one write call (console-tickets Decision 4) runs `<root>/scripts/nogg ticket plan|release
+// ...` and nothing else: the command words are the two below, and the contract test pins them.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
 /** The `nogg api` version this Console speaks. */
 export const API_VERSION = 1;
+
+/** The only command words the Console starts, and the only `ticket` verbs. */
+export const COMMAND_WORDS = Object.freeze(['api', 'ticket']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release']);
+
+/** The one verb that returns file bytes may print this much: a 5 MiB screenshot, base64 encoded. */
+export const EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The write call's limits: a launch can take a minute, its answer is small. */
+export const TICKET_LIMITS = Object.freeze({ timeoutMs: 300_000, maxBytes: 256 * 1024 });
 
 export const DEFAULTS = Object.freeze({
   timeoutMs: 20_000,
@@ -35,11 +48,14 @@ export class NoggError extends Error {
  * @param {number} [options.timeoutMs]
  * @param {number} [options.maxBytes]
  */
-export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), env = process.env, ...limits }) {
+export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), env = process.env, ticketLimits = {}, ...limits }) {
   const settings = { ...DEFAULTS, ...limits };
 
-  function start(verb, args, stdin) {
-    return spawn(nogg, ['api', verb, ...args], {
+  function start(verb, args, stdin, word = 'api') {
+    if (!COMMAND_WORDS.includes(word) || (word === 'ticket' && !TICKET_VERBS.includes(verb))) {
+      throw new NoggError('not_allowed', `the Console does not run nogg ${word} ${verb}`);
+    }
+    return spawn(nogg, [word, verb, ...args], {
       cwd: root,
       env,
       shell: false,
@@ -84,16 +100,41 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * settles within `timeoutMs + killGraceMs + drainMs`, whatever the child does.
    * @param {string} verb
    * @param {string[]} [args]
-   * @param {{anyVersion?: boolean}} [options] only `version` reads a document of any version
+   * @param {{anyVersion?: boolean, inheritStdin?: boolean, maxBytes?: number}} [options] only `version` reads a
+   *   document of any version; `inheritStdin` hands the child this process's own standard input,
+   *   which `caller`'s operator-terminal test looks at (otherwise it sees no terminal at all);
+   *   `maxBytes` raises the output cap for `evidence` alone, never above EVIDENCE_MAX_BYTES
    * @returns {Promise<unknown>}
    */
-  function call(verb, args = [], { anyVersion = false } = {}) {
+  function call(verb, args = [], { anyVersion = false, inheritStdin = false, maxBytes = undefined } = {}) {
+    // Only `evidence` returns file bytes, and only it may print more than the usual cap.
+    const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES) : settings.maxBytes;
+    return run('api', verb, args, { anyVersion, inheritStdin, ...settings, maxBytes: cap });
+  }
+
+  /**
+   * The one write call: `nogg ticket plan|release <args>` with its own timeout (300 s) and
+   * output cap (256 KiB). Resolves with the envelope's `data`, rejects with a NoggError that
+   * carries the verb's error code (`not_allowed`, `bad_grant`, ...) or one of the client's own.
+   * @param {'plan' | 'release'} verb
+   * @param {string[]} args
+   * @returns {Promise<unknown>}
+   */
+  function ticket(verb, args = []) {
+    if (!TICKET_VERBS.includes(verb)) {
+      return Promise.reject(new NoggError('not_allowed', `the Console does not run nogg ticket ${verb}`));
+    }
+    return run('ticket', verb, args, { anyVersion: false, inheritStdin: false, ...settings, ...TICKET_LIMITS, ...ticketLimits });
+  }
+
+  function run(word, verb, args, { anyVersion, inheritStdin, timeoutMs, maxBytes }) {
+    const label = `nogg ${word} ${verb}`;
     return new Promise((resolve, reject) => {
       let child;
       try {
-        child = start(verb, args, 'ignore');
+        child = start(verb, args, inheritStdin ? 'inherit' : 'ignore', word);
       } catch (error) {
-        reject(new NoggError('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`));
+        reject(error instanceof NoggError ? error : new NoggError('spawn_failed', `cannot run ${label}: ${error.message}`));
         return;
       }
       const chunks = [];
@@ -104,14 +145,13 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
         failure = new NoggError(code, message);
         stop(child);
       };
-      const timer = setTimeout(() => fail('timeout', `nogg api ${verb} gave no answer within ${settings.timeoutMs} ms`),
-        settings.timeoutMs);
+      const timer = setTimeout(() => fail('timeout', `${label} gave no answer within ${timeoutMs} ms`), timeoutMs);
       child.stdout.on('data', (chunk) => {
         if (failure) return;
         size += chunk.length;
-        if (size > settings.maxBytes) {
+        if (size > maxBytes) {
           chunks.length = 0;
-          fail('output_too_large', `nogg api ${verb} printed more than ${settings.maxBytes} bytes`);
+          fail('output_too_large', `${label} printed more than ${maxBytes} bytes`);
         } else {
           chunks.push(chunk);
         }
@@ -124,13 +164,13 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
           return;
         }
         try {
-          resolve(unwrap(verb, status, Buffer.concat(chunks).toString('utf8'), anyVersion));
+          resolve(unwrap(word === 'api' ? verb : `${word} ${verb}`, status, Buffer.concat(chunks).toString('utf8'), anyVersion, word));
         } catch (error) {
           reject(error);
         }
       });
       child.on('error', (error) => {
-        fail('spawn_failed', `cannot run nogg api ${verb}: ${error.message}`);
+        fail('spawn_failed', `cannot run ${label}: ${error.message}`);
         finish(null);
       });
     });
@@ -219,7 +259,49 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return data;
   }
 
-  return { call, stream, checkVersion };
+  return { call, ticket, stream, checkVersion };
+}
+
+/**
+ * `systemctl --user <args>` for the always-on service (server/service.js, TASK-CON-008): the
+ * one other command the Console runs, here so that this module stays the only one that starts
+ * processes. An argument vector, never a shell; a timeout and an output cap. `env` carries the
+ * user bus (`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`) and the `PATH` that finds systemctl.
+ * @param {{env?: NodeJS.ProcessEnv, timeoutMs?: number, maxBytes?: number}} [options]
+ * @returns {(args: string[]) => Promise<{status: number | null, stdout: string, stderr: string}>}
+ */
+export function createSystemctl({ env = process.env, timeoutMs = 30_000, maxBytes = 64 * 1024 } = {}) {
+  return (args) => new Promise((resolve) => {
+    const out = { stdout: [], stderr: [] };
+    let size = 0;
+    let settled = false;
+    const done = (status, extra = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const text = (name) => Buffer.concat(out[name]).toString('utf8');
+      resolve({ status, stdout: text('stdout'), stderr: `${text('stderr')}${extra}` });
+    };
+    let child;
+    try {
+      child = spawn('systemctl', ['--user', ...args], { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolve({ status: null, stdout: '', stderr: `cannot run systemctl: ${error.message}` });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      done(null, `systemctl --user ${args.join(' ')} gave no answer within ${timeoutMs} ms`);
+    }, timeoutMs);
+    for (const name of ['stdout', 'stderr']) {
+      child[name].on('data', (chunk) => {
+        size += chunk.length;
+        if (size <= maxBytes) out[name].push(chunk);
+      });
+    }
+    child.on('error', (error) => done(null, `cannot run systemctl: ${error.message}`));
+    child.on('close', (status) => done(status));
+  });
 }
 
 /** The refusal line of a version mismatch, naming both sides. */
@@ -235,20 +317,21 @@ export function versionMismatch(supported) {
  * @param {string} verb @param {number | null} status @param {string} text
  * @param {boolean} [anyVersion] accept another envelope version (for `version` alone)
  */
-export function unwrap(verb, status, text, anyVersion = false) {
+export function unwrap(verb, status, text, anyVersion = false, word = 'api') {
+  const label = word === 'api' ? `nogg api ${verb}` : `nogg ${verb}`;
   let doc;
   try {
     doc = JSON.parse(text);
   } catch {
-    throw new NoggError('bad_output', `nogg api ${verb} exited ${status} without a JSON document`);
+    throw new NoggError('bad_output', `${label} exited ${status} without a JSON document`);
   }
   if (!doc || typeof doc !== 'object' || (!anyVersion && doc.api_version !== API_VERSION)) {
     throw new NoggError('api_version_mismatch',
-      `nogg api ${verb} answered in version ${doc?.api_version}, the Console speaks ${API_VERSION}`);
+      `${label} answered in version ${doc?.api_version}, the Console speaks ${API_VERSION}`);
   }
   if (status === 0 && 'data' in doc) return doc.data;
   if (doc.error && typeof doc.error.code === 'string') {
     throw new NoggError(doc.error.code, String(doc.error.message ?? ''));
   }
-  throw new NoggError(status === 2 ? 'usage' : 'bad_output', `nogg api ${verb} exited ${status}`);
+  throw new NoggError(status === 2 ? 'usage' : 'bad_output', `${label} exited ${status}`);
 }

@@ -1,0 +1,504 @@
+"""Tests for `nogg api tickets`, `ticket` and `roadmap` (TASK-TKT-001). Pure: every fact is passed in."""
+import importlib.util
+import json
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+LIB = Path(__file__).resolve().parent
+sys.path.insert(0, str(LIB))
+
+import console_api as api  # noqa: E402
+import console_api_tickets as view  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("console_api_test_helpers", LIB / "console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+
+NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+SCHEMAS = LIB.parents[1] / "schemas/console-api/v1"
+
+
+def ago(days):
+    return (NOW - timedelta(days=days)).isoformat().replace("+00:00", "Z")
+
+
+def bead(identifier, status="open", labels=(), deps=(), **extra):
+    item = {"id": identifier, "title": f"Title of {identifier}", "status": status, "priority": 2,
+            "issue_type": "task", "owner": "owner-person@example.org", "created_by": "Some Person",
+            "assignee": "Another Person", "created_at": ago(30), "updated_at": ago(1),
+            "labels": list(labels), "dependencies": [
+                {"issue_id": identifier, "depends_on_id": dep, "type": "blocks"} for dep in deps]}
+    if status == "closed":
+        item["closed_at"] = extra.pop("closed_at", ago(1))
+        item["closed_by"] = "Someone Else"
+    item.update(extra)
+    return item
+
+
+def task(identifier, change, *more):
+    return [f"openspec:change:{change}", f"openspec:task:{identifier}", *more]
+
+
+def planner(ticket, state="running", suffix=""):
+    name = f"plan-{ticket.lower()}{suffix}"
+    return {"name": name, "role": "planning", "planning_id": f"ticket-{ticket.lower()}{suffix}",
+            "state": state, "started_at": ago(1), "agent": "claude"}
+
+
+def lead(bead_id, state="running", name=None):
+    return {"name": name or f"lead-{bead_id.lower()}", "role": "lead", "bead_id": bead_id, "state": state,
+            "started_at": ago(1), "agent": "codex"}
+
+
+TASKS_MD = """## 1. Group
+- [x] TASK-BF-001 [standard] [security] [~750 loc] Filters narrow the board. More text that is cut.
+  Per design Decision 1 and a very long second paragraph.
+- [ ] TASK-BF-002 [complex] [~800 loc] A saved filter survives a reload.
+- [ ] TASK-BF-003 [fast] A third task.
+"""
+PROPOSAL = "## Why\n\nThe board needs filters so that a person finds work fast. Second sentence.\n\n## What Changes\n- x\n"
+
+
+class Facts:
+    """Mutable facts behind one `Sources`."""
+
+    def __init__(self):
+        self.beads = [
+            bead("SPEC-ab12", labels=["nogg:change:board-filters"], description="desc\nline two\x07\x1b[31m red",
+                 notes="A note mentioning someone@example.org and more."),
+            bead("SPEC-e001", labels=task("TASK-BF-001", "board-filters"), status="closed"),
+            bead("SPEC-e002", labels=task("TASK-BF-002", "board-filters"), status="in_progress", deps=["SPEC-e001"]),
+            bead("SPEC-e003", labels=task("TASK-BF-003", "board-filters"), deps=["SPEC-e002"]),
+            bead("SPEC-cd34"),
+            bead("SPEC-ef56"),
+            bead("SPEC-gh78"),
+            bead("SPEC-ij90", labels=["nogg:change:released-one"],
+                 metadata={"nogg_release": {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234", "who": "Some Person"}}),
+            bead("SPEC-r001", labels=task("TASK-RL-001", "released-one"), status="closed"),
+            bead("SPEC-r002", labels=task("TASK-RL-002", "released-one")),
+            bead("SPEC-kl12", labels=["nogg:change:released-two"],
+                 metadata={"nogg_release": {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"}}),
+            bead("SPEC-r003", labels=task("TASK-RT-001", "released-two"), status="closed"),
+            bead("SPEC-mn34", status="closed", closed_at=ago(2)),
+            bead("SPEC-old1", status="closed", closed_at=ago(20)),
+            bead("SPEC-fu01", labels=["openspec:followup"]),
+        ]
+        self.ready = ["SPEC-e003", "SPEC-cd34"]
+        self.records = [planner("SPEC-ef56"), planner("SPEC-gh78", state="stopped"), lead("SPEC-e002")]
+        self.lock = {"held": False, "session": None}
+        self.console = {}
+        self.develop = {"board-filters", "released-one", "released-two"}
+        self.changes = [{"name": "board-filters", "proposal": PROPOSAL, "tasks": TASKS_MD},
+                        {"name": "released-one", "proposal": "## Why\n\nOne.\n", "tasks": "- [ ] TASK-RL-001 [standard] Done one.\n- [ ] TASK-RL-002 [standard] Open two.\n"},
+                        {"name": "released-two", "proposal": "## Why\n\nTwo.\n", "tasks": "- [x] TASK-RT-001 [standard] Done.\n"}]
+        self.planned = {"board-filters": "2026-12-10T10:00:00+01:00", "released-one": "2026-12-08T10:00:00Z",
+                        "released-two": "2026-12-09T10:00:00Z"}
+        self.archived = [f"2026-11-{day:02d}-old-{day}" for day in range(1, 14)] + ["not-dated"]
+
+    def sources(self):
+        return view.Sources(
+            beads=lambda: self.beads, ready=lambda: self.ready, records=lambda: self.records,
+            classify=lambda rec: {"state": "working" if rec.get("state") == "running" else "ended", "source": "record"},
+            latest_signal=lambda rec: None, planning_lock=lambda: self.lock, console_config=lambda: self.console,
+            changes=lambda: self.changes, planned_at=lambda name: self.planned.get(name),
+            on_develop=lambda name: name in self.develop, archived=lambda: self.archived,
+            redact=lambda value: value, scrub_secrets=lambda value: value, now=lambda: NOW)
+
+
+def entries(facts):
+    return {item["id"]: item for item in view.tickets_data(facts.sources())["tickets"]}
+
+
+class BoardTests(unittest.TestCase):
+    def setUp(self):
+        self.facts = Facts()
+
+    def test_execution_beads_are_marked(self):
+        board = entries(self.facts)
+        self.assertEqual(board["SPEC-e001"]["kind"], "execution")
+        self.assertEqual(board["SPEC-e001"]["task_id"], "TASK-BF-001")
+        self.assertEqual(board["SPEC-e001"]["change"], "board-filters")
+        self.assertEqual(board["SPEC-fu01"]["kind"], "execution")
+        self.assertEqual(board["SPEC-cd34"]["kind"], "ticket")
+        self.assertIsNone(board["SPEC-e001"]["stage"])
+
+    def test_old_closed_beads_are_left_out(self):
+        board = entries(self.facts)
+        self.assertIn("SPEC-mn34", board)
+        self.assertNotIn("SPEC-old1", board)
+
+    def test_closed_beads_are_capped_newest_first(self):
+        self.facts.beads += [bead(f"SPEC-c{n:03d}", status="closed", closed_at=ago(3) if n < 120 else ago(1))
+                             for n in range(130)]
+        listed = [t["id"] for t in view.tickets_data(self.facts.sources())["tickets"] if t["status"] == "closed"]
+        self.assertEqual(len(listed), 100)
+        self.assertTrue(all(i in listed for i in [f"SPEC-c{n:03d}" for n in range(120, 130)]))
+
+    def test_owner_fields_are_left_out(self):
+        self.facts.beads[0]["notes"] = "n"
+        for document in (view.tickets_data(self.facts.sources()), view.ticket_data(self.facts.sources(), "SPEC-ab12"),
+                         view.roadmap_data(self.facts.sources())):
+            raw = json.dumps(document)
+            for forbidden in ("owner-person", "Some Person", "Another Person", "Someone Else", "created_by", "assignee",
+                              "\"owner\": \"o", "closed_by"):
+                self.assertNotIn(forbidden, raw)
+
+    def test_no_answer_has_a_key_named_for_a_person(self):
+        banned = {"owner", "created_by", "assignee", "closed_by", "actor", "who", "author", "user"}
+        found = []
+
+        def walk(value):
+            if isinstance(value, dict):
+                found.extend(key for key in value if key in banned)
+                for item in value.values():
+                    walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item)
+        self.facts.lock = {"held": True, "session": "plan-x"}
+        source = self.facts.sources()
+        for document in (view.tickets_data(source), view.roadmap_data(source),
+                         *(view.ticket_data(source, i) for i in ("SPEC-ab12", "SPEC-ij90", "SPEC-e002"))):
+            walk(document)
+        self.assertEqual(found, [])
+        for path in (SCHEMAS / name for name in ("tickets.schema.json", "ticket.schema.json", "roadmap.schema.json")):
+            self.assertNotIn('"owner"', path.read_text())
+
+    def test_markup_in_a_title_round_trips_as_plain_text(self):
+        markup = '<img src=x onerror="alert(1)"> & <script>x</script>'
+        self.facts.beads[0]["title"] = markup
+        self.facts.beads[0]["description"] = markup
+        self.assertEqual(entries(self.facts)["SPEC-ab12"]["title"], markup)
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertEqual((data["title"], data["description"]), (markup, markup))
+
+    def test_an_address_in_a_note_is_replaced(self):
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertIn("<address>", data["notes"])
+        self.assertNotIn("someone@example.org", json.dumps(data))
+        self.facts.beads[0]["title"] = "Mail a@b.example now"
+        self.assertEqual(entries(self.facts)["SPEC-ab12"]["title"], "Mail <address> now")
+
+    def test_line_breaks_stay_and_other_controls_go(self):
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertEqual(data["description"], "desc\nline two[31m red")
+        self.assertNotIn("\x07", data["description"])
+        self.assertNotIn("\x1b", data["description"])
+
+    def test_addresses_hidden_behind_unicode_or_controls_are_replaced(self):
+        for hidden in ("josé@example.org", "müller@example.org", "j.doe@例え.jp", "some\u200bone@example.org",
+                       "a\x01b@example.org"):
+            self.facts.beads[0]["notes"] = f"x {hidden} y"
+            self.facts.beads[0]["title"] = f"t {hidden}"
+            data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+            self.assertEqual(data["notes"], "x <address> y", hidden)
+            self.assertEqual(data["title"], "t <address>", hidden)
+
+    def test_secrets_are_scrubbed_in_every_text_field(self):
+        import session_signals as signals
+        token = "ghp_" + "A1b2C3d4E5" * 4
+        facts = self.facts
+        facts.beads[0].update(title=f"t {token}", description=f"d {token}", notes=f"n {token}")
+        facts.changes[0]["tasks"] = f"- [ ] TASK-BF-009 [standard] Use {token} here.\n"
+        source = facts.sources()
+        source.scrub_secrets = signals.scrub_secrets
+        raw = json.dumps([view.tickets_data(source), view.ticket_data(source, "SPEC-ab12"), view.roadmap_data(source)])
+        self.assertNotIn("ghp_A1b2", raw)
+        self.assertIn("REDACTED", raw)
+
+    def test_a_secret_or_address_cut_by_the_limit_is_not_left_whole_or_in_part(self):
+        import session_signals as signals
+        token = "ghp_" + "A1b2C3d4E5" * 4
+        limit = 16 * 1024
+        # The token starts just inside the tail window; the description's token ends just past the limit.
+        self.facts.beads[0]["notes"] = "x" * 100 + "\n" + "y" * (limit - 20) + token + "\nTHE END"
+        self.facts.beads[0]["description"] = "z" * (limit - 10) + token + " tail someone@example.org"
+        source = self.facts.sources()
+        source.scrub_secrets = signals.scrub_secrets
+        data = view.ticket_data(source, "SPEC-ab12")
+        for field in ("notes", "description"):
+            self.assertNotIn("ghp_", data[field])
+            self.assertNotIn("A1b2C3", data[field])
+        self.assertTrue(data["notes"].endswith("THE END"))
+        self.facts.beads[0]["description"] = "z" * (limit - 5) + "someone@example.org"
+        self.assertNotIn("@", view.ticket_data(source, "SPEC-ab12")["description"])
+
+    def test_notes_with_many_addresses_still_end_with_the_end(self):
+        self.facts.beads[0]["notes"] = "a@b.co\n" * 4000 + "THE END"
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertTrue(data["notes"].endswith("THE END"))
+        self.assertLessEqual(len(data["notes"].encode()), 16 * 1024)
+
+    def test_long_notes_keep_their_end(self):
+        self.facts.beads[0]["notes"] = "HEAD" + "x" * (40 * 1024) + "TAIL"
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertTrue(data["notes"].endswith("TAIL"))
+        self.assertNotIn("HEAD", data["notes"])
+        self.assertLessEqual(len(data["notes"].encode()), 16 * 1024)
+        self.assertTrue(data["notes_truncated"])
+
+    def test_long_description_keeps_its_start(self):
+        self.facts.beads[0]["description"] = "HEAD" + "x" * (40 * 1024) + "TAIL"
+        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertTrue(data["description"].startswith("HEAD"))
+        self.assertTrue(data["description_truncated"])
+
+    def test_counts_ready_and_dependencies(self):
+        board = entries(self.facts)
+        self.assertEqual(board["SPEC-e002"]["blocker_count"], 0)
+        self.assertEqual(board["SPEC-e002"]["dependent_count"], 1)
+        self.assertEqual(board["SPEC-e003"]["blocker_count"], 1)
+        self.assertTrue(board["SPEC-e003"]["ready"])
+        self.assertFalse(board["SPEC-e002"]["ready"])
+
+    def test_a_held_lock_is_named(self):
+        self.facts.lock = {"held": True, "session": "plan-console-stage-two"}
+        data = view.tickets_data(self.facts.sources())
+        self.assertEqual(data["planning_lock"], {"held": True, "session": "plan-console-stage-two"})
+        self.facts.lock = {"held": False, "session": "ignored"}
+        self.assertEqual(view.tickets_data(self.facts.sources())["planning_lock"], {"held": False, "session": None})
+
+    def test_launch_settings_default_and_validate(self):
+        data = view.tickets_data(self.facts.sources())
+        self.assertEqual(data["settings"], {"max_leads": 5, "lead_access": "default", "planning_access": "default"})
+        self.assertEqual(data["live_leads"], 1)
+        self.facts.console = {"max_leads": 3, "lead_access": "full-access", "planning_access": "bogus"}
+        data = view.tickets_data(self.facts.sources())
+        self.assertEqual(data["settings"], {"max_leads": 3, "lead_access": "full-access", "planning_access": "default"})
+        self.assertEqual(data["settings_invalid"], ["planning_access"])
+        for bad in (0, 6, True, "3"):
+            self.facts.console = {"max_leads": bad}
+            data = view.tickets_data(self.facts.sources())
+            self.assertEqual(data["settings"]["max_leads"], 5)
+            self.assertEqual(data["settings_invalid"], ["max_leads"])
+
+
+class StageTests(unittest.TestCase):
+    def setUp(self):
+        self.facts = Facts()
+
+    def stage(self, identifier):
+        return entries(self.facts)[identifier]["stage"]
+
+    def test_no_planner_means_none(self):
+        self.assertEqual(self.stage("SPEC-cd34"), "none")
+
+    def test_a_live_planner_means_planning(self):
+        self.assertEqual(self.stage("SPEC-ef56"), "planning")
+
+    def test_a_planner_that_ended_without_a_link(self):
+        self.assertEqual(self.stage("SPEC-gh78"), "planner-ended")
+
+    def test_a_retry_planner_counts(self):
+        self.facts.records.append(planner("SPEC-cd34", suffix="-r2"))
+        self.assertEqual(self.stage("SPEC-cd34"), "planning")
+        self.facts.records.append({**planner("SPEC-x", suffix="-r2"), "planning_id": "ticket-spec-cd34-extra"})
+        self.facts.records[-1]["name"] = "other"
+        self.assertEqual(self.stage("SPEC-cd34"), "planning")
+
+    def test_another_ticket_or_role_is_not_this_planner(self):
+        self.facts.records = [{**planner("SPEC-cd34"), "role": "lead"}, {**planner("SPEC-cd34x")}]
+        self.assertEqual(self.stage("SPEC-cd34"), "none")
+
+    def test_a_linked_change_with_beads_awaits_review(self):
+        self.assertEqual(self.stage("SPEC-ab12"), "plan-review")
+
+    def test_a_link_to_a_change_not_on_develop_is_not_review(self):
+        self.facts.develop = set()
+        self.assertEqual(self.stage("SPEC-ab12"), "none")
+
+    def test_a_linked_change_without_beads_is_not_review(self):
+        self.facts.beads = [b for b in self.facts.beads if "openspec:change:board-filters" not in b["labels"]]
+        self.assertEqual(self.stage("SPEC-ab12"), "none")
+
+    def test_a_released_plan_with_open_beads_is_in_work(self):
+        self.assertEqual(self.stage("SPEC-ij90"), "in-work")
+
+    def test_every_bead_closed_means_review(self):
+        self.assertEqual(self.stage("SPEC-kl12"), "review")
+
+    def test_a_closed_ticket_is_done(self):
+        self.assertEqual(self.stage("SPEC-mn34"), "done")
+
+    def test_a_released_ticket_whose_change_has_no_beads_is_in_work(self):
+        self.facts.beads = [b for b in self.facts.beads if "openspec:change:released-two" not in b["labels"]]
+        self.assertEqual(self.stage("SPEC-kl12"), "in-work")
+
+    def test_the_stage_is_derived_on_every_read(self):
+        self.assertEqual(self.stage("SPEC-ij90"), "in-work")
+        self.facts.beads[self.facts.beads.index(next(b for b in self.facts.beads if b["id"] == "SPEC-r002"))]["status"] = "closed"
+        self.assertEqual(self.stage("SPEC-ij90"), "review")
+
+
+class TicketTests(unittest.TestCase):
+    def setUp(self):
+        self.facts = Facts()
+
+    def ticket(self, identifier):
+        return view.ticket_data(self.facts.sources(), identifier)
+
+    def test_an_unknown_or_malformed_ticket_is_an_error(self):
+        for bad in ("SPEC-nope", "../x", "", "A" * 80, None, "SPEC-ab12/../x"):
+            with self.assertRaises(view.UnknownTicket):
+                self.ticket(bad)
+
+    def test_dependencies_dependents_parent_and_children(self):
+        self.facts.beads.append(bead("SPEC-ch01", **{"parent": "SPEC-ab12"}))
+        self.facts.beads[0]["parent"] = None
+        data = self.ticket("SPEC-ab12")
+        self.assertEqual([c["id"] for c in data["children"]], ["SPEC-ch01"])
+        data = self.ticket("SPEC-e002")
+        self.assertEqual([d["id"] for d in data["dependencies"]], ["SPEC-e001"])
+        self.assertEqual(data["dependencies"][0]["status"], "closed")
+        self.assertEqual([d["id"] for d in data["dependents"]], ["SPEC-e003"])
+        self.assertNotIn("plan", data)
+        child = self.ticket("SPEC-ch01")
+        self.assertEqual(child["parent"], "SPEC-ab12")
+        self.assertEqual(child["parent_ticket"]["id"], "SPEC-ab12")
+
+    def test_the_plan_lists_the_changes_tasks(self):
+        plan = self.ticket("SPEC-ab12")["plan"]
+        self.assertEqual(plan["change"], "board-filters")
+        self.assertTrue(plan["on_develop"])
+        self.assertEqual([(t["id"], t["done"], t["bead_status"]) for t in plan["tasks"]],
+                         [("TASK-BF-001", True, "closed"), ("TASK-BF-002", False, "in_progress"),
+                          ("TASK-BF-003", False, "open")])
+        self.assertIsNone(plan["release"])
+
+    def test_a_ticket_without_a_link_has_an_empty_plan(self):
+        data = self.ticket("SPEC-ef56")
+        self.assertEqual(data["plan"]["tasks"], [])
+        self.assertEqual([p["status"] for p in data["plan"]["planners"]], ["working"])
+        self.assertEqual(data["progress"], {"beads": []})
+
+    def test_progress_shows_a_running_lead(self):
+        progress = self.ticket("SPEC-ab12")["progress"]["beads"]
+        running = next(item for item in progress if item["bead_id"] == "SPEC-e002")
+        self.assertEqual([(s["name"], s["status"]) for s in running["sessions"]], [("lead-spec-e002", "working")])
+        self.assertEqual(running["status"], "in_progress")
+        self.assertEqual(next(item for item in progress if item["bead_id"] == "SPEC-e003")["sessions"], [])
+
+    def test_progress_carries_the_latest_signal(self):
+        self.facts.records.append(lead("SPEC-e001", state="stopped"))
+        source = self.facts.sources()
+        source.latest_signal = lambda rec: {"event": "done", "excerpt": "PR #9 open\nsecond line"} \
+            if rec["name"] == "lead-spec-e001" else None
+        progress = view.ticket_data(source, "SPEC-ab12")["progress"]["beads"]
+        done = next(item for item in progress if item["bead_id"] == "SPEC-e001")
+        self.assertEqual(done["signal"]["event"], "done")
+        self.assertEqual(done["signal"]["excerpt"], "PR #9 open")
+
+    def test_results_join_the_change_beads_with_their_signal_and_notes(self):
+        # TASK-TKT-006: the results reader gets each Bead of the change with its notes and the
+        # latest signal, and a clean function that scrubs like every other ticket text.
+        self.facts.records.append(lead("SPEC-e001", state="stopped"))
+        self.facts.beads[1]["notes"] = "PR #7 opened"
+        source = self.facts.sources()
+        source.latest_signal = lambda rec: {"event": "done", "excerpt": "PR #9 open"} \
+            if rec["name"] == "lead-spec-e001" else None
+        seen = []
+        source.results = lambda beads, clean: seen.extend(beads) or {"beads": [], "cleaned": clean("a@b.example\x07")}
+        data = view.ticket_data(source, "SPEC-ab12")
+        self.assertEqual(data["results"]["cleaned"], "<address>")
+        first = next(item for item in seen if item["bead_id"] == "SPEC-e001")
+        self.assertEqual((first["notes"], first["signal"]["excerpt"]), ("PR #7 opened", "PR #9 open"))
+        self.assertEqual(sorted(item["bead_id"] for item in seen), ["SPEC-e001", "SPEC-e002", "SPEC-e003"])
+        self.assertNotIn("results", view.ticket_data(source, "SPEC-e001"))
+
+    def test_the_plan_names_its_commit_on_develop(self):
+        source = self.facts.sources()
+        source.plan_commit = lambda name: "c" * 40 if name == "board-filters" else None
+        self.assertEqual(view.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"], "c" * 40)
+        self.facts.develop.discard("board-filters")
+        source.on_develop = lambda name: name in self.facts.develop
+        self.assertIsNone(view.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"])
+        source.plan_commit = lambda name: "not a sha"
+        self.assertIsNone(view.ticket_data(source, "SPEC-ef56")["plan"]["plan_commit"])
+
+    def test_the_release_record_names_no_actor(self):
+        release = self.ticket("SPEC-ij90")["plan"]["release"]
+        self.assertEqual(release, {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"})
+
+    def test_a_source_that_cannot_answer_is_beads_unavailable(self):
+        source = self.facts.sources()
+        source.beads = lambda: {"not": "a list"}
+        with self.assertRaises(view.BeadsUnavailable):
+            view.tickets_data(source)
+
+
+class RoadmapTests(unittest.TestCase):
+    def setUp(self):
+        self.facts = Facts()
+
+    def roadmap(self):
+        return view.roadmap_data(self.facts.sources())
+
+    def test_a_task_shows_its_bead_status(self):
+        change = next(c for c in self.roadmap()["changes"] if c["name"] == "board-filters")
+        task = next(t for t in change["tasks"] if t["id"] == "TASK-BF-002")
+        self.assertEqual((task["bead_id"], task["bead_status"]), ("SPEC-e002", "in_progress"))
+        self.assertEqual((task["tier"], task["size"], task["security"]), ("complex", 800, False))
+        first = next(t for t in change["tasks"] if t["id"] == "TASK-BF-001")
+        self.assertEqual(first["text"], "Filters narrow the board.")
+        self.assertTrue(first["security"])
+        self.assertEqual((change["tasks_done"], change["tasks_total"]), (1, 3))
+        self.assertEqual(change["linked_tickets"], ["SPEC-ab12"])
+
+    def test_the_summary_is_the_first_sentence_of_why(self):
+        change = next(c for c in self.roadmap()["changes"] if c["name"] == "board-filters")
+        self.assertEqual(change["summary"], "The board needs filters so that a person finds work fast.")
+        self.assertEqual(view.proposal_summary("## Why\n\n" + "word " * 200), ("word " * 200).strip()[:300].rstrip())
+        self.assertEqual(view.proposal_summary("no heading"), "")
+
+    def test_open_changes_come_first_newest_planning_first_and_done_last(self):
+        names = [c["name"] for c in self.roadmap()["changes"]]
+        self.assertEqual(names, ["board-filters", "released-one", "released-two"])
+        self.facts.planned["released-one"] = "2026-12-10T20:00:00Z"
+        self.facts.planned["released-two"] = "2026-12-01T20:00:00Z"
+        names = [c["name"] for c in self.roadmap()["changes"]]
+        self.assertEqual(names, ["released-one", "board-filters", "released-two"])
+        self.assertEqual(next(c for c in self.roadmap()["changes"] if c["name"] == "released-two")["state"], "done")
+
+    def test_archived_changes_are_not_active_and_the_newest_ten_are_listed(self):
+        data = self.roadmap()
+        self.assertNotIn("old-1", [c["name"] for c in data["changes"]])
+        self.assertEqual(len(data["archived"]), 10)
+        self.assertEqual(data["archived"][0], {"name": "old-13", "date": "2026-11-13"})
+        self.assertNotIn("not-dated", json.dumps(data))
+
+    def test_a_bad_change_name_is_skipped(self):
+        self.facts.changes.append({"name": "../escape", "proposal": "", "tasks": ""})
+        self.assertNotIn("../escape", [c["name"] for c in self.roadmap()["changes"]])
+
+
+class ExampleTests(unittest.TestCase):
+    """The three examples satisfy their schemas, and a fixture-built answer does too."""
+
+    def check(self, verb, value):
+        schema = json.loads((SCHEMAS / f"{verb}.schema.json").read_text())
+        self.assertTrue(helpers.validate_subset(value, schema, schema), verb)
+
+    def test_the_examples_satisfy_their_schemas(self):
+        for verb in ("tickets", "ticket", "roadmap"):
+            self.check(verb, json.loads((SCHEMAS / "examples" / f"{verb}.json").read_text()))
+
+    def test_fixture_answers_satisfy_their_schemas(self):
+        facts = Facts()
+        source = facts.sources()
+        self.check("tickets", api.envelope(view.tickets_data(source), now=lambda: NOW))
+        self.check("roadmap", api.envelope(view.roadmap_data(source), now=lambda: NOW))
+        for identifier in ("SPEC-ab12", "SPEC-e002", "SPEC-ij90"):
+            self.check("ticket", api.envelope(view.ticket_data(source, identifier), now=lambda: NOW))
+
+    def test_a_broken_document_fails_the_schema(self):
+        schema = json.loads((SCHEMAS / "tickets.schema.json").read_text())
+        broken = api.envelope(view.tickets_data(Facts().sources()), now=lambda: NOW)
+        broken["data"]["tickets"][0]["status"] = "weird"
+        self.assertFalse(helpers.validate_subset(broken, schema, schema))
+
+
+if __name__ == "__main__":
+    unittest.main()

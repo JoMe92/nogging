@@ -38,6 +38,16 @@ are confined to *Tool notes* at the end.
    `progress: <next step>` to the Bead note
    (`bd update <id> --append-notes "progress: …"`). On resume, in any tool, it
    is the primary "where was I" signal.
+6. End every supervised run with a signal: a pushed pull request and
+   `./scripts/nogg session signal done "PR #<n> open"`, or
+   `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
+   signal, because nobody reads it. A refusal that names an allowed
+   alternative means use that alternative once; a refusal that names none means
+   signal blocked at once. Never route around a refusal by switching runtime or
+   retrying the same command. A
+   `restricted` session cannot push: it commits its work and ends with
+   `./scripts/nogg session signal done "branch <name> committed, not pushed"`,
+   and never tries to push or open a pull request.
 
 ### The write boundary
 

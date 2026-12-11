@@ -298,9 +298,12 @@ security tasks are tagged `[security]` and get a review pass before merge.
   hostname or a wildcard. It is refused when `nogg api caller` reports a supervised session. The
   always-on service is enabled once by the operator at a login terminal (A4).
 
-**Operator-only acts (never from the Console, in any phase):** first installation; enabling the
-service and any network bind; rotating the secret; the launch authority (profile) per role; turning
-on `--full-access` as a default; merging to `main` and releasing; signing an acceptance report.
+**Operator-only acts (never from the Console, in any phase):** first installation; the launch
+authority (profile) per role; turning on `--full-access` as a default; merging to `main` and
+releasing; signing an acceptance report. Enabling the service, a network bind, a login link and
+rotating the secret are acts of the operator **or the Orchestration Agent** since the Product Owner
+decision of 2026-12-10 (Decision 12); they are never acts of the Console itself or of any other
+session.
 
 **Frame for phases (b) to (e)**, recorded now so that phase (a) does not have to be undone:
 
@@ -502,10 +505,112 @@ front, and later Beads fill only their own files:
 | CON-006 | `console_api_detail.py` | `server/routes/session.js`, `web/views/session.*` |
 | CON-007 | `console_api_routing.py` | `server/routes/routing.js`, `web/views/agents.*` |
 | CON-008 | none | `server/bind.js`, `server/service.js`, the unit template body |
+| CON-011 | `caller` in `console_api.py`, the caller schema, the caller wiring in `scripts/nogg` | the caller gate in `bin/nogg-console.js`, `server/bind.js`, `server/service.js`, `server/login-codes.js`, a new `server/audit.js` |
 
 A shared CSS token, a new shared entry or a contract change after CON-001/002 goes through a
 discovery note, not an edit of another Bead's files. A field added to a version-1 schema is allowed
 (Decision 2) and is made in the Bead that produces it. `CHANGELOG.md` takes one line per Bead.
+
+### Decision 12: The Orchestration Agent may start and configure the Console (amendment of 2026-12-10)
+
+The Product Owner decided on 2026-12-10, in writing in the orchestrator conversation, that the
+Orchestration Agent shall be able to start and configure the Console itself ("Ich will, dass du alles
+konfigurieren kannst"). Until then every act that opens the Console to a browser (`login`, `login
+--rotate`, `--bind`, `service enable`) demanded the operator-terminal verdict, which the orchestrator
+can never pass: it runs in a pane of the shared tmux server. This decision is an amendment of this
+change, not a new change: the `console` capability exists only inside this unarchived change, CON-009
+is still open, and the requirements it changes (those of CON-008 and CON-010) live here.
+
+**Who the caller is.** `nogg api caller` gains one field, `class`, computed in `nogg` and never in the
+Console:
+
+| Class | When |
+|---|---|
+| `orchestrator` | `calling_session_record()` proves the session by process ancestry, its record has role `orchestrator`, profile `orchestrator` and `floor_lifted` true, and its name is this checkout's `nogg-orchestrator-<slug>` |
+| `session` | any other proven session (Lead, planner, specialist, loop) |
+| `operator` | no session is proven and the existing operator-terminal test passes |
+| `unknown` | everything else: an ambiguous proof, a session name in the environment that ancestry does not confirm, a non-terminal shell |
+
+The existing fields stay. A new field in a version-1 document is allowed (Decision 2), so the API
+version stays 1 and the schema gains `class`. The proof is the one Nogging already trusts for every
+other authority decision; `NOGG_SESSION_NAME` alone never yields a class, because
+`calling_session_record()` already fails closed when ancestry does not confirm it. The Console treats a
+missing or unrecognised class as a refusal, so an older `nogg` fails closed.
+
+**The gate.** The Console replaces its operator-only verdict with one caller gate that accepts
+`operator` and `orchestrator` and refuses `session` and `unknown`, naming the class. `--bind`, `login`,
+`login --rotate`, `service enable` and `service disable` go through it; `service status` stays open
+and read-only; a loopback `nogg console` stays ungated as before. The private address list does not
+change and applies to both classes. For the `operator` class the terminal rules stay: the link and
+`service enable` still need a terminal on standard output. The orchestrator's tool output is never a
+terminal, so for the `orchestrator` class the terminal rule is replaced by the link rules below.
+`service run` keeps its own checks (no supervised caller, the unit's cgroup, a valid record): systemd,
+not the orchestrator, starts the unit.
+
+**The link, and how it reaches the phone.** The only channel to the Product Owner's phone is the
+orchestrator's own conversation reply, which Remote Control shows on the phone. So:
+
+- The orchestrator creates a link only when the Product Owner asks for one in the conversation, with
+  `nogg console login --bind <address> --port <port>`, which prints the link once on standard output.
+  One request, one link.
+- A code created by the `orchestrator` class is valid for 5 minutes instead of 10, and creating it
+  deletes every earlier unredeemed code of that class, so at most one orchestrator link is redeemable.
+  The code file records which class created it; the server ignores that field when it redeems.
+- The orchestrator puts the link into its reply to the Product Owner and nowhere else: never a Bead, a
+  commit, a file, a notification tool, `session send` or another session.
+- The link passes through places Nogging cannot clear: the orchestrator's transcript, the Remote
+  Control relay and the session's pane log. That is the dashboard's accepted trade-off
+  (`dashboard-phone-access`, Decision 11): the code dies on first use or after 5 minutes, and a reader
+  also needs a route to the private address. When the Product Owner reports a refused link, the
+  orchestrator runs `nogg console login --rotate` on request, which ends every browser session, and
+  says so.
+- `nogg console` (serve) prints a first link only for the `operator` class at a terminal; an
+  orchestrator start prints none, so a link is always the answer to one request.
+
+**Visibility instead of a fence.** The orchestrator runs with the command floor lifted, so its
+discipline is in its prompt. To make its Console acts visible, every gated act (a non-loopback bind,
+`service enable`, `service disable`, a created code, a rotation) appends one line to
+`<console_state_dir>/audit.jsonl` (`0600`, exclusive create, append only): time, act, class, session
+name, address and port. No line holds a code, a link or the secret. `service status` prints the last
+five lines, so the Product Owner can ask the orchestrator for them at any time.
+
+**The prompt.** `.nogging/launch-prompts/orchestrator.md` gets a Console section next to the dashboard
+section: start the always-on Console with `service enable --bind <Tailscale address>` (from `tailscale
+ip -4`), never a wildcard or public address; `service status` and `service disable` on request; a link
+only on request, one per request, only in the reply; never read the Console secret or a code file,
+never write the service record or the unit by hand; never leave a foreground or backgrounded `nogg
+console` process running, because it is neither listed nor stoppable. The line that forbids
+installing a persistent service to make a launch succeed stays; the Console service is not a launch.
+The dashboard section stays word for word, with its title made explicit that its bind ban is about
+the dashboard. `/orchestrate` gets the same short paragraph.
+
+**The trade-off, accepted by the Product Owner.** A compromised orchestrator session, for example one
+steered by injected text in a Bead or a log, can now open the Console on a private address and create
+a login link through Nogging's own path. It was accepted because:
+
+- the Console is read-only in phase (a), and the bind list keeps it off public networks;
+- the orchestrator already runs as the operator's user without a fence, so it could already read the
+  secret or write a code file (the residual risk Decision 4 states); the gate only closed Nogging's
+  own path, and the Product Owner wants that path open for the orchestrator;
+- every act lands in the audit file and `service status`, and `service disable` and `login --rotate`
+  undo it;
+- every other session stays refused, and so does any process whose ancestry does not prove the
+  orchestrator.
+
+Before phase (c) adds the first state-changing action, its planning session re-decides whether an
+orchestrator-opened Console may serve actions. That is recorded here so that the decision is not
+inherited silently.
+
+**Rejected:**
+
+- *A self-claimed environment variable or a flag as the orchestrator proof.* Any process can set it.
+- *Lifting the operator-terminal test for every supervised session with `--full-access`.* The Product
+  Owner asked for the Orchestration Agent only.
+- *Sending the link with a push-notification tool or writing it to a file for the phone to fetch.* Both
+  are one more durable copy; the conversation reply is already the channel the Product Owner reads.
+- *A device code typed into the chat.* Weighed for the dashboard and left out there for the same
+  reasons; the Console stays consistent.
+- *Changing the dashboard rules too.* Not asked for; the dashboard stays as it is.
 
 ## Release groups and parallel lanes
 
@@ -565,6 +670,10 @@ The Python-side Beads (001, 004) suit a Codex or Pi worker; the Console-side Bea
   dashboard gets no new features and is retired later by decision.
 - **Same-user processes can read the Console secret.** As with the dashboard, Nogging uses no second
   user. Phase (a) is read-only; the profile deny of Decision 4 lands before any action does.
+- **The Orchestration Agent can open the Console (Decision 12).** A compromised orchestrator session
+  can bind a private address and create a link. Accepted by the Product Owner on 2026-12-10;
+  mitigated by the private bind list, single-use 5-minute links, the audit file and `service status`.
+  Phase (c) re-decides it before the first action ships.
 - **A login on loopback is one more step** for the operator on the host. The login link is printed
   when the Console starts, so it is one click.
 - **No DOM tests.** The browser logic is kept in tested pure modules; the live acceptance covers the
