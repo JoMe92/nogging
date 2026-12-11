@@ -67,6 +67,13 @@ test('output beyond the cap is refused', async () => {
   await assert.rejects(nogg.call('sessions'), { code: 'output_too_large' });
 });
 
+test('only the evidence verb may raise the output cap', async () => {
+  const big = doc({ data: { pad: 'x'.repeat(4096) } });
+  const { nogg } = client({ sessions: { stdout: big }, evidence: { stdout: big } }, { maxBytes: 1024 });
+  await assert.rejects(nogg.call('sessions', [], { maxBytes: 8192 }), { code: 'output_too_large' });
+  assert.equal((await nogg.call('evidence', [], { maxBytes: 8192 })).pad.length, 4096);
+});
+
 test('a missing nogg is a spawn failure, not a crash', async () => {
   const nogg = createNoggClient({ root: '/nonexistent-nogg-root' });
   await assert.rejects(nogg.call('version'), { code: 'spawn_failed' });
