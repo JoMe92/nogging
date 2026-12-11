@@ -29,3 +29,14 @@
 .plan-session, .plan-change { font-weight: 600; overflow-wrap: anywhere; }
 .chip-live { color: var(--status-in_progress); }
 .chip-ended { color: var(--status-closed); }
+
+/* The results section (TASK-TKT-006): per Bead its PR link and CI state, the Lead's summary and
+   its screenshots, which never grow wider than the column. */
+.result-pr { font-weight: 600; overflow-wrap: anywhere; }
+.result-summary { margin-top: var(--space-2); max-height: 40vh; }
+.result-shots { margin: var(--space-2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--space-2);
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+.result-shots img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.chip-ci-passing { color: var(--status-closed); }
+.chip-ci-failing { color: var(--status-blocked); }
+.chip-ci-pending { color: var(--status-in_progress); }

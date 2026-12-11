@@ -201,8 +201,34 @@ done changes come last. `archived` lists the ten most recent archived changes by
 
 ## evidence
 
-`nogg api evidence <bead> <sha256>` arrives with group B3 of the `console-tickets` change. It is the
-only verb that will return file bytes. Until then it is not accepted.
+`nogg api evidence <bead> <sha256>` is the only verb that returns file bytes. It prints one
+screenshot a ticket's Lead stored with `nogg evidence add`: `bead_id`, `sha256`, `type`
+(`image/png`, `image/jpeg` or `image/webp`), `size` and `data`, the bytes base64 encoded. It answers
+only for a hash listed in that Bead's `manifest.json` under `.nogging/state/evidence/<bead>/` of the
+canonical checkout, after checking again that the file is a regular file of at most 5 MiB whose
+magic bytes are the listed type and whose SHA-256 is the hash. A malformed Bead id or hash, a hash
+that is not listed, or a file that no longer checks out is the error `unknown_evidence` (exit 1).
+The Console's client lets this verb alone print up to 8 MiB. Schema: `evidence.schema.json`.
+
+### results
+
+`nogg api ticket <id>` gives a human ticket a `results` section: `beads`, one entry per Bead of the
+linked change, each with
+
+- `bead_id`;
+- `pr`: `null` when no pull request is known, else `number` (from the Lead's latest `done` signal
+  `PR #<n>`, else the last `PR #<n>` in the Bead's notes), `url` (only an `https://` address with a
+  host, else `null`), `state` (`open`, `draft`, `merged`, `closed` or `unknown`) and `ci`
+  (`passing`, `failing`, `pending`, `none` or `unknown`). They come from one `gh pr view <n> --json
+  url,state,isDraft,statusCheckRollup` per pull request with a 10-second timeout (all of one read
+  within 20 seconds), cached for 120 seconds under `$XDG_CACHE_HOME/nogging/console-pr/`; a
+  missing `gh`, a failing call or no network gives `url: null`, `state` and `ci` `unknown`, and
+  never an error;
+- `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
+  stored;
+- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name).
+
+The cache directory is the only place these verbs write.
 
 ### Ticket answers carry no person data, and their text is plain text
 

@@ -11,6 +11,13 @@ and GitHub Releases for that history.
 
 ### Added
 
+- Results on a ticket: per Bead of its change, the Console shows the pull request link and CI
+  state (one cached `gh pr view`, `unknown` without `gh`), the Lead's summary as text and its
+  screenshots. `nogg evidence add` stores them for the Bead's own Lead or the operator (UTF-8
+  summary up to 16 KiB; PNG, JPEG or WebP by magic bytes, up to 5 MiB and 10 per Bead; `0600`
+  files under `.nogging/state/evidence/`); `nogg api evidence` returns one screenshot, and
+  `/api/v1/evidence/<bead>/<sha256>` serves it only to a logged-in browser with a fixed type,
+  `nosniff` and a sandboxing CSP.
 - The Console has a read-only Board page (every Bead in its status column, human tickets by
   default, filters by kind, change, label, priority, type and text), a Roadmap page (OpenSpec
   changes with task progress and the recently archived ones) and a ticket detail view
