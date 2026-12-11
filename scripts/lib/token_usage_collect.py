@@ -22,7 +22,7 @@ from pathlib import Path
 import time
 import uuid
 
-from token_usage_store import Store, StoreError, StoreUnavailable, fact  # noqa: F401 (Store re-exported)
+from token_usage_store import Store, StoreError, StoreTimeout, StoreUnavailable, fact  # noqa: F401 (Store re-exported)
 from token_usage_adapters import ClaudeAdapter, CodexAdapter
 import token_usage_antigravity as agy
 
@@ -146,7 +146,7 @@ class CollectorBusy(RuntimeError):
 
 class Collector:
     BATCH = 50          # facts per spool batch, bounding each store transaction
-    MAX_ATTEMPTS = 3    # repeated data-specific failures before quarantine
+    MAX_ATTEMPTS = 3    # data-specific failures (never outages) before quarantine
 
     def __init__(self, store, root=None):
         self.store = store
@@ -299,14 +299,27 @@ class Collector:
                 self._write(path, ledger)
         return len(fresh)
 
+    def _outage(self, exc):
+        """True when a StoreUnavailable reflects the store being down, not the batch:
+        a Dolt timeout, or a store that no longer answers a probe. Only a failure
+        that persists while Dolt otherwise works is data-specific."""
+        if isinstance(exc, StoreTimeout):
+            return True
+        try:
+            self.store.initialize()
+            self.store.device()
+        except StoreError:
+            return True
+        return False
+
     def _quarantine(self, batch, rejected):
         self._write(self._dir('quarantine') / batch.name, {'rejected': rejected})
 
     def drain(self, budget_seconds):
         """Import spooled batches until the budget ends. An outage stops the
         drain with batches retained; a conflict is quarantined; a batch that
-        keeps failing while Dolt otherwise works is quarantined after
-        MAX_ATTEMPTS so it cannot block later batches forever."""
+        keeps failing while Dolt otherwise works (an outage never counts) is
+        quarantined after MAX_ATTEMPTS so it cannot block later batches forever."""
         deadline = time.monotonic() + budget_seconds
         imported, error = 0, None
         batches = sorted(self._dir('spool').glob('*.json'))
@@ -332,6 +345,10 @@ class Collector:
             try:
                 imported += self.store.append(records, owners)
             except StoreUnavailable as exc:
+                if self._outage(exc):
+                    # An outage says nothing about the batch: keep it, do not count it.
+                    error = f'usage store unavailable: {exc}'
+                    break
                 attempts[batch.name] = attempts.get(batch.name, 0) + 1
                 if attempts[batch.name] < self.MAX_ATTEMPTS:
                     error = f'usage store unavailable: {exc}'
