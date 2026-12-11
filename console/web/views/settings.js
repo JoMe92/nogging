@@ -1,5 +1,7 @@
-// The Settings area (design Decision 2, read-only): three sub-pages under one submenu. "Models per
-// tier" shows the model and effort of each harness and tier with where each comes from; "Routing"
+// The Settings area (design Decision 2): three sub-pages under one submenu. "Models per
+// tier" shows the model and effort of each harness and tier with where each comes from, the one
+// editing control of the area (the settings request form of Decision 3, which runs the named
+// action `ticket.settings` after a confirmation and writes no file) and the pending requests; "Routing"
 // the routing order, the file status and what each running session uses; "Defaults" the default
 // harness and backend, the Lead cap and the Lead access. It reads /api/v1/routing (and the board
 // answer for the two Console settings), which the server answers from cached refreshers, so a
@@ -7,9 +9,19 @@
 // is settings-model.js.
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
-import { chip, emptyState, errorState, loadingState, notice, pageHeading, submenu as submenuNav, tab, table as dsTable } from '../components.js';
+import {
+  button, card, chip, emptyState, errorState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
+  submenu as submenuNav, tab, table as dsTable,
+} from '../components.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
 import { readJson } from '../ticket-read.js';
+import { ticketHref } from '../ticket-format.js';
+import { browserDeps, runAction } from '../actions.js';
+import { createKeys } from '../ticket-create.js';
+import {
+  KEEP, OTHER, REQUEST_HARNESSES, REQUEST_TIERS, effortChoices, modelChoices, pendingRows, requestConfirmation, requestFields,
+  requestOutcome,
+} from '../settings-request.js';
 import {
   SETTINGS_PAGES, defaultsRows, fileSummary, modelTable, overrideSummary, roleRows, sessionRows,
 } from '../settings-model.js';
@@ -40,6 +52,110 @@ export function submenu(page) {
   return submenuNav('Settings', SETTINGS_PAGES.map((entry) => tab({ label: entry.label, href: entry.href, current: entry.page === page })));
 }
 
+/** The pending settings requests: each Bead with what it asks for and the Lead working on it. */
+export function pendingSection(pending) {
+  const rows = pendingRows(pending);
+  let body;
+  if (rows === null) {
+    body = notice({ kind: 'warning' }, 'The pending settings requests could not be read: Beads did not answer. The Console tries again shortly.');
+  } else if (rows.length === 0) {
+    body = emptyState({ title: 'No pending request',
+      text: 'No settings request is open. A request stays here, as a ticket on the Board, until its Lead\'s pull request is merged and the Bead is closed.' });
+  } else {
+    body = table('Pending settings requests', ['Bead', 'Harness', 'Tier', 'Requested', 'Status', 'Lead'],
+      rows.map((row) => [el('a', { href: ticketHref(row.id) }, row.id), badge(row.harness), row.tier, row.requested,
+        chip({ kind: 'status', value: row.status, text: row.status }),
+        row.lead ? el('a', { href: sessionHref(row.lead) }, row.lead) : 'no Lead']), true);
+  }
+  return section('settings-pending', 'Pending settings requests', body);
+}
+
+const choice = (values) => values.map((value) => ({ value, label: value }));
+
+/** Replace the options of a select, keeping the chosen value when it is still offered. */
+function setOptions(node, options) {
+  const chosen = node.value;
+  clear(node);
+  for (const option of options) node.appendChild(el('option', { value: option.value }, option.label));
+  node.value = options.some((option) => option.value === chosen) ? chosen : options[0].value;
+}
+
+/**
+ * "Request change": harness, tier, model (the table's models for the harness, the table default or
+ * another name), effort (the harness's set or the table default) and "Start a Lead now". It asks
+ * first, with the exact key and value, then runs `ticket.settings`; the button is busy while it
+ * runs. `models()` and `board()` give the latest answers; the form itself is built once.
+ * @param {{models: () => object, board: () => object | null, isClosed?: () => boolean, onEnded?: (action: object) => void,
+ *   deps?: (onProgress: Function) => object}} hooks
+ */
+export function requestForm({ models, board, isClosed = () => false, onEnded = () => {}, deps = browserDeps }) {
+  const harness = selectNode({ name: 'harness', value: 'claude', options: REQUEST_HARNESSES });
+  const tier = selectNode({ name: 'tier', value: 'routine', options: choice(REQUEST_TIERS) });
+  const model = selectNode({ name: 'model', value: KEEP, options: modelChoices(models(), 'claude') });
+  const other = input({ name: 'model-other', autocomplete: 'off', spellcheck: 'false', maxlength: '120' });
+  const effort = selectNode({ name: 'effort', value: KEEP, options: effortChoices('claude') });
+  const startLead = el('input', { type: 'checkbox', name: 'start-lead' });
+  const modelField = field({ id: 'settings-model', label: 'Model', control: model, live: true,
+    hint: 'The models the table names for this harness, the table default, or another name.' });
+  const otherField = field({ id: 'settings-model-other', label: 'Other model name', control: other, live: true,
+    hint: 'As the harness names it: no spaces, at most 120 characters.' });
+  otherField.hidden = true;
+  const effortField = field({ id: 'settings-effort', label: 'Effort', control: effort, live: true });
+  const status = notice({ kind: 'info', 'aria-live': 'polite' }, 'A request becomes one settings Bead; the change lands through a Lead\'s pull request.');
+  const submit = button({ label: 'Request change', type: 'submit', variant: 'primary' });
+  let running = false;
+  const keys = createKeys(() => globalThis.crypto.randomUUID());
+  const values = () => ({ harness: harness.value, tier: tier.value, model: model.value, other: other.value, effort: effort.value,
+    startLead: startLead.checked === true });
+  const say = (kind, text) => {
+    status.setAttribute('class', `ds-notice ds-notice-${kind}`);
+    status.setAttribute('role', kind === 'danger' || kind === 'warning' ? 'alert' : 'status');
+    status.textContent = text;
+  };
+  const refresh = () => {
+    setOptions(model, modelChoices(models(), harness.value));
+    setOptions(effort, effortChoices(harness.value));
+    otherField.hidden = model.value !== OTHER;
+  };
+  harness.addEventListener('change', refresh);
+  model.addEventListener('change', () => { otherField.hidden = model.value !== OTHER; });
+  const form = card({ tag: 'form', class: 'settings-request', 'aria-label': 'Request a settings change' },
+    el('h3', { class: 'ds-panel-title' }, 'Request a change'),
+    field({ id: 'settings-harness', label: 'Harness', control: harness, hint: 'Antigravity and Pi are not overridden here.' }),
+    field({ id: 'settings-tier', label: 'Tier', control: tier }),
+    modelField, otherField, effortField,
+    el('fieldset', { class: 'ds-field ds-choices' },
+      el('legend', { class: 'ds-label' }, 'Lead'),
+      el('label', { class: 'ds-choice' }, startLead, ' Start a Lead now (within the Lead cap)')),
+    el('p', { class: 'ds-actions' }, submit),
+    status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (running) return;
+    const request = requestFields(values());
+    for (const [name, node] of [['model', modelField], ['effort', effortField]]) {
+      setField(node, { problem: request.field === name && !(name === 'model' && model.value === OTHER) ? request.problem : '' });
+    }
+    setField(otherField, { problem: request.field === 'model' && model.value === OTHER ? request.problem : '' });
+    if (!request.ok) return;
+    const confirmation = requestConfirmation(request.fields, models(), board());
+    running = true;
+    setBusy(submit, true, 'Requesting…');
+    const ended = await runAction({ name: 'ticket.settings', fields: request.fields, key: keys.keyFor(request.fields),
+      title: confirmation.title, lines: confirmation.lines }, deps((action) => {
+      if (!isClosed() && action.state === 'running') say('info', `Requesting a change of ${confirmation.key}…`);
+    }));
+    running = false;
+    setBusy(submit, false);
+    if (ended.state === 'done' || ended.state === 'refused') keys.done();
+    if (isClosed()) return;
+    const outcome = requestOutcome(ended);
+    if (outcome) say(outcome.kind, outcome.text);
+    onEnded(ended);
+  });
+  return { form, submit, status, controls: { harness, tier, model, other, effort, startLead }, refresh };
+}
+
 function modelsPage(data) {
   const { tiers, rows } = modelTable(data.models);
   return section('settings-models', 'Model and effort per tier',
@@ -56,7 +172,8 @@ function modelsPage(data) {
               cell.effort ? el('span', { class: 'cell-effort' }, ` · ${cell.effort}`) : null,
               el('div', null, sourceChip(cell)),
             ])),
-        ]), true));
+        ]), true),
+    pendingSection(data.pending_settings));
 }
 
 function routingPage(data) {
@@ -126,16 +243,24 @@ registerView('settings', {
     let answer = null;
     let board = null;
     let closed = false;
+    // The request form is built once, beside the repainted body, so a refresh never drops a choice.
+    let request = null;
+    const formSlot = el('div', { class: 'settings-request-slot' });
+    if (page === 'models') container.appendChild(formSlot);
 
     const paint = () => {
       if (closed) return;
       clear(body);
       if (answer === null) body.appendChild(loadingState({ title: 'Loading…', text: 'Reading the settings.' }));
       else body.append(...settingsNodes(page, answer, Date.now(), board));
+      if (page === 'models' && answer?.data?.models && request === null) {
+        request = requestForm({ models: () => answer?.data?.models ?? {}, board: () => board, isClosed: () => closed, onEnded: () => load() });
+        formSlot.appendChild(request.form);
+      }
     };
     const load = async () => {
       if (closed || document.hidden) return;
-      const [routing, tickets] = await Promise.all([readJson('/api/v1/routing'), page === 'defaults' ? readJson('/api/v1/tickets') : null]);
+      const [routing, tickets] = await Promise.all([readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null]);
       if (routing.failure) {
         answer = answer
           ? { ...answer, stale: true }
