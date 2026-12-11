@@ -375,7 +375,7 @@ recorded step that a newer dependency contradicts keeps its place and carries a 
 B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
 is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
 from it. The chart only shows, with no drag yet; a planner or the operator records a conflict in the
-terminal (`nogg roadmap conflict`, see [commands](commands.md#roadmap)).
+terminal (`nogg roadmap conflict`, described under `roadmap` in the command reference).
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
