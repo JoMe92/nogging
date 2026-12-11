@@ -177,12 +177,31 @@ class LogReadTests(unittest.TestCase):
 
 
 class SessionSmallTests(unittest.TestCase):
-    def build(self, records, name, events=(), signal=None):
+    def build(self, records, name, events=(), signal=None, classification=None):
         return detail.session_data(
             records, name, entry=api.session_entry,
-            classify=lambda r: {"state": "idle", "source": "event"},
+            classify=lambda r: classification or {"state": "idle", "source": "event"},
             latest_signal=lambda r: signal, read_events=lambda r: list(events),
-            state_of=signals.event_state, redact=identity, scrub_secrets=SCRUB)
+            state_of=signals.event_state, redact=identity, scrub_secrets=SCRUB,
+            decides=api.signal_decides)
+
+    def test_a_signal_older_than_the_live_state_is_reported_but_not_current(self):
+        signal = {"event": "blocked", "timestamp": "2026-12-08T10:00:00Z", "excerpt": "stuck"}
+        data = self.build([rec("lead-a")], "lead-a", signal=signal, classification={
+            "state": "working", "source": "event", "evidence_at": "2026-12-08T10:20:00Z"})
+        self.assertEqual((data["session"]["status"], data["session"]["status_source"]), ("working", "event"))
+        self.assertEqual(data["latest_signal"]["event"], "blocked")
+        self.assertIs(data["signal_is_current"], False)
+
+    def test_a_fresh_signal_is_current(self):
+        signal = {"event": "done", "timestamp": "2026-12-08T10:40:00Z", "excerpt": "PR open"}
+        data = self.build([rec("lead-a")], "lead-a", signal=signal, classification={
+            "state": "idle", "source": "event", "evidence_at": "2026-12-08T10:20:00Z"})
+        self.assertEqual(data["session"]["status"], "done")
+        self.assertIs(data["signal_is_current"], True)
+
+    def test_without_a_signal_nothing_is_current(self):
+        self.assertIs(self.build([rec("lead-a")], "lead-a")["signal_is_current"], False)
 
     def test_history_is_ordered_and_collapses_repeats(self):
         events = [

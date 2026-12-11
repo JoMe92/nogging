@@ -17,6 +17,48 @@ and GitHub Releases for that history.
   effort a project overrides is marked "project, table: ..."; Defaults shows the default harness
   and backend, the Lead cap and the Lead access with where each is set. (SPEC-u57p)
 
+- The session page shows the live status first, local times with their age, a compact lifecycle
+  and the output in its own scrolling pane that keeps your place, and reads itself every 10 s
+  while the session runs (with Pause and Refresh). A `done` or `blocked` signal older than the
+  live state no longer decides the status, and a running session is never listed `done` from its
+  record alone (a working Lead whose backend did not answer was shown `done`); `nogg api session`
+  adds `signal_is_current`. (SPEC-nonu)
+
+- The shipped orchestrator guidance no longer carries a Codex cost policy or fixed Codex model
+  spellings. `.nogging/launch-prompts/orchestrator.md`, `/orchestrate`, `docs/operating-model.md`,
+  `docs/model-selection.md` and `docs/using-with-codex.md` now state one generic routing
+  procedure: classify the tier and launch with `--tier` and no `--agent`; copy the reason and the
+  launch's `routing=` line into the Bead note; pass `--agent` only on Product Owner instruction,
+  for an exact resume or for an allow-listed model whose `note` holds; relaunch with
+  `--skip-agent <agent>` after a provider runtime limit; and change the routing file only on
+  explicit instruction. `docs/model-selection.md` keeps the table values with a neutral rationale
+  and documents route precedence and tier recording for an agent without a table entry.
+  `scripts/runtime-guidance-docs.test.sh` requires the routing phrases and fails on the old policy
+  wording.
+
+  **Upgrade note.** A deployment that relied on the removed policy to default Codex to a fixed
+  model should state that preference in its own agent routing file. This is an equivalent
+  `.nogging/agent-routing.json` (or the file `agent_routing_file` names):
+
+  ```json
+  {
+    "schema_version": 1,
+    "roles": {
+      "lead": [
+        {"agent": "codex", "backend": "tmux",
+         "models": {"routine": {"model": "gpt-6-luna", "effort": "low"},
+                    "standard": {"model": "gpt-6-luna", "effort": "medium"},
+                    "complex": {"model": "gpt-6.1-sol", "effort": "low"}},
+         "allow": [{"model": "gpt-6-luna"},
+                   {"model": "gpt-6.1-sol", "efforts": ["low"],
+                    "note": "extremely hard tasks only"}]}
+      ]
+    }
+  }
+  ```
+
+  Check it with `nogg route check` and preview a launch with `nogg route --role lead --bead <id>
+  --tier standard`. Without a routing file nothing changes.
 ### Added
 
 - A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when

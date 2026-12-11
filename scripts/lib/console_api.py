@@ -92,16 +92,41 @@ def _group(role: str) -> str:
     return "execution"
 
 
+def _moment(value: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def signal_decides(classification: dict[str, Any], signal: dict[str, Any] | None) -> bool:
+    """Whether a `done` or `blocked` signal decides the status (design Decision 5).
+
+    It does unless the live classification carries evidence (`evidence_at`, the time of
+    the event that decided it) that is newer than the signal: a Lead that signalled
+    `blocked` and was resumed is working, not blocked. A signal or evidence without a
+    readable time cannot be compared, so the signal decides, as it always did."""
+    if not isinstance(signal, dict) or signal.get("event") not in ("done", "blocked"):
+        return False
+    evidence, stamp = _moment(classification.get("evidence_at")), _moment(signal.get("timestamp"))
+    return not (evidence is not None and stamp is not None and stamp < evidence)
+
+
 def _status(classification: dict[str, Any], signal: dict[str, Any] | None, lifecycle: str) -> tuple[str, str, str | None]:
     state = classification.get("state", "unknown")
     source = classification.get("source", "record")
     until = classification.get("until")
-    if signal and signal.get("event") in ("done", "blocked"):
+    decided = signal_decides(classification, signal)
+    if decided:
         state = signal["event"]
         source = "record"
     mapping = {"ended": "stopped" if lifecycle == "stopped" else "failed" if lifecycle == "failed" else "done",
                "waiting_background": "working", "none": "unknown"}
     state = mapping.get(state, state)
+    if state == "done" and not decided and lifecycle in ("starting", "running", "idle"):
+        # A record that still says running or idle is never `done` from the record alone: the
+        # session's backend not answering (SPEC-yxro) is not completion. Only a fresh signal is.
+        state, source = "unknown", "record"
     if state not in ALLOWED_STATUS:
         state = "unknown"
     if source not in {"event", "rollout", "herdr", "pane", "record"}:

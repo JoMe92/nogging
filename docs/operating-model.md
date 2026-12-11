@@ -345,17 +345,24 @@ See [Session wake](session-wake.md).
 model-selection tier — `routine`, `standard` or `complex` — and writes a
 one-line reason to the Bead note or the operator update; runs `scripts/nogg
 models --agent <agent> --tier <tier>` if it needs to see the entry; and
-launches with `--tier <tier>`. Model and effort come from the shipped table
-(`docs/model-selection.md`), never from live research. When unsure it picks the
-higher tier; a relaunch after a failed or stalled attempt escalates one tier;
-quota never lowers a tier — a usage-limit denial is handled by waiting for the
-limiting reset or by launching the same tier on another agent. An explicit
-`--model` or `--effort` is used only on Product Owner instruction, and passed
-together with the honest `--tier` so attribution stays correct. Under the
-Product Owner's Codex cost policy, Codex defaults to `gpt-6-luna` (launch with
-`--tier <tier> --model gpt-6-luna --effort <level>`), and `gpt-6.1-sol` is used
-only with effort `low` and only for extremely hard tasks (launch with
-`--tier <tier> --model gpt-6.1-sol --effort low`). Nothing mechanical checks
+launches with `--tier <tier>` and no `--agent`, so the agent routing file (or
+`session_agent`) picks the agent; it may preview the decision first with
+`scripts/nogg route --role <role> --bead <id> --tier <tier>`. It copies the
+tier reason and the launch's `routing=` line into the Bead note. Model and
+effort come from the shipped table (`docs/model-selection.md`) or the matching
+routing entry, never from live research. It passes `--agent` only on Product
+Owner instruction, for an exact `--resume`, or to use an allow-listed
+alternative model whose `note` condition holds (`--agent A --tier T --model M
+--effort E`, with the reason recorded). When unsure it picks the higher tier; a
+relaunch after a failed or stalled attempt escalates one tier; quota never
+lowers a tier — a usage-limit denial is handled by waiting for the limiting
+reset, or by relaunching the same tier with `--skip-agent <agent>` after a
+provider runtime limit. An explicit `--model` or `--effort` is used only on
+Product Owner instruction, and passed together with the honest `--tier` so
+attribution stays correct. The orchestrator never edits the agent routing file
+on its own initiative; on an explicit Product Owner instruction it changes a
+tracked file through a `routine` Bead, or edits a host-local file and runs
+`scripts/nogg route check`. Nothing mechanical checks
 the classification; the safeguard is visibility — `tier=` in `session list` and
 the reason in the notes. A Lead Agent launching an out-of-process specialist
 may pass `--tier` too, but is not required to.
