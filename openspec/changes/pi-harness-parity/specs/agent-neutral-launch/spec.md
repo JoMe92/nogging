@@ -66,7 +66,8 @@ different `--agent`, SHALL be rejected before any session is created.
 
 A cold `session launch --agent pi` SHALL pass `--session-id` with a freshly
 generated UUID, and SHALL record it as `pi_session_id` with the requested
-provider. It SHALL refuse before any side effect, naming Pi 1.4.0, when
+provider. When the session reports ready, the record SHALL also hold
+`pi_session_file`, the session file path the session itself reports. It SHALL refuse before any side effect, naming Pi 1.4.0, when
 `pi --help` does not list `--session-id`.
 
 #### Scenario: The session ID is recorded
@@ -81,30 +82,22 @@ provider. It SHALL refuse before any side effect, naming Pi 1.4.0, when
 
 ### Requirement: Exact conversation resume covers Pi
 
-`session launch --agent pi --resume <id>` SHALL accept only a UUID that has
-exactly one session file under the effective Pi session root. The file SHALL
-be found by its ID, never by recency.
-
-A resume SHALL:
+`session launch --agent pi --resume <id>` SHALL accept only a UUID whose
+file is the recorded `pi_session_file`, else the one file with that ID under
+the effective session root, never chosen by recency. A resume SHALL:
 
 - start Pi with `--session-id <id>`;
 - pass the authority, extension and system-prompt arguments of a cold launch;
 - send no message;
 - keep the record's `pi_session_id` and its recorded selection.
 
-Anything else SHALL refuse before side effects. `--continue` SHALL stay
-refused.
+Anything else, and `--continue`, SHALL refuse before side effects.
 
 #### Scenario: A Pi session resumes exactly
 
 - **WHEN** a Pi session launched cold with recorded `pi_session_id` X has written messages, and `session launch --agent pi --resume X` runs
 - **THEN** Pi starts with `--session-id X` and the same authority arguments as the cold launch
 - **AND** the record's `pi_session_id` is X
-
-#### Scenario: The session root follows Pi's own settings
-
-- **WHEN** `PI_CODING_AGENT_SESSION_DIR` is unset and Pi's settings name a `sessionDir`
-- **THEN** the session file is looked up under that directory, else under the Pi agent directory's `sessions`
 
 #### Scenario: A session that never wrote a message cannot be resumed
 
@@ -116,3 +109,47 @@ refused.
 
 - **WHEN** `session launch --agent pi --continue` runs
 - **THEN** it is refused, and no session is chosen by recency
+
+### Requirement: The Pi session root follows Pi's own precedence
+
+For a record without `pi_session_file`, the session root SHALL be, in order:
+the recorded `--session-dir`, the launch environment's
+`PI_CODING_AGENT_SESSION_DIR`, the project `.pi/settings.json` `sessionDir`
+resolved from the record's working directory, the global `sessionDir`, then
+the agent directory's `sessions`.
+
+#### Scenario: The session root follows Pi's own settings
+
+- **WHEN** a record has no `pi_session_file`, `PI_CODING_AGENT_SESSION_DIR` is unset and the project's `.pi/settings.json` names a relative `sessionDir`
+- **THEN** the session file is looked up under that directory resolved from the record's working directory, before the global setting and the agent directory's `sessions`
+
+### Requirement: A Pi resume refuses a session it cannot prove is its own
+
+Before side effects a Pi resume SHALL refuse when the file is missing or
+empty, when two files carry the ID, when the header carries another ID or a
+`cwd` whose real path is not the record's working directory, when the header
+names a `parentSession` the record did not launch, or when another owner holds
+the session: another active record with the ID, a live readiness marker of
+another process, or a herdr pane whose agent state reports the ID.
+
+#### Scenario: Resume refuses another worktree
+
+- **WHEN** the session file's header names a `cwd` that is not the record's working directory
+- **THEN** the resume is refused before side effects, naming both paths
+
+#### Scenario: Resume refuses a concurrent owner
+
+- **WHEN** a herdr pane's agent state, a live readiness marker or another active record already holds the session ID
+- **THEN** the resume is refused before side effects, naming that owner
+
+### Requirement: A resumed Pi session proves its identity before input
+
+After a resumed Pi session reports ready, its readiness marker SHALL name the
+recorded session ID before any kickoff or send. Otherwise the session SHALL be
+stopped and the mismatch reported.
+
+#### Scenario: A resumed session that opens another ID is stopped
+
+- **WHEN** a resumed Pi session reports ready with a session ID other than the recorded one
+- **THEN** no kickoff or message is sent, the session is stopped, and the mismatch is reported
+

@@ -87,3 +87,24 @@ launch prompt. An unknown type SHALL refuse before any side effect.
 
 - **WHEN** `session launch --agent pi --role specialist:architect --bead <id>` runs
 - **THEN** the Pi argv's appended system prompt contains the architect roster body and the boundary rules
+
+### Requirement: Pi specialist children write one at a time and name their Git state
+
+At most one writing specialist (`backend-engineer`, `frontend-engineer`,
+`test-runner`) SHALL run at a time in a worktree; read-only roster entries
+may run beside it within the cap of two. A read-only or restricted-loop
+parent SHALL offer only the read-only entries. Each tool result SHALL name
+the commit and a hash of the worktree state the child started from. A child
+SHALL start with `--no-extensions` and the parent's guard snapshot, and no
+child SHALL outlive its runtime's shutdown or reload.
+
+#### Scenario: Two writers never run at once
+
+- **WHEN** a `backend-engineer` child is running and the Lead calls `test-runner`
+- **THEN** the second call starts no child and is refused, naming the running writer
+
+#### Scenario: A review names the state it saw
+
+- **WHEN** a `code-reviewer` child finishes
+- **THEN** the tool result names the commit and the worktree state hash it started from
+

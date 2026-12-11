@@ -496,7 +496,7 @@ These files are shared:
 | --- | --- |
 | Pi branch of `scripts/session-launch` | 001, 002, 003, 004, 007 |
 | The guard | 001, 007 |
-| The lifecycle extension | 006 |
+| The lifecycle extension | 006, then 003 (the session file in the readiness marker) |
 | The session record and launch | 001, 003, 004 |
 
 Each edit is small and local, and the dependency edges below order the overlapping ones. A Lead
@@ -517,6 +517,131 @@ PIH-010 runs once on the delivery host:
 
 It writes `docs/acceptance/<date>-pi-harness-parity.md` from the template with every step's
 result and an empty `Signed-off-by:`. Only the Product Owner signs.
+
+### Revision of 2026-12-11 (planning session `pi-agent-integration`)
+
+The Product Owner's research hand-off of 2026-12-11 (`pi-agent-2026-12-11.md`, a local working
+paper, not a specification) was checked against the installed Pi 1.4.0 documentation (`cli.md`,
+`mcp.md`, `security.md`, `settings.md`, `sessions.md`, `session-format.md`, `extensions.md`) and
+herdr 0.9.5 before any task of this change was claimed. Six facts contradict or extend Decisions
+2 to 8. Decisions 13 to 18 below take precedence over the earlier text where they differ; the
+affected task lines say so. The follow-up changes `agent-work-context` and `pi-primary-runtime`
+carry the work that goes beyond parity.
+
+Verified facts:
+
+- `--no-mcp` disables only the built-in MCP support; "an extension that replaces the built-in MCP
+  support" stays active. `--tools` does not remove MCP tools unless an entry starts with `mcp__`,
+  and `codemode` scripts reach MCP tools independently of the active tool set.
+- `-ne`/`--no-extensions` disables discovered, configured and built-in extensions; explicit `-e`
+  paths still load. Today a supervised Pi loads every user-level extension and package as well:
+  on the delivery host that is herdr's `herdr-agent-state.ts` (integration v9) and the package
+  `npm:pi-glm-usage`.
+- Project trust loads `.pi/extensions` from the working folder. A supervised launch passes
+  `--approve`, so a Lead's own, writable worktree supplies the guard that restricts it.
+- `/reload` replaces the extension runtime. Code that keeps a process-global "already loaded"
+  marker registers nothing in the new runtime, so the guard, lifecycle and context handlers of
+  Decisions 3, 7 and 8 would silently vanish after a reload.
+- Pi resolves the session directory as `--session-dir` > `PI_CODING_AGENT_SESSION_DIR` > the
+  `sessionDir` setting, and the project's `.pi/settings.json` `sessionDir` is read even before
+  trust and resolves relative to the working directory. Decision 4's resolver reads only the
+  global setting.
+- A session file is a tree of `id`/`parentId` entries. Besides assistant messages, `usage`
+  entries (for example `kind: "cache_warm"`), `compaction` and `branch_summary` entries carry
+  usage that counts toward the session total; unknown `kind` values are normal usage. A `/fork`
+  or `/clone` writes a new file whose header names `parentSession`.
+
+### Decision 13: A supervised Pi loads a controlled set of extensions
+
+- **Explicit list.** Every supervised Pi launch, and every specialist child of Decision 8, passes
+  `--no-extensions` and then one `-e` per extension it means to load:
+  - Nogging's own extensions (guard, lifecycle, context, specialists), from a launch snapshot;
+  - the extensions enabled in `pi_extensions`;
+  - herdr's Pi integration, only when the session runs on the herdr backend and `herdr
+    integration status` reports it installed. Its path is the one herdr reports.
+- **Snapshot.** The launcher copies Nogging's own extension files from the checkout that runs
+  `scripts/nogg` (the main checkout for an orchestrated launch) into the session's state
+  directory, owner-only and read-only, records each file's SHA-256 in the session record, and
+  loads them from there. A Lead that edits `.pi/extensions/` in its worktree changes nothing for
+  its own running or reloaded session.
+- **Nothing else loads.** User-level and project extensions, packages, and replacement MCP
+  extensions are not loaded. Built-in MCP stays governed by `--no-mcp` (Decision 2). A trusted
+  session that should keep an operator's MCP servers loads `builtin:mcp` explicitly.
+- **Honest limits.** This is not an OS boundary: same-user files stay writable. `session
+  capabilities` and `docs/security-model.md` say which control enforces each answer.
+- **Standalone Pi** (no `NOGG_SESSION_NAME`) is unchanged.
+
+### Decision 14: Extensions survive `/reload` and runtime replacement
+
+- No Nogging extension keeps a process-global "already loaded" marker. Duplicate loading is
+  prevented by Decision 13 (each extension is passed once) and, within one runtime, by
+  registering on `session_start`.
+- Every watcher, timer, child process and open file is closed in an idempotent
+  `session_shutdown` handler, which Pi runs before reload and session replacement.
+- After a reload, exactly one inbox watcher, one priming and one guard are active, and no child
+  of the old runtime survives.
+
+### Decision 15: The session file is identified, not searched
+
+- **Recorded path.** On `session_start` the lifecycle extension writes the Pi session ID and the
+  real session file path into the readiness marker of Decision 7. The launcher records them as
+  `pi_session_id` and `pi_session_file`. Resume and token accounting use the recorded path.
+- **Fallback resolver.** Only for a record without `pi_session_file`, the resolver follows Pi's
+  precedence: the recorded `--session-dir`, else `PI_CODING_AGENT_SESSION_DIR` of the launch
+  environment, else the project `.pi/settings.json` `sessionDir` resolved from the record's
+  working directory, else the global setting, else `<agent dir>/sessions`. It looks up by ID,
+  never by recency.
+- **Identity checks before resume.** The file's header must carry the recorded ID and a `cwd`
+  whose real path equals the record's working directory. Resume refuses before side effects:
+  - no file, an empty file, or two files with the ID;
+  - a different `cwd` or worktree root;
+  - a header naming `parentSession` when the record did not launch a fork;
+  - a concurrent owner: another active record with the same `pi_session_id`, a live readiness
+    marker of another process, or a herdr pane whose agent state reports the same session ID.
+- **Identity after open.** Kickoff and send for a resumed session first check that the new
+  readiness marker names the recorded session ID; a mismatch stops the session and reports it.
+- **herdr native restore.** Nogging never resumes a Pi session that herdr has already restored
+  into a live pane (the concurrent-owner rule), and a herdr-restored pane is not adopted as a
+  Nogging session on the strength of its pane ID. A pane or process ID never stands in for the
+  Pi session ID. The live acceptance records whether herdr 0.9.5 restores Nogging's Pi panes.
+
+### Decision 16: Delivery is acknowledged acceptance, never completion
+
+- **What an acknowledgement means.** The extension acknowledges when Pi accepted the message,
+  with `started` (it began a run) or `queued` (a follow-up behind a running turn). The command
+  reports `delivered (started)` or `delivered (queued)`. Neither means the work is done.
+- **Stale readiness.** A readiness marker counts only when its process is alive with the
+  recorded start time, its Pi session ID equals the record's, and it was written after the
+  session's last launch. A marker left by a crash is ignored and reported.
+- **Exactly once at the receiver.** The extension keeps a ledger of delivered message IDs in the
+  inbox. A message it took but did not acknowledge before a crash is reported as
+  `delivery unknown` after restart and never delivered again.
+- **Abort.** When the operator aborts a run, queued follow-ups may still run; the delivery report
+  for a queued message says so.
+- **One reader.** Pi's RPC mode is not used for a session that runs in a pane: there is never a
+  second reader of the same session.
+
+### Decision 17: Pi token accounting counts every billed entry once
+
+- Every entry with a `usage` object counts once by session ID and entry ID: assistant messages,
+  `usage` entries of any `kind`, and the usage of `compaction` and `branch_summary` entries.
+  Entries on abandoned branches count too: they were billed.
+- A file whose header names `parentSession` does not count an entry whose ID the parent file
+  already holds.
+- An unparseable last line is skipped and read on the next collection; collection stays
+  idempotent.
+- Unknown counters, providers or prices stay unknown, never zero; quota windows are not usage.
+
+### Decision 18: Specialist children write one at a time and name what they reviewed
+
+- At most one writing specialist (`backend-engineer`, `frontend-engineer`, `test-runner`) runs at
+  a time in a worktree; read-only roster entries (`architect`, `code-reviewer`,
+  `ui-ux-designer`) may run beside it up to the cap of two.
+- A read-only parent (`--read-only` or a restricted loop) offers only the read-only roster
+  entries.
+- The tool result names the commit and a hash of the worktree state the child started from, so a
+  review is tied to a concrete Git state.
+- The child is started with `--no-extensions` and the guard snapshot of Decision 13.
 
 ## Open Questions
 

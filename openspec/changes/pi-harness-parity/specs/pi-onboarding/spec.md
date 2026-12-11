@@ -285,3 +285,53 @@ it checked. It SHALL refuse these addresses:
 
 - **WHEN** a public URL redirects to `http://127.0.0.1/`
 - **THEN** the tool refuses at that hop
+
+### Requirement: A supervised Pi session loads only the extensions Nogging lists
+
+A supervised Pi launch, and every specialist child, SHALL pass
+`--no-extensions` and load with `-e` only: Nogging's own extensions from a
+read-only launch snapshot whose hashes are recorded, the `pi_extensions`, and
+herdr's Pi integration on the herdr backend when installed. Nothing else
+SHALL load, including replacement MCP extensions; a trusted session keeps MCP
+through `builtin:mcp`. Standalone Pi SHALL be unchanged.
+
+#### Scenario: Only the listed extensions load
+
+- **WHEN** a restricted Pi Lead launches while the operator's Pi home holds a personal extension and a package
+- **THEN** the Pi argv carries `--no-extensions` and exactly the expected `-e` paths
+- **AND** neither the personal extension nor the package is among them
+
+#### Scenario: An edited worktree guard is not used
+
+- **WHEN** a Lead edits `.pi/extensions/nogging-guard.ts` in its worktree and the session reloads
+- **THEN** the session still loads the guard from its launch snapshot, whose hash is in the record
+
+#### Scenario: A trusted session keeps built-in MCP
+
+- **WHEN** a `--full-access` Pi session launches
+- **THEN** its argv carries `-e builtin:mcp` after `--no-extensions`
+
+### Requirement: Pi capabilities name what enforces them
+
+`session capabilities --agent pi` SHALL name, for each answer, the control
+that enforces it (the guard, a launch flag, or nothing), and SHALL state that
+no OS isolation exists for Pi.
+
+#### Scenario: The enforcing control is named
+
+- **WHEN** `session capabilities --agent pi --json` runs for a restricted profile
+- **THEN** the push answer is `no` and names the guard, and the output states that Pi has no OS isolation
+
+### Requirement: Nogging's Pi extensions survive a reload
+
+No Nogging Pi extension SHALL keep a process-global marker that stops it from
+registering in a new runtime. Each SHALL register on `session_start` and close
+its watchers, timers, child processes and files in an idempotent
+`session_shutdown` handler. After `/reload` exactly one instance of each
+handler SHALL be active.
+
+#### Scenario: After a reload the session is primed once
+
+- **WHEN** a primed Pi session runs `/reload`
+- **THEN** the new runtime primes once, no earlier priming message is stacked, and no timer of the old runtime is left
+

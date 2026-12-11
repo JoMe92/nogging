@@ -4,14 +4,27 @@
 
 When a supervised Pi session starts in interactive mode, its lifecycle
 extension SHALL write a readiness marker into the session's owner-only inbox
-directory in the canonical session state. The marker holds the process ID and
-the Pi session ID. It SHALL be removed on shutdown. Kickoff SHALL wait,
-bounded, for the marker before it writes.
+directory in the canonical session state. The marker holds the process ID,
+the process start time, the Pi session ID and the session file. It SHALL be
+removed on shutdown. Kickoff SHALL wait, bounded, for the marker before it
+writes.
 
 #### Scenario: Kickoff waits for readiness
 
 - **WHEN** `session kickoff` runs before the Pi session has written its marker
 - **THEN** kickoff waits, within its bound, and writes only after the marker appears
+
+### Requirement: A stale Pi readiness marker is ignored
+
+A readiness marker SHALL count only when its process is alive with the
+recorded start time, its session ID is the record's, and it was written after
+the session's last launch. Any other marker SHALL be reported as stale and
+ignored.
+
+#### Scenario: A stale readiness marker is not trusted
+
+- **WHEN** a marker remains from a crashed process, or names another session ID
+- **THEN** the inbox path does not use it, and the command reports the marker as stale
 
 ### Requirement: Pi takes messages only from its own inbox, once
 
@@ -75,3 +88,28 @@ It SHALL never type the message into the pane and never resend it.
 
 - **WHEN** the session never takes the message within the bound
 - **THEN** the message file is removed and the command reports `unverified`
+
+### Requirement: A Pi acknowledgement means accepted, not done
+
+The extension SHALL acknowledge a message with `started` when it began a run
+and `queued` when it waits behind a running turn, and the command SHALL
+report `delivered (started)` or `delivered (queued)`. Neither SHALL be
+reported as completion. A pane session SHALL never get a second reader
+through Pi's RPC mode.
+
+#### Scenario: A queued message says so
+
+- **WHEN** a message arrives while the Pi session is running a turn
+- **THEN** the command reports `delivered (queued)`, not completion
+
+### Requirement: A Pi message taken before a crash is never resent
+
+The extension SHALL keep a ledger of delivered message IDs. A message it took
+but did not acknowledge before a crash SHALL be reported as `delivery unknown`
+after restart and SHALL never be delivered again.
+
+#### Scenario: A crash between take and acknowledgement is not resent
+
+- **WHEN** the session takes a message, crashes before acknowledging it, and is resumed
+- **THEN** the message is not delivered again, and the next delivery report names it `delivery unknown`
+

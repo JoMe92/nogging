@@ -66,6 +66,16 @@ Claude Code on the `openspec/` write guard, the command floor, the stop guard,
   checks for Pi's prerequisites, the corrected Pi, compatibility, security
   and AGENTS pages, and an unsigned live acceptance report.
 
+- **Revision of 2026-12-11, before any task was claimed** (design Decisions
+  13 to 18, from the Product Owner's research hand-off checked against Pi
+  1.4.0): a supervised Pi loads only the extensions Nogging lists, its own
+  from a read-only launch snapshot; every extension survives `/reload`; the
+  session file is recorded and its identity checked before a resume, with
+  Pi's project `sessionDir` and herdr's own restore handled; an
+  acknowledgement means accepted, not done, and a crash never causes a
+  resend; token accounting counts every billed entry once, forks included;
+  writing specialists run one at a time and a review names its Git state.
+
 Out of scope, with the reasons in the design's open questions: an OS sandbox
 for restricted Pi, a Pi Orchestration Agent and Remote Control, web search.
 No feature is added to the frozen areas (dispatch, loops, session wake,
