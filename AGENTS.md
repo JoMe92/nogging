@@ -126,9 +126,8 @@ a commit that incorporates its delegated work. Dispatch is per tool (*Tool notes
 
 Lead Agent and specialist sessions that Nogging starts run inside a named session on the delivery
 host (tmux by default, or herdr), tracked by a durable record under `.nogging/state/sessions/` and
-an append-only log; see `docs/operating-model.md`. A launch without `--agent` takes the agent from
-the agent routing file when the role has a list there (`docs/configuration.md`), else from
-`session_agent`; `--agent` pins one agent. The `restricted` / `trusted` levels are tool-neutral.
+an append-only log; see `docs/operating-model.md`. `session launch` routes by the routing file,
+`--agent` pins; the `restricted` / `trusted` levels are tool-neutral.
 
 If you are running inside such a session:
 

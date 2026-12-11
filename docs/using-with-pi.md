@@ -68,7 +68,7 @@ Codex, **the two levels are not a sandbox split** — Pi has none to split:
 
 **Tiers under routing.** Pi has no model-selection table entries, so
 `--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
-the [agent routing file](configuration.md#agent_routing_file). The tier is
+the [agent routing file](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#agent_routing_file). The tier is
 recorded as `selection_tier` with a null effort, and the model comes from that
 entry, the `.pi.toml` `provider`/`model` pair or Pi's own default. A `--tier`
 without such an entry refuses and names routing. See

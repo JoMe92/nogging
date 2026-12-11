@@ -185,7 +185,7 @@ out-of-process specialist may pass `--tier` too, but is not required to.
 ### Routing and the tier
 
 A launch without `--agent` is routed by the
-[agent routing file](configuration.md#agent_routing_file): the first entry
+[agent routing file](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#agent_routing_file): the first entry
 that passes the binary, authority, backend, model and usage checks runs, and
 the launch prints one `routing=` line that names the entry and each skipped
 one. Preview it without launching: `scripts/nogg route --role <role> --bead
