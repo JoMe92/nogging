@@ -130,6 +130,7 @@ import json, sys
 cfg = json.load(open(sys.argv[1]))
 # Generic fixtures exercise shipped CLI defaults independently of owner opt-ins.
 cfg.pop("session_launch_profile", None)
+cfg.pop("pi_extensions", None)
 cfg.pop("session_launch_prompt", None)
 cfg["session_stop_grace_seconds"] = float(sys.argv[3])
 json.dump(cfg, open(sys.argv[2], "w"), indent=2)
