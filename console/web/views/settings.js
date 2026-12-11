@@ -229,7 +229,7 @@ export function settingsNodes(page, answer, nowMs, board = null) {
   const fresh = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
   if (answer.stale) fresh.push('the last refresh failed; showing the last good view');
   const body = page === 'routing' ? routingPage(answer.data) : page === 'defaults' ? defaultsPage(answer.data, board) : modelsPage(answer.data);
-  return [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, fresh.join(' · ')), body];
+  return [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, fresh.join(' · ')), ...[body].flat()];
 }
 
 let stopPolling = null;
