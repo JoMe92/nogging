@@ -1,7 +1,8 @@
 // The `ticket.accept` and `ticket.reject` actions (console-board-actions Decision 5): the Product
 // Owner judges a ticket's result from its detail view. Accept runs `nogg ticket accept <ticket>
 // --grant <id>`; reject carries its note only inside the single-use grant, so the command line is
-// `nogg ticket reject <ticket> --grant <id>` and holds no text. A verdict is recorded without a
+// `nogg ticket reject <ticket> --grant <id>` and holds no text; the action's idempotency key
+// travels with the note, so a retried reject writes its note once. A verdict is recorded without a
 // name and never signs a change's acceptance report. Neither starts a process of its own.
 import { runGranted } from '../actions.js';
 
@@ -23,8 +24,10 @@ export function reviewMessage(data) {
  * @param {{nogg: {ticket: Function}, stateDir: string, now?: () => number}} deps
  */
 export function reviewHandler(verb, deps) {
-  return async ({ ticket, params, actionId, sessionHash }) => {
-    const granted = verb === 'reject' ? { note: params?.note } : {};
+  return async ({ ticket, params, key, actionId, sessionHash }) => {
+    // A reject's grant also carries the action's idempotency key: nogg stores it with the round,
+    // so a retry with the same key writes the note once and records no second round.
+    const granted = verb === 'reject' ? { note: params?.note, key } : {};
     const outcome = await runGranted(deps, verb, { ticket, params: granted, actionId, sessionHash }, [ticket]);
     if (outcome.state !== 'done') return outcome;
     return { ...outcome, message: reviewMessage(outcome.result) };

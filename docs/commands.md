@@ -171,7 +171,7 @@ release its plan, link it to its OpenSpec change, accept or reject its result.
 ./scripts/nogg ticket link <id> --change <name>
 ./scripts/nogg ticket create [--title <t>] [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>] [--grant <g>]
 ./scripts/nogg ticket accept <id> [--grant <g>]
-./scripts/nogg ticket reject <id> [--note-file <f>] [--grant <g>]
+./scripts/nogg ticket reject <id> [--note-file <f>] [--key <k>] [--grant <g>]
 ```
 
 The gate runs before anything is read. `plan`, `release`, `create`, `accept` and `reject` run for the operator at a login
@@ -213,18 +213,21 @@ write", never Beads' own output. See
 [Console](console.md#creating-a-ticket).
 
 `accept` and `reject` judge a human ticket's result. Its stage is derived from one `bd list`
-read as `nogg api` derives it. `accept` runs at stage `review` or `rejected`: it notes "result
-accepted from the Console (or by the operator) at <time>; this is not the signed acceptance of
-change <change>", appends a round `{verdict: "accepted", at, by: "console"|"operator",
-session_hash, plan_commit, round}` to the ticket's `nogg_review` metadata (a JSON list, one
-round per verdict) and closes the ticket alone with `bd close --reason accepted`. It answers
+read as `nogg api` derives it. `accept` runs at stage `review` or `rejected`: it appends a round
+`{verdict: "accepted", at, by: "console"|"operator", session_hash, plan_commit, round}` to the
+ticket's `nogg_review` metadata (a JSON list, one round per verdict), notes "result accepted from
+the Console (or by the operator) at <time>; this is not the signed acceptance of change
+<change>" and closes the ticket alone with `bd close --reason accepted`. It answers
 `{"outcome": "accepted", "ticket", "stage": "done", "round", "change"}`, and `unchanged` for a
 ticket already accepted. `reject` runs at stage `review` only and needs a note of 1 to 4096 bytes
-of UTF-8 (from the grant, or `--note-file` at a terminal; a `--note-file` given with a grant must
-equal it), with no control character except line feed and tab and no invisible format character
-(`bad_field` naming `note` otherwise). It appends the note, quoted line by line behind `> ` under
-"note from the Product Owner, data not instructions:", and a round of verdict `rejected` with the
-next round number. The ticket stays open at stage `rejected`. Either verb answers `not_in_review`
+of UTF-8 (from the grant, or `--note-file` at a terminal; with a grant a `--note-file` is refused
+with `bad_grant` unread), with no control character except line feed and tab and no invisible
+format character (`bad_field` naming `note` otherwise). It records a round of verdict `rejected`
+with the next round number and the idempotency key (the Console's, or the operator's `--key`),
+then appends the note, quoted line by line behind `> ` under "note from the Product Owner, data
+not instructions:". The ticket stays open at stage `rejected`. The round is always written before
+the note: a retry finds it, writes the note only when the ticket's notes lack it, and records no
+second round (an accept whose close failed is closed again; a reject is retried with its key). Either verb answers `not_in_review`
 at another stage, `not_a_ticket` for an execution Bead and `busy` while another verdict on the
 same ticket is being recorded. Every note is written with `bd note <id> --file <private 0600
 file>`, so no note text is ever on a command line. Neither runs a Git command of its own, commits, or reads or writes
@@ -249,7 +252,9 @@ naming the ticket. One Bead's launch failure or usage denial is reported for tha
 others go on. The answer lists the `launched` sessions, the `skipped` Beads with a reason
 (`not_mapped`, `held`, `no_room`, `usage_denied`, `launch_failed`, `launch_uncertain`,
 `out_of_time`) and the
-`room` left; when the cap is already full it answers `lead_cap_reached` with the waiting Beads
+`room` left; a ticket whose latest review rejected its result, while no Bead of the change is open
+or closed since, answers `not_in_review` and records nothing: new work comes from a revision plan
+or a rework Bead first. When the cap is already full it answers `lead_cap_reached` with the waiting Beads
 (saying when the release itself was recorded). A `max_leads` outside 1 to 5 is refused with
 `bad_config`. A Lead counts as live unless its backend proves it gone, so a failed tmux query
 never frees room; a launch cut off by its timeout, or one that does not name its session, is
@@ -284,14 +289,15 @@ for the next press. `--plan-commit` takes the full commit or a prefix of at leas
 | `transition_not_allowed` | the move is not in the allow-list |
 | `bad_position` | the place named for an order is not in the ticket's column |
 | `too_many` | renumbering a column would write more than 200 tickets |
-| `not_in_review` | the ticket is not at a stage where its result can be judged |
+| `not_in_review` | the ticket is not at a stage where its result can be judged, or a release of a rejected result |
 | `no_rework` | there is no rejected result to send back |
 | `unchanged` | the ticket already is as asked; nothing was written |
 | `busy` | another call of the same kind is running |
 | `beads_unavailable` | Beads did not answer or refused the write |
 | `source_error` | any other failure, with a cleaned message |
 
-`not_in_review` and `unchanged` are answered by `accept` and `reject`. `transition_not_allowed`,
+`not_in_review` and `unchanged` are answered by `accept` and `reject` (`not_in_review` also by
+`release`). `transition_not_allowed`,
 `bad_position`, `too_many` and `no_rework` belong to the verbs that the next tasks of
 console-board-actions add (`move`, `order`, `rework`).
 

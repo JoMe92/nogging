@@ -7,6 +7,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { grantsDir } from '../server/grants.js';
+import { createConsoleServer } from '../server/server.js';
+import { createNoggClient } from '../server/nogg-client.js';
+import { loadAssets } from '../server/assets.js';
+import { readOrCreateSecret } from '../server/secret.js';
+import { CONSOLE_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
 import { createActions, parseActionBody, stateAudit } from '../server/actions.js';
 import { reviewHandler, reviewMessage } from '../server/actions/review.js';
 import { runAction } from '../web/actions.js';
@@ -107,6 +112,14 @@ test('the reject note travels in the grant, never on the command line', async ()
   assert.deepEqual([outcome.state, outcome.message],
     ['done', 'rejected the result of SPEC-ab12 (round 2); the note is on the ticket and it stays open']);
   assert.deepEqual(readdirSync(grantsDir(stateDir)), [], 'the grant is removed after the call');
+});
+
+test('a reject grant carries the action key with its note', async () => {
+  const stateDir = tempDir();
+  const nogg = fakeNogg(stateDir, { outcome: 'rejected', ticket: 'SPEC-ab12', round: 1 });
+  await reviewHandler('reject', { nogg, stateDir, now: () => NOW })(
+    { ticket: 'SPEC-ab12', params: { note: 'x' }, key: KEY, actionId: 'a1', sessionHash: 'h' });
+  assert.deepEqual(nogg.calls[0].grant.params, { note: 'x', key: KEY });
 });
 
 test('an accept grant holds no params', async () => {
@@ -230,4 +243,90 @@ test('the progress lines of a verdict', () => {
   assert.equal(reviewProgress({ state: 'refused', code: 'not_in_review', message: 'SPEC-ab12 is at stage in-work' }),
     'Refused: SPEC-ab12 is at stage in-work.');
   assert.equal(reviewProgress({ state: 'cancelled' }), '');
+});
+
+// ---- route level: the real server, a stub `scripts/nogg` ----
+
+const assets = loadAssets(join(CONSOLE_DIR, 'web'));
+const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };
+const envelope = (data, error) => JSON.stringify({ api_version: 1, generated_at: '2026-12-11T09:30:00Z',
+  ...(error ? { error } : { data }) });
+
+async function startConsole(stub = {}) {
+  const made = makeRoot(stub);
+  const stateDir = join(made.root, 'state');
+  readOrCreateSecret(stateDir);
+  const nogg = createNoggClient({ root: made.root, env: { ...stubEnv(), CONSOLE_TEST_STATE_DIR: stateDir } });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, sessionCheck: fixedSession, deps: { nogg, stateDir } });
+  const bound = await server.listen();
+  cleanups.push(async () => {
+    await server.close();
+    made.remove();
+  });
+  const host = `127.0.0.1:${bound.port}`;
+  const call = (method, path, { body, headers = {} } = {}) => send({ port: bound.port, method, path, body,
+    headers: { Host: host, ...(body !== undefined ? { Origin: `http://${host}`, 'Content-Type': 'application/json' } : {}), ...headers } });
+  const token = async () => JSON.parse((await call('GET', '/api/v1/csrf')).body).token;
+  const post = (name, doc, headers) => call('POST', `/api/v1/actions/${name}`, { body: JSON.stringify(doc), headers });
+  const ticketCalls = () => made.calls().filter((line) => line.startsWith('ticket '));
+  const grants = () => readFileSync(join(made.root, 'grants.log'), 'utf8').trim().split('\n');
+  const settle = async (id) => {
+    for (let i = 0; i < 400; i += 1) {
+      const answer = JSON.parse((await call('GET', `/api/v1/actions/${id}`)).body).action;
+      if (answer.state !== 'running') return answer;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    throw new Error('the action did not end');
+  };
+  return { call, token, post, ticketCalls, grants, settle };
+}
+
+test('An accept or reject without a CSRF token or from another site is refused', async () => {
+  const { token, post, call, ticketCalls } = await startConsole();
+  const valid = await token();
+  const bodies = { 'ticket.accept': { ticket: 'SPEC-ab12', idempotency_key: KEY },
+    'ticket.reject': { ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'Wrong colour' } };
+  for (const [name, doc] of Object.entries(bodies)) {
+    for (const headers of [{}, { 'X-Nogg-Csrf': `${valid}x` }]) {
+      const answer = await post(name, doc, headers);
+      assert.equal(answer.status, 403, `${name} ${JSON.stringify(headers)}`);
+      assert.equal(JSON.parse(answer.body).error.code, 'csrf_required');
+    }
+    const crossSite = await call('POST', `/api/v1/actions/${name}`, { body: JSON.stringify(doc),
+      headers: { Origin: 'https://evil.example', 'X-Nogg-Csrf': valid } });
+    assert.equal(crossSite.status, 403, name);
+  }
+  assert.deepEqual(ticketCalls(), [], 'no process starts');
+});
+
+test('A repeated reject key calls nogg once, with the note only in the grant', async () => {
+  const { token, post, ticketCalls, grants, settle } = await startConsole({
+    'ticket reject': { stdout: envelope({ outcome: 'rejected', ticket: 'SPEC-ab12', stage: 'rejected', round: 1 }) } });
+  const headers = { 'X-Nogg-Csrf': await token() };
+  const doc = { ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'The filter forgets its value' };
+  const [first, second] = await Promise.all([post('ticket.reject', doc, headers), post('ticket.reject', doc, headers)]);
+  const id = JSON.parse(first.body).action.id;
+  assert.equal(JSON.parse(second.body).action.id, id);
+  const ended = await settle(id);
+  assert.deepEqual([ended.state, ended.code], ['done', 'ok']);
+  const again = await post('ticket.reject', doc, headers);
+  assert.equal(JSON.parse(again.body).action.id, id, 'a later press with the key returns the same action');
+  const calls = ticketCalls();
+  assert.equal(calls.length, 1, 'nogg ticket reject runs once, so one note is written');
+  assert.match(calls[0], /^ticket reject SPEC-ab12 --grant [0-9a-f]{32}$/);
+  assert.ok(!calls[0].includes('forgets'));
+  const grant = JSON.parse(grants()[0]);
+  assert.deepEqual([grant.action, grant.ticket, grant.params], ['ticket.reject', 'SPEC-ab12',
+    { note: 'The filter forgets its value', key: KEY }]);
+});
+
+test('A verdict at the wrong stage is refused through the grant path', async () => {
+  const { token, post, ticketCalls, grants, settle } = await startConsole({
+    'ticket accept': { status: 1, stdout: envelope(null, { code: 'not_in_review', message: 'SPEC-ab12 is at stage in-work' }) } });
+  const answer = await post('ticket.accept', { ticket: 'SPEC-ab12', idempotency_key: KEY }, { 'X-Nogg-Csrf': await token() });
+  assert.equal(answer.status, 202);
+  const ended = await settle(JSON.parse(answer.body).action.id);
+  assert.deepEqual([ended.state, ended.code, ended.message], ['refused', 'not_in_review', 'SPEC-ab12 is at stage in-work']);
+  assert.equal(ticketCalls().length, 1);
+  assert.equal(JSON.parse(grants()[0]).action, 'ticket.accept', 'the call went through a grant');
 });

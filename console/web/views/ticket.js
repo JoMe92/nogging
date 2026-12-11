@@ -21,6 +21,7 @@ import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from
 import { NOT_SIGNED, acceptConfirmation, noteFacts, rejectConfirmation, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
+import { createKeys } from '../ticket-create.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -331,16 +332,20 @@ registerView('ticket', {
     }
     // "Accept" and "Reject": confirm (the accept dialog says it signs nothing; the reject dialog
     // shows the note), run the action with the note only in its fields, then read again.
+    // A reject retried with the same note reuses its idempotency key, so nogg writes the note once.
+    const rejectKeys = createKeys(() => globalThis.crypto.randomUUID());
     const judge = async (name, confirmation, fields, event) => {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) event.target.disabled = true;
-      const ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
+      const key = name === 'ticket.reject' ? rejectKeys.keyFor(fields) : null;
+      const ended = await runAction({ name, ticket: id, fields, key, title: confirmation.title, lines: confirmation.lines },
         browserDeps((action) => {
           if (!closed) actionStatus.textContent = reviewProgress(action);
         }));
       acting = false;
       if (closed) return;
+      if (ended.state === 'done') rejectKeys.done();
       actionStatus.textContent = reviewProgress(ended);
       if (event?.target) event.target.disabled = false;
       if (ended.state !== 'cancelled') load();

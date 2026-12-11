@@ -456,7 +456,11 @@ every line quoted behind `> `, and records a round of verdict `rejected`; the ti
 stage `rejected`. At stage `rejected` only "Accept" is offered, so you can still change your mind.
 A ticket at any other stage is refused with `not_in_review`. The note reaches Beads only through a private
 file (`bd note <id> --file`), never on a command line, and one verdict per ticket is recorded at
-a time (a second answers `busy`).
+a time: a second answers `busy`, and since its grant is already used up, you press again once the
+first has ended. The review round is written before the note, so a retry never writes a second
+note: pressing "Reject" again with the same note reuses its idempotency key, and `nogg` then only
+adds what is missing. A release is refused (`not_in_review`) while the result stands rejected and
+no new work exists: the result goes back to a planner or the Leads first.
 
 Neither verb runs a Git command of its own, commits anything, or reads or writes anything under
 `docs/acceptance/`: a ticket's verdict is
