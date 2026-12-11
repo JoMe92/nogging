@@ -309,7 +309,7 @@ to its session). The Lead closes the Bead once its pull request is open, so a re
 list then, before the change is merged and in force. The Board shows the same Bead as a human ticket, where you can drop it. The
 Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
 merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
-[--effort <e>] [--start-lead]` ([Commands](commands.md)).
+[--effort <e>] [--start-lead]`, described with its answers in the commands reference.
 
 ## Board
 
