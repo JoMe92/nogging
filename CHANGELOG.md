@@ -11,6 +11,13 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Roadmap shows the order of work beside its list (above it on a phone): the open changes in
+  numbered steps, parallel within a step, with suggested placements, the dependencies between changes
+  and their evidence, and recorded conflicts; no date or duration, and it does not yet steer which
+  work starts. `nogg api roadmap` adds `order`, derived from the open Beads' `blocks` edges and one
+  plan record (label `nogging:roadmap-plan`) that no list or count includes. `nogg roadmap conflict
+  add|remove|list` records conflicts for the operator and planning sessions only; no existing field
+  changes. (SPEC-r41r)
 - The Product Owner moves a change in the Roadmap's order of work, by dragging its handle onto a step
   or a gap between steps, or through a "Move" menu that needs no drag (join step N, new step before
   or after N). A target that must not be used is marked with its reason before the drop and is never
@@ -19,13 +26,6 @@ and GitHub Releases for that history.
   of that moment and refuses `must_not_run_in_parallel`, `would_run_before_prerequisite`,
   `plan_changed`, `unknown_change` or `unchanged` with both changes and the evidence; an allowed move
   is one Beads update of the plan record and writes no change Bead. (SPEC-tsz5)
-- The Roadmap shows the order of work beside its list (above it on a phone): the open changes in
-  numbered steps, parallel within a step, with suggested placements, the dependencies between changes
-  and their evidence, and recorded conflicts; no date or duration, and it does not yet steer which
-  work starts. `nogg api roadmap` adds `order`, derived from the open Beads' `blocks` edges and one
-  plan record (label `nogging:roadmap-plan`) that no list or count includes. `nogg roadmap conflict
-  add|remove|list` records conflicts for the operator and planning sessions only; no existing field
-  changes. (SPEC-r41r)
 - The Product Owner requests a model or effort change for one tier and harness from the
   Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
   value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
