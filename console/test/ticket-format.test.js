@@ -35,7 +35,7 @@ test('the closed column keeps the window and the order the API chose; an unknown
 
 test('a column lists the most urgent first, then by id', () => {
   const open = [{ id: 'SPEC-b', priority: 2 }, { id: 'SPEC-a', priority: 2 }, { id: 'SPEC-c', priority: 0 }, { id: 'SPEC-d' }]
-    .map((t) => ({ ...TICKETS[0], ...t }));
+    .map((t) => ({ ...TICKETS[0], rank: null, next: false, ...t }));
   assert.deepEqual(ids(boardColumns(open, { kind: 'all' })[0]), ['SPEC-c', 'SPEC-a', 'SPEC-b', 'SPEC-d']);
 });
 
@@ -79,7 +79,7 @@ test('a card shows priority, type, labels, counts, ready mark, change and stage'
   const facts = cardFacts({ ...TICKETS[0], priority: 1, ready: true, blocker_count: 1, dependent_count: 3 });
   assert.deepEqual(facts, {
     priority: 'P1', type: 'task', labels: ['nogg:change:board-filters'], counts: ['1 blocker', '3 dependents'],
-    ready: true, change: 'board-filters', stage: 'Plan review', execution: false,
+    ready: true, change: 'board-filters', stage: 'Plan review', execution: false, next: true,
   });
   const execution = cardFacts(TICKETS.find((t) => t.id === 'SPEC-e002'));
   assert.equal(execution.stage, '', 'an execution Bead has no ticket stage');

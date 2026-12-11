@@ -49,7 +49,7 @@ test('the move and order body rules allow their own keys only', () => {
     ['ticket.move', { ticket: 'SPEC-ab12', idempotency_key: KEY }],
     ['ticket.move', { ticket: 'SPEC-ab12', to: 'in_progress', idempotency_key: KEY }],
     ['ticket.move', { ticket: 'SPEC-ab12', to: 'closed', reason: 'x'.repeat(1025), idempotency_key: KEY }],
-    ['ticket.move', { ticket: 'SPEC-ab12', to: 'closed', reason: 'hidden‮', idempotency_key: KEY }],
+    ['ticket.move', { ticket: 'SPEC-ab12', to: 'closed', reason: 'hidden\u202e', idempotency_key: KEY }],
     ['ticket.move', { ticket: 'SPEC-ab12', to: 'open', position: 'top', idempotency_key: KEY }],
     ['ticket.move', { to: 'open', idempotency_key: KEY }],
     ['ticket.order', { ticket: 'SPEC-ab12', idempotency_key: KEY }],
@@ -118,4 +118,96 @@ test('refreshNow reads once after the read in progress, and the timed interval s
   clock = 1000;
   await source.current();
   assert.equal(calls, 2, 'a browser read within the interval starts nothing');
+});
+
+// --- the browser's model of the card controls ---------------------------------------------
+
+const { boardColumns, byBoardOrder } = await import('../web/ticket-format.js');
+const { cardControls, controlProgress, priorityControl, reasonProblem, runControl } = await import('../web/ticket-board.js');
+
+const human = (id, extra = {}) => ({ id, kind: 'ticket', status: 'open', stage: 'none', priority: 2, rank: null, next: false,
+  change: null, title: `Title of ${id}`, labels: [], ...extra });
+const ids = (controls) => controls.map((control) => control.id);
+
+test('Execution Beads have no board controls', () => {
+  const execution = { ...human('SPEC-e1'), kind: 'execution', stage: null };
+  for (const status of ['open', 'deferred', 'closed', 'in_progress', 'blocked']) {
+    assert.deepEqual(cardControls({ ...execution, status }, [execution]), [], status);
+  }
+});
+
+test('the card controls follow kind, column and stage', () => {
+  const column = [human('SPEC-a1', { rank: 1024, next: true }), human('SPEC-a2', { rank: 2048 }), human('SPEC-a3')];
+  assert.deepEqual(ids(cardControls(column[0], column)), ['down', 'later', 'drop'], 'the next ticket is not made next again');
+  assert.deepEqual(ids(cardControls(column[1], column)), ['next', 'up', 'down', 'later', 'drop']);
+  assert.deepEqual(ids(cardControls({ ...column[2], stage: 'plan-review' }, column)), ['next', 'up', 'later']);
+  assert.deepEqual(ids(cardControls({ ...column[2], stage: 'planning' }, column)), ['next', 'up']);
+  assert.deepEqual(ids(cardControls({ ...column[2], stage: 'in-work' }, column)), ['next', 'up']);
+  const deferred = human('SPEC-d1', { status: 'deferred', stage: 'planner-ended' });
+  assert.deepEqual(ids(cardControls(deferred, [deferred])), ['back', 'drop']);
+  assert.deepEqual(ids(cardControls({ ...deferred, stage: 'review' }, [deferred])), ['back']);
+  assert.deepEqual(ids(cardControls(human('SPEC-c1', { status: 'closed', stage: 'done' }), [])), ['reopen']);
+  assert.deepEqual(cardControls(human('SPEC-c2', { status: 'closed', stage: 'done', change: 'x' }), []), [], 'a linked ticket is not reopened');
+  for (const status of ['in_progress', 'blocked']) assert.deepEqual(cardControls(human('SPEC-p1', { status }), []), []);
+  assert.deepEqual(priorityControl(column[0], '0').fields, { priority: 0 });
+  assert.equal(priorityControl(column[0], '2'), null, 'the same priority sends nothing');
+});
+
+test('up and down name the neighbour the Product Owner sees', () => {
+  const execution = { ...human('SPEC-e1'), kind: 'execution' };
+  const column = [human('SPEC-a1', { rank: 1024 }), execution, human('SPEC-a2', { rank: 2048 }), human('SPEC-a3')];
+  const controls = Object.fromEntries(cardControls(column[2], column).map((control) => [control.id, control]));
+  assert.deepEqual(controls.up.fields, { position: 'before', other: 'SPEC-a1' }, 'an execution Bead is never the neighbour');
+  assert.deepEqual(controls.down.fields, { position: 'after', other: 'SPEC-a3' });
+  assert.deepEqual(controls.next.fields, { position: 'top' });
+});
+
+test('the board shows ranked tickets in rank order, then by priority', () => {
+  const tickets = [human('SPEC-u1', { priority: 0 }), human('SPEC-r2', { rank: 2048 }), human('SPEC-r1', { rank: 1024 }),
+    { ...human('SPEC-e1', { rank: 1 }), kind: 'execution' }];
+  const [open] = boardColumns(tickets, { kind: 'all' });
+  assert.deepEqual(open.tickets.map((t) => t.id), ['SPEC-r1', 'SPEC-r2', 'SPEC-u1', 'SPEC-e1']);
+  assert.equal(byBoardOrder(tickets[2], tickets[1]) < 0, true);
+});
+
+function browser({ prompt = () => null, confirm = () => true } = {}) {
+  const posts = [];
+  return {
+    posts,
+    prompt,
+    confirm,
+    randomUUID: () => KEY,
+    wait: async () => {},
+    fetch: async (url, init) => {
+      if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ url, body: JSON.parse(init.body) });
+      return { status: 202, json: async () => ({ action: { id: 'a'.repeat(32), state: 'done', message: 'ok' } }) };
+    },
+  };
+}
+
+test('A drop asks first', async () => {
+  const ticket = human('SPEC-ab12');
+  const drop = cardControls(ticket, [ticket]).find((control) => control.id === 'drop');
+  const noReason = browser({ prompt: () => null });
+  assert.deepEqual(await runControl(ticket, drop, noReason), { state: 'cancelled' });
+  const declined = browser({ prompt: () => 'Done elsewhere.', confirm: () => false });
+  assert.deepEqual(await runControl(ticket, drop, declined), { state: 'cancelled' });
+  const empty = browser({ prompt: () => '   ' });
+  assert.equal((await runControl(ticket, drop, empty)).code, 'bad_field');
+  for (const deps of [noReason, declined, empty]) assert.deepEqual(deps.posts, [], 'nothing is posted');
+  const sent = browser({ prompt: () => 'Done elsewhere.' });
+  await runControl(ticket, drop, sent);
+  assert.deepEqual(sent.posts.map((p) => [p.url, p.body]), [['/api/v1/actions/ticket.move',
+    { to: 'closed', reason: 'Done elsewhere.', ticket: 'SPEC-ab12', idempotency_key: KEY }]]);
+});
+
+test('other controls run on one press without a dialog', async () => {
+  const ticket = human('SPEC-ab12');
+  const deps = browser({ prompt: () => { throw new Error('no prompt'); }, confirm: () => { throw new Error('no confirm'); } });
+  await runControl(ticket, cardControls(ticket, [ticket]).find((control) => control.id === 'later'), deps);
+  assert.deepEqual(deps.posts[0].body, { to: 'deferred', ticket: 'SPEC-ab12', idempotency_key: KEY });
+  assert.equal(reasonProblem('x'.repeat(1025)), 'A reason holds at most 1024 bytes.');
+  assert.equal(controlProgress({ state: 'refused', code: 'unchanged', message: 'x' }), 'Nothing to change: the ticket already is there.');
+  assert.equal(controlProgress({ state: 'done', message: 'SPEC-ab12 dropped' }), 'SPEC-ab12 dropped');
 });

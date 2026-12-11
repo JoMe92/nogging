@@ -73,6 +73,7 @@ export function cardFacts(ticket) {
     change: typeof ticket?.change === 'string' ? plainText(ticket.change, 120) : '',
     stage,
     execution: ticket?.kind === 'execution',
+    next: ticket?.kind === 'ticket' && ticket?.next === true,
   };
 }
 
@@ -125,9 +126,23 @@ const byPriorityThenId = (a, b) =>
   (Number.isInteger(a.priority) ? a.priority : 99) - (Number.isInteger(b.priority) ? b.priority : 99)
   || String(a.id).localeCompare(String(b.id));
 
+const rankOf = (ticket) => (ticket?.kind === 'ticket' && Number.isInteger(ticket.rank) ? ticket.rank : null);
+
+/** The Board's order within a column (console-board-actions Decision 1), as `nogg api tickets`
+ * gives it: ranked human tickets by rank, then the others by priority and id. */
+export function byBoardOrder(a, b) {
+  const ra = rankOf(a);
+  const rb = rankOf(b);
+  if (ra !== null && rb !== null) return ra - rb || String(a.id).localeCompare(String(b.id));
+  if (ra !== null) return -1;
+  if (rb !== null) return 1;
+  return byPriorityThenId(a, b);
+}
+
 /**
  * The board for the tickets of `nogg api tickets` and the filters: the five status columns in
- * order (each with its cards, most urgent first; the closed column keeps the API's closed
+ * order (each with its cards in board order: ranked human tickets by rank, then the rest most
+ * urgent first; the closed column keeps the API's closed
  * window and its order), and a trailing column for any other status the API reports, so a
  * Bead is never hidden by a status the board does not know.
  * @returns {Array<{status: string, title: string, tickets: any[]}>}
@@ -137,9 +152,9 @@ export function boardColumns(tickets, filters = DEFAULT_FILTERS) {
   const known = new Set(COLUMNS.map((column) => column.status));
   const columns = COLUMNS.map(({ status, title }) => {
     const own = shown.filter((ticket) => ticket.status === status);
-    return { status, title, tickets: status === 'closed' ? own : own.sort(byPriorityThenId) };
+    return { status, title, tickets: status === 'closed' ? own : own.sort(byBoardOrder) };
   });
-  const other = shown.filter((ticket) => !known.has(ticket.status)).sort(byPriorityThenId);
+  const other = shown.filter((ticket) => !known.has(ticket.status)).sort(byBoardOrder);
   if (other.length) columns.push({ status: 'other', title: 'Other', tickets: other });
   return columns;
 }
