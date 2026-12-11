@@ -6254,6 +6254,40 @@ def console_evidence_add(args):
         message = signals.clean_excerpt(str(exc), redact, limit=300) or "nogg evidence add failed"
         return answer(error={"code": "source_error", "message": message})
     return answer(data)
+def console_attention_data(api, records, signals, now_fn):
+    """`nogg api attention` (TASK-CKP-001): what waits for the Product Owner. The ticket readers
+    are reused; the acceptance reports and local `develop` against `origin/develop` are read from
+    the canonical checkout, from local files and refs only (no fetch, no network)."""
+    import console_api_attention as attention
+    live_names = []
+    def classify_api(rec):
+        # One backend query per read, not one per record (the `sessions` verb does the same).
+        if not live_names:
+            live_names.append(tmux_sessions())
+        return classify_session_detail(rec, live_names[0])
+    base = console_ticket_sources(api, records, signals, now_fn)
+    base.classify = classify_api
+    home = ORCHESTRATOR_HOME
+    def acceptance():
+        folder = home / "docs/acceptance"
+        reports = []
+        for path in sorted(folder.glob("*.md")):
+            try:
+                reports.append({"file": path.name, "text": path.read_text(encoding="utf-8", errors="replace")[:1 << 20]})
+            except OSError:
+                continue
+        return reports
+    def sync():
+        done = subprocess.run(["git", "-C", str(home), "rev-list", "--left-right", "--count",
+                               "develop...origin/develop"],
+                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise RuntimeError("develop or origin/develop is not a local ref")
+        ahead, behind = done.stdout.split()
+        return {"ahead": int(ahead), "behind": int(behind)}
+    return attention.attention_data(attention.AttentionSources(
+        tickets=base, acceptance=acceptance, sync=sync, now=now_fn))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -6786,6 +6820,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
             print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
                                           now=now_fn), ensure_ascii=False))
             return 1
+    elif verb == "attention":
+        data = console_attention_data(api, records, signals, now_fn)
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -14747,7 +14783,7 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

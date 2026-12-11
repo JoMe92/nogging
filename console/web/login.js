@@ -1,7 +1,7 @@
 // The login view. A login link is `http://<addr>:<port>/#login=<code>`: the code rides in the
 // fragment, so it never reaches a server log or a Referer. This view reads it, removes it
 // from the address with history.replaceState before anything else happens, posts it once to
-// /api/v1/login, and opens the overview when the Console answers with a session cookie.
+// /api/v1/login, and opens the Cockpit when the Console answers with a session cookie.
 import { registerView } from './router.js';
 import { clear } from './dom.js';
 import { emptyState, errorState, loadingState } from './components.js';

@@ -105,9 +105,48 @@ There is no control socket: `nogg console login` writes the code's hash itself, 
 server deletes it on redemption. Any process running as the operator's user can read these
 files, as for the dashboard; see Security.
 
+## Cockpit
+
+The Cockpit is the Console's start page: `#/` opens it, and it answers "does anything need me?".
+The navigation is Cockpit, Overview, Board, Roadmap and Settings. The Cockpit has a submenu of its
+sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
+has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Overview moved,
+unchanged, to `#/overview`; a session's "← Overview" link goes there.
+
+**Today** (`#/cockpit`) lists everything that waits for the Product Owner under "Needs you", act-now
+items first and then watch items, oldest first, at most 100 with the total said in words. A row shows
+its level, a title that links to where it is handled (a session, a ticket, the Roadmap or the
+Cockpit), and how long it has been waiting. The kinds are:
+
+| Kind | Level | Fact |
+| --- | --- | --- |
+| `session-needs-input` | act now | a live session is waiting for input |
+| `session-blocked` | act now | a session's current signal is `blocked` |
+| `session-limit` | watch | a live session reached a usage limit (with its reset time) |
+| `plan-awaits-release` | act now | a human ticket's plan waits for release |
+| `result-awaits-review` | act now | a human ticket's result waits for review |
+| `planner-ended` | watch | a ticket's planner ended without a plan |
+| `discovery-blocking` | act now | a blocked Bead with the `discovery` label |
+| `bead-blocked` | watch | a blocked Bead without it |
+| `acceptance-unsigned` | watch | an acceptance report with an empty `Signed-off-by:` line whose change is still under `openspec/changes/` |
+| `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
+
+The list is computed on every read and stores nothing: an item disappears when its fact changes,
+and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
+in words. A source that cannot be read is named above the list ("Could not read ...") and only its
+own items are missing. The Cockpit entry of the navigation carries the number of act-now items, and
+no number at zero.
+
+The Cockpit only reads. The page asks the Console every 30 seconds while it is open (the navigation
+count uses the same read), and the Console reads `nogg api attention` at most once every 30 seconds
+from one refresher shared by every browser, only while a browser looked within the last 5 minutes.
+A failed read keeps the last good list, marked stale with its age; with no good list yet the page
+shows the error and the command to try. Every string is shown as text, and a link is followed only
+when it is a Console address of a page that exists.
+
 ## Overview
 
-The overview lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
+The overview (`#/overview`) lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
 under their Lead) and Loops, then "Not managed by Nogging" for herdr agents of this repository
 that no session record owns. A card shows the session name (a link to its detail view), a
 harness badge (Claude Code, Codex, Pi, Antigravity, or the harness's own name), model and tier,
@@ -184,7 +223,7 @@ Output, like every agent string, is shown as text.
 
 ## Settings
 
-The navigation is Overview, Board, Roadmap and Settings. Settings (`#/settings`) is read-only and
+Settings (`#/settings`) is read-only and
 has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
 sub-page is marked and Settings stays the current entry on all of them. The old address
 `#/agents` still works and shows Routing. An address such as `#/settings/nope` is "Nothing here".

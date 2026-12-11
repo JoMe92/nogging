@@ -7,6 +7,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_detail_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_evidence_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -292,3 +293,57 @@ PY
   python3 -c 'import json,sys; assert "error" in json.loads(sys.argv[1]), sys.argv[1]' "$out"
 )
 echo "ok   - nogg api tickets, ticket, roadmap: schemas, read-only bd, beads_unavailable, unknown ticket"
+# `nogg api attention` in a temporary repository with a stub `bd` (TASK-CKP-001): one valid document, a
+# blocked Bead and an unsigned report listed, every `bd` call read-only, and nothing in the repository
+# or in Beads changed. With no `origin/develop` the sync section is unavailable and the rest answers.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cattention.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin" "$work/openspec/changes/board-filters" "$work/docs/acceptance"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  printf '## Why\n\nThe board needs filters.\n' >"$work/openspec/changes/board-filters/proposal.md"
+  printf -- '- [ ] TASK-BF-001 [standard] Filters narrow the board.\n' >"$work/openspec/changes/board-filters/tasks.md"
+  printf '# Acceptance\n\nSigned-off-by:\n' >"$work/docs/acceptance/2026-12-12-board-filters.md"
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "${BEADS_DOLT_AUTO_START-unset}" "$*" >>"$STUB_LOG"
+[[ "$1" == "--readonly" && "$2" == "--sandbox" && "$3" == "list" ]] || { echo "unexpected: $*" >&2; exit 3; }
+cat "$STUB_BEADS"
+STUB
+  chmod +x "$work/bin/bd"
+  cat >"$work/beads.json" <<'JSON'
+[{"id":"SPEC-bb01","title":"A blocked Bead","status":"blocked","owner":"someone@example.org","created_by":"Some Person","labels":["discovery"]}]
+JSON
+  git init -q "$work"
+  export STUB_LOG="$work/bd.log" STUB_BEADS="$work/beads.json" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api attention)"
+  python3 - "$here" "$out" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/attention.schema.json").read_text())
+doc = json.loads(sys.argv[2])
+assert "error" not in doc, doc
+assert helpers.validate_subset(doc, schema, schema), sys.argv[2]
+data = doc["data"]
+assert [(i["kind"], i["ref"]) for i in data["items"]] == [
+    ("discovery-blocking", "SPEC-bb01"), ("acceptance-unsigned", "2026-12-12-board-filters.md")], data["items"]
+assert data["sections"]["sync"]["state"] == "unavailable" and data["sections"]["beads"]["state"] == "ok", data["sections"]
+assert "someone@example.org" not in sys.argv[2] and "Some Person" not in sys.argv[2]
+PY
+  ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name bd.log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api attention: schema, listed items, read-only bd, repository unchanged"
