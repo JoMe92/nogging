@@ -10,6 +10,7 @@ import { SWEEP_INTERVAL_MS, sweepGrants } from '../grants.js';
 import {
   ACTION_ID, ACTION_NAME, createActions, defaultHandlers, parseActionBody, sessionHash, stateAudit,
 } from '../actions.js';
+import { planHandler } from '../actions/plan.js';
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
@@ -28,8 +29,10 @@ export function actionsFor(deps) {
   if (deps.actions) return deps.actions;
   if (typeof deps.stateDir !== 'string' || !deps.stateDir || !deps.nogg) return null;
   if (!runners.has(deps)) {
+    const handlers = defaultHandlers({ nogg: deps.nogg, stateDir: deps.stateDir });
+    handlers.set('ticket.plan', planHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     runners.set(deps, createActions({
-      handlers: defaultHandlers({ nogg: deps.nogg, stateDir: deps.stateDir }),
+      handlers,
       audit: stateAudit(deps.stateDir),
     }));
   }

@@ -6106,10 +6106,10 @@ def console_ticket_command(args):
         grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
         claim = lambda: grants.claim_grant(grants_dir, args.grant, action=grants.ACTIONS[args.verb],
                                            ticket=args.ticket, plan_commit=plan_commit, now=now_fn)
-        grants.check_gate(args.verb, klass, ticket=args.ticket,
-                          record=session if klass == "session" else None,
-                          grant_id=getattr(args, "grant", None),
-                          claim=claim if args.verb in grants.GRANT_VERBS else None)
+        via = grants.check_gate(args.verb, klass, ticket=args.ticket,
+                                record=session if klass == "session" else None,
+                                grant_id=getattr(args, "grant", None),
+                                claim=claim if args.verb in grants.GRANT_VERBS else None)
     except grants.GateRefused as refused:
         return answer(error=refused.document())
     except Exception as exc:
@@ -6117,8 +6117,130 @@ def console_ticket_command(args):
         import session_signals as signals
         message = signals.clean_excerpt(str(exc), redact, limit=300) or "the ticket gate failed"
         return answer(error={"code": "source_error", "message": message})
-    # TASK-TKT-004 (plan, link) and TASK-TKT-005 (release) fill the verbs behind the gate.
-    return answer(error=grants.not_built(args.verb))
+    if args.verb == "release":
+        # TASK-TKT-005 fills the release verb behind the gate.
+        return answer(error=grants.not_built(args.verb))
+    try:
+        if args.verb == "plan":
+            data = console_ticket_plan(api, args.ticket, via, now_fn)
+        else:
+            data = console_ticket_link(args.ticket, args.change, via, session)
+    except grants.GateRefused as refused:
+        return answer(error=refused.document())
+    except Exception as exc:
+        import session_signals as signals
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or f"nogg ticket {args.verb} failed"
+        return answer(error={"code": "source_error", "message": message})
+    return answer(data)
+
+
+def _ticket_bd(*args, readonly=False, timeout=60):
+    """One `bd` call for `nogg ticket` in the canonical checkout, Dolt auto-start off."""
+    command = CFG["beads_command"]
+    command = shlex.split(command) if isinstance(command, str) else list(command)
+    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    return subprocess.run([*command, *(["--readonly", "--sandbox"] if readonly else []), *args],
+                          cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
+                          capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+
+
+def console_ticket_bead(ticket):
+    """The ticket as `bd show --json` prints it; None for an unknown id. A Beads failure is
+    `beads_unavailable`, never a guess."""
+    import console_ticket as ct
+    try:
+        done = _ticket_bd("show", ticket, "--json", readonly=True, timeout=30)
+        doc = json.loads(done.stdout or "null")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+    if done.returncode:
+        if isinstance(doc, dict) and "no issue" in str(doc.get("error", "")):
+            return None
+        raise ct.Refused("beads_unavailable", "Beads did not answer")
+    if isinstance(doc, list):
+        doc = doc[0] if len(doc) == 1 else None
+    return doc if isinstance(doc, dict) else None
+
+
+def _ticket_bd_write(ticket, *args):
+    import console_ticket as ct
+    try:
+        done = _ticket_bd("update", ticket, *args)
+    except (OSError, subprocess.TimeoutExpired):
+        raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+    if done.returncode:
+        raise ct.Refused("beads_unavailable", "Beads refused the write: "
+                         + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
+
+
+def console_ticket_plan(api, ticket, via, now_fn):
+    """`nogg ticket plan <id>` behind the gate (console-tickets Decision 7): the facts from
+    Beads, the session records and the planning lock, read only once the per-ticket plan
+    lock is held (so two calls at once launch one planner); the launch and the kickoff
+    through this checkout's own `scripts/nogg session launch|kickoff`, so routing, usage
+    admission and the kickoff delivery are theirs."""
+    import console_api_tickets as tickets
+    import console_ticket as ct
+    import session_signals as signals
+    nogg = str(ROOT / "scripts" / "nogg")
+    home = str(Path.home())
+    def scrub(text):
+        # Secrets of the environment and of known shapes, e-mail addresses and the home path.
+        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
+        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
+    def call(argv, timeout):
+        try:
+            done = subprocess.run([nogg, *argv], cwd=ORCHESTRATOR_HOME, encoding="utf-8", errors="replace",
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+                                  stdin=subprocess.DEVNULL)
+            return ct.LaunchResult(done.returncode, done.stdout or "")
+        except subprocess.TimeoutExpired:
+            return ct.LaunchResult(124, f"nogg {' '.join(argv[:2])} did not finish in {timeout} s")
+        except OSError as exc:
+            return ct.LaunchResult(127, f"nogg could not be started: {exc}")
+    def read_facts():
+        bead = console_ticket_bead(ticket)
+        # Read again under the lock: a planner another call started a moment ago is seen.
+        current = [rec for _, rec in session_records(canonical_sessions_dir())]
+        candidates = [rec for rec in current if tickets.is_planner_of(rec, ticket)
+                      and rec.get("state") in ct.LIVE_STATES]
+        alive = set()
+        if candidates:
+            # A session whose liveness is unknown counts as live: never start a second planner.
+            found, unknown = session_liveness(candidates)
+            alive = found | unknown
+        console = CFG.get("console")
+        return ct.PlanFacts(
+            ticket=ticket, bead=bead, records=current,
+            planning_lock=console_ticket_sources(api, current, signals, now_fn).planning_lock(),
+            console_config=console if isinstance(console, dict) else {}, now=now_fn(), via=via,
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive)
+    effects = ct.PlanEffects(
+        launch=lambda argv: call(argv, 200),
+        kickoff=lambda name, message: call(["session", "kickoff", name, "--message", message], 80).code == 0,
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text),
+        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket)))
+    return ct.plan_ticket(read_facts, effects, redact=scrub)
+
+
+def console_ticket_link(ticket, change, via, session):
+    """`nogg ticket link <id> --change <name>` behind the gate: the change directory is looked
+    for in the canonical checkout, and in the planner's own worktree (a planner links after
+    committing and before `plan-end`) or the operator's checkout."""
+    import console_ticket as ct
+    places = [ORCHESTRATOR_HOME]
+    if via == "planner" and isinstance(session, dict) and isinstance(session.get("working_dir"), str):
+        places.append(Path(session["working_dir"]))
+    elif via == "operator":
+        places.append(Path.cwd())
+    def exists(name):
+        return any((Path(place) / "openspec" / "changes" / name).is_dir() for place in places)
+    def labels(remove, add):
+        _ticket_bd_write(ticket, *[arg for label in remove for arg in ("--remove-label", label)], "--add-label", add)
+    facts = ct.LinkFacts(ticket=ticket, change=change, bead=console_ticket_bead(ticket), via=via,
+                         session=session.get("name") if isinstance(session, dict) else None,
+                         change_exists=exists)
+    return ct.link_ticket(facts, ct.LinkEffects(labels=labels, note=lambda text: _ticket_bd_write(ticket, "--append-notes", text)))
 def _console_api_command(verb, name=None, lines=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")

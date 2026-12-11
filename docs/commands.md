@@ -152,8 +152,21 @@ terminal, or for the Console service with a single-use grant it wrote for one co
 browser action; every agent session its ancestry proof identifies, the Orchestration Agent
 included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
 operator or the ticket's own planner. Each prints one JSON envelope like `nogg api` (exit 0
-with `data`, 1 with `error`, 2 for a usage error). Until the planning and release tasks land,
-a call that passes the gate answers `not_built`. See [Console](console.md#actions) and
+with `data`, 1 with `error`, 2 for a usage error).
+
+`plan` refuses an execution Bead (`not_a_ticket`), a closed ticket (`ticket_closed`) and a
+ticket that already has a link (`ticket_linked`). It holds a per-ticket lock while it decides
+and launches, so a second call at the same moment answers `starting` and starts nothing. When a
+planner of the ticket is live it answers with that session and starts nothing; when the planning lock is held it answers
+`planning_lock_held` with the owner and starts nothing; it never waits or forces. Otherwise it
+runs `nogg session launch --role planning --planning-id ticket-<id> --description <kebab
+title> --bead <id>` (`ticket-<id>-r<N>` after an earlier planner ended without a link;
+`--full-access` only when `console.planning_access` is `full-access`), answers a usage-gate
+denial with `usage_denied` and records nothing, kicks the planner off with `nogg session
+kickoff --message` and notes the hand-over on the ticket. `link` needs a kebab-case change
+name with a directory under `openspec/changes/` (`unknown_change` otherwise), replaces any
+earlier `nogg:change:` label and notes who linked. Until the release task lands, `release`
+answers `not_built` behind the gate. See [Console](console.md#planning-a-ticket) and
 [Security model](security-model.md#console-actions).
 
 ## usage

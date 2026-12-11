@@ -26,6 +26,7 @@ module.exports = {
     'scripts/lib/console_api_routing.py',
     'scripts/lib/console_api_tickets.py',
     'scripts/lib/console_ticket_grants.py',
+    'scripts/lib/console_ticket.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/dashboard_cache.py',

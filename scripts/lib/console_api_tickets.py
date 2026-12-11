@@ -244,7 +244,9 @@ def build_graph(beads: Any, ready: Any) -> Graph:
 
 
 def planner_prefix(identifier: str) -> str:
-    return f"ticket-{identifier.lower()}"
+    """The planning id `nogg ticket plan` gives a ticket's first planner: `ticket-` and the
+    id in kebab case (a planning id is kebab case), so `SPEC-ab12` -> `ticket-spec-ab12`."""
+    return "ticket-" + (re.sub(r"[^a-z0-9]+", "-", identifier.lower()).strip("-") or "x")
 
 
 def is_planner_of(record: dict, identifier: str) -> bool:
@@ -252,7 +254,7 @@ def is_planner_of(record: dict, identifier: str) -> bool:
     if record.get("role") != "planning" or not isinstance(planning, str):
         return False
     base = planner_prefix(identifier)
-    return planning == base or re.fullmatch(re.escape(base) + r"-r\d+", planning) is not None
+    return planning == base or re.fullmatch(re.escape(base) + r"-r[1-9][0-9]{0,3}", planning) is not None
 
 
 def _live(record: dict) -> bool:

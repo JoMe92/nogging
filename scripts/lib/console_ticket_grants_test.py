@@ -98,14 +98,16 @@ class GateTest(unittest.TestCase):
         self.refused("not_allowed", lambda: grants.check_gate("link", "unknown", ticket="SPEC-ab12", grant_id=GRANT))
 
     def test_only_the_tickets_own_planner_links(self):
-        own = {"role": "planning", "planning_id": "ticket-SPEC-ab12"}
-        retry = {"role": "planning", "planning_id": "ticket-SPEC-ab12-r2"}
+        # A planning id is kebab case, so `nogg ticket plan SPEC-ab12` launches `ticket-spec-ab12`.
+        own = {"role": "planning", "planning_id": "ticket-spec-ab12"}
+        retry = {"role": "planning", "planning_id": "ticket-spec-ab12-r2"}
         self.assertEqual(grants.check_gate("link", "session", ticket="SPEC-ab12", record=own), "planner")
         self.assertEqual(grants.check_gate("link", "session", ticket="SPEC-ab12", record=retry), "planner")
-        for record in ({"role": "planning", "planning_id": "ticket-SPEC-cd34"},
-                       {"role": "planning", "planning_id": "ticket-SPEC-ab12x"},
-                       {"role": "planning", "planning_id": "ticket-SPEC-ab12-r0"},
-                       {"role": "lead", "planning_id": "ticket-SPEC-ab12"}, None):
+        for record in ({"role": "planning", "planning_id": "ticket-spec-cd34"},
+                       {"role": "planning", "planning_id": "ticket-spec-ab12x"},
+                       {"role": "planning", "planning_id": "ticket-spec-ab12-r0"},
+                       {"role": "planning", "planning_id": "ticket-spec-ab12-r2-x"},
+                       {"role": "lead", "planning_id": "ticket-spec-ab12"}, None):
             self.refused("not_allowed", lambda: grants.check_gate("link", "session", ticket="SPEC-ab12", record=record))
 
     def test_a_malformed_ticket_id_is_refused_before_the_class(self):
