@@ -6,7 +6,8 @@
 // browser causes no process. Every string from an answer goes in as text (dom.js); the pure model
 // is settings-model.js.
 import { registerView } from '../router.js';
-import { el, clear, emptyState } from '../dom.js';
+import { el, clear } from '../dom.js';
+import { chip, emptyState, errorState, loadingState, notice, pageHeading, submenu as submenuNav, tab, table as dsTable } from '../components.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
 import { readJson } from '../ticket-read.js';
 import {
@@ -17,15 +18,17 @@ export const POLL_MS = 30_000;
 
 function badge(harness) {
   const b = harnessBadge(harness);
-  return el('span', { class: `badge badge-${b.key}` }, b.label);
+  return chip({ kind: 'agent', value: b.key, text: b.label });
 }
 
-function table(caption, headers, rows) {
-  return el('div', { class: 'table-scroll' },
-    el('table', { class: 'table' },
-      el('caption', { class: 'table-caption' }, caption),
-      el('thead', null, el('tr', null, headers.map((h) => el('th', { scope: 'col' }, h)))),
-      el('tbody', null, rows)));
+/** The shared table; `rows` are arrays of cells (a cell is text or a node), the first one a row heading when `rowHeader`. */
+const table = (caption, head, rows, rowHeader = false) => dsTable({ caption, head, rows, rowHeader });
+
+/** Where a value comes from ("table", "project, table: …"): a chip; a project override stands out. */
+function sourceChip(cell) {
+  const node = cell.source === 'project' ? chip({ kind: 'status', value: 'in_progress', text: cell.sourceText }) : chip({ kind: 'neutral', text: cell.sourceText });
+  node.setAttribute('title', cell.sourceText);
+  return node;
 }
 
 function section(id, title, ...children) {
@@ -34,10 +37,7 @@ function section(id, title, ...children) {
 
 /** The submenu: tabs on a desktop, a stacked list on a phone (settings.css); the open page is current. */
 export function submenu(page) {
-  return el('nav', { class: 'settings-menu', 'aria-label': 'Settings' },
-    SETTINGS_PAGES.map((entry) => el('a', {
-      href: entry.href, class: 'settings-tab', ...(entry.page === page ? { 'aria-current': 'page' } : {}),
-    }, entry.label)));
+  return submenuNav('Settings', SETTINGS_PAGES.map((entry) => tab({ label: entry.label, href: entry.href, current: entry.page === page })));
 }
 
 function modelsPage(data) {
@@ -45,16 +45,18 @@ function modelsPage(data) {
   return section('settings-models', 'Model and effort per tier',
     el('p', { class: 'card-facts' }, overrideSummary(data.models)),
     rows.length === 0
-      ? el('p', { class: 'group-empty' }, 'The model table is not available here. It is read from nogg models; the Console shows nothing it cannot read.')
+      ? emptyState({ title: 'No model table', text: 'The model table is not available here. It is read from nogg models; the Console shows nothing it cannot read.' })
       : table('Model and effort by harness and tier', ['Harness', ...tiers],
-        rows.map((row) => el('tr', null,
-          el('th', { scope: 'row' }, badge(row.harness)),
-          row.cells.map((cell) => (cell === null
-            ? el('td', null, '—')
-            : el('td', null,
+        rows.map((row) => [
+          badge(row.harness),
+          ...row.cells.map((cell) => (cell === null
+            ? '—'
+            : [
               el('span', { class: 'cell-model' }, cell.model ?? '—'),
               cell.effort ? el('span', { class: 'cell-effort' }, ` · ${cell.effort}`) : null,
-              el('div', null, el('span', { class: `source source-${cell.source}`, title: cell.sourceText }, cell.sourceText))))))));
+              el('div', null, sourceChip(cell)),
+            ])),
+        ]), true));
 }
 
 function routingPage(data) {
@@ -62,38 +64,30 @@ function routingPage(data) {
   const summary = fileSummary(data);
   const body = [];
   if (summary.kind === 'invalid') {
-    body.push(el('p', { class: 'routing-error', role: 'alert' }, summary.error || 'The file could not be read.'));
+    body.push(notice({ kind: 'warning', class: 'routing-error' }, summary.error || 'The file could not be read.'));
   }
   if (roles.length === 0) {
-    body.push(el('p', { class: 'group-empty' }, summary.kind === 'absent'
-      ? `No role has a routing order, so every launch uses ${data.default_harness ?? 'claude'}. An order is set in the agent routing file (agent_routing_file).`
-      : 'No role is routed. The order is set in the routing file.'));
+    body.push(emptyState({
+      title: 'No routing order',
+      text: summary.kind === 'absent'
+        ? `No role has a routing order, so every launch uses ${data.default_harness ?? 'claude'}. An order is set in the agent routing file (agent_routing_file).`
+        : 'No role is routed. The order is set in the routing file.',
+    }));
   }
   for (const { role, entries } of roles) {
     body.push(table(`Role ${role}: tried in this order`, ['#', 'Agent', 'Backend', 'Tiers', 'Models', 'Allowed', 'On unknown', 'Note'],
-      entries.map((e) => el('tr', null,
-        el('td', null, String(e.position)),
-        el('td', null, badge(e.agent)),
-        el('td', null, e.backend),
-        el('td', null, e.tiers),
-        el('td', null, e.models || '—'),
-        el('td', null, e.allow || '—'),
-        el('td', null, e.onUnknown || '—'),
-        el('td', null, e.note || '—')))));
+      entries.map((e) => [
+        String(e.position), badge(e.agent), e.backend, e.tiers, e.models || '—', e.allow || '—', e.onUnknown || '—', e.note || '—',
+      ])));
   }
   const sessions = sessionRows(data.sessions);
   return [
     section('settings-routing', 'Routing order',
       el('p', { class: summary.kind === 'invalid' ? 'freshness freshness-stale' : 'freshness' }, summary.text), body),
     section('settings-sessions', 'What each running session uses', sessions.length === 0
-      ? el('p', { class: 'group-empty' }, 'No session is running. A session appears here with the model and tier its record holds.')
+      ? emptyState({ title: 'No running session', text: 'No session is running. A session appears here with the model and tier its record holds.' })
       : table('What each running session uses', ['Session', 'Harness', 'Model', 'Tier', 'Profile'],
-        sessions.map((r) => el('tr', null,
-          el('th', { scope: 'row' }, el('a', { href: sessionHref(r.name) }, r.name)),
-          el('td', null, badge(r.harness)),
-          el('td', null, r.model),
-          el('td', null, r.tier),
-          el('td', null, r.profile))))),
+        sessions.map((r) => [el('a', { href: sessionHref(r.name) }, r.name), badge(r.harness), r.model, r.tier, r.profile]), true)),
   ];
 }
 
@@ -102,13 +96,13 @@ function defaultsPage(data, board) {
   return section('settings-defaults', 'Defaults',
     el('p', { class: 'card-facts' }, 'Read-only: what is in force and where it is set. A launch that is not routed uses the default harness and backend.'),
     table('Defaults and where each is set', ['Setting', 'In force', 'Set in'],
-      rows.map((row) => el('tr', null, el('th', { scope: 'row' }, row.label), el('td', null, row.value), el('td', null, row.where)))));
+      rows.map((row) => [row.label, row.value, row.where]), true));
 }
 
 /** The nodes of one sub-page for one answer of /api/v1/routing (and, for Defaults, of the board). */
 export function settingsNodes(page, answer, nowMs, board = null) {
   if (answer.error && !answer.data) {
-    return [emptyState({
+    return [errorState({
       title: 'The settings are not available',
       text: `${answer.error.message}. The Console tries again shortly.`,
       hint: 'nogg api routing',
@@ -128,7 +122,7 @@ registerView('settings', {
   render(container, params) {
     const page = SETTINGS_PAGES.some((entry) => entry.page === params.page) ? params.page : 'models';
     const body = el('div', { class: 'settings' });
-    container.append(el('h1', { class: 'view-title' }, 'Settings'), submenu(page), body);
+    container.append(pageHeading('Settings'), submenu(page), body);
     let answer = null;
     let board = null;
     let closed = false;
@@ -136,7 +130,7 @@ registerView('settings', {
     const paint = () => {
       if (closed) return;
       clear(body);
-      if (answer === null) body.appendChild(el('p', { class: 'freshness', role: 'status' }, 'Loading…'));
+      if (answer === null) body.appendChild(loadingState({ title: 'Loading…', text: 'Reading the settings.' }));
       else body.append(...settingsNodes(page, answer, Date.now(), board));
     };
     const load = async () => {
