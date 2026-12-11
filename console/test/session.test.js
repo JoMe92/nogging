@@ -120,8 +120,10 @@ test('the view builds no markup from agent text', () => {
 test('No input control: the view has no form or field, and its buttons only read', () => {
   const source = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'session.js'), 'utf8');
   assert.doesNotMatch(source, /'(input|textarea|select|form)'/);
-  assert.deepEqual([...source.matchAll(/el\('button'[^]*?'(Refresh|Pause|Show all)'\)/g)].map((m) => m[1]).sort(), ['Pause', 'Refresh', 'Show all']);
-  assert.equal([...source.matchAll(/el\('button'/g)].length, 3, 'Refresh, Pause and Show all, nothing else');
+  // The buttons come from the shared component (TASK-CSP-008): the same three, nothing else.
+  assert.deepEqual([...source.matchAll(/\bbutton\(\{ label: '([^']+)'/g)].map((m) => m[1]).sort(), ['Pause', 'Refresh', 'Show all']);
+  assert.equal([...source.matchAll(/\bbutton\(\{/g)].length, 3, 'Refresh, Pause and Show all, nothing else');
+  assert.doesNotMatch(source, /el\('button'/, 'no local button is built any more');
   assert.doesNotMatch(source, /method:\s*'(POST|PUT|PATCH|DELETE)'/i);
 });
 
