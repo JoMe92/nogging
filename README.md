@@ -165,6 +165,10 @@ Full access removes that restriction. Read the
   for you, act-now items first, with the system's health, and its Delivery, Discoveries,
   [Usage](docs/console.md#usage) and Release pages show pull requests and CI, pending
   discoveries, quota and tokens, and a release checklist.
+- In the Console, the [Agents](docs/console.md#agents) page lists and counts every session as
+  `running`, `idle` or `ended`; the Roadmap draws the [order of work](docs/console.md#the-order-of-work), which you
+  [change](docs/console.md#changing-the-order) by drag or a Move menu; and the
+  [Graph](docs/console.md#graph) maps every Bead and replays its history.
 - The Console's [Board](docs/console.md#board) and [Roadmap](docs/console.md#roadmap) show every
   Bead as a ticket and every change with its progress. From a [ticket](docs/console.md#ticket)
   you [hand it to a planner](docs/console.md#planning-a-ticket),

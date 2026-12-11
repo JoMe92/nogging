@@ -42,6 +42,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Console Cockpit](console.md#cockpit) | The Console's read-only start page: what needs you, the system's health, delivery, discoveries, [usage](console.md#usage) and release readiness |
 | [Console tickets](console.md#board) | The Board, Roadmap and ticket view: hand a ticket to a planner, release its plan to Leads and see their results |
 | [Console board actions](console.md#creating-a-ticket) | [Create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets on the Board; [accept or reject](console.md#accepting-a-result) a result and [send it back](console.md#sending-a-result-back) |
+| [Console agents, order and graph](console.md#agents) | The [Agents](console.md#agents) page with one session state, the Roadmap's [order of work](console.md#the-order-of-work) and [how to change it](console.md#changing-the-order), and the [Graph](console.md#graph) of every Bead and its history |
 | [Model selection](model-selection.md) | Choose a model and effort level for a session |
 | [Agent identities](agent-identities.md) | Configure GitHub identities for agent personas |
 
@@ -62,7 +63,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Configuration](https://jome92.github.io/nogging/configuration/) | Configuration keys and defaults |
 | [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |
-| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap`, `evidence` and the Cockpit's `attention`, `health`, `usage`, `delivery`, `discoveries` and `release` |
+| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap`, `graph`, `evidence` and the Cockpit's `attention`, `health`, `usage`, `delivery`, `discoveries` and `release` |
 | [Console design system](console-design-system.md) | The Console's tokens, shared components and states, and the `#/design` reference page |
 
 ## Project & maintainers

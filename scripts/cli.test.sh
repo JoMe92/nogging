@@ -643,6 +643,22 @@ NODE
     done
     check "package.json files lists the manifest helpers" \
       node -e "const f=require('$root/package.json').files; process.exit(['bin/lib/manifest-store.js','bin/lib/baselines.js'].every(p=>f.includes(p))?0:1)"
+    # Every scripts/lib Python module that the installed nogg or an installed module imports is
+    # installed too: a missing one breaks its `nogg api` verb only in a target repository.
+    missing=$(python3 - "$root/scripts/lib" "$packrepo/scripts" <<'PY'
+import pathlib, re, sys
+src, installed = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+ours = {p.stem for p in src.glob("*.py") if "test" not in p.stem}
+missing = set()
+for path in [installed / "nogg", *(installed / "lib").glob("*.py")]:
+    for name in re.findall(r"^\s*(?:from|import)\s+([a-z_]+)", path.read_text(errors="replace"), re.M):
+        if name in ours and not (installed / "lib" / f"{name}.py").is_file():
+            missing.add(name)
+print(" ".join(sorted(missing)), end="")
+PY
+)
+    check "packed install has every scripts/lib module its nogg imports${missing:+ (missing: $missing)}" \
+      [ -z "$missing" ]
 
     # --- manifest + preservation workflow from the packed install ----------
     manifest="$packrepo/.nogging/installed-manifest.json"
@@ -660,6 +676,33 @@ NODE
       version_doc=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg api version 2>&1) || version_doc=
       check "the installed Console names the version of the install record" \
         python3 -c "import json,sys; d=json.loads(sys.argv[1])['data']; sys.exit(0 if d['nogging_version']=='$expected_version' else 1)" "$version_doc"
+      # The Graph's read (console-flow-and-graph TASK-CFG-006): the packed `nogg api graph` answers
+      # from a stub `bd` that logs every call, with the graph, its layout and no person in it.
+      mkdir -p "$work/packbd"
+      cat >"$work/packbd/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$PACK_BD_LOG"
+args=("$@")
+[[ "${args[0]}" == "--readonly" ]] && args=("${args[@]:2}")
+[[ "${args[0]}" == "list" ]] || exit 3
+cat <<'JSON'
+[{"id":"SPEC-pk01","title":"First step","status":"closed","owner":"someone@example.org","created_at":"2026-12-01T08:00:00Z","closed_at":"2026-12-02T08:00:00Z","labels":["openspec:change:packed-graph","openspec:task:TASK-PKG-001"]},
+ {"id":"SPEC-pk02","title":"Second step","status":"open","created_at":"2026-12-03T08:00:00Z","labels":["openspec:change:packed-graph","openspec:task:TASK-PKG-002"],"dependencies":[{"issue_id":"SPEC-pk02","depends_on_id":"SPEC-pk01","type":"blocks"}]}]
+JSON
+STUB
+      chmod +x "$work/packbd/bd"
+      con_env+=(PATH="$work/packbd:$PATH" PACK_BD_LOG="$work/packbd.log")
+      graph_doc=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg api graph 2>&1) || graph_doc=
+      check "the installed nogg api graph answers the graph and its layout with no person" \
+        python3 -c "
+import json, sys
+doc = json.loads(sys.argv[1]); data = doc['data']
+assert sorted(n['id'] for n in data['nodes']) == ['SPEC-pk01', 'SPEC-pk02'], data['nodes']
+assert data['edges'] == [{'from': 'SPEC-pk01', 'to': 'SPEC-pk02', 'type': 'blocks'}], data['edges']
+assert [c['id'] for c in data['clusters']] == ['change:packed-graph'], data['clusters']
+assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" "$graph_doc"
+      check "the installed nogg api graph reads bd read-only" \
+        bash -c '[ -s "$1" ] && ! grep -qv -e "^--readonly --sandbox list " "$1"' _ "$work/packbd.log"
       mkfifo "$work/console.out"
       (cd "$packrepo" && exec "${con_env[@]}" ./scripts/nogg console --port 0 >"$work/console.out" 2>"$work/console.err" </dev/null) &
       console_pid=$!
@@ -704,6 +747,22 @@ for (const verb of ['attention', 'health', 'usage', 'delivery', 'discoveries', '
   if (answer.status !== 401) throw new Error(`GET /api/v1/${verb} without a cookie answered ${answer.status}`);
 }
 NODE
+      # #/agents and #/graph: the packed shell serves both views and the Graph's model, its router
+      # maps both addresses (and the old #/overview) to them, and the graph's data needs a login.
+      check "the installed Console serves #/agents and #/graph" \
+        node --input-type=module -e "
+          const [base, web] = process.argv.slice(1);
+          const { parseRoute, NAV } = await import(web + '/router.js');
+          for (const asset of ['/views/agents.js', '/views/graph.js', '/graph-model.js', '/router.js']) {
+            const res = await fetch(new URL(asset, base));
+            if (res.status !== 200) throw new Error(asset + ' ' + res.status);
+          }
+          const views = ['#/agents', '#/overview', '#/graph'].map((hash) => parseRoute(hash).view);
+          if (views.join() !== 'agents,agents,graph') throw new Error(views.join());
+          if (!['Agents', 'Graph'].every((label) => NAV.some((entry) => entry.label === label))) throw new Error('nav');
+          const graph = await fetch(new URL('/api/v1/graph', base));
+          if (graph.status !== 401) throw new Error('graph ' + graph.status);" \
+        "$con_url" "file://$packrepo/console/web"
       kill -TERM "$console_pid" 2>/dev/null || true
       wait "$console_pid" 2>/dev/null || true
       exec 3<&-
