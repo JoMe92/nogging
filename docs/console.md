@@ -443,7 +443,10 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
   recorded and the message says so: press again once a Lead ends), `not_planned`,
   `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
 
-Only execution Beads of the change get a Lead. The dialog says when a newer plan reached
+Only a Bead of a task in the change's `tasks.md` gets a Lead; a Bead that merely carries the
+change's label waits as *not a task of the plan* (see [Security
+model](security-model.md#launching-leads-from-the-console)). A ready Bead whose earlier Lead has
+ended counts as free and gets a new Lead, and the dialog of a later wave says so. The dialog says when a newer plan reached
 `develop` since the last release, because confirming then releases the new plan. The cap
 counts every live Lead session of the checkout, whoever launched it, and a Lead counts as live
 unless its backend proves it gone. A Lead started by hand at a terminal is counted but not held

@@ -173,13 +173,15 @@ commit that touched `openspec/changes/<change>`; a `--plan-commit` that is not t
 answers `plan_changed` and records and starts nothing. On the first release, or when the plan
 commit changed since the last one, it writes the `nogg_release` metadata (time, plan commit,
 `console` or `operator`) and a note; a later call for the same commit records nothing. Then,
-for each ready execution Bead of the change that no live Lead holds, in task order and while the live
+for each ready Bead of a task in the change's `tasks.md` on `develop` that no live Lead holds,
+in task order and while the live
 Lead sessions of the checkout stay under `console.max_leads`, it runs `nogg session launch
 --role lead --bead <bead>` (`--full-access` only when `console.lead_access` is `full-access`)
 and `nogg session kickoff <name> --message` with the default Bead kickoff plus one sentence
 naming the ticket. One Bead's launch failure or usage denial is reported for that Bead and the
 others go on. The answer lists the `launched` sessions, the `skipped` Beads with a reason
-(`held`, `no_room`, `usage_denied`, `launch_failed`, `launch_uncertain`, `out_of_time`) and the
+(`not_mapped`, `held`, `no_room`, `usage_denied`, `launch_failed`, `launch_uncertain`,
+`out_of_time`) and the
 `room` left; when the cap is already full it answers `lead_cap_reached` with the waiting Beads
 (saying when the release itself was recorded). A `max_leads` outside 1 to 5 is refused with
 `bad_config`. A Lead counts as live unless its backend proves it gone, so a failed tmux query
