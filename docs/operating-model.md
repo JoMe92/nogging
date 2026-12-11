@@ -262,6 +262,27 @@ why it is fast. The steps:
 readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for
 it and never write for it.
 
+### When a fast-lane Bead outgrows its limits
+
+The limits count production files and changed production lines from the
+branch's merge point with `develop`, plus what is staged. A test file (the path
+rule of the test-integrity check) does not count, so a bug fix and its
+reproducing test fit. Three places apply the same measurement:
+
+- **The commit hook** refuses a commit whose `[<bead-id>]` token names a
+  fast-lane Bead over a limit. Where `bd` cannot be reached it warns and allows
+  the commit.
+- **`nogg test commit` and `nogg test bead`** print the same finding for a
+  fast-lane Bead; they keep their own exit code.
+- **`task-done`** refuses to finish a fast-lane Bead over a limit. This is the
+  backstop, because this repository's hooks path does not run the Nogging hooks.
+
+Each prints `needs-spec`, the counts, the limit and the Lead's next steps: stop
+implementing; add the labels `needs-spec` and `discovery` to the Bead with a
+prose note saying what grew; set the Bead `blocked`; signal
+`./scripts/nogg session signal blocked "needs-spec"`. A planning session then
+triages the task again as lite or full. CI does not repeat the check.
+
 ## Orchestration
 
 The **Orchestration Agent** is a third session persona, above the Planning Agent
@@ -346,12 +367,12 @@ the classification; the safeguard is visibility — `tier=` in `session list` an
 the reason in the notes. A Lead Agent launching an out-of-process specialist
 may pass `--tier` too, but is not required to.
 
-A Product Owner effort preference is recorded as a project `tier_overrides`
-entry through tracked work: file a `routine` Bead naming the exact key and
-value, and a Lead applies it and runs `scripts/nogg models check`. The
+A Product Owner model or effort preference is recorded the same way, as a project
+`tier_overrides` entry through tracked work: file a `routine` Bead naming the exact
+key and value, and a Lead applies it and runs `scripts/nogg models check`. The
 orchestrator edits neither the table nor `.nogging/config.json`, and never
 replaces `--tier` with a standing `--model`/`--effort` pair. Precedence is
-explicit `--effort` > `tier_overrides` > table. Until the override has landed,
+explicit `--model` or `--effort` > `tier_overrides` > table. Until the override has landed,
 `--tier <tier> --effort <level>` on explicit Product Owner instruction is the
 interim form and keeps `tier=<tier>`.
 

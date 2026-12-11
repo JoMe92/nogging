@@ -81,6 +81,19 @@ class RoutingViewTests(unittest.TestCase):
         self.assertEqual(data["models"]["claude"]["complex"]["table_effort"], "xhigh")
         self.assertEqual(data["models"]["codex"]["complex"]["effort_source"], "table")
 
+    def test_model_override_is_reported_with_its_source(self):
+        data = build(entries=[
+            {"agent": "claude", "tier": "standard", "model": "claude-sonnet-5-5", "model_source": "project",
+             "table_model": "claude-opus-5-5", "effort": "high", "effort_source": "table", "table_effort": "high"},
+            {"agent": "codex", "tier": "standard", "model": "sol", "model_source": "table", "table_model": None,
+             "effort": "low", "effort_source": "table", "table_effort": "low"}])
+        cell = data["models"]["claude"]["standard"]
+        self.assertEqual((cell["model"], cell["model_source"], cell["table_model"]),
+                         ("claude-sonnet-5-5", "project", "claude-opus-5-5"))
+        plain = data["models"]["codex"]["standard"]
+        self.assertEqual(plain["model_source"], "table")
+        self.assertNotIn("table_model", plain)
+
     def test_missing_model_table_leaves_the_rest(self):
         data = build(entries=None)
         self.assertEqual(data["models"], {})

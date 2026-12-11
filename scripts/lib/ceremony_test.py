@@ -7,8 +7,9 @@ change adaptive-ceremony.
 import unittest
 
 from ceremony import (DEFAULTS, MODES, acceptance_criteria, acceptance_text, effective_lane,
-                      fast_branch_slug, fast_kickoff, is_fast_bead, one_line, parse,
-                      quick_refusal, rules_lane, triage, triage_line, trigger_words)
+                      escalation, fast_branch_slug, fast_kickoff, is_fast_bead, measure,
+                      one_line, parse, quick_refusal, rules_lane, triage, triage_line,
+                      trigger_words)
 
 
 class ParseTest(unittest.TestCase):
@@ -232,3 +233,44 @@ class FastLaneTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class EscalationTest(unittest.TestCase):
+    NOT_TEST = staticmethod(lambda path: path.startswith("tests/"))
+
+    def numstat(self, *rows):
+        return "".join(f"{a}\t{d}\t{path}\0" for a, d, path in rows)
+
+    def test_tests_do_not_count(self):
+        paths, lines = measure(self.numstat((5, 1, "a.py"), (90, 0, "tests/a_test.py"),
+                                            (40, 0, "tests/b_test.py")), self.NOT_TEST)
+        self.assertEqual((paths, lines), (["a.py"], 6))
+        self.assertIsNone(escalation("SPEC-x", paths, lines, 2, 200))
+
+    def test_binary_files_are_files_with_no_lines(self):
+        self.assertEqual(measure("-\t-\timg.png\0", self.NOT_TEST), (["img.png"], 0))
+
+    def test_file_limit_at_two_and_three(self):
+        two = measure(self.numstat((1, 0, "a"), (1, 0, "b")), self.NOT_TEST)
+        three = measure(self.numstat((1, 0, "a"), (1, 0, "b"), (1, 0, "c")), self.NOT_TEST)
+        self.assertIsNone(escalation("SPEC-x", *two, 2, 200))
+        text = escalation("SPEC-x", *three, 2, 200)
+        self.assertIn("3 production files (a, b, c), limit 2", text)
+        self.assertNotIn("changed production lines", text)
+
+    def test_line_limit(self):
+        self.assertIsNone(escalation("SPEC-x", ["a"], 200, 2, 200))
+        text = escalation("SPEC-x", ["a"], 201, 2, 200)
+        self.assertIn("201 changed production lines, limit 200", text)
+        self.assertNotIn("production files", text)
+
+    def test_both_limits_are_named(self):
+        text = escalation("SPEC-x", ["a", "b", "c"], 500, 2, 200)
+        self.assertIn("3 production files", text)
+        self.assertIn("500 changed production lines", text)
+
+    def test_the_refusal_names_the_steps(self):
+        text = escalation("SPEC-x", ["a", "b", "c"], 3, 2, 200)
+        for needle in ("needs-spec", "discovery", "--status blocked",
+                       'session signal blocked "needs-spec"', "Stop implementing"):
+            self.assertIn(needle, text)

@@ -229,6 +229,22 @@ print(dt.datetime.fromtimestamp(row["rate_limits"]["five_hour"]["resets_at"], dt
 ' "$XDG_CACHE_HOME/nogging/usage/claude.json")
 said "quota-all: names the earliest retry" "retry after $retry"
 
+# --- a project model override at launch -------------------------------------
+new_root
+patch_config 'cfg["tier_overrides"] = {"standard": {"claude": {"model": "claude-opus-5-5"}}}'
+launched model-override --agent claude --tier standard --full-access
+has "model override: the override reaches the runtime" "claude-opus-5-5"
+expect "model override: tier model source" selection_tier_model_source '"project"'
+expect "model override: effort stays the table's" selection_tier_effort_source '"table"'
+new_root
+patch_config 'cfg["tier_overrides"] = {"standard": {"claude": {"model": "claude-opus-5-5"}}}'
+launched model-explicit --agent claude --tier standard --model claude-haiku-5-5 --full-access
+has "explicit model: wins over the override" "claude-haiku-5-5"
+expect "explicit model: requested model" requested_model '"claude-haiku-5-5"'
+new_root
+launched model-table --agent claude --tier standard --full-access
+expect "no override: tier model source is the table" selection_tier_model_source '"table"'
+
 # --- unrouted ----------------------------------------------------------------
 new_root
 launched unrouted --agent codex --full-access
