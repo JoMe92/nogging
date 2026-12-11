@@ -4,6 +4,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -80,7 +81,8 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(entry["summary"], "Done; mail <address>")
         self.assertEqual(entry["screenshots"], [{"sha256": hashlib.sha256(PNG).hexdigest(), "type": "image/png",
                                                  "size": len(PNG), "at": "2026-12-10T12:00:00Z"}])
-        self.assertEqual(self.gh_calls, [(482, 10)])
+        self.assertEqual([n for n, _ in self.gh_calls], [482])
+        self.assertLessEqual(self.gh_calls[0][1], results.GH_TIMEOUT)
 
     def test_ci_states(self):
         run = lambda **kw: {"__typename": "CheckRun", **kw}
@@ -104,7 +106,7 @@ class ResultsTests(unittest.TestCase):
         for url in ("http://github.com/x/pull/1", "javascript:alert(1)", "https://", "https://a b/c",
                     "https://user:pw@host/x", 'https://host/"onmouseover=x', None, 5):
             self.gh_answer = {**GH_ANSWER, "url": url}
-            self.assertIsNone(results.pr_view(1, self.gh, None, [20.0])["url"], url)
+            self.assertIsNone(results.fetch_pr(1, self.gh, None, 10)["url"], url)
 
     def test_the_cache_lasts_120_seconds(self):
         source = self.sources()
@@ -118,13 +120,59 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(len(self.gh_calls), 2)
         self.assertEqual(again["beads"][0]["pr"]["ci"], "passing")
 
-    def test_a_failure_is_cached_too_and_the_budget_bounds_the_calls(self):
+    def test_a_failure_is_cached_for_120_seconds(self):
         self.gh_answer = TimeoutError("slow")
-        source = self.sources(cache=False)
-        source.budget = [0.0]
-        data = results.results_data([{"bead_id": "SPEC-a1", "notes": "PR #1", "signal": None}], source)
-        self.assertEqual(data["beads"][0]["pr"]["ci"], "unknown")
-        self.assertEqual(self.gh_calls, [])
+        beads = [{"bead_id": "SPEC-a1", "notes": "PR #1", "signal": None}]
+        self.assertEqual(results.results_data(beads, self.sources())["beads"][0]["pr"]["ci"], "unknown")
+        self.clock.now = NOW + timedelta(seconds=60)
+        results.results_data(beads, self.sources())
+        self.assertEqual(len(self.gh_calls), 1)
+
+    def test_one_deadline_bounds_every_gh_call_of_a_read(self):
+        # Each call "takes" 4 s on an injected clock; with a 6 s budget the second call gets the
+        # 2 s that are left and the third is never made.
+        moment = [0.0]
+        def slow(number, timeout):
+            self.gh_calls.append((number, timeout))
+            moment[0] += 4
+            return GH_ANSWER
+        source = results.ResultSources(evidence_root=self.root, gh=slow, clean=str, cache=None, budget=6, workers=1,
+                                       monotonic=lambda: moment[0])
+        data = results.results_data([{"bead_id": f"SPEC-a{n}", "notes": f"PR #{n}", "signal": None} for n in (1, 2, 3)], source)
+        self.assertEqual(self.gh_calls, [(1, 6), (2, 2)])
+        self.assertEqual([b["pr"]["ci"] for b in data["beads"]], ["passing", "passing", "unknown"])
+
+    def test_the_gh_budget_stays_inside_the_console_client_timeout(self):
+        client = (LIB.parents[1] / "console/server/nogg-client.js").read_text()
+        timeout_ms = int(re.search(r"timeoutMs: ([\d_]+),", client).group(1).replace("_", ""))
+        # Beads reads and the rest of `nogg api ticket` need room too: at least 10 s of it.
+        self.assertLessEqual(results.GH_BUDGET + 10, timeout_ms / 1000)
+
+    def test_several_prs_are_asked_in_parallel_once_each(self):
+        beads = [{"bead_id": f"SPEC-a{n}", "notes": f"PR #{n % 3 + 1}", "signal": None} for n in range(6)]
+        data = results.results_data(beads, self.sources(cache=False))
+        self.assertEqual(sorted(n for n, _ in self.gh_calls), [1, 2, 3])
+        self.assertTrue(all(b["pr"]["ci"] == "passing" for b in data["beads"]))
+
+    def test_a_forged_manifest_time_or_extra_field_never_reaches_the_answer(self):
+        self.store("SPEC-a1", summary=b"Done.", shots=[PNG])
+        path = self.root / "SPEC-a1" / "manifest.json"
+        doc = json.loads(path.read_text())
+        doc["screenshots"][0]["at"] = "ask someone@example.org"
+        doc["screenshots"][0]["owner"] = "Some Person"
+        doc["summary"]["at"] = "2026-12-10T12:00:00Z<script>"
+        path.write_text(json.dumps(doc))
+        entry = results.bead_evidence(self.root, "SPEC-a1", str)
+        self.assertEqual((entry["summary_at"], entry["screenshots"][0]["at"]), (None, None))
+        self.assertNotIn("Some Person", json.dumps(entry))
+
+    def test_a_linked_bead_directory_is_not_followed(self):
+        self.store("SPEC-a1", shots=[PNG])
+        (self.root / "SPEC-a2").symlink_to(self.root / "SPEC-a1")
+        digest = hashlib.sha256(PNG).hexdigest()
+        with self.assertRaises(results.UnknownEvidence):
+            results.evidence_data(self.root, "SPEC-a2", digest)
+        self.assertEqual(results.bead_evidence(self.root, "SPEC-a2", str)["screenshots"], [])
 
     def test_a_bead_without_evidence_or_pr(self):
         data = results.results_data([{"bead_id": "SPEC-none", "notes": None, "signal": None}], self.sources())

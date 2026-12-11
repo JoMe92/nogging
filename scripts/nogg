@@ -6064,8 +6064,9 @@ def console_ticket_results(now_fn):
             raise RuntimeError("gh pr view failed")
         return json.loads(done.stdout[:1 << 20] or "null")
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    cache = results.PrCache(Path(base) / "nogging" / "console-pr" / re.sub(r"[^A-Za-z0-9_.-]", "-", repo_slug()),
-                            now=now_fn)
+    # Keyed by the canonical checkout's real path, so two checkouts never share PR answers.
+    key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
+    cache = results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
             evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache))
@@ -6091,9 +6092,15 @@ def console_evidence_add(args):
         session, refusal, proof_failed = console_caller_facts(records)
         klass = api.caller_class(None if proof_failed else session, refusal,
                                  orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
+        def known(bead):
+            import console_ticket as ct
+            try:
+                return console_ticket_bead(bead) is not None
+            except ct.Refused:
+                return None   # Beads did not answer: store anyway, the note will say it failed
         data = evidence.add_evidence(caller_class=klass, record=session if klass == "session" else None,
                                      bead=args.bead, summary=args.summary_file, screenshots=args.screenshot,
-                                     root=console_evidence_root(), now=now_fn, note=note)
+                                     root=console_evidence_root(), now=now_fn, note=note, known=known)
     except evidence.Refused as refused:
         return answer(error=refused.document())
     except Exception as exc:
@@ -14191,6 +14198,8 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
                                                   "tickets", "ticket", "roadmap", "evidence"):
+        sys.exit(2)
+    if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)

@@ -95,6 +95,42 @@ class EvidenceTests(unittest.TestCase):
         self.assert_refused("bad_evidence", shots=[self.file("extra.png", PNG + b"extra")])
         self.assertEqual(self.stored(), before)
 
+    def test_too_many_screenshots_are_refused_before_any_is_read(self):
+        read = []
+        paths = [f"/nowhere/{i}.png" for i in range(ev.SHOT_COUNT + 1)]
+        with self.assertRaises(ev.Refused):
+            ev.add_evidence(caller_class="operator", record=None, bead="SPEC-x1", summary=None, screenshots=paths,
+                            root=self.root, now=lambda: NOW, note=self.notes.append,
+                            read=lambda path, limit: read.append(path) or PNG)
+        self.assertEqual(read, [])
+        self.assertFalse(self.root.exists())
+
+    def test_a_count_refusal_creates_no_directory(self):
+        shots = [self.file(f"{i}.png", PNG + bytes([i])) for i in range(ev.SHOT_COUNT)]
+        self.add(bead="SPEC-full", shots=shots, klass="operator", record=None)
+        extra = self.file("extra.png", PNG + b"extra")
+        self.assert_refused("bad_evidence", bead="SPEC-full", shots=[extra], klass="operator", record=None)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["SPEC-full"])
+
+    def test_an_unknown_bead_is_refused_and_an_outage_is_not(self):
+        summary = self.file("s.md", b"x")
+        with self.assertRaises(ev.Refused) as caught:
+            ev.add_evidence(caller_class="operator", record=None, bead="SPEC-typo", summary=summary, screenshots=[],
+                            root=self.root, now=lambda: NOW, note=self.notes.append, known=lambda bead: False)
+        self.assertEqual(caught.exception.code, "unknown_bead")
+        self.assertFalse(self.root.exists())
+        result = ev.add_evidence(caller_class="operator", record=None, bead="SPEC-x1", summary=summary, screenshots=[],
+                                 root=self.root, now=lambda: NOW, note=self.notes.append, known=lambda bead: None)
+        self.assertTrue(result["summary"])
+
+    def test_a_linked_bead_directory_is_never_written_through(self):
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir(mode=0o700)
+        self.root.mkdir(parents=True, mode=0o700)
+        (self.root / "SPEC-x1").symlink_to(elsewhere)
+        self.assert_refused("store_error", summary=self.file("s.md", b"x"))
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
     def test_another_lead_cannot_add_evidence(self):
         summary = self.file("s.md", b"Done.")
         self.assert_refused("not_allowed", bead="SPEC-x2", summary=summary)

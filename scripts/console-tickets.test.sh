@@ -144,6 +144,7 @@ printf '%s\n' "$*" >>"$STUB_LOG"
 [[ "$1" == --readonly ]] && shift 2
 case "$1" in
   update) ;;
+  show) [[ "$2" == SPEC-x1 ]] && printf '[{"id":"SPEC-x1","status":"in_progress"}]\n' || { echo '{"error":"no issue found"}'; exit 1; } ;;
   list) printf '%s\n' '[{"id":"SPEC-ab12","title":"A ticket","status":"open","labels":["nogg:change:board-filters"]},
     {"id":"SPEC-x1","title":"TASK-BF-001","status":"in_progress","notes":"PR #482 open",
      "labels":["openspec:change:board-filters","openspec:task:TASK-BF-001"]}]' ;;

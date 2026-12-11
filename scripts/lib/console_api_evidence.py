@@ -12,6 +12,7 @@ still are the image type and size the manifest says.
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -21,6 +22,7 @@ from pathlib import Path
 import re
 import secrets
 import stat as stat_module
+import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -29,8 +31,11 @@ import console_ticket_evidence as store
 PR_REF = re.compile(r"\bPR #(\d{1,7})\b")
 CACHE_SECONDS = 120
 GH_TIMEOUT = 10
-# All `gh` calls of one ticket read together never take longer than this; later ones are `unknown`.
-GH_BUDGET = 20
+# All `gh` calls of one ticket read finish within this many seconds, run at most GH_WORKERS at a
+# time; a call that would start after it is `unknown`. It stays well inside the Console client's
+# 20 s timeout for `nogg api ticket`, so a slow or absent network never fails the ticket.
+GH_BUDGET = 6
+GH_WORKERS = 4
 URL_LIMIT = 300
 CI_STATES = ("passing", "failing", "pending", "none", "unknown")
 PR_STATES = ("open", "merged", "closed", "draft", "unknown")
@@ -153,65 +158,64 @@ class PrCache:
             pass   # a cache that cannot be written only costs another `gh` call
 
 
-def pr_view(number: int, gh: Callable[[int, float], Any], cache: PrCache | None, budget: list[float]) -> dict[str, Any]:
-    """The PR entry of `number`: from the cache, else one `gh` call within the remaining budget.
-    `gh(number, timeout)` returns `gh pr view --json`'s document and raises on any failure; a
-    failure is `unknown`, cached like an answer so a missing `gh` costs one call per 120 s."""
+def fetch_pr(number: int, gh: Callable[[int, float], Any], cache: PrCache | None, timeout: float) -> dict[str, Any]:
+    """One PR entry: from the cache, else one `gh` call with `timeout`. `gh(number, timeout)`
+    returns `gh pr view --json`'s document and raises on any failure; a failure is `unknown`,
+    cached like an answer so a missing `gh` costs one call per 120 s. With no time left nothing
+    is called and nothing is cached."""
     cached = cache.get(number) if cache else None
     if cached is not None:
         return cached
-    timeout = min(GH_TIMEOUT, budget[0])
     if timeout <= 0:
         return pr_entry(number, None)
-    started = datetime.now(timezone.utc)
     try:
-        entry = pr_entry(number, gh(number, timeout))
+        entry = pr_entry(number, gh(number, min(GH_TIMEOUT, timeout)))
     except Exception:
         entry = pr_entry(number, None)
-    budget[0] -= (datetime.now(timezone.utc) - started).total_seconds()
     if cache:
         cache.put(number, entry)
     return entry
 
 
+def fetch_prs(numbers: list[int], gh: Callable[[int, float], Any], cache: PrCache | None, *,
+              budget: float = GH_BUDGET, workers: int = GH_WORKERS,
+              monotonic: Callable[[], float] = time.monotonic) -> dict[int, dict[str, Any]]:
+    """The entries of several PRs, each asked once, at most `workers` at a time, every call
+    bounded by the time left of one shared deadline."""
+    unique = sorted(set(numbers))
+    if not unique:
+        return {}
+    deadline = monotonic() + budget
+    def one(number: int) -> dict[str, Any]:
+        return fetch_pr(number, gh, cache, deadline - monotonic())
+    if workers <= 1 or len(unique) == 1:
+        return {number: one(number) for number in unique}
+    with ThreadPoolExecutor(max_workers=min(workers, len(unique))) as pool:
+        return dict(zip(unique, pool.map(one, unique)))
+
+
 # --- evidence on disk -----------------------------------------------------------------------
-
-def _read_file(folder: Path, name: str, limit: int) -> bytes | None:
-    try:
-        fd = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
-        return None
-    try:
-        if not stat_module.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        data, left = [], limit + 1
-        while left > 0:
-            chunk = os.read(fd, min(left, 1 << 20))
-            if not chunk:
-                break
-            data.append(chunk)
-            left -= len(chunk)
-        return b"".join(data)
-    finally:
-        os.close(fd)
-
 
 def bead_evidence(root: Path, bead: str, clean: Callable[[str], str | None]) -> dict[str, Any]:
     """The summary (scrubbed) and the screenshot list of one Bead; empty when it has none."""
+    none = {"summary": None, "summary_at": None, "screenshots": []}
     try:
-        folder = store.bead_dir(root, bead)
+        folder = store.open_bead(root, bead)
     except store.Refused:
-        return {"summary": None, "summary_at": None, "screenshots": []}
-    manifest = store.read_manifest(folder)
-    summary, summary_at = None, None
-    entry = manifest["summary"]
-    if entry:
-        raw = _read_file(folder, f"{entry['sha256']}.txt", store.SUMMARY_LIMIT)
-        if raw is not None and len(raw) <= store.SUMMARY_LIMIT:
-            summary = clean(raw.decode("utf-8", "replace"))
-            summary_at = entry.get("at") if isinstance(entry.get("at"), str) else None
-    shots = [{"sha256": s["sha256"], "type": s["type"], "size": s["size"],
-              "at": s.get("at") if isinstance(s.get("at"), str) else None} for s in manifest["screenshots"]]
+        return none
+    if folder is None:
+        return none
+    try:
+        manifest = store.read_manifest(folder)
+        summary, summary_at = None, None
+        entry = manifest["summary"]
+        if entry:
+            raw = store.read_file(folder, f"{entry['sha256']}.txt", store.SUMMARY_LIMIT)
+            if raw is not None and len(raw) <= store.SUMMARY_LIMIT:
+                summary, summary_at = clean(raw.decode("utf-8", "replace")), entry["at"]
+    finally:
+        os.close(folder)
+    shots = [{"sha256": s["sha256"], "type": s["type"], "size": s["size"], "at": s["at"]} for s in manifest["screenshots"]]
     return {"summary": summary, "summary_at": summary_at, "screenshots": shots}
 
 
@@ -221,19 +225,24 @@ class ResultSources:
     gh: Callable[[int, float], Any]
     clean: Callable[[str], str | None]
     cache: PrCache | None = None
-    budget: list = field(default_factory=lambda: [float(GH_BUDGET)])
+    budget: float = GH_BUDGET
+    workers: int = GH_WORKERS
+    monotonic: Callable[[], float] = field(default=time.monotonic)
 
 
 def results_data(beads: list[dict[str, Any]], src: ResultSources) -> dict[str, Any]:
     """The `results` section: per Bead of the change (`bead_id`, `notes`, `signal`), its PR
     with URL, state and CI state, its summary and its screenshots. Never raises for `gh`."""
-    out = []
+    wanted = []
     for item in beads:
         bead_id = item.get("bead_id")
-        if not isinstance(bead_id, str) or not store.BEAD_ID.fullmatch(bead_id):
-            continue
-        number = pr_number(item.get("signal"), item.get("notes"))
-        entry = {"bead_id": bead_id, "pr": pr_view(number, src.gh, src.cache, src.budget) if number else None}
+        if isinstance(bead_id, str) and store.BEAD_ID.fullmatch(bead_id):
+            wanted.append((bead_id, pr_number(item.get("signal"), item.get("notes"))))
+    prs = fetch_prs([n for _, n in wanted if n], src.gh, src.cache, budget=src.budget, workers=src.workers,
+                    monotonic=src.monotonic)
+    out = []
+    for bead_id, number in wanted:
+        entry = {"bead_id": bead_id, "pr": prs.get(number) if number else None}
         entry.update(bead_evidence(src.evidence_root, bead_id, src.clean))
         out.append(entry)
     return {"beads": out}
@@ -246,11 +255,19 @@ def evidence_data(root: Path, bead: Any, sha256: Any) -> dict[str, Any]:
         raise UnknownEvidence("malformed Bead id")
     if not isinstance(sha256, str) or not store.SHA256.fullmatch(sha256):
         raise UnknownEvidence("malformed hash")
-    folder = store.bead_dir(root, bead)
-    listed = next((s for s in store.read_manifest(folder)["screenshots"] if s["sha256"] == sha256), None)
-    if listed is None:
-        raise UnknownEvidence("not listed")
-    data = _read_file(folder, f"{sha256}.{store.EXTENSIONS[listed['type']]}", store.SHOT_LIMIT)
+    try:
+        folder = store.open_bead(root, bead)
+    except store.Refused:
+        raise UnknownEvidence("the evidence directory is not a plain directory") from None
+    if folder is None:
+        raise UnknownEvidence("no evidence")
+    try:
+        listed = next((s for s in store.read_manifest(folder)["screenshots"] if s["sha256"] == sha256), None)
+        if listed is None:
+            raise UnknownEvidence("not listed")
+        data = store.read_file(folder, f"{sha256}.{store.EXTENSIONS[listed['type']]}", store.SHOT_LIMIT)
+    finally:
+        os.close(folder)
     if data is None or len(data) > store.SHOT_LIMIT or store.sniff(data) != listed["type"] \
             or hashlib.sha256(data).hexdigest() != sha256:
         raise UnknownEvidence("the file no longer checks out")
