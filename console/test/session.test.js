@@ -12,6 +12,7 @@ import { ROUTES } from '../server/routes/index.js';
 import sessionRoute from '../server/routes/session.js';
 import { parseRoute } from '../web/router.js';
 import { detailFields, outputBlock } from '../web/views/session.js';
+import { atBottom, collapseLifecycle, describeTime, nextScrollTop, signalSummary, statusText } from '../web/format.js';
 import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
 
 const EXAMPLES = join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples');
@@ -42,12 +43,67 @@ test('the detail page is reachable by its own address', () => {
 
 test('the detail lists the fields it has and skips the rest', () => {
   const session = example('session').data.session;
-  const fields = Object.fromEntries(detailFields({ ...session, ended_at: null }, NOW).map((f) => [f.label, f.value]));
+  const fields = Object.fromEntries(detailFields({ ...session, ended_at: null }, NOW, 'UTC').map((f) => [f.label, f.value]));
   assert.equal(fields.Role, 'lead');
   assert.equal(fields.Backend, 'tmux');
   assert.equal(fields.Work, 'SPEC-abc');
-  assert.match(fields.Started, /^2026-12-08T10:00:00Z \(2 h ago\)$/);
+  assert.equal(fields.Started, '10:00:00 (2 h ago)');
   assert.ok(!('Ended' in fields) && !('Exit reason' in fields) && !('Specialist of' in fields));
+});
+
+test('Times are readable: local time, the date on another day, the age and the full value', () => {
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  assert.deepEqual(describeTime('2026-12-08T11:55:00Z', now, 'UTC'), { text: '11:55:00', age: '5 min ago', full: '2026-12-08T11:55:00Z' });
+  assert.equal(describeTime('2026-12-08T11:55:00Z', now, 'Europe/Berlin').text, '12:55:00', 'the reader\'s zone, not UTC');
+  assert.equal(describeTime('2026-12-07T09:30:00Z', now, 'UTC').text, '2026-12-07 09:30:00', 'the date when it is not today');
+  assert.equal(describeTime('2026-12-08T11:59:59Z', now, 'UTC').age, 'just now');
+  assert.equal(describeTime('2026-12-06T12:00:00Z', now, 'UTC').age, '2 d ago');
+  assert.equal(describeTime('soon', now, 'UTC'), null);
+  assert.equal(describeTime(null, now, 'UTC'), null);
+  const midnight = Date.parse('2026-12-09T00:10:00Z');
+  assert.equal(describeTime('2026-12-08T23:30:00Z', midnight, 'UTC').text, '2026-12-08 23:30:00', 'yesterday in UTC');
+  assert.equal(describeTime('2026-12-08T23:30:00Z', midnight, 'Europe/Berlin').text, '00:30:00', 'today is the reader\'s day');
+});
+
+test('The lifecycle collapses equal neighbours and keeps the last 20 lines', () => {
+  const step = (state, minute) => ({ state, at: `2026-12-08T10:${String(minute).padStart(2, '0')}:00Z` });
+  const collapsed = collapseLifecycle([step('started', 0), step('working', 1), step('working', 2), step('working', 3), step('idle', 4), step('working', 5)]);
+  assert.deepEqual(collapsed.lines.map((l) => [l.state, l.count]), [['started', 1], ['working', 3], ['idle', 1], ['working', 1]]);
+  assert.deepEqual([collapsed.lines[1].first, collapsed.lines[1].last], ['2026-12-08T10:01:00Z', '2026-12-08T10:03:00Z']);
+  assert.equal(collapsed.hidden, 0);
+  const long = Array.from({ length: 30 }, (_, i) => step(i % 2 ? 'idle' : 'working', i));
+  const cut = collapseLifecycle(long);
+  assert.equal(cut.lines.length, 20);
+  assert.equal(cut.hidden, 10);
+  assert.equal(cut.lines.at(-1).first, long.at(-1).at, 'the newest line stays');
+  const all = collapseLifecycle(long, { showAll: true });
+  assert.equal(all.lines.length, 30);
+  assert.equal(all.hidden, 0);
+  assert.deepEqual(collapseLifecycle(null), { lines: [], hidden: 0 });
+});
+
+test('The reader keeps their place: the end follows only a reader at the end', () => {
+  const pane = { scrollTop: 600, clientHeight: 400, scrollHeight: 1000 };
+  assert.equal(atBottom(pane), true);
+  assert.equal(atBottom({ ...pane, scrollTop: 200 }), false);
+  assert.equal(atBottom({ ...pane, scrollTop: 598 }), true, 'a pixel or two of slack');
+  const grown = { scrollHeight: 1400, clientHeight: 400 };
+  assert.equal(nextScrollTop({ first: true, wasAtBottom: false, scrollTop: 0, ...grown }), 1000, 'the first read starts at the end');
+  assert.equal(nextScrollTop({ first: false, wasAtBottom: true, scrollTop: 600, ...grown }), 1000, 'at the end: follow');
+  assert.equal(nextScrollTop({ first: false, wasAtBottom: false, scrollTop: 200, ...grown }), 200, 'scrolled up: stay');
+  assert.equal(nextScrollTop({ first: false, wasAtBottom: false, scrollTop: 900, scrollHeight: 500, clientHeight: 400 }), 100, 'never past the end');
+});
+
+test('An old signal does not head the page', () => {
+  const session = { ...example('session').data.session, status: 'working', status_source: 'event' };
+  const data = { session, latest_signal: { event: 'blocked', timestamp: '2026-12-08T10:00:00Z', excerpt: 'waiting' }, signal_is_current: false };
+  assert.equal(statusText(session), 'Working · event', 'the headline is the live state alone');
+  const summary = signalSummary(data, NOW, 'UTC');
+  assert.equal(summary.before, true);
+  assert.equal(summary.time.text, '10:00:00');
+  assert.equal(summary.time.age, '2 h ago');
+  assert.equal(signalSummary({ ...data, signal_is_current: true }, NOW, 'UTC').before, false);
+  assert.equal(signalSummary({ session, latest_signal: null, signal_is_current: false }, NOW), null);
 });
 
 test('output is one block of text, and an empty output says so', () => {
@@ -61,10 +117,11 @@ test('the view builds no markup from agent text', () => {
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
 });
 
-test('No input control: the view has no form, field or button but Refresh', () => {
+test('No input control: the view has no form or field, and its buttons only read', () => {
   const source = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'session.js'), 'utf8');
   assert.doesNotMatch(source, /'(input|textarea|select|form)'/);
-  assert.deepEqual([...source.matchAll(/el\('button'/g)].length, 1);
+  assert.deepEqual([...source.matchAll(/el\('button'[^]*?'(Refresh|Pause|Show all)'\)/g)].map((m) => m[1]).sort(), ['Pause', 'Refresh', 'Show all']);
+  assert.equal([...source.matchAll(/el\('button'/g)].length, 3, 'Refresh, Pause and Show all, nothing else');
   assert.doesNotMatch(source, /method:\s*'(POST|PUT|PATCH|DELETE)'/i);
 });
 

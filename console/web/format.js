@@ -144,3 +144,161 @@ function isSpecialist(session) {
 export function isEmpty(data) {
   return groupSessions(data).every((group) => group.count === 0) && !(data?.unmanaged?.length > 0);
 }
+
+// ---- The session page (TASK-CSP-004): times, lifecycle lines and the output pane. Pure. ----
+
+const clockParts = (ms, timeZone) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(ms)).map((part) => [part.type, part.value]));
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}:${parts.second}` };
+};
+
+/**
+ * A time as the reader should see it: the local clock `HH:MM:SS`, with the date in front when
+ * it is not today, the age ("5 min ago", "just now") and the full value for `datetime` and
+ * `title`. `null` when the value cannot be read, so the caller shows the raw text instead.
+ * @param {string | null | undefined} iso
+ * @param {number} nowMs
+ * @param {string} [timeZone] an IANA zone; the browser's own when omitted
+ * @returns {{text: string, age: string, full: string} | null}
+ */
+export function describeTime(iso, nowMs, timeZone) {
+  const at = Date.parse(iso ?? '');
+  if (Number.isNaN(at)) return null;
+  const then = clockParts(at, timeZone);
+  const today = clockParts(nowMs, timeZone).date;
+  const age = formatAge(iso, nowMs);
+  return {
+    text: then.date === today ? then.time : `${then.date} ${then.time}`,
+    age: age === '' ? '' : age === 'now' ? 'just now' : `${age} ago`,
+    full: String(iso),
+  };
+}
+
+export const LIFECYCLE_LINES = 20;
+
+/**
+ * The lifecycle as lines: consecutive equal states collapse into one line with a count and the
+ * first and last time, oldest first. Unless `showAll`, only the last `max` lines stay and
+ * `hidden` says how many older lines were cut.
+ * @param {Array<{state: string, at: string}> | null | undefined} history
+ * @param {{showAll?: boolean, max?: number}} [options]
+ * @returns {{lines: Array<{state: string, count: number, first: string, last: string}>, hidden: number}}
+ */
+export function collapseLifecycle(history, { showAll = false, max = LIFECYCLE_LINES } = {}) {
+  const lines = [];
+  for (const step of Array.isArray(history) ? history : []) {
+    if (!step || typeof step.state !== 'string') continue;
+    const line = lines[lines.length - 1];
+    if (line && line.state === step.state) {
+      line.count += 1;
+      line.last = step.at;
+    } else {
+      lines.push({ state: step.state, count: 1, first: step.at, last: step.at });
+    }
+  }
+  if (showAll || lines.length <= max) return { lines, hidden: 0 };
+  return { lines: lines.slice(-max), hidden: lines.length - max };
+}
+
+/** True when a scrolling pane shows its end, within `slack` pixels. */
+export function atBottom({ scrollTop, clientHeight, scrollHeight }, slack = 4) {
+  return scrollHeight - (scrollTop + clientHeight) <= slack;
+}
+
+/**
+ * Where the output pane scrolls to after new text is in: to the end on the first read and
+ * when the reader was at the end, otherwise where the reader was (clamped to the new height).
+ * @param {{first: boolean, wasAtBottom: boolean, scrollTop: number, scrollHeight: number, clientHeight: number}} state
+ * @returns {number}
+ */
+export function nextScrollTop({ first, wasAtBottom, scrollTop, scrollHeight, clientHeight }) {
+  const end = Math.max(0, scrollHeight - clientHeight);
+  return first || wasAtBottom ? end : Math.min(scrollTop, end);
+}
+
+/**
+ * What the "Latest signal" block says. A signal older than the live evidence is marked
+ * (`before`) and never heads the page: the headline is the live status alone.
+ * @param {{latest_signal?: any, signal_is_current?: boolean} | null | undefined} data
+ * @param {number} nowMs
+ * @param {string} [timeZone]
+ * @returns {{event: string, time: ReturnType<typeof describeTime>, raw: string, before: boolean, excerpt: string | null} | null}
+ */
+export function signalSummary(data, nowMs, timeZone) {
+  const signal = data?.latest_signal;
+  if (!signal || typeof signal.event !== 'string') return null;
+  return {
+    event: signal.event, time: describeTime(signal.timestamp, nowMs, timeZone), raw: String(signal.timestamp ?? ''),
+    before: data.signal_is_current === false, excerpt: signal.excerpt || null,
+  };
+}
+
+export const REFRESH_MS = 10000;
+
+/**
+ * The session page's refresh schedule. While the session is active and not paused, `read` runs
+ * every `intervalMs`, but never while the page is hidden or a read is still running. It stops
+ * once `isActive()` is false after a read; `refresh()` reads now whatever the state, and
+ * re-arms the schedule when the session is active and not paused. No DOM and no real clock.
+ * @param {{read: () => Promise<unknown>, isActive: () => boolean, isVisible?: () => boolean,
+ *   intervalMs?: number, timers?: {setInterval: Function, clearInterval: Function}}} options
+ */
+export function createRefresher({ read, isActive, isVisible = () => true, intervalMs = REFRESH_MS, timers = globalThis }) {
+  let timer = null;
+  let inFlight = false;
+  let paused = false;
+  let closed = false;
+  const running = () => !closed && !paused && isActive();
+  const disarm = () => {
+    if (timer !== null) timers.clearInterval(timer);
+    timer = null;
+  };
+  const arm = () => {
+    if (timer === null && running()) timer = timers.setInterval(tick, intervalMs);
+  };
+  async function run() {
+    if (inFlight || closed) return false;
+    inFlight = true;
+    try {
+      await read();
+    } catch {
+      // the caller's read reports its own failure
+    } finally {
+      inFlight = false;
+    }
+    if (!running()) disarm();
+    return true;
+  }
+  function tick() {
+    if (!running()) {
+      disarm();
+      return Promise.resolve(false);
+    }
+    return isVisible() ? run() : Promise.resolve(false);
+  }
+  return {
+    start: arm,
+    tick,
+    async refresh() {
+      const did = await run();
+      arm();
+      return did;
+    },
+    pause() {
+      paused = true;
+      disarm();
+    },
+    resume() {
+      paused = false;
+      arm();
+    },
+    isPaused: () => paused,
+    stop() {
+      closed = true;
+      disarm();
+    },
+  };
+}

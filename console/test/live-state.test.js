@@ -7,6 +7,7 @@ import {
   SILENCE_MS, applyChange, backoffDelay, bannerVisible, fromSnapshot, liveAnswer,
 } from '../web/live-state.js';
 import { createLiveClient } from '../web/live.js';
+import { createRefresher } from '../web/format.js';
 import { manualClock } from './helpers/clock.js';
 
 const entry = (name, fields = {}) => ({ name, group: 'execution', status: 'working', ...fields });
@@ -184,4 +185,90 @@ test('a stream the server closed is opened again after a backoff, and the backof
   client.stop();
   await time.advance(60_000);
   assert.equal(FakeEventSource.all.length, 4, 'a stopped client opens nothing');
+});
+
+// ---- the session page's refresh schedule (TASK-CSP-004) ----
+
+function refresherHarness({ active = true, visible = true, slow = false } = {}) {
+  const clock = manualClock();
+  const state = { active, visible, reads: 0, release: null };
+  const refresher = createRefresher({
+    read: () => {
+      state.reads += 1;
+      return slow ? new Promise((resolve) => { state.release = resolve; }) : Promise.resolve();
+    },
+    isActive: () => state.active, isVisible: () => state.visible, timers: clock.timers,
+  });
+  return { clock, state, refresher };
+}
+
+test('A running session refreshes itself every 10 s', async () => {
+  const { clock, state, refresher } = refresherHarness();
+  await refresher.refresh();
+  assert.equal(state.reads, 1);
+  await clock.advance(9000);
+  assert.equal(state.reads, 1, 'not before the interval');
+  await clock.advance(1000);
+  assert.equal(state.reads, 2);
+  await clock.advance(20000);
+  assert.equal(state.reads, 4);
+  refresher.stop();
+  assert.equal(clock.pending(), 0);
+});
+
+test('A paused session does not refresh, and Refresh still reads', async () => {
+  const { clock, state, refresher } = refresherHarness();
+  await refresher.refresh();
+  refresher.pause();
+  await clock.advance(60000);
+  assert.equal(state.reads, 1);
+  await refresher.refresh();
+  assert.equal(state.reads, 2, 'Refresh reads now');
+  await clock.advance(60000);
+  assert.equal(state.reads, 2, 'and does not restart the schedule while paused');
+  refresher.resume();
+  await clock.advance(10000);
+  assert.equal(state.reads, 3);
+});
+
+test('An ended session stops refreshing, and Refresh reads it once more', async () => {
+  const { clock, state, refresher } = refresherHarness();
+  await refresher.refresh();
+  state.active = false;
+  await clock.advance(10000);
+  assert.equal(state.reads, 1, 'no read once the session is not active');
+  assert.equal(clock.pending(), 0, 'and nothing stays scheduled');
+  await refresher.refresh();
+  assert.equal(state.reads, 2);
+  await clock.advance(60000);
+  assert.equal(state.reads, 2);
+  state.active = true;
+  await refresher.refresh();
+  await clock.advance(10000);
+  assert.equal(state.reads, 4, 'a session that runs again is read again');
+});
+
+test('A hidden page does not refresh, and reads again once visible', async () => {
+  const { clock, state, refresher } = refresherHarness();
+  await refresher.refresh();
+  state.visible = false;
+  await clock.advance(40000);
+  assert.equal(state.reads, 1);
+  state.visible = true;
+  await refresher.tick();
+  assert.equal(state.reads, 2);
+});
+
+test('At most one read is in flight', async () => {
+  const { clock, state, refresher } = refresherHarness({ slow: true });
+  const first = refresher.refresh();
+  await clock.advance(50000);
+  assert.equal(state.reads, 1, 'the ticks wait for the read that is running');
+  assert.equal(await refresher.refresh(), false, 'so does a press of Refresh');
+  assert.equal(state.reads, 1);
+  state.release();
+  await first;
+  await clock.advance(10000);
+  assert.equal(state.reads, 2);
+  state.release();
 });
