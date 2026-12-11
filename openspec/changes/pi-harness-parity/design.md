@@ -70,7 +70,7 @@ question (`OQ`).
 | --- | --- | --- | --- | --- |
 | `openspec/` write boundary | `PreToolUse` hook plus a per-session `Edit/Write(openspec/**)` deny, plus the mount fence | Read-only root where the build has it, the mount fence, `pre-commit` | Guard `tool_call` on `write`/`edit` (role, lock, sentinel), plus the mount fence; `NOGG_OPENSPEC_FENCE` is agent-neutral | Parity; nothing to build. |
 | Command floor | `FLOOR_DENY` merged into `permissions.deny` (fork bomb not expressible) | `.codex/rules/nogging.rules` execpolicy | Guard regexes, broader than the floor | Parity. MCP tools are outside the guard: PIH-001 (MCP off where Claude/Codex are restricted). |
-| Restricted / trusted / full-access | `restricted.json` denies push, remote, Dolt sync, `gh`, `git config`, `chmod -R`, `curl`, `wget`, `WebFetch`; `trusted` bypasses prompts | OS sandbox: workspace-write, network off when restricted, approval policy | `.pi.toml` holds only provider and model; restricted equals trusted except the prompt; `session capabilities` says push "yes" when restricted | **Gap.** PIH-001: the guard enforces Claude's restricted denies by authority (Decision 2). An OS sandbox is OQ1. |
+| Restricted / trusted / full-access | `restricted.json` denies push, remote, Dolt sync, `gh`, `git config`, `chmod -R`, `curl`, `wget`, `WebFetch`; `trusted` bypasses prompts | OS sandbox: workspace-write, network off when restricted, approval policy | `.pi.toml` holds only provider and model; restricted equals trusted except the prompt; `session capabilities` says push "yes" when restricted | **Gap.** PIH-001: the guard enforces Claude's restricted denies by authority (Decision 2). No OS sandbox: decided no (OQ1, Decision 20). |
 | Read-only launch (`--read-only`) | `--permission-mode plan` | Read-only sandbox | Flag silently dropped; the record says read-only anyway | **Bug.** PIH-001: read-only tool allowlist plus a guard deny. |
 | Restricted loop sessions | `LOOP_DENY` | `--no-commands` plus read-only | Nothing | **Gap.** PIH-001: read-only tools, MCP off. |
 | SessionStart Beads priming | `SessionStart` hook runs `bd prime --hook-json`, also after compaction | `.codex/hooks.json` runs `bd codex-hook` on SessionStart and compaction | Nothing | **Gap.** PIH-002: context extension (Decision 3). |
@@ -85,15 +85,16 @@ question (`OQ`).
 | Out-of-process specialist instructions | n/a (in process) | The role label only; no roster text reaches the session | The role label only | **Gap.** PIH-007 for Pi. Codex is a recorded follow-up. |
 | Exact resume | `--session-id` on a cold start, `--resume <id>` | `codex resume <thread>` from the recorded thread | Refused; no Pi session ID recorded; `--continue`/`--resume` silently dropped by the wrapper | **Gap.** PIH-003 with Pi's `--session-id` (Decision 4). |
 | Model, effort, tier | Table, `--effort`, `tier_overrides`, routing efforts | Same; effort as `model_reasoning_effort` | `--provider`/`--model` only; `--effort` refused; no table entries; `--tier` only through a routed Pi entry; `--thinking` never used | **Gap.** PIH-004 (Decision 5); the values are OQ2. |
+| Provider and model range | Anthropic models only | OpenAI models only | Any provider Pi supports, but Nogging selects none beyond a profile's fixed provider; in practice Z.ai GLM only | **Gap** (Product Owner decision of 2026-12-11). PIH-011: provider rows, an ordered fallback by credential readiness, a doctor credential check (Decision 19). |
 | Token accounting | Transcript adapter | Rollout adapter | `unsupported_runtime`, although the session file has per-message usage | **Gap.** PIH-005 (Decision 6). |
 | Quota / usage gate | Statusline cache | Rollout rate limits | Z.ai snapshot and probe only; the glm-usage footer still rejects the real `CREDIT_LIMIT` response (SPEC-ykda) | Z.ai is enough for this host; PIH-005 fixes the footer. Other providers stay unknown (Non-goal). |
 | Statusline / footer | Opt-in usage statusline | None | glm-usage footer (opt-in) | Parity. |
 | MCP | Operator MCP servers load; Nogging uses none | Restricted loops refuse an enabled MCP server | Built-in MCP loads from `.pi/mcp.json` and the personal config; the wrapper never passes `--no-mcp`; MCP tool names bypass the guard's matchers | **Gap.** PIH-001: `--no-mcp` for restricted, read-only and loop sessions; trusted keeps the operator's MCP like Claude (OQ5). |
 | Web fetch | `WebFetch` (denied when restricted) | Not wired | None; `curl`/`wget` are floored | **Gap.** PIH-008: opt-in `web_fetch` for trusted sessions (Decision 9). |
 | Web search | `WebSearch` (a hosted Anthropic service) | `web_search` exists, not wired | None | OQ3: no provider without an account and key; not in this change. |
-| OS sandbox (network, filesystem) | None beyond the mount fence | bwrap/Landlock sandbox per command | None; `bwrap` is not installed on the delivery host | OQ1: not in this change. Restricted Pi reaches Claude's level (denies plus fence), not Codex's. |
-| Remote Control / phone | `--remote-control` (orchestrator only) | Not found (Happier is planned in `dual-runtime-orchestrator`) | Not found | Non-goal; the Console is the agent-neutral phone view. |
-| Orchestrator role | Only allowed runtime | Refused; `dual-runtime-orchestrator` plans it | Refused | OQ4: follow-up after `dual-runtime-orchestrator`. |
+| OS sandbox (network, filesystem) | None beyond the mount fence | bwrap/Landlock sandbox per command | None; `bwrap` is not installed on the delivery host | **Decided: none** (Product Owner, 2026-12-11; OQ1, Decision 20). Restricted Pi reaches Claude's level (denies plus fence), not Codex's, and the docs say so. |
+| Remote Control / phone | `--remote-control` (orchestrator only) | Not found (Happier is planned in `dual-runtime-orchestrator`) | Not found | Not in this change. `pi-primary-runtime` gives a Pi Orchestration Agent its phone channel through the Console. |
+| Orchestrator role | Only allowed runtime | Refused; `dual-runtime-orchestrator` plans it | Refused | Planned in `pi-primary-runtime` (TASK-PPR-004 to 008), after `dual-runtime-orchestrator` (OQ4, decided). |
 | Planning session | Supported, write guard | Needs an explicit profile (sandbox reaches no Dolt) | Supported; the launch warning wrongly promises approval prompts | PIH-001 fixes the warning text. No other gap. |
 | Console / API | Models and usage rows | Models and usage rows | Usage row only; no models row; settings requests refuse Pi | PIH-004 adds the models row. Settings requests for Pi are a follow-up (`console-settings-and-polish` owns that code). |
 | Doctor | Hook and settings checks | Binary, prompt link, Stop hook, sandbox | Binary and guard only; no lifecycle, Node 22.19, Pi version or provider-readiness check; the specified untrusted-guard NOTE is unwired (`pi_project_trusted` has no caller) | **Gap.** PIH-009 (Decision 10). |
@@ -102,8 +103,11 @@ question (`OQ`).
 
 **Goals:**
 
-- Every row marked "Gap" or "Bug" above is closed by a task, or answered by an open question
-  with a recommendation.
+- Every row marked "Gap" or "Bug" above is closed by a task, or answered by a decided open
+  question.
+- A Pi session can run the models of any provider Pi supports, Anthropic Claude and OpenAI
+  Codex/GPT included, as soon as the Product Owner has registered that provider's credentials
+  in Pi; Z.ai GLM stays the default until then (Decision 19).
 - A Pi Lead can run a whole Bead under Nogging, and a Pi planner a whole planning session, with
   the same evidence and controls as a Claude or Codex session: restricted authority,
   read-only, priming, resume, tiers, token accounting, verified kickoff, in-process
@@ -114,15 +118,17 @@ question (`OQ`).
 
 **Non-Goals:**
 
-- An OS-level network or filesystem sandbox for Pi (OQ1).
-- A Pi Orchestration Agent, Remote Control or keep-warm for Pi (OQ4).
+- An OS-level network or filesystem sandbox for Pi: decided no, with no follow-up change
+  (OQ1, Decision 20).
+- A Pi Orchestration Agent in this change: `pi-primary-runtime` plans it after
+  `dual-runtime-orchestrator` (OQ4). Keep-warm for Pi stays as session wake decides it.
 - Web search (OQ3).
 - Quota observation for Pi providers other than Z.ai.
 - Console settings requests for Pi.
 - Codex out-of-process specialist instructions.
 - Any feature in dispatch, loops, session wake or Antigravity. PIH-001's loop row only
   narrows a Pi loop session's authority at launch; the loop scheduler is untouched.
-- Porting `/orchestrate` to Pi.
+- Porting `/orchestrate` to Pi here; `pi-primary-runtime` does it with the Pi orchestrator.
 
 ## Decisions
 
@@ -469,8 +475,8 @@ matching Claude's restricted `WebFetch` deny. This repository enables it in its 
 - the Node that runs `pi` is older than 22.19.0;
 - `pi` is older than 1.4.0;
 - the lifecycle, context or specialists extension is missing;
-- `pi auth check --provider <p>` is not `ready` for the provider in use (the profile provider,
-  else `defaultProvider`). This check runs bounded at 10 s and never prints a key.
+- a provider credential that is not ready: this check is Decision 19's, which runs it for every
+  provider a Pi tier may use instead of only the provider in use (PIH-011 owns it).
 
 The specified untrusted-guard NOTE (`pi-onboarding`) has no caller today. It is restored
 through the currently unused `pi_project_trusted` helper, which reads Pi's `trust.json`
@@ -497,7 +503,9 @@ These files are shared:
 | Pi branch of `scripts/session-launch` | 001, 002, 003, 004, 007 |
 | The guard | 001, 007 |
 | The lifecycle extension | 006, then 003 (the session file in the readiness marker) |
-| The session record and launch | 001, 003, 004 |
+| The session record and launch | 001, 003, 004, 011 |
+| The model-selection table, `tier_overrides` and routing validation for Pi | 004, then 011 |
+| Pi checks in `doctor` | 011 (provider credentials), then 009 (the rest) |
 
 Each edit is small and local, and the dependency edges below order the overlapping ones. A Lead
 rebases onto `develop` with `nogg worktree rebase` and keeps both sides.
@@ -511,7 +519,9 @@ A needed edit to another task's file outside these edges is a discovery, not an 
 
 PIH-010 runs once on the delivery host:
 
-- real `pi` 1.4.0 or newer, the real Z.ai provider;
+- real `pi` 1.4.0 or newer, the real Z.ai provider, and the Anthropic or OpenAI provider only
+  if the Product Owner has registered its credentials by then (otherwise those steps are
+  recorded as skipped with the reason);
 - a disposable packed scratch consumer and a private tmux socket;
 - never the fleet socket, the canonical planning lock or the Orchestration Agent.
 
@@ -643,19 +653,114 @@ Verified facts:
   review is tied to a concrete Git state.
 - The child is started with `--no-extensions` and the guard snapshot of Decision 13.
 
+### Product Owner decisions of 2026-12-11 (planning session `pi-po-decisions`)
+
+The Product Owner answered this design's open questions on 2026-12-11, before any task of this
+change was claimed. Decisions 19 and 20 take precedence over earlier text where they differ;
+the affected task lines say so.
+
+1. No OS sandbox for Pi: bubblewrap and micro-VM are dropped (OQ1, Decision 20).
+2. Pi shall be able to use all models, Anthropic Claude and OpenAI Codex/GPT included, through
+   Pi's own providers, not only Z.ai GLM. The Product Owner still registers the provider
+   access; the plan works as soon as the credentials exist, with GLM as the default until then
+   (Decision 19).
+3. Pi shall become available as the Orchestration Agent, sequenced after
+   `dual-runtime-orchestrator` (OQ4; planned in `pi-primary-runtime`).
+4. Roles: Lead and specialist go Pi-first; planning follows after the comparison report of
+   `pi-primary-runtime` (its OQ3, recommendation accepted).
+
+Facts checked on the delivery host against Pi 1.4.0 for Decision 19:
+
+- Pi's bundled catalog lists `claude-opus-5-5` and `claude-sonnet-5-5` under the provider
+  `anthropic`, `gpt-6-luna` and `gpt-6.1-sol` under `openai-codex` (and `openai`), and
+  `glm-5.3-flash` and `glm-5.3` under `zai`.
+- `pi auth check --provider <p>` prints `ready`, `not_ready` or `invalid` and exits 0, 1 or 2.
+  It emits a credential only with `--credentials`, and refreshes an expired OAuth credential
+  unless `--no-refresh` is given. On the delivery host today `zai` is `ready`; `anthropic` and
+  `openai-codex` are `not_ready`.
+- Pi takes a credential from its `auth.json` (written by `/login`, for an API key or a
+  subscription sign-in) or from the provider's environment variable, in that order after a
+  runtime `--api-key`.
+
+### Decision 19: Pi runs any provider's models; GLM stays the default until credentials exist
+
+- **Provider rows.** Each Pi tier entry of the model-selection table keeps its default row
+  `{provider, model, effort}` (OQ2, provider `zai`) and gains `providers`: further rows keyed by
+  Pi provider ID. The shipped rows mirror the native runtimes' rows of the same tier:
+
+  | Tier | `zai` (default) | `anthropic` | `openai-codex` |
+  | --- | --- | --- | --- |
+  | `routine` | `glm-5.3-flash`, `low` | `claude-sonnet-5-5`, `low` | `gpt-6-luna`, `low` |
+  | `standard` | `glm-5.3-flash`, `medium` | `claude-sonnet-5-5`, `high` | `gpt-6-luna`, `medium` |
+  | `complex` | `glm-5.3`, `high` | `claude-opus-5-5`, `xhigh` | `gpt-6.1-sol`, `low` |
+
+  PIH-011 confirms every model ID offline against Pi's bundled catalog; a missing ID is a
+  blocking discovery.
+- **Any provider.** `tier_overrides.<tier>.pi.rows.<provider>` adds or replaces a row `{model,
+  effort}` for any provider ID Pi knows, so a provider without a shipped row (for example
+  `openai` with an API key, or OpenRouter) needs no table change.
+- **Order.** `tier_overrides.<tier>.pi.providers` is an ordered list of provider IDs for that
+  tier, each with a row. A listed provider without a row is refused by `models check`, `validate`
+  and a launch before any side effect. `tier_overrides.<tier>.pi.effort` applies to the chosen
+  row; a plain `model` override is accepted only when one provider is listed or none is.
+  Without an order, only the default row is used, with no credential check: today's launches do
+  not change.
+- **The walk.** With two or more providers listed, a Pi `--tier` launch, a routed Pi entry and
+  the Pi orchestrator's model selection check each provider in order with `pi auth check
+  --provider <p>`: bounded to 10 s, never with `--credentials`, refresh allowed as Pi itself
+  would at start. The first `ready` provider is used. The others are recorded as skipped with
+  their state: `not_ready`, `invalid`, or `unknown` for a timeout or an unrecognised answer.
+  The launch line and the record name the provider in effect and its source (`table`, `project`,
+  `routing` or `launch`). When no listed provider is ready the launch refuses before side
+  effects, naming each provider, its state and the fix (`/login <provider>` in Pi, or the
+  provider's key variable), never a value.
+- **Explicit model.** `--model <provider>/<model>` for Pi sets both and skips the walk; a bare
+  `--model` keeps the resolved provider. A routed Pi entry's `models` and `allow` items may name
+  `provider`; `provider` is refused for every other agent.
+- **Doctor.** For every provider a Pi tier may use (the default rows, a project order and rows,
+  routed Pi entries), `doctor` runs `pi auth check --provider <p> --no-refresh`, bounded to
+  10 s, and prints a NOTE, never a failure, for one that is not `ready`: the provider, its state,
+  the tiers that fall back meanwhile, and the fix. No credential ever appears in its output. This
+  replaces Decision 10's single provider-in-use check.
+- **Visibility.** `nogg models --agent pi` prints per tier the order, each row and the provider a
+  launch would use now, with its readiness. The `nogg api` models answer carries the rows and
+  the order, without a readiness probe.
+- **Usage.** Token accounting already records the provider per entry (Decision 6). `nogg usage
+  --agent pi` keeps reading Z.ai only; for another provider the answer is `unknown`, never
+  borrowed from the Claude or Codex readers.
+- **This repository.** PIH-011 sets this repository's tracked order from OQ6's recommendation,
+  so the switch happens by itself once the Product Owner registers a credential. Until then
+  every launch falls back to `zai` and says so. Nogging ships no order to consumers.
+- **Credentials.** Nogging never stores, prints or passes a credential. Registering a provider
+  is the Product Owner's step in Pi (`/login <provider>` or the key variable).
+
+### Decision 20: No OS sandbox for Pi, and the consequence is stated
+
+- No bubblewrap, micro-VM, container or other OS boundary is built for Pi, now or in a planned
+  follow-up. Restricted Pi stays at Claude's restricted level: the command floor, the guard's
+  restricted denies, the `openspec/` write boundary, the mount fence and the extension snapshot
+  of Decision 13.
+- `session capabilities`, `docs/agent-capabilities.md`, `docs/security-model.md` and
+  `docs/using-with-pi.md` say that Pi runs without OS isolation under every profile, that this
+  is a decision and not a pending item, and that an operator who needs OS isolation uses Codex's
+  restricted level or runs the whole host inside a VM or container of their own.
+- Nothing in this change refuses Pi for missing isolation. `pi-primary-runtime` drops its
+  planned isolation switch for the same reason.
+- The `.pi.toml` header comments stop pointing to a future sandbox.
+
 ## Open Questions
 
-Each question has a recommendation. Planning proceeds on it unless the Product Owner decides
-otherwise.
+The Product Owner answered OQ1, OQ2 (by extending it) and OQ4 on 2026-12-11; see *Product Owner
+decisions of 2026-12-11* above. OQ3 and OQ5 stand on their recommendations, and OQ6 is new with
+the provider decision.
 
-- **OQ1: OS sandbox for restricted Pi.** Codex's restricted level isolates network and
-  filesystem per command; Pi has nothing comparable. A comparable layer needs bubblewrap,
-  which is not installed on the delivery host (installing it needs `sudo`), or Pi's micro-VM
-  example (QEMU). *Recommendation:* not in this change. With Decision 2, restricted Pi reaches
-  Claude's restricted level: denies, plus the mount fence, plus the write guard. A
-  Codex-equivalent sandbox becomes its own change once the Product Owner decides to install
-  bubblewrap on the host.
-- **OQ2: Pi table values.** *Recommendation:* all on the provider `zai`:
+- **OQ1: OS sandbox for restricted Pi.** *Decided no* (Product Owner, 2026-12-11). Neither
+  bubblewrap nor Pi's micro-VM example is adopted, and no follow-up change plans one. With
+  Decision 2, restricted Pi reaches Claude's restricted level: denies, plus the mount fence,
+  plus the write guard. Decision 20 states the consequence.
+- **OQ2: Pi table values.** *Accepted as the default rows, and extended by Decision 19* (the
+  Product Owner wants every provider's models, not only GLM). The default rows, all on the
+  provider `zai`:
   - `routine`: `glm-5.3-flash`, thinking `low`;
   - `standard`: `glm-5.3-flash`, thinking `medium`;
   - `complex`: `glm-5.3`, thinking `high`.
@@ -667,21 +772,41 @@ otherwise.
   search API needs an account and a key. *Recommendation:* only `web_fetch` now. A planner that
   needs search runs on Claude. Search becomes a follow-up once the Product Owner names a
   provider; its key would live in Pi's own auth store.
-- **OQ4: Pi as the Orchestration Agent.** Remote Control is Claude-only, and the open change
-  `dual-runtime-orchestrator` (not yet executed) introduces the runtime-selection seam for the
-  orchestrator. *Recommendation:* not in this change. Pi becomes a third orchestrator runtime in
-  a follow-up after `dual-runtime-orchestrator` lands, with the Console as its phone channel.
+- **OQ4: Pi as the Orchestration Agent.** *Decided: a goal* (Product Owner, 2026-12-11). Not in
+  this change: `pi-primary-runtime` plans Pi as a third orchestrator runtime, sequenced after
+  `dual-runtime-orchestrator` by explicit Beads edges, with its own tasks for the singleton,
+  trust, phone access through the Console and exact resume. It builds on this change's resume
+  (PIH-003), delivery (PIH-006) and provider selection (PIH-011).
 - **OQ5: Defaults for MCP and web fetch.** *Recommendation:*
   - MCP stays available to trusted Pi sessions, as for Claude, and is off for restricted,
     read-only and loop sessions.
   - `web_fetch` is opt-in for consumers and enabled in this repository's tracked config.
   - The specialists and context extensions are always on, like Claude's agents and
     SessionStart hook.
+- **OQ6: Provider order for this repository.** *Recommendation* (applied by PIH-011, changed
+  by the Product Owner through a `routine` Bead):
+  - `complex`: `anthropic`, then `zai`, with the `anthropic` row at thinking `high`, matching the
+    standing Claude override that keeps Opus at effort `high`;
+  - `standard`: `openai-codex`, then `zai` (`gpt-6-luna`, `medium`, the Product Owner's Codex
+    default);
+  - `routine`: `zai` only.
+
+  `gpt-6.1-sol` is not ordered, which keeps the Codex cost policy (Sol only for extremely hard
+  tasks, on explicit choice).
 
 ## Risks / Trade-offs
 
 - **Guard denies are not a sandbox.** A restricted Pi agent that writes a script and runs it
-  through `node -e` could still reach the network. The docs say so. OQ1 is the real fix.
+  through `node -e` could still reach the network. The Product Owner accepted this and decided
+  against an OS sandbox (Decision 20); the docs say so, and name Codex's restricted level or an
+  operator-provided VM or container around the whole host as the way to get OS isolation.
+- **A fallback provider changes the model.** With a provider order set, a launch whose first
+  provider has no ready credential runs on the next one. The launch line, the record and
+  `nogg models --agent pi` say so, and `doctor` names the missing credential (Decision 19).
+- **Provider terms and shared limits.** Which credential the Product Owner registers in Pi (an
+  API key or a subscription sign-in that Pi offers) is their choice and must be allowed by that
+  provider's terms. A Pi session on a subscription that Claude Code or Codex also use draws on
+  the same limits, and Nogging's Claude and Codex usage readers do not see Pi's share.
 - **A restricted Pi Lead can no longer push.** Anyone who relied on that today must launch with
   `--full-access` or `--profile trusted`, as for Claude. The CHANGELOG and the refusal text say
   so.
@@ -699,7 +824,9 @@ otherwise.
 - **No data migration.**
 - **Existing records.** A record without `pi_session_id` cannot be resumed, as today.
 - **Existing consumers** get the new extensions with `nogg update`.
-- **No new config key is needed.** `pi_specialists.timeout_seconds` is optional, and
-  `pi_extensions` gains an optional `web-fetch`.
+- **No new top-level config key is needed.** `pi_specialists.timeout_seconds` is optional,
+  `pi_extensions` gains an optional `web-fetch`, and a Pi `tier_overrides` entry gains the
+  optional `providers` and `rows` keys (Decision 19). Without them every Pi launch keeps the
+  default `zai` row.
 - **Rollback.** Revert the task's commits. Nothing persistent outside the repository is
   written, apart from Pi's own session files, which Pi writes anyway.

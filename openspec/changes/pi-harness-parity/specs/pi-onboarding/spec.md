@@ -12,14 +12,18 @@ enforces:
 - the guard's restricted denies.
 
 They SHALL also state that it has no network or filesystem isolation, which is
-weaker than Codex's `restricted` level. They SHALL say that the restricted
-denies are guard rules on Pi's shell tool, not an operating-system boundary.
+weaker than Codex's `restricted` level, and that no OS sandbox is planned for
+Pi (Product Owner decision of 2026-12-11). They SHALL say that the restricted
+denies are guard rules on Pi's shell tool, not an operating-system boundary,
+and SHALL name Codex's `restricted` level, or a VM or container the operator
+puts around the whole host, as the way to get OS isolation.
 
 #### Scenario: The limitation is written down
 
 - **WHEN** `docs/using-with-pi.md` is read
-- **THEN** it states that Pi's `restricted` level has no network or filesystem sandbox
+- **THEN** it states that Pi's `restricted` level has no network or filesystem sandbox and that none is planned
 - **AND** it lists the restricted denies the guard enforces and says they are not an operating-system boundary
+- **AND** it names Codex's `restricted` level or an operator-provided VM or container as the way to OS isolation
 
 ### Requirement: The Pi delegation path is written down
 
@@ -220,10 +224,7 @@ of these:
 
 - the Node that runs `pi` is older than 22.19.0;
 - `pi` is older than 1.4.0;
-- the lifecycle, context or specialists extension is missing;
-- `pi auth check` does not report `ready` for the provider in use.
-
-The auth check SHALL be bounded to 10 seconds and SHALL never print a key.
+- the lifecycle, context or specialists extension is missing.
 
 #### Scenario: An old Pi is noted
 
@@ -231,11 +232,20 @@ The auth check SHALL be bounded to 10 seconds and SHALL never print a key.
 - **THEN** `doctor` prints a NOTE naming 1.4.0 as the minimum
 - **AND** its exit code is unchanged
 
+### Requirement: doctor names a missing Pi provider credential without exposing it
+
+For every provider a Pi tier may use (a default row, a project order or row,
+or a routed Pi entry), `doctor` SHALL run `pi auth check` bounded to 10
+seconds, without refreshing or requesting the credential, and SHALL print a
+NOTE, never a failure, for one that is not `ready`. The NOTE SHALL name the
+provider, its state, the tiers that fall back meanwhile and the fix, and SHALL
+never contain a credential.
+
 #### Scenario: A provider without a key is noted without exposing anything
 
-- **WHEN** `pi auth check` reports `not_ready` for the provider in use
-- **THEN** `doctor` prints a NOTE naming the provider and the `pi auth` fix
-- **AND** no key value appears in its output
+- **WHEN** `pi auth check` reports `not_ready` for `anthropic`, which the `complex` order lists first
+- **THEN** `doctor` prints a NOTE naming `anthropic`, the `complex` tier falling back and the `/login` fix
+- **AND** no key value appears in its output and the check was run without asking for the credential
 
 ### Requirement: A trusted Pi session can fetch web pages
 
