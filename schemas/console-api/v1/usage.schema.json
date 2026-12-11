@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api usage",
+  "type": "object",
+  "required": ["api_version", "generated_at"],
+  "properties": {
+    "api_version": {"const": 1},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "data": {
+      "type": "object",
+      "required": ["quota", "tokens"],
+      "properties": {
+        "quota": {"$ref": "#/$defs/quota"},
+        "tokens": {"$ref": "#/$defs/tokens"}
+      },
+      "additionalProperties": false
+    },
+    "error": {"$ref": "#/$defs/error"}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"type": "string"},
+        "message": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "nstr": {
+      "type": ["string", "null"]
+    },
+    "nint": {
+      "type": ["integer", "null"]
+    },
+    "quota": {
+      "type": "object",
+      "required": ["state", "harnesses"],
+      "properties": {
+        "state": {"const": "ok"},
+        "harnesses": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/harness"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "harness": {
+      "type": "object",
+      "required": ["harness", "label", "state", "model_group", "windows", "age_seconds", "command"],
+      "properties": {
+        "harness": {
+          "enum": ["claude", "codex", "pi", "antigravity"]
+        },
+        "label": {"type": "string"},
+        "state": {
+          "enum": ["ok", "stale", "unknown", "not_sampled", "unavailable"]
+        },
+        "error": {"type": "string"},
+        "model_group": {"$ref": "#/$defs/nstr"},
+        "age_seconds": {"$ref": "#/$defs/nint"},
+        "command": {"$ref": "#/$defs/nstr"},
+        "windows": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/window"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "object",
+      "required": ["bucket", "label", "state", "used_percent", "resets_at", "observed_at", "age_seconds", "stale", "reason", "hint"],
+      "properties": {
+        "bucket": {"type": "string"},
+        "label": {"type": "string"},
+        "state": {
+          "enum": ["known", "stale", "unknown"]
+        },
+        "used_percent": {
+          "description": "the used share in percent (a number from 0 to 100), null unless the window is known"
+        },
+        "resets_at": {"$ref": "#/$defs/nstr"},
+        "observed_at": {"$ref": "#/$defs/nstr"},
+        "age_seconds": {"$ref": "#/$defs/nint"},
+        "stale": {"type": "boolean"},
+        "reason": {"$ref": "#/$defs/nstr"},
+        "hint": {"$ref": "#/$defs/nstr"}
+      },
+      "additionalProperties": false
+    },
+    "tokens": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "today", "week", "top_beads"],
+          "properties": {
+            "state": {"const": "ok"},
+            "today": {"$ref": "#/$defs/tokenWindow"},
+            "week": {"$ref": "#/$defs/tokenWindow"},
+            "top_beads": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/topBead"}
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["state", "error"],
+          "properties": {
+            "state": {"const": "unavailable"},
+            "error": {"type": "string"}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "tokenWindow": {
+      "type": "object",
+      "required": ["from", "to", "total", "runtimes"],
+      "properties": {
+        "from": {"$ref": "#/$defs/nstr"},
+        "to": {"$ref": "#/$defs/nstr"},
+        "total": {"$ref": "#/$defs/total"},
+        "runtimes": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/runtime"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "total": {
+      "type": "object",
+      "required": ["input_tokens", "output_tokens", "cache_read_tokens", "total_tokens", "partial"],
+      "properties": {
+        "input_tokens": {"type": "integer"},
+        "output_tokens": {"type": "integer"},
+        "cache_read_tokens": {"type": "integer"},
+        "total_tokens": {"type": "integer"},
+        "partial": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["runtime", "input_tokens", "output_tokens", "cache_read_tokens", "total_tokens", "partial", "models"],
+      "properties": {
+        "runtime": {"type": "string"},
+        "input_tokens": {"type": "integer"},
+        "output_tokens": {"type": "integer"},
+        "cache_read_tokens": {"type": "integer"},
+        "total_tokens": {"type": "integer"},
+        "partial": {"type": "boolean"},
+        "models": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/model"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "model": {
+      "type": "object",
+      "required": ["model", "input_tokens", "output_tokens", "cache_read_tokens", "total_tokens", "partial"],
+      "properties": {
+        "model": {"type": "string"},
+        "input_tokens": {"type": "integer"},
+        "output_tokens": {"type": "integer"},
+        "cache_read_tokens": {"type": "integer"},
+        "total_tokens": {"type": "integer"},
+        "partial": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "topBead": {
+      "type": "object",
+      "required": ["bead", "total_tokens", "runtimes", "partial"],
+      "properties": {
+        "bead": {"type": "string"},
+        "total_tokens": {"type": "integer"},
+        "runtimes": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "partial": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

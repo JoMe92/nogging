@@ -130,6 +130,7 @@ Cockpit), and how long it has been waiting. The kinds are:
 | `bead-blocked` | watch | a blocked Bead without it |
 | `acceptance-unsigned` | watch | an acceptance report with an empty `Signed-off-by:` line whose change is still under `openspec/changes/` |
 | `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
+| `ci-failing` | act now | an open pull request against `develop` has failing checks; the row links to the pull request |
 
 The list is computed on every read and stores nothing: an item disappears when its fact changes,
 and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
@@ -142,7 +143,28 @@ count uses the same read), and the Console reads `nogg api attention` at most on
 from one refresher shared by every browser, only while a browser looked within the last 5 minutes.
 A failed read keeps the last good list, marked stale with its age; with no good list yet the page
 shows the error and the command to try. Every string is shown as text, and a link is followed only
-when it is a Console address of a page that exists.
+when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
+one pull request).
+
+**Delivery** (`#/cockpit/delivery`) shows what is on its way into `develop`:
+
+- *Open pull requests* against `develop`, each with its check state as a chip with words (checks
+  passing, failing, running, none, unknown; a draft says so), the branch, how long ago it changed
+  and the ticket it belongs to. The ticket is the Bead token in the title (`[SPEC-abc]`), else one
+  in the branch name, and links to the ticket page; the pull request itself links to GitHub.
+- *Recently merged*: the last 10 pull requests merged into `develop`, with their ticket links.
+- *CI on develop*: the check state of the latest run on `develop`.
+- *Tests, last 7 days*: runs and failures per stage (`changed`, `commit`, `bead`, `full`) and how
+  long runs waited for a test slot, from the same records as `nogg test report`.
+- *Develop*: local `develop` against `origin/develop`, from local refs (no fetch).
+
+A failing pull request also appears under "Needs you" on Today, without anyone opening Delivery. All
+GitHub data comes through one `gh pr list` call and one `gh run list` call kept in a private cache
+for 60 seconds, however many browsers look; a missing or signed-out `gh` makes only the GitHub
+sections say so in words, and the test and develop sections still answer. The page asks the
+Console once a minute while it is open. Titles and branch names are shown as text, a pull request
+link is followed only when it is a plain `https://` pull request link on the configured host, and the
+page has no control: it never merges, re-runs or comments.
 
 **Discoveries** (`#/cockpit/discoveries`) lists the discoveries that wait for the next planning
 session: the Beads with the `discovery` label that no planning session has acknowledged, the same
@@ -157,6 +179,29 @@ acknowledges, closes and edits nothing, and shows no owner or author. Triage sta
 page says so in words rather than showing "0 wait". The page asks the Console every 60 seconds, and
 the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
 browser.
+
+### Usage
+
+**Usage** (`#/cockpit/usage`) answers "how much of my quota is used, and where do the tokens go?".
+It is a part of the Cockpit and has its own entry in the submenu. It shows:
+
+- **Quota windows**, one card per harness (Claude, Codex, Pi, Antigravity): the 5-hour and the weekly
+  window as a bar with the provider's own used share, the time until it resets and how long ago the
+  reading was taken. A window the Console cannot state is said in words: *Unknown* (with the reason
+  and the hint, for example how to install the Claude statusline capture) or *Stale* (a reading
+  exists but is too old to give a share, so its age is shown). Neither ever shows as 0 %.
+  A harness with no reading at all that would need a probe (Pi, Antigravity) is *Not sampled*, with
+  the terminal command that samples it (`nogg usage --agent pi`, `nogg usage --agent antigravity`).
+- **Tokens**, for the current UTC day and the last 7 UTC days, per runtime and model, and the ten
+  Beads with the most tokens in the 7 days, each linked to its ticket page. A plus after a figure
+  means the total is at least that, because a counter was not reported.
+
+The page never asks a provider: `nogg api usage` reads the normalized observation of
+`nogg usage --agent <name> --json` from local files only, with no Z.ai request and no `agy` process,
+and reads the token store of `nogg token-usage report`. It shows tokens and the provider's shares,
+never a currency amount. It reads every 60 seconds while open, from one refresher shared by every
+browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
+in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
 
 ## Agents
 

@@ -8,11 +8,13 @@ Every source is one section, `{"state": "ok"}` or `{"state": "unavailable", "err
 (Decision 2): a failing source drops its own items and marks its own section, never the verb. The
 sources are the session records (`sessions`), the human tickets (`tickets`), the blocked Beads
 (`beads`), the acceptance reports (`acceptance`) and local `develop` against `origin/develop`
-(`sync`, from local refs only: no fetch).
+(`sync`, from local refs only: no fetch) and the open pull requests with failing checks (`ci`,
+read from the Delivery page's cache: this verb never calls `gh`, and says `not_read` when that
+cache holds nothing recent).
 
 Privacy: an item carries no owner, author or e-mail address; every text goes through the same
-cleaning as the ticket verbs, and the targets are Console addresses only. The `ci-failing` kind
-joins with the Delivery page (TASK-CKP-004).
+cleaning as the ticket verbs. A target is a Console address or, for a failing pull request, its
+link, which passed the delivery reader's link check.
 """
 from __future__ import annotations
 
@@ -21,12 +23,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+import console_api_delivery as delivery
 import console_api_tickets as tk
 from console_api import signal_decides
 
 LIST_CAP = 100
 RECENT = timedelta(hours=24)
-SECTIONS = ("sessions", "tickets", "beads", "acceptance", "sync")
+SECTIONS = ("sessions", "tickets", "beads", "acceptance", "sync", "ci")
 LEVELS = ("act", "watch")
 KINDS = (
     ("session-needs-input", "act"),
@@ -39,6 +42,7 @@ KINDS = (
     ("bead-blocked", "watch"),
     ("acceptance-unsigned", "watch"),
     ("develop-diverged", "watch"),
+    ("ci-failing", "act"),
 )
 LEVEL_OF = dict(KINDS)
 KIND_ORDER = {kind: index for index, (kind, _) in enumerate(KINDS)}
@@ -56,11 +60,18 @@ class AttentionSources:
     tickets: tk.Sources
     acceptance: Callable[[], list]          # [{"file": "<date>-<change>.md", "text": "<report>"}]
     sync: Callable[[], dict]                # {"ahead": int, "behind": int} of local develop, local refs only
+    ci: Callable[[], list] | None = None    # the open pull requests of the delivery cache, never `gh`
     now: Callable[[], datetime] = field(default_factory=lambda: (lambda: datetime.now(timezone.utc)))
 
 
 def _error_code(exc: Exception) -> str:
-    return "beads_unavailable" if isinstance(exc, tk.BeadsUnavailable) else "source_error"
+    if isinstance(exc, tk.BeadsUnavailable):
+        return "beads_unavailable"
+    if isinstance(exc, delivery.NotCached):
+        return delivery.NOT_READ
+    if isinstance(exc, delivery.GhUnavailable):
+        return delivery.GH_UNAVAILABLE
+    return "source_error"
 
 
 def _target(href: str) -> dict[str, str]:
@@ -68,9 +79,9 @@ def _target(href: str) -> dict[str, str]:
 
 
 def _item(kind: str, ref: str, title: str | None, since: datetime | None, href: str,
-          detail: str | None = None) -> dict[str, Any]:
+          detail: str | None = None, target: dict[str, str] | None = None) -> dict[str, Any]:
     return {"kind": kind, "level": LEVEL_OF[kind], "ref": ref, "since": tk._iso(since),
-            "title": title or ref, "detail": detail, "target": _target(href)}
+            "title": title or ref, "detail": detail, "target": target or _target(href)}
 
 
 def _plural(count: int, word: str) -> str:
@@ -220,6 +231,25 @@ def sync_items(src: AttentionSources) -> list[dict[str, Any]]:
     return []
 
 
+# --- pull requests ------------------------------------------------------------------------
+
+def ci_items(src: AttentionSources) -> list[dict[str, Any]]:
+    """`ci-failing`: an open pull request against `develop` whose checks fail. Read from the
+    delivery cache by `src.ci`, which makes no `gh` call; without a reader the section says so."""
+    if src.ci is None:
+        raise delivery.NotCached("no delivery reader")
+    items = []
+    for pull in src.ci():
+        if not isinstance(pull, dict) or pull.get("ci") != "failing" or not isinstance(pull.get("number"), int):
+            continue
+        number, url = pull["number"], pull.get("url")
+        title = pull.get("title") if isinstance(pull.get("title"), str) else ""
+        target = {"kind": "pull_request", "href": url} if isinstance(url, str) and url else None
+        items.append(_item("ci-failing", f"pr-{number}", f"Pull request #{number} has failing checks" + (f" — {title}" if title else ""),
+                           tk._parse_time(pull.get("updated_at")), "#/cockpit/delivery", target=target))
+    return sorted(items, key=lambda item: item["ref"])
+
+
 # --- the verb -----------------------------------------------------------------------------
 
 def order(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -252,6 +282,7 @@ def attention_data(src: AttentionSources) -> dict[str, Any]:
         "beads": lambda: bead_items(src, graph()),
         "acceptance": lambda: acceptance_items(src),
         "sync": lambda: sync_items(src),
+        "ci": lambda: ci_items(src),
     }
     for name in SECTIONS:
         try:

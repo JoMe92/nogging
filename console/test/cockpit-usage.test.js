@@ -1,0 +1,241 @@
+// TASK-CKP-003: the Cockpit's "Usage" sub-page. Small (pure): the route and submenu entry, the
+// window bars, unknown and stale in words, the token tables, "No currency", markup as text, the
+// feed's 60-second pace. Small with an injected clock and medium (real server, stub scripts/nogg):
+// the shared read of `nogg api usage` and a route that only reads.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { COCKPIT_PAGES, parseRoute } from '../web/router.js';
+import { createUsageFeed } from '../web/usage-feed.js';
+import { harnessViews, tokenRows, tokenText, topBeadRows, untilText, USAGE_POLL_MS, windowView } from '../web/usage-model.js';
+import { createConsoleServer } from '../server/server.js';
+import { loadAssets } from '../server/assets.js';
+import { createNoggClient } from '../server/nogg-client.js';
+import { createUsageSource } from '../server/tickets-source.js';
+import { manualClock } from './helpers/clock.js';
+import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
+
+globalThis.fetch = () => { throw new Error('a pure test must not read'); };
+globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
+const { usageNodes, cockpitMenu } = await import('../web/views/cockpit.js');
+
+const NOW = Date.parse('2026-12-11T12:00:00Z');
+const example = () => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'usage.json'), 'utf8'));
+const state = (data, extra = {}) => ({ reply: { fetched_at: '2026-12-11T11:59:30Z', stale: false, error: null, data }, failure: null, loggedOut: false, loaded: true, ...extra });
+const harness = (data, name) => data.quota.harnesses.find((h) => h.harness === name);
+
+// ---- the route and the submenu ---------------------------------------------------------------
+
+test('Usage is a sub-page of the Cockpit with its submenu entry', () => {
+  assert.deepEqual(parseRoute('#/cockpit/usage'), { view: 'cockpit', params: { page: 'usage' } });
+  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.href), ['#/cockpit', '#/cockpit/delivery', '#/cockpit/discoveries', '#/cockpit/usage']);
+  const links = findAll(cockpitMenu('usage'), (n) => n.tag === 'a');
+  assert.deepEqual(links.map((n) => [textOf(n), n.getAttribute('aria-current')]), [['Today', null], ['Delivery', null], ['Discoveries', null], ['Usage', 'page']]);
+  assert.equal(parseRoute('#/cockpit/usage/x').view, 'not-found');
+});
+
+// ---- the windows -----------------------------------------------------------------------------
+
+test('A window is shown with its share, its reset and the age of the reading', () => {
+  const data = example().data;
+  const codex = harnessViews(data, NOW).find((h) => h.key === 'codex');
+  const weekly = codex.windows.find((w) => w.key === 'weekly');
+  assert.deepEqual([weekly.known, weekly.bar, weekly.usedText, weekly.resetText], [true, 62, '62 % used', 'Resets in 3 d']);
+  assert.match(weekly.note, /Read 3 min ago/);
+  const nodes = usageNodes(state(data), NOW);
+  const bars = findAll(nodes, (n) => n.tag === 'progress');
+  assert.deepEqual(bars.map((n) => n.getAttribute('value')), ['12.5', '62'], 'a bar per known window and no other');
+  assert.ok(bars.every((n) => n.getAttribute('max') === '100' && /% used/.test(n.getAttribute('aria-label'))));
+  assert.match(textOf(nodes), /Weekly62 % used · Resets in 3 d/);
+  assert.ok(find(nodes, (n) => n.tag === 'time' && n.getAttribute('datetime')), 'the reset is a time element');
+  assert.equal(untilText('2026-12-11T12:30:00Z', NOW), 'in 30 min');
+  assert.equal(untilText('2026-12-11T14:10:00Z', NOW), 'in 2 h 10 min');
+  assert.equal(untilText('2026-12-11T11:00:00Z', NOW), 'now');
+});
+
+test('Unknown is not zero', () => {
+  const data = example().data;
+  const claude = harnessViews(data, NOW).find((h) => h.key === 'claude');
+  for (const window of claude.windows) {
+    assert.deepEqual([window.known, window.bar, window.usedText], [false, null, 'Unknown']);
+    assert.match(window.note, /Unknown: missing usage source/);
+    assert.match(window.hint, /install-statusline/);
+  }
+  const text = textOf(usageNodes(state(data), NOW));
+  assert.match(text, /Claude/);
+  assert.match(text, /opt in with nogg usage install-statusline/);
+  assert.doesNotMatch(text, /\b0 % used/, 'no window reads as zero');
+  // A window that claims a share but is not known never gets a bar.
+  assert.equal(windowView({ state: 'stale', used_percent: 40, observed_at: '2026-12-11T09:00:00Z' }, NOW).bar, null);
+  assert.equal(windowView({ state: 'unknown', used_percent: 0 }, NOW).bar, null);
+  assert.equal(windowView({ state: 'known', used_percent: null }, NOW).known, false);
+});
+
+test('Pi is not sampled from the page: a stale or missing reading names its command', () => {
+  const data = example().data;
+  const views = harnessViews(data, NOW);
+  const pi = views.find((h) => h.key === 'pi');
+  assert.equal(pi.state, 'stale');
+  assert.match(pi.windows[0].note, /^Stale: last read 3 h ago, so no share is shown/);
+  assert.equal(pi.command, 'nogg usage --agent pi');
+  const agy = views.find((h) => h.key === 'antigravity');
+  assert.deepEqual([agy.state, agy.stateText, agy.command], ['not_sampled', 'Not sampled', 'nogg usage --agent antigravity']);
+  const nodes = usageNodes(state(data), NOW);
+  const commands = findAll(nodes, (n) => n.tag === 'code').map(textOf);
+  assert.ok(commands.includes('nogg usage --agent pi') && commands.includes('nogg usage --agent antigravity'));
+  assert.match(textOf(nodes), /Nothing is sampled from the Console/);
+  // The page offers nothing to press: it is read-only.
+  assert.equal(findAll(nodes, (n) => n.tag === 'button' || n.tag === 'form' || n.tag === 'input').length, 0);
+});
+
+test('A harness that could not be read is said, and the others still show', () => {
+  const data = example().data;
+  harness(data, 'codex').state = 'unavailable';
+  harness(data, 'codex').windows = [];
+  const text = textOf(usageNodes(state(data), NOW));
+  assert.match(text, /Not readable/);
+  assert.match(text, /Claude/);
+});
+
+// ---- the tokens ------------------------------------------------------------------------------
+
+test('Tokens are tables per runtime and model, and the top Beads link to their tickets', () => {
+  const data = example().data;
+  const rows = tokenRows(data.tokens.week);
+  assert.deepEqual(rows.map((r) => [r.runtime, r.model, r.total]), [
+    ['claude', null, '10,000'], ['claude', 'claude-sonnet-5-5', '10,000'], ['codex', null, '1,100+'], ['codex', 'gpt-5', '1,100+']]);
+  assert.equal(tokenText(1234567), '1,234,567');
+  assert.equal(tokenText(-1), '0');
+  assert.equal(tokenText('12'), '0');
+  const beads = topBeadRows(data);
+  assert.deepEqual(beads.map((b) => [b.bead, b.href, b.total, b.runtimes]), [
+    ['SPEC-ab12', '#/ticket/SPEC-ab12', '6,400', 'claude'], ['SPEC-cd34', '#/ticket/SPEC-cd34', '1,100+', 'claude, codex']]);
+  const nodes = usageNodes(state(data), NOW);
+  assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 3, 'today, 7 days, top Beads');
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')), ['#/ticket/SPEC-ab12', '#/ticket/SPEC-cd34']);
+  assert.match(textOf(nodes), /a plus marks a total that is at least that/);
+  assert.match(textOf(nodes), /docs\/usage-limits\.md and docs\/token-usage\.md/);
+});
+
+test('An empty window and an unreadable store are said in words', () => {
+  const data = example().data;
+  data.tokens.today = { ...data.tokens.today, runtimes: [] };
+  data.tokens.top_beads = [];
+  const text = textOf(usageNodes(state(data), NOW));
+  assert.match(text, /No tokens counted/);
+  assert.match(text, /No Bead is named/);
+  assert.match(textOf(usageNodes(state({ ...example().data, tokens: { state: 'unavailable', error: 'store_absent' } }), NOW)), /No token store exists on this host yet/);
+  const failed = textOf(usageNodes(state({ ...example().data, tokens: { state: 'unavailable', error: 'source_error' } }), NOW));
+  assert.match(failed, /could not be read just now/);
+  assert.match(failed, /Quota windows/, 'the quota panel still shows');
+});
+
+test('No currency', () => {
+  const nodes = usageNodes(state(example().data), NOW);
+  const text = textOf(nodes);
+  assert.doesNotMatch(text, /[$€£¥]|\b(?:usd|eur|dollars?|euros?|price|cost|currency|billed)\b/i);
+  assert.match(text, /tokens/i);
+});
+
+// ---- text, not markup ------------------------------------------------------------------------
+
+test('Markup stays text and a hostile Bead id leaves no link', () => {
+  const data = example().data;
+  data.tokens.week.runtimes[0].models[0].model = '<img src=x onerror=alert(1)>';
+  data.tokens.top_beads[0].bead = '"><script>alert(1)</script>';
+  harness(data, 'claude').windows[0].reason = '<b>bold</b>';
+  const nodes = usageNodes(state(data), NOW);
+  assert.equal(findAll(nodes, (n) => ['img', 'script', 'b'].includes(n.tag)).length, 0);
+  assert.match(textOf(nodes), /<img src=x onerror=alert\(1\)>/);
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')), ['#/ticket/SPEC-cd34']);
+  assert.equal(topBeadRows(data)[0].href, null);
+});
+
+// ---- states and the feed ---------------------------------------------------------------------
+
+test('A stale answer says so, and no answer yet is said in words', () => {
+  const stale = state(example().data);
+  stale.reply.stale = true;
+  assert.match(textOf(usageNodes(stale, NOW)), /the last refresh failed; showing the last good reading/);
+  assert.match(textOf(usageNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Reading the usage/);
+  const failed = usageNodes({ reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true }, NOW);
+  assert.match(textOf(failed), /The usage is not available/);
+  assert.match(textOf(failed), /nogg api usage/);
+});
+
+test('The page reads once a minute and keeps the last answer on a failure', async () => {
+  assert.equal(USAGE_POLL_MS, 60_000);
+  const time = manualClock(NOW);
+  const results = [{ body: { data: example().data, stale: false, error: null }, status: 200 }, { failure: 'The Console did not answer.', status: 0 }];
+  let reads = 0;
+  const feed = createUsageFeed({ read: async () => results[Math.min(reads++, 1)], isVisible: () => true, timers: time.timers });
+  feed.start();
+  await time.advance(1);
+  assert.equal(reads, 1);
+  await time.advance(59_000);
+  assert.equal(reads, 1, 'nothing before the minute is out');
+  await time.advance(2_000);
+  assert.equal(reads, 2);
+  assert.ok(feed.state().reply.data, 'a failed read keeps the last good answer');
+  assert.equal(feed.state().failure, 'The Console did not answer.');
+  feed.stop();
+  assert.equal(time.pending(), 0);
+});
+
+// ---- the server's shared read ----------------------------------------------------------------
+
+test('Browsers share one read of nogg api usage a minute', async () => {
+  const time = manualClock(NOW);
+  const calls = [];
+  const nogg = { async call(verb) { calls.push(verb); return example().data; } };
+  const source = createUsageSource({ nogg, now: time.now, timers: time.timers });
+  for (let second = 0; second < 60; second += 10) {
+    await Promise.all([source.current(), source.current(), source.current()]);
+    await time.advance(second === 50 ? 9_000 : 10_000);
+  }
+  assert.ok(calls.length <= 2, `${calls.length} reads`);
+  assert.deepEqual([...new Set(calls)], ['usage']);
+  await time.advance(10 * 60_000);
+  const settled = calls.length;
+  await time.advance(10 * 60_000);
+  assert.equal(calls.length, settled, 'with no browser the refresher idles');
+  source.stop();
+});
+
+const assets = loadAssets(join(CONSOLE_DIR, 'web'));
+const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };
+const cleanups = [];
+after(async () => { for (const fn of cleanups) await fn(); });
+
+test('The usage route answers through the shared read and only reads', async () => {
+  const made = makeRoot({});
+  const nogg = createNoggClient({ root: made.root, env: stubEnv() });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, sessionCheck: fixedSession, deps: { nogg } });
+  const bound = await server.listen();
+  cleanups.push(async () => { await server.close(); made.remove(); });
+  const get = (path, method = 'GET', headers = {}) => send({ port: bound.port, method, path, headers: { Host: `127.0.0.1:${bound.port}`, ...headers } });
+  const first = await get('/api/v1/usage');
+  assert.equal(first.status, 200);
+  const body = JSON.parse(first.body);
+  assert.equal(body.error, null);
+  assert.equal(body.data.quota.harnesses.length, 4);
+  await get('/api/v1/usage');
+  await get('/api/v1/usage');
+  assert.deepEqual(made.calls(), ['api usage'], 'three requests, one process');
+  const head = await get('/api/v1/usage', 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(head.body, '');
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    const refused = await get('/api/v1/usage', method, { 'Content-Length': '0' });
+    assert.ok([403, 404, 405].includes(refused.status), `${method} → ${refused.status}`);
+  }
+  assert.deepEqual(made.calls(), ['api usage'], 'a write method starts no process');
+});
+
+test('The Usage page has no write', () => {
+  const view = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'cockpit.js'), 'utf8');
+  assert.doesNotMatch(view, /method:\s*['"](?:POST|PUT|PATCH|DELETE)/);
+  assert.ok(hasClass(find(usageNodes(state(example().data), NOW), (n) => hasClass(n, 'ds-panel')), 'ds-panel'));
+});

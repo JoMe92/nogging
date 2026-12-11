@@ -1,6 +1,6 @@
 // The hash router. A view registers itself under a name with registerView(); the router maps
 // the location's fragment to a view name and its parameters and asks that view to render.
-//   #/              cockpit {page: today}   #/cockpit[/<page>]   cockpit {page}
+//   #/              cockpit {page: today}   #/cockpit[/<page>]   cockpit {page} (today, delivery)
 //   #/agents        agents          #/settings[/<page>]   settings {page}
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
@@ -27,7 +27,9 @@ const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
  */
 export const COCKPIT_PAGES = Object.freeze([
   { page: 'today', label: 'Today', href: '#/cockpit' },
+  { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' },
   { page: 'discoveries', label: 'Discoveries', href: '#/cockpit/discoveries' },
+  { page: 'usage', label: 'Usage', href: '#/cockpit/usage' },
 ]);
 
 /** Whether a navigation entry is the current one: Settings is current on every Settings route. */

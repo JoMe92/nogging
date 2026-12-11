@@ -4,17 +4,24 @@
 // when nothing waits. The answer comes from the shared feed (attention-feed.js), which the shell
 // also uses for the navigation count, so the page asks the Console once per 30 seconds. Every
 // string from an answer goes in as text (dom.js); a link is followed only when it is a Console
-// address of a known page (cockpit-model.js).
+// address of a known page (cockpit-model.js). "Delivery" (console-observability Decision 7) shows
+// the open pull requests with their checks and Beads, the recent merges, CI on develop and the
+// 7-day test trend from /api/v1/delivery, one read per 60 seconds while the page is open.
 import { registerView, COCKPIT_PAGES } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
   chip, emptyState, errorState, loadingState, notice, pageHeading, panel, table, tab, tabs, time,
 } from '../components.js';
-import { attentionFeed } from '../attention-feed.js';
+import { attentionFeed, deliveryFeed } from '../attention-feed.js';
+import { usageFeed } from '../usage-feed.js';
 import { discoveriesFeed } from '../discoveries-feed.js';
 import { DEFAULT_FILTERS } from '../discoveries-model.js';
 import { discoveriesNodes } from './cockpit-discoveries.js';
-import { attentionRows, summaryText, unavailableText } from '../cockpit-model.js';
+import {
+  attentionRows, developCi, mergedRows, pullRows, pullSummary, summaryText, syncSentence, testRows, testSummary,
+  unavailableText, unavailableWords,
+} from '../cockpit-model.js';
+import { harnessViews, tokenRows, topBeadRows, tokensUnavailableText } from '../usage-model.js';
 import { formatAge } from '../format.js';
 
 /** The submenu: one entry per landed sub-page, the open one current. */
@@ -60,7 +67,152 @@ export function needsYouNodes(state, nowMs) {
   ].filter(Boolean);
 }
 
+function windowNode(view, nowMs) {
+  return el('div', { class: 'usage-window' },
+    el('div', { class: 'usage-window-line' },
+      el('strong', null, view.label),
+      el('span', null, view.usedText, view.resetText ? ' · ' : null,
+        view.resetText ? (view.resetAt ? time(view.resetAt, { nowMs, text: view.resetText }) : view.resetText) : null)),
+    view.known
+      ? el('progress', { class: 'usage-bar', max: 100, value: view.bar, 'aria-label': `${view.label}: ${view.usedText}` }, view.usedText)
+      : null,
+    el('span', { class: 'usage-note' }, view.note),
+    view.hint ? el('span', { class: 'usage-note' }, view.hint) : null);
+}
+
+function harnessNode(view, nowMs) {
+  return el('section', { class: 'ds-card usage-harness', 'aria-label': `${view.label} quota` },
+    el('div', { class: 'usage-head' },
+      el('h3', null, view.label),
+      chip({ kind: 'status', value: view.state === 'ok' ? 'working' : view.state === 'unavailable' ? 'failed' : 'idle', text: view.stateText }),
+      view.group ? el('span', { class: 'usage-note' }, view.group) : null),
+    view.summary ? el('p', { class: 'usage-note' }, view.summary) : null,
+    ...view.windows.map((window) => windowNode(window, nowMs)),
+    view.command ? el('p', { class: 'usage-note' }, 'Sample it in a terminal: ', el('code', { class: 'usage-command' }, view.command)) : null);
+}
+
+function tokenTable(caption, window) {
+  const rows = tokenRows(window);
+  if (rows.length === 0) return emptyState({ title: 'No tokens counted', text: `No supervised session reported tokens in this window (${caption.toLowerCase()}).` });
+  return table({
+    caption,
+    head: ['Runtime / model', 'Input', 'Output', 'Cache read', 'Total'],
+    rows: rows.map((row) => [
+      row.model ? el('span', { class: 'usage-model' }, row.model) : el('strong', null, row.runtime),
+      row.input, row.output, row.cache, row.total]),
+  });
+}
+
+/** The Usage page for one answer of /api/v1/usage, or the state of not having one. */
+export function usageNodes(state, nowMs) {
+  const reply = state.reply;
+  if (!reply?.data) {
+    if (!state.loaded) return [loadingState({ title: 'Reading the usage…', hint: 'nogg api usage' })];
+    return [errorState({
+      title: 'The usage is not available',
+      text: `${state.failure ?? 'The Console could not read it'}. The Console tries again shortly.`,
+      hint: 'nogg api usage',
+    })];
+  }
+  const data = reply.data;
+  const age = formatAge(reply.fetched_at, nowMs);
+  const freshness = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
+  if (reply.stale || state.failure) freshness.push('the last refresh failed; showing the last good reading');
+  const missing = tokensUnavailableText(data);
+  const beads = topBeadRows(data);
+  return [
+    el('p', { class: reply.stale || state.failure ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    panel({ title: 'Quota windows', id: 'usage-quota' },
+      el('p', { class: 'cockpit-summary' }, 'What each provider says is used, read from local files only. The Console never asks a provider; an unknown or stale reading is said so, never shown as zero.'),
+      el('div', { class: 'usage-harnesses' }, ...harnessViews(data, nowMs).map((view) => harnessNode(view, nowMs)))),
+    missing
+      ? notice({ kind: 'warning' }, missing)
+      : el('div', { class: 'usage-tokens' },
+        panel({ title: 'Tokens today (UTC)', id: 'usage-today' }, tokenTable('Tokens today per runtime and model', data.tokens?.today)),
+        panel({ title: 'Tokens, last 7 days (UTC)', id: 'usage-week' }, tokenTable('Tokens in the last 7 days per runtime and model', data.tokens?.week)),
+        panel({ title: 'Beads with the most tokens, last 7 days', id: 'usage-beads' },
+          beads.length === 0
+            ? emptyState({ title: 'No Bead is named', text: 'No counted tokens belong to a Bead in the last 7 days.' })
+            : table({
+              caption: 'The ten Beads with the most tokens in 7 days', head: ['Bead', 'Runtimes', 'Total'],
+              rows: beads.map((row) => [row.href ? el('a', { href: row.href }, row.bead) : row.bead, row.runtimes, row.total]),
+            }))),
+    el('p', { class: 'usage-note' }, 'Tokens are counts the sessions reported; a plus marks a total that is at least that, because a count was missing. See docs/usage-limits.md and docs/token-usage.md.'),
+  ].filter(Boolean);
+}
+
+// ---- Delivery -------------------------------------------------------------------------------
+
+/** A pull request: its number and title as one link to GitHub, the branch under it, all text. */
+function pullCell(row) {
+  const label = `${row.numberText} ${row.title}`;
+  return el('span', { class: 'cockpit-what' },
+    row.url ? el('a', { href: row.url, rel: 'noopener noreferrer' }, label) : label,
+    row.branch ? el('span', { class: 'cockpit-detail' }, row.branch) : null);
+}
+
+const beadCell = (row) => (row.beadHref ? el('a', { href: row.beadHref }, row.bead) : 'none');
+
+/** The panel of one section that could not be read, in words. */
+const missing = (title, section) => panel({ title }, notice({ kind: 'warning' }, unavailableWords(section)));
+
+/** The page of one answer of /api/v1/delivery, or the state of not having one. */
+export function deliveryNodes(state, nowMs) {
+  const reply = state.reply;
+  if (!reply?.data) {
+    if (!state.loaded) return [loadingState({ title: 'Reading delivery…', hint: 'nogg api delivery' })];
+    return [errorState({
+      title: 'Delivery is not available',
+      text: `${state.failure ?? 'The Console could not read it'}. The Console tries again shortly.`,
+      hint: 'nogg api delivery',
+    })];
+  }
+  const data = reply.data;
+  const sections = data.sections ?? {};
+  const age = formatAge(data.github_read_at ?? reply.fetched_at, nowMs);
+  const stale = reply.stale || state.failure;
+  const freshness = [age ? `GitHub read ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
+  if (stale) freshness.push('the last refresh failed; showing the last good answer');
+  const pulls = pullRows(data, nowMs);
+  const merged = mergedRows(data, nowMs);
+  const develop = developCi(data, nowMs);
+  const trend = testRows(data);
+  const sync = syncSentence(data);
+  return [
+    el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    sections.pulls?.state !== 'ok' ? missing('Open pull requests', sections.pulls)
+      : panel({ title: 'Open pull requests', id: 'delivery-pulls' },
+        el('p', { class: 'cockpit-summary' }, pullSummary(data)),
+        pulls.length === 0 ? null : table({
+          caption: 'Open pull requests against develop',
+          head: ['Pull request', 'Checks', 'Ticket', 'Updated'],
+          rows: pulls.map((row) => [pullCell(row), chip({ kind: 'ci', value: row.ci, text: row.draft ? `Draft, ${row.ciText.toLowerCase()}` : row.ciText }), beadCell(row), row.ageText]),
+        })),
+    sections.merged?.state !== 'ok' ? missing('Recently merged', sections.merged)
+      : panel({ title: 'Recently merged', id: 'delivery-merged' },
+        merged.length === 0 ? emptyState({ title: 'Nothing merged', text: 'No pull request was merged into develop recently.' }) : table({
+          caption: 'The last pull requests merged into develop',
+          head: ['Pull request', 'Ticket', 'Merged'],
+          rows: merged.map((row) => [pullCell(row), beadCell(row), row.ageText]),
+        })),
+    sections.develop_ci?.state !== 'ok' ? missing('CI on develop', sections.develop_ci)
+      : panel({ title: 'CI on develop', id: 'delivery-develop' },
+        el('p', { class: 'cockpit-summary' }, chip({ kind: 'ci', value: develop.ci, text: develop.ciText }), ' ', develop.line)),
+    sections.tests?.state !== 'ok' ? missing('Tests', sections.tests)
+      : panel({ title: 'Tests, last 7 days', id: 'delivery-tests' },
+        el('p', { class: 'cockpit-summary' }, testSummary(data)),
+        trend.length === 0 ? null : table({
+          caption: 'Test runs per stage over the last 7 days',
+          head: ['Stage', 'Runs', 'Failed', 'Waiting for a test slot'],
+          rows: trend.map((row) => [row.stage, String(row.runs), String(row.failures), row.waitText]),
+        })),
+    sections.sync?.state !== 'ok' ? missing('Develop', sections.sync)
+      : panel({ title: 'Develop', id: 'delivery-sync' }, el('p', { class: 'cockpit-summary' }, sync)),
+  ].filter(Boolean);
+}
+
 let unsubscribe = null;
+let leaveFeed = null;
 /** The Discoveries filters, kept while the operator follows a link and comes back. */
 let discoveryFilters = { ...DEFAULT_FILTERS };
 
@@ -87,15 +239,30 @@ registerView('cockpit', {
       showDiscoveries(body);
       return;
     }
+    if (page === 'usage') {
+      unsubscribe = usageFeed.subscribe((state) => {
+        clear(body);
+        body.append(...usageNodes(state, Date.now()));
+      });
+      usageFeed.start();
+      leaveFeed = () => usageFeed.stop();
+      return;
+    }
+    const feed = page === 'delivery' ? deliveryFeed : attentionFeed;
+    const nodes = page === 'delivery' ? deliveryNodes : needsYouNodes;
     const paint = (state) => {
       clear(body);
-      body.append(...needsYouNodes(state, Date.now()));
+      body.append(...nodes(state, Date.now()));
     };
-    unsubscribe = attentionFeed.subscribe(paint);
-    attentionFeed.start();
+    unsubscribe = feed.subscribe(paint);
+    feed.start();
+    // The shell keeps the attention feed running for its count; the Delivery feed runs only here.
+    leaveFeed = feed === deliveryFeed ? () => deliveryFeed.stop() : null;
   },
   leave() {
     unsubscribe?.();
     unsubscribe = null;
+    leaveFeed?.();
+    leaveFeed = null;
   },
 });
