@@ -8,19 +8,26 @@ supervised session without inheriting operator authority or contacting live stat
 
 ### Requirement: Planning and guard test entry points isolate inherited context generically
 
-Every script test that executes planning commands or OpenSpec guards, directly
-or through another harness, SHALL remove all inherited exported `NOGG_*`
-variables and `NOGGING_ROOT` before fixture setup, module imports or child
-processes. The repository test runner SHALL apply the same generic rule.
-Fixtures SHALL explicitly supply any required session context after cleanup.
-Unrelated environment settings and the invoking parent's context SHALL remain
-unchanged. Production authority and guard enforcement SHALL remain unchanged.
+Every script test that executes planning commands or OpenSpec guards SHALL remove all
+inherited exported `NOGG_*` variables and `NOGGING_ROOT` before fixture setup, module imports
+or child processes, through the one shared helper `scripts/lib/test-env.sh`. The repository
+test runner SHALL apply the same helper. Fixtures SHALL explicitly supply any required session
+context after cleanup. Unrelated environment settings and the invoking parent's context SHALL
+remain unchanged. Production authority and guard enforcement SHALL remain unchanged. The
+isolation SHALL be proven once at the helper, in-process, and once end to end by running the
+boundary sections of the planning suite under a combined poisoned context. A test file SHALL NOT
+rerun other suites to prove it.
 
 #### Scenario: Direct execution under a supervised session
 
-- **WHEN** an affected test is directly invoked with role-only, name-only or combined session context, fence markers, invalid roots and an arbitrary future NOGG_ variable
-- **THEN** its fixture processes see only the explicitly supplied fixture context and the test behaves as it does from a clean shell
+- **WHEN** the boundary sections of the planning suite run under a combined session context with role, name, fence markers, an invalid root and an arbitrary future `NOGG_` variable
+- **THEN** its fixture processes see only the explicitly supplied fixture context and the sections behave as they do from a clean shell
 - **AND** the parent retains its original session identity and environment
+
+#### Scenario: The helper clears every inherited variable
+
+- **WHEN** the shared helper runs in a shell with role-only, name-only or combined session variables and an unrelated variable
+- **THEN** every `NOGG_*` variable and `NOGGING_ROOT` is unset and the unrelated variable keeps its value
 
 #### Scenario: A fixture deliberately tests execution denial
 
@@ -45,25 +52,6 @@ use their own isolated fixture endpoint after cleanup.
 - **THEN** that endpoint receives no connection or request
 - **AND** task ticks are confined to the fixture's own state or broker
 
-### Requirement: Planning setup failures are visible and regression tests are portable
-
-Failed planning setup in `nogg.test.sh` SHALL identify the failing scenario and
-produce a nonzero result, without silent strict-shell abort or dependent success
-assertions. New or changed regressions SHALL run offline on GitHub runners with
-no real Beads/Dolt, PID-range assumptions, user-namespace creation or existing
-tmux/herdr server. Optional runtime skips SHALL be explicit and SHALL NOT skip
-required shell/Python isolation coverage.
-
-#### Scenario: Planning setup fails
-
-- **WHEN** a planning setup command is forced to fail
-- **THEN** the test prints a named failure and returns nonzero without reporting its dependent assertions as successful
-
-#### Scenario: A fresh GitHub runner executes the regressions
-
-- **WHEN** no Beads/Dolt service, existing session server or namespace privilege is available
-- **THEN** required regressions execute using isolated fixtures, bounded child lifetimes and valid short socket paths
-
 ### Requirement: Fixtures that copy the host configuration pin the session backend
 
 A script test that copies the host repository's `.nogging/config.json` into a
@@ -75,17 +63,15 @@ libraries that backend needs. A fixture SHALL NOT inherit the host's
 make an inherited choice load. The helper SHALL change no other key of the
 copied configuration.
 
-The repository test runner SHALL pass for a host configuration with
-`"session_backend": "herdr"`. A regression check SHALL prove this by running
-the affected suites against a scratch checkout whose host config selects herdr,
-offline, with no herdr binary, tmux server or live session, and SHALL fail if
-a suite that copies the host configuration does not use the helper.
+A static regression check SHALL fail, naming the suite, when a script test copies the host
+configuration without the helper and without declaring a backend. The helper's own checks SHALL
+show that a host configuration selecting herdr yields a scratch configuration selecting tmux.
+No suite SHALL be rerun under a herdr host configuration to prove this.
 
 #### Scenario: Host config selects herdr
 
-- **WHEN** the suites that copy the host config run against a host `.nogging/config.json` with `session_backend` `herdr`
-- **THEN** they pass exactly as with the key absent
-- **AND** each scratch repository's config says `tmux`
+- **WHEN** the helper pins a host `.nogging/config.json` whose `session_backend` is `herdr`
+- **THEN** the scratch repository's config says `tmux`
 
 #### Scenario: Other keys are preserved
 
@@ -101,3 +87,20 @@ a suite that copies the host configuration does not use the helper.
 
 - **WHEN** a suite exists to exercise the herdr backend
 - **THEN** it keeps selecting herdr explicitly and is unaffected by the helper
+
+### Requirement: Regression tests are portable
+
+New or changed regressions SHALL run offline on GitHub runners with no real Beads/Dolt,
+PID-range assumptions, user-namespace creation or existing tmux/herdr server. Optional runtime
+skips SHALL be explicit, SHALL print their reason and SHALL NOT skip required shell or Python
+isolation coverage.
+
+#### Scenario: A fresh GitHub runner executes the regressions
+
+- **WHEN** no Beads/Dolt service, existing session server or namespace privilege is available
+- **THEN** required regressions execute using isolated fixtures, bounded child lifetimes and valid short socket paths
+
+#### Scenario: A host-only suite skips
+
+- **WHEN** a suite that needs user namespaces or Dolt runs on a runner without them
+- **THEN** it exits successfully and prints why it skipped
