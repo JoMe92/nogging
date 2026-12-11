@@ -9,84 +9,63 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-11
+
+### Added
+
+- The Console opens on a Cockpit. Its "Today" page (`#/`, `#/cockpit`) lists everything that waits for
+  the Product Owner, act-now items first and each linked to where it is handled: sessions waiting for
+  input or blocked, plans and results waiting on a ticket, blocking discoveries, blocked Beads,
+  unsigned acceptance reports and a diverged `develop`. The navigation shows the number of act-now
+  items. It is read-only, backed by the new `nogg api attention`. The Overview moves, unchanged, to
+  `#/overview`. (SPEC-bjpv)
+- The Cockpit has a "Delivery" sub-page (`#/cockpit/delivery`): the open pull requests against
+  `develop` with their check state and tickets, the recent merges, CI on `develop`, the 7-day test
+  trend with the time runs waited for a test slot, and `develop` against `origin/develop`. It is
+  read through the new `nogg api delivery`, which makes one cached `gh` call for every reader. A
+  pull request with failing checks is a new `ci-failing` item under "Needs you", read from that
+  cache. The page changes nothing. (SPEC-a5gi)
+- The Cockpit has a "Usage" page (`#/cockpit/usage`, backed by the new `nogg api usage`): each
+  harness's 5-hour and weekly quota as a bar with its used share, reset time and the age of the
+  reading, and the tokens spent today and in the last 7 days per runtime and model, with the ten
+  Beads that used the most. It reads local files only and never probes a provider: an unknown or
+  stale window is said in words (never shown as zero), and Pi and Antigravity show their cached
+  snapshot or `not sampled` with the terminal command that samples it. Tokens only, no currency.
+  (SPEC-l8pg)
+- The Cockpit has a "Discoveries" page (`#/cockpit/discoveries`). It lists the discoveries that wait
+  for the next planning session, blocking first, each with its Bead (linked to the ticket page),
+  change, age and the latest note as text, filterable by group and change, and says how many wait. It
+  is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
+  triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
+- The Cockpit's "Today" page has a health panel: one line each for the host's load and memory, the
+  test slots (holders by stage and age, the queue, the last nightly run), the loops (next due run,
+  latest failure), a global pause and its end, the sessions per group as `running`, `idle` and
+  `ended`, and local `develop` against `origin/develop` with the age of the last fetch, each with a
+  level in words. It is backed by the new `nogg api health`, read every 15 seconds; it reads local
+  state only, changes nothing it reads, and a part it cannot read says Unknown. (SPEC-usvv)
+- The Cockpit has a "Release" page (`#/cockpit/release`): a release checklist with a level in words for
+  each check and "N of M checks pass". It shows the commits on `develop` since the latest version tag
+  by type, the entries under `[Unreleased]` in the changelog, changes ready to archive, the state of
+  each active change's acceptance report, CI on `develop` and its sync. It decides nothing: it never
+  says a release is ready and has no control that cuts one. It is backed by the new `nogg api
+  release`, which reuses the delivery cache for CI and sync. (SPEC-f1mg)
+- A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
+  `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
+  `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production
+  lines from its merge point with `develop` (test files do not count), `nogg test commit`
+  and `nogg test bead` print the same finding, and `task-done` refuses. The refusal names
+  the counts, the limit and the Lead's steps. The new `nogg fast-lane-check <bead>` is the
+  check the hook calls; with no tracker the hook warns and allows. (SPEC-2cz5)
+- Choose the model as well as the effort for a tier: `tier_overrides.<tier>.<agent>` for `claude`
+  and `codex` accepts `model`, `effort` or both. Launches with `--tier` use the override
+  (explicit `--model` still wins) and record `selection_tier_model_source`, `models` prints
+  `model=<m> (project; table <t>)`, `models check` counts each overridden entry once, and
+  `nogg api routing` adds `model_source` and, when overridden, `table_model` to every cell.
+  Antigravity and Pi stay refused. A model is 1 to 120 characters, a letter or digit and then only
+  letters, digits and `. _ : / @ + -`, in the configuration and in a Console settings request,
+  and a refusal never repeats the rejected value. (SPEC-xak7, SPEC-gz1n)
+
 ### Changed
-
-- The Console's Graph page replays history: a timeline from the first Bead's day to today, with "A
-  week back", "A week forward" and "Today", shows the Beads created by that day and marks closed
-  those closed by then, without moving any node; it says that a past day shows a Bead as open between
-  its creation and its closing. A "Show" filter chooses "Open only" (the default on a phone), "All"
-  or one change, an empty result is said in words, and a list view under the map lists the same
-  Beads as text with their ticket links. No new API field. (SPEC-7796)
-- The Console has a Graph page (`#/graph`, after Roadmap): a 2D map of the whole Beads graph,
-  drawn as SVG with no library. It opens on the changes as cards with their open and closed counts,
-  opens a change into its Beads in a layered layout, pans, zooms and pinches, and every node is
-  reachable by keyboard with a panel of its fields, its edges and a link to its ticket. The new
-  read-only `nogg api graph` returns the nodes (no person, titles cut to 120 characters), the typed
-  edges, the clusters and a deterministic layout, cut to 5000 nodes with `truncated` and `total`.
-  (SPEC-ofxl)
-- Every session has one state, `running`, `idle` or `ended`, from one rule: `nogg api sessions`,
-  `session` and `watch` carry `state` (and a running session a `last_output` line), the Board's live
-  Lead count uses it, and `status` stays as the note ("idle · signalled done"). The Console's
-  Overview becomes the **Agents** page at `#/agents` (`#/overview` still opens it): the only page that
-  lists and counts sessions, with group counts like "3 running · 4 idle" and ended sessions apart. Its
-  Loops group shows the loop definitions with their last and next run (new `nogg api loops`).
-  Settings › Routing lists no session and `nogg api routing` drops its `sessions` part. The session
-  page's lifecycle list is a fixed-height scrollable pane. (SPEC-q6uc)
-- The Roadmap shows the order of work beside its list (above it on a phone): the open changes in
-  numbered steps, parallel within a step, with suggested placements, the dependencies between changes
-  and their evidence, and recorded conflicts; no date or duration, and it does not yet steer which
-  work starts. `nogg api roadmap` adds `order`, derived from the open Beads' `blocks` edges and one
-  plan record (label `nogging:roadmap-plan`) that no list or count includes. `nogg roadmap conflict
-  add|remove|list` records conflicts for the operator and planning sessions only; no existing field
-  changes. (SPEC-r41r)
-- The Product Owner moves a change in the Roadmap's order of work, by dragging its handle onto a step
-  or a gap between steps, or through a "Move" menu that needs no drag (join step N, new step before
-  or after N). A target that must not be used is marked with its reason before the drop and is never
-  sent. The move runs the named action `ticket.roadmap` and `nogg ticket roadmap` (new; the operator
-  or a Console grant holding change, placement, step and version), which checks it against the Beads
-  of that moment and refuses `must_not_run_in_parallel`, `would_run_before_prerequisite`,
-  `plan_changed`, `unknown_change` or `unchanged` with both changes and the evidence; an allowed move
-  is one Beads update of the plan record and writes no change Bead. (SPEC-tsz5)
-- The Product Owner requests a model or effort change for one tier and harness from the
-  Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
-  value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
-  labelled `nogg:settings` and, when asked, starts one Lead on it within `console.max_leads`. The
-  Console writes no file; the change lands through the Lead's pull request. A repeat returns the
-  same Bead, a different value while one is open is refused (`settings_pending`), and `nogg api
-  routing` lists the pending requests (`pending_settings`). (SPEC-vl9g)
-- The Roadmap shows the ready frontier and the flow: a flow line on top (Beads closed in 7 days,
-  tickets per stage, the oldest work in progress), and per change the counts, a "Ready now" line
-  and, for a waiting Bead, the Beads it waits for as links. `nogg api roadmap` adds `ready`,
-  `in_work`, `blocked`, `waiting` and `closed` per change, `ready` and `blockers` per task and a
-  `flow` section; no existing field changes. (SPEC-qg50)
-
-- The Console has one design system: shared tokens (feedback roles, type, radii, elevation, focus
-  ring, motion that stops under reduced motion) and shared components with hover, focus, active,
-  disabled and busy states, shown on a reference page at `#/design`. The app shell, the login and
-  the Overview use them, and a stylesheet scan keeps view stylesheets to layout. What each page
-  reads, says and does is unchanged. (SPEC-jl9o)
-
-- The Board, the Roadmap and the ticket page with all its forms use the shared Console components:
-  the Board tabs, filters, "New ticket" form, card controls and chips, every ticket form and
-  status chip, and the empty, waiting and failed states. Their stylesheets keep layout only, and a
-  control whose action runs now says so. What each page reads, says and does is unchanged.
-  (SPEC-z45k)
-- The session page and the three Settings sub-pages use the shared components (buttons, times,
-  notice, chips, tabs, tables and the empty and failed states) and their stylesheets keep layout
-  only. What each page reads, says and does is unchanged. (SPEC-zjkf)
-
-- The Console has a Settings area with the sub-pages "Models per tier", "Routing" and "Defaults"
-  (`#/settings`, `#/settings/models|routing|defaults`). The Agents page moves into it, and
-  `#/agents` still opens Routing; the navigation is Overview, Board, Roadmap, Settings. A model or
-  effort a project overrides is marked "project, table: ..."; Defaults shows the default harness
-  and backend, the Lead cap and the Lead access with where each is set. (SPEC-u57p)
-
-- The session page shows the live status first, local times with their age, a compact lifecycle
-  and the output in its own scrolling pane that keeps your place, and reads itself every 10 s
-  while the session runs (with Pause and Refresh). A `done` or `blocked` signal older than the
-  live state no longer decides the status, and a running session is never listed `done` from its
-  record alone (a working Lead whose backend did not answer was shown `done`); `nogg api session`
-  adds `signal_is_current`. (SPEC-nonu)
 
 - The shipped orchestrator guidance no longer carries a Codex cost policy or fixed Codex model
   spellings. `.nogging/launch-prompts/orchestrator.md`, `/orchestrate`, `docs/operating-model.md`,
@@ -122,63 +101,107 @@ and GitHub Releases for that history.
   ```
 
   Check it with `nogg route check` and preview a launch with `nogg route --role lead --bead <id>
-  --tier standard`. Without a routing file nothing changes.
-### Added
+  --tier standard`. Without a routing file nothing changes. (SPEC-xjcc)
+- The session page shows the live status first, local times with their age, a compact lifecycle
+  and the output in its own scrolling pane that keeps your place, and reads itself every 10 s
+  while the session runs (with Pause and Refresh). A `done` or `blocked` signal older than the
+  live state no longer decides the status, and a running session is never listed `done` from its
+  record alone (a working Lead whose backend did not answer was shown `done`); `nogg api session`
+  adds `signal_is_current`. (SPEC-nonu)
+- The Console has a Settings area with the sub-pages "Models per tier", "Routing" and "Defaults"
+  (`#/settings`, `#/settings/models|routing|defaults`). The Agents page moves into it, and
+  `#/agents` still opens Routing; the navigation is Overview, Board, Roadmap, Settings. A model or
+  effort a project overrides is marked "project, table: ..."; Defaults shows the default harness
+  and backend, the Lead cap and the Lead access with where each is set. (SPEC-u57p)
+- The Console has one design system: shared tokens (feedback roles, type, radii, elevation, focus
+  ring, motion that stops under reduced motion) and shared components with hover, focus, active,
+  disabled and busy states, shown on a reference page at `#/design`. The app shell, the login and
+  the Overview use them, and a stylesheet scan keeps view stylesheets to layout. What each page
+  reads, says and does is unchanged. (SPEC-jl9o)
+- The session page and the three Settings sub-pages use the shared components (buttons, times,
+  notice, chips, tabs, tables and the empty and failed states) and their stylesheets keep layout
+  only. What each page reads, says and does is unchanged. (SPEC-zjkf)
+- The Board, the Roadmap and the ticket page with all its forms use the shared Console components:
+  the Board tabs, filters, "New ticket" form, card controls and chips, every ticket form and
+  status chip, and the empty, waiting and failed states. Their stylesheets keep layout only, and a
+  control whose action runs now says so. What each page reads, says and does is unchanged.
+  (SPEC-z45k)
+- The Roadmap shows the ready frontier and the flow: a flow line on top (Beads closed in 7 days,
+  tickets per stage, the oldest work in progress), and per change the counts, a "Ready now" line
+  and, for a waiting Bead, the Beads it waits for as links. `nogg api roadmap` adds `ready`,
+  `in_work`, `blocked`, `waiting` and `closed` per change, `ready` and `blockers` per task and a
+  `flow` section; no existing field changes. (SPEC-qg50)
+- The Product Owner requests a model or effort change for one tier and harness from the
+  Console's "Models per tier": after a confirmation naming the exact `tier_overrides` key and
+  value, `nogg ticket settings` (new; the operator or a Console grant) makes one tracked Bead
+  labelled `nogg:settings` and, when asked, starts one Lead on it within `console.max_leads`. The
+  Console writes no file; the change lands through the Lead's pull request. A repeat returns the
+  same Bead, a different value while one is open is refused (`settings_pending`), and `nogg api
+  routing` lists the pending requests (`pending_settings`). (SPEC-vl9g)
+- The Roadmap shows the order of work beside its list (above it on a phone): the open changes in
+  numbered steps, parallel within a step, with suggested placements, the dependencies between changes
+  and their evidence, and recorded conflicts; no date or duration, and it does not yet steer which
+  work starts. `nogg api roadmap` adds `order`, derived from the open Beads' `blocks` edges and one
+  plan record (label `nogging:roadmap-plan`) that no list or count includes. `nogg roadmap conflict
+  add|remove|list` records conflicts for the operator and planning sessions only; no existing field
+  changes. (SPEC-r41r)
+- Every session has one state, `running`, `idle` or `ended`, from one rule: `nogg api sessions`,
+  `session` and `watch` carry `state` (and a running session a `last_output` line), the Board's live
+  Lead count uses it, and `status` stays as the note ("idle · signalled done"). The Console's
+  Overview becomes the **Agents** page at `#/agents` (`#/overview` still opens it): the only page that
+  lists and counts sessions, with group counts like "3 running · 4 idle" and ended sessions apart. Its
+  Loops group shows the loop definitions with their last and next run (new `nogg api loops`).
+  Settings › Routing lists no session and `nogg api routing` drops its `sessions` part. The session
+  page's lifecycle list is a fixed-height scrollable pane. (SPEC-q6uc)
+- The Console has a Graph page (`#/graph`, after Roadmap): a 2D map of the whole Beads graph,
+  drawn as SVG with no library. It opens on the changes as cards with their open and closed counts,
+  opens a change into its Beads in a layered layout, pans, zooms and pinches, and every node is
+  reachable by keyboard with a panel of its fields, its edges and a link to its ticket. The new
+  read-only `nogg api graph` returns the nodes (no person, titles cut to 120 characters), the typed
+  edges, the clusters and a deterministic layout, cut to 5000 nodes with `truncated` and `total`.
+  (SPEC-ofxl)
+- The Product Owner moves a change in the Roadmap's order of work, by dragging its handle onto a step
+  or a gap between steps, or through a "Move" menu that needs no drag (join step N, new step before
+  or after N). A target that must not be used is marked with its reason before the drop and is never
+  sent. The move runs the named action `ticket.roadmap` and `nogg ticket roadmap` (new; the operator
+  or a Console grant holding change, placement, step and version), which checks it against the Beads
+  of that moment and refuses `must_not_run_in_parallel`, `would_run_before_prerequisite`,
+  `plan_changed`, `unknown_change` or `unchanged` with both changes and the evidence; an allowed move
+  is one Beads update of the plan record and writes no change Bead. (SPEC-tsz5)
+- The Console's Graph page replays history: a timeline from the first Bead's day to today, with "A
+  week back", "A week forward" and "Today", shows the Beads created by that day and marks closed
+  those closed by then, without moving any node; it says that a past day shows a Bead as open between
+  its creation and its closing. A "Show" filter chooses "Open only" (the default on a phone), "All"
+  or one change, an empty result is said in words, and a list view under the map lists the same
+  Beads as text with their ticket links. No new API field. (SPEC-7796)
+- The testing policy adds "Keep the suite small": no test file runs another test file, one packed
+  end-to-end path, one or two representative cases per rule at the command level, no documentation
+  wording unless the words are the contract, and a stated time budget for pull-request CI.
+  `CONTRIBUTING.md` states that budget (the `checks` job under 5 minutes, its `scripts/test` step
+  under 4) with the latest measured run, the code reviewer checks new tests against the rules, and
+  `scripts/suite-shape.test.sh` fails on a test that runs another `*.test.sh` or runs `npm pack`
+  outside `cli.test.sh`. The packed Console start moves into that one packed path and
+  `scripts/packed-console.test.sh` is removed. (SPEC-iweq, SPEC-4ybi)
+- The packed install path in `scripts/cli.test.sh` covers routing: `init` scaffolds
+  `agent_routing_file` and writes no routing file, `update` keeps a config without the key and an
+  existing routing file unchanged, an install without a routing file launches Claude, Codex, Pi
+  and Antigravity with no route, and one with a routing file routes, pins and previews.
+  (SPEC-vtbv)
+- This repository runs its sessions on herdr (`session_backend: herdr`) and enables the
+  `glm-usage` Pi extension (`pi_extensions`); the shipped defaults stay `tmux` and no extension.
+  (SPEC-03rw, SPEC-wyhz)
+- Planned, not yet built: the OpenSpec changes `pi-harness-parity` (Pi authority, context,
+  resume, model and effort, token accounting, input delivery, specialists and web access on a par
+  with Claude Code and Codex) and `pi-primary-runtime` (a versioned capability contract, a
+  Pi-first routing preset and a comparison run) are on `develop` with their Beads.
 
-- The Cockpit has a "Delivery" sub-page (`#/cockpit/delivery`): the open pull requests against
-  `develop` with their check state and tickets, the recent merges, CI on `develop`, the 7-day test
-  trend with the time runs waited for a test slot, and `develop` against `origin/develop`. It is
-  read through the new `nogg api delivery`, which makes one cached `gh` call for every reader. A
-  pull request with failing checks is a new `ci-failing` item under "Needs you", read from that
-  cache. The page changes nothing. (SPEC-a5gi)
+### Fixed
 
-- The Console opens on a Cockpit. Its "Today" page (`#/`, `#/cockpit`) lists everything that waits for
-  the Product Owner, act-now items first and each linked to where it is handled: sessions waiting for
-  input or blocked, plans and results waiting on a ticket, blocking discoveries, blocked Beads,
-  unsigned acceptance reports and a diverged `develop`. The navigation shows the number of act-now
-  items. It is read-only, backed by the new `nogg api attention`. The Overview moves, unchanged, to
-  `#/overview`. (SPEC-bjpv)
-- The Cockpit has a "Usage" page (`#/cockpit/usage`, backed by the new `nogg api usage`): each
-  harness's 5-hour and weekly quota as a bar with its used share, reset time and the age of the
-  reading, and the tokens spent today and in the last 7 days per runtime and model, with the ten
-  Beads that used the most. It reads local files only and never probes a provider: an unknown or
-  stale window is said in words (never shown as zero), and Pi and Antigravity show their cached
-  snapshot or `not sampled` with the terminal command that samples it. Tokens only, no currency.
-  (SPEC-l8pg)
-
-- The Cockpit has a "Discoveries" page (`#/cockpit/discoveries`). It lists the discoveries that wait
-  for the next planning session, blocking first, each with its Bead (linked to the ticket page),
-  change, age and the latest note as text, filterable by group and change, and says how many wait. It
-  is read-only: nothing is acknowledged from the Console, which names `/discovery-review` for
-  triage. It is backed by the new `nogg api discoveries`, which leaves out any owner. (SPEC-m321)
-
-- The Cockpit's "Today" page has a health panel: one line each for the host's load and memory, the
-  test slots (holders by stage and age, the queue, the last nightly run), the loops (next due run,
-  latest failure), a global pause and its end, the sessions per group as `running`, `idle` and
-  `ended`, and local `develop` against `origin/develop` with the age of the last fetch, each with a
-  level in words. It is backed by the new `nogg api health`, read every 15 seconds; it reads local
-  state only, changes nothing it reads, and a part it cannot read says Unknown. (SPEC-usvv)
-
-- The Cockpit has a "Release" page (`#/cockpit/release`): a release checklist with a level in words for
-  each check and "N of M checks pass". It shows the commits on `develop` since the latest version tag
-  by type, the entries under `[Unreleased]` in the changelog, changes ready to archive, the state of
-  each active change's acceptance report, CI on `develop` and its sync. It decides nothing: it never
-  says a release is ready and has no control that cuts one. It is backed by the new `nogg api
-  release`, which reuses the delivery cache for CI and sync. (SPEC-f1mg)
-
-- A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
-  `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
-  `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production
-  lines from its merge point with `develop` (test files do not count), `nogg test commit`
-  and `nogg test bead` print the same finding, and `task-done` refuses. The refusal names
-  the counts, the limit and the Lead's steps. The new `nogg fast-lane-check <bead>` is the
-  check the hook calls; with no tracker the hook warns and allows. (SPEC-2cz5)
-- Choose the model as well as the effort for a tier: `tier_overrides.<tier>.<agent>` for `claude`
-  and `codex` accepts `model`, `effort` or both. Launches with `--tier` use the override
-  (explicit `--model` still wins) and record `selection_tier_model_source`, `models` prints
-  `model=<m> (project; table <t>)`, `models check` counts each overridden entry once, and
-  `nogg api routing` adds `model_source` and, when overridden, `table_model` to every cell.
-  Antigravity and Pi stay refused. (SPEC-xak7)
+- A routine ticket (type `bug`, `chore` or `task`) with no linked change and no planner run says
+  "No change needed for a routine ticket" in its Plan section instead of listing empty planner
+  sessions and change; "Release and progress" and "Results" say there is nothing to release or
+  report, and "Hand to planner" stays a secondary action. (SPEC-paab)
+- Settings › Routing no longer prints `[object HTMLElement]` in place of its sections. (SPEC-2ptg)
 
 ## [3.9.0] - 2026-12-11
 
