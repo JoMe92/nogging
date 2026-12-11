@@ -1,24 +1,64 @@
-/* The Roadmap: one block per change with its progress; the task list folds away. */
+/* The Roadmap: layout only. One block per change with its progress; the task list folds away.
+   Cards, chips, badges and the states are the shared components (css/components.css). */
 
-.roadmap-change, .roadmap-archived {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
+.roadmap-change, .roadmap-archived { margin: 0 0 var(--space-4); }
 .roadmap-change .group-title { flex-wrap: wrap; overflow-wrap: anywhere; }
 .roadmap-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-2); }
 .progress { width: min(100%, 16rem); height: 0.75rem; accent-color: var(--accent); }
-.progress-text { font-weight: 500; }
+.progress-text { font-weight: var(--weight-medium); }
 .roadmap-summary { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .roadmap-tasks { margin-top: var(--space-2); }
 .roadmap-tasks summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--text-2); }
 .task-list, .archived-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
-.task { padding: var(--space-2) var(--space-3); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
 .task p { margin: 0; overflow-wrap: anywhere; }
 .task-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.task-id { font-weight: 600; }
+.task-id { font-weight: var(--weight-bold); }
 .task-done .task-text { color: var(--text-2); }
 .task-bead { min-height: var(--target); display: inline-flex; align-items: center; }
-.archived-name { font-weight: 500; overflow-wrap: anywhere; }
+.archived-name { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.roadmap-flow { margin: 0 0 var(--space-4); }
+.flow-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin: 0; }
+.flow-item { overflow-wrap: anywhere; }
+.roadmap-frontier { margin: 0 0 var(--space-2); }
+.roadmap-frontier p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.roadmap-ready { font-weight: var(--weight-medium); }
+.roadmap-waiting { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+
+/* The order of work: a vertical list of steps above the list on a phone, a column beside it on a wide screen. */
+.roadmap-layout { display: grid; gap: var(--space-4); }
+.roadmap-order { margin: 0 0 var(--space-4); }
+.order-note { margin: 0 0 var(--space-3); color: var(--text-2); overflow-wrap: anywhere; }
+.order-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-3); }
+.order-step-title { margin: 0 0 var(--space-2); font-size: var(--type-2); }
+.order-items { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
+.order-item { flex: 1 1 10rem; min-width: 0; }
+.order-name { margin: 0 0 var(--space-1); font-weight: var(--weight-bold); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+.order-marks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); font-size: var(--type-2); overflow-wrap: anywhere; }
+@media (min-width: 768px) {
+  .order-items { flex-direction: row; flex-wrap: wrap; }
+}
+@media (min-width: 1024px) {
+  .roadmap-layout { grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); align-items: start; }
+  .roadmap-list { grid-column: 1; grid-row: 1; }
+  .roadmap-order { grid-column: 2; grid-row: 1; }
+}
+
+/* Moving a change (design Decision 4): the drag handle, the drop targets shown while a drag runs, the
+   mark on a target before the drop (allowed, or forbidden with its reason as text), and the "Move" menu. */
+.order-handle { display: inline-flex; align-items: center; justify-content: center; min-width: var(--target); min-height: var(--target);
+  cursor: grab; touch-action: none; user-select: none; color: var(--text-2); }
+.order-item.order-dragged { opacity: var(--disabled-opacity); }
+.order-gap { display: none; }
+.order-steps.order-dragging .order-gap { display: block; min-height: var(--target); padding: var(--space-2); border: 2px dashed var(--border);
+  border-radius: var(--radius); color: var(--text-2); font-size: var(--type-2); }
+.order-steps.order-dragging .order-step { border-radius: var(--radius); outline: 2px dashed var(--border); outline-offset: var(--space-1); }
+.order-steps.order-dragging .order-target-ok { outline: 3px solid var(--focus); }
+.order-steps.order-dragging .order-target-forbidden { outline: 3px dashed var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
+.order-target-reason { margin: var(--space-1) 0 0; font-size: var(--type-2); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.order-target-reason:empty { display: none; }
+.order-drag-status { margin: 0 0 var(--space-2); font-size: var(--type-2); overflow-wrap: anywhere; }
+.order-outcome { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
+.order-move { margin-top: var(--space-2); }
+.order-move-summary { min-height: var(--target); display: inline-flex; align-items: center; cursor: pointer; color: var(--link); }
+.order-move-list { margin: var(--space-1) 0 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
+.order-move-reason { margin: 0 0 var(--space-1); font-size: var(--type-2); color: var(--text-2); overflow-wrap: anywhere; }

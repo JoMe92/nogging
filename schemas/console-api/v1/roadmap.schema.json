@@ -71,6 +71,26 @@
                 "items": {
                   "$ref": "#/$defs/task"
                 }
+              },
+              "ready": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "in_work": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "blocked": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "closed": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "additionalProperties": false
@@ -94,6 +114,260 @@
             },
             "additionalProperties": false
           }
+        },
+        "flow": {
+          "type": "object",
+          "required": [
+            "stages",
+            "closed_7d",
+            "oldest_in_progress"
+          ],
+          "properties": {
+            "stages": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "closed_7d": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "oldest_in_progress": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "age_hours"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "age_hours": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "order": {
+          "type": "object",
+          "required": [
+            "version",
+            "steps",
+            "dependencies",
+            "conflicts",
+            "warnings"
+          ],
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "step",
+                  "changes"
+                ],
+                "properties": {
+                  "step": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "placement"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "placement": {
+                          "enum": [
+                            "recorded",
+                            "suggested"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "dependencies": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "change",
+                  "depends_on",
+                  "evidence"
+                ],
+                "properties": {
+                  "change": {
+                    "type": "string"
+                  },
+                  "depends_on": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object",
+                    "required": [
+                      "bead",
+                      "task",
+                      "waits_on",
+                      "waits_on_task",
+                      "via"
+                    ],
+                    "properties": {
+                      "bead": {
+                        "type": "string"
+                      },
+                      "task": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "waits_on": {
+                        "type": "string"
+                      },
+                      "waits_on_task": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "via": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "conflicts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "changes",
+                  "reason"
+                ],
+                "properties": {
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "change",
+                  "waits_on",
+                  "step",
+                  "waits_on_step",
+                  "message",
+                  "evidence"
+                ],
+                "properties": {
+                  "change": {
+                    "type": "string"
+                  },
+                  "waits_on": {
+                    "type": "string"
+                  },
+                  "step": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "waits_on_step": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object",
+                    "required": [
+                      "bead",
+                      "task",
+                      "waits_on",
+                      "waits_on_task",
+                      "via"
+                    ],
+                    "properties": {
+                      "bead": {
+                        "type": "string"
+                      },
+                      "task": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "waits_on": {
+                        "type": "string"
+                      },
+                      "waits_on_task": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "via": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -181,6 +455,15 @@
               "type": "null"
             }
           ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false

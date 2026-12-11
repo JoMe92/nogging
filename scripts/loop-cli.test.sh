@@ -47,6 +47,18 @@ class LoopCliTests(unittest.TestCase):
         self.assertTrue(loop_state.approval_status(
             self.main, self.defs, __import__("loop_config").load(self.defs), "night-work")[0])
 
+    def test_list_entries_give_the_next_run_as_a_utc_time_and_change_nothing(self):
+        self.invoke("add")
+        config = __import__("loop_config").load(self.defs)
+        before = sorted(str(p.relative_to(self.main)) for p in self.main.rglob("*") if p.is_file())
+        at = __import__("datetime").datetime(2026, 12, 11, 19, 40, tzinfo=__import__("datetime").timezone.utc)
+        (entry,) = loop_cli.list_entries(self.main, self.defs, config, now=at)
+        self.assertEqual((entry["name"], entry["state"], entry["last_outcome"], entry["last_run_at"]),
+                         ("night-work", "enabled", "-", None))
+        self.assertRegex(entry["next_at"], r"^2026-12-11T\d\d:\d\d:00Z$")
+        self.assertIn("next_slot", entry)
+        self.assertEqual(before, sorted(str(p.relative_to(self.main)) for p in self.main.rglob("*") if p.is_file()))
+
     def test_edited_prompt_requires_reapproval(self):
         self.invoke("add")
         prompt = self.main / ".nogging/loops/night-work.md"

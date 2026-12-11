@@ -109,6 +109,37 @@ def _loop_state(state, name):
     return state.setdefault("loops", {}).setdefault(name, {})
 
 
+def list_entries(main_checkout, definitions_path, config, pause=None, now=None):
+    """The loop definitions with their state, next slot and last outcome, one dict per loop
+    (`nogg loop list`, and the Console's Agents page through `nogg api loops`). Read only.
+    `next_at` and `last_run_at` are UTC ISO times (`last_run_at` is when the loop was last
+    evaluated, null when it never was); `next_slot` is the same slot as text for a person."""
+    main_checkout = Path(main_checkout)
+    state = loop_state.read_state(main_checkout)
+    entries = []
+    zone = loop_schedule.parse_schedule({"timezone": config["timezone"], "at": ["00:00"]})["_zone"]
+    now = now or datetime.now(timezone.utc)
+    for name, loop in sorted(config["loops"].items()):
+        status, approval = loop_state.approval_status(main_checkout, definitions_path, config, name)
+        ls = state.get("loops", {}).get(name, {})
+        mode = loop["run"]["mode"]
+        target = loop["run"].get("target", loop["run"].get("agent", ""))
+        run_state = "other-host" if loop.get("host") and loop["host"] != os.uname().nodename else (
+            "suspended" if ls.get("suspended") else "paused" if ls.get("paused") else
+            "disabled" if not loop["enabled"] else "unapproved" if not status else "enabled")
+        run_state = _held_state(run_state, name, pause)
+        slots = loop_schedule.next_slots({"timezone": config["timezone"], **loop["schedule"]}, now, 1)
+        last = ls.get("last_outcome", "-")
+        entries.append({"name": name, "state": run_state, "schedule": loop["schedule"],
+                        "mode": mode, "target": target, "tier": loop["run"].get("tier"),
+                        "authority": loop["run"].get("authority", "restricted") if mode == "launch" else None,
+                        "next_slot": _local_utc(slots[0], zone),
+                        "next_at": slots[0].astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "last_outcome": last, "last_run_at": ls.get("last_evaluated"),
+                        "approved": status})
+    return entries
+
+
 def command(args, *, main_checkout, definitions_path, session_record, multi_machine=False, pause=None):
     action = args.loop_command
     mutating = action in {"add", "approve", "remove", "pause", "resume"}
@@ -198,27 +229,7 @@ def command(args, *, main_checkout, definitions_path, session_record, multi_mach
     if action == "list":
         if config is None:
             config = {"timezone": _host_timezone(), "loops": {}}
-        state = loop_state.read_state(main_checkout)
-        entries = []
-        zone = loop_schedule.parse_schedule({"timezone": config["timezone"], "at": ["00:00"]})["_zone"]
-        now = datetime.now(timezone.utc)
-        for name, loop in sorted(config["loops"].items()):
-            status, approval = loop_state.approval_status(main_checkout, definitions_path, config, name)
-            ls = state.get("loops", {}).get(name, {})
-            mode = loop["run"]["mode"]
-            target = loop["run"].get("target", loop["run"].get("agent", ""))
-            run_state = "other-host" if loop.get("host") and loop["host"] != os.uname().nodename else (
-                "suspended" if ls.get("suspended") else "paused" if ls.get("paused") else
-                "disabled" if not loop["enabled"] else "unapproved" if not status else "enabled")
-            run_state = _held_state(run_state, name, pause)
-            slots = loop_schedule.next_slots({"timezone": config["timezone"], **loop["schedule"]}, now, 1)
-            next_slot = _local_utc(slots[0], zone)
-            last = ls.get("last_outcome", "-")
-            entries.append({"name": name, "state": run_state, "schedule": loop["schedule"],
-                            "mode": mode, "target": target, "tier": loop["run"].get("tier"),
-                            "authority": loop["run"].get("authority", "restricted") if mode == "launch" else None,
-                            "next_slot": next_slot, "last_outcome": last,
-                            "approved": status})
+        entries = list_entries(main_checkout, definitions_path, config, pause)
         if args.json:
             print(json.dumps({"schema_version": 1, "loops": entries}, sort_keys=True))
         else:

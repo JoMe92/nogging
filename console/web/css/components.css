@@ -1,0 +1,229 @@
+/* The shared components (console/web/components.js). Every value is a token from tokens.css, so
+   a component reads the same in the light and the dark theme. A state a mouse or keyboard
+   reaches (hover, focus, active) also has a class (`is-hover`, `is-focus`, `is-active`) so the
+   reference page (#/design) can show it without one. Reduced motion zeroes the duration tokens. */
+
+/* ---- the focus ring, one for every interactive component ---- */
+.ds-btn:focus-visible, .ds-btn.is-focus,
+.ds-control:focus-visible, .ds-control.is-focus,
+.ds-tab:focus-visible, .ds-tab.is-focus,
+.ds-table-scroll:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* ---- button: primary, secondary, quiet, danger ---- */
+.ds-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-2);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
+}
+.ds-btn:hover, .ds-btn.is-hover { background: var(--hover); }
+.ds-btn:active, .ds-btn.is-active { background: var(--surface-2); }
+.ds-btn-primary { background: var(--btn); border-color: var(--btn); color: var(--on-btn); }
+.ds-btn-primary:hover, .ds-btn-primary.is-hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+.ds-btn-primary:active, .ds-btn-primary.is-active { background: var(--btn-active); border-color: var(--btn-active); }
+.ds-btn-quiet { border-color: transparent; color: var(--link); }
+.ds-btn-danger { background: var(--danger-btn); border-color: var(--danger-btn); color: var(--on-btn); }
+.ds-btn-danger:hover, .ds-btn-danger.is-hover { background: var(--danger-btn-hover); border-color: var(--danger-btn-hover); }
+.ds-btn-danger:active, .ds-btn-danger.is-active { background: var(--danger-btn-hover); border-color: var(--danger-btn-hover); }
+.ds-btn:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
+.ds-btn:disabled:hover { background: transparent; }
+.ds-btn-primary:disabled:hover { background: var(--btn); }
+.ds-btn-danger:disabled:hover { background: var(--danger-btn); }
+.ds-btn[aria-busy="true"] { cursor: progress; }
+
+/* ---- form field, input, select, text area ---- */
+.ds-field { display: grid; gap: var(--space-1); min-width: 0; }
+.ds-label { font-weight: var(--weight-medium); }
+.ds-hint, .ds-counter, .field-count { margin: 0; color: var(--text-2); font-size: var(--type-1); }
+.ds-counter { text-align: right; }
+.ds-problem:empty, .ds-counter:empty { display: none; }
+.ds-problem { margin: 0; color: var(--danger-text); font-size: var(--type-2); font-weight: var(--weight-medium); }
+.ds-control {
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-3);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+textarea.ds-control { min-height: calc(var(--target) * 2); resize: vertical; }
+.ds-control:hover, .ds-control.is-hover { background: var(--surface); }
+.ds-control:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
+.ds-field-invalid .ds-control, .ds-control[aria-invalid="true"] { border-color: var(--danger-text); }
+
+/* ---- chip and badge: a status, an agent, a CI state or a live state, always with its text ---- */
+.ds-chip {
+  display: inline-block;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-1);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+.ds-chip-status-open { color: var(--status-open); }
+.ds-chip-status-ready, .ds-chip-status-working { color: var(--status-ready); }
+.ds-chip-status-in_progress, .ds-chip-status-limit { color: var(--status-in_progress); }
+.ds-chip-status-blocked, .ds-chip-status-failed { color: var(--status-blocked); }
+.ds-chip-status-deferred, .ds-chip-status-needs_input { color: var(--status-deferred); }
+.ds-chip-status-closed, .ds-chip-status-done, .ds-chip-status-stopped, .ds-chip-status-idle, .ds-chip-status-unknown { color: var(--status-closed); }
+.ds-chip-agent-claude { color: var(--agent-claude); }
+.ds-chip-agent-codex { color: var(--agent-codex); }
+.ds-chip-agent-pi { color: var(--agent-pi); }
+.ds-chip-agent-agy { color: var(--agent-agy); }
+.ds-chip-agent-unknown { color: var(--agent-unknown); }
+.ds-chip-ci-passing { color: var(--success-text); }
+.ds-chip-ci-failing { color: var(--danger-text); }
+.ds-chip-ci-pending { color: var(--warning-text); }
+.ds-chip-live-live { color: var(--status-in_progress); }
+.ds-chip-live-ended { color: var(--status-closed); }
+.ds-badge {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--type-2);
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
+
+/* a choice list (radio buttons) inside a field */
+.ds-choices { margin: 0; padding: 0; border: 0; }
+.ds-choice { display: block; min-height: var(--target); padding: var(--space-2) 0; }
+
+/* ---- card and panel ---- */
+.ds-card {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--elevation-1);
+}
+.ds-card-nested { background: var(--bg); box-shadow: none; }
+.ds-panel-title { margin: 0 0 var(--space-3); font-size: var(--type-4); }
+
+/* ---- table: the wrapper scrolls sideways on a phone, the page does not ---- */
+.ds-table-scroll { margin: 0 0 var(--space-4); overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ds-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); font-size: var(--type-2); }
+.ds-table-caption { padding: var(--space-2) 0; color: var(--text-2); text-align: left; }
+.ds-table th, .ds-table td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.ds-table thead th { background: var(--surface-2); font-weight: var(--weight-bold); white-space: nowrap; }
+.ds-table tbody tr:last-child th, .ds-table tbody tr:last-child td { border-bottom: 0; }
+.ds-table td { min-width: 7em; }
+
+/* ---- tabs and submenu: a stacked list below 768 CSS pixels, a row from there ---- */
+.ds-tabs { display: flex; flex-direction: column; margin: 0 0 var(--space-4); }
+.ds-tab {
+  display: flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-top-width: 0;
+  background: var(--surface);
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+.ds-tab:first-child { border-top-width: 1px; border-radius: var(--radius) var(--radius) 0 0; }
+.ds-tab:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+.ds-tab:hover, .ds-tab.is-hover { background: var(--hover); color: var(--text); }
+.ds-tab:active, .ds-tab.is-active { background: var(--surface-2); }
+.ds-tab[aria-current="page"] { color: var(--text); font-weight: var(--weight-bold); border-left: 3px solid currentColor; }
+@media (min-width: 768px) {
+  .ds-tabs { flex-direction: row; gap: var(--space-1); border-bottom: 1px solid var(--border); }
+  .ds-tab, .ds-tab:first-child, .ds-tab:last-child { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; }
+  .ds-tab[aria-current="page"] { border-left: 0; border-bottom-color: currentColor; }
+}
+/* the shell navigation: a wrapping row of pills at every width */
+.ds-tabs-bar { flex-direction: row; flex-wrap: wrap; gap: var(--space-1); margin: 0; border-bottom: 0; }
+.ds-tabs-bar .ds-tab, .ds-tabs-bar .ds-tab:first-child, .ds-tabs-bar .ds-tab:last-child {
+  border: 0; border-radius: var(--radius); background: transparent;
+}
+.ds-tabs-bar .ds-tab:hover { background: var(--hover); }
+.ds-tabs-bar .ds-tab[aria-current="page"] { background: var(--surface-2); border: 0; }
+
+/* ---- notice: info, success, warning, danger ---- */
+.ds-notice { padding: var(--space-3) var(--space-4); border: 1px solid; border-radius: var(--radius); font-size: var(--type-2); }
+.ds-notice > p { margin: 0; }
+.ds-notice-title { font-weight: var(--weight-bold); }
+.ds-notice[hidden] { display: none; }
+.ds-notice-info { background: var(--info-bg); border-color: var(--info-border); color: var(--info-text); }
+.ds-notice-success { background: var(--success-bg); border-color: var(--success-border); color: var(--success-text); }
+.ds-notice-warning { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }
+.ds-notice-danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+
+/* ---- page heading, time ---- */
+.ds-page-heading { margin: var(--space-2) 0 var(--space-4); font-size: var(--type-5); line-height: var(--leading-tight); overflow-wrap: anywhere; }
+.ds-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.ds-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ds-time { white-space: nowrap; }
+time.ds-time { text-decoration: underline dotted; text-underline-offset: var(--space-1); }
+
+/* ---- empty, loading and error states: a heading and a line of text, the same everywhere ---- */
+.ds-state {
+  max-width: 40rem;
+  margin: var(--space-6) auto;
+  padding: var(--space-5);
+  border: 1px solid var(--note-border);
+  border-radius: var(--radius);
+  background: var(--note-bg);
+  text-align: center;
+}
+.ds-state-title { margin-top: 0; font-size: var(--type-5); }
+.ds-state-loading { color: var(--text-2); }
+.ds-state-error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.ds-state-hint code { display: inline-block; padding: var(--space-1) var(--space-2); background: var(--surface-2); border-radius: var(--radius); color: var(--text); overflow-wrap: anywhere; }
+
+/* ---- the reference page (#/design): swatches and one row of states per component ---- */
+.ds-swatches { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-4); padding: 0; list-style: none; }
+.ds-swatch { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-1); font-size: var(--type-1); }
+.ds-swatch-surface { background: var(--surface); color: var(--text); }
+.ds-swatch-accent { background: var(--btn); color: var(--on-btn); }
+.ds-swatch-info { background: var(--info-bg); color: var(--info-text); }
+.ds-swatch-success { background: var(--success-bg); color: var(--success-text); }
+.ds-swatch-warning { background: var(--warning-bg); color: var(--warning-text); }
+.ds-swatch-danger { background: var(--danger-bg); color: var(--danger-text); }
+.ds-specimen { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-3); }
+.ds-specimen-label { min-width: 7rem; color: var(--text-2); font-size: var(--type-1); }
+.ds-elevation-2 { box-shadow: var(--elevation-2); }
+
+/* ---- compatibility until the Board, Roadmap, ticket, session and Settings pages move ---- */
+.badge { padding: var(--space-1) var(--space-2); border: 1px solid currentColor; border-radius: var(--radius-pill); font-size: var(--type-1); font-weight: var(--weight-bold); white-space: nowrap; }
+.badge-claude { color: var(--agent-claude); }
+.badge-codex { color: var(--agent-codex); }
+.badge-pi { color: var(--agent-pi); }
+.badge-agy { color: var(--agent-agy); }
+.badge-unknown { color: var(--agent-unknown); }
+.status-working { color: var(--status-ready); }
+.status-idle, .status-done, .status-stopped, .status-unknown { color: var(--text-2); }
+.status-limit { color: var(--warning-text); }
+.status-blocked, .status-failed { color: var(--status-blocked); }
+.status-needs_input { color: var(--status-deferred); }

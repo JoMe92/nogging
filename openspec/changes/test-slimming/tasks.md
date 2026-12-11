@@ -180,26 +180,28 @@
 
 ## 4. Trim to the budget and keep it small (after the removals)
 
-- [ ] TASK-TSL-014 [standard] [~0 loc: test removal; the test lines are set by measurement, above the test budget only if whole files go] `scripts/test` takes under 4 minutes in series on the CI runner: files and cases outside the keep list are cut, slowest first, until it fits.
-  Per design Decision 11. Starts after 001 to 011 are integrated into `develop`. Owns every `scripts/*.test.sh` and `scripts/lib/*_test.py` outside Decision 11's keep list; touches no keep-list check.
-  - Take the per-file durations from the `checks` job log of a CI run on `develop` after 001 to 011, or run `scripts/test --timings <file>` on the host and scale by the ratio of the host total to the CI total. Record the before total in the Bead.
-  - Remove or cut, slowest first, files or cases outside the keep list until the projected serial time is under 3.5 minutes (headroom under the 4-minute budget).
-  - If the keep list alone does not fit, stop and record a blocking discovery with the measured numbers; never cut a keep-list check.
-  - Every removing commit carries `Test-Integrity:` naming Decision 11; the Bead's discovery note lists every removed file and case.
-
-  Tests: medium the keep-list suites stay green: the write boundary in `nogg.test.sh`, session launch and stop in `session.test.sh`, install and update in `cli.test.sh`, plan to cleanup in `worktree-workflow.test.sh`; the pull request's own `checks` log shows `scripts/test` under 4 minutes.
+- [x] TASK-TSL-014 [standard] [~0 loc: test removal; the test lines are set by measurement, above the test budget only if whole files go] The `scripts/test` step of the one required CI job finishes in under 4 minutes of wall time, unsharded: files and cases outside the keep list are cut, slowest first, until it fits, and the Console's packed check joins the one packed path.
+  Per design Decisions 4, 11 and 12 (revised 2026-12-11 after the blocking discovery on this Bead: the keep list needs about 307 s in series against a 210 s serial target). Starts after 001 to 011 are integrated into `develop`. Owns every `scripts/*.test.sh` and `scripts/lib/*_test.py` outside Decision 11's keep list, plus `scripts/packed-console.test.sh`; touches no keep-list check.
+  - The budget is the wall time of the `scripts/test` step in the `checks` job, run as `scripts/test` runs it today (parallel on the runner's CPUs, one job, no shards). Target 3.5 minutes (210 s) for headroom. Take the before figure from the latest `checks` log on `develop` and the per-file serial times from `scripts/test --jobs 1 --timings` on the host; record both in the Bead.
+  - Cut, slowest first, every file or case outside the keep list that Decision 12 does not keep, until the projected step time is under 3.5 minutes; stop cutting once it fits.
+  - `ceremony-lite`, `-install`, `-cli`, `-quick`: keep the refusal of a lite or quick change outside a planning session or under `always-full`, and in-process unit cases under a second each; the other command-level cases go.
+  - `console`, `console-api`, `console-tickets`: keep authentication, login codes, CSRF, grants, the write gate, the allow-listed verbs and the privacy cases (K3, K4), and in-process unit cases; display-only command-level cases go. Fold `packed-console.test.sh`'s Console start (the installed `nogg console` serves its login page on loopback, and the version comes from the install record) into `cli.test.sh`'s one packed path, and delete `packed-console.test.sh`.
+  - `token-usage-sync`, `-store`, `-adapters`: keep only the credential and secret refusal cases.
+  - If the keep list alone does not fit the step budget, stop and record a blocking discovery with the measured numbers; never cut a keep-list check.
+  - Every removing commit carries `Test-Integrity:` naming Decision 11 or 12; the Bead's discovery note lists every removed file and case.
+  Tests: medium the keep-list suites stay green: the write boundary in `nogg.test.sh`, session launch and stop in `session.test.sh`, install and update plus the folded Console start in `cli.test.sh`, plan to cleanup in `worktree-workflow.test.sh`; the pull request's own `checks` log shows the `scripts/test` step under 4 minutes.
   Check: scripts/nogg.test.sh; scripts/session.test.sh; scripts/cli.test.sh; scripts/worktree-workflow.test.sh. Branch chore/test-slimming-budget.
 
-- [ ] TASK-TSL-012 [standard] [~150 loc: below the range on purpose; policy text, the reviewer checklist and one static check, landing after the removals so that the check passes] The test policy and a static suite-shape check stop reruns, packed reruns, wording tests and variant matrices from coming back, and the repository states its CI time budget with measured numbers.
+- [x] TASK-TSL-012 [standard] [~150 loc: below the range on purpose; policy text, the reviewer checklist and one static check, landing after the removals so that the check passes] The test policy and a static suite-shape check stop reruns, packed reruns, wording tests and variant matrices from coming back, and the repository states its CI time budget with measured numbers.
   Per design Decisions 3, 8 and 11 and the modified and added test-policy requirements. In `docs/testing-policy.md`, add the framework-neutral section "Keep the suite small" with the six rules of Decision 8, keeping the file short. `update` ships it to consumers unchanged in mechanism. Add the four test-value items to `.claude/agents/code-reviewer.md`. Add `scripts/suite-shape.test.sh`:
   - it fails, naming the file, when a `*.test.sh` invokes another `*.test.sh`;
   - it fails, naming the file, when a file other than `cli.test.sh` runs `npm pack` without `--dry-run`;
   - `scripts/test` itself is allowed, and any other exemption goes in an in-file allow-list with a reason per entry.
 
   In `CONTRIBUTING.md`:
-  - state the budget: pull-request CI under 5 minutes wall time and `scripts/test` under 4 minutes in series on the runner, without sharding;
+  - state the budget: pull-request CI under 5 minutes wall time and the `scripts/test` step of the `checks` job under 4 minutes of wall time, in one job without shards;
   - require a header comment naming the keep class or feature in a new test file;
-  - record the measured `scripts/test` duration and the file count from the `checks` job of a CI run on `develop` after TASK-TSL-014, with the run link.
+  - record the measured `scripts/test` step time, the file count and the host's serial total (`scripts/test --jobs 1`, for information) from a CI run on `develop` after TASK-TSL-014, with the run link.
 
   Add a CHANGELOG.md [Unreleased] entry for the slimmer suite and the policy section.
   Tests: small "A test file runs another test file" fails and names it, "A second packed install" fails and names it, the dry-run and the allow-listed exemption pass, the real tree passes; medium "Update refreshes the policy" through the existing installer check of the shipped policy.

@@ -261,6 +261,18 @@ class BoardTests(unittest.TestCase):
         self.facts.lock = {"held": False, "session": "ignored"}
         self.assertEqual(view.tickets_data(self.facts.sources())["planning_lock"], {"held": False, "session": None})
 
+    def test_a_signalled_lead_still_up_counts_like_the_sessions_answer(self):
+        """Counts agree: the Board's live Lead and `nogg api sessions` use the one state, so a
+        Lead that process-wise is gone is not counted live, and one that is up is."""
+        self.assertEqual(view.tickets_data(self.facts.sources())["live_leads"], 1)
+        self.facts.records = [dict(lead("SPEC-e002"), state="running")]
+        src = self.facts.sources()
+        src.classify = lambda rec: {"state": "ended", "source": "none"}
+        self.assertEqual(view.tickets_data(src)["live_leads"], 0)
+        src.classify = lambda rec: {"state": "idle", "source": "event"}
+        self.assertEqual(view.tickets_data(src)["live_leads"], 1)
+        self.assertEqual(view.session_state_of(self.facts.records[0], src), "idle")
+
     def test_launch_settings_default_and_validate(self):
         data = view.tickets_data(self.facts.sources())
         self.assertEqual(data["settings"], {"max_leads": 5, "lead_access": "default", "planning_access": "default"})
@@ -625,6 +637,143 @@ class RoadmapTests(unittest.TestCase):
     def test_a_bad_change_name_is_skipped(self):
         self.facts.changes.append({"name": "../escape", "proposal": "", "tasks": ""})
         self.assertNotIn("../escape", [c["name"] for c in self.roadmap()["changes"]])
+
+    def frontier_change(self):
+        self.facts.beads += [
+            bead("SPEC-fr01", labels=task("TASK-FR-001", "frontier")),
+            bead("SPEC-fr02", labels=task("TASK-FR-002", "frontier")),
+            bead("SPEC-fr03", labels=task("TASK-FR-003", "frontier"), deps=["SPEC-fr01", "SPEC-fr02", "SPEC-r001"]),
+            bead("SPEC-fr04", labels=task("TASK-FR-004", "frontier"), status="blocked"),
+            bead("SPEC-fr05", labels=task("TASK-FR-005", "frontier"), status="in_progress"),
+            bead("SPEC-fr06", labels=task("TASK-FR-006", "frontier"), status="closed")]
+        self.facts.ready += ["SPEC-fr01", "SPEC-fr02"]
+        self.facts.changes.append({"name": "frontier", "proposal": "## Why\n\nF.\n", "tasks": "".join(
+            f"- [ ] TASK-FR-00{n} [standard] Task {n}.\n" for n in range(1, 7))})
+        return next(c for c in self.roadmap()["changes"] if c["name"] == "frontier")
+
+    def test_ready_now(self):
+        change = self.frontier_change()
+        self.assertEqual({k: change[k] for k in ("ready", "in_work", "blocked", "waiting", "closed")},
+                         {"ready": 2, "in_work": 1, "blocked": 1, "waiting": 1, "closed": 1})
+        tasks = {t["id"]: t for t in change["tasks"]}
+        self.assertEqual([t for t, v in tasks.items() if v["ready"]], ["TASK-FR-001", "TASK-FR-002"])
+
+    def test_the_waiting_bead_lists_its_open_blockers_only(self):
+        tasks = {t["id"]: t for t in self.frontier_change()["tasks"]}
+        self.assertEqual(tasks["TASK-FR-003"]["blockers"], ["SPEC-fr01", "SPEC-fr02"])
+        self.assertEqual(tasks["TASK-FR-001"]["blockers"], [])
+        self.assertEqual(tasks["TASK-FR-006"]["blockers"], [])
+
+    def test_the_flow_line(self):
+        self.facts.beads += [bead(f"SPEC-z1{n}", status="closed", closed_at=ago(n)) for n in (0.5, 1, 3, 6.5)]
+        self.facts.beads.append(bead("SPEC-z2", status="in_progress", started_at=ago(3)))
+        self.facts.beads.append(bead("SPEC-z3", status="in_progress", started_at=ago(1)))
+        flow = self.roadmap()["flow"]
+        # SPEC-e001, SPEC-r001, SPEC-r003 and SPEC-mn34 closed within a day or two, SPEC-z1 four more.
+        self.assertEqual(flow["closed_7d"], sum(1 for b in self.facts.beads if b["status"] == "closed"
+                                                 and b["id"] != "SPEC-old1"))
+        self.assertEqual(flow["oldest_in_progress"], {"id": "SPEC-z2", "age_hours": 72})
+        self.assertEqual(flow["stages"].get("in-work"), 1)
+        self.assertNotIn("done", flow["stages"])
+
+    def test_two_tickets_at_in_work_show_as_two(self):
+        self.facts.beads.append(bead("SPEC-ij91", labels=["nogg:change:released-one"],
+                                     metadata={"nogg_release": {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"}}))
+        self.assertEqual(self.roadmap()["flow"]["stages"]["in-work"], 2)
+
+    def test_the_flow_of_an_idle_repository_is_empty(self):
+        self.facts.beads = []
+        self.facts.changes = []
+        self.assertEqual(self.roadmap()["flow"], {"stages": {}, "closed_7d": 0, "oldest_in_progress": None})
+
+    def test_a_stage_that_cannot_be_read_leaves_the_stage_counts_empty(self):
+        source = self.facts.sources()
+        source.records = lambda: (_ for _ in ()).throw(RuntimeError("no records"))
+        flow = view.roadmap_data(source)["flow"]
+        self.assertEqual(flow["stages"], {})
+        self.assertIsInstance(flow["closed_7d"], int)
+
+    def test_existing_roadmap_fields_are_unchanged(self):
+        """The fields of the earlier answer keep their names and values; the earlier example
+        (without the new fields) still validates against the extended schema."""
+        data = self.roadmap()
+        change = next(c for c in data["changes"] if c["name"] == "board-filters")
+        self.assertEqual({k: change[k] for k in ("name", "state", "tasks_done", "tasks_total", "linked_tickets", "planned_at")},
+                         {"name": "board-filters", "state": "open", "tasks_done": 1, "tasks_total": 3,
+                          "linked_tickets": ["SPEC-ab12"], "planned_at": "2026-12-10T09:00:00Z"})
+        first = change["tasks"][0]
+        self.assertEqual({k: first[k] for k in ("id", "done", "text", "tier", "security", "size", "bead_id", "bead_status")},
+                         {"id": "TASK-BF-001", "done": True, "text": "Filters narrow the board.", "tier": "standard",
+                          "security": True, "size": 750, "bead_id": "SPEC-e001", "bead_status": "closed"})
+        earlier = json.loads((SCHEMAS / "examples" / "roadmap.json").read_text())
+        del earlier["data"]["flow"], earlier["data"]["order"]
+        for entry in earlier["data"]["changes"]:
+            for key in ("ready", "in_work", "blocked", "waiting", "closed"):
+                del entry[key]
+            for item in entry["tasks"]:
+                del item["ready"], item["blockers"]
+        schema = json.loads((SCHEMAS / "roadmap.schema.json").read_text())
+        self.assertTrue(helpers.validate_subset(earlier, schema, schema))
+
+
+class OrderTests(unittest.TestCase):
+    """TASK-CFG-002: `order` on the roadmap, and the plan record kept out of everything else."""
+
+    def plan_record(self):
+        return bead("SPEC-plan", labels=["nogging:roadmap-plan"], status="deferred", issue_type="chore",
+                    metadata={"nogg_roadmap": {"version": 3, "steps": {"released-one": 1, "board-filters": 2},
+                                               "conflicts": [{"a": "board-filters", "b": "released-one", "reason": "both rewrite the router"}],
+                                               "updated_at": "2026-12-10T10:00:00Z"}})
+
+    def test_the_roadmap_carries_the_order(self):
+        facts = Facts()
+        facts.beads.append(bead("SPEC-r009", labels=task("TASK-RL-009", "released-one"), deps=["SPEC-e003"]))
+        order = view.roadmap_data(facts.sources())["order"]
+        self.assertEqual(order["version"], 0)
+        self.assertEqual([[c["name"] for c in step["changes"]] for step in order["steps"]], [["board-filters"], ["released-one"]])
+        self.assertEqual(order["dependencies"][0]["change"], "released-one")
+        self.assertEqual(order["dependencies"][0]["evidence"]["bead"], "SPEC-r009")
+        self.assertEqual(order["dependencies"][0]["evidence"]["waits_on"], "SPEC-e003")
+        self.assertEqual(order["dependencies"][0]["evidence"]["waits_on_task"], "TASK-BF-003")
+        self.assertNotIn("released-two", str(order["steps"]), "a done change leaves the chart")
+
+    def test_the_recorded_plan_and_its_conflicts_are_shown(self):
+        facts = Facts()
+        facts.beads.append(self.plan_record())
+        order = view.roadmap_data(facts.sources())["order"]
+        self.assertEqual(order["version"], 3)
+        self.assertEqual([[(c["name"], c["placement"]) for c in step["changes"]] for step in order["steps"]],
+                         [[("released-one", "recorded")], [("board-filters", "recorded")]])
+        self.assertEqual(order["conflicts"], [{"changes": ["board-filters", "released-one"], "reason": "both rewrite the router"}])
+
+    def test_the_plan_record_is_not_on_the_board_or_in_a_count(self):
+        facts = Facts()
+        without = (view.tickets_data(facts.sources()), view.roadmap_data(facts.sources()))
+        facts.beads.append(self.plan_record())
+        facts.ready.append("SPEC-plan")
+        board, roadmap = view.tickets_data(facts.sources()), view.roadmap_data(facts.sources())
+        self.assertNotIn("SPEC-plan", json.dumps(board))
+        self.assertEqual(board, without[0])
+        self.assertEqual(roadmap["changes"], without[1]["changes"])
+        self.assertEqual(roadmap["flow"], without[1]["flow"])
+        self.assertEqual(view.build_graph(facts.beads, facts.ready).beads.get("SPEC-plan"), None)
+
+    def test_a_reason_passes_the_redaction(self):
+        facts = Facts()
+        record = self.plan_record()
+        record["metadata"]["nogg_roadmap"]["conflicts"][0]["reason"] = "ask someone@example.org about it"
+        facts.beads.append(record)
+        text = json.dumps(view.roadmap_data(facts.sources())["order"])
+        self.assertNotIn("someone@example.org", text)
+        self.assertIn("<address>", text)
+
+    def test_a_move_sees_the_open_changes_the_roadmap_shows(self):
+        # TASK-CFG-003: `nogg ticket roadmap` checks a move against the same open changes.
+        facts = Facts()
+        facts.beads.append(self.plan_record())
+        shown = [c["name"] for c in view.roadmap_data(facts.sources())["changes"] if c["state"] == "open"]
+        self.assertEqual(sorted(view.open_change_names(facts.sources(), facts.beads)), sorted(shown))
+        self.assertEqual(sorted(shown), ["board-filters", "released-one"])
 
 
 class ExampleTests(unittest.TestCase):

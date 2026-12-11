@@ -85,7 +85,7 @@
 
 ## 5. Generic guidance and docs (docs/)
 
-- [ ] TASK-RTG-005 [standard] Remove the shipped Codex policy wording and document routing.
+- [x] TASK-RTG-005 [standard] Remove the shipped Codex policy wording and document routing.
   Per design Decision 9 and the shipped-guidance and orchestrator tier
   requirements: rebase onto develop first, because TASK-SCL-008 edits the
   same prompt files. Then, in .nogging/launch-prompts/orchestrator.md,
@@ -110,7 +110,7 @@
 
 ## 6. Packaging, migration and integration (test/)
 
-- [ ] TASK-RTG-006 [standard] Packed install, update and legacy-launch regression coverage.
+- [x] TASK-RTG-006 [standard] Packed install, update and legacy-launch regression coverage.
   Per design Decision 11: prove in the packed suites that init scaffolds
   `agent_routing_file` and writes no routing file. Prove that update keeps an
   existing config without the key and an existing routing file unchanged, and

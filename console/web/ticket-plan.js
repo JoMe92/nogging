@@ -1,14 +1,32 @@
 // The plan part of a ticket's detail view (console-tickets Decision 7), as a pure model: when
 // "Hand to planner" is offered, what its confirmation says, how an action's progress reads, and
-// the plan panel (planner sessions with live status, the linked change and its tasks). No DOM
-// here, so the node tests run it directly; the view puts every string in as text.
+// the plan panel (planner sessions with live status, the linked change and its tasks), and
+// whether a routine ticket needs no change at all. No DOM here, so the node tests run it
+// directly; the view puts every string in as text.
+import { isActive, stateText } from './format.js';
 import { plainText, taskLine } from './ticket-format.js';
 
 /** The stages at which a human ticket can be handed to a planner. */
 export const PLANNABLE_STAGES = Object.freeze(['none', 'planner-ended']);
 
+/**
+ * The ticket types worked directly, without an OpenSpec change: a bug, a chore, a task such as
+ * preparing a release. A feature or an epic is the kind a planner turns into a change.
+ */
+export const ROUTINE_TYPES = Object.freeze(['bug', 'chore', 'task']);
+
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+
+/**
+ * True for a human ticket of a routine type that has no linked change and that no planner has
+ * worked on: it needs no change, so the detail view says so instead of reading as unplanned.
+ */
+export function needsNoChange(ticket) {
+  if (ticket?.kind !== 'ticket' || !ROUTINE_TYPES.includes(ticket.type)) return false;
+  const plan = asObject(ticket.plan);
+  return !(typeof plan.change === 'string' && plan.change) && asArray(plan.planners).length === 0;
+}
 
 /** True when the detail view offers "Hand to planner": an open human ticket at `none` or `planner-ended`. */
 export function canHandToPlanner(ticket) {
@@ -97,15 +115,18 @@ export function planProgress(action) {
   }
 }
 
-/** The plan panel's model: planners with their live status, the linked change and its tasks. */
+/**
+ * The plan panel's model: planners with their live status, the linked change and its tasks, and
+ * `routine` when the ticket needs no change (needsNoChange).
+ */
 export function planPanel(ticket) {
   const plan = asObject(ticket?.plan);
   const planners = asArray(plan.planners).map((p) => {
     const s = asObject(p);
     return {
       name: plainText(String(s.name ?? ''), 120),
-      status: plainText(String(s.status ?? s.lifecycle_state ?? 'unknown'), 40),
-      live: ['starting', 'running', 'idle'].includes(s.lifecycle_state),
+      status: plainText(stateText(s), 80),
+      live: isActive(s),
       started: typeof s.started_at === 'string' ? plainText(s.started_at, 40) : '',
       ended: typeof s.ended_at === 'string' ? plainText(s.ended_at, 40) : '',
     };
@@ -117,5 +138,6 @@ export function planPanel(ticket) {
     planners,
     tasks: asArray(plan.tasks).map(taskLine),
     offer: canHandToPlanner(ticket),
+    routine: needsNoChange(ticket),
   };
 }

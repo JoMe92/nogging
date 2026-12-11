@@ -18,7 +18,8 @@
       "required": [
         "session",
         "history",
-        "latest_signal"
+        "latest_signal",
+        "signal_is_current"
       ],
       "properties": {
         "session": {
@@ -36,6 +37,7 @@
             "tier",
             "profile_label",
             "lifecycle_state",
+            "state",
             "status",
             "status_source",
             "started_at",
@@ -115,6 +117,13 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "state": {
+              "enum": [
+                "running",
+                "idle",
+                "ended"
               ]
             },
             "status": {
@@ -233,6 +242,9 @@
               "additionalProperties": false
             }
           ]
+        },
+        "signal_is_current": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

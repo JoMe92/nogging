@@ -1,22 +1,57 @@
 // The hash router. A view registers itself under a name with registerView(); the router maps
 // the location's fragment to a view name and its parameters and asks that view to render.
-//   #/              overview        #/agents        agents
+//   #/              cockpit {page: today}   #/cockpit[/<page>]   cockpit {page} (today, delivery)
+//   #/agents        agents          #/settings[/<page>]   settings {page}
+//   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
 //   #/board         board           #/roadmap       roadmap
-//   #/ticket/<id>   ticket {id}
+//   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
+//   #/ticket/<id>   ticket {id}  #/design  design (the reference page; not in NAV)
 // parseRoute() is pure, so the routing table is tested without a browser.
 
 /** The navigation entries of the shell, in order. */
 export const NAV = Object.freeze([
-  { view: 'overview', label: 'Overview', href: '#/' },
+  { view: 'cockpit', label: 'Cockpit', href: '#/cockpit' },
   { view: 'agents', label: 'Agents', href: '#/agents' },
   { view: 'board', label: 'Board', href: '#/board' },
   { view: 'roadmap', label: 'Roadmap', href: '#/roadmap' },
+  { view: 'graph', label: 'Graph', href: '#/graph' },
+  { view: 'settings', label: 'Settings', href: '#/settings' },
 ]);
+
+/** The Settings sub-pages; `#/settings` shows the first. */
+const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
+
+/**
+ * The Cockpit sub-pages, in the order of its submenu (console-observability Decision 1). A page
+ * is listed here only once its task has landed, so the submenu never links to a page that is
+ * not there and `#/cockpit/<other>` is not found. "Today" is `#/cockpit` itself.
+ */
+export const COCKPIT_PAGES = Object.freeze([
+  { page: 'today', label: 'Today', href: '#/cockpit' },
+  { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' },
+  { page: 'discoveries', label: 'Discoveries', href: '#/cockpit/discoveries' },
+  { page: 'usage', label: 'Usage', href: '#/cockpit/usage' },
+  { page: 'release', label: 'Release', href: '#/cockpit/release' },
+]);
+
+/** Whether a navigation entry is the current one: Settings is current on every Settings route. */
+export function isCurrentNav(entry, route) {
+  return entry.view === route.view;
+}
 
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
 const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/** A path part decoded, or '' when it is not valid percent-encoding. */
+function decoded(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return '';
+  }
+}
 
 /**
  * @param {string} hash the location's fragment, with or without its leading `#`
@@ -26,19 +61,28 @@ export function parseRoute(hash) {
   const fragment = String(hash ?? '').replace(/^#/, '');
   if (fragment.startsWith('login=') || fragment === '/login') return { view: 'login', params: {} };
   const path = fragment.split('?', 1)[0];
-  if (path === '' || path === '/') return { view: 'overview', params: {} };
-  if (path === '/agents') return { view: 'agents', params: {} };
+  if (path === '' || path === '/' || path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
+  if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
+  if (/^\/cockpit\/[^/]+$/.test(path)) {
+    const known = COCKPIT_PAGES.find((entry) => entry.href === `#${path}`);
+    return known ? { view: 'cockpit', params: { page: known.page } } : { view: 'not-found', params: { path } };
+  }
+  if (path === '/settings') return { view: 'settings', params: { page: 'models' } };
+  const settings = /^\/settings\/([a-z]+)$/.exec(path);
+  if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/board') return { view: 'board', params: {} };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
+  if (path === '/design') return { view: 'design', params: {} };
+  if (path === '/graph') return { view: 'graph', params: {} };
   const ticket = /^\/ticket\/(.+)$/.exec(path);
   if (ticket) {
-    let id;
-    try {
-      id = decodeURIComponent(ticket[1]);
-    } catch {
-      id = '';
-    }
+    const id = decoded(ticket[1]);
     if (BEAD_ID.test(id)) return { view: 'ticket', params: { id } };
+  }
+  const node = /^\/graph\/(.+)$/.exec(path);
+  if (node) {
+    const id = decoded(node[1]);
+    if (BEAD_ID.test(id)) return { view: 'graph', params: { node: id } };
   }
   const session = /^\/session\/(.+)$/.exec(path);
   if (session) {

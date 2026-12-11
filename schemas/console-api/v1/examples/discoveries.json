@@ -1,0 +1,61 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-11T12:00:00Z",
+  "data": {
+    "items": [
+      {
+        "id": "SPEC-ab12",
+        "title": "A filter cannot be saved across a reload",
+        "status": "blocked",
+        "group": "blocked",
+        "change": "board-filters",
+        "since": "2026-12-09T08:00:00Z",
+        "note": "The stored filter is dropped when the page reloads; the task cannot finish as specified.",
+        "note_cut": false,
+        "target": {
+          "kind": "console",
+          "href": "#/ticket/SPEC-ab12"
+        }
+      },
+      {
+        "id": "SPEC-cd34",
+        "title": "The board counts a deferred Bead twice",
+        "status": "in_progress",
+        "group": "open",
+        "change": "board-filters",
+        "since": "2026-12-10T16:00:00Z",
+        "note": "Non-blocking: the count is off by one for deferred Beads; suggested follow-up in the next plan.",
+        "note_cut": false,
+        "target": {
+          "kind": "console",
+          "href": "#/ticket/SPEC-cd34"
+        }
+      },
+      {
+        "id": "SPEC-ef56",
+        "title": "Release notes list a change twice",
+        "status": "closed",
+        "group": "closed",
+        "change": null,
+        "since": "2026-12-08T09:30:00Z",
+        "note": null,
+        "note_cut": false,
+        "target": {
+          "kind": "console",
+          "href": "#/ticket/SPEC-ef56"
+        }
+      }
+    ],
+    "total": 3,
+    "counts": {
+      "blocked": 1,
+      "open": 1,
+      "closed": 1
+    },
+    "sections": {
+      "discoveries": {
+        "state": "ok"
+      }
+    }
+  }
+}

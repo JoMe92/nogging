@@ -1,4 +1,5 @@
-/* The Console's base layout: header, navigation, the view container and the empty state.
+/* The Console's base layout: the header, the view container and the page title. The navigation,
+   the theme button and the states are shared components (css/components.css).
    Phone first (one column from 360 CSS pixels); wider screens get more room, never a
    horizontal scroll. Fonts are local copies; nothing loads from another origin. */
 
@@ -23,19 +24,19 @@ html, body {
   color: var(--text);
   font-family: var(--font-body);
   font-size: var(--type-3);
-  line-height: 1.5;
+  line-height: var(--leading-body);
 }
 
 ::selection { background: var(--selection); }
 
 a { color: var(--link); }
 a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
-h1, h2, h3 { font-family: var(--font-head); font-weight: 600; line-height: 1.25; }
-code { font-family: var(--font-mono); font-size: 0.95em; }
+h1, h2, h3 { font-family: var(--font-head); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
+code { font-family: var(--font-mono); font-size: var(--type-code); }
 
 .app-header {
   display: flex;
@@ -55,7 +56,7 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
   color: var(--text);
   text-decoration: none;
   font-family: var(--font-head);
-  font-weight: 600;
+  font-weight: var(--weight-bold);
   font-size: var(--type-4);
 }
 .brand-dark { display: none; }
@@ -66,73 +67,15 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 :root[data-theme="dark"] .brand-light { display: none; }
 :root[data-theme="dark"] .brand-dark { display: inline; }
 
-.app-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  flex: 1 1 auto;
-}
-
-.nav-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--target);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius);
-  color: var(--text-2);
-  text-decoration: none;
-  font-weight: 500;
-}
-.nav-link:hover { background: var(--hover); color: var(--text); }
-.nav-link[aria-current="page"] { background: var(--surface-2); color: var(--text); }
-
-.theme-toggle {
-  min-height: var(--target);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--type-2);
-  cursor: pointer;
-}
-.theme-toggle:hover { background: var(--hover); }
-
 .app-main {
   max-width: 1200px;
   margin: 0 auto;
   padding: var(--space-4);
 }
 .app-main:focus { outline: none; }
+.app-header .ds-tabs { flex: 1 1 auto; }
 
 .view-title { margin: var(--space-2) 0 var(--space-4); font-size: var(--type-5); overflow-wrap: anywhere; }
-
-.empty-state {
-  max-width: 40rem;
-  margin: var(--space-6) auto;
-  padding: var(--space-5);
-  background: var(--note-bg);
-  border: 1px solid var(--note-border);
-  border-radius: var(--radius);
-  text-align: center;
-}
-.empty-state h2 { margin-top: 0; font-size: var(--type-5); }
-.empty-hint code {
-  display: inline-block;
-  padding: var(--space-1) var(--space-2);
-  background: var(--surface-2);
-  border-radius: var(--radius);
-  overflow-wrap: anywhere;
-}
-
-.banner {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  background: var(--warn-bg);
-  border-bottom: 1px solid var(--warn-border);
-  color: var(--warn-text);
-}
 
 @media (min-width: 768px) {
   .app-header { padding: var(--space-3) var(--space-5); }

@@ -1,0 +1,147 @@
+// TASK-CSP-008 (small, pure): the session page and the three Settings sub-pages are built from the
+// shared components, and a busy Refresh, an empty Settings sub-page and a failed session read use
+// the same controls and states as every other page. What the pages say is asserted in
+// session.test.js, live-state.test.js and routing.test.js and is unchanged.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { FakeNode, find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { getView } from '../web/router.js';
+import { CONSOLE_DIR, REPO_DIR } from './helpers/root.js';
+
+// The session view reads a few things the fake document does not model.
+FakeNode.prototype.querySelector = function querySelector(selector) {
+  const name = selector.replace(/^\./, '');
+  return find(this, (n) => hasClass(n, name));
+};
+const listeners = [];
+globalThis.document.addEventListener = (type, listener) => listeners.push([type, listener]);
+globalThis.document.removeEventListener = () => {};
+globalThis.document.visibilityState = 'visible';
+globalThis.document.hidden = false;
+
+const { settingsNodes, submenu } = await import('../web/views/settings.js');
+await import('../web/views/session.js');
+
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const classesOf = (nodes) => new Set(findAll([nodes].flat(Infinity), () => true).flatMap((n) => n.className.split(/\s+/).filter(Boolean)));
+const EXAMPLE = JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'routing.json'), 'utf8'));
+const NOW = Date.parse('2026-12-11T12:00:00Z');
+const answer = (data) => ({ fetched_at: '2026-12-11T12:00:00Z', stale: false, data, error: null });
+const buttonsOf = (node) => findAll(node, (n) => n.tag === 'button');
+
+function response(status, body) {
+  return { status, ok: status >= 200 && status < 300, json: async () => body };
+}
+
+/** Render the session view with a fetch the test settles by hand. */
+function renderSession(name, answerFor) {
+  const container = new FakeNode('div');
+  getView('session').render(container, { name });
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+  globalThis.fetch = answerFor;
+  return { container, settle };
+}
+
+test('A busy control says so: Refresh while the session is read', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  globalThis.fetch = async (path) => {
+    await gate;
+    return String(path).endsWith('/output')
+      ? response(200, { data: { lines: ['one'], truncated: false }, fetched_at: '2026-12-11T12:00:00Z' })
+      : response(200, { data: { session: { name: 'lead-a', harness: 'claude', status: 'working', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' }, history: [], latest_signal: null }, fetched_at: '2026-12-11T12:00:00Z' });
+  };
+  const container = new FakeNode('div');
+  getView('session').render(container, { name: 'lead-a' });
+  const [pause, refresh] = buttonsOf(container);
+  assert.equal(textOf(pause), 'Pause');
+  assert.ok(hasClass(refresh, 'ds-btn') && hasClass(pause, 'ds-btn'), 'the shared button');
+  assert.equal(refresh.getAttribute('aria-busy'), 'true', 'Refresh says it runs');
+  assert.equal(refresh.hasAttribute('disabled'), true);
+  assert.equal(textOf(refresh), 'Refreshing…');
+  release();
+  for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(refresh.getAttribute('aria-busy'), null, 'and says so no more when the read is done');
+  assert.equal(refresh.hasAttribute('disabled'), false);
+  assert.equal(textOf(refresh), 'Refresh');
+  const classes = classesOf(container);
+  for (const name of ['ds-page-heading', 'ds-chip-agent-claude', 'ds-chip-status-working', 'ds-notice-info', 'ds-time', 'ds-card']) assert.ok(classes.has(name), name);
+  for (const legacy of ['detail-refresh', 'detail-more', 'badge', 'detail-head']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);
+  getView('session').leave();
+});
+
+test('Empty, loading and failed read the same everywhere: a failed session read', async () => {
+  globalThis.fetch = async () => response(404, { error: { message: `No such session ${HOSTILE}` } });
+  const container = new FakeNode('div');
+  getView('session').render(container, { name: 'gone' });
+  for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const state = find(container, (n) => hasClass(n, 'ds-state-error'));
+  assert.ok(state, 'the shared failed state');
+  assert.equal(state.getAttribute('role'), 'alert');
+  assert.equal(textOf(find(state, (n) => n.tag === 'h2')), 'No such session');
+  assert.match(textOf(state), /nogg api session gone/);
+  assert.equal(findAll(container, (n) => n.tag === 'img').length, 0, 'the answer stays text');
+  getView('session').leave();
+});
+
+test('Empty, loading and failed read the same everywhere: an empty Settings sub-page', () => {
+  const empty = settingsNodes('models', answer({ ...EXAMPLE.data, models: null }), NOW);
+  assert.ok(findAll(empty.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length === 1, 'the models page is empty in the shared way');
+  assert.match(textOf(empty.flat(Infinity)), /The model table is not available here\. It is read from nogg models; the Console shows nothing it cannot read\./);
+  const routing = settingsNodes('routing', answer({ ...EXAMPLE.data, roles: [], sessions: [] }), NOW);
+  assert.equal(findAll(routing.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length, 1, 'no routing order, and no session section at all');
+  assert.doesNotMatch(textOf(routing.flat(Infinity)), /session/i, 'Settings lists no session');
+  const failed = settingsNodes('models', { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } }, NOW);
+  assert.ok(hasClass(failed[0], 'ds-state-error'));
+  assert.equal(failed[0].getAttribute('role'), 'alert');
+});
+
+test('The Settings sub-pages use the shared submenu, table and chips', () => {
+  const menu = submenu('routing');
+  assert.equal(menu.tag, 'nav');
+  assert.ok(hasClass(menu, 'ds-tabs'));
+  const tabs = findAll(menu, (n) => n.tag === 'a');
+  assert.deepEqual(tabs.map(textOf), ['Models per tier', 'Routing', 'Defaults']);
+  assert.deepEqual(tabs.map((t) => t.getAttribute('aria-current')), [null, 'page', null]);
+
+  const models = settingsNodes('models', answer(EXAMPLE.data), NOW);
+  const modelClasses = classesOf(models);
+  for (const name of ['ds-table-scroll', 'ds-table', 'ds-chip-agent-claude', 'ds-chip-neutral', 'ds-chip-status-in_progress']) assert.ok(modelClasses.has(name), name);
+  assert.ok(findAll(models.flat(Infinity), (n) => hasClass(n, 'ds-chip') && /^project, table: /.test(textOf(n))).length > 0, 'the source wording stays, as a chip');
+  assert.ok(findAll(models.flat(Infinity), (n) => n.tag === 'th' && n.getAttribute('scope') === 'row').length > 0, 'a row heading per harness');
+
+  const routing = settingsNodes('routing', answer(EXAMPLE.data), NOW);
+  assert.ok(classesOf(routing).has('ds-table'));
+  const defaults = settingsNodes('defaults', answer(EXAMPLE.data), NOW);
+  assert.ok(classesOf(defaults).has('ds-table'));
+  for (const nodes of [models, routing, defaults]) {
+    for (const legacy of ['table', 'table-scroll', 'badge', 'source', 'settings-menu', 'settings-tab', 'group-empty']) assert.ok(!classesOf(nodes).has(legacy), `${legacy} is not used any more`);
+  }
+});
+
+test('A broken routing file is a warning notice, not a bare line', () => {
+  const nodes = settingsNodes('routing', answer({ ...EXAMPLE.data, roles: [], routing_file: { status: 'invalid', path: 'x.json', error: `bad ${HOSTILE}` } }), NOW).flat(Infinity);
+  const warning = find(nodes, (n) => hasClass(n, 'ds-notice-warning'));
+  assert.ok(warning, 'the shared warning notice');
+  assert.equal(warning.getAttribute('role'), 'alert');
+  assert.equal(textOf(warning), `bad ${HOSTILE}`);
+  assert.equal(findAll(nodes, (n) => n.tag === 'img').length, 0, 'the answer stays text');
+});
+
+test('The two stylesheets keep layout only and are off the not-yet-moved list', () => {
+  const contract = readFileSync(join(CONSOLE_DIR, 'test', 'contract.test.js'), 'utf8');
+  const list = contract.match(/NOT_YET_MOVED = Object\.freeze\(\[([^\]]*)\]/)[1];
+  for (const name of ['views/session.css', 'views/settings.css']) assert.ok(!list.includes(name), `${name} has moved`);
+});
+
+test('[SPEC-2ptg] The Routing page returns flat nodes, so append never stringifies a nested array', () => {
+  const nodes = settingsNodes('routing', answer(EXAMPLE.data), NOW);
+  assert.ok(nodes.every((node) => !Array.isArray(node)), 'every node is a node, not an array of nodes');
+  assert.equal(nodes.length, 2, 'freshness line plus the routing section');
+  const text = textOf(nodes);
+  assert.ok(!text.includes('[object'), 'no node is stringified');
+  assert.match(text, /Routing order/);
+  assert.doesNotMatch(text, /running session/);
+});

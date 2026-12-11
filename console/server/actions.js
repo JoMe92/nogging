@@ -7,8 +7,9 @@
 // - a table of body rules per action name: whether `ticket` is required and which further keys
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
 // - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
-//   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject` and `ticket.rework`; the
-//   act's own fields (`params`) travel to nogg only inside the single-use grant;
+//   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`,
+//   `ticket.settings` and `ticket.roadmap`; the act's own fields (`params`) travel to nogg only
+//   inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
 //   answer); then the key starts it again, and the nogg verb's own idempotency (a create's
@@ -35,6 +36,23 @@ export const ACTION_LIMITS = Object.freeze({ perTicket: 1, total: 2, keep: 100, 
 export const STATES = Object.freeze(['running', 'done', 'refused', 'failed']);
 /** The per-ticket key of an action that makes a new ticket: at most one create runs at a time. */
 export const NEW_TICKET = 'new';
+/** The per-ticket key of a settings request (console-settings-and-polish Decision 3): one at a time. */
+export const SETTINGS_SLOT = 'settings';
+/** The tiers and harnesses a settings request may name; Antigravity and Pi are never overridden. */
+export const SETTINGS_TIERS = Object.freeze(['routine', 'standard', 'complex']);
+export const SETTINGS_AGENTS = Object.freeze(['claude', 'codex']);
+/** The per-ticket key of a move on the Roadmap's order of work (console-flow-and-graph Decision 6): one at a time. */
+export const ROADMAP_SLOT = 'roadmap';
+/** A move joins a step, or makes a new step before or after it; a change is named in kebab case. */
+export const ROADMAP_PLACEMENTS = Object.freeze(['join', 'before', 'after']);
+export const CHANGE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const ROADMAP_LIMITS = Object.freeze({ changeChars: 120, stepMax: 10_000, versionMax: 2 ** 31 - 1 });
+/**
+ * A model name as nogg's tier_overrides rule takes it (or `table`): a letter or digit, then letters,
+ * digits and `. _ : / @ + -`, at most 120 characters (scripts/lib/tier_overrides.py MODEL_NAME).
+ */
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/;
+export const EFFORT_NAME = /^[a-z]{1,20}$/;
 export const TICKET_TYPES = Object.freeze(['feature', 'bug', 'task', 'chore', 'epic']);
 export const FIELD_LIMITS = Object.freeze({ titleChars: 200, descriptionBytes: 8 * 1024, reasonBytes: 1024, noteBytes: 4096 });
 /** The columns a ticket moves to, and the places an order names (console-board-actions Decision 4). */
@@ -99,6 +117,35 @@ export const BODY_RULES = Object.freeze({
   'ticket.accept': { ticket: true, fields: {} },
   // A send-back to the Leads carries no text: the rejection note is already on the ticket.
   'ticket.rework': { ticket: true, fields: {} },
+  // A settings request names one tier and harness and a model, an effort or both (a value or
+  // `table`); nogg's own tier_overrides rules (`bad_setting`) stay the rule.
+  'ticket.settings': {
+    ticket: false,
+    slot: SETTINGS_SLOT,
+    required: ['tier', 'agent'],
+    anyOf: ['model', 'effort'],
+    fields: {
+      tier: (v) => SETTINGS_TIERS.includes(v),
+      agent: (v) => SETTINGS_AGENTS.includes(v),
+      model: (v) => typeof v === 'string' && MODEL_NAME.test(v),
+      effort: (v) => typeof v === 'string' && EFFORT_NAME.test(v),
+      start_lead: (v) => typeof v === 'boolean',
+    },
+  },
+  // A move on the Roadmap's order of work names the change, the placement, the step and the plan
+  // version the browser read; it carries no text. nogg checks the move against the Beads of that
+  // moment (`must_not_run_in_parallel`, `would_run_before_prerequisite`, `plan_changed`).
+  'ticket.roadmap': {
+    ticket: false,
+    slot: ROADMAP_SLOT,
+    required: ['change', 'placement', 'step', 'version'],
+    fields: {
+      change: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
+      placement: (v) => ROADMAP_PLACEMENTS.includes(v),
+      step: (v) => Number.isInteger(v) && v >= 1 && v <= ROADMAP_LIMITS.stepMax,
+      version: (v) => Number.isInteger(v) && v >= 0 && v <= ROADMAP_LIMITS.versionMax,
+    },
+  },
   'ticket.reject': {
     ticket: true,
     required: ['note'],
@@ -148,7 +195,7 @@ export function parseActionBody(body, name) {
     params[key] = value;
   }
   const { plan_commit: planCommit = null, ...rest } = params;
-  return { ok: true, ticket: rule.ticket ? doc.ticket : NEW_TICKET, key: doc.idempotency_key, planCommit, params: rest };
+  return { ok: true, ticket: rule.ticket ? doc.ticket : (rule.slot ?? NEW_TICKET), key: doc.idempotency_key, planCommit, params: rest };
 }
 
 function bad(message) {
@@ -308,8 +355,10 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
     action.endedAt = now();
     const scope = `${action.sessionHash}\0${action.key}`;
     if (state === 'failed' && keys.get(scope)?.id === action.id) keys.delete(scope);
-    // A create's result line names the ticket it made; its start line said `new`.
-    const made = action.ticket === NEW_TICKET && typeof outcome?.created === 'string' && TICKET_ID.test(outcome.created)
+    // A create's (or a settings request's) result line names the Bead it made; its start line said
+    // `new` (or `settings`).
+    const made = (action.ticket === NEW_TICKET || action.ticket === SETTINGS_SLOT)
+      && typeof outcome?.created === 'string' && TICKET_ID.test(outcome.created)
       ? outcome.created : action.ticket;
     try {
       audit.result({ action: action.name, ticket: made, sessionHash: action.sessionHash, code: action.code,

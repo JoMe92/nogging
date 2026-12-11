@@ -134,6 +134,12 @@ release another session's planning lock. A held planning lock never makes `opens
 an execution role. If an active Bead loses its task mapping, stop and resolve the orphan
 explicitly; do not delete it.
 
+When two changes a planner plans will meet in the same files without one depending on the other
+(both rewrite `console/web/router.js`, say), the planner records the conflict with
+`./scripts/nogg roadmap conflict add <a> <b> --reason "<why, at most 200 characters>"` before it ends.
+The Roadmap's order of work then shows it on both changes, and no later move may put them in one step.
+Only the operator and planning sessions can record or remove a conflict; the Console cannot.
+
 ## Task sizing
 
 The Planning Agent writes each `tasks.md` task as a vertical slice that
@@ -262,6 +268,27 @@ why it is fast. The steps:
 readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for
 it and never write for it.
 
+### When a fast-lane Bead outgrows its limits
+
+The limits count production files and changed production lines from the
+branch's merge point with `develop`, plus what is staged. A test file (the path
+rule of the test-integrity check) does not count, so a bug fix and its
+reproducing test fit. Three places apply the same measurement:
+
+- **The commit hook** refuses a commit whose `[<bead-id>]` token names a
+  fast-lane Bead over a limit. Where `bd` cannot be reached it warns and allows
+  the commit.
+- **`nogg test commit` and `nogg test bead`** print the same finding for a
+  fast-lane Bead; they keep their own exit code.
+- **`task-done`** refuses to finish a fast-lane Bead over a limit. This is the
+  backstop, because this repository's hooks path does not run the Nogging hooks.
+
+Each prints `needs-spec`, the counts, the limit and the Lead's next steps: stop
+implementing; add the labels `needs-spec` and `discovery` to the Bead with a
+prose note saying what grew; set the Bead `blocked`; signal
+`./scripts/nogg session signal blocked "needs-spec"`. A planning session then
+triages the task again as lite or full. CI does not repeat the check.
+
 ## Orchestration
 
 The **Orchestration Agent** is a third session persona, above the Planning Agent
@@ -324,27 +351,34 @@ See [Session wake](session-wake.md).
 model-selection tier — `routine`, `standard` or `complex` — and writes a
 one-line reason to the Bead note or the operator update; runs `scripts/nogg
 models --agent <agent> --tier <tier>` if it needs to see the entry; and
-launches with `--tier <tier>`. Model and effort come from the shipped table
-(`docs/model-selection.md`), never from live research. When unsure it picks the
-higher tier; a relaunch after a failed or stalled attempt escalates one tier;
-quota never lowers a tier — a usage-limit denial is handled by waiting for the
-limiting reset or by launching the same tier on another agent. An explicit
-`--model` or `--effort` is used only on Product Owner instruction, and passed
-together with the honest `--tier` so attribution stays correct. Under the
-Product Owner's Codex cost policy, Codex defaults to `gpt-6-luna` (launch with
-`--tier <tier> --model gpt-6-luna --effort <level>`), and `gpt-6.1-sol` is used
-only with effort `low` and only for extremely hard tasks (launch with
-`--tier <tier> --model gpt-6.1-sol --effort low`). Nothing mechanical checks
+launches with `--tier <tier>` and no `--agent`, so the agent routing file (or
+`session_agent`) picks the agent; it may preview the decision first with
+`scripts/nogg route --role <role> --bead <id> --tier <tier>`. It copies the
+tier reason and the launch's `routing=` line into the Bead note. Model and
+effort come from the shipped table (`docs/model-selection.md`) or the matching
+routing entry, never from live research. It passes `--agent` only on Product
+Owner instruction, for an exact `--resume`, or to use an allow-listed
+alternative model whose `note` condition holds (`--agent A --tier T --model M
+--effort E`, with the reason recorded). When unsure it picks the higher tier; a
+relaunch after a failed or stalled attempt escalates one tier; quota never
+lowers a tier — a usage-limit denial is handled by waiting for the limiting
+reset, or by relaunching the same tier with `--skip-agent <agent>` after a
+provider runtime limit. An explicit `--model` or `--effort` is used only on
+Product Owner instruction, and passed together with the honest `--tier` so
+attribution stays correct. The orchestrator never edits the agent routing file
+on its own initiative; on an explicit Product Owner instruction it changes a
+tracked file through a `routine` Bead, or edits a host-local file and runs
+`scripts/nogg route check`. Nothing mechanical checks
 the classification; the safeguard is visibility — `tier=` in `session list` and
 the reason in the notes. A Lead Agent launching an out-of-process specialist
 may pass `--tier` too, but is not required to.
 
-A Product Owner effort preference is recorded as a project `tier_overrides`
-entry through tracked work: file a `routine` Bead naming the exact key and
-value, and a Lead applies it and runs `scripts/nogg models check`. The
+A Product Owner model or effort preference is recorded the same way, as a project
+`tier_overrides` entry through tracked work: file a `routine` Bead naming the exact
+key and value, and a Lead applies it and runs `scripts/nogg models check`. The
 orchestrator edits neither the table nor `.nogging/config.json`, and never
 replaces `--tier` with a standing `--model`/`--effort` pair. Precedence is
-explicit `--effort` > `tier_overrides` > table. Until the override has landed,
+explicit `--model` or `--effort` > `tier_overrides` > table. Until the override has landed,
 `--tier <tier> --effort <level>` on explicit Product Owner instruction is the
 interim form and keeps `tier=<tier>`.
 

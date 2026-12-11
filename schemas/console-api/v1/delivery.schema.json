@@ -1,0 +1,467 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api delivery",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "pr_host",
+        "github_read_at",
+        "sections"
+      ],
+      "properties": {
+        "pr_host": {
+          "type": "string"
+        },
+        "github_read_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sections": {
+          "type": "object",
+          "required": [
+            "pulls",
+            "merged",
+            "develop_ci",
+            "tests",
+            "sync"
+          ],
+          "properties": {
+            "pulls": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "total",
+                    "items"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/open"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "merged": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "items"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/merged"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "develop_ci": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "ci",
+                    "at",
+                    "commit",
+                    "runs"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "ci": {
+                      "enum": [
+                        "passing",
+                        "failing",
+                        "pending",
+                        "none",
+                        "unknown"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runs": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "tests": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "days",
+                    "runs",
+                    "failures",
+                    "stages",
+                    "daily"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "days": {
+                      "type": "integer"
+                    },
+                    "runs": {
+                      "type": "integer"
+                    },
+                    "failures": {
+                      "type": "integer"
+                    },
+                    "stages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/stage"
+                      }
+                    },
+                    "daily": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/day"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "sync": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "ahead",
+                    "behind"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    },
+                    "ahead": {
+                      "type": "integer"
+                    },
+                    "behind": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "error"
+                  ],
+                  "properties": {
+                    "state": {
+                      "const": "unavailable"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "open": {
+      "type": "object",
+      "required": [
+        "number",
+        "title",
+        "branch",
+        "bead",
+        "url",
+        "draft",
+        "ci",
+        "updated_at"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bead": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "ci": {
+          "enum": [
+            "passing",
+            "failing",
+            "pending",
+            "none",
+            "unknown"
+          ]
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "merged": {
+      "type": "object",
+      "required": [
+        "number",
+        "title",
+        "branch",
+        "bead",
+        "url",
+        "merged_at"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bead": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "merged_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "stage": {
+      "type": "object",
+      "required": [
+        "stage",
+        "runs",
+        "failures",
+        "waited_runs",
+        "wait_seconds_total",
+        "wait_seconds_max"
+      ],
+      "properties": {
+        "stage": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer"
+        },
+        "failures": {
+          "type": "integer"
+        },
+        "waited_runs": {
+          "type": "integer"
+        },
+        "wait_seconds_total": {
+          "type": "number"
+        },
+        "wait_seconds_max": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "day": {
+      "type": "object",
+      "required": [
+        "day",
+        "runs",
+        "failures"
+      ],
+      "properties": {
+        "day": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer"
+        },
+        "failures": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

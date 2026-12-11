@@ -1,0 +1,201 @@
+// TASK-CSP-003: a settings change is requested from "Models per tier". The `ticket.settings` body
+// rule, its grant and audit; the form's choices, request and confirmation; the busy button; the
+// pending list. Small (pure): the nogg client is a fake that reads the grant it is given, and the
+// view runs on the fake DOM.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FakeNode, find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { REPO_DIR } from './helpers/root.js';
+import { grantsDir } from '../server/grants.js';
+import { createActions, parseActionBody, stateAudit } from '../server/actions.js';
+import { settingsHandler, settingsMessage } from '../server/actions/settings.js';
+import {
+  effortChoices, modelChoices, pendingRows, requestConfirmation, requestFields, requestOutcome, valueText,
+} from '../web/settings-request.js';
+
+FakeNode.prototype.querySelector = function querySelector() { return null; };
+globalThis.document.addEventListener = () => {};
+globalThis.document.removeEventListener = () => {};
+const { pendingSection, requestForm, settingsNodes } = await import('../web/views/settings.js');
+
+const NOW = Date.parse('2026-12-11T09:30:00Z');
+const KEY = '11111111-2222-4333-8444-555555555555';
+const EXAMPLE = JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'routing.json'), 'utf8'));
+const body = (doc) => Buffer.from(JSON.stringify(doc));
+const cleanups = [];
+after(() => {
+  for (const fn of cleanups) fn();
+});
+
+test('A settings request takes only its own keys', () => {
+  const doc = { tier: 'complex', agent: 'codex', model: 'gpt-6-luna', start_lead: true, idempotency_key: KEY };
+  assert.deepEqual(parseActionBody(body(doc), 'ticket.settings'),
+    { ok: true, ticket: 'settings', key: KEY, planCommit: null, params: { tier: 'complex', agent: 'codex', model: 'gpt-6-luna', start_lead: true } });
+  const refused = parseActionBody(body({ ...doc, ticket: 'SPEC-ab12' }), 'ticket.settings');
+  assert.deepEqual([refused.ok, refused.status], [false, 400]);
+  for (const bad of [{ agent: 'antigravity' }, { tier: 'huge' }, { model: 'has space' }, { model: '-x' }, { model: 'm'.repeat(121) },
+    { model: '`x`' }, { model: 'a"b' }, { model: '$(x)' }, { model: 'a;b' }, { model: 'a\\b' },
+    { effort: 'LOW' }, { start_lead: 'yes' }, { model: null, effort: null }, { tier: null }, { title: 'x' }]) {
+    assert.equal(parseActionBody(body({ ...doc, ...bad }), 'ticket.settings').ok, false, JSON.stringify(bad));
+  }
+  assert.ok(parseActionBody(body({ tier: 'routine', agent: 'claude', effort: 'table', idempotency_key: KEY }), 'ticket.settings').ok);
+});
+
+test('a settings request runs nogg ticket settings with its fields only in the grant, and is audited', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'nogg-settings-'));
+  cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }));
+  const calls = [];
+  const nogg = { ticket: async (verb, args) => {
+    const grant = JSON.parse(readFileSync(join(grantsDir(stateDir), `${args[args.indexOf('--grant') + 1]}.json`), 'utf8'));
+    calls.push({ verb, args, grant });
+    return { outcome: 'launched', bead: 'SPEC-st01', created: true, key: 'tier_overrides.complex.codex', session: 'lead-st',
+      launched: [{ bead: 'SPEC-st01', session: 'lead-st', kickoff: 'sent' }] };
+  } };
+  const runner = createActions({ handlers: new Map([['ticket.settings', settingsHandler({ nogg, stateDir, now: () => NOW })]]),
+    audit: stateAudit(stateDir, { now: () => NOW }), now: () => NOW });
+  const params = { tier: 'complex', agent: 'codex', model: 'gpt-6-luna', start_lead: true };
+  const started = runner.submit({ name: 'ticket.settings', ticket: 'settings', key: KEY, params, sessionHash: 'h1' });
+  await runner.settled(started.action.id);
+  const ended = runner.get(started.action.id);
+  assert.deepEqual([ended.state, ended.message, ended.launched],
+    ['done', 'made settings Bead SPEC-st01 for tier_overrides.complex.codex; started Lead lead-st', ['lead-st']]);
+  const [{ verb, args, grant }] = calls;
+  assert.deepEqual([verb, args.length, args[0], grant.action, grant.ticket, grant.params],
+    ['settings', 2, '--grant', 'ticket.settings', null, { ...params, key: KEY }]);
+  assert.deepEqual(readdirSync(grantsDir(stateDir)), [], 'the grant is removed after the call');
+  const lines = readFileSync(join(stateDir, 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((l) => [l.act, l.action, l.ticket, l.launched]),
+    [['action-start', 'ticket.settings', 'settings', []], ['action-result', 'ticket.settings', 'SPEC-st01', ['lead-st']]]);
+  for (const line of lines) {
+    assert.ok(!('model' in line) && !('effort' in line) && !('tier' in line) && !('agent' in line), 'the audit line holds no request field');
+  }
+  const raw = readFileSync(join(stateDir, 'audit.jsonl'), 'utf8');
+  assert.ok(!raw.includes('gpt-6-luna') && !raw.includes('complex'), 'the requested model and tier are not in the audit file');
+});
+
+test('the settings sentence names the Bead, the key and the Lead', () => {
+  assert.equal(settingsMessage({ outcome: 'existing', bead: 'SPEC-st01', created: false, key: 'tier_overrides.routine.claude' }),
+    "settings Bead SPEC-st01 already requests this for tier_overrides.routine.claude; it lands through a Lead's pull request");
+  assert.equal(settingsMessage({ outcome: 'running', bead: 'SPEC-st01', created: false, key: 'tier_overrides.routine.claude', session: 'lead-st' }),
+    'settings Bead SPEC-st01 already requests this for tier_overrides.routine.claude; Lead lead-st already works on it, nothing was started');
+  assert.equal(settingsMessage({ outcome: 'created', bead: '<b>x</b>', key: 'tier_overrides.routine.claude' }), '');
+});
+
+test("the form's choices follow the table of the harness", () => {
+  assert.deepEqual(modelChoices(EXAMPLE.data.models, 'codex').map((c) => c.value), ['', 'gpt-6-luna', 'table', 'other'],
+    'the table model of an overridden cell, not the override');
+  assert.deepEqual(modelChoices(EXAMPLE.data.models, 'claude').map((c) => c.value), ['', 'claude-sonnet-5-5', 'claude-opus-5-5', 'table', 'other']);
+  assert.deepEqual(effortChoices('claude').map((c) => c.value), ['', 'table', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(effortChoices('antigravity').map((c) => c.value), ['', 'table']);
+});
+
+test('the form makes one request, or says what is missing', () => {
+  assert.deepEqual(requestFields({ harness: 'codex', tier: 'complex', model: 'other', other: ' gpt-6-nova ', effort: '', startLead: true }),
+    { ok: true, fields: { tier: 'complex', agent: 'codex', start_lead: true, model: 'gpt-6-nova' } });
+  assert.deepEqual(requestFields({ harness: 'claude', tier: 'routine', model: '', effort: 'table' }),
+    { ok: true, fields: { tier: 'routine', agent: 'claude', start_lead: false, effort: 'table' } });
+  assert.equal(requestFields({ harness: 'antigravity', tier: 'routine', model: 'm' }).field, 'harness');
+  assert.equal(requestFields({ harness: 'claude', tier: 'routine', model: '', effort: '' }).field, 'model');
+  for (const name of ['has space', '`x`', 'a"b', '$(x)']) {
+    assert.equal(requestFields({ harness: 'claude', tier: 'routine', model: 'other', other: name, effort: '' }).field, 'model', name);
+  }
+  assert.ok(requestFields({ harness: 'codex', tier: 'routine', model: 'other', other: 'vendor/model:tag@v2+x_y', effort: '' }).ok);
+  assert.equal(requestFields({ harness: 'claude', tier: 'routine', model: '', effort: 'ultra' }).field, 'effort');
+});
+
+test('the confirmation names the exact key and value and the Lead cap', () => {
+  const fields = { tier: 'standard', agent: 'codex', effort: 'high', start_lead: true };
+  const shown = requestConfirmation(fields, EXAMPLE.data.models, { settings: { max_leads: 2 }, live_leads: 1 });
+  assert.equal(shown.title, 'Request a change of tier_overrides.standard.codex?');
+  assert.deepEqual(shown.lines.slice(0, 2), ['Key: tier_overrides.standard.codex', 'Value: {"model": "gpt-6-luna-pro", "effort": "high"}'],
+    'the project override in force is kept beside the new effort');
+  assert.match(shown.lines[2], /lands only through a Lead's pull request/);
+  assert.equal(shown.lines[3], 'A Lead starts now. Lead cap: 2, running now: 1, room: 1.');
+  const full = requestConfirmation({ ...fields, model: 'table', effort: 'table' }, EXAMPLE.data.models, { settings: { max_leads: 1 }, live_leads: 1 });
+  assert.equal(full.lines[1], "Value: (remove the key: the table's values apply again)");
+  assert.match(full.lines[3], /no room: the settings Bead is made, but no Lead starts/);
+  assert.match(requestConfirmation({ ...fields, start_lead: false }, {}, null).lines[3], /^No Lead starts now/);
+  assert.equal(valueText({ model: 'a"b' }), '{"model": "a\\"b"}');
+});
+
+test('the outcome of a request is a notice in words', () => {
+  assert.deepEqual(requestOutcome({ state: 'refused', code: 'unchanged', message: '' }).kind, 'info');
+  assert.deepEqual(requestOutcome({ state: 'refused', code: 'settings_pending', message: 'settings Bead SPEC-st01 already requests' }),
+    { kind: 'warning', text: 'settings Bead SPEC-st01 already requests' });
+  assert.equal(requestOutcome({ state: 'error', code: 'refused', message: '' }).kind, 'danger');
+  assert.equal(requestOutcome({ state: 'cancelled' }), null);
+});
+
+/** A form on the example's models whose actions the test answers; `confirm` decides the dialog. */
+function formWith({ confirm, fetch }) {
+  const asked = [];
+  const fetched = [];
+  const form = requestForm({
+    models: () => EXAMPLE.data.models,
+    board: () => ({ settings: { max_leads: 2 }, live_leads: 0 }),
+    deps: (onProgress) => ({
+      fetch: async (url, init) => { fetched.push(url); return fetch(url, init); },
+      confirm: (text) => { asked.push(text); return confirm; },
+      randomUUID: () => KEY,
+      wait: async () => {},
+      onProgress,
+    }),
+  });
+  Object.assign(form.controls.harness, { value: 'codex' });
+  Object.assign(form.controls.tier, { value: 'complex' });
+  Object.assign(form.controls.model, { value: 'other' });
+  Object.assign(form.controls.other, { value: 'gpt-6-nova' });
+  Object.assign(form.controls.effort, { value: '' });
+  const submit = () => form.form.listeners.submit[0]({ preventDefault() {} });
+  return { form, asked, fetched, submit };
+}
+
+const answer = (status, doc) => ({ status, json: async () => doc });
+
+test('A request is confirmed first', async () => {
+  const { asked, fetched, submit, form } = formWith({ confirm: false, fetch: () => assert.fail('nothing is sent') });
+  await submit();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /^Request a change of tier_overrides\.complex\.codex\?/);
+  assert.match(asked[0], /Key: tier_overrides\.complex\.codex\nValue: \{"model": "gpt-6-nova"\}/);
+  assert.deepEqual(fetched, [], 'nothing is sent until it is confirmed');
+  assert.equal(form.submit.getAttribute('aria-busy'), null);
+});
+
+test('A busy control says so: "Request change" while the request runs', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { form, submit, fetched } = formWith({ confirm: true, fetch: async (url) => {
+    if (url === '/api/v1/csrf') return answer(200, { token: 't' });
+    await gate;
+    return answer(202, { action: { id: 'a'.repeat(32), state: 'refused', code: 'settings_pending', message: 'settings Bead SPEC-st01 already requests another value' } });
+  } });
+  const running = submit();
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  assert.equal(form.submit.getAttribute('aria-busy'), 'true');
+  assert.ok(form.submit.hasAttribute('disabled'));
+  assert.equal(textOf(form.submit), 'Requesting…');
+  release();
+  await running;
+  assert.equal(form.submit.getAttribute('aria-busy'), null);
+  assert.equal(textOf(form.submit), 'Request change');
+  assert.deepEqual(fetched, ['/api/v1/csrf', '/api/v1/actions/ticket.settings']);
+  assert.ok(hasClass(form.status, 'ds-notice-warning'));
+  assert.equal(textOf(form.status), 'settings Bead SPEC-st01 already requests another value');
+});
+
+test('A pending request is listed', () => {
+  const section = pendingSection(EXAMPLE.data.pending_settings);
+  const text = textOf(section);
+  for (const part of ['SPEC-0002', 'effort low', 'lead-spec-0002', 'in_progress']) assert.ok(text.includes(part), part);
+  assert.equal(find(section, (n) => n.tag === 'a' && textOf(n) === 'SPEC-0002').getAttribute('href'), '#/ticket/SPEC-0002');
+  assert.equal(find(section, (n) => n.tag === 'a' && textOf(n) === 'lead-spec-0002').getAttribute('href'), '#/session/lead-spec-0002');
+  assert.ok(find(pendingSection([]), (n) => hasClass(n, 'ds-state-empty')), 'none is said in the shared empty state');
+  assert.ok(find(pendingSection(null), (n) => hasClass(n, 'ds-notice-warning')), 'an unread list is not shown as none');
+  assert.deepEqual(pendingRows([{ id: '<img>', tier: 'routine' }]), []);
+  const page = settingsNodes('models', { fetched_at: '2026-12-11T09:30:00Z', stale: false, data: EXAMPLE.data, error: null }, NOW);
+  assert.ok(findAll(page.flat(Infinity), (n) => n.getAttribute?.('id') === 'settings-pending').length === 1, 'on "Models per tier"');
+});

@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from importlib.machinery import SourceFileLoader
 m=SourceFileLoader('nogg_state_test', __import__('sys').argv[1]).load_module()
+m.CFG['session_backend']='tmux'  # these launches mock tmux; the repo default may be herdr
 with tempfile.TemporaryDirectory() as tmp:
     home=Path(tmp); state=home/'state'; state.mkdir()
     outside=home/'escape'; outside.symlink_to('/etc', target_is_directory=True)

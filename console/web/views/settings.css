@@ -1,0 +1,8 @@
+/* The Settings area: layout only. The submenu (tabs on a desktop, a stacked list on a phone), the
+   tables (which scroll sideways on a phone), the chips, the notice and the states are the shared
+   components (css/components.css). */
+
+.cell-model { font-weight: var(--weight-medium); }
+.cell-effort { color: var(--text-2); }
+.settings .ds-chip { white-space: normal; }
+.routing-error { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }

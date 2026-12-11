@@ -1,0 +1,92 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-11T12:00:00Z",
+  "data": {
+    "items": [
+      {
+        "kind": "session-needs-input",
+        "level": "act",
+        "ref": "sf-lead-spec-ab12-20261211t090000-1a2b",
+        "since": "2026-12-11T10:30:00Z",
+        "title": "sf-lead-spec-ab12-20261211t090000-1a2b waits for input (SPEC-ab12)",
+        "detail": null,
+        "target": {
+          "kind": "console",
+          "href": "#/session/sf-lead-spec-ab12-20261211t090000-1a2b"
+        }
+      },
+      {
+        "kind": "ci-failing",
+        "level": "act",
+        "ref": "pr-123",
+        "since": "2026-12-11T09:40:00Z",
+        "title": "Pull request #123 has failing checks \u2014 fix(loop): keep the slot [SPEC-ab12]",
+        "detail": null,
+        "target": {
+          "kind": "pull_request",
+          "href": "https://github.com/example-org/example-repo/pull/123"
+        }
+      },
+      {
+        "kind": "plan-awaits-release",
+        "level": "act",
+        "ref": "SPEC-cd34",
+        "since": "2026-12-10T16:00:00Z",
+        "title": "SPEC-cd34: plan waits for release \u2014 Filters for the board",
+        "detail": null,
+        "target": {
+          "kind": "console",
+          "href": "#/ticket/SPEC-cd34"
+        }
+      },
+      {
+        "kind": "bead-blocked",
+        "level": "watch",
+        "ref": "SPEC-ef56",
+        "since": "2026-12-09T08:00:00Z",
+        "title": "SPEC-ef56: blocked \u2014 A saved filter survives a reload",
+        "detail": null,
+        "target": {
+          "kind": "console",
+          "href": "#/ticket/SPEC-ef56"
+        }
+      },
+      {
+        "kind": "develop-diverged",
+        "level": "watch",
+        "ref": "develop",
+        "since": null,
+        "title": "Local develop is 4 commits ahead of and 19 commits behind origin/develop",
+        "detail": null,
+        "target": {
+          "kind": "console",
+          "href": "#/cockpit"
+        }
+      }
+    ],
+    "total": 5,
+    "act": 3,
+    "watch": 2,
+    "sections": {
+      "sessions": {
+        "state": "ok"
+      },
+      "tickets": {
+        "state": "ok"
+      },
+      "beads": {
+        "state": "ok"
+      },
+      "acceptance": {
+        "state": "unavailable",
+        "error": "source_error"
+      },
+      "sync": {
+        "state": "ok"
+      },
+      "ci": {
+        "state": "ok"
+      }
+    }
+  }
+}

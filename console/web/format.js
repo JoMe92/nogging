@@ -1,4 +1,4 @@
-// The overview's pure model: grouping, nesting, ordering, badges, status and age text. No DOM
+// The Agents page's pure model: grouping, nesting, ordering, badges, state, note and age text. No DOM
 // here, so the node tests run it on the shared example. Every string is shown by the view
 // with textContent; nothing in this file builds markup.
 
@@ -50,10 +50,71 @@ export function statusLabel(status) {
   return STATUS_LABELS[knownStatus(status)];
 }
 
-/** True while the session has not ended: no end time and not in a terminal lifecycle state. */
+/** The one session state of `nogg api sessions` (design Decision 2): the word every page shows first. */
+export const SESSION_STATES = Object.freeze(['running', 'idle', 'ended']);
+
+/**
+ * The state of a session entry: the server's `state`. An entry without one (an answer from an
+ * older server) is read by the same rule from its own fields, so a page never counts lifecycle
+ * states of its own: ended when it has an end time or a terminal lifecycle, running while working
+ * or starting, idle otherwise.
+ * @param {{state?: string, status?: string, ended_at?: unknown, lifecycle_state?: unknown}} session
+ * @returns {'running' | 'idle' | 'ended'}
+ */
+export function sessionState(session) {
+  if (SESSION_STATES.includes(session?.state)) return session.state;
+  if (session?.ended_at || ENDED_STATES.has(String(session?.lifecycle_state ?? '').toLowerCase())) return 'ended';
+  return session?.status === 'working' || session?.lifecycle_state === 'starting' ? 'running' : 'idle';
+}
+
+/** True while the session has not ended (its state is `running` or `idle`). */
 export function isActive(session) {
-  if (session.ended_at) return false;
-  return !ENDED_STATES.has(String(session.lifecycle_state ?? '').toLowerCase());
+  return sessionState(session) !== 'ended';
+}
+
+/**
+ * The note after the state word, from `status` (and the reset time of a limit):
+ * "signalled done", "needs input", "usage limit, resets 14:30", "working", "record not closed".
+ * `signalAt`, when the caller holds the signal's time, adds its age ("signalled done 12 min ago").
+ * @param {{status?: string, limit_reset_at?: string, lifecycle_state?: unknown, ended_at?: unknown}} session
+ * @param {{nowMs?: number, signalAt?: string | null}} [options]
+ */
+export function noteText(session, { nowMs = Date.now(), signalAt = null } = {}) {
+  const status = knownStatus(session.status);
+  const state = sessionState(session);
+  if (state === 'ended') {
+    const open = !session.ended_at && ['starting', 'running', 'idle'].includes(String(session.lifecycle_state ?? '').toLowerCase());
+    if (open) return 'record not closed';
+    return { done: 'finished', stopped: 'stopped', failed: 'failed', blocked: 'signalled blocked' }[status] ?? 'finished';
+  }
+  switch (status) {
+    case 'working': return 'working';
+    case 'done':
+    case 'blocked': {
+      const age = signalAt ? formatAge(signalAt, nowMs) : '';
+      return `signalled ${status}${age ? ` ${age === 'now' ? 'just now' : `${age} ago`}` : ''}`;
+    }
+    case 'needs_input': return 'needs input';
+    case 'limit': {
+      const reset = formatReset(session.limit_reset_at);
+      return reset ? `usage limit, resets ${reset}` : 'usage limit';
+    }
+    case 'idle': return 'waiting';
+    default: return status === 'unknown' ? 'status unknown' : STATUS_LABELS[status].toLowerCase();
+  }
+}
+
+/** The colour key of a state chip: the status colours that matter (limit, needs input, blocked) stay visible. */
+export function stateColour(session) {
+  const state = sessionState(session);
+  if (state === 'ended') return 'closed';
+  if (state === 'running') return 'working';
+  return ['limit', 'needs_input', 'blocked'].includes(session.status) ? session.status : 'idle';
+}
+
+/** The state line of a card, headline and table: the word first, then the note ("idle · needs input"). */
+export function stateText(session, options) {
+  return `${sessionState(session)} · ${noteText(session, options)}`;
 }
 
 /**
@@ -83,13 +144,9 @@ export function formatReset(iso) {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-/** The status line of a card: "Working · event", "Usage limit · resets 14:30 · rollout". */
-export function statusText(session) {
-  const parts = [statusLabel(session.status)];
-  if (session.status === 'limit') {
-    const reset = formatReset(session.limit_reset_at);
-    if (reset) parts.push(`resets ${reset}`);
-  }
+/** The state line plus where the status came from, for the fields list: "idle · needs input · event". */
+export function statusText(session, options) {
+  const parts = [stateText(session, options)];
   if (session.status_source) parts.push(String(session.status_source));
   return parts.join(' · ');
 }
@@ -118,7 +175,10 @@ const byEnded = (a, b) => Date.parse(b.ended_at ?? b.started_at ?? '') - Date.pa
  * specialists nested under the Lead they name as `parent`, standing alone when that Lead is
  * not listed as active) and its ended cards (most recently ended first).
  * @param {{groups?: Record<string, any[]>} | null | undefined} data
- * @returns {Array<{key: string, title: string, active: Array<{session: any, children: any[]}>, ended: any[], count: number}>}
+ * `running`, `idle` and `ended` count every listed session of the group by its state (specialists
+ * included), so the badge, the card and the Cockpit's line agree; `count` is every listed session.
+ * @returns {Array<{key: string, title: string, active: Array<{session: any, children: any[]}>, ended: any[], count: number,
+ *   running: number, idle: number, endedCount: number}>}
  */
 export function groupSessions(data) {
   return GROUPS.map(({ key, title }) => {
@@ -132,7 +192,9 @@ export function groupSessions(data) {
       if (parent) parent.children.push(session);
       else cards.push(leads.get(session.name) ?? { session, children: [] });
     }
-    return { key, title, active: cards, ended, count: all.length };
+    const tally = (state) => all.filter((session) => sessionState(session) === state).length;
+    return { key, title, active: cards, ended, count: all.length,
+      running: tally('running'), idle: tally('idle'), endedCount: ended.length };
   });
 }
 
@@ -140,7 +202,197 @@ function isSpecialist(session) {
   return String(session.role ?? '').startsWith('specialist');
 }
 
+/** The count of a group as its badge says it: "3 running · 4 idle", "none running"; ended sessions are counted apart. */
+export function countText({ running, idle }) {
+  if (running === 0 && idle === 0) return 'none running';
+  return [running > 0 ? `${running} running` : null, idle > 0 ? `${idle} idle` : null].filter(Boolean).join(' · ');
+}
+
+/** "in 12 min", "in 3 h": the time until `iso`; "now" when it is due or past, "" when unreadable. */
+function formatUntil(iso, nowMs) {
+  const at = Date.parse(iso ?? '');
+  if (Number.isNaN(at)) return '';
+  const age = formatAge(new Date(nowMs - Math.max(0, at - nowMs)).toISOString(), nowMs);
+  return at <= nowMs ? 'now' : `in ${age}`;
+}
+
+/**
+ * The rows of the Loops group from `/api/v1/loops` data: loops are schedules, not sessions, so each
+ * row has its state, its schedule, its last run with the outcome and its next run.
+ * @param {{loops?: Array<Record<string, string | null>>} | null | undefined} data
+ * @param {number} nowMs
+ */
+export function loopRows(data, nowMs) {
+  return (Array.isArray(data?.loops) ? data.loops : []).filter((loop) => loop && typeof loop.name === 'string').map((loop) => {
+    const ago = loop.last_run_at ? formatAge(loop.last_run_at, nowMs) : '';
+    const outcome = loop.last_outcome && loop.last_outcome !== '-' ? loop.last_outcome : '';
+    return {
+      name: loop.name, state: loop.state ?? 'unknown', schedule: loop.schedule ?? '',
+      last: ago ? `${outcome || 'ran'} ${ago === 'now' ? 'just now' : `${ago} ago`}` : 'never run',
+      next: loop.next_at ? formatUntil(loop.next_at, nowMs) || 'not scheduled' : 'not scheduled',
+    };
+  });
+}
+
 /** True when the data lists no agent at all, managed or not. */
 export function isEmpty(data) {
   return groupSessions(data).every((group) => group.count === 0) && !(data?.unmanaged?.length > 0);
+}
+
+// ---- The session page (TASK-CSP-004): times, lifecycle lines and the output pane. Pure. ----
+
+const clockParts = (ms, timeZone) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(ms)).map((part) => [part.type, part.value]));
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}:${parts.second}` };
+};
+
+/**
+ * A time as the reader should see it: the local clock `HH:MM:SS`, with the date in front when
+ * it is not today, the age ("5 min ago", "just now") and the full value for `datetime` and
+ * `title`. `null` when the value cannot be read, so the caller shows the raw text instead.
+ * @param {string | null | undefined} iso
+ * @param {number} nowMs
+ * @param {string} [timeZone] an IANA zone; the browser's own when omitted
+ * @returns {{text: string, age: string, full: string} | null}
+ */
+export function describeTime(iso, nowMs, timeZone) {
+  const at = Date.parse(iso ?? '');
+  if (Number.isNaN(at)) return null;
+  const then = clockParts(at, timeZone);
+  const today = clockParts(nowMs, timeZone).date;
+  const age = formatAge(iso, nowMs);
+  return {
+    text: then.date === today ? then.time : `${then.date} ${then.time}`,
+    age: age === '' ? '' : age === 'now' ? 'just now' : `${age} ago`,
+    full: String(iso),
+  };
+}
+
+export const LIFECYCLE_LINES = 20;
+
+/**
+ * The lifecycle as lines: consecutive equal states collapse into one line with a count and the
+ * first and last time, oldest first. Unless `showAll`, only the last `max` lines stay and
+ * `hidden` says how many older lines were cut.
+ * @param {Array<{state: string, at: string}> | null | undefined} history
+ * @param {{showAll?: boolean, max?: number}} [options]
+ * @returns {{lines: Array<{state: string, count: number, first: string, last: string}>, hidden: number}}
+ */
+export function collapseLifecycle(history, { showAll = false, max = LIFECYCLE_LINES } = {}) {
+  const lines = [];
+  for (const step of Array.isArray(history) ? history : []) {
+    if (!step || typeof step.state !== 'string') continue;
+    const line = lines[lines.length - 1];
+    if (line && line.state === step.state) {
+      line.count += 1;
+      line.last = step.at;
+    } else {
+      lines.push({ state: step.state, count: 1, first: step.at, last: step.at });
+    }
+  }
+  if (showAll || lines.length <= max) return { lines, hidden: 0 };
+  return { lines: lines.slice(-max), hidden: lines.length - max };
+}
+
+/** True when a scrolling pane shows its end, within `slack` pixels. */
+export function atBottom({ scrollTop, clientHeight, scrollHeight }, slack = 4) {
+  return scrollHeight - (scrollTop + clientHeight) <= slack;
+}
+
+/**
+ * Where the output pane scrolls to after new text is in: to the end on the first read and
+ * when the reader was at the end, otherwise where the reader was (clamped to the new height).
+ * @param {{first: boolean, wasAtBottom: boolean, scrollTop: number, scrollHeight: number, clientHeight: number}} state
+ * @returns {number}
+ */
+export function nextScrollTop({ first, wasAtBottom, scrollTop, scrollHeight, clientHeight }) {
+  const end = Math.max(0, scrollHeight - clientHeight);
+  return first || wasAtBottom ? end : Math.min(scrollTop, end);
+}
+
+/**
+ * What the "Latest signal" block says. A signal older than the live evidence is marked
+ * (`before`) and never heads the page: the headline is the live status alone.
+ * @param {{latest_signal?: any, signal_is_current?: boolean} | null | undefined} data
+ * @param {number} nowMs
+ * @param {string} [timeZone]
+ * @returns {{event: string, time: ReturnType<typeof describeTime>, raw: string, before: boolean, excerpt: string | null} | null}
+ */
+export function signalSummary(data, nowMs, timeZone) {
+  const signal = data?.latest_signal;
+  if (!signal || typeof signal.event !== 'string') return null;
+  return {
+    event: signal.event, time: describeTime(signal.timestamp, nowMs, timeZone), raw: String(signal.timestamp ?? ''),
+    before: data.signal_is_current === false, excerpt: signal.excerpt || null,
+  };
+}
+
+export const REFRESH_MS = 10000;
+
+/**
+ * The session page's refresh schedule. While the session is active and not paused, `read` runs
+ * every `intervalMs`, but never while the page is hidden or a read is still running. It stops
+ * once `isActive()` is false after a read; `refresh()` reads now whatever the state, and
+ * re-arms the schedule when the session is active and not paused. No DOM and no real clock.
+ * @param {{read: () => Promise<unknown>, isActive: () => boolean, isVisible?: () => boolean,
+ *   intervalMs?: number, timers?: {setInterval: Function, clearInterval: Function}}} options
+ */
+export function createRefresher({ read, isActive, isVisible = () => true, intervalMs = REFRESH_MS, timers = globalThis }) {
+  let timer = null;
+  let inFlight = false;
+  let paused = false;
+  let closed = false;
+  const running = () => !closed && !paused && isActive();
+  const disarm = () => {
+    if (timer !== null) timers.clearInterval(timer);
+    timer = null;
+  };
+  const arm = () => {
+    if (timer === null && running()) timer = timers.setInterval(tick, intervalMs);
+  };
+  async function run() {
+    if (inFlight || closed) return false;
+    inFlight = true;
+    try {
+      await read();
+    } catch {
+      // the caller's read reports its own failure
+    } finally {
+      inFlight = false;
+    }
+    if (!running()) disarm();
+    return true;
+  }
+  function tick() {
+    if (!running()) {
+      disarm();
+      return Promise.resolve(false);
+    }
+    return isVisible() ? run() : Promise.resolve(false);
+  }
+  return {
+    start: arm,
+    tick,
+    async refresh() {
+      const did = await run();
+      arm();
+      return did;
+    },
+    pause() {
+      paused = true;
+      disarm();
+    },
+    resume() {
+      paused = false;
+      arm();
+    },
+    isPaused: () => paused,
+    stop() {
+      closed = true;
+      disarm();
+    },
+  };
 }

@@ -18,14 +18,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from console_api import session_entry as _session_entry
+from console_api import record_open, session_entry as _session_entry
+from console_roadmap_plan import is_plan_record, order_section
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # The look-behind keeps a long run of word characters linear: a match cannot restart inside it.
 EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
-ACTIVE_STATES = frozenset({"starting", "running", "idle"})
 CLOSED_WINDOW = timedelta(days=14)
 CLOSED_LIMIT = 100
 FIELD_LIMIT = 16 * 1024
@@ -46,6 +46,8 @@ TAG = re.compile(r"\[([^\]\n]{1,40})\]")
 SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")
 TIERS = frozenset({"fast", "routine", "standard", "complex"})
 ARCHIVE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+)$")
+FLOW_WINDOW = timedelta(days=7)
+BLOCKER_LIMIT = 20
 
 
 class BeadsUnavailable(Exception):
@@ -261,7 +263,9 @@ def build_graph(beads: Any, ready: Any) -> Graph:
         raise BeadsUnavailable("beads answered with something other than a list")
     graph = Graph()
     for bead in beads:
-        if isinstance(bead, dict) and isinstance(bead.get("id"), str) and BEAD_ID.fullmatch(bead["id"]):
+        # The roadmap's plan record is no ticket and no change Bead: it never enters the graph.
+        if isinstance(bead, dict) and isinstance(bead.get("id"), str) and BEAD_ID.fullmatch(bead["id"]) \
+                and not is_plan_record(bead):
             graph.beads[bead["id"]] = bead
     for item in ready if isinstance(ready, list) else ():
         identifier = item.get("id") if isinstance(item, dict) else item
@@ -310,7 +314,16 @@ def is_planner_of(record: dict, identifier: str) -> bool:
 
 
 def _live(record: dict) -> bool:
-    return record.get("state") in ACTIVE_STATES
+    """Whether a record can still be a live session, from the record alone (`console_api.record_open`)."""
+    return record_open(record)
+
+
+def session_state_of(rec: dict, src: Sources) -> str:
+    """The one session state of a record (`console_api.session_state`), as every count uses it.
+    A record that is closed by its own fields is `ended` without any backend read."""
+    if not record_open(rec):
+        return "ended"
+    return _live_entry(rec, src)["state"]
 
 
 def raw_release(bead: dict) -> dict | None:
@@ -569,7 +582,8 @@ def tickets_data(src: Sources) -> dict[str, Any]:
                           "session": line(lock.get("session"), src, 120) if lock.get("held") else None},
         "settings": settings,
         "settings_invalid": invalid,
-        "live_leads": sum(1 for rec in records if rec.get("role") == "lead" and _live(rec)),
+        "live_leads": sum(1 for rec in records if rec.get("role") == "lead"
+                          and session_state_of(rec, src) != "ended"),
     }
 
 
@@ -634,7 +648,8 @@ def _task_bead(graph: Graph, task_id: str, change: str) -> str | None:
     return pick[0] if pick else None
 
 
-def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True) -> dict[str, Any]:
+def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True,
+                 frontier: bool = True) -> dict[str, Any]:
     name = item["name"]
     tasks, mapped = [], []
     for task in parse_tasks(item.get("tasks")):
@@ -645,22 +660,85 @@ def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True
         tasks.append({"id": task["id"], "done": task["done"] or (bead or {}).get("status") == "closed",
                       "text": line(task["text"], src, TASK_LIMIT), "tier": task["tier"],
                       "security": task["security"], "size": task["size"],
-                      "bead_id": bead_id, "bead_status": (bead or {}).get("status")})
+                      "bead_id": bead_id, "bead_status": (bead or {}).get("status"),
+                      **({"ready": bool(bead_id) and is_ready(bead_id, graph),
+                          "blockers": open_blockers(bead_id, graph) if bead_id else []} if frontier else {})})
     done = bool(mapped) and all(graph.status(i) == "closed" for i in mapped)
+    counts = frontier_counts(sorted(set(mapped)), graph)
     entry = {"name": line(name, src, 120), "summary": line(proposal_summary(item.get("proposal")), src, SUMMARY_LIMIT) or "",
              "state": "done" if done else "open",
              "tasks_done": sum(1 for t in tasks if t["done"]), "tasks_total": len(tasks),
              "linked_tickets": [identifier for identifier in graph.linked.get(name, [])
                                 if graph.status(identifier) is not None],
-             "planned_at": None}
+             "planned_at": None, **(counts if frontier else {})}
     if with_tasks:
         entry["tasks"] = tasks
     return entry
 
 
+def is_ready(identifier: str, graph: Graph) -> bool:
+    """An open Bead that `bd ready` lists."""
+    return graph.status(identifier) == "open" and identifier in graph.ready
+
+
+def open_blockers(identifier: str, graph: Graph) -> list[str]:
+    """The ids of the open Beads an open Bead waits for (design Decision 9), at most 20."""
+    if graph.status(identifier) in (None, "closed"):
+        return []
+    return sorted({i for i in graph.blockers.get(identifier, []) if graph.status(i) not in (None, "closed")})[:BLOCKER_LIMIT]
+
+
+def frontier_counts(bead_ids: list[str], graph: Graph) -> dict[str, int]:
+    """The task Beads of one change by where they stand: `ready` (open and listed by `bd ready`),
+    `in_work`, `blocked`, `waiting` (open, neither ready nor blocked) and `closed`."""
+    counts = {"ready": 0, "in_work": 0, "blocked": 0, "waiting": 0, "closed": 0}
+    for identifier in bead_ids:
+        status = graph.status(identifier)
+        if status == "closed":
+            counts["closed"] += 1
+        elif status == "in_progress":
+            counts["in_work"] += 1
+        elif status == "blocked":
+            counts["blocked"] += 1
+        elif status == "open":
+            counts["ready" if identifier in graph.ready else "waiting"] += 1
+    return counts
+
+
+def flow_section(graph: Graph, src: Sources) -> dict[str, Any]:
+    """The `flow` of the roadmap (design Decision 9): human tickets per stage, Beads closed in the
+    last 7 days and the oldest Bead in progress. A stage that cannot be derived leaves `stages` empty."""
+    now = src.now().astimezone(timezone.utc)
+    try:
+        stages = _stages(graph, _records(src), src)
+    except Exception:
+        stages = {}
+    per_stage: dict[str, int] = {}
+    for identifier, stage in stages.items():
+        if stage and stage != "done" and graph.status(identifier) != "closed":
+            per_stage[stage] = per_stage.get(stage, 0) + 1
+    closed = 0
+    for bead in graph.beads.values():
+        if bead.get("status") == "closed":
+            moment = _parse_time(bead.get("closed_at")) or _parse_time(bead.get("updated_at"))
+            if moment is not None and timedelta(0) <= now - moment <= FLOW_WINDOW:
+                closed += 1
+    oldest = None
+    for identifier, bead in sorted(graph.beads.items()):
+        if bead.get("status") != "in_progress":
+            continue
+        moment = _parse_time(bead.get("started_at")) or _parse_time(bead.get("updated_at"))
+        if moment is not None and (oldest is None or moment < oldest[0]):
+            oldest = (moment, identifier)
+    return {"stages": dict(sorted(per_stage.items())), "closed_7d": closed,
+            "oldest_in_progress": None if oldest is None else
+            {"id": oldest[1], "age_hours": max(0, int((now - oldest[0]).total_seconds() // 3600))}}
+
+
 def roadmap_data(src: Sources) -> dict[str, Any]:
     """The `data` of `nogg api roadmap`."""
-    graph = build_graph(src.beads(), src.ready())
+    beads = src.beads()
+    graph = build_graph(beads, src.ready())
     entries = []
     for item in src.changes():
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
@@ -680,7 +758,29 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
         if match:
             archived.append({"name": line(match.group(2), src, 120), "date": match.group(1)})
     archived.sort(key=lambda a: (a["date"], a["name"]), reverse=True)
-    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT]}
+    open_changes = [entry["name"] for entry in entries if entry["state"] == "open"]
+    return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src),
+            "order": _order(beads, open_changes, src)}
+
+
+def open_change_names(src: Sources, beads: Any) -> list[str]:
+    """The changes the Roadmap shows as open, by the rule of `roadmap_data`: a change directory whose
+    task Beads are not all closed. `nogg ticket roadmap` checks a move against these, read at that
+    moment (design Decision 4)."""
+    graph = build_graph(beads, [])
+    names = []
+    for item in src.changes():
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
+            continue
+        entry = change_entry(item, graph, src, with_tasks=False, frontier=False)
+        if entry["state"] == "open":
+            names.append(entry["name"])
+    return names
+
+
+def _order(beads: list, open_changes: list[str], src: Sources) -> dict[str, Any]:
+    """The `order` of the roadmap (design Decision 3); reasons pass the same redaction as every text."""
+    return order_section(beads, open_changes, lambda text: line(text, src, 200) or "")
 
 
 # --- one ticket ---------------------------------------------------------------------------
@@ -701,8 +801,8 @@ def _live_entry(rec: dict, src: Sources) -> dict[str, Any]:
     except Exception:
         signal = None
     full = src.session_entry(rec, classification, signal, src.redact, src.scrub_secrets)
-    return {"name": full.get("name"), "role": full.get("role"), "status": full.get("status"),
-            "lifecycle_state": full.get("lifecycle_state"), "started_at": full.get("started_at"),
+    return {"name": full.get("name"), "role": full.get("role"), "state": full.get("state"),
+            "status": full.get("status"), "lifecycle_state": full.get("lifecycle_state"), "started_at": full.get("started_at"),
             "ended_at": full.get("ended_at")}
 
 
@@ -728,7 +828,7 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     if link:
         item = next((c for c in src.changes() if isinstance(c, dict) and c.get("name") == link), None)
         if item is not None:
-            tasks = change_entry(item, graph, src)["tasks"]
+            tasks = change_entry(item, graph, src, frontier=False)["tasks"]
         change_beads = graph.by_change.get(link, [])
     try:
         developed = bool(link and src.on_develop(link))

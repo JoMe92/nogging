@@ -1,26 +1,37 @@
-/* The Agents page: tables that scroll sideways on a phone instead of squeezing their columns. */
+/* The Agents page: layout only. Groups of cards, one column on a phone, more columns when there is room.
+   Cards, chips, badges, the notice and the states are the shared components (css/components.css). */
 
-.table-scroll { margin: 0 0 var(--space-4); overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  font-size: var(--type-2);
+.freshness { margin: 0 0 var(--space-4); color: var(--text-2); font-size: var(--type-2); }
+.freshness-stale { color: var(--warning-text); }
+.live-banner { margin: 0 0 var(--space-4); }
+
+.group { margin: 0 0 var(--space-5); }
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-4);
 }
-.table-caption { padding: var(--space-2) 0; color: var(--text-2); font-size: var(--type-2); text-align: left; }
-.table th, .table td {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-.table thead th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
-.table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: 0; }
-.table td { min-width: 7em; }
-.cell-model { font-weight: 500; }
-.cell-effort { color: var(--text-2); }
-.source { color: var(--text-2); font-size: var(--type-1); }
-.source-project { color: var(--warn-text); font-weight: 600; }
-.routing-error { margin: 0 0 var(--space-3); color: var(--warn-text); overflow-wrap: anywhere; }
+.group-empty { margin: 0; color: var(--text-2); }
+
+.cards { display: grid; grid-template-columns: 1fr; gap: var(--space-3); }
+
+.session-card p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.card-name { font-weight: var(--weight-bold); overflow-wrap: anywhere; }
+a.card-name { display: inline-block; min-height: var(--target); line-height: var(--target); }
+.card-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: var(--weight-medium); }
+.card-output { font-family: var(--font-mono); font-size: var(--type-1); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-model, .card-facts { color: var(--text-2); font-size: var(--type-2); }
+.card-children { margin-top: var(--space-3); display: grid; gap: var(--space-2); }
+.card-children-title { color: var(--text-2); font-size: var(--type-1); text-transform: uppercase; }
+
+.ended { margin-top: var(--space-3); }
+.ended summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--text-2); }
+.ended .cards { margin-top: var(--space-2); }
+
+@media (min-width: 640px) { .cards { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+
+.group-ended-count { color: var(--text-2); font-size: var(--type-2); font-weight: var(--weight-regular, 400); }

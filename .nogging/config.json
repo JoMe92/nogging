@@ -1,6 +1,7 @@
 {
   "agent_state_roots": {"antigravity": ["~/.gemini/antigravity-cli"]},
   "name": "Nogging",
+  "pi_extensions": ["glm-usage"],
   "sync_interval_seconds": 30,
   "beads_command": "bd",
   "loops_file": ".nogging/state/loops.json",
@@ -18,6 +19,7 @@
   "session_log_max_bytes": 1048576,
   "session_log_rotation_depth": 3,
   "session_stop_grace_seconds": 10,
+  "session_backend": "herdr",
   "session_agent": "claude",
   "session_launch_profile": ".nogging/launch-profiles/trusted.json",
   "session_launch_prompt": ".nogging/launch-prompts/autonomous.md",

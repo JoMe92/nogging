@@ -21,7 +21,7 @@
         "default_backend",
         "roles",
         "models",
-        "sessions"
+        "pending_settings"
       ],
       "properties": {
         "routing_file": {
@@ -62,27 +62,86 @@
           "type": "object"
         },
         "models": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "model",
+                "model_source",
+                "effort",
+                "effort_source",
+                "table_effort"
+              ],
+              "properties": {
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model_source": {
+                  "enum": [
+                    "table",
+                    "project"
+                  ]
+                },
+                "table_model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "effort_source": {
+                  "enum": [
+                    "table",
+                    "project"
+                  ]
+                },
+                "table_effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
         },
-        "sessions": {
-          "type": "array",
+        "pending_settings": {
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "object",
             "required": [
-              "name",
-              "harness",
-              "model",
+              "id",
               "tier",
-              "profile_label"
+              "agent",
+              "model",
+              "effort",
+              "status",
+              "lead"
             ],
             "properties": {
-              "name": {
+              "id": {
+                "type": "string"
+              },
+              "tier": {
                 "type": [
                   "string",
                   "null"
                 ]
               },
-              "harness": {
+              "agent": {
                 "type": [
                   "string",
                   "null"
@@ -94,13 +153,19 @@
                   "null"
                 ]
               },
-              "tier": {
+              "effort": {
                 "type": [
                   "string",
                   "null"
                 ]
               },
-              "profile_label": {
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lead": {
                 "type": [
                   "string",
                   "null"

@@ -29,15 +29,15 @@
     },
     "models": {
       "claude": {
-        "standard": {"model": "claude-sonnet-5-5", "effort": "high", "effort_source": "table", "table_effort": "high"},
-        "complex": {"model": "claude-opus-5-5", "effort": "high", "effort_source": "project", "table_effort": "xhigh"}
+        "standard": {"model": "claude-sonnet-5-5", "model_source": "table", "effort": "high", "effort_source": "table", "table_effort": "high"},
+        "complex": {"model": "claude-opus-5-5", "model_source": "table", "effort": "high", "effort_source": "project", "table_effort": "xhigh"}
       },
       "codex": {
-        "standard": {"model": "gpt-6-luna", "effort": "medium", "effort_source": "table", "table_effort": "medium"}
+        "standard": {"model": "gpt-6-luna-pro", "model_source": "project", "table_model": "gpt-6-luna", "effort": "medium", "effort_source": "table", "table_effort": "medium"}
       }
     },
-    "sessions": [
-      {"name": "lead-spec-0001", "harness": "codex", "model": "gpt-6-luna", "tier": "standard", "profile_label": "restricted"}
+    "pending_settings": [
+      {"id": "SPEC-0002", "tier": "routine", "agent": "claude", "model": null, "effort": "low", "status": "in_progress", "lead": "lead-spec-0002"}
     ]
   }
 }

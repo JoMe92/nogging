@@ -7,7 +7,9 @@
 // `plan-review` and "Start next ready tasks (N)" afterwards, and shows per Bead of the change its
 // status, Lead session and live status; that panel follows the live session stream (live.js), so
 // a Lead going from working to blocked shows without a reload. The controls that change state
-// confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). The
+// confirm first and run the named actions `ticket.plan` and `ticket.release` (actions.js). A
+// routine ticket (a bug, chore or task) with no change and no planner says it needs no change in
+// its plan, release and results parts, and offers "Hand to planner" only as a secondary action. The
 // review part (console-board-actions Decision 5) offers "Accept" at `review` and `rejected` and
 // "Reject" with a note at `review`, and lists the review rounds. The reject dialog asks where the
 // result goes (Decision 6): back to the planner, back to the Leads or decide later; it confirms once
@@ -15,10 +17,13 @@
 // to Leads" stay, and the progress panel marks rework Beads. Every string goes in as text (dom.js),
 // never as markup.
 import { registerView } from '../router.js';
-import { el, clear, emptyState } from '../dom.js';
+import { el, clear } from '../dom.js';
+import {
+  button, card, chip, emptyState, field, notice, pageHeading, setBusy, setField, textarea,
+} from '../components.js';
 import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
 import { readJson } from '../ticket-read.js';
-import { planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
+import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
 import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
@@ -37,7 +42,7 @@ export function relatedItem(related) {
   const status = /^[a-z_]+$/.test(String(related?.status)) ? related.status : 'unknown';
   return el('li', { class: 'related' },
     el('a', { href: ticketHref(related.id) }, plainText(String(related.id), 80)), ' ',
-    el('span', { class: `chip chip-status chip-status-${status}` }, statusLabel(related.status)), ' ',
+    chip({ kind: 'status', value: status, text: statusLabel(related.status) }), ' ',
     el('span', { class: 'related-title' }, plainText(related.title ?? '(no title)', 300)));
 }
 
@@ -67,12 +72,12 @@ function fieldsList(ticket) {
 function plannerItem(planner) {
   return el('li', { class: 'related' },
     el('span', { class: 'plan-session' }, planner.name), ' ',
-    el('span', { class: `chip ${planner.live ? 'chip-live' : 'chip-ended'}` }, planner.live ? `live · ${planner.status}` : planner.status),
+    chip({ kind: 'live', value: planner.live ? 'live' : 'ended', text: planner.status }),
     planner.started ? el('span', { class: 'related-title' }, ` started ${planner.started}`) : null);
 }
 
 function taskItem(line) {
-  return el('li', { class: line.done ? 'task task-done' : 'task' },
+  return card({ tag: 'li', nested: true, class: line.done ? 'task task-done' : 'task' },
     el('p', { class: 'task-head' },
       el('span', { class: 'task-mark', 'aria-hidden': 'true' }, line.done ? '✓' : '○'),
       el('span', { class: 'task-id' }, plainText(String(line.id), 40)),
@@ -82,17 +87,29 @@ function taskItem(line) {
 
 /**
  * The plan section of a human ticket. "Hand to planner" is there only at the stages `none` and
- * `planner-ended`; `onHandToPlanner` is what pressing it does.
+ * `planner-ended`; `onHandToPlanner` is what pressing it does. A routine ticket that needs no
+ * change says so, and offers it as a secondary action for one that turns out to need a plan.
  */
 export function planSection(ticket, { onHandToPlanner = null } = {}) {
   const panel = planPanel(ticket);
   const section = el('section', { class: 'detail-section ticket-plan', 'aria-labelledby': 'ticket-plan', 'data-plan': '' },
     el('h2', { id: 'ticket-plan' }, 'Plan'));
   if (ticket?.kind !== 'ticket') return section;
+  if (panel.routine) {
+    section.append(el('p', { class: 'detail-none plan-routine' },
+      'No change needed for a routine ticket: a bug, chore or task is worked directly, without an OpenSpec change.'));
+    if (panel.offer) {
+      section.append(el('p', { class: 'plan-offer' },
+        button({ label: 'Hand to planner', class: 'plan-hand', 'data-action': 'ticket.plan',
+          on: onHandToPlanner ? { click: onHandToPlanner } : null }), ' ',
+        el('span', { class: 'detail-none' }, 'Only if it turns out to need a planned change.')));
+    }
+    return section;
+  }
   if (panel.offer) {
     section.append(el('p', { class: 'plan-offer' },
-      el('button', { type: 'button', class: 'detail-refresh plan-hand', 'data-action': 'ticket.plan',
-        on: onHandToPlanner ? { click: onHandToPlanner } : null }, 'Hand to planner')));
+      button({ label: 'Hand to planner', variant: 'primary', class: 'plan-hand', 'data-action': 'ticket.plan',
+        on: onHandToPlanner ? { click: onHandToPlanner } : null })));
   }
   section.append(el('h3', null, 'Planner sessions'),
     panel.planners.length === 0
@@ -113,14 +130,14 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
 
 function resultRow(row) {
   const pr = row.pr;
-  return el('li', { class: 'task result-bead', 'data-bead': row.beadId },
+  return card({ tag: 'li', nested: true, class: 'task result-bead', 'data-bead': row.beadId },
     el('p', { class: 'task-head' },
       el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
       pr && pr.url
         ? el('a', { class: 'result-pr', href: pr.url, target: '_blank', rel: 'noopener noreferrer' }, pr.label)
         : pr ? el('span', { class: 'result-pr' }, pr.label) : el('span', { class: 'detail-none' }, 'No pull request yet.'),
-      pr && pr.state ? el('span', { class: 'chip' }, pr.state) : null,
-      pr ? el('span', { class: `chip chip-ci chip-ci-${pr.ci}` }, pr.ciLabel) : null),
+      pr && pr.state ? chip({ text: pr.state }) : null,
+      pr ? chip({ kind: 'ci', value: pr.ci, text: pr.ciLabel }) : null),
     row.summary
       ? el('pre', { class: 'ticket-text result-summary', tabindex: '0', 'aria-label': `Summary of ${row.beadId}` }, row.summary)
       : el('p', { class: 'detail-none' }, 'No summary yet.'),
@@ -140,7 +157,9 @@ export function resultsSection(ticket) {
   const section = el('section', { class: 'detail-section ticket-results', 'aria-labelledby': 'ticket-results', 'data-results': '' },
     el('h2', { id: 'ticket-results' }, 'Results'));
   section.append(panel.rows.length === 0
-    ? el('p', { class: 'detail-none' }, 'No results until a change is linked and its Leads report back.')
+    ? el('p', { class: 'detail-none' }, needsNoChange(ticket)
+      ? 'No change needed, so there are no Lead results to show here.'
+      : 'No results until a change is linked and its Leads report back.')
     : el('ul', { class: 'task-list' }, panel.rows.map(resultRow)));
   return section;
 }
@@ -148,21 +167,23 @@ export function resultsSection(ticket) {
 function leadItem(session) {
   return el('li', { class: 'progress-session' },
     el('span', { class: 'plan-session' }, session.name), ' ',
-    el('span', { class: `chip ${session.live ? 'chip-live' : 'chip-ended'}` }, session.live ? `live · ${session.status}` : session.status));
+    chip({ kind: 'live', value: session.live ? 'live' : 'ended', text: session.status }));
 }
 
 function progressItem(row, rework = false) {
+  // The row keeps its two classes (a test reads them); the shared card inside it draws the box.
   return el('li', { class: rework ? 'task progress-bead progress-rework' : 'task progress-bead', 'data-bead': row.beadId },
-    el('p', { class: 'task-head' },
-      el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
-      row.taskId ? el('span', { class: 'task-id' }, row.taskId) : null,
-      rework ? el('span', { class: 'chip chip-rework' }, 'rework') : null,
-      el('span', { class: `chip chip-status chip-status-${row.status}` }, statusLabel(row.status)),
-      row.ready ? el('span', { class: 'chip chip-ready' }, 'ready') : null),
-    el('p', { class: 'task-text' }, row.title),
-    row.sessions.length === 0
-      ? el('p', { class: 'detail-none' }, 'No Lead yet.')
-      : el('ul', { class: 'related-list' }, row.sessions.map(leadItem)));
+    card({ nested: true },
+      el('p', { class: 'task-head' },
+        el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
+        row.taskId ? el('span', { class: 'task-id' }, row.taskId) : null,
+        rework ? chip({ kind: 'status', value: 'blocked', text: 'rework' }) : null,
+        chip({ kind: 'status', value: row.status, text: statusLabel(row.status) }),
+        row.ready ? chip({ kind: 'status', value: 'ready', text: 'ready' }) : null),
+      el('p', { class: 'task-text' }, row.title),
+      row.sessions.length === 0
+        ? el('p', { class: 'detail-none' }, 'No Lead yet.')
+        : el('ul', { class: 'related-list' }, row.sessions.map(leadItem))));
 }
 
 /**
@@ -173,14 +194,16 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
   const section = el('section', { class: 'detail-section ticket-release', 'aria-labelledby': 'ticket-release', 'data-release': '' },
     el('h2', { id: 'ticket-release' }, 'Release and progress'));
   if (ticket?.kind !== 'ticket' || !ticket.plan?.change) {
-    section.append(el('p', { class: 'detail-none' }, 'Nothing to release until a change is linked.'));
+    section.append(el('p', { class: 'detail-none' }, needsNoChange(ticket)
+      ? 'No change needed, so there is nothing to release here.'
+      : 'Nothing to release until a change is linked.'));
     return section;
   }
   const offer = releaseOffer(ticket, liveState);
   if (offer) {
     section.append(el('p', { class: 'plan-offer' },
-      el('button', { type: 'button', class: 'detail-refresh release-start', 'data-action': 'ticket.release',
-        on: onRelease ? { click: onRelease } : null }, offer.label)));
+      button({ label: offer.label, variant: 'primary', class: 'release-start', 'data-action': 'ticket.release',
+        on: onRelease ? { click: onRelease } : null })));
   }
   const release = ticket.plan.release;
   section.append(el('p', { class: 'detail-none' }, release
@@ -196,9 +219,9 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
 
 /** The reject dialog's choice of where the result goes; `onChange(value)` follows it. */
 function destinationChoice(onChange) {
-  return el('fieldset', { class: 'field review-destination' },
-    el('legend', { class: 'field-label' }, 'Where the result goes after the rejection'),
-    DESTINATIONS.map((entry) => el('label', { class: 'field-choice' },
+  return el('fieldset', { class: 'ds-field ds-choices review-destination' },
+    el('legend', { class: 'ds-label' }, 'Where the result goes after the rejection'),
+    DESTINATIONS.map((entry) => el('label', { class: 'ds-choice' },
       el('input', { type: 'radio', name: 'review-destination', value: entry.value, checked: entry.value === 'later',
         on: { change: () => onChange(entry.value) } }),
       ` ${entry.label}`)));
@@ -221,19 +244,22 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
   if (panel.accept) {
     section.append(
       el('p', { class: 'plan-offer' },
-        el('button', { type: 'button', class: 'detail-refresh review-accept', 'data-action': 'ticket.accept',
-          on: onAccept ? { click: onAccept } : null }, 'Accept')),
+        button({ label: 'Accept', variant: 'primary', class: 'review-accept', 'data-action': 'ticket.accept',
+          on: onAccept ? { click: onAccept } : null })),
       el('p', { class: 'detail-none review-unsigned' }, NOT_SIGNED));
   }
   if (panel.reject) {
-    const count = el('span', { id: 'review-note-count', class: 'field-count' });
-    const problem = el('p', { class: 'field-problem', role: 'alert' });
-    const note = el('textarea', { id: 'review-note', name: 'note', rows: '4', 'aria-describedby': 'review-note-count' });
-    const reject = el('button', { type: 'button', class: 'detail-refresh review-reject', 'data-action': 'ticket.reject' }, 'Reject');
+    // The counter keeps its own class (a test reads it); the field's problem slot is the shared one.
+    const count = el('p', { id: 'review-note-count', class: 'field-count' });
+    const note = textarea({ name: 'note', rows: '4' });
+    const noteField = field({ id: 'review-note', label: 'Note for a rejection (what is wrong, as you would tell the Lead)', control: note, live: true });
+    note.setAttribute('aria-describedby', 'review-note-problem review-note-count');
+    noteField.append(count);
+    const reject = button({ label: 'Reject', variant: 'danger', class: 'review-reject', 'data-action': 'ticket.reject' });
     const check = () => {
       const facts = noteFacts(note.value);
       count.textContent = facts.count;
-      problem.textContent = note.value ? facts.problem : '';
+      setField(noteField, { problem: note.value ? facts.problem : '' });
       reject.disabled = !facts.ready;
       return facts;
     };
@@ -243,22 +269,18 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
       if (check().ready && onReject) onReject(note.value, destination, event);
     });
     section.append(
-      el('label', { class: 'field', for: 'review-note' },
-        el('span', { class: 'field-label' }, 'Note for a rejection (what is wrong, as you would tell the Lead)'), note, count),
-      problem,
+      noteField,
       destinationChoice((value) => { destination = value; }),
       el('p', { class: 'plan-offer' }, reject));
     check();
   }
   if (offer.planner || offer.leads) {
     const press = (destination) => (onSendBack ? { click: (event) => onSendBack(destination, event) } : null);
-    section.append(el('p', { class: 'plan-offer review-sendback' },
+    section.append(el('p', { class: 'ds-actions plan-offer review-sendback' },
       offer.planner
-        ? el('button', { type: 'button', class: 'detail-refresh sendback-planner', 'data-action': 'ticket.plan', on: press('planner') },
-          'Back to planner')
-        : null, ' ',
-      el('button', { type: 'button', class: 'detail-refresh sendback-leads', 'data-action': 'ticket.rework', on: press('leads') },
-        'Back to Leads')),
+        ? button({ label: 'Back to planner', class: 'sendback-planner', 'data-action': 'ticket.plan', on: press('planner') })
+        : null,
+      button({ label: 'Back to Leads', class: 'sendback-leads', 'data-action': 'ticket.rework', on: press('leads') })),
     offer.rework
       ? el('p', { class: 'detail-none' }, `Rework Bead ${offer.rework.id} waits for a Lead: press "Back to Leads" to start one.`)
       : null);
@@ -274,11 +296,11 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
 export function ticketNodes(ticket, actions = {}) {
   const labels = asArray(ticket.labels).filter((label) => typeof label === 'string');
   return [
-    el('p', { class: 'detail-lead' }, el('span', { class: `chip chip-status chip-status-${/^[a-z_]+$/.test(String(ticket.status)) ? ticket.status : 'unknown'}` }, statusLabel(ticket.status)), ' ',
+    el('p', { class: 'detail-lead' }, chip({ kind: 'status', value: ticket.status, text: statusLabel(ticket.status) }), ' ',
       el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300))),
     el('section', { class: 'detail-section', 'aria-labelledby': 'ticket-fields' },
       el('h2', { id: 'ticket-fields' }, 'Fields'), fieldsList(ticket),
-      labels.length ? el('p', { class: 'ticket-labels' }, labels.map((label) => el('span', { class: 'chip chip-label' }, plainText(label, 80)))) : null),
+      labels.length ? el('p', { class: 'ticket-labels' }, labels.map((label) => chip({ text: plainText(label, 80) }))) : null),
     textSection('ticket-description', 'Description', ticket.description, ticket.description_truncated, 'No description.', 'The rest of the description is not shown.'),
     textSection('ticket-notes', 'Notes', ticket.notes, ticket.notes_truncated, 'No notes.', 'Earlier notes are not shown.'),
     relatedSection('ticket-dependencies', 'Dependencies', ticket.dependencies, 'This ticket waits for nothing.'),
@@ -298,13 +320,13 @@ registerView('ticket', {
   title: 'Ticket',
   render(container, params) {
     const id = params.id;
-    const refresh = el('button', { type: 'button', class: 'detail-refresh' }, 'Refresh');
+    const refresh = button({ label: 'Refresh', variant: 'primary' });
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
-    const actionStatus = el('p', { class: 'plan-progress', role: 'status', 'aria-live': 'polite' });
+    const actionStatus = notice({ kind: 'info', class: 'plan-progress', 'aria-live': 'polite' });
     const body = el('div', { class: 'detail-body' });
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/board' }, '← Board')),
-      el('div', { class: 'detail-head' }, el('h1', { class: 'view-title' }, id), refresh),
+      pageHeading(id, { actions: refresh }),
       status, actionStatus, body);
     let closed = false;
     let reading = false;
@@ -319,7 +341,7 @@ registerView('ticket', {
       const next = releaseSection(shown, { onRelease: release, liveState });
       current.replaceWith(next);
       // A redraw during an action keeps its control disabled until the action ends.
-      if (acting) next.querySelectorAll?.('button[data-action]').forEach((button) => { button.disabled = true; });
+      if (acting) next.querySelectorAll?.('button[data-action]').forEach((node) => { node.disabled = true; });
     };
     const follow = () => {
       if (live || closed || !shown?.plan?.change) return;
@@ -337,7 +359,7 @@ registerView('ticket', {
     const handToPlanner = async (event) => {
       if (acting || closed || !shown) return;
       acting = true;
-      if (event?.target) event.target.disabled = true;
+      if (event?.target) setBusy(event.target, true);
       const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
       const confirmation = planConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null);
       const ended = await runAction({ name: 'ticket.plan', ticket: id, ...confirmation }, browserDeps((action) => {
@@ -346,7 +368,7 @@ registerView('ticket', {
       acting = false;
       if (closed) return;
       actionStatus.textContent = planProgress(ended);
-      if (event?.target) event.target.disabled = false;
+      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
     // "Release plan" / "Start next ready tasks": read the board (cap, live Leads, access level)
@@ -354,7 +376,7 @@ registerView('ticket', {
     async function release(event) {
       if (acting || closed || !shown) return;
       acting = true;
-      if (event?.target) event.target.disabled = true;
+      if (event?.target) setBusy(event.target, true);
       const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
       const confirmation = releaseConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null, liveState);
       const ended = await runAction({ name: 'ticket.release', ticket: id, planCommit: confirmation.planCommit,
@@ -364,7 +386,7 @@ registerView('ticket', {
       acting = false;
       if (closed) return;
       actionStatus.textContent = releaseProgress(ended);
-      if (event?.target) event.target.disabled = false;
+      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     }
     // "Accept": confirm (the dialog says it signs nothing), run the action, then read again.
@@ -375,7 +397,7 @@ registerView('ticket', {
     const judge = async (name, confirmation, fields, event) => {
       if (acting || closed || !shown) return;
       acting = true;
-      if (event?.target) event.target.disabled = true;
+      if (event?.target) setBusy(event.target, true);
       const ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
         browserDeps((action) => {
           if (!closed) actionStatus.textContent = reviewProgress(action);
@@ -383,7 +405,7 @@ registerView('ticket', {
       acting = false;
       if (closed) return;
       actionStatus.textContent = reviewProgress(ended);
-      if (event?.target) event.target.disabled = false;
+      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
     const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), {}, event);
@@ -397,7 +419,7 @@ registerView('ticket', {
     const reject = async (note, destination, event) => {
       if (acting || closed || !shown) return;
       acting = true;
-      if (event?.target) event.target.disabled = true;
+      if (event?.target) setBusy(event.target, true);
       const [board, routing] = destination === 'later' ? [null, null] : await sendBackFacts();
       const confirmation = rejectSendBackConfirmation(shown, note, destination, board, routing);
       const fields = { note };
@@ -412,7 +434,7 @@ registerView('ticket', {
       if (ended.reject.state === 'done') rejectKeys.done();
       sendBackKeys.ended(ended.sendBack);
       actionStatus.textContent = chainProgress(ended);
-      if (event?.target) event.target.disabled = false;
+      if (event?.target) setBusy(event.target, false);
       if (ended.reject.state !== 'cancelled') load();
     };
     // "Back to planner" / "Back to Leads" at stage `rejected`: confirm with the send-back's lines,
@@ -420,7 +442,7 @@ registerView('ticket', {
     const sendBack = async (destination, event) => {
       if (acting || closed || !shown) return;
       acting = true;
-      if (event?.target) event.target.disabled = true;
+      if (event?.target) setBusy(event.target, true);
       const [board, routing] = await sendBackFacts();
       const confirmation = sendBackConfirmation(destination, shown, board, routing, liveState);
       const ended = await runAction({ name: confirmation.name, ticket: id, key: sendBackKeys.keyFor(shown, destination),
@@ -431,13 +453,13 @@ registerView('ticket', {
       if (closed) return;
       sendBackKeys.ended(ended);
       actionStatus.textContent = sendBackProgress(ended);
-      if (event?.target) event.target.disabled = false;
+      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
     const load = async () => {
       if (closed || reading) return;
       reading = true;
-      refresh.disabled = true;
+      setBusy(refresh, true, 'Reading…');
       status.textContent = 'Reading…';
       const result = await readJson(`/api/v1/tickets/${encodeURIComponent(id)}`);
       if (closed) return;
@@ -457,7 +479,7 @@ registerView('ticket', {
         status.textContent = `Read at ${new Date().toLocaleTimeString()}. Press Refresh to read again.`;
       }
       reading = false;
-      refresh.disabled = false;
+      setBusy(refresh, false);
     };
     refresh.addEventListener('click', load);
     leaveView = () => {

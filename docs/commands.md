@@ -158,11 +158,39 @@ under `refused`) refuses the whole call and stores nothing. The items go to
 gets one note per call. One JSON envelope like `nogg api` (exit 0 with `data`, 1 with `error`).
 See [Console](console.md#results).
 
+## roadmap
+
+**Purpose.** Record the conflicts that the Roadmap's order of work shows: two changes that must not
+run in parallel although neither depends on the other, for example because both rewrite
+`console/web/router.js`.
+
+**Common forms.**
+
+```bash
+./scripts/nogg roadmap conflict add <change-a> <change-b> --reason <text>
+./scripts/nogg roadmap conflict remove <change-a> <change-b>
+./scripts/nogg roadmap conflict list
+```
+
+`add` and `remove` are for the operator at a login terminal and for a planning session; a Lead, a
+specialist, the Orchestration Agent and the Console get `not_allowed` (with the caller `class`) and
+change nothing. `list` only reads and is open to every caller. A reason is text of at most 200
+characters (a longer one is cut), with control characters dropped and addresses replaced; it never names
+a person. The pair is unordered; adding a pair that is recorded already changes nothing and keeps its
+first reason (`remove` it first to change the reason). The conflicts live in the one plan record (label
+`nogging:roadmap-plan`, metadata `nogg_roadmap`), created on the first write; every write raises its
+`version` by one and runs under a lock, from a fresh read of Beads. Names are kebab case; a conflict with
+a change that is not open is kept and not shown. One JSON envelope like `nogg api` (`result` is `added`,
+`removed` or `unchanged`; exit 0 with `data`, 1 with `error`; error codes `not_allowed`, `usage`,
+`too_many`, `beads_unavailable`, `busy`). See [Console](console.md#the-order-of-work). Moving a change
+between steps is `nogg ticket roadmap` (below).
+
 ## ticket
 
 **Purpose.** The Console's write verbs: create a human ticket, move and order it on the board,
 hand a ticket to a planner, release its plan, link it to its OpenSpec change, accept or reject its result,
-and send a rejected result back to the Leads.
+send a rejected result back to the Leads, request a settings change, and move a change in the
+Roadmap's order of work.
 
 **Common forms.**
 
@@ -176,9 +204,11 @@ and send a rejected result back to the Leads.
 ./scripts/nogg ticket accept <id> [--grant <g>]
 ./scripts/nogg ticket reject <id> [--note-file <f>] [--key <k>] [--grant <g>]
 ./scripts/nogg ticket rework <id> [--grant <g>]
+./scripts/nogg ticket settings --tier <t> --agent <a> [--model <m>] [--effort <e>] [--start-lead] [--key <k>] [--grant <g>]
+./scripts/nogg ticket roadmap --change <name> --join <n> | --before <n> | --after <n> --version <v> [--grant <g>]
 ```
 
-The gate runs before anything is read. `plan`, `release`, `create`, `move`, `order`, `accept`, `reject` and `rework` run for the operator at a login
+The gate runs before anything is read. `plan`, `release`, `create`, `move`, `order`, `accept`, `reject`, `rework`, `settings` and `roadmap` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed
 browser action; every agent session its ancestry proof identifies, the Orchestration Agent
 included, is refused with `not_allowed`, and a used, expired or foreign grant with `bad_grant`. `link` runs for the
@@ -257,6 +287,36 @@ waits up to 10 seconds for it and then answers `busy`. A `move` also holds the t
 and the checkout's release lock, so while `plan` or `release` runs for it, it answers `busy`
 at once (and they answer that a call is running). A renumbering is a series of single Beads
 writes, not one transaction; repeating an interrupted `order` finishes it. See [Console](console.md#moving-and-ordering).
+`roadmap` moves one open change in the Roadmap's order of work (see
+[Console](console.md#changing-the-order)). `--join <n>` puts it into displayed step `n`, in
+parallel with that step's changes; `--before <n>` and `--after <n>` make a new step of its own just
+before or after step `n`. `--version` is the plan version the order was read at (`order.version` of
+`nogg api roadmap`). With `--grant` the four fields come from the grant (`params`: `change`,
+`placement`, `step`, `version`, all required), and a flag that is also given must equal it
+(`bad_grant` otherwise); a grant names no ticket. The fields are checked first and a rejected value is
+never echoed (`usage`). Then, under the roadmap write lock it shares with `roadmap conflict` (a lock
+held for 10 seconds answers `busy`), it reads every Bead and the Roadmap's open changes once and
+refuses, in this order: `plan_changed` when `--version` is not the current plan version (the error
+carries the current `version`); `unknown_change` when the change is not open on the Roadmap;
+`plan_changed` again when the order no longer has step `n`; `unchanged` when the order would stay as
+it is (nothing is written); `must_not_run_in_parallel` when the change would share a step with a change it depends on,
+a change that depends on it, or a change it has a recorded conflict with; and
+`would_run_before_prerequisite` when it would come before a change it depends on or after one that
+depends on it. A dependency is the one `nogg api roadmap` derives (an open Bead of one change waits,
+by `blocks` edges through open Beads, on an open Bead of the other). Each refusal names both changes
+(`changes`) and its evidence: the Bead and task ids of the dependency (`evidence`) or the conflict's
+`reason`. Only pairs with the moved change are judged, so an older warning elsewhere does not block
+it. An allowed move writes the order as shown with the move applied (every open change at its
+step, numbered from 1 with no gaps, a step left empty closing up) and `version + 1` to the one plan
+record in one Beads update, under the fixed actor `nogg-console` or `nogg-operator`; the record is
+created first when it is missing (Beads then sets the record's `owner` from the checkout's Git
+`user.email`, as for every Bead; see [Beads data and privacy](security-model.md#beads-data-and-privacy)).
+No Bead of a change is written and no person is stored in the plan. The answer
+is `{"result": "moved", "change", "placement", "step", "from_step", "version", "steps": [{"step",
+"changes"}]}`. Error codes: `not_allowed`, `bad_grant`, `usage`, `plan_changed`, `unknown_change`,
+`unchanged`, `must_not_run_in_parallel`, `would_run_before_prerequisite`, `beads_unavailable`,
+`busy`.
+
 `accept` and `reject` judge a human ticket's result. Its stage is derived from one `bd list`
 read as `nogg api` derives it. `accept` runs at stage `review` or `rejected`: it appends a round
 `{verdict: "accepted", at, by: "console"|"operator", session_hash, plan_commit, round}` to the
@@ -307,6 +367,42 @@ second one. The ticket gets one note naming the rework Bead and the Lead. The an
 "max_leads", "access"}`; a refusal after the Bead exists carries `rework` and `created` too. A
 release never starts a Lead on a rework Bead (it has no mapped task); only `rework` does, and only
 for the latest round's Bead.
+
+`settings` requests a model or effort change for one tier and harness as tracked work (see
+[Changing a setting](console.md#changing-a-setting)). It takes no ticket id; with a grant its fields
+come from the grant (a flag also given must equal it, else `bad_grant`). `--tier` is `routine`,
+`standard` or `complex`; `--agent` is `claude` or `codex`; `--model` is a model name under the
+`tier_overrides` string rule or `table`, `--effort` one of the agent's efforts or `table`, at least
+one of the two; `table` removes that key from the project's override. A field that breaks a rule
+answers `bad_setting` naming the `field` (`agent` for `antigravity`). `--key` is checked (8 to 64
+letters, digits and dashes) and not stored: a repeat is recognised by its value. With
+`--start-lead` a bad `console.max_leads` or `console.lead_access` answers `bad_config` before
+anything is made. Under the settings lock (a second call at the same moment answers `busy`) it
+reads the open Beads labelled `nogg:settings` once and the project's `tier_overrides`:
+
+- an open request for the same tier and agent that leaves the key with the same value, and whose
+  description is the verb's own fixed text: that Bead is the answer (`outcome` `existing`),
+  nothing made;
+- any other open request for the same tier and agent (another value, or a Bead whose description
+  is not the fixed text): `settings_pending` with its `bead`;
+- the value the key would hold is the one it holds now: `unchanged`, nothing made;
+- otherwise one `bd create --title=<Settings: tier agent → what> --type task --priority 2
+  --body-file <private 0600 file> --labels nogg:settings --metadata {"nogg_settings": {tier, agent,
+  model, effort}} --actor … --silent` and one note naming `console` or `operator` as the origin.
+  The description names the key `tier_overrides.<tier>.<agent>` and the exact JSON value (or its
+  removal), and tells the Lead to change only that key in `.nogging/config.json`, run
+  `scripts/nogg models check` and open a pull request.
+
+With `--start-lead` it also holds the checkout-wide release lock and, as `rework` does, answers a
+live Lead on the Bead with `outcome` `running`, refuses a full `console.max_leads` with
+`lead_cap_reached`, runs `nogg session launch --role lead --bead <bead> --tier routine`
+(`--full-access` only when `console.lead_access` is `full-access`), answers a usage-gate denial with `usage_denied` (with
+`reset` when known) and a failed launch with `launch_failed`, each keeping the Bead, and kicks the
+Lead off with a message that names the Bead and says its description is the whole task. The answer
+is `{"outcome", "bead", "created", "key", "tier", "agent", "model", "effort", "value",
+"launched"}`, plus `session`, `max_leads` and `access` with `--start-lead`; a refusal after the
+Bead exists carries `bead` too. The verb never writes `.nogging/config.json`, the model table, Git
+or `docs/acceptance/`: the change lands only through the Lead's pull request.
 
 Every Beads write of a `ticket` verb for the Console passes `--actor nogg-console`, and one for
 the operator `--actor nogg-operator`, so the Beads event history holds no person's name.
@@ -577,7 +673,9 @@ step of the Lead close protocol.
 
 For a closed fast-lane Bead (label `ceremony:fast`) there is no task line: the
 command ticks nothing, says so and exits zero. That applies only while
-`ceremony.mode` is not `always-full`.
+`ceremony.mode` is not `always-full`. It refuses, with `needs-spec`, a
+fast-lane Bead whose branch is over a limit (see
+[`fast-lane-check`](#fast-lane-check)).
 
 **Used by.** A Lead Agent, after `bd close`.
 
@@ -620,6 +718,28 @@ stderr and keeps the default.
 hooks that ask for the mode instead of parsing the file.
 
 **Read more.** [Configuration](configuration.md#ceremony).
+
+## fast-lane-check
+
+**Purpose.** Stop a fast-lane Bead that outgrew its limits. It exits 1 and prints
+`needs-spec`, the counts, the limit and the Lead's next steps when the Bead carries
+`ceremony:fast` and its branch changes more production files or lines than
+`ceremony.fast_lane.max_files` and `max_lines` allow. The count runs from the
+branch's merge point with `develop` plus what is staged; test files do not count.
+
+**Common forms.**
+
+```bash
+./scripts/nogg fast-lane-check <bead-id>
+```
+
+It is silent under `always-full` and for any other Bead, and where the tracker
+cannot be read it warns and exits zero.
+
+**Used by.** The commit hook, after its Bead-token check. `nogg test commit`,
+`nogg test bead` and `task-done` apply the same measurement.
+
+**Read more.** [Operating model](operating-model.md#when-a-fast-lane-bead-outgrows-its-limits).
 
 ## triage
 
@@ -886,14 +1006,19 @@ an agent and tier, or validate the table with `check`. It makes no live probe.
 
 **Purpose.** Inspect the agent routing file: `check` validates it and exits
 non-zero naming every error; without `check` it prints every role's entries
-with their effective per-tier model and effort. It makes no live probe; the
-launch decides.
+with their effective per-tier model and effort. `--role <role>` previews one
+launch's routing decision read-only (exit 0, 75 or 1 as the launch would) with
+`--bead`, `--tier`, `--skip-agent`, `--agent`, `--profile`, `--backend` and
+`--json`; it launches nothing and writes no record, log, worktree or
+reservation.
 
 **Common forms.**
 
 ```bash
 ./scripts/nogg route
 ./scripts/nogg route check
+./scripts/nogg route --role lead --bead <bead-id> --tier standard
+./scripts/nogg route --role lead --bead <bead-id> --tier standard --skip-agent codex --json
 ```
 
 **Used by.** Lead Agents, the Orchestration Agent and the operator.
@@ -1078,7 +1203,9 @@ Start a supervised session for a role. It changes no Beads.
 ```
 
 Without `--agent`, a role with a list in the agent routing file launches the first
-entry that passes; `--skip-agent <name>` skips an agent for that launch. See
+entry that passes; `--skip-agent <name>` (repeatable, routed launches only) skips an
+agent for that launch, for example after a provider runtime limit. Preview the
+decision with `route --role`. The launch prints one `routing=` line for the Bead note. See
 [Running work in sessions](running-work-in-sessions.md#choosing-the-agent) and `route`
 below.
 

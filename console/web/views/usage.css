@@ -1,0 +1,14 @@
+/* The Cockpit's Usage page: layout only. Panel, table, chip, notice and the states are the shared
+   components (css/components.css). The bar is a native <progress>, so no inline style is needed. */
+
+.usage-harnesses { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+.usage-harness { display: grid; gap: var(--space-3); align-content: start; }
+.usage-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.usage-head h3 { margin: 0; font-size: var(--type-3); }
+.usage-window { display: grid; gap: var(--space-1); }
+.usage-window-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); }
+.usage-bar { width: 100%; accent-color: var(--accent); }
+.usage-note { color: var(--text-2); font-size: var(--type-2); overflow-wrap: anywhere; }
+.usage-command { overflow-wrap: anywhere; }
+.usage-model { padding-left: var(--space-4); color: var(--text-2); }
+.usage-tokens { display: grid; gap: var(--space-4); }

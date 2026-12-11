@@ -1,7 +1,7 @@
 // Medium tests of the only process module, against the stub `scripts/nogg` in a temporary root.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { API_VERSION, NoggError, createNoggClient, unwrap } from '../server/nogg-client.js';
+import { API_VERSION, NoggError, READ_LIMITS, createNoggClient, unwrap } from '../server/nogg-client.js';
 import { makeRoot, stubEnv } from './helpers/root.js';
 
 const roots = [];
@@ -17,6 +17,31 @@ test('a call runs `scripts/nogg api <verb> <args>` and returns the data', async 
   const { nogg, calls } = client({ session: { stdout: doc({ data: { name: 'x' } }) } });
   assert.deepEqual(await nogg.call('session', ['x']), { name: 'x' });
   assert.deepEqual(calls(), ['api session x']);
+});
+
+test('the Cockpit reads `nogg api attention`, a read verb of the api word only', async () => {
+  const { nogg, calls } = client({ attention: { stdout: doc({ data: { items: [], total: 0, act: 0, watch: 0 } }) } });
+  assert.deepEqual(await nogg.call('attention'), { items: [], total: 0, act: 0, watch: 0 });
+  assert.deepEqual(calls(), ['api attention']);
+  await assert.rejects(nogg.ticket('attention'), { code: 'not_allowed' });
+  assert.deepEqual(calls(), ['api attention'], 'the write call refuses it before any process');
+});
+
+test('the Cockpit reads `nogg api discoveries`, a read verb of the api word only', async () => {
+  const { nogg, calls } = client({ discoveries: { stdout: doc({ data: { items: [], total: 0, counts: { blocked: 0, open: 0, closed: 0 } } }) } });
+  assert.deepEqual(await nogg.call('discoveries'), { items: [], total: 0, counts: { blocked: 0, open: 0, closed: 0 } });
+  assert.deepEqual(calls(), ['api discoveries']);
+  await assert.rejects(nogg.ticket('discoveries'), { code: 'not_allowed' });
+  assert.deepEqual(calls(), ['api discoveries'], 'the write call refuses it before any process');
+});
+
+test('the write call runs `scripts/nogg ticket roadmap --grant <id>` and nothing else', async () => {
+  const { nogg, calls } = client({ 'ticket roadmap': { stdout: doc({ data: { result: 'moved', change: 'a', step: 1, version: 2 } }) } });
+  assert.deepEqual(await nogg.ticket('roadmap', ['--grant', 'f'.repeat(32)]), { result: 'moved', change: 'a', step: 1, version: 2 });
+  assert.deepEqual(calls(), [`ticket roadmap --grant ${'f'.repeat(32)}`]);
+  // `roadmap` is a ticket verb, never a read verb or a command word: `nogg roadmap conflict` is not reachable.
+  await assert.rejects(nogg.ticket('conflict', ['add', 'a', 'b']), { code: 'not_allowed' });
+  assert.deepEqual(calls(), [`ticket roadmap --grant ${'f'.repeat(32)}`], 'a refused verb starts no process');
 });
 
 test('an argument stays one argument: no shell', async () => {
@@ -72,6 +97,16 @@ test('only the evidence verb may raise the output cap', async () => {
   const { nogg } = client({ sessions: { stdout: big }, evidence: { stdout: big } }, { maxBytes: 1024 });
   await assert.rejects(nogg.call('sessions', [], { maxBytes: 8192 }), { code: 'output_too_large' });
   assert.equal((await nogg.call('evidence', [], { maxBytes: 8192 })).pad.length, 4096);
+});
+
+test('the Graph reads `nogg api graph`, a read verb of the api word only, with its own cap', async () => {
+  const big = doc({ data: { pad: 'x'.repeat(4096) } });
+  const { nogg, calls } = client({ graph: { stdout: big }, sessions: { stdout: big } }, { maxBytes: 1024 });
+  assert.equal((await nogg.call('graph')).pad.length, 4096, 'the whole graph passes the usual cap');
+  await assert.rejects(nogg.call('sessions'), { code: 'output_too_large' });
+  assert.equal(READ_LIMITS.graph.maxBytes, 8 * 1024 * 1024);
+  await assert.rejects(nogg.ticket('graph'), { code: 'not_allowed' });
+  assert.deepEqual(calls(), ['api graph', 'api sessions'], 'the write call refuses it before any process');
 });
 
 test('a missing nogg is a spawn failure, not a crash', async () => {

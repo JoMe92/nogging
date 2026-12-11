@@ -1150,9 +1150,13 @@ def task_done(bead_id):
     if not task and fast_lane_bead(issue):
         # A fast-lane Bead (adaptive-ceremony, design Decision 3) has no change and
         # no tasks.md line, so there is nothing to tick.
-        # TASK-CER-003: the escalation limit check of design Decision 4 goes here,
-        # before the success line: refuse with `needs-spec` when the branch is over
-        # a fast-lane limit.
+        # The backstop of design Decision 4: this repository's hooks path does not run the
+        # Nogging hooks, so a branch over a fast-lane limit is refused here.
+        finding, note = fast_lane_finding(bead_id)
+        if finding:
+            raise RuntimeError(f"task-done: {finding}")
+        if note:
+            print(f"task-done: WARN {note}", file=sys.stderr)
         print(f"task-done: {bead_id} is a fast-lane Bead (ceremony:fast); there is no task to tick")
         return
     if not task:
@@ -2498,6 +2502,58 @@ def fast_kickoff_message(bead_id):
     criteria = module.acceptance_criteria(issue.get("acceptance_criteria") or issue.get("acceptance"))
     return module.fast_kickoff(bead_id, issue.get("title"), criteria,
                                settings["fast_lane.max_files"], settings["fast_lane.max_lines"])
+
+def fast_lane_merge_point():
+    """The branch's merge point with `develop`: the newer of the merge points with
+    `origin/develop` and `develop`, or None when neither resolves."""
+    points = []
+    for ref in ("origin/develop", "develop"):
+        point = test_git("merge-base", ref, "HEAD")
+        if point and point.strip() not in points:
+            points.append(point.strip())
+    if len(points) == 2 and test_git("merge-base", "--is-ancestor", points[0], points[1]) is not None:
+        return points[1]
+    return points[0] if points else None
+
+def fast_lane_finding(bead_id, settings=None):
+    """(finding, note) for a fast-lane Bead's branch (adaptive-ceremony, design
+    Decision 4): the `needs-spec` refusal text when it is over a limit, else None,
+    and a note when the measurement could not be made. Counts production files and
+    lines from the merge point with develop plus what is staged; reads Git only."""
+    module = ceremony_module()
+    settings = settings or ceremony_settings()[0]
+    point = fast_lane_merge_point()
+    numstat = test_git("diff", "--cached", "--numstat", "-z", "--no-renames", point) if point else None
+    if numstat is None:
+        return None, "no merge point with develop; the fast-lane limits were not measured"
+    testing_modules()
+    import testing_diff
+    paths, lines = module.measure(numstat, testing_diff.is_test_source)
+    return module.escalation(bead_id, paths, lines, settings["fast_lane.max_files"],
+                             settings["fast_lane.max_lines"]), None
+
+def fast_lane_check_cmd(args):
+    """`nogg fast-lane-check <bead>`: exit 1 with the `needs-spec` refusal when `bead`
+    is a fast-lane Bead over a limit. Silent under `always-full` and for any other Bead;
+    where `bd` cannot be reached it warns and exits 0 (the commit hook's rule)."""
+    if ceremony_mode() == "always-full":
+        return
+    try:
+        issue = bead_record(args.bead_id)
+    except (OSError, subprocess.SubprocessError):
+        issue = None
+    if issue is None:
+        print(f"WARN  fast-lane check: cannot read Bead {args.bead_id} from the tracker; "
+              "the fast-lane limits were not checked", file=sys.stderr)
+        return
+    if not fast_lane_bead(issue):
+        return
+    finding, note = fast_lane_finding(args.bead_id)
+    if note:
+        print(f"WARN  fast-lane check: {note}", file=sys.stderr)
+    if finding:
+        print(finding, file=sys.stderr)
+        sys.exit(1)
 
 def quick_cmd(args):
     """`nogg quick`: triage the title, then create one fast-lane Bead or refuse."""
@@ -4152,10 +4208,11 @@ def reject_effort(spec, origin):
         raise RuntimeError(
             f"{origin}: effort is Claude-only; launch refused")
 def select_session_model(cli_model, spec, tier_model=None):
-    """Model precedence: explicit `--model`, then the `--tier` table model,
-    then the profile `model`, then the runtime's native default (`None`).
+    """Model precedence: explicit `--model`, then the `--tier` model (the
+    project override, else the table's), then the profile `model`, then the runtime's native default (`None`).
     Returns `(model, source)` with source `launch`, `profile` or
-    `runtime-default`; a tier-derived model is a launch-time selection."""
+    `runtime-default`; a tier-derived model (a project `tier_overrides` model,
+    else the table's) is a launch-time selection."""
     if cli_model is not None:
         return validate_model_name(cli_model, "--model"), "launch"
     if tier_model is not None:
@@ -4273,45 +4330,18 @@ def load_model_selection(path=None):
         raise RuntimeError(f"model-selection table {path} is invalid:\n  "
                            + "\n  ".join(errors) + f"\n{remedy}")
     return table
+def tier_overrides_module():
+    """Import the pure tier-override rules, with the shipped scripts/lib importable."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import tier_overrides
+    return tier_overrides
 def tier_overrides_errors(block):
-    """Validate project tier effort overrides, naming each invalid key."""
-    errors = []
-    where = "tier_overrides"
-    if not isinstance(block, dict):
-        return [f"{where}: must be an object"]
-    for tier in sorted(block):
-        if tier not in MODEL_SELECTION_TIERS:
-            errors.append(f"{where}: unknown tier {tier!r}; choose one of "
-                          f"{', '.join(MODEL_SELECTION_TIERS)}")
-            continue
-        agents = block[tier]
-        tier_where = f"{where}.{tier}"
-        if not isinstance(agents, dict):
-            errors.append(f"{tier_where}: must be an object")
-            continue
-        for agent in sorted(agents):
-            agent_where = f"{tier_where}.{agent}"
-            if agent not in ("claude", "codex"):
-                if agent == "antigravity":
-                    errors.append(f"{agent_where}: effort is not allowed; Antigravity carries "
-                                  "effort in its model name")
-                else:
-                    errors.append(f"{tier_where}: unknown agent {agent!r}; choose claude or codex")
-                continue
-            value = agents[agent]
-            if not isinstance(value, dict):
-                errors.append(f"{agent_where}: must be an object")
-                continue
-            for key in sorted(set(value) - {"effort"}):
-                errors.append(f"{agent_where}: unknown key {key!r}")
-            if "effort" not in value:
-                errors.append(f"{agent_where}: missing key 'effort'")
-                continue
-            effort = value["effort"]
-            allowed = MODEL_SELECTION_EFFORTS[agent]
-            if not isinstance(effort, str) or effort not in allowed:
-                errors.append(f"{agent_where}.effort: {effort!r} is not one of {', '.join(allowed)}")
-    return errors
+    """Validate project tier overrides (`model`, `effort` or both per tier and
+    agent), naming each invalid key."""
+    return tier_overrides_module().override_errors(
+        block, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
 
 def model_selection_entry(table, agent, tier, overrides=None):
     """One validated lookup as {agent, tier, model, effort}; `agy` is an alias
@@ -4324,15 +4354,17 @@ def model_selection_entry(table, agent, tier, overrides=None):
         raise RuntimeError(f"unknown tier {tier!r}; choose one of {', '.join(MODEL_SELECTION_TIERS)}")
     entry = table["agents"][agent][tier]
     table_effort = entry.get("effort")
-    effort = table_effort
-    effort_source = None if agent == "antigravity" else "table"
-    if agent in ("claude", "codex"):
-        override = (overrides or {}).get(tier, {}).get(agent, {}).get("effort")
-        if override is not None:
-            effort = override
-            effort_source = "project"
-    return {"agent": agent, "tier": tier, "model": entry["model"], "effort": effort,
-            "effort_source": effort_source, "table_effort": table_effort}
+    if agent not in ("claude", "codex"):
+        return {"agent": agent, "tier": tier, "model": entry["model"], "model_source": "table",
+                "table_model": None, "effort": table_effort, "effort_source": None,
+                "table_effort": table_effort}
+    applied = tier_overrides_module().apply_override(
+        entry, tier_overrides_module().override_for(overrides, tier, agent))
+    return {"agent": agent, "tier": tier, "model": applied["model"],
+            "model_source": applied["model_source"],
+            "table_model": applied["table_model"] if applied["model_source"] == "project" else None,
+            "effort": applied["effort"], "effort_source": applied["effort_source"],
+            "table_effort": applied["table_effort"]}
 def model_routes(agent, tier):
     """Routing entries that override `agent` at `tier` with their own `models`
     selection, for the `models` cross-reference. A missing or invalid routing file
@@ -4366,8 +4398,8 @@ def models_cmd(action, agent, tier, as_json, path=None):
         print(f"model-selection table {location} is valid "
               f"(table_version {table['table_version']}, {len(MODEL_SELECTION_TIERS)} tiers x "
               f"{len(MODEL_SELECTION_AGENTS)} agents, "
-              f"{sum(len(v) for v in overrides.values())} tier override"
-              f"{'s' if sum(len(v) for v in overrides.values()) != 1 else ''})")
+              f"{tier_overrides_module().override_count(overrides)} tier override"
+              f"{'s' if tier_overrides_module().override_count(overrides) != 1 else ''})")
         return
     agents = [agent] if agent else list(MODEL_SELECTION_AGENTS)
     tiers = [tier] if tier else list(MODEL_SELECTION_TIERS)
@@ -4391,7 +4423,10 @@ def models_cmd(action, agent, tier, as_json, path=None):
         effort = f" effort={e['effort']}" if e["effort"] else ""
         if e["effort_source"] == "project":
             effort += f" (project; table {e['table_effort']})"
-        print(f"{e['tier']:<9} {e['agent']:<12} model={e['model']}{effort}")
+        model = e["model"]
+        if e["model_source"] == "project":
+            model += f" (project; table {e['table_model']})"
+        print(f"{e['tier']:<9} {e['agent']:<12} model={model}{effort}")
     for route in (routes if agent and tier else ()):
         print(f"  route {route['role']}#{route['index']} overrides {agent} {tier}: "
               f"model={route['model'] or '(table)'} effort={route['effort'] or '(table)'} "
@@ -4757,8 +4792,8 @@ def model_selection_notes():
     unavailable source is reported as unavailable, not as drift. Claude entries
     are only format-checked (by the loader); Claude has no list command.
     Project `tier_overrides` add two NOTEs (a malformed block, an override equal
-    to the table's effort) and never touch the drift findings: an override
-    cannot change a model."""
+    to the table's value) and never touch the drift findings, which are computed
+    from the table."""
     overrides = CFG.get("tier_overrides", {})
     override_errors = tier_overrides_errors(overrides)
     notes = []
@@ -4773,10 +4808,11 @@ def model_selection_notes():
     if not override_errors:
         for tier in MODEL_SELECTION_TIERS:
             for agent in ("claude", "codex"):
-                effort = overrides.get(tier, {}).get(agent, {}).get("effort")
-                if effort is not None and effort == table["agents"][agent][tier].get("effort"):
-                    notes.append(f"model-selection: tier_overrides.{tier}.{agent}.effort {effort} "
-                                 "equals the installed table's effort; it can be removed")
+                for key in ("model", "effort"):
+                    value = overrides.get(tier, {}).get(agent, {}).get(key)
+                    if value is not None and value == table["agents"][agent][tier].get(key):
+                        notes.append(f"model-selection: tier_overrides.{tier}.{agent}.{key} {value} "
+                                     f"equals the installed table's {key}; it can be removed")
     if table["table_version"] < PACKAGED_MODEL_SELECTION_TABLE_VERSION:
         notes.append(f"model-selection: installed table_version {table['table_version']} is older "
                      f"than the packaged {PACKAGED_MODEL_SELECTION_TABLE_VERSION}; review "
@@ -4818,9 +4854,9 @@ def resume_restores_selection(agent, resume):
     return bool(resume) and agent in ("claude", "antigravity")
 def resolve_launch_tier(tier, agent, resume=None, routed=False):
     """Resolve `session launch --tier` for an already resolved agent, before any
-    side effect. Returns `{tier, model, effort, effort_source, table_effort}`
-    (`effort` is the effective one: a project `tier_overrides` entry, else the
-    table's); refuses (with a remedy) an unknown tier, a missing or invalid
+    side effect. Returns `{tier, model, model_tier_source, effort,
+    effort_source, table_effort}` (`model` and `effort` are the effective ones:
+    a project `tier_overrides` entry, else the table's, each with its source); refuses (with a remedy) an unknown tier, a missing or invalid
     table, a malformed `tier_overrides` block, and an agent without entries
     (Pi) unless the launch is `routed` to an entry for it, which records the
     tier with no table lookup. An exact Claude/Antigravity resume keeps the
@@ -4829,8 +4865,8 @@ def resolve_launch_tier(tier, agent, resume=None, routed=False):
     require_launch_tier(tier)
     if agent not in MODEL_SELECTION_AGENTS:
         if routed:
-            return {"tier": tier, "model": None, "effort": None, "effort_source": None,
-                    "table_effort": None}
+            return {"tier": tier, "model": None, "model_tier_source": None, "effort": None,
+                    "effort_source": None, "table_effort": None}
         raise RuntimeError(f"--tier is not supported for agent {agent!r}: the model-selection table "
                            f"has no {agent} entries (its model namespace is provider-dependent); "
                            "drop --tier and select the model with --model or the launch profile, "
@@ -4853,14 +4889,19 @@ def resolve_launch_tier(tier, agent, resume=None, routed=False):
         effort = rec.get("selection_tier_effort")
         # Records predating the source field were table-derived.
         source = (rec.get("selection_tier_effort_source") or "table") if effort is not None else None
+        # Records predating the model source were table-derived.
+        model_source = (rec.get("selection_tier_model_source") or "table"
+                        if rec.get("requested_model") is not None else None)
         selection = {"tier": tier, "model": rec.get("requested_model"),
+                     "model_tier_source": model_source,
                      "effort": effort, "effort_source": source, "table_effort": None}
         if rec.get("model_source") == "route":
             selection["model_source"] = "route"
         return selection
     table, overrides = launch_tier_sources(tier)
     entry = model_selection_entry(table, agent, tier, overrides)
-    return {"tier": tier, "model": entry["model"], "effort": entry["effort"],
+    return {"tier": tier, "model": entry["model"], "model_tier_source": entry["model_source"],
+            "effort": entry["effort"],
             "effort_source": entry["effort_source"], "table_effort": entry["table_effort"]}
 CODEX_SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 CODEX_APPROVAL_POLICIES = ("on-request", "never")
@@ -5958,6 +5999,14 @@ def console_unmanaged_agents(managed_names):
     workspaces = substrate._json("workspace", "list", ref=ref).get("workspaces", [])
     panes = substrate._panes(ref)
     return console_api_modules().unmanaged_from_workspace(workspaces, panes, repo_slug(), managed_names)
+def console_last_output(rec):
+    """The one-line last output of a running session for its Agents card: the end of its log
+    (a bounded read, never a pane capture), as `console_api_detail.last_output_line` cleans it."""
+    signals = signals_module()
+    import console_api_detail as detail
+    path = str(canonical_sessions_dir() / f"{rec['name']}.log")
+    text, cut = detail.read_log(path, 0, 8192)
+    return detail.last_output_line(text, cut, redact, signals.scrub_secrets)
 def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
     """`nogg api watch` (TASK-CON-004): wire this checkout's readers into the
     read-only watcher. herdr is reached only through an existing server whose
@@ -6003,7 +6052,7 @@ def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
         classify=classify, latest_signal=latest_signal, unmanaged=console_unmanaged_agents,
         fingerprint=lambda records: watch.stat_fingerprint(store, session_events_path, records),
         herdr_target=herdr_target, known_panes=known_panes,
-        redact=redact, scrub_secrets=scrub_secrets, now=now_fn)
+        redact=redact, scrub_secrets=scrub_secrets, now=now_fn, last_output=console_last_output)
     return watch.run(api, sources)
 def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
     """`nogg api session` and `nogg api output` (TASK-CON-006): wire this checkout's
@@ -6026,7 +6075,7 @@ def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
         return detail.session_data(records, name, entry=api.session_entry, classify=classify_api,
                                    latest_signal=signal_api, read_events=events_of,
                                    state_of=signals.event_state, redact=redact,
-                                   scrub_secrets=signals.scrub_secrets)
+                                   scrub_secrets=signals.scrub_secrets, decides=api.signal_decides)
     def live_text(rec):
         if rec.get("name") not in tmux_sessions():
             return None
@@ -6066,11 +6115,18 @@ def console_routing_data(api, records, signals):
         default_harness = resolve_agent(None)
     except RuntimeError:
         default_harness = str(scfg("session_agent", "claude"))
+    # The open settings requests (TASK-CSP-003), read-only with Dolt auto-start off; a failed read
+    # is None, never an empty list.
+    try:
+        settings_beads = _ticket_bd_json("list", "--label", routing_view.SETTINGS_LABEL, "--status", "all",
+                                         "--limit", "0")
+    except Exception:
+        settings_beads = None
     return routing_view.routing_data(
         routing=loaded, errors=errors, exists=location.exists(), display_path=display,
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
-        records=records, redact=redact, scrub_secrets=signals.scrub_secrets)
+        records=records, redact=redact, scrub_secrets=signals.scrub_secrets, settings_beads=settings_beads)
 def console_ticket_sources(api, records, signals, now_fn):
     """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
     ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
@@ -6153,6 +6209,13 @@ def console_ticket_sources(api, records, signals, now_fn):
 def console_evidence_root():
     """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
     return ORCHESTRATOR_HOME / ".nogging/state/evidence"
+def console_pr_cache(results, now_fn, host):
+    """The private pull request cache in `nogg`'s own cache directory, keyed by the canonical
+    checkout's real path so two checkouts never share answers: one folder for the ticket page's
+    pull request entries and the Delivery page's list."""
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
+    return results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
 def console_ticket_results(now_fn):
     """The `results` reader of `nogg api ticket` (TASK-TKT-006): the evidence store, one
     `gh pr view --json` per PR with a 10 s timeout, and a 120 s cache in `nogg`'s own cache
@@ -6168,11 +6231,8 @@ def console_ticket_results(now_fn):
         if done.returncode:
             raise RuntimeError("gh pr view failed")
         return json.loads(done.stdout[:1 << 20] or "null")
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    # Keyed by the canonical checkout's real path, so two checkouts never share PR answers.
-    key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
     host = results.pr_host(os.environ.get("GH_HOST"))
-    cache = results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
+    cache = console_pr_cache(results, now_fn, host)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
             evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host))
@@ -6213,6 +6273,346 @@ def console_evidence_add(args):
         message = signals.clean_excerpt(str(exc), redact, limit=300) or "nogg evidence add failed"
         return answer(error={"code": "source_error", "message": message})
     return answer(data)
+def console_roadmap_command(args):
+    """`nogg roadmap conflict add <a> <b> --reason <text> | remove <a> <b> | list` (console-flow-and-graph
+    Decision 5): the conflicts of the one plan record. `add` and `remove` are for the operator and
+    planning sessions (a Lead, a specialist, the Orchestration Agent and the Console get `not_allowed`);
+    `list` only reads. The plan record is created on the first write; every write runs under the roadmap
+    lock, from a fresh read. One JSON envelope like `nogg api`; exit 0 with `data`, 1 with `error`."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import console_roadmap_plan as plans
+    import console_ticket as ct
+    import session_signals as signals
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    def answer(data=None, error=None):
+        print(json.dumps(api.envelope(data, error=error, now=now_fn), ensure_ascii=False))
+        return 0 if error is None else 1
+    clean = lambda text: signals.scrub_secrets(redact(text))
+    action = args.conflict_action
+    try:
+        if action == "list":
+            return answer(plans.list_conflicts(_ticket_bd_json("list", "--status", "all", "--limit", "0"), clean))
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session, refusal, proof_failed = console_caller_facts(records)
+        klass = api.caller_class(None if proof_failed else session, refusal,
+                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
+        who = plans.check_conflict_writer(klass, session if klass == "session" else None)
+        writes = _roadmap_plan_writes(["--actor", "nogg-operator" if who == "operator" else "nogg-planner"])
+        def write(rows):
+            if action == "add":
+                return plans.add_conflict(rows, args.a, args.b, args.reason, writes, now_fn(), clean)
+            return plans.remove_conflict(rows, args.a, args.b, writes, now_fn())
+        return answer(_roadmap_plan_locked(write))
+    except (plans.PlanRefused, ct.Refused) as refused:
+        return answer(error=refused.document())
+    except Exception as exc:
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or f"nogg roadmap conflict {action} failed"
+        return answer(error={"code": "source_error", "message": message})
+
+
+def _roadmap_plan_writes(actor):
+    """The Beads writes of the one plan record (console-flow-and-graph Decision 3) under a fixed
+    actor, so the event history holds no person: `create` makes the record carrying the plan (kept
+    out of `bd ready` as deferred), `update` replaces its `nogg_roadmap` in one Beads update."""
+    import console_roadmap_plan as plans
+    import console_ticket as ct
+    def write(*argv):
+        try:
+            done = _ticket_bd(*argv, *actor)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+        if done.returncode:
+            raise ct.Refused("beads_unavailable", "Beads refused the write: "
+                             + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
+        return done.stdout or ""
+    def create(doc):
+        out = write("create", f"--title={plans.PLAN_TITLE}", "--type", "chore", "--priority", "4",
+                    "--labels", plans.PLAN_LABEL, "--silent",
+                    "--metadata", json.dumps({plans.PLAN_KEY: doc}, separators=(",", ":")))
+        found = [line.strip() for line in out.splitlines() if line.strip()]
+        if not found or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", found[-1]):
+            raise ct.Refused("beads_unavailable", "Beads did not name the plan record")
+        try:   # kept out of `bd ready`; the label already keeps it out of every Console list
+            write("update", found[-1], "--status", "deferred")
+        except ct.Refused:
+            pass
+        return found[-1]
+    def update(identifier, doc):
+        write("update", identifier, "--set-metadata", f"{plans.PLAN_KEY}={json.dumps(doc, separators=(',', ':'))}")
+    return plans.PlanWrites(create=create, update=update)
+
+
+def _roadmap_plan_locked(write):
+    """Run one plan write under the roadmap write lock, from a fresh read of every Bead: a conflict
+    and a move never race each other. A lock held for ten seconds answers `busy`."""
+    import console_ticket as ct
+    for _attempt in range(50):
+        with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "roadmap.lock") as held:
+            if held:
+                return write(_ticket_bd_json("list", "--status", "all", "--limit", "0"))
+        time.sleep(0.2)
+    raise ct.Refused("busy", "another roadmap write is running; try again in a moment")
+
+
+def console_ticket_roadmap(api, args, grant, via, records, now_fn):
+    """`nogg ticket roadmap` behind the gate (console-flow-and-graph Decisions 4 and 6): the change,
+    placement, step and version from the grant (a command-line field must equal it) or the
+    operator's flags; then, under the roadmap write lock, one read of the Beads and of the open
+    changes and the move decision of console_roadmap_plan. An allowed move is one Beads update of
+    the plan record under the fixed actor; no Bead of a change is written and no person is stored."""
+    import console_api_tickets as tickets
+    import console_roadmap_plan as plans
+    import console_ticket_grants as grants
+    import session_signals as signals
+    given = {}
+    if args.change is not None:
+        given["change"] = args.change
+    for placement in plans.PLACEMENTS:
+        if getattr(args, placement, None) is not None:
+            given.update(placement=placement, step=getattr(args, placement))
+    if args.plan_version is not None:
+        given["version"] = args.plan_version
+    fields = grants.bind_params(grant, given)
+    src = console_ticket_sources(api, records, signals, now_fn)
+    clean = lambda text: signals.scrub_secrets(redact(text))
+    writes = _roadmap_plan_writes(_ticket_actor(via))
+    def write(rows):
+        try:
+            open_changes = tickets.open_change_names(src, rows)
+        except tickets.BeadsUnavailable:
+            raise grants.GateRefused("beads_unavailable", "Beads did not answer") from None
+        return plans.move_change(rows, open_changes, fields, writes, now_fn(), clean)
+    try:
+        plans.check_move(fields)   # the fields first: nothing is read or locked for a malformed move
+        return _roadmap_plan_locked(write)
+    except plans.PlanRefused as refused:
+        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
+
+
+def console_attention_data(api, records, signals, now_fn):
+    """`nogg api attention` (TASK-CKP-001): what waits for the Product Owner. The ticket readers
+    are reused; the acceptance reports and local `develop` against `origin/develop` are read from
+    the canonical checkout, from local files and refs only (no fetch, no network)."""
+    import console_api_attention as attention
+    live_names = []
+    def classify_api(rec):
+        # One backend query per read, not one per record (the `sessions` verb does the same).
+        if not live_names:
+            live_names.append(tmux_sessions())
+        return classify_session_detail(rec, live_names[0])
+    base = console_ticket_sources(api, records, signals, now_fn)
+    base.classify = classify_api
+    home = ORCHESTRATOR_HOME
+    def acceptance():
+        folder = home / "docs/acceptance"
+        reports = []
+        for path in sorted(folder.glob("*.md")):
+            try:
+                reports.append({"file": path.name, "text": path.read_text(encoding="utf-8", errors="replace")[:1 << 20]})
+            except OSError:
+                continue
+        return reports
+    import console_api_delivery as delivery
+    import console_api_evidence as results
+    cache = console_pr_cache(results, now_fn, results.pr_host(os.environ.get("GH_HOST")))
+    return attention.attention_data(attention.AttentionSources(
+        tickets=base, acceptance=acceptance, sync=console_develop_sync, now=now_fn,
+        ci=lambda: delivery.cached_open_pulls(cache, now_fn, results.pr_host(os.environ.get("GH_HOST")))))
+def console_develop_sync():
+    """Local `develop` against `origin/develop`, from local refs only (no fetch, no network)."""
+    done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "rev-list", "--left-right", "--count",
+                           "develop...origin/develop"],
+                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
+                          capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+    if done.returncode:
+        raise RuntimeError("develop or origin/develop is not a local ref")
+    ahead, behind = done.stdout.split()
+    return {"ahead": int(ahead), "behind": int(behind)}
+def console_delivery_data(api, now_fn):
+    """`nogg api delivery` (TASK-CKP-004): the open and the recently merged pull requests against
+    `develop`, the latest run on `develop`, the 7-day test trend and `develop`'s sync. The only
+    network is `gh`, behind a 60 s private cache; a missing `gh` makes its sections unavailable."""
+    import console_api_delivery as delivery
+    return delivery.delivery_data(console_delivery_sources(api, now_fn))
+def console_delivery_sources(api, now_fn):
+    """The readers of the delivery document, shared by `nogg api delivery` and `nogg api release`."""
+    import console_api_delivery as delivery
+    import console_api_evidence as results
+    import session_signals as signals
+    def gh(argv, timeout):
+        if not tool_on_path("gh"):
+            raise RuntimeError("gh is not installed")
+        done = subprocess.run(["gh", *argv], cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"})
+        if done.returncode:
+            raise RuntimeError("gh failed")
+        return json.loads(done.stdout[:4 << 20] or "null")
+    def test_records():
+        _, runs, _ = testing_modules()
+        report = testing_report_module()
+        now = now_fn()
+        found = report.runs_between(runs.read_records(TEST_STATE), now - dt.timedelta(days=delivery.TREND_DAYS + 1),
+                                    now + dt.timedelta(seconds=1))
+        return [{key: record.get(key) for key in ("stage", "status", "at", "wait_seconds")} for record in found]
+    host = results.pr_host(os.environ.get("GH_HOST"))
+    return delivery.DeliverySources(
+        gh_pulls=lambda timeout: gh(["pr", "list", "--base", "develop", "--state", "all", "--limit", "60", "--json",
+                                     "number,title,headRefName,baseRefName,isDraft,state,url,updatedAt,mergedAt,statusCheckRollup"],
+                                    timeout),
+        gh_runs=lambda timeout: gh(["run", "list", "--branch", "develop", "--limit", "10", "--json",
+                                    "status,conclusion,createdAt,headSha"], timeout),
+        tests=test_records, sync=console_develop_sync,
+        clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=delivery.TITLE_LIMIT),
+        cache=console_pr_cache(results, now_fn, host), host=host, now=now_fn)
+def console_fetch_head_time():
+    """When the canonical checkout last fetched: the time `FETCH_HEAD` was written, in epoch
+    seconds, or None when it never fetched. A local read; it never fetches."""
+    done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "rev-parse", "--git-path", "FETCH_HEAD"],
+                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
+                          capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+    if done.returncode:
+        raise RuntimeError("git could not name FETCH_HEAD")
+    path = Path(done.stdout.strip())
+    try:
+        return (path if path.is_absolute() else ORCHESTRATOR_HOME / path).stat().st_mtime
+    except FileNotFoundError:
+        return None
+def console_health_data(api, records, signals, now_fn):
+    """`nogg api health` (TASK-CKP-002): the host, the test slots and the nightly run, the loops,
+    the global pause, the sessions per group and state, and `develop`'s sync. Every source is
+    local and read through the reader its own command uses (`nogg test`, `nogg loop list --json`,
+    `nogg pause --status --json`, `nogg api sessions`); nothing is written, fetched or probed."""
+    import console_api_health as health
+    stages, _runs, slots = testing_modules()
+    pause_module()
+    moment = now_fn()
+    paused = []
+    def pause():
+        if not paused:
+            paused.append(health.read_pause(pause_path(), moment))
+        return paused[0]
+    def heavy_slots():
+        count = stages.parse_testing(CFG.get("testing"))[0]["max_parallel_heavy"]
+        return health.read_slots(slots, slots.slot_root(), count)
+    live_names = []
+    def classify_api(rec):
+        # As `nogg api sessions` classifies, so the counts equal the Agents page's.
+        try:
+            if not live_names:
+                live_names.append(tmux_sessions())
+            return classify_session_detail(rec, live_names[0])
+        except Exception:
+            return {"state": rec.get("state", "unknown"), "source": "record"}
+    def signal_api(rec):
+        try:
+            return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
+        except Exception:
+            return None
+    return health.health_data(health.HealthSources(
+        load=os.getloadavg, cores=os.cpu_count, memory=health.read_memory, slots=heavy_slots,
+        nightly=lambda: health.read_nightly(TEST_STATE),
+        loops=lambda: health.loop_entries(ORCHESTRATOR_HOME, ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json"),
+                                          pause()[1]),
+        pause=lambda: pause()[0],
+        sessions=lambda: api.sessions_data(records, classify_api, signal_api, lambda _names: [], redact,
+                                           signals.scrub_secrets, now_fn),
+        sync=console_develop_sync, fetched=console_fetch_head_time,
+        clean=lambda text, limit: api.clean(text, redact, signals.scrub_secrets, limit=limit), now=lambda: moment))
+def console_discoveries_data(api, records, signals, now_fn):
+    """`nogg api discoveries` (TASK-CKP-005): the discoveries `nogg discoveries` counts as pending,
+    read-only. Beads come through the read-only ticket reader and the acknowledgement ledgers are
+    only read (`nogg discoveries` itself merges them, which writes); a malformed ledger makes the
+    section unavailable rather than showing a wrong count."""
+    import console_api_discoveries as discoveries
+    base = console_ticket_sources(api, records, signals, now_fn)
+    def pending_beads():
+        listed = base.beads()
+        return listed.get("issues", listed) if isinstance(listed, dict) else listed
+    def acknowledged():
+        known = {}
+        for path in dict.fromkeys([acknowledgement_ledger(), STATE / "acknowledged-discoveries.json"]):
+            data, _raw = read_acknowledgements(path)
+            known.update(data)
+        return set(known)
+    return discoveries.discoveries_data(discoveries.DiscoverySources(
+        beads=pending_beads, acknowledged=acknowledged, redact=redact,
+        scrub_secrets=signals.scrub_secrets, now=now_fn))
+def console_graph_data(api, records, signals, now_fn):
+    """`nogg api graph` (TASK-CFG-004): the whole Beads graph and its layout from one read-only
+    Beads read through the ticket reader (`bd --readonly --sandbox`, Dolt auto-start off); nothing
+    here writes."""
+    import console_api_graph as graph
+    base = console_ticket_sources(api, records, signals, now_fn)
+    def beads():
+        listed = base.beads()
+        return listed.get("issues", listed) if isinstance(listed, dict) else listed
+    return graph.graph_data(graph.GraphSources(beads=beads, redact=redact, scrub_secrets=signals.scrub_secrets))
+def console_usage_data(now_fn):
+    """`nogg api usage` (TASK-CKP-003): quota windows and tokens from local observations only. The
+    observation is `nogg usage --agent <a> --json`'s, asked with `probe=False` so neither Pi's
+    Z.ai request nor `agy` is ever started; the tokens are `nogg token-usage report`'s facts,
+    read once for both windows from the local store with a bound inside the verb's 8 seconds."""
+    import console_api_usage as usage_api
+    usage = usage_module()
+    rep = usage_report_module()
+    def stale_after():
+        return usage.gate_config(CFG.get("usage_gate"))["stale_seconds"]
+    loaded = []
+    def token_report(start, end):
+        if not loaded:
+            loaded.append(rep.load_facts(collect_store(), timeout=min(usage_query_timeout(), 6.0)))
+        meta, facts = loaded[0]
+        return rep.report(facts, meta, start, end, "bead", {}, now_fn())
+    return usage_api.usage_data(usage_api.UsageSources(
+        observe=lambda harness: usage_api.observe_local(usage, harness, stale_after()),
+        token_report=token_report, now=now_fn))
+def console_release_data(api, records, signals, now_fn):
+    """`nogg api release` (TASK-CKP-007): the facts of a release checklist and no verdict. The tag and
+    its commits come from local refs, the changelog and the acceptance reports from the canonical
+    checkout's files, the archive rule is `nogg doctor`'s over read-only Beads, and `develop_ci` and
+    `sync` are the delivery verb's (one cached `gh` call). No fetch, no probe, nothing written but
+    the delivery cache."""
+    import console_api_release as release
+    base = console_ticket_sources(api, records, signals, now_fn)
+    home = ORCHESTRATOR_HOME
+    def git_lines(*args):
+        done = subprocess.run(["git", "-C", str(home), *args], env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+                              encoding="utf-8", errors="replace", capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise RuntimeError("git could not answer")
+        return done.stdout.splitlines()
+    def tag():
+        # The newest version tag by version, a release candidate before its final release. Tags sit on
+        # the release branch, so "since" is what `develop` has that the tag's history does not.
+        names = git_lines("-c", "versionsort.suffix=-", "tag", "--list", "v[0-9]*", "--sort=-v:refname")
+        if not names:
+            return {"tag": None, "date": None, "subjects": []}
+        name = names[0].strip()
+        date = (git_lines("for-each-ref", "--format=%(creatordate:iso-strict)", f"refs/tags/{name}") or [None])[0]
+        return {"tag": name, "date": date,
+                "subjects": git_lines("log", "--no-merges", "--format=%s", f"refs/tags/{name}..develop")}
+    def changelog():
+        return (home / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")[:1 << 20]
+    def archive():
+        tasks, _duplicates = task_map(include_archived=True)
+        listed = base.beads()
+        issues = listed.get("issues", listed) if isinstance(listed, dict) else listed
+        return archive_ready_changes(tasks, issues)
+    def acceptance():
+        reports = []
+        for path in sorted((home / "docs/acceptance").glob("*.md")):
+            try:
+                reports.append({"file": path.name, "text": path.read_text(encoding="utf-8", errors="replace")[:1 << 20]})
+            except OSError:
+                continue
+        return reports
+    gate = console_delivery_sources(api, now_fn)
+    return release.release_data(release.ReleaseSources(
+        delivery=gate, tag=tag, changelog=changelog, archive=archive,
+        changes=lambda: [item["name"] for item in base.changes()], acceptance=acceptance,
+        clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=release.LINE_LIMIT)))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -6254,7 +6654,7 @@ def console_caller_facts(records):
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework`: the write verbs of the Console (console-tickets
+    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework|settings|roadmap`: the write verbs of the Console (console-tickets
     Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
     from console_caller_facts(), and for the Console service (class `unknown`) a single-use
     grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
@@ -6303,6 +6703,10 @@ def console_ticket_command(args):
             data = console_ticket_review(args, claimed.get("doc"), via, now_fn)
         elif args.verb == "rework":
             data = console_ticket_rework(args.ticket, via, now_fn)
+        elif args.verb == "settings":
+            data = console_ticket_settings(args, claimed.get("doc"), via, now_fn)
+        elif args.verb == "roadmap":
+            data = console_ticket_roadmap(api, args, claimed.get("doc"), via, records, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6673,6 +7077,58 @@ def console_ticket_rework(ticket, via, now_fn):
     return review.rework_ticket(read_facts, effects, redact=scrub)
 
 
+def console_ticket_settings(args, grant, via, now_fn):
+    """`nogg ticket settings` behind the gate (console-settings-and-polish Decision 3): the fields
+    from the grant (a command-line field must equal it) or the operator's flags, checked against
+    the `tier_overrides` rules; then, under the settings lock (and, for a Lead, the checkout-wide
+    release lock), one Beads read of the settings Beads and at most one settings Bead (its
+    description only through a private file) and one Lead on it within `console.max_leads`,
+    through this checkout's own `scripts/nogg session launch|kickoff`. Nothing here writes
+    `.nogging/config.json`, the model table, Git or docs/acceptance/."""
+    import console_ticket as ct
+    import console_ticket_settings as cs
+    import secrets
+    fields = cs.bind(grant, args, lambda: f"operator-{secrets.token_hex(12)}")
+    try:
+        request = cs.check_request(fields, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
+    except cs.Refused as refused:
+        # A `bad_setting` names the field and the rule, never the rejected value; the message also
+        # passes the shared scrub, so the Console's error body never echoes a rejected input.
+        import session_signals as signals
+        refused.message = (signals.clean_excerpt(refused.message, redact, limit=300)
+                           or "the request breaks a settings rule")
+        raise
+    actor = _ticket_actor(via)
+    run = lambda command: _ticket_bd(*command)
+    def read_facts():
+        current = [rec for _, rec in session_records(canonical_sessions_dir())]
+        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
+        live_names = set()
+        if leads and request.start_lead:
+            # Fail closed, as a release does: unknown liveness holds its Bead and its room.
+            found, unknown = session_liveness(leads)
+            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
+        console = CFG.get("console")
+        return cs.SettingsFacts(
+            overrides=CFG.get("tier_overrides", {}),
+            beads=_ticket_bd_json("list", "--label", cs.SETTINGS_LABEL, "--status", "all", "--limit", "0"),
+            records=current, via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
+    def exclusive(start_lead):
+        locks = [PLANNING_LOCKS / "tickets" / "settings.lock"]
+        if start_lead:
+            locks.append(PLANNING_LOCKS / "tickets" / "release.lock")
+        return ct.exclusive_files(*locks)
+    effects = cs.SettingsEffects(
+        create=cs.bd_create(actor, run),
+        note=lambda bead, text: _ticket_bd_write(bead, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
+        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
+        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
+                                                        ct.KICKOFF_TIMEOUT).code == 0,
+        exclusive=exclusive)
+    return cs.request_settings(request, read_facts, effects)
+
+
 def console_ticket_link(ticket, change, via, session):
     """`nogg ticket link <id> --change <name>` behind the gate: the change directory is looked
     for in the canonical checkout, and in the planner's own worktree (a planner links after
@@ -6728,7 +7184,7 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         if verb == "watch":
             return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn)
         data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
-                                 redact, signals.scrub_secrets, now_fn)
+                                 redact, signals.scrub_secrets, now_fn, last_output=console_last_output)
     elif verb == "routing":
         data = console_routing_data(api, records, signals)
     elif verb in ("tickets", "ticket", "roadmap"):
@@ -6745,6 +7201,28 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
             print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
                                           now=now_fn), ensure_ascii=False))
             return 1
+    elif verb == "attention":
+        data = console_attention_data(api, records, signals, now_fn)
+    elif verb == "delivery":
+        data = console_delivery_data(api, now_fn)
+    elif verb == "discoveries":
+        data = console_discoveries_data(api, records, signals, now_fn)
+    elif verb == "loops":
+        data = console_loops_data(api, signals)
+    elif verb == "usage":
+        data = console_usage_data(now_fn)
+    elif verb == "health":
+        data = console_health_data(api, records, signals, now_fn)
+    elif verb == "graph":
+        import console_api_tickets as tickets
+        try:
+            data = console_graph_data(api, records, signals, now_fn)
+        except tickets.BeadsUnavailable:
+            print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
+                                          now=now_fn), ensure_ascii=False))
+            return 1
+    elif verb == "release":
+        data = console_release_data(api, records, signals, now_fn)
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -6767,6 +7245,18 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         raise ValueError(f"unknown API verb: {verb}")
     print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
     return 0
+def console_loops_data(api, signals):
+    """`nogg api loops`: the loop definitions as `nogg loop list` reads them (read only; a missing
+    definitions file is an empty list)."""
+    lib = str(ROOT / "scripts/lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import loop_cli
+    import loop_config
+    defs = ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json")
+    config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
+    entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
+    return api.loops_data(entries, redact, signals.scrub_secrets)
 def console_api_command(verb, name=None, lines=None, extra=None):
     """Convert source failures to the API's one-document error contract."""
     try:
@@ -7722,6 +8212,7 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
             name, spec, None, None, tier_selection)
         return {"model": chosen_model, "model_source": model_source,
                 "effort": chosen_effort, "effort_source": effort_source,
+                "tier_model_source": tier_selection and tier_selection["model_tier_source"],
                 "tier_effort": tier_selection and tier_selection["effort"],
                 "tier_effort_source": tier_selection and tier_selection["effort_source"]}
     def usage(entry, selection):
@@ -7770,7 +8261,9 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
     return {"agent": chosen["agent"], "backend": chosen["backend"], "block": block,
             "selection": selection, "gate": chosen["usage"]["gate"], "bead": (records, grants),
             "tier_selection": None if tier is None else {
-                "tier": tier, "model": selection["model"], "effort": selection["tier_effort"],
+                "tier": tier, "model": selection["model"],
+                "model_tier_source": selection["tier_model_source"],
+                "effort": selection["tier_effort"],
                 "effort_source": selection["tier_effort_source"], "table_effort": None}}
 def routing_line(block):
     """The one `routing=` line of a launch, for the orchestrator's Bead note."""
@@ -7909,6 +8402,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
             agent, launch_spec, model, effort, tier_selection)
     tier_effort = tier_selection and tier_selection["effort"]
     tier_effort_source = tier_selection and tier_selection["effort_source"]
+    tier_model_source = tier_selection and tier_selection["model_tier_source"]
     if agent == "codex" and resume is not None:
         codex_sandbox = "read-only" if read_only else codex_spec["sandbox"]
         validate_codex_resume_options(
@@ -8156,6 +8650,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
         # it is a tier_overrides entry, `table` otherwise; null without a tier and
         # for an agent without table efforts (Antigravity, Pi).
         "selection_tier_effort_source": tier_effort_source,
+        # Where the tier model came from: `project` for a tier_overrides entry,
+        # `table` otherwise, `route` when a routing entry supplied it; null
+        # without a tier or a tier model (Pi).
+        "selection_tier_model_source": tier_model_source,
         "usage_gate": usage_gate,
         "session_pid": None, "session_pid_start": None,
         # Usage attribution snapshot (session-token-usage-tracking): each launch,
@@ -8259,6 +8757,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     print(f"  attach: {' '.join(selected_backend.attach_argv(record['backend_ref']))}  (or: nogg session attach {name})")
     if tier_selection:
         print(f"  tier={tier_selection['tier']} model={selected_model}"
+              + (" (project)" if tier_model_source == "project" and model is None else "")
               + (f" effort={reasoning_effort}" if agent in ("codex", "claude") and reasoning_effort else ""))
     if route:
         print(f"  {routing_line(route['block'])}")
@@ -9341,13 +9840,15 @@ def classify_session_detail(rec, live=None):
     name = rec.get("name")
     live = tmux_sessions() if live is None else live
     if name not in live:
-        return {"state": "ended", "source": "none", "pane": "", "excerpt": None, "until": None, "at": None}
+        return {"state": "ended", "source": "none", "pane": "", "excerpt": None, "until": None, "at": None,
+                "evidence_at": None}
     agent = rec.get("agent") or "claude"
     signals = signals_module()
     pane = session_pane_text(name)
     adapter = ADAPTERS.get(agent)
     pane_state = classify(pane, adapter) if adapter is not None else None
-    event_state, event = signals.latest_state(signals.read_events(session_events_path(name)))
+    events = signals.read_events(session_events_path(name))
+    event_state, event = signals.latest_state(events)
     excerpt = (event or {}).get("excerpt") if event_state in ("idle", "waiting_background", "limit") else None
     rollout_state, turn = None, None
     if agent == "codex" and event_state in (None, "idle"):
@@ -9369,7 +9870,13 @@ def classify_session_detail(rec, live=None):
         excerpt = None
     if state == "limit" and source != "rollout":
         until = resolve_clock_time(pane)
-    return {"state": state, "source": source, "pane": pane, "excerpt": excerpt, "until": until, "at": at}
+    # The time of the event that decided the state, so a signal older than it does not
+    # override it. A turn end that only closes the turn which signalled is not newer evidence.
+    evidence_at = event.get("timestamp") if source == "event" and event else None
+    if evidence_at and event_state == "idle" and signals.current_signal(events):
+        evidence_at = None
+    return {"state": state, "source": source, "pane": pane, "excerpt": excerpt, "until": until, "at": at,
+            "evidence_at": evidence_at}
 def classify_session(rec, live=None):
     """`(state, pane_text)` of `classify_session_detail`; `pane_text` is the real
     pane capture whichever source decided the state."""
@@ -13989,6 +14496,14 @@ def run_quiet_slot(argv):
     def refused(_waited):
         sys.exit(TEST_EXIT_NO_SLOT)
     return test_slot(slots, settings, "run-quiet", refused)[0], TEST_NICE
+def fast_lane_stage_finding(bead_id):
+    """The `needs-spec` finding `nogg test commit|bead` prints for a fast-lane Bead over a
+    limit. Advice: it never changes the stage's exit code, and no tracker means no line."""
+    try:
+        issue = bead_record(bead_id)
+        return fast_lane_finding(bead_id)[0] if issue is not None and fast_lane_bead(issue) else None
+    except (OSError, subprocess.SubprocessError):
+        return None
 def test_stage(args):
     """Run one stage and leave one record. A stage's own exit code is the result;
     nothing after the commands (detail, budget, record, logs) can change it."""
@@ -14009,6 +14524,10 @@ def test_stage(args):
     identity = dict(session=session, role=role, bead=test_bead(args.bead, rec, settings, runs),
                     branch=(test_git("branch", "--show-current") or "").strip() or None,
                     head=(test_git("rev-parse", "HEAD") or "").strip() or None)
+    if stage in ("commit", "bead") and identity["bead"] and ceremony_mode() != "always-full":
+        finding = fast_lane_stage_finding(identity["bead"])
+        if finding:
+            print(finding)
     trigger, reason = "stage", None
     def finish(status, code, **fields):
         fields = {"trigger": trigger, "reason": reason, **fields}
@@ -14323,6 +14842,18 @@ def main():
     eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
     eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
     eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
+    roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
+    roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
+    conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
+    conflict_sub = conflict_parser.add_subparsers(dest="conflict_action", required=True)
+    cfadd = conflict_sub.add_parser("add", help="record a conflict between two changes")
+    cfadd.add_argument("a")
+    cfadd.add_argument("b")
+    cfadd.add_argument("--reason", default=None, help="why, as text: at most 200 characters, no person's name")
+    cfrem = conflict_sub.add_parser("remove", help="remove a recorded conflict")
+    cfrem.add_argument("a")
+    cfrem.add_argument("b")
+    conflict_sub.add_parser("list", help="list the recorded conflicts (read only)")
     ticket_parser = sub.add_parser("ticket", help="Console ticket writes: the operator or a single-use Console grant")
     ticket_sub = ticket_parser.add_subparsers(dest="verb", required=True)
     tplan = ticket_sub.add_parser("plan", help="hand a human ticket to a planner")
@@ -14367,6 +14898,26 @@ def main():
                                     "(the operator or a Console grant)")
     trework.add_argument("ticket")
     trework.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tsettings = ticket_sub.add_parser("settings", help="request a model or effort change for one tier and harness "
+                                      "as one settings Bead (the operator or a Console grant)")
+    tsettings.add_argument("--tier", default=None, help="routine, standard or complex")
+    tsettings.add_argument("--agent", default=None, help="claude or codex")
+    tsettings.add_argument("--model", default=None, help="a model name, or `table` to use the table's again")
+    tsettings.add_argument("--effort", default=None, help="an effort of the agent, or `table` to use the table's again")
+    tsettings.add_argument("--start-lead", dest="start_lead", action="store_true",
+                           help="also start one Lead on the settings Bead within console.max_leads")
+    tsettings.add_argument("--key", default=None, help="an idempotency key")
+    tsettings.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    troadmap = ticket_sub.add_parser("roadmap", help="move a change on the Roadmap's order of work "
+                                     "(the operator or a Console grant)")
+    troadmap.add_argument("--change", default=None, help="the open change to move, kebab case")
+    tstep = troadmap.add_mutually_exclusive_group()
+    tstep.add_argument("--join", default=None, metavar="N", help="run it in parallel with step N")
+    tstep.add_argument("--before", default=None, metavar="N", help="a new step just before step N")
+    tstep.add_argument("--after", default=None, metavar="N", help="a new step just after step N")
+    troadmap.add_argument("--version", dest="plan_version", default=None, metavar="V",
+                          help="the plan version the order was read at (nogg api roadmap: order.version)")
+    troadmap.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
@@ -14401,6 +14952,12 @@ def main():
         help="print the configured Bead and commit line ranges (task_sizing)")
     sub.add_parser("ceremony",
         help="print the ceremony mode in effect and its limits (ceremony)")
+    flc = sub.add_parser("fast-lane-check",
+        help="refuse with needs-spec when a fast-lane Bead's branch outgrew its limits",
+        description="Exit 1 with the needs-spec refusal when the Bead carries ceremony:fast and the "
+                    "branch changes more production files or lines than ceremony.fast_lane allows. "
+                    "Used by the commit hook; silent under always-full.")
+    flc.add_argument("bead_id")
     tr = sub.add_parser("triage",
         help="pick a lane (full, lite, fast) for a description by fixed rules",
         description="Pick the rules' lane from the description and the stated facts, map it "
@@ -14671,7 +15228,8 @@ def main():
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
-                                                  "tickets", "ticket", "roadmap", "evidence"):
+                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
+                                                  "graph", "health"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
@@ -14713,6 +15271,10 @@ def main():
             sys.exit(code)
     elif args.command == "ticket":
         code = console_ticket_command(args)
+        if code:
+            sys.exit(code)
+    elif args.command == "roadmap":
+        code = console_roadmap_command(args)
         if code:
             sys.exit(code)
     elif args.command == "evidence":
@@ -14770,6 +15332,7 @@ def main():
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-sizing": task_sizing_cmd()
     elif args.command == "ceremony": ceremony_cmd()
+    elif args.command == "fast-lane-check": fast_lane_check_cmd(args)
     elif args.command == "triage":
         try: triage_cmd(args)
         except ValueError as exc: tr.error(str(exc))
