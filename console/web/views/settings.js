@@ -60,7 +60,7 @@ export function pendingSection(pending) {
     body = notice({ kind: 'warning' }, 'The pending settings requests could not be read: Beads did not answer. The Console tries again shortly.');
   } else if (rows.length === 0) {
     body = emptyState({ title: 'No pending request',
-      text: 'No settings request is open. A request stays here, as a ticket on the Board, until its Lead\'s pull request is merged and the Bead is closed.' });
+      text: 'No settings request is open. A request is listed here, and shown as a ticket on the Board, while its Bead is open; its Lead closes the Bead once the pull request is open, and the change applies when that pull request is merged.' });
   } else {
     body = table('Pending settings requests', ['Bead', 'Harness', 'Tier', 'Requested', 'Status', 'Lead'],
       rows.map((row) => [el('a', { href: ticketHref(row.id) }, row.id), badge(row.harness), row.tier, row.requested,
@@ -256,6 +256,8 @@ registerView('settings', {
       if (page === 'models' && answer?.data?.models && request === null) {
         request = requestForm({ models: () => answer?.data?.models ?? {}, board: () => board, isClosed: () => closed, onEnded: () => load() });
         formSlot.appendChild(request.form);
+      } else if (request !== null) {
+        request.refresh(); // the table's models may have changed; a choice still offered is kept
       }
     };
     const load = async () => {

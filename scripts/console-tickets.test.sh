@@ -934,7 +934,8 @@ assert row["metadata"] == {"nogg_settings": {"tier": "routine", "agent": "claude
 assert '{"effort": "low"}' in row["description"] and "tier_overrides.routine.claude" in row["description"], row
 calls = open(sys.argv[2]).read().splitlines()
 assert sum(c.startswith("create ") for c in calls) == 1, calls
-assert [c for c in calls if c.startswith("nogg session launch")] == ["nogg session launch --role lead --bead SPEC-st01"], calls
+assert [c for c in calls if c.startswith("nogg session launch")] == \
+    ["nogg session launch --role lead --bead SPEC-st01 --tier routine"], calls
 assert any(c.startswith("nogg session kickoff lead-spec-st01 --message Claim Bead SPEC-st01") for c in calls), calls
 assert any(c.startswith("update SPEC-st01 --append-notes settings request from the console at ")
            and c.endswith("--actor nogg-console") for c in calls), calls

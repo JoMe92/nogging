@@ -272,25 +272,27 @@ The Console then runs the named action `ticket.settings`, which runs `nogg ticke
 --grant <g>` with the fields only in the grant. nogg checks the fields against the `tier_overrides`
 rules and then:
 
-- answers **unchanged** when the project already has that value, and makes nothing;
 - returns the open request when the same value is already requested, so a repeat makes no second
   Bead;
-- refuses a different value for the same tier and harness while a request is open
-  (`settings_pending`, naming its Bead): drop that ticket on the Board first, or let its Lead finish;
+- refuses while another request for the same tier and harness is open (`settings_pending`, naming
+  its Bead), even one for the value in force: drop that ticket on the Board first, or let its Lead
+  finish;
+- answers **unchanged** when the project already has that value, and makes nothing;
 - otherwise makes one Bead labelled `nogg:settings`, titled "Settings: <tier> <harness> → <what>",
   whose description names the key and the exact value and tells the Lead to change only that key
   in `.nogging/config.json`, run `scripts/nogg models check` and open a pull request. Its note says
   the request came from the Console or the operator, never who.
 
-With "Start a Lead now" one Lead starts on that Bead the way **Back to the Leads** starts one:
-under the release lock, within the cap, in the `lead` routing order, with the configured
+With "Start a Lead now" one Lead starts on that Bead, on tier `routine`, the way **Back to the
+Leads** starts one: under the release lock, within the cap, in the `lead` routing order, with the configured
 `console.lead_access`. A full cap (`lead_cap_reached`) or a usage denial (`usage_denied`) keeps the
 Bead; a Lead already on it is the answer and nothing starts. The form's status line says what
 happened.
 
 **Pending settings requests**, under the table, lists every open request with its Bead (linked
 to the ticket), harness, tier, the requested value, its status and the Lead working on it (linked
-to its session). The Board shows the same Bead as a human ticket, where you can drop it. The
+to its session). The Lead closes the Bead once its pull request is open, so a request leaves the
+list then, before the change is merged and in force. The Board shows the same Bead as a human ticket, where you can drop it. The
 Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
 merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
 [--effort <e>] [--start-lead]` ([Commands](commands.md)).

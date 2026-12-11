@@ -315,14 +315,18 @@ come from the grant (a flag also given must equal it, else `bad_grant`). `--tier
 `standard` or `complex`; `--agent` is `claude` or `codex`; `--model` is a model name under the
 `tier_overrides` string rule or `table`, `--effort` one of the agent's efforts or `table`, at least
 one of the two; `table` removes that key from the project's override. A field that breaks a rule
-answers `bad_setting` naming the `field` (`agent` for `antigravity`). Under the settings lock (a
-second call at the same moment answers `busy`) it reads the open Beads labelled `nogg:settings`
-once and the project's `tier_overrides`:
+answers `bad_setting` naming the `field` (`agent` for `antigravity`). `--key` is checked (8 to 64
+letters, digits and dashes) and not stored: a repeat is recognised by its value. With
+`--start-lead` a bad `console.max_leads` or `console.lead_access` answers `bad_config` before
+anything is made. Under the settings lock (a second call at the same moment answers `busy`) it
+reads the open Beads labelled `nogg:settings` once and the project's `tier_overrides`:
 
+- an open request for the same tier and agent that leaves the key with the same value, and whose
+  description is the verb's own fixed text: that Bead is the answer (`outcome` `existing`),
+  nothing made;
+- any other open request for the same tier and agent (another value, or a Bead whose description
+  is not the fixed text): `settings_pending` with its `bead`;
 - the value the key would hold is the one it holds now: `unchanged`, nothing made;
-- an open request for the same tier, agent and value: that Bead is the answer (`outcome`
-  `existing`), nothing made;
-- an open request for another value: `settings_pending` with its `bead`;
 - otherwise one `bd create --title=<Settings: tier agent → what> --type task --priority 2
   --body-file <private 0600 file> --labels nogg:settings --metadata {"nogg_settings": {tier, agent,
   model, effort}} --actor … --silent` and one note naming `console` or `operator` as the origin.
@@ -332,8 +336,8 @@ once and the project's `tier_overrides`:
 
 With `--start-lead` it also holds the checkout-wide release lock and, as `rework` does, answers a
 live Lead on the Bead with `outcome` `running`, refuses a full `console.max_leads` with
-`lead_cap_reached`, runs `nogg session launch --role lead --bead <bead>` (`--full-access` only when
-`console.lead_access` is `full-access`), answers a usage-gate denial with `usage_denied` (with
+`lead_cap_reached`, runs `nogg session launch --role lead --bead <bead> --tier routine`
+(`--full-access` only when `console.lead_access` is `full-access`), answers a usage-gate denial with `usage_denied` (with
 `reset` when known) and a failed launch with `launch_failed`, each keeping the Bead, and kicks the
 Lead off with a message that names the Bead and says its description is the whole task. The answer
 is `{"outcome", "bead", "created", "key", "tier", "agent", "model", "effort", "value",

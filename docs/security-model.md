@@ -666,10 +666,13 @@ value, reaches `bd` only through a private `0600` file, and names no person; the
 of every ticket verb (the orchestrator and any session are refused). With "Start a Lead now" the
 verb launches at most one Lead under the release's checkout-wide lock and `console.max_leads`,
 through `nogg session launch` (routing, usage gate, profile), with `--full-access` only when
-`console.lead_access` says so. **Residual, stated:** whoever can write Beads can make a Bead that
-looks like a settings request or edit one's description, the same reach as rewriting any Bead a
-Lead works on; the Lead's change is still a pull request that `nogg models check` and review must
-pass, and the Bead it launched on is in the answer, the audit line and the Bead's note.
+`console.lead_access` says so, on tier `routine`. An open settings Bead is reused, and a Lead
+launched on it, only when its description is exactly the verb's fixed text for its own mark; a
+Bead that only looks like a request is a conflict (`settings_pending`), never a task. **Residual,
+stated:** whoever can write Beads can still edit a request's description after its Lead started,
+the same reach as rewriting any Bead a Lead works on; the Lead's change is still a pull request
+that `nogg models check` and review must pass, and the Bead it launched on is in the answer, the
+audit line and the Bead's note.
 
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the

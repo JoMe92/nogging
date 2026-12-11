@@ -106,7 +106,7 @@ def check_request(fields: Mapping[str, Any], tiers: Iterable[str],
         if problem:
             raise _bad("effort", f"effort {problem}")
     start = fields.get("start_lead", False)
-    if start not in (True, False):
+    if not isinstance(start, bool):
         raise _bad("start_lead", "start_lead is true or false")
     return SettingsRequest(tier, agent, model, effort, bool(start))
 
@@ -171,6 +171,15 @@ def settings_description(request: SettingsRequest, entry: Mapping[str, str]) -> 
     ])
 
 
+# A settings Lead runs on the cheapest tier: its whole job is a one-key config edit (Decision 3).
+LEAD_TIER = "routine"
+
+
+def settings_lead_arguments(bead: str, access: str) -> list[str]:
+    """The argument vector after `nogg` for a settings Lead: a Lead launch on tier `routine`."""
+    return [*ct.lead_arguments(bead, access), "--tier", LEAD_TIER]
+
+
 def settings_kickoff_text(bead: str, request: SettingsRequest) -> str:
     """A settings Lead's kickoff: the Bead by id, and that its description is the whole task."""
     return (f"Claim Bead {bead} and implement it. It is a settings request for `{request.key}`, made by the "
@@ -178,6 +187,13 @@ def settings_kickoff_text(bead: str, request: SettingsRequest) -> str:
             f"run `scripts/nogg models check`, and open a pull request against develop. Use a dedicated "
             f"implementation worktree. It maps to no task of tasks.md, so skip `nogg task-done` for it. "
             f"Close the Bead after the pull request is open, with a note listing every commit SHA.")
+
+
+def made_here(bead: dict, request: SettingsRequest, entry: Mapping[str, str]) -> bool:
+    """True when a settings Bead's description is exactly the one its own request makes: a Bead is
+    reused, and a Lead launched on it, only when its text is the verb's fixed text."""
+    text = bead.get("description")
+    return isinstance(text, str) and text.rstrip() == settings_description(request, entry).rstrip()
 
 
 def _metadata_of(bead: dict) -> dict:
@@ -232,23 +248,37 @@ def _settings_held(request: SettingsRequest, facts: SettingsFacts, effects: Sett
     origin = ORIGIN.get(facts.via)
     if origin is None:
         raise Refused("not_allowed", f"a settings request is not made for {facts.via}")
+    if request.start_lead:
+        # The Console settings are read before anything is made, so a bad one makes no Bead.
+        ct.max_leads_of(facts.console_config)
+        ct.access_of(facts.console_config, "lead_access")
     mine = request.mark()
-    pending = [bead for bead in open_requests(facts.beads)
-               if mark_of(bead).get("tier") == request.tier and mark_of(bead).get("agent") == request.agent]
-    same = next((bead for bead in pending if mark_of(bead) == mine), None)
-    other = next((bead for bead in pending if mark_of(bead) != mine), None)
     current = current_entry(facts.overrides, request)
     entry = requested_entry(current, request)
     base = {"key": request.key, "tier": request.tier, "agent": request.agent, "model": request.model,
             "effort": request.effort, "value": entry or None}
-    if entry == current:
+
+    def same_request(bead: dict) -> bool:
+        mark = mark_of(bead)
+        made = SettingsRequest(request.tier, request.agent, mark.get("model"), mark.get("effort"))
+        outcome = requested_entry(current, made)
+        return outcome == entry and made_here(bead, made, outcome)
+    pending = [bead for bead in open_requests(facts.beads)
+               if mark_of(bead).get("tier") == request.tier and mark_of(bead).get("agent") == request.agent]
+    # The same request is an open one that leaves the key with this request's value and whose text
+    # is the verb's own; any other open request for the key (another value, or a Bead whose text is
+    # not the fixed text) is a conflict, said before `unchanged` so an open request that will change
+    # the key is never hidden.
+    same = next((bead for bead in pending if same_request(bead)), None)
+    other = next((bead for bead in pending if bead is not same), None)
+    if same is None and other is not None:
+        raise Refused("settings_pending", f"settings Bead {other['id']} already requests a change of "
+                      f"{request.key}; drop it on the Board or let its Lead finish first",
+                      bead=other["id"], key=request.key)
+    if same is None and entry == current:
         raise Refused("unchanged", f"{request.key} already has that value; nothing was requested",
                       key=request.key)
     if same is None:
-        if other is not None:
-            raise Refused("settings_pending", f"settings Bead {other['id']} already requests another value for "
-                          f"{request.key}; drop it on the Board or let its Lead finish first",
-                          bead=other["id"], key=request.key)
         settings = effects.create({
             "title": settings_title(request),
             "description": settings_description(request, entry),
@@ -288,7 +318,7 @@ def _start_lead(request: SettingsRequest, settings: str, data: dict, facts: Sett
     if len(leads) >= max_leads:
         raise Refused("lead_cap_reached", f"{len(leads)} Leads already run in this checkout (console.max_leads is "
                       f"{max_leads}), so no Lead was started; settings Bead {settings} waits", **base)
-    result = effects.launch(ct.lead_arguments(settings, access))
+    result = effects.launch(settings_lead_arguments(settings, access))
     if result.code == ct.USAGE_DENIED_EXIT:
         # Fixed text: the launch's own output can name paths or agents; only the reset time passes.
         found = ct.RESET.search(result.output or "")
@@ -353,6 +383,8 @@ def bind(grant: dict | None, args: Any, make_key: Callable[[], str]) -> dict[str
     from console_ticket_board import resolve_key
     from console_ticket_grants import bind_params
     fields = bind_params(grant, command_line_fields(args))
+    # The key is checked, not stored: a repeat is recognised by its value (the open Bead), and the
+    # Console's own key keeps one browser act from running twice.
     key = resolve_key(grant, fields, getattr(args, "key", None), make_key)
     fields.pop("key", None)
     check_key(key)
