@@ -378,20 +378,29 @@ Pressing **Hand to planner** first reads the board and the routing view and asks
 the role (a planner that reads the ticket, plans it as an OpenSpec change and links the change),
 the routing order for the planning role, the access level (`console.planning_access`: the
 restricted profile by default, `--full-access` only when set to `full-access`) and, when the
-planning lock is held, who holds it. Nothing is sent until you confirm. The action `ticket.plan`
-then runs `nogg ticket plan <id> --grant <g>`, and the status line follows it until it ends:
+planning lock is held, who holds it. Nothing is sent until you confirm. The planner acts on the
+ticket's text, so with full access the dialog says that whoever wrote the ticket can steer a
+session that does not ask first; see [Security model](security-model.md#console-actions). The
+action `ticket.plan` then runs `nogg ticket plan <id> --grant <g>`, and the status line follows
+it until it ends:
 
 - **Started planner `<session>`**: `nogg session launch --role planning --planning-id
   ticket-<id> --description <kebab title> --bead <id>` started it (routing and usage admission
-  are the launch's own), it was kicked off with the ticket and the instruction to run `nogg
+  are the launch's own), it was kicked off with the ticket (its title quoted as data, not as
+  instructions) and the instruction to run `nogg
   ticket link <id> --change <change>` after committing and before `plan-end`, and the ticket got
   a note "handed to planner `<session>` from the Console at `<time>`". A retry after a planner
   ended without a link uses the planning id `ticket-<id>-r<N>`.
+  If the kickoff did not arrive, the result says so and carries its text
+  (`kickoff_message`); resend it at a terminal with `nogg session kickoff <session> --message
+  "<text>"`.
 - **Already working**: a planner of the ticket is live, so nothing started. Pressing again never
-  starts a second planner.
+  starts a second planner, also not when the Console and a terminal press at the same moment:
+  the second is told a planner is being started (`starting`).
 - **Refused**: `planning_lock_held` (another planner holds the lock: press again once it is free;
   the Console never waits or forces it), `usage_denied` (the usage gate refused the launch;
-  nothing is recorded), `ticket_linked`, `ticket_closed` or `not_a_ticket`.
+  nothing is recorded), `ticket_linked`, `ticket_closed` or `not_a_ticket`. A refused action
+  has used up its grant; pressing again writes a new one.
 
 When the planner links its change, the ticket carries the label `nogg:change:<change>` and the
 section shows the change and its tasks; once the change is on `develop` with Beads the stage

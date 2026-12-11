@@ -155,8 +155,9 @@ operator or the ticket's own planner. Each prints one JSON envelope like `nogg a
 with `data`, 1 with `error`, 2 for a usage error).
 
 `plan` refuses an execution Bead (`not_a_ticket`), a closed ticket (`ticket_closed`) and a
-ticket that already has a link (`ticket_linked`). When a planner of the ticket is live it
-answers with that session and starts nothing; when the planning lock is held it answers
+ticket that already has a link (`ticket_linked`). It holds a per-ticket lock while it decides
+and launches, so a second call at the same moment answers `starting` and starts nothing. When a
+planner of the ticket is live it answers with that session and starts nothing; when the planning lock is held it answers
 `planning_lock_held` with the owner and starts nothing; it never waits or forces. Otherwise it
 runs `nogg session launch --role planning --planning-id ticket-<id> --description <kebab
 title> --bead <id>` (`ticket-<id>-r<N>` after an earlier planner ended without a link;

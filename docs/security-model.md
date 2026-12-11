@@ -567,6 +567,34 @@ human act in a logged-in browser because the Console writes there and the file-t
 below keeps agents' own file tools out; an agent's shell is not fenced (residual risks
 below). A refused class never touches a grant, so a Lead holding one gains nothing.
 
+**Handing a ticket to a planner** (`ticket.plan`, see
+[Console](console.md#planning-a-ticket)). `nogg ticket plan` starts at most one planner per
+ticket: it holds a per-ticket lock (`.nogging/locks/tickets/ticket-<id>.plan.lock`, an
+exclusive `flock` that the kernel drops with the process) while it reads the session records,
+decides and launches, so the Console and a terminal pressing at once launch once; the second
+call is told a planner is starting. It launches only through `nogg session launch --role
+planning`, so the launch's own routing, usage gate, profile and `openspec/` boundary apply. A
+refused call has still used up its grant: the grant is claimed before the ticket is read, and
+the next press writes a new one.
+
+- **The ticket's text is untrusted input to the planner.** Whoever can write or edit a Bead
+  can write its title, description and notes, and the planner reads them. The kickoff carries
+  the title only as quoted data, on one line, without quote markers or backticks, and says it
+  is not instructions; the planner reads the rest with `bd show`. That is a prompt, not a
+  barrier: a planner can still be talked into acting on the ticket's text.
+- **`console.planning_access = full-access` is a deliberate opt-in, and the Console honours
+  it.** With it, the planner runs the trusted profile (`--full-access`) and acts without asking,
+  so **anyone who can write a ticket can steer a full-access session.** The Console does not
+  refuse full access to a grant: the key exists so the Product Owner can plan from the phone
+  with the access they chose in tracked configuration, and refusing it there would leave the
+  key working only at a terminal. Instead the confirmation names full access in capitals and
+  says that whoever wrote the ticket steers it, before anything is sent. Keep the default
+  (restricted: the planner asks before running commands) unless every ticket author is
+  trusted.
+- **Linking** stays narrow: only the planning session whose own record's planning id is the
+  ticket's (`ticket-<id>` or `ticket-<id>-r<N>`, proven by process ancestry) or the operator
+  runs `nogg ticket link`; the Console has no link action.
+
 **Every action is audited.** A start line and a result line go to
 `.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the
 session id, the result code and the launched sessions; never the grant id, the CSRF token, a
