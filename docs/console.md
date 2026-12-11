@@ -19,7 +19,7 @@ Nogging through `nogg ticket` with a single-use grant (Actions). From a fresh in
    run `./scripts/nogg console login --bind <address>` and open that link on the phone
    (Network, Service).
 4. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
-   them, a ticket's
+   them and replays their history, a ticket's
    detail view hands it to a planner, releases its plan to Leads and shows their pull
    requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
    Planning a ticket, Releasing a plan, Results).
@@ -477,6 +477,31 @@ change, task, type, priority, creation and close time, the Beads it depends on a
 need it as links within the map, and a link to its ticket page. Escape or "Close" closes the panel.
 `#/graph/<id>` opens the map on that Bead's change with its panel. When Beads holds more than 5000
 Beads the page says how many it shows: the open ones first, then the newest.
+
+**History.** Above the map a timeline replays the graph from the day the first Bead was created to
+today: drag the slider, or press "A week back", "A week forward" or "Today". The date it shows is a
+day in UTC, and the map shows that day as it ended. On a past day only the Beads created by then are
+drawn, those closed by then are marked closed, an edge is drawn when both its ends are, and a
+change's card counts its open and closed Beads of that day. Beads keeps when a Bead was created and
+when it was closed, not each change of status in between, so on a past day a Bead shows as open
+from its creation until its closing, and only today shows its present status (in progress, blocked,
+deferred); the page says so under the timeline. No history field is added for this: the creation
+and close times already in `nogg api graph` are enough. Nothing moves while the timeline does: every
+card and Bead keeps the place the server gave it, and the view stays where you left it.
+
+**Filters.** "Show" chooses "Open only", "All" or one change. "Open only" is the default below 768
+CSS pixels, so a phone opens on open work, and "All" on a wider screen. One change opens that change
+into its Beads, and "Back to all changes" returns to the filter before it. When the day and the
+filter leave nothing to show, the page says so in words, for example "Nothing to show: no Bead was
+open on 2026-10-01." A Bead asked for by its address or by a link in a panel that the day or the
+filter hides is brought into view: the timeline goes to today, or the filter to "All" or to the
+Bead's change.
+
+**List view.** Under the map, the list view is the text alternative to the picture: one table of
+exactly the Beads the map shows, with the same filter and the same day, in the map's reading order.
+Each row gives the id (a link to the ticket page), the title, the change, the status on that day, the
+creation time and the close time (a dash until the Bead is closed by that day). Titles are shown as
+text, like every other string.
 
 The map is hand-written SVG built through the Console's one DOM helper, with the layout computed once
 by `nogg api graph`. A graph library (Cytoscape.js, sigma.js, d3, ELK.js, vis-network) would add a

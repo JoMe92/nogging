@@ -11,6 +11,12 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The Console's Graph page replays history: a timeline from the first Bead's day to today, with "A
+  week back", "A week forward" and "Today", shows the Beads created by that day and marks closed
+  those closed by then, without moving any node; it says that a past day shows a Bead as open between
+  its creation and its closing. A "Show" filter chooses "Open only" (the default on a phone), "All"
+  or one change, an empty result is said in words, and a list view under the map lists the same
+  Beads as text with their ticket links. No new API field. (SPEC-7796)
 - The Console has a Graph page (`#/graph`, after Roadmap): a 2D map of the whole Beads graph,
   drawn as SVG with no library. It opens on the changes as cards with their open and closed counts,
   opens a change into its Beads in a layered layout, pans, zooms and pinches, and every node is
