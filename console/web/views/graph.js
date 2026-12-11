@@ -1,18 +1,21 @@
-// The Graph page (console-flow-and-graph Decisions 7, 8, 10 and 11): a 2D map of the whole Beads
-// graph, drawn as SVG through dom.js at the positions `nogg api graph` computed, with no library. It
-// opens on the changes as clusters with their counts; a cluster opens into its Beads and "Back to all
-// changes" closes it. Pan by drag, zoom by wheel, pinch or the "+", "−" and "Fit" buttons. Every
-// cluster and Bead is focusable and named; Enter on a Bead opens its panel (a side panel, a sheet on
-// a phone) with its fields, its edges as links and its ticket link. `#/graph/<id>` opens on that Bead.
-// The page reads /api/v1/graph, which the server answers from one refresher, every 60 seconds while
-// it is open, and changes nothing.
+// The Graph page (console-flow-and-graph Decisions 7 to 11): a 2D map of the whole Beads graph, drawn
+// as SVG through dom.js at the positions `nogg api graph` computed, with no library. It opens on the
+// changes as clusters with their counts; a cluster opens into its Beads and "Back to all changes"
+// closes it. Pan by drag, zoom by wheel, pinch or the "+", "−" and "Fit" buttons. Every cluster and
+// Bead is focusable and named; Enter on a Bead opens its panel (a side panel, a sheet on a phone)
+// with its fields, its edges as links and its ticket link. `#/graph/<id>` opens on that Bead. A
+// timeline replays the history from the first Bead's day to today without moving anything, the
+// filter shows "Open only" (a phone's default), "All" or one change, and the list view under the map
+// lists the same Beads as text. The page reads /api/v1/graph, which the server answers from one
+// refresher, every 60 seconds while it is open, and changes nothing.
 import { registerView } from '../router.js';
 import { el, svg, clear } from '../dom.js';
-import { button, card, chip, emptyState, notice, pageHeading, time } from '../components.js';
+import { button, card, chip, emptyState, field, input, notice, pageHeading, select as selectNode, table, time } from '../components.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import {
-  DRAG_SLOP, POLL_MS, ZOOM_STEP, centreOn, clusterOf, countsText, fitBox, mapView, panBox, panelOf,
-  graphHref, pinchBox, shortText, toMap, viewBoxText, wheelFactor, zoomBox,
+  DRAG_SLOP, FILTER_ALL, POLL_MS, ZOOM_STEP, centreOn, clampDay, clusterOf, dayText, defaultFilter, emptyText, filterChoices,
+  fitBox, graphHref, historyOf, isChangeFilter, knownFilter, listRows, mapView, panBox, panelOf, pinchBox, shortText,
+  stepWeek, timelineOf, toMap, viewBoxText, wheelFactor, zoomBox,
 } from '../graph-model.js';
 
 const DEFAULT_VIEWPORT = Object.freeze({ width: 960, height: 600 });
@@ -33,17 +36,34 @@ const arrowDefs = () => svg('defs', null,
   svg('marker', { id: 'graph-arrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' },
     svg('path', { class: 'graph-arrow', d: 'M 0 0 L 10 5 L 0 10 z' })));
 
+/** The sentence under the timeline: what a past day can and cannot show. */
+export const HISTORY_NOTE = 'A Bead shows as open from its creation until it is closed: Beads keeps no other change of status, '
+  + 'so a past day shows each Bead as open or closed, and only today shows its present status.';
+
+/** A day as a `<time>` element. */
+const dayTime = (day) => el('time', { datetime: dayText(day) }, dayText(day));
+
 /**
  * One Graph page for the answers handed to show(); it reads nothing itself, so a test drives it
- * with the fake document.
- * @param {{viewport?: () => {width: number, height: number}, selected?: string | null}} [options]
+ * with the fake document and a fixed clock. `width` is the screen's width in CSS pixels, which picks
+ * the first filter.
+ * @param {{viewport?: () => {width: number, height: number}, selected?: string | null, width?: number,
+ *   now?: () => number}} [options]
  */
-export function createGraphPage({ viewport, selected = null } = {}) {
+export function createGraphPage({ viewport, selected = null, width, now = () => Date.now() } = {}) {
   let data = null;
   let openId = null;
   let selectedId = selected;
   let box = null;
   let view = null;
+  let line = null;      // the timeline of the answer: its first day and today
+  let day = null;       // the day shown, a UTC day number; null is today
+  let filter = defaultFilter(width);
+  let broad = filter;   // the last "Open only" or "All", where "Back to all changes" returns from a change
+  let history = null;
+  let choicesKey = null;
+  let listKey = null;
+  let filterControl = null;
   let shown = null;     // the answer last drawn, as text: an unchanged refresh redraws nothing
   const elements = new Map();
   const pointers = new Map();
@@ -71,8 +91,28 @@ export function createGraphPage({ viewport, selected = null } = {}) {
   }, arrowDefs(), edgeLayer, itemLayer);
   const panelSlot = el('div', { class: 'graph-panel-slot' });
   const body = el('div', { class: 'graph-body' }, el('div', { class: 'graph-map' }, map), panelSlot);
+
+  const slider = input({
+    type: 'range', class: 'graph-timeline', min: '0', max: '0', step: '1', value: '0',
+    on: { input: () => api.setDay(line.first + Number(slider.value)) },
+  });
+  const date = el('p', { class: 'graph-date' });
+  const steps = el('div', { class: 'graph-steps', role: 'group', 'aria-label': 'Timeline steps' },
+    button({ label: 'A week back', on: { click: () => api.setDay(stepWeek(line, day, -1)) } }),
+    button({ label: 'A week forward', on: { click: () => api.setDay(stepWeek(line, day, 1)) } }),
+    button({ label: 'Today', on: { click: () => api.setDay(null) } }));
+  const filterSlot = el('div', { class: 'graph-filter' });
+  const historyBar = el('div', { class: 'graph-history', role: 'group', 'aria-label': 'History and filter' },
+    field({ id: 'graph-timeline', label: 'Timeline', control: slider, hint: HISTORY_NOTE, class: 'graph-timeline-field' }),
+    el('div', { class: 'graph-when' }, date, steps),
+    filterSlot);
+  const empty = el('p', { class: 'graph-empty', role: 'status', hidden: true });
+  const listCount = el('p', { class: 'graph-list-count' });
+  const listSlot = el('div', { class: 'graph-list-slot' });
+  const list = el('section', { class: 'graph-list', 'aria-labelledby': 'graph-list-title' },
+    el('h2', { id: 'graph-list-title', class: 'graph-list-title' }, 'List view'), listCount, listSlot);
   const root = el('div', { class: 'graph' },
-    el('div', { class: 'graph-toolbar' }, back, where, controls), body);
+    historyBar, el('div', { class: 'graph-toolbar' }, back, where, controls), empty, body, list);
 
   const size = () => {
     const measured = viewport?.() ?? map.getBoundingClientRect?.();
@@ -129,8 +169,84 @@ export function createGraphPage({ viewport, selected = null } = {}) {
     if (outside) setBox(centreOn(box, item));
   }
 
+  /** The day and the filter held to what the answer knows; one change is always its cluster, opened. */
+  function settle() {
+    line = timelineOf(data, now());
+    day = clampDay(line, day);
+    if (knownFilter(data, filter) !== filter) filter = broad;
+    if (isChangeFilter(filter)) openId = filter;
+    history = historyOf(data, { day, filter });
+  }
+
+  /**
+   * Show a Bead the day or the filter hides: one change becomes the Bead's change (or the last broad
+   * filter), a Bead not yet created brings the timeline to today, and a closed one under "Open only"
+   * turns the filter to "All".
+   */
+  function widen(id) {
+    const cluster = clusterOf(data, id);
+    if (isChangeFilter(filter) && cluster !== filter) filter = knownFilter(data, cluster) === cluster ? cluster : broad;
+    settle();
+    if (!history.status.has(id)) day = null;
+    settle();
+    if (!history.shown.has(id)) {
+      filter = FILTER_ALL;
+      broad = FILTER_ALL;
+      settle();
+    }
+  }
+
+  function drawHistory() {
+    const today = day === null;
+    const shown = day ?? line.today;
+    slider.setAttribute('max', String(line.today - line.first));
+    slider.setAttribute('value', String(shown - line.first));
+    slider.value = String(shown - line.first);
+    slider.setAttribute('aria-valuetext', today ? `Today, ${dayText(shown)}` : dayText(shown));
+    clear(date);
+    date.append(today ? 'Showing today, ' : 'Showing ', dayTime(shown));
+    const choices = filterChoices(data);
+    const key = JSON.stringify(choices);
+    if (key !== choicesKey) {
+      choicesKey = key;
+      filterControl = selectNode({ options: choices, value: filter, on: { change: () => api.setFilter(filterControl.value) } });
+      clear(filterSlot);
+      filterSlot.appendChild(field({ id: 'graph-filter', label: 'Show', control: filterControl }));
+    }
+    filterControl.value = filter;
+  }
+
+  function drawList() {
+    const rows = listRows(data, history, openId);
+    const key = JSON.stringify([rows, day, filter, openId]);
+    if (key === listKey) return;
+    listKey = key;
+    clear(listSlot);
+    const when = day === null ? 'today' : `on ${dayText(day)}`;
+    listCount.textContent = `${rows.length} ${rows.length === 1 ? 'Bead' : 'Beads'} ${when}, as on the map.`;
+    if (rows.length === 0) {
+      listSlot.appendChild(el('p', { class: 'graph-none' }, empty.textContent));
+      return;
+    }
+    const at = now();
+    listSlot.appendChild(table({
+      caption: `The Beads the map shows ${when}`,
+      head: ['Id', 'Title', 'Change', 'Status', 'Created', 'Closed'],
+      rowHeader: true,
+      rows: rows.map((row) => [
+        el('a', { href: row.href }, row.id),
+        row.title,
+        row.change,
+        chip({ kind: 'status', value: row.status, text: row.statusText }),
+        row.created ? time(row.created, { nowMs: at }) : '—',
+        row.closed ? time(row.closed, { nowMs: at }) : '—',
+      ]),
+    }));
+  }
+
   function draw() {
-    view = mapView(data, openId);
+    settle();
+    view = mapView(data, openId, history);
     openId = view.cluster?.id ?? null;
     elements.clear();
     clear(edgeLayer);
@@ -149,8 +265,17 @@ export function createGraphPage({ viewport, selected = null } = {}) {
       where.textContent = `All changes · ${view.items.length} ${view.items.length === 1 ? 'group' : 'groups'}`;
     } else {
       back.removeAttribute('hidden');
-      where.textContent = `${view.cluster.label} · ${countsText(view.cluster)}`;
+      where.textContent = `${view.cluster.label} · ${view.counts}`;
     }
+    if (view.items.length) {
+      empty.textContent = '';
+      empty.setAttribute('hidden', '');
+    } else {
+      empty.textContent = emptyText({ filter, day, cluster: view.cluster?.label ?? null });
+      empty.removeAttribute('hidden');
+    }
+    drawHistory();
+    drawList();
     drawPanel(false);
   }
 
@@ -159,7 +284,7 @@ export function createGraphPage({ viewport, selected = null } = {}) {
    * focus and the scroll inside it; a changed one that held the focus gives it to its heading.
    */
   function drawPanel(focus) {
-    const panel = selectedId && data && view?.mode === 'beads' ? panelOf(data, selectedId) : null;
+    const panel = selectedId && data && view?.mode === 'beads' && history.shown.has(selectedId) ? panelOf(data, selectedId, history) : null;
     const key = panel ? JSON.stringify(panel) : null;
     if (key !== null && key === panelKey) {
       if (focus) focusOn(panelHeading);
@@ -292,7 +417,10 @@ export function createGraphPage({ viewport, selected = null } = {}) {
       const first = data === null;
       data = next;
       if (selectedId && !clusterOf(data, selectedId)) selectedId = null;
-      if (first && selectedId) openId = clusterOf(data, selectedId);
+      if (first && selectedId) {
+        widen(selectedId);
+        openId = clusterOf(data, selectedId);
+      }
       const before = openId;
       draw();
       if (first || openId !== before || !box) {
@@ -304,6 +432,7 @@ export function createGraphPage({ viewport, selected = null } = {}) {
     },
     /** Open one cluster into its Beads. */
     open(id) {
+      if (isChangeFilter(filter) && id !== filter) filter = broad;
       openId = id;
       selectedId = null;
       draw();
@@ -314,6 +443,7 @@ export function createGraphPage({ viewport, selected = null } = {}) {
     /** Back to all changes, the cluster that was open focused. */
     back() {
       const was = openId;
+      if (isChangeFilter(filter)) filter = broad;
       openId = null;
       selectedId = null;
       draw();
@@ -323,8 +453,9 @@ export function createGraphPage({ viewport, selected = null } = {}) {
     },
     /** Select one Bead: its panel opens (and takes the focus when asked). */
     select(id, { focusPanel = false } = {}) {
+      if (!data || !clusterOf(data, id)) return;
+      widen(id);
       const cluster = clusterOf(data, id);
-      if (!cluster) return;
       const moved = cluster !== openId;
       openId = cluster;
       selectedId = id;
@@ -341,9 +472,34 @@ export function createGraphPage({ viewport, selected = null } = {}) {
       setAddress('#/graph');
       if (was && elements.has(was)) focusOn(elements.get(was));
     },
+    /** Show one day of the history (null is today); nothing moves. */
+    setDay(next) {
+      if (!data) return;
+      day = clampDay(line, next);
+      draw();
+    },
+    /**
+     * Filter by "Open only", "All" or one change. One change opens its cluster; leaving it for a
+     * broad filter goes back to all changes; between the broad ones the open cluster stays.
+     */
+    setFilter(next) {
+      if (!data) return;
+      const was = filter;
+      const before = openId;
+      filter = knownFilter(data, next);
+      if (!isChangeFilter(filter)) broad = filter;
+      if (isChangeFilter(filter)) openId = filter;
+      else if (isChangeFilter(was)) openId = null;
+      if (openId !== before && selectedId && clusterOf(data, selectedId) !== openId) selectedId = null;
+      draw();
+      if (openId !== before) {
+        setAddress(selectedId ? graphHref(selectedId) : '#/graph');
+        setBox(fitBox(view.frame, size()));
+      }
+    },
     zoom(factor) { if (box) setBox(zoomBox(box, factor)); },
     fit() { if (view) setBox(fitBox(view.frame, size())); },
-    state: () => ({ open: openId, selected: selectedId, box, view }),
+    state: () => ({ open: openId, selected: selectedId, box, view, day, filter, history }),
     element: (id) => elements.get(id) ?? null,
   };
   return api;
@@ -367,7 +523,7 @@ registerView('graph', {
   render(container, params) {
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
     const notes = el('div', { class: 'graph-notes' });
-    const page = createGraphPage({ selected: params?.node ?? null });
+    const page = createGraphPage({ selected: params?.node ?? null, width: globalThis.innerWidth });
     page.root.setAttribute('hidden', '');
     container.append(pageHeading('Graph'), status, notes, page.root);
     let closed = false;

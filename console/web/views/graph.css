@@ -1,6 +1,20 @@
 /* The Graph: layout only. The map is SVG; its colours come from the design tokens by class (the
    status of a Bead, the kind of a cluster, the type of an edge). The panel is a card beside the map
-   on a wide screen and a sheet at the bottom on a phone. */
+   on a wide screen and a sheet at the bottom on a phone. The timeline, its steps and the filter sit
+   above the map, the list view below it. */
+
+.graph-history {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-items: end; margin: 0 0 var(--space-3);
+}
+.graph-timeline.ds-control, .graph-timeline.ds-control:hover { padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.graph-when { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.graph-date { flex: 1 1 10rem; margin: 0; font-weight: var(--weight-medium); }
+.graph-steps { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.graph-empty { margin: 0 0 var(--space-3); }
+.graph-empty[hidden] { display: none; }
+.graph-list { margin: var(--space-4) 0 0; }
+.graph-list-title { margin: 0 0 var(--space-1); }
+.graph-list-count { margin: 0 0 var(--space-2); color: var(--text-2); }
 
 .graph-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
 .graph-where { flex: 1 1 12rem; margin: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
@@ -50,6 +64,8 @@
 .graph-edge-type, .graph-none { color: var(--text-2); }
 
 @media (min-width: 768px) {
+  .graph-history { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .graph-history .graph-when { grid-column: 1 / -1; grid-row: 2; }
   .graph-has-panel { grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); }
 }
 
