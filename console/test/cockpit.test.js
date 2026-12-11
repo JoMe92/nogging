@@ -41,18 +41,18 @@ test('The Overview keeps its content', () => {
 });
 
 test('An unknown sub-page is not found', () => {
-  for (const hash of ['#/cockpit/unknown', '#/cockpit/today', '#/cockpit/usage', '#/cockpit/nothing', '#/cockpit/', '#/cockpit/a/b', '#/cockpit/%3Cimg%3E', '#/cockpit/..']) {
+  for (const hash of ['#/cockpit/unknown', '#/cockpit/today', '#/cockpit/stats', '#/cockpit/nothing', '#/cockpit/', '#/cockpit/a/b', '#/cockpit/%3Cimg%3E', '#/cockpit/..']) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);
   }
 });
 
 test('The submenu lists only the landed sub-pages and marks the open one', () => {
-  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.label), ['Today', 'Delivery', 'Discoveries', 'Release']);
+  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.label), ['Today', 'Delivery', 'Discoveries', 'Usage', 'Release']);
   const menu = cockpitMenu('today');
   const links = findAll(menu, (n) => n.tag === 'a');
-  assert.deepEqual(links.map(textOf), ['Today', 'Delivery', 'Discoveries', 'Release']);
-  assert.deepEqual(links.map((link) => link.getAttribute('href')), ['#/cockpit', '#/cockpit/delivery', '#/cockpit/discoveries', '#/cockpit/release']);
-  assert.deepEqual(links.map((link) => link.getAttribute('aria-current')), ['page', null, null, null]);
+  assert.deepEqual(links.map(textOf), ['Today', 'Delivery', 'Discoveries', 'Usage', 'Release']);
+  assert.deepEqual(links.map((link) => link.getAttribute('href')), ['#/cockpit', '#/cockpit/delivery', '#/cockpit/discoveries', '#/cockpit/usage', '#/cockpit/release']);
+  assert.deepEqual(links.map((link) => link.getAttribute('aria-current')), ['page', null, null, null, null]);
   assert.ok(hasClass(menu, 'ds-tabs'), 'it is the shared submenu component');
   for (const entry of COCKPIT_PAGES) assert.equal(parseRoute(entry.href).view, 'cockpit', entry.href);
 });

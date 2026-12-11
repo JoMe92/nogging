@@ -327,6 +327,34 @@ the cap never hides them. An item has:
 is one); the list is then empty and the counts are 0, so read the section before the counts. No item
 carries an owner, an author, an assignee, an e-mail address or a token.
 
+## usage
+
+`nogg api usage` reports quota windows and tokens for the Cockpit's "Usage" page. It reads local files
+and the local token store only: it runs no provider probe (Pi's Z.ai request is never made and `agy` is
+never started), no `git fetch` and no agent, changes nothing, and finishes within a few seconds. Schema
+`schemas/console-api/v1/usage.schema.json`, example `schemas/console-api/v1/examples/usage.json`.
+
+`quota.harnesses` has one entry per harness (`claude`, `codex`, `pi`, `antigravity`, in that order):
+
+- `state`: `ok` (at least one window is known), `stale` (a reading exists but is too old to state a
+  share), `unknown` (no usable reading; the reason is on each window), `not_sampled` (Pi or Antigravity
+  with no reading at all) or `unavailable` (its reader failed, with `error: "source_error"`; the others
+  still answer);
+- `windows`: the `short` (5-hour) and `weekly` windows, each with `state` (`known`, `stale`,
+  `unknown`), `used_percent` (a number, **null unless known**, so unknown is never zero), `resets_at`,
+  `observed_at`, `age_seconds`, `stale` (a known Codex window whose reading is older than its freshness
+  limit), `reason` and `hint`;
+- `age_seconds`: the age of the newest reading, or `null`;
+- `command`: the terminal command that samples or installs the reading, or `null`.
+
+`tokens` is `{"state": "ok", "today", "week", "top_beads"}` or `{"state": "unavailable", "error":
+"store_absent" | "source_error"}`. `today` (the current UTC day) and `week` (the last 7 UTC days, today
+included) each have `from`, `to`, a `total`, and `runtimes`, each with its `models`; a figure has
+`input_tokens`, `output_tokens`, `cache_read_tokens` and `total_tokens` (input plus output), and
+`partial: true` when a counter was not reported, which makes the total a floor. `top_beads` lists up to
+ten Beads by total tokens in the 7 days. There is no currency amount anywhere, and no owner, author or
+token in the answer.
+
 ## release
 
 `nogg api release` reports the facts of a release checklist (the Cockpit's "Release" page) and

@@ -9,6 +9,7 @@ import actions from './actions.js';
 import tickets from './tickets.js';
 import roadmap from './roadmap.js';
 import attention from './attention.js';
+import usage from './usage.js';
 import delivery from './delivery.js';
 import discoveries from './discoveries.js';
 import release from './release.js';
@@ -16,4 +17,4 @@ import ticket from './ticket.js';
 import evidence from './evidence.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, csrf, actions, tickets, roadmap, attention, delivery, discoveries, release, ticket, evidence, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, release, ticket, evidence, staticFiles]);

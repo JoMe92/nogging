@@ -193,6 +193,29 @@ checks still answer. Changelog lines are shown as text. The page asks the Consol
 while it is open, and the Console reads `nogg api release` at most that often from one refresher
 shared by every browser; CI and sync come from the same cache as the Delivery page.
 
+### Usage
+
+**Usage** (`#/cockpit/usage`) answers "how much of my quota is used, and where do the tokens go?".
+It is a part of the Cockpit and has its own entry in the submenu. It shows:
+
+- **Quota windows**, one card per harness (Claude, Codex, Pi, Antigravity): the 5-hour and the weekly
+  window as a bar with the provider's own used share, the time until it resets and how long ago the
+  reading was taken. A window the Console cannot state is said in words: *Unknown* (with the reason
+  and the hint, for example how to install the Claude statusline capture) or *Stale* (a reading
+  exists but is too old to give a share, so its age is shown). Neither ever shows as 0 %.
+  A harness with no reading at all that would need a probe (Pi, Antigravity) is *Not sampled*, with
+  the terminal command that samples it (`nogg usage --agent pi`, `nogg usage --agent antigravity`).
+- **Tokens**, for the current UTC day and the last 7 UTC days, per runtime and model, and the ten
+  Beads with the most tokens in the 7 days, each linked to its ticket page. A plus after a figure
+  means the total is at least that, because a counter was not reported.
+
+The page never asks a provider: `nogg api usage` reads the normalized observation of
+`nogg usage --agent <name> --json` from local files only, with no Z.ai request and no `agy` process,
+and reads the token store of `nogg token-usage report`. It shows tokens and the provider's shares,
+never a currency amount. It reads every 60 seconds while open, from one refresher shared by every
+browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
+in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
+
 ## Overview
 
 The overview (`#/overview`) lists every agent in groups: Orchestrator, Planning, Execution (specialists nested
