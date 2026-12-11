@@ -8,7 +8,9 @@ however it dies, so nothing goes stale. Python descriptors are close-on-exec, so
 a stray daemon started by a test cannot keep a slot.
 
 A limit is load management, not a safety boundary: when the directory cannot be
-used the caller runs without a slot and says so.
+used the caller runs without a slot and says so. Waiters queue in arrival order
+(a ticket per waiter, locked the same way), so a waiting run can say where it
+stands and an early waiter is not overtaken.
 """
 from __future__ import annotations
 
@@ -23,6 +25,12 @@ STAGE_RE = re.compile(r"[a-z0-9-]{1,32}")
 # A test keeps real slots out of its fixtures, and may only shorten the poll.
 ROOT_OVERRIDE = "NOGG_TEST_SLOT_ROOT"
 POLL_OVERRIDE = "NOGG_TEST_SLOT_POLL_SECONDS"
+
+
+# Words that only wrap the command `run-quiet` runs; the one after them is the command.
+WRAPPERS = {"env", "nice", "ionice", "time", "timeout", "command", "exec", "stdbuf"}
+PACKAGE_MANAGERS = {"npm", "pnpm", "yarn", "bun"}
+ENV_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 class SlotsUnusable(Exception):
@@ -113,22 +121,168 @@ def holders(root, count):
     return stages
 
 
+QUEUE = "queue"
+
+
+def _queue_dir(root):
+    path = f"{root}/{QUEUE}"
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise SlotsUnusable(f"cannot create {path}: {exc.strerror}") from exc
+    return path
+
+
+def join_queue(root, now_ns=time.time_ns):
+    """`(fd, ticket)`: a place in the wait queue, held as an exclusive `flock` on
+    the ticket file until `leave_queue` or this process's exit. The file is
+    locked before it is renamed into view, so a visible ticket nobody holds
+    belongs to a dead waiter and any reader may remove it."""
+    queue = _queue_dir(root)
+    ticket = f"{now_ns():020d}.{os.getpid()}"
+    hidden = f"{queue}/.{ticket}"
+    try:
+        fd = os.open(hidden, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise SlotsUnusable(f"cannot queue in {queue}: {exc.strerror}") from exc
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.rename(hidden, f"{queue}/{ticket}")
+    except OSError as exc:
+        os.close(fd)
+        try:
+            os.unlink(hidden)
+        except OSError:
+            pass
+        raise SlotsUnusable(f"cannot queue in {queue}: {exc.strerror}") from exc
+    return fd, ticket
+
+
+def leave_queue(root, fd, ticket):
+    try:
+        os.unlink(f"{root}/{QUEUE}/{ticket}")
+    except OSError:
+        pass
+    os.close(fd)
+
+
+def _alive(path):
+    """True while a waiter holds the ticket at `path`; a dead one's ticket is removed."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return True
+    except OSError:
+        os.close(fd)
+        return False
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    os.close(fd)
+    return False
+
+
+def position(root, ticket):
+    """This ticket's place among the live waiters, 1 for the first in line."""
+    queue = f"{root}/{QUEUE}"
+    try:
+        names = sorted(name for name in os.listdir(queue) if not name.startswith("."))
+    except OSError:
+        return 1
+    ahead = sum(1 for name in names if name < ticket and _alive(f"{queue}/{name}"))
+    return ahead + 1
+
+
+def jobs_per_slot(cores, count):
+    """The test width of one slot's run: the cores split evenly, at least one."""
+    return max(1, (cores or 1) // max(1, count))
+
+
 def acquire(root, count, stage, wait_seconds, on_wait=None, poll=POLL_SECONDS,
             clock=time.monotonic, sleep=time.sleep):
-    """`(fd, waited_seconds)`, with fd None when the wait ran out. `on_wait` runs
-    once, when the wait starts. Raises SlotsUnusable when the slots cannot be used."""
+    """`(fd, waited_seconds)`, with fd None when the wait ran out. Waiters take
+    slots in the order they came: a run tries for a slot only while its place in
+    the queue is within the free slots. `on_wait(holders, position)` runs once,
+    when the wait starts. Raises SlotsUnusable when the slots cannot be used."""
     prepare(root)
     start = clock()
-    fd = try_acquire(root, count, stage)
-    if fd is not None:
-        return fd, 0.0
-    if on_wait:
-        on_wait(holders(root, count))
-    while True:
-        remaining = wait_seconds - (clock() - start)
-        if remaining <= 0:
-            return None, clock() - start
-        sleep(min(poll, remaining))
-        fd = try_acquire(root, count, stage)
-        if fd is not None:
-            return fd, clock() - start
+    queue_fd, ticket = join_queue(root)
+    try:
+        waiting = False
+        while True:
+            place = position(root, ticket)
+            held = holders(root, count)
+            if place <= count - len(held):
+                fd = try_acquire(root, count, stage)
+                if fd is not None:
+                    return fd, (clock() - start) if waiting else 0.0
+                held = holders(root, count)
+            if not waiting:
+                waiting = True
+                if on_wait:
+                    on_wait(held, place)
+            remaining = wait_seconds - (clock() - start)
+            if remaining <= 0:
+                return None, clock() - start
+            sleep(min(poll, remaining))
+    finally:
+        leave_queue(root, queue_fd, ticket)
+
+
+def _command_words(argv):
+    """The argv after leading environment assignments and wrappers (`env`,
+    `nice -n 10`, `timeout 600`, ...): the command and its arguments."""
+    words = list(argv)
+    while words:
+        word = os.path.basename(words[0])
+        if ENV_ASSIGNMENT_RE.match(words[0]) or word.startswith("-"):
+            words.pop(0)
+        elif word in WRAPPERS:
+            words.pop(0)
+            # an option value or a duration that belongs to the wrapper
+            while words and (words[0].startswith("-") or ENV_ASSIGNMENT_RE.match(words[0])
+                             or re.fullmatch(r"[0-9.]+[smhd]?", words[0])):
+                words.pop(0)
+        else:
+            break
+    return words
+
+
+def suite_command(argv):
+    """True when `argv` runs a test suite or a build that `run-quiet` should run
+    under a slot: `scripts/test` or `scripts/test-changed`, a `*.test.sh` or
+    `*_test.py`, `pytest`, `make test|check|build`, `node --test`, a package
+    manager's `test` or `build`, `cargo`/`go` `test|build`. A `nogg test` call is
+    no suite here: it takes its own slot."""
+    words = _command_words(argv)
+    if not words:
+        return False
+    head, rest = os.path.basename(words[0]), words[1:]
+    if head in ("bash", "sh") or re.fullmatch(r"python[0-9.]*", head):
+        if rest[:2] == ["-m", "pytest"]:
+            return True
+        while rest and rest[0].startswith("-"):
+            rest = rest[1:]
+        return bool(rest) and suite_command(rest)
+    if head in ("test", "test-changed") and os.path.basename(os.path.dirname(words[0])) == "scripts":
+        return True
+    if head.endswith(".test.sh") or head.endswith("_test.py") or head == "pytest":
+        return True
+    if head == "make":
+        return any(word in ("test", "check", "build") for word in rest)
+    if head == "node":
+        return "--test" in rest
+    if head in PACKAGE_MANAGERS:
+        words = rest[1:] if rest[:1] == ["run"] else rest
+        return bool(words) and words[0] in ("test", "build")
+    if head in ("cargo", "go"):
+        return bool(rest) and rest[0] in ("test", "build")
+    return False
