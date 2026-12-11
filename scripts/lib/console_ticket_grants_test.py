@@ -156,6 +156,32 @@ class GateTest(unittest.TestCase):
                 claim=lambda: self.fail("claimed")))
         self.refused("usage", lambda: grants.check_gate("settings", "operator", ticket="SPEC-ab12"))
 
+    def test_the_orchestrator_cannot_reorder_the_roadmap(self):
+        # console-flow-and-graph Decision 6: refused even with a grant, and the grant is never touched.
+        error = self.refused("not_allowed", lambda: grants.check_gate(
+            "roadmap", "orchestrator", ticket=None, record={"role": "orchestrator"}, grant_id=GRANT,
+            claim=lambda: self.fail("claimed")))
+        self.assertEqual(error.document()["class"], "orchestrator")
+
+    def test_a_lead_cannot_reorder_the_roadmap(self):
+        for record in ({"role": "lead"}, {"role": "planning", "planning_id": "ticket-spec-ab12"}, {"role": "specialist:architect"}):
+            error = self.refused("not_allowed", lambda: grants.check_gate(
+                "roadmap", "session", ticket=None, record=record, grant_id=GRANT, claim=lambda: self.fail("claimed")))
+            self.assertEqual(error.document()["class"], "session")
+
+    def test_roadmap_follows_the_gate_rows(self):
+        self.assertEqual(grants.check_gate("roadmap", "operator", ticket=None), "operator")
+        claimed = []
+        self.assertEqual(grants.check_gate("roadmap", "unknown", ticket=None, grant_id=GRANT,
+                                           claim=lambda: claimed.append(1)), "grant")
+        self.assertEqual(claimed, [1])
+        self.assertEqual(self.refused("not_allowed", lambda: grants.check_gate("roadmap", "unknown", ticket=None))
+                         .document()["class"], "unknown")
+        for klass in (None, "root"):
+            self.refused("not_allowed", lambda: grants.check_gate(
+                "roadmap", klass, ticket=None, grant_id=GRANT, claim=lambda: self.fail("claimed")))
+        self.refused("usage", lambda: grants.check_gate("roadmap", "operator", ticket="SPEC-ab12"))
+
     def test_a_malformed_ticket_id_is_refused_before_the_class(self):
         for ticket in ("../x", "", "x" * 65, "a b"):
             self.refused("unknown_ticket", lambda: grants.check_gate("plan", "operator", ticket=ticket))
@@ -275,6 +301,26 @@ class GrantTest(unittest.TestCase):
         with self.assertRaises(grants.GateRefused) as caught:
             grants.bind_params({"params": params}, {"model": "gpt-6-other"})
         self.assertEqual(caught.exception.code, "bad_grant")
+
+    def test_the_grants_fields_bind_the_roadmap_move(self):
+        params = {"change": "board-filters", "placement": "join", "step": 2, "version": 7}
+        self.dir.write(action="ticket.roadmap", ticket=None, params=params)
+        doc = self.dir.claim(action="ticket.roadmap", ticket=None)
+        self.assertEqual(doc["params"], params)
+        # The command line may repeat a field only with the grant's value; it cannot name another move.
+        self.assertEqual(grants.bind_params(doc, {}), params)
+        self.assertEqual(grants.bind_params(doc, {"change": "board-filters", "placement": "join", "step": "2", "version": "7"}), params)
+        for given in ({"change": "other"}, {"placement": "before"}, {"step": "3"}, {"version": "8"}, {"ticket": "SPEC-ab12"}):
+            with self.assertRaises(grants.GateRefused, msg=given) as caught:
+                grants.bind_params(doc, given)
+            self.assertEqual(caught.exception.code, "bad_grant")
+        # A grant made for another action, for a ticket, with a foreign field or without every field is refused.
+        for action, ticket, fields in (("ticket.order", None, params), ("ticket.roadmap", "SPEC-ab12", params),
+                                       ("ticket.roadmap", None, {**params, "key": "k" * 36}),
+                                       ("ticket.roadmap", None, {"change": "x", "placement": "join", "step": 1})):
+            self.dir.write(action=action, ticket=ticket, params=fields)
+            self.refused(lambda: self.dir.claim(action="ticket.roadmap", ticket=None))
+            self.assertEqual(self.dir.leftovers(), [], "a refused grant is gone as well")
 
     def test_a_grant_over_32_kib_is_refused(self):
         self.dir.write(action="ticket.create", ticket=None, params={"title": "t", "description": "x" * (32 * 1024)})

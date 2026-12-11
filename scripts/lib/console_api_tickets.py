@@ -754,6 +754,21 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
             "order": _order(beads, open_changes, src)}
 
 
+def open_change_names(src: Sources, beads: Any) -> list[str]:
+    """The changes the Roadmap shows as open, by the rule of `roadmap_data`: a change directory whose
+    task Beads are not all closed. `nogg ticket roadmap` checks a move against these, read at that
+    moment (design Decision 4)."""
+    graph = build_graph(beads, [])
+    names = []
+    for item in src.changes():
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
+            continue
+        entry = change_entry(item, graph, src, with_tasks=False, frontier=False)
+        if entry["state"] == "open":
+            names.append(entry["name"])
+    return names
+
+
 def _order(beads: list, open_changes: list[str], src: Sources) -> dict[str, Any]:
     """The `order` of the roadmap (design Decision 3); reasons pass the same redaction as every text."""
     return order_section(beads, open_changes, lambda text: line(text, src, 200) or "")
