@@ -98,9 +98,21 @@ leaves its reason in the record.
 
 Stages in `testing.heavy_stages` hold one of `testing.max_parallel_heavy` slots for
 the whole run, across every repository and worktree of that user on the host. A run
-with no free slot prints one line and waits for up to `testing.slot_wait_seconds`,
-then exits 75 and names what holds the slots. A direct call of `scripts/test` takes
-no slot.
+with no free slot prints one line, `waiting for a test slot (position k), held by
+…`, and waits for up to `testing.slot_wait_seconds`, then exits 75 and names what
+holds the slots. Waiters take slots in the order they came. A direct call of
+`scripts/test` takes no slot; `nogg run-quiet` takes one when it wraps a suite or a
+build (`scripts/test`, a `*.test.sh`, `pytest`, `make test|check|build`, a package
+manager's `test` or `build`, `cargo` or `go` `test|build`), and a run started under
+one that already holds a slot takes none.
+
+A run that holds a slot gives its tests `NOGG_TEST_JOBS` = cores ÷
+`max_parallel_heavy` (at least 1) unless the caller set it, so two runs on a
+four-core host take two cores each instead of four each, and runs them at `nice`
+10, so the Console and `nogg api` stay responsive. Those service reads are never
+gated. To share a small delivery host among several Leads, list every stage:
+`"heavy_stages": ["changed", "commit", "bead", "full"]`, as the Nogging repository
+does.
 
 The slots are `flock` files under `/tmp/nogg-test-slots-<uid>/`. The kernel frees one
 when its holder exits, however it exits, so nothing goes stale and nothing needs
@@ -244,7 +256,7 @@ To stop using it, disable the timer, then remove the worktree with `git worktree
 | --- | --- |
 | the stage's own | the stage ran; 0 also for a skipped stage |
 | 2 | a usage error |
-| 75 | no heavy slot came free in time |
+| 75 | no test slot came free in time |
 | 77 | refused: the full-suite lock, a claimed trigger, or a deny rule |
 
 See [Configuration](https://jome92.github.io/nogging/configuration/#testing) for every key of the `testing` block.

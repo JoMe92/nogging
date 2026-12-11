@@ -27,7 +27,7 @@ has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
 count() { if [[ -z "$1" ]]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
 
-for unit in testing_stages_test.py testing_runs_test.py; do
+for unit in testing_stages_test.py testing_runs_test.py testing_slots_test.py; do
   if [[ -f "$here/lib/$unit" ]]; then
     python3 "$here/lib/$unit" >"$work/unit.out" 2>&1 && ok "$unit" || { bad "$unit"; cat "$work/unit.out"; }
   fi
@@ -126,6 +126,61 @@ run "$repo" changed
 check "a green run over budget exits 0" test "$rc" -eq 0
 check "and prints the budget line" has "$out" "(testing.budgets.changed)"
 check "and records it" test "$(last "$repo" 'r["over_budget"]')" = True
+
+# --- the test slots ----------------------------------------------------------------
+# A holder process takes both slots, as two `bead` runs elsewhere on the host would.
+hold_slots() { # <ready file>: in the background; sets holder
+  python3 - "$here/lib" "$NOGG_TEST_SLOT_ROOT" "$1" <<'PY' &
+import os, sys, time
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import testing_slots as s
+s.prepare(sys.argv[2])
+fds = [s.try_acquire(sys.argv[2], 2, "bead") for _ in range(2)]
+open(sys.argv[3], "w").write("ready" if all(f is not None for f in fds) else "busy")
+time.sleep(60)
+PY
+  holder=$!
+  for _ in $(seq 100); do [[ -s $1 ]] && break; sleep 0.05; done
+}
+repo="$work/slots-repo"
+make_repo "$repo" '{"stages": {"changed": "./record {test_files}"}, "heavy_stages": ["changed"], "slot_wait_seconds": 1}'
+cat >"$repo/record" <<'SH'
+#!/usr/bin/env bash
+printf 'jobs=%s held=%s\n' "${NOGG_TEST_JOBS-}" "${NOGG_TEST_SLOT_HELD-}" >>args.log
+SH
+mkdir -p "$repo/scripts" && cp "$repo/record" "$repo/scripts/test"
+: >"$repo/a.test.sh"
+cores=$(python3 -c 'import os; print(max(1, (os.cpu_count() or 1) // 2))')
+run "$repo" changed
+check "a gated stage passes when a slot is free" test "$rc" -eq 0
+check "its tests run with NOGG_TEST_JOBS = cores / slots, marked as holding a slot" \
+  test "$(cat "$repo/args.log")" = "jobs=$cores held=1"
+rm "$repo/args.log"
+rc=0; out=$(NOGG_TEST_JOBS=3 NOGGING_ROOT="$repo" "$nogg" test changed 2>&1) || rc=$?
+check "a width the caller set is kept" test "$(cat "$repo/args.log")" = "jobs=3 held=1"
+rm "$repo/args.log"
+
+hold_slots "$work/ready"
+check "the holder took both slots" test "$(cat "$work/ready")" = ready
+run "$repo" changed
+check "with no free slot the stage exits 75 once the wait runs out" test "$rc" -eq 75
+check "it prints one waiting line with its place in the queue" \
+  test "$(grep -c 'waiting for a test slot (position 1), held by bead, bead; up to 1 s' <<<"$out")" -eq 1
+check "and says why it gave up" has "$out" "no test slot after 1 s (testing.slot_wait_seconds), held by bead, bead"
+check "and nothing ran" test ! -e "$repo/args.log"
+check "the refusal is recorded" test "$(last "$repo" 'r["status"], r["exit"]')" = "('refused', 75)"
+rc=0; out=$(NOGGING_ROOT="$repo" "$nogg" run-quiet -- ./scripts/test 2>&1) || rc=$?
+check "run-quiet of a suite waits for a slot too" test "$rc" -eq 75
+check "and says so" has "$out" "waiting for a test slot (position 1)"
+rc=0; out=$(NOGGING_ROOT="$repo" "$nogg" run-quiet -- true 2>&1) || rc=$?
+check "run-quiet of anything else is never gated" test "$rc" -eq 0
+kill -KILL "$holder"; wait "$holder" 2>/dev/null || true
+run "$repo" changed
+check "a killed holder's slots are free again with no cleanup" test "$rc" -eq 0
+rm "$repo/args.log"
+rc=0; out=$(cd "$repo" && NOGGING_ROOT="$repo" "$nogg" run-quiet -- ./scripts/test 2>&1) || rc=$?
+check "run-quiet of a suite takes a slot and sets the width" test "$(cat "$repo/args.log")" = "jobs=$cores held=1"
+check "a waiter's queue ticket does not outlive it" test -z "$(ls -A "$NOGG_TEST_SLOT_ROOT/queue")"
 
 if [[ $fail -ne 0 ]]; then
   echo "nogg test checks failed" >&2

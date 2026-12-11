@@ -13540,7 +13540,7 @@ def run_quiet_shown(argv):
         arg = SECRET_VALUE_RE.sub(lambda m: (m.group(1) + " ***") if m.group(1) else "***", arg)
         shown.append(arg)
     return shlex.join(shown)
-def run_quiet(command, log=None, tail=40):
+def run_quiet(command, log=None, tail=40, nice=0):
     """Run `command` (an argv list; no shell) blocking, with stdin from
     /dev/null and stdout+stderr merged into a log file. Print exactly one
     summary line, plus the last `tail` log lines on failure, and return the
@@ -13548,7 +13548,8 @@ def run_quiet(command, log=None, tail=40):
     127 for a command that is not found and 126 for one that cannot start.
     SIGINT/SIGTERM are forwarded to the command, and the summary still
     printed once it exits. A passing run's default log is removed; a `--log`
-    file and every failing run's log are kept."""
+    file and every failing run's log are kept. A positive `nice` lowers the
+    command's priority by that much, so a test run yields to service reads."""
     shown = run_quiet_shown(command)
     if log:
         path = Path(os.path.abspath(os.path.expanduser(log)))
@@ -13579,7 +13580,8 @@ def run_quiet(command, log=None, tail=40):
         with os.fdopen(fd, "wb") as out:
             try:
                 child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out,
-                                         stderr=subprocess.STDOUT)
+                                         stderr=subprocess.STDOUT,
+                                         preexec_fn=(lambda: os.nice(nice)) if nice > 0 else None)
             except OSError as exc:
                 missing = isinstance(exc, FileNotFoundError)
                 reason = "command not found" if missing else (exc.strerror or str(exc))
@@ -13837,23 +13839,43 @@ def test_bead(explicit, rec, settings, runs):
         return explicit or rec["bead_id"]
     subjects = test_git("log", "--format=%s", "-n", "200", f"origin/{settings['ci']['branch']}..HEAD")
     return runs.bead_from_subjects(subjects.splitlines()) if subjects else None
-def test_slot(slots, settings, stage, finish):
-    """Take a heavy slot for this run: (descriptor, seconds waited). It stays held
-    until this process exits, however it exits. No slot in time ends the run."""
+TEST_SLOT_HELD = "NOGG_TEST_SLOT_HELD"   # set for the children of a run that holds a slot
+TEST_NICE = 10
+def test_slot(slots, settings, stage, refused):
+    """Take a test slot for this run: (descriptor, seconds waited). It stays held
+    until this process exits, however it exits. The run's tests get
+    NOGG_TEST_JOBS = cores / slots unless the caller set it. No slot in time calls
+    `refused(seconds waited)`, which ends the run. A run inside one that already
+    holds a slot takes none, so a nested call never waits on its own parent."""
+    if os.environ.get(TEST_SLOT_HELD):
+        return None, 0.0
     root, count = slots.slot_root(), settings["max_parallel_heavy"]
     wait = settings["slot_wait_seconds"]
-    def waiting(held):
-        print(f"waiting for a heavy test slot, held by {', '.join(held) or 'another run'}; up to {wait} s", flush=True)
+    os.environ.setdefault("NOGG_TEST_JOBS", str(slots.jobs_per_slot(os.cpu_count(), count)))
+    def waiting(held, place):
+        print(f"waiting for a test slot (position {place}), held by {', '.join(held) or 'another run'}; "
+              f"up to {wait} s", flush=True)
     try:
         fd, waited = slots.acquire(root, count, stage, wait, waiting, slots.poll_seconds())
     except slots.SlotsUnusable as exc:
-        print(f"running without a heavy test slot: {exc}", flush=True)
+        print(f"running without a test slot: {exc}", flush=True)
         return None, 0.0
     if fd is None:
-        print(f"no heavy test slot after {waited:.0f} s (testing.slot_wait_seconds), held by "
+        print(f"no test slot after {waited:.0f} s (testing.slot_wait_seconds), held by "
               f"{', '.join(slots.holders(root, count)) or 'another run'}", file=sys.stderr)
-        finish("refused", TEST_EXIT_NO_SLOT, wait_seconds=waited)
+        refused(waited)
+    os.environ[TEST_SLOT_HELD] = "1"
     return fd, waited
+def run_quiet_slot(argv):
+    """`run-quiet` of a suite or a build takes a test slot as a stage does, and
+    runs it niced: (descriptor or None, nice). Any other command runs as before."""
+    slots = testing_modules()[2]
+    if not slots.suite_command(argv):
+        return None, 0
+    settings = testing_modules()[0].parse_testing(CFG.get("testing"))[0]
+    def refused(_waited):
+        sys.exit(TEST_EXIT_NO_SLOT)
+    return test_slot(slots, settings, "run-quiet", refused)[0], TEST_NICE
 def test_stage(args):
     """Run one stage and leave one record. A stage's own exit code is the result;
     nothing after the commands (detail, budget, record, logs) can change it."""
@@ -13917,12 +13939,15 @@ def test_stage(args):
             print(f"refusing: the wrapped command could run {denied}, which this session's deny rules or the "
                   "command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it", file=sys.stderr)
             finish("refused", TEST_EXIT_REFUSED)
-        slot, waited = test_slot(slots, settings, stage, finish) if stage in settings["heavy_stages"] else (None, 0.0)
+        gated = stage in settings["heavy_stages"]
+        slot, waited = test_slot(slots, settings, stage, lambda waited: finish(
+            "refused", TEST_EXIT_NO_SLOT, wait_seconds=waited)) if gated else (None, 0.0)
         logs, ran, code = test_log_dir(), [], 0
         start = time.monotonic()
         for number, step in enumerate(steps):
             ran.append(step)
-            code = run_quiet(step["argv"], str(logs / f"{stage}-{run_id}.{number}.log") if logs else None)
+            code = run_quiet(step["argv"], str(logs / f"{stage}-{run_id}.{number}.log") if logs else None,
+                             nice=TEST_NICE if gated else 0)
             if code:
                 break
         seconds = time.monotonic() - start
@@ -14309,7 +14334,7 @@ def main():
     te = sub.add_parser("test", help="run one test stage under its budget and leave a run record",
         description="Run the commands of one test stage through run-quiet: changed and commit over the "
                     "uncommitted work, bead over the branch as well, full over everything. Budgets report and "
-                    "never kill. Exits with the stage's own code, 77 when refused and 75 with no heavy slot. "
+                    "never kill. Exits with the stage's own code, 77 when refused and 75 with no test slot. "
                     "`bead` ends with the integrity rule; `integrity` runs it alone; `report` prints the "
                     "daily trend of the run records. nightly is one firing of the nightly timer: it decides "
                     "whether to run the full stage in a retained worktree, for repositories whose CI runs no tests.")
@@ -14639,7 +14664,8 @@ def main():
         if denied:
             rq.error(f"refusing: the wrapped command could run {denied}, which this session's deny "
                      "rules or the command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it")
-        sys.exit(run_quiet(run_quiet_command, args.log, args.tail))
+        slot, nice = run_quiet_slot(run_quiet_command)
+        sys.exit(run_quiet(run_quiet_command, args.log, args.tail, nice=nice))
     elif args.command == "test":
         if args.stage != "full" and (args.release or args.nightly or args.allow_full is not None):
             te.error("--release, --nightly and --allow-full apply only to the full stage")

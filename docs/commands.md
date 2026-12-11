@@ -734,6 +734,13 @@ record is refused. A denied command anywhere in the argv (behind
 `env`, `timeout`, `xargs` or `find -exec`) or in a `<shell> -c` script is
 refused with exit 2 before anything runs.
 
+A suite or a build (`scripts/test`, a `*.test.sh`, `pytest`, `make
+test|check|build`, `npm test`, `npm run build`, `cargo`/`go` `test|build`) first
+takes one of the host-wide test slots, as `nogg test` does, and runs at `nice`
+10 with `NOGG_TEST_JOBS` set to its share of the cores. With no free slot it
+prints `waiting for a test slot (position k)` and exits 75 if none frees within
+`testing.slot_wait_seconds`. Any other command is never gated.
+
 **Common forms.**
 
 ```bash
@@ -755,13 +762,15 @@ tracked changes and untracked files, `bead` adds the branch's diff from its
 merge-base, and `full` runs everything. Commands come from `testing.stages`, or
 from fallbacks that keep an existing repository working. A stage that ran nothing
 prints `skipped: <stage> ran no tests (<reason>)` and exits 0. A run above its
-budget prints an `over budget:` line and keeps its exit code. `bead` and `full`
-hold one of the host-wide heavy slots and print their five slowest tests.
+budget prints an `over budget:` line and keeps its exit code. The stages in
+`testing.heavy_stages` (by default `bead` and `full`; every stage in the Nogging
+repository) hold one of the host-wide test slots; `bead` and `full` print their
+five slowest tests.
 
 `full` is refused with exit 77 wherever CI runs it, unless `--release` (an
 operator shell or the Orchestration Agent), `--nightly` (outside any supervised
 session) or `--allow-full "<reason>"` permits it. The exit code is the stage's
-own, 77 when refused and 75 when no heavy slot came free in time.
+own, 77 when refused and 75 when no test slot came free in time.
 
 `bead` also prints the Bead's test-line count against `task_sizing.bead_test_lines`
 and ends with the test-integrity rule; `integrity` runs that rule alone, and
