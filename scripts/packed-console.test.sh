@@ -2,7 +2,9 @@
 # A packed install runs the Console (TASK-CON-009): `npm pack` this checkout, install the
 # extracted package into a temporary repository with the installer's `init`, then run
 # `nogg api version`, `nogg api tickets` against a stub `bd` (TASK-TKT-007) and `nogg console`
-# there against an empty session store. This is also
+# there against an empty session store; since TASK-BRD-005 it also checks that `nogg ticket
+# create` without a grant is refused and that a logged-in session's Board holds the "New ticket"
+# form. This is also
 # the "No dependency is needed" scenario: the package carries no node_modules, the processes
 # are real, and nothing leaves the machine (the Console binds 127.0.0.1 on a free port, herdr
 # is the suite's fake, tmux gets a private socket directory). Nothing sleeps: the first lines
@@ -131,9 +133,28 @@ PY
 ! grep -v '^0|--readonly --sandbox ' "$work/bd.log" || fail "every bd call is read-only with Dolt auto-start off"
 ok "nogg api tickets reads the stub bd read-only and matches the packed schema"
 
+# --- nogg ticket create without a grant (TASK-BRD-005) ---------------------------------
+# A process that is not the operator at a login terminal (stdin is not a terminal) and holds
+# no grant is refused before any `bd` call, and the stub's log stays as it was.
+bd_calls=$(wc -l <"$work/bd.log")
+set +e
+create_doc=$(cd "$repo" && "${run_env[@]}" PATH="$work/bin:$PATH" STUB_LOG="$work/bd.log" \
+  ./scripts/nogg ticket create --title 'A packed ticket' </dev/null 2>"$work/create.err")
+create_status=$?
+set -e
+[[ $create_status -eq 1 ]] || fail "nogg ticket create without a grant exits 1 (got $create_status): $create_doc $(cat "$work/create.err")"
+python3 - "$create_doc" <<'PY' || fail "nogg ticket create without a grant is refused with not_allowed"
+import json, sys
+error = json.loads(sys.argv[1])["error"]
+assert error["code"] == "not_allowed" and error["class"] == "unknown", error
+PY
+[[ $(wc -l <"$work/bd.log") -eq $bd_calls ]] || fail "a refused create calls no bd"
+ok "nogg ticket create from a non-terminal process without a grant is refused with not_allowed"
+
 # --- nogg console ----------------------------------------------------------------------
 mkfifo "$work/console.out"
-(cd "$repo" && exec "${run_env[@]}" ./scripts/nogg console --port 0 >"$work/console.out" 2>"$work/console.err" </dev/null) &
+(cd "$repo" && exec "${run_env[@]}" PATH="$work/bin:$PATH" STUB_LOG="$work/bd.log" \
+  ./scripts/nogg console --port 0 >"$work/console.out" 2>"$work/console.err" </dev/null) &
 console_pid=$!
 exec 3<"$work/console.out"
 read -r -t 30 -u 3 listening || fail "nogg console printed no address within 30s: $(cat "$work/console.err")"
@@ -171,6 +192,54 @@ const base = process.argv[2];
 })().catch((error) => { console.error(error.message); process.exit(1); });
 NODE
 ok "the packed Console serves the login page and ticket views on loopback and refuses data without a login"
+
+# A logged-in test session (TASK-BRD-005): a one-time code written with the packed copy's own
+# login module is redeemed for a cookie, as a login link would be. With it the Board's data
+# answers from the stub bd, the Board view the shell serves holds the "New ticket" form and
+# its create action, and a cross-site create is refused before anything runs.
+node - "$url" "$pkg" "$repo/.nogging/state/console" <<'NODE' || fail "the packed Console's Board holds the New ticket form for a logged-in session"
+const [base, pkg, stateDir] = process.argv.slice(2);
+(async () => {
+  const { createLoginCode } = await import(`${pkg}/console/server/login-codes.js`);
+  const { code } = createLoginCode(stateDir);
+  const login = await fetch(new URL('/api/v1/login', base), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: new URL(base).origin },
+    body: JSON.stringify({ code }),
+  });
+  const setCookie = login.headers.get('set-cookie') ?? '';
+  if (login.status !== 200 || !setCookie) throw new Error(`POST /api/v1/login answered ${login.status}`);
+  const cookie = setCookie.split(';')[0];
+  const get = (path) => fetch(new URL(path, base), { headers: { Cookie: cookie } });
+
+  const tickets = await get('/api/v1/tickets');
+  const ticketsBody = await tickets.text();
+  if (tickets.status !== 200 || !ticketsBody.includes('SPEC-pk01')) {
+    throw new Error(`GET /api/v1/tickets with a login answered ${tickets.status}: ${ticketsBody.slice(0, 300)}`);
+  }
+  const board = await (await get('/views/board.js')).text();
+  for (const needle of ['New ticket', "name: 'ticket.create'", 'new-ticket-title', 'new-ticket-description', 'new-ticket-type', 'new-ticket-priority']) {
+    if (!board.includes(needle)) throw new Error(`the Board view lacks ${needle}`);
+  }
+  const create = await get('/ticket-create.js');
+  if (create.status !== 200 || !(await create.text()).includes('export function formFacts')) {
+    throw new Error(`GET /ticket-create.js answered ${create.status} without the form's limits`);
+  }
+  const csrf = await get('/api/v1/csrf');
+  const { token } = await csrf.json();
+  if (csrf.status !== 200 || typeof token !== 'string' || token === '') throw new Error(`GET /api/v1/csrf answered ${csrf.status}`);
+  const crossSite = await fetch(new URL('/api/v1/actions/ticket.create', base), {
+    method: 'POST',
+    headers: { Cookie: cookie, 'Content-Type': 'application/json', Origin: 'https://elsewhere.example', 'X-Nogg-Csrf': token },
+    body: JSON.stringify({ key: '0123456789abcdef', title: 'Cross-site', description: '', type: 'task', priority: 2 }),
+  });
+  const refusal = await crossSite.json().catch(() => ({}));
+  if (crossSite.status !== 403 || refusal.error?.code !== 'wrong_origin') {
+    throw new Error(`a cross-site create answered ${crossSite.status} ${JSON.stringify(refusal)}`);
+  }
+})().catch((error) => { console.error(error.message); process.exit(1); });
+NODE
+! grep -v '^0|--readonly --sandbox ' "$work/bd.log" || fail "the logged-in Board read bd only read-only and wrote nothing"
+ok "a logged-in session's Board holds the New ticket form; a cross-site create is refused"
 
 kill -TERM "$console_pid"
 status=0
