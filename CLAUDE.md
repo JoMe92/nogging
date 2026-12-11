@@ -96,11 +96,12 @@ that applies to particular paths loads from `.claude/rules/` (`openspec.md`, `te
 ```bash
 ./scripts/nogg test changed   # while working: tests for what you changed
 ./scripts/nogg test commit    # before each commit
-./scripts/nogg test bead      # once per Bead, before closing it
 scripts/test --only <path>    # one test file, e.g. scripts/session.test.sh
 ```
 
-`nogg test full` is for a release, the nightly run or a recorded reason; CI runs the suite.
+Locally a Lead runs only `test changed` and `test commit`; `nogg test bead` is left to CI unless a
+reason is recorded in the Bead note. `nogg test full` is for a release, the nightly run or a recorded
+reason; CI runs the suite. Every stage waits for a shared test slot when the host is busy.
 
 ## Architecture Overview
 

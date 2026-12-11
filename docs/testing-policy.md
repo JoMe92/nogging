@@ -83,6 +83,22 @@ Nogging runs tests in stages: the files you changed while you work, those plus
 lint before a commit, and the affected tests once per task. The full suite is
 for CI, releases and the nightly run, not for each task.
 
+## Local runs and CI
+
+Several Leads share one delivery host, so a Lead runs only two stages locally:
+`nogg test changed` while it works and `nogg test commit` before each commit.
+`nogg test bead`, the affected tests over the whole branch, is left to CI, which
+runs on every pull request. A Lead runs it locally only for a reason it records
+in the Bead note, for example a change CI cannot exercise. The full suite stays
+with CI, releases and the nightly run. The rules above on weakening a test hold
+whichever stage finds the failure.
+
+Every stage on the host takes one of a few shared test slots
+(`testing.heavy_stages`, `testing.max_parallel_heavy`) and gives its tests an even
+share of the cores; a run that finds no free slot prints `waiting for a test slot
+(position k)` and waits its turn. [Test control](test-control.md#heavy-slots) has
+the detail.
+
 ## Parallel runs
 
 `scripts/test` runs the suites side by side, one per CPU by default. Each
