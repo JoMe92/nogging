@@ -17,6 +17,21 @@ and GitHub Releases for that history.
   live state no longer decides the status, and a running session is never listed `done` from its
   record alone (a working Lead whose backend did not answer was shown `done`); `nogg api session`
   adds `signal_is_current`. (SPEC-nonu)
+### Added
+
+- A fast-lane Bead that outgrows its limits is stopped with `needs-spec`: when
+  `ceremony.mode` is not `always-full`, the commit hook refuses a commit for a
+  `ceremony:fast` Bead whose branch changes more than 2 production files or 200 production
+  lines from its merge point with `develop` (test files do not count), `nogg test commit`
+  and `nogg test bead` print the same finding, and `task-done` refuses. The refusal names
+  the counts, the limit and the Lead's steps. The new `nogg fast-lane-check <bead>` is the
+  check the hook calls; with no tracker the hook warns and allows. (SPEC-2cz5)
+- Choose the model as well as the effort for a tier: `tier_overrides.<tier>.<agent>` for `claude`
+  and `codex` accepts `model`, `effort` or both. Launches with `--tier` use the override
+  (explicit `--model` still wins) and record `selection_tier_model_source`, `models` prints
+  `model=<m> (project; table <t>)`, `models check` counts each overridden entry once, and
+  `nogg api routing` adds `model_source` and, when overridden, `table_model` to every cell.
+  Antigravity and Pi stay refused. (SPEC-xak7)
 
 ## [3.9.0] - 2026-12-11
 
