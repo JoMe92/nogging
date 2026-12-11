@@ -312,7 +312,7 @@ lines) and shows, in this order:
   as the headline;
 - the **latest `done` or `blocked` signal** with its time and age, marked "before the
   current state" when the session has been active since (the signal no longer decides the
-  status; see `signal_is_current` in `docs/console-api.md`);
+  status; see `signal_is_current` in the [Console API](console-api.md#session));
 - the **recent output** as plain monospace text in a fixed-height pane that scrolls on its
   own. The first read starts at the end; a later read follows the end only when you were at
   the end, and otherwise leaves you where you were;
@@ -408,7 +408,9 @@ to its session). The Lead closes the Bead once its pull request is open, so a re
 list then, before the change is merged and in force. The Board shows the same Bead as a human ticket, where you can drop it. The
 Console writes no file itself: `.nogging/config.json` changes only when the Lead's pull request is
 merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent <a> [--model <m>]
-[--effort <e>] [--start-lead]`, described with its answers in the commands reference.
+[--effort <e>] [--start-lead]`, described with its answers in the
+[commands reference](commands.md#ticket). The override itself and the order in which a launch
+applies it are in [Model selection](model-selection.md#project-overrides).
 
 ## Board
 
@@ -440,12 +442,12 @@ and the command to try. Every Bead string is shown as text.
 
 Every Console page is styled from one set of tokens and built from shared components (buttons,
 form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
-and error states). The app shell, the login, the Agents page, the session page and the Settings
-sub-pages use them already (Pause, Refresh and "Show all" are the shared buttons, the times the
-shared time, the source wording the shared chip, the submenu the shared tabs, the tables the shared
-table); the other pages move one task at a time. A logged-in browser can open `#/design` to see every component in every
-state, in both themes. It is not in the navigation and reads nothing. See
-[Console design system](console-design-system.md).
+and error states). Every page uses them: the app shell, the login, the Cockpit, the Agents page, the
+Board, the Roadmap, the Graph, the ticket page with its forms, the session page (Pause, Refresh and
+"Show all" are the shared buttons, the times the shared time) and the Settings sub-pages (the source
+wording is the shared chip, the submenu the shared tabs, the tables the shared table). A view
+stylesheet keeps layout only. Open `#/design` to see every component in every state, in both themes.
+It is not in the navigation and reads nothing. See [Console design system](console-design-system.md).
 
 ## Roadmap
 

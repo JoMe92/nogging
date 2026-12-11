@@ -41,7 +41,9 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Console](console.md) | A browser view of every agent in this repository, behind a login, reading Nogging only through `nogg api` |
 | [Console tickets](console.md#board) | The Board, Roadmap and ticket view: hand a ticket to a planner, release its plan to Leads and see their results |
 | [Console board actions](console.md#creating-a-ticket) | [Create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets on the Board; [accept or reject](console.md#accepting-a-result) a result and [send it back](console.md#sending-a-result-back) |
-| [Model selection](model-selection.md) | Choose a model and effort level for a session |
+| [Console settings](console.md#settings) | Models per tier, Routing and Defaults; [request a model or effort change](console.md#changing-a-setting) for one tier as tracked work |
+| [Console session page](console.md#session) | One session's live state, latest signal, output pane and lifecycle, refreshed while it runs |
+| [Model selection](model-selection.md) | Choose a model and effort level for a session; [override a tier's model or effort](model-selection.md#project-overrides) for a project |
 | [Agent identities](agent-identities.md) | Configure GitHub identities for agent personas |
 
 ## Operations
@@ -57,11 +59,11 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 
 | Guide | Covers |
 | --- | --- |
-| [Commands](https://jome92.github.io/nogging/commands/) | Nogging command reference |
+| [Commands](https://jome92.github.io/nogging/commands/) | Nogging command reference, including [`nogg ticket settings`](commands.md#ticket) |
 | [Configuration](https://jome92.github.io/nogging/configuration/) | Configuration keys and defaults |
 | [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |
-| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap` and `evidence` |
+| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap`, `evidence`, [`routing`](console-api.md#routing) and [`session`](console-api.md#session) |
 | [Console design system](console-design-system.md) | The Console's tokens, shared components and states, and the `#/design` reference page |
 
 ## Project & maintainers

@@ -12,4 +12,7 @@ are routed, behind a login, see the [Console](console.md); its [Board](console.m
 planner, release its plan to Leads and show their results; you also
 [create](console.md#creating-a-ticket), [move and order](console.md#moving-and-ordering) tickets
 there, [accept or reject](console.md#accepting-a-result) a result and
-[send it back](console.md#sending-a-result-back).
+[send it back](console.md#sending-a-result-back). Its [Settings](console.md#settings) show the
+models per tier, the routing and the defaults and
+[request a model or effort change](console.md#changing-a-setting), and a
+[session page](console.md#session) follows one session live.
