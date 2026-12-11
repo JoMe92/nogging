@@ -210,7 +210,7 @@ test('A roadmap move takes only its own keys', () => {
     { ok: true, ticket: 'roadmap', key: KEY, planCommit: null, params: { change: 'board-filters', placement: 'before', step: 2, version: 7 } });
   // A key of another action, a ticket, free text or the grant itself is refused.
   for (const extra of [{ ticket: 'SPEC-ab12' }, { reason: 'x' }, { plan_commit: 'abc1234' }, { to: 'closed' }, { grant: '0'.repeat(32) },
-    { steps: { a: 1 } }, { __proto__: { change: 'x' }, note: 'y' }]) {
+    { steps: { a: 1 } }, { note: 'y' }]) {
     const refused = parseActionBody(body({ ...doc, ...extra }), 'ticket.roadmap');
     assert.deepEqual([refused.ok, refused.status], [false, 400], JSON.stringify(extra));
   }

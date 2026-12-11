@@ -185,3 +185,57 @@ export function moveOutcome(action) {
   if (action.state === 'refused') return { kind: 'warning', text: message ? `Not moved: ${message}` : 'Not moved.', reread: true };
   return { kind: 'danger', text: `The move did not finish${message ? `: ${message}` : ''}.`, reread: true };
 }
+
+/** Whether two move contexts show the same order: the same plan version and every change at the same step. */
+export function sameShownOrder(a, b) {
+  return Boolean(a && b) && a.version === b.version && sameOrder(a.steps, b.steps);
+}
+
+const CHANGED_WHILE_DRAGGING = 'The order changed while you were moving the change. The newer order is shown; move again if you still want to.';
+
+/**
+ * One move at a time, kept apart from the page so it can be tested. `shown()` is the order on the
+ * screen and `latest()` the newest one read (they differ only while a drag holds back a repaint);
+ * `run(fields)` runs `ticket.roadmap`, `show()` repaints and `reread()` reads the roadmap again.
+ * The move is checked and sent with the order shown, read once before anything repaints, so a version
+ * is never paired with a step of another order; when a newer, different order arrived meanwhile the
+ * move is not sent at all. `state.moving` is cleared however the run ends.
+ * @param {{shown: () => object | null, latest?: () => object | null, run: (fields: object) => Promise<object>,
+ *   show: () => void, reread: () => Promise<void> | void, active?: () => boolean}} deps
+ */
+export function createMover({ shown, latest = shown, run, show, reread, active = () => true }) {
+  const state = { moving: null, note: null };
+  async function move(change, placement, step) {
+    const context = shown();
+    if (!active() || state.moving || !context) return null;
+    if (!sameShownOrder(context, latest())) {
+      state.note = { kind: 'warning', text: CHANGED_WHILE_DRAGGING };
+      show();
+      return null;
+    }
+    const verdict = targetCheck(context, change, placement, step);
+    if (!verdict.allowed) {
+      state.note = verdict.code === 'unchanged' ? null : { kind: 'warning', text: `Not moved: ${verdict.reason}` };
+      show();
+      return null;
+    }
+    const fields = { change, placement, step, version: context.version };
+    state.moving = { change, text: 'Moving…' };
+    state.note = null;
+    show();
+    let ended;
+    try {
+      ended = await run(fields);
+    } catch {
+      ended = { state: 'error', code: 'unreachable', message: 'the Console could not be reached' };
+    } finally {
+      state.moving = null;
+    }
+    if (!active()) return fields;
+    state.note = moveOutcome(ended);
+    show();
+    if (state.note?.reread) await reread();
+    return fields;
+  }
+  return { state, move };
+}

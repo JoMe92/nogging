@@ -309,7 +309,9 @@ by `blocks` edges through open Beads, on an open Bead of the other). Each refusa
 it. An allowed move writes the order as shown with the move applied (every open change at its
 step, numbered from 1 with no gaps, a step left empty closing up) and `version + 1` to the one plan
 record in one Beads update, under the fixed actor `nogg-console` or `nogg-operator`; the record is
-created first when it is missing. No Bead of a change is written and no person is stored. The answer
+created first when it is missing (Beads then sets the record's `owner` from the checkout's Git
+`user.email`, as for every Bead; see [Beads data and privacy](security-model.md#beads-data-and-privacy)).
+No Bead of a change is written and no person is stored in the plan. The answer
 is `{"result": "moved", "change", "placement", "step", "from_step", "version", "steps": [{"step",
 "changes"}]}`. Error codes: `not_allowed`, `bad_grant`, `usage`, `plan_changed`, `unknown_change`,
 `unchanged`, `must_not_run_in_parallel`, `would_run_before_prerequisite`, `beads_unavailable`,

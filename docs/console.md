@@ -461,13 +461,17 @@ checks it again against the Beads of that moment, so it is the rule. While a mov
 control is disabled and the moving one says "Moving…"; one move runs at a time. The answer is a
 notice above the steps: the new place, or the refusal's reason. When someone else changed the plan
 since the page read it (`plan_changed`), the move is refused, the page reads the order again and
-shows the newer one, and you move again if you still want to. Every ended move reads the roadmap
-again. A move needs no confirmation: it starts nothing, and the next move undoes it.
+shows the newer one, and you move again if you still want to; when a newer, different order arrives
+while you drag, the drop sends nothing and the newer order is shown. Every ended move reads the
+roadmap again. The plan version rises only when the plan is written, so when the order changes without
+a write (a change closes, or the suggested steps shift because the work changed), a step number can
+name another step than the one you saw: the move is still checked against every rule, the page shows
+where the change ended up, and the next move puts it right. A move needs no confirmation: it starts nothing, and the next move undoes it.
 
 An allowed move records the order as the chart shows it, with the move applied, in the one plan
 record: every open change gets its step there and the plan version rises by one. So after the first
 move no change is "Suggested" any more; a change that opens later is suggested until it is moved. No
-Bead of a change is written, and no person is stored.
+Bead of a change is written, and no person is stored in the plan.
 
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.

@@ -11,6 +11,7 @@ import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 const { roadmapNodes, orderSection, moveMenu, beginDrag } = await import('../web/views/roadmap.js');
 const {
   orderModel, stepOf, evidenceText, ORDER_NOTE, moveContext, moveChoices, moveOutcome, moveTargets, proposedSteps, targetCheck,
+  createMover, sameShownOrder,
 } = await import('../web/roadmap-order.js');
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -269,4 +270,89 @@ test('A hostile name gets no control', () => {
   assert.equal(findAll(chart, (n) => n.tag === 'img').length, 0);
   const item = find(chart, (n) => hasClass(n, 'order-item') && n.getAttribute('data-change') === hostile);
   assert.equal(find(item, (n) => n.tag === 'button' || n.tag === 'details' || hasClass(n, 'order-handle')), null);
+});
+
+// The page's move logic (review of SPEC-tsz5): the version sent is the version of the order on the
+// screen, read before anything repaints, and the busy state ends however the run ends.
+const moverOf = (overrides = {}) => {
+  const calls = { run: [], show: 0, reread: 0 };
+  const mover = createMover({
+    shown: () => moveContext(order()),
+    run: async (fields) => {
+      calls.run.push(fields);
+      return { state: 'done', message: 'moved gamma to a new step 3 (plan version 3)' };
+    },
+    show: () => { calls.show += 1; },
+    reread: async () => { calls.reread += 1; },
+    ...overrides,
+  });
+  return { mover, calls };
+};
+
+test('The move sends the plan version of the order shown', async () => {
+  const older = moveContext(order());
+  const newer = moveContext({ ...order(), version: 3, steps: [{ step: 1, changes: [{ name: 'gamma' }] }, ...order().steps] });
+  let shown = older;
+  // A newer read waiting behind a drag is painted by the first repaint inside the move; the fields
+  // were taken before it.
+  const { mover, calls } = moverOf({ shown: () => shown, latest: () => older, show: () => { shown = newer; } });
+  const sent = await mover.move('gamma', 'after', 2);
+  assert.deepEqual(calls.run, [{ change: 'gamma', placement: 'after', step: 2, version: 2 }]);
+  assert.deepEqual(sent, calls.run[0]);
+  assert.equal(mover.state.note.kind, 'success');
+});
+
+test('A newer, different order read during a drag is not moved on', async () => {
+  const shown = moveContext(order());
+  const renumbered = { ...order(), steps: [order().steps[1], order().steps[0]].map((step, i) => ({ ...step, step: i + 1 })) };
+  for (const latest of [moveContext({ ...order(), version: 3 }), moveContext(renumbered)]) {
+    const { mover, calls } = moverOf({ shown: () => shown, latest: () => latest });
+    assert.equal(await mover.move('gamma', 'after', 2), null);
+    assert.deepEqual(calls.run, [], 'nothing is sent');
+    assert.equal(mover.state.note.kind, 'warning');
+    assert.match(mover.state.note.text, /order changed while you were moving the change\. The newer order is shown/);
+    assert.equal(calls.show, 1, 'the newer order is painted');
+  }
+  // The same order read again (an ordinary refresh) does not stop the move.
+  const same = moverOf({ shown: () => shown, latest: () => moveContext(order()) });
+  await same.mover.move('gamma', 'after', 2);
+  assert.equal(same.calls.run.length, 1);
+  assert.equal(sameShownOrder(shown, moveContext(order())), true);
+  assert.equal(sameShownOrder(shown, null), false);
+});
+
+test('The busy state ends however the move ends, and one move runs at a time', async () => {
+  let release;
+  const { mover, calls } = moverOf({ run: (fields) => { calls.run.push(fields); return new Promise((resolve) => { release = resolve; }); } });
+  const first = mover.move('gamma', 'after', 2);
+  assert.deepEqual(mover.state.moving, { change: 'gamma', text: 'Moving…' });
+  assert.equal(await mover.move('delta', 'after', 2), null, 'a second move waits for nothing and sends nothing');
+  release({ state: 'refused', code: 'plan_changed', message: 'the plan changed: version 3' });
+  await first;
+  assert.equal(calls.run.length, 1);
+  assert.equal(mover.state.moving, null);
+  assert.match(mover.state.note.text, /^The order changed since it was read/);
+  assert.equal(calls.reread, 1, 'a refused move reads the order again');
+
+  const lost = moverOf({ run: async () => { throw new TypeError('Failed to fetch'); } });
+  await lost.mover.move('gamma', 'after', 2);
+  assert.equal(lost.mover.state.moving, null, 'a failed request does not leave the page busy');
+  assert.equal(lost.mover.state.note.kind, 'danger');
+  assert.equal(lost.mover.state.note.text, 'The move did not finish: the Console could not be reached.');
+  assert.doesNotMatch(lost.mover.state.note.text, /Failed to fetch/);
+  assert.equal(lost.calls.reread, 1);
+});
+
+test('A move that ends after the page was left changes nothing on it', async () => {
+  let active = true;
+  const { mover, calls } = moverOf({
+    active: () => active,
+    run: async () => { active = false; return { state: 'done', message: 'moved' }; },
+  });
+  await mover.move('gamma', 'after', 2);
+  assert.equal(calls.show, 1, 'only the busy paint before the run');
+  assert.equal(calls.reread, 0);
+  assert.equal(mover.state.moving, null);
+  active = false;
+  assert.equal(await mover.move('gamma', 'after', 2), null);
 });

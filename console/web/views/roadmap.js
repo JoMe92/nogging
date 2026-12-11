@@ -15,7 +15,7 @@ import { browserDeps, runAction } from '../actions.js';
 import { blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import {
-  ORDER_NOTE, moveChoices, moveContext, moveOutcome, orderModel, targetCheck, targetLabel,
+  ORDER_NOTE, createMover, moveChoices, moveContext, orderModel, targetCheck, targetLabel,
 } from '../roadmap-order.js';
 
 export const POLL_MS = 60_000;
@@ -304,9 +304,7 @@ registerView('roadmap', {
     container.append(pageHeading('Roadmap'), status, body);
     let closed = false;
     let good = null;
-    let context = null;
-    let moving = null;   // {change, text} while a move runs: every Move control waits
-    let note = null;     // the outcome of the last move, as a notice
+    let context = null;  // the order on the screen
     let drag = null;     // the drag under way; a read that arrives meanwhile is painted when it ends
     let pending = false;
 
@@ -322,7 +320,7 @@ registerView('roadmap', {
       const open = new Set([...body.querySelectorAll('.roadmap-change')].filter((n) => n.querySelector('details[open]'))
         .map((n) => n.getAttribute('data-change')));
       clear(body);
-      body.append(...roadmapNodes(good.data, context ? { context, onMove: move, busy: moving, note } : null));
+      body.append(...roadmapNodes(good.data, context ? { context, onMove: mover.move, busy: mover.state.moving, note: mover.state.note } : null));
       for (const section of body.querySelectorAll('.roadmap-change')) {
         if (open.has(section.getAttribute('data-change'))) section.querySelector('details')?.setAttribute('open', '');
       }
@@ -351,27 +349,16 @@ registerView('roadmap', {
     };
 
     // One move at a time (design Decision 4): a target the browser knows is forbidden is only explained,
-    // never sent; an allowed one runs `ticket.roadmap` with the plan version shown, and the roadmap is read
-    // again when it ends, so a `plan_changed` refusal shows the newer plan.
-    async function move(change, placement, step) {
-      if (closed || moving || !context) return;
-      const verdict = targetCheck(context, change, placement, step);
-      if (!verdict.allowed) {
-        note = verdict.code === 'unchanged' ? null : { kind: 'warning', text: `Not moved: ${verdict.reason}` };
-        paint();
-        return;
-      }
-      moving = { change, text: 'Moving…' };
-      note = null;
-      paint();
-      const ended = await runAction({ name: 'ticket.roadmap', fields: { change, placement, step, version: context.version }, confirm: false },
-        browserDeps());
-      moving = null;
-      if (closed) return;
-      note = moveOutcome(ended);
-      paint();
-      if (note?.reread) await load();
-    }
+    // never sent; an allowed one runs `ticket.roadmap` with the plan version of the order shown, and the
+    // roadmap is read again when it ends, so a `plan_changed` refusal shows the newer plan.
+    const mover = createMover({
+      shown: () => context,
+      latest: () => (good ? moveContext(good.data.order) : null),
+      run: (fields) => runAction({ name: 'ticket.roadmap', fields, confirm: false }, browserDeps()),
+      show: paint,
+      reread: load,
+      active: () => !closed,
+    });
 
     // Drag and drop by pointer (mouse, pen or touch) on an item's handle; the "Move" menu is the path
     // without a drag. Escape or a cancelled pointer ends a drag without moving.
@@ -386,12 +373,12 @@ registerView('roadmap', {
     const listeners = {
       pointerdown: (event) => {
         const handle = event.target?.closest?.('.order-handle');
-        if (!handle || moving || drag || !context || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        if (!handle || mover.state.moving || drag || !context || (event.pointerType === 'mouse' && event.button !== 0)) return;
         const chart = handle.closest('.roadmap-order');
         if (!chart) return;
         event.preventDefault();
         handle.setPointerCapture?.(event.pointerId);
-        drag = beginDrag(chart, context, handle.getAttribute('data-change'), move);
+        drag = beginDrag(chart, context, handle.getAttribute('data-change'), mover.move);
       },
       pointermove: (event) => {
         if (drag) drag.over(targetAt(event.clientX, event.clientY));

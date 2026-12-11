@@ -689,9 +689,12 @@ never touch. `nogg` checks the fields again (a rejected value is never echoed), 
 against the Beads read at that moment rather than the browser's view, and refuses a stale plan
 version (`plan_changed`), so two browsers cannot overwrite each other; the roadmap write lock
 serialises it with `nogg roadmap conflict`. An allowed move is one Beads update of the plan record
-under a fixed actor; it writes no change Bead, starts nothing, and stores no person in the record,
-the Beads event, the audit line (which names the ticket `roadmap` and no field of the move) or the
-grant (the four fields, its times, the action id and the browser-session hash every grant holds). It needs no confirmation because it launches
+under a fixed actor; it writes no change Bead, starts nothing, and stores no person in the plan, the
+Beads event, the audit line (which names the ticket `roadmap` and no field of the move) or the grant
+(the four fields, its times, the action id and the browser-session hash every grant holds). When a
+move creates the record, its Beads `owner` is the checkout's Git `user.email`, as for every Bead (see
+[Beads data and privacy](#beads-data-and-privacy)): the Console host's Git identity, never the
+browser's user. It needs no confirmation because it launches
 nothing and the next move undoes it. Until the feature freeze is lifted no dispatcher reads the order,
 so a move changes no work that starts.
 
