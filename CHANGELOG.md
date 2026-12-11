@@ -9,6 +9,14 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Changed
+
+- The Console has a Settings area with the sub-pages "Models per tier", "Routing" and "Defaults"
+  (`#/settings`, `#/settings/models|routing|defaults`). The Agents page moves into it, and
+  `#/agents` still opens Routing; the navigation is Overview, Board, Roadmap, Settings. A model or
+  effort a project overrides is marked "project, table: ..."; Defaults shows the default harness
+  and backend, the Lead cap and the Lead access with where each is set. (SPEC-u57p)
+
 ## [3.9.0] - 2026-12-11
 
 ### Added
