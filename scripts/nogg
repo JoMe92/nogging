@@ -6043,7 +6043,8 @@ def console_ticket_sources(api, records, signals, now_fn):
         records=lambda: records, classify=classify_api, latest_signal=signal_api,
         planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
         changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
-        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry)
+        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
+        plan_commit=console_ticket_plan_commit)
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -6117,12 +6118,11 @@ def console_ticket_command(args):
         import session_signals as signals
         message = signals.clean_excerpt(str(exc), redact, limit=300) or "the ticket gate failed"
         return answer(error={"code": "source_error", "message": message})
-    if args.verb == "release":
-        # TASK-TKT-005 fills the release verb behind the gate.
-        return answer(error=grants.not_built(args.verb))
     try:
         if args.verb == "plan":
             data = console_ticket_plan(api, args.ticket, via, now_fn)
+        elif args.verb == "release":
+            data = console_ticket_release(args.ticket, plan_commit, via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -6182,22 +6182,12 @@ def console_ticket_plan(api, ticket, via, now_fn):
     import console_api_tickets as tickets
     import console_ticket as ct
     import session_signals as signals
-    nogg = str(ROOT / "scripts" / "nogg")
     home = str(Path.home())
     def scrub(text):
         # Secrets of the environment and of known shapes, e-mail addresses and the home path.
         cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
         return cleaned.replace(home, "~") if len(home) > 1 else cleaned
-    def call(argv, timeout):
-        try:
-            done = subprocess.run([nogg, *argv], cwd=ORCHESTRATOR_HOME, encoding="utf-8", errors="replace",
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
-                                  stdin=subprocess.DEVNULL)
-            return ct.LaunchResult(done.returncode, done.stdout or "")
-        except subprocess.TimeoutExpired:
-            return ct.LaunchResult(124, f"nogg {' '.join(argv[:2])} did not finish in {timeout} s")
-        except OSError as exc:
-            return ct.LaunchResult(127, f"nogg could not be started: {exc}")
+    call = _ticket_nogg_call
     def read_facts():
         bead = console_ticket_bead(ticket)
         # Read again under the lock: a planner another call started a moment ago is seen.
@@ -6221,6 +6211,101 @@ def console_ticket_plan(api, ticket, via, now_fn):
         note=lambda text: _ticket_bd_write(ticket, "--append-notes", text),
         exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket)))
     return ct.plan_ticket(read_facts, effects, redact=scrub)
+
+
+def _ticket_nogg_call(argv, timeout):
+    """One `scripts/nogg session launch|kickoff` call of this checkout, its output kept."""
+    import console_ticket as ct
+    try:
+        done = subprocess.run([str(ROOT / "scripts" / "nogg"), *argv], cwd=ORCHESTRATOR_HOME, encoding="utf-8",
+                              errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+        return ct.LaunchResult(done.returncode, done.stdout or "")
+    except subprocess.TimeoutExpired:
+        return ct.LaunchResult(124, f"nogg {' '.join(argv[:2])} did not finish in {timeout} s")
+    except OSError as exc:
+        return ct.LaunchResult(127, f"nogg could not be started: {exc}")
+
+
+def _ticket_bd_json(*args):
+    """A read-only `bd ... --json` answer for `nogg ticket`; a failure is `beads_unavailable`."""
+    import console_ticket as ct
+    try:
+        done = _ticket_bd(*args, "--json", readonly=True, timeout=30)
+        if done.returncode:
+            raise ct.Refused("beads_unavailable", "Beads did not answer")
+        doc = json.loads(done.stdout or "null")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+    if isinstance(doc, dict):
+        doc = doc.get("issues", [doc])
+    return [row for row in doc if isinstance(row, dict)] if isinstance(doc, list) else []
+
+
+def console_ticket_plan_commit(change):
+    """The latest local `develop` commit that touched `openspec/changes/<change>`, or None."""
+    import console_api_tickets as tickets
+    if not isinstance(change, str) or not tickets.CHANGE_NAME.fullmatch(change):
+        return None
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    try:
+        present = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "cat-file", "-t",
+                                  f"develop:openspec/changes/{change}/tasks.md"], env=env, capture_output=True,
+                                 timeout=30, stdin=subprocess.DEVNULL)
+        if present.returncode:
+            return None
+        done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "log", "-1", "--format=%H", "develop", "--",
+                               f"openspec/changes/{change}"], env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = (done.stdout or "").strip()
+    return sha if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
+
+
+def console_ticket_release(ticket, plan_commit, via, now_fn):
+    """`nogg ticket release <id> [--plan-commit <sha>]` behind the gate (console-tickets
+    Decision 8): the link, the change on local `develop`, its Beads and the ready list, read
+    once the checkout-wide release lock is held; every Lead through this checkout's own
+    `scripts/nogg session launch|kickoff`, so routing, usage admission and the kickoff
+    delivery are theirs."""
+    import console_ticket as ct
+    import session_signals as signals
+    import time as _time
+    started = _time.monotonic()
+    home = str(Path.home())
+    def scrub(text):
+        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
+        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
+    def read_facts():
+        bead = console_ticket_bead(ticket)
+        current = [rec for _, rec in session_records(canonical_sessions_dir())]
+        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
+        alive = set()
+        if leads:
+            # A Lead whose liveness is unknown counts as live: it holds its Bead and its room.
+            found, unknown = session_liveness(leads)
+            alive = found | unknown
+        console = CFG.get("console")
+        return ct.ReleaseFacts(
+            ticket=ticket, bead=bead, plan_commit=console_ticket_plan_commit,
+            change_beads=lambda change: _ticket_bd_json("list", "--label", f"openspec:change:{change}",
+                                                        "--status", "all", "--limit", "0"),
+            ready={row.get("id") for row in _ticket_bd_json("ready", "--limit", "0")},
+            records=current, console_config=console if isinstance(console, dict) else {}, now=now_fn(),
+            via=via, confirmed=plan_commit,
+            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive)
+    effects = ct.ReleaseEffects(
+        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
+        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
+                                                        ct.KICKOFF_TIMEOUT).code == 0,
+        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text),
+        record=lambda doc: _ticket_bd_write(ticket, "--set-metadata",
+                                            f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}"),
+        default_kickoff=_compose_kickoff_message,
+        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock"),
+        elapsed=lambda: _time.monotonic() - started)
+    return ct.release_ticket(read_facts, effects, redact=scrub)
 
 
 def console_ticket_link(ticket, change, via, session):

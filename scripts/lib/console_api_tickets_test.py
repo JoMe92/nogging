@@ -391,6 +391,16 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(done["signal"]["event"], "done")
         self.assertEqual(done["signal"]["excerpt"], "PR #9 open")
 
+    def test_the_plan_names_its_commit_on_develop(self):
+        source = self.facts.sources()
+        source.plan_commit = lambda name: "c" * 40 if name == "board-filters" else None
+        self.assertEqual(view.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"], "c" * 40)
+        self.facts.develop.discard("board-filters")
+        source.on_develop = lambda name: name in self.facts.develop
+        self.assertIsNone(view.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"])
+        source.plan_commit = lambda name: "not a sha"
+        self.assertIsNone(view.ticket_data(source, "SPEC-ef56")["plan"]["plan_commit"])
+
     def test_the_release_record_names_no_actor(self):
         release = self.ticket("SPEC-ij90")["plan"]["release"]
         self.assertEqual(release, {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"})

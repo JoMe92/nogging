@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Small tests of `nogg ticket plan` and `nogg ticket link` (TASK-TKT-004): pure, with
-the launch, the kickoff, the labels and the note recorded by fakes."""
+"""Small tests of `nogg ticket plan` and `nogg ticket link` (TASK-TKT-004) and `nogg ticket
+release` (TASK-TKT-005): pure, with the launch, the kickoff, the labels, the release record and
+the note recorded by fakes."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -326,6 +327,207 @@ class LinkTicket(unittest.TestCase):
             with self.assertRaises(ct.Refused) as caught:
                 self.run_link(bead=bead)
             self.assertEqual(caught.exception.code, code)
+
+
+PLAN = "a" * 40
+NEWER = "b" * 40
+LINKED = ticket(labels=["nogg:change:board-filters"])
+
+
+def member(n, status="open"):
+    return {"id": f"SPEC-e{n:03d}", "status": status,
+            "labels": ["openspec:change:board-filters", f"openspec:task:TASK-BF-{n:03d}"]}
+
+
+def lead(name, bead, state="running"):
+    return {"name": name, "role": "lead", "bead_id": bead, "state": state}
+
+
+class ReleaseRecorder:
+    """The effects of one release; launch N answers `launched lead-<bead>` unless told otherwise."""
+
+    def __init__(self, answers=None, kicked=True, elapsed=0.0):
+        self.calls = []
+        self.answers = answers or {}
+        self.kicked = kicked
+        self.clock = elapsed
+
+    def effects(self):
+        def launch(argv):
+            self.calls.append(("launch", argv))
+            bead = argv[argv.index("--bead") + 1]
+            code, output = self.answers.get(bead, (0, f"launched lead-{bead.lower()}\n"))
+            return ct.LaunchResult(code, output)
+
+        def kickoff(name, message):
+            self.calls.append(("kickoff", name, message))
+            return self.kicked
+
+        return ct.ReleaseEffects(
+            launch=launch, kickoff=kickoff,
+            note=lambda text: self.calls.append(("note", text)),
+            record=lambda doc: self.calls.append(("record", doc)),
+            default_kickoff=lambda bead, change: f"Claim Bead {bead} and implement its mapped task in change {change}.",
+            elapsed=lambda: self.clock)
+
+    def of(self, kind):
+        return [call for call in self.calls if call[0] == kind]
+
+
+def release_facts(beads=7, ready=None, records=(), bead=None, **extra):
+    members = [member(n) for n in range(1, beads + 1)]
+    base = {"ticket": "SPEC-ab12", "bead": LINKED if bead is None else bead,
+            "plan_commit": lambda change: PLAN if change == "board-filters" else None,
+            "change_beads": lambda change: members if change == "board-filters" else [],
+            "ready": {m["id"] for m in members} if ready is None else set(ready),
+            "records": list(records), "now": NOW, "via": "grant"}
+    base.update(extra)
+    return ct.ReleaseFacts(**base)
+
+
+class ReleaseTicket(unittest.TestCase):
+    def refused(self, code, read, rec=None):
+        rec = rec or ReleaseRecorder()
+        with self.assertRaises(ct.Refused) as caught:
+            ct.release_ticket(read, rec.effects())
+        self.assertEqual(caught.exception.code, code)
+        return caught.exception, rec
+
+    def test_a_release_launches_up_to_the_cap(self):
+        rec = ReleaseRecorder()
+        running = [lead("lead-other", "SPEC-x999")]
+        data = ct.release_ticket(lambda: release_facts(records=running, confirmed=PLAN), rec.effects())
+        launches = [call[1] for call in rec.of("launch")]
+        self.assertEqual(launches, [["session", "launch", "--role", "lead", "--bead", f"SPEC-e00{n}"] for n in (1, 2, 3, 4)])
+        self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e001", "SPEC-e002", "SPEC-e003", "SPEC-e004"])
+        self.assertEqual([(s["bead"], s["reason"]) for s in data["skipped"]],
+                         [("SPEC-e005", "no_room"), ("SPEC-e006", "no_room"), ("SPEC-e007", "no_room")])
+        self.assertEqual(data["room"], 0)
+        self.assertEqual(rec.of("record"), [("record", {"at": "2026-12-11T09:30:00Z", "plan_commit": PLAN, "by": "console"})])
+        self.assertTrue(data["release"]["recorded"])
+        notes = [call[1] for call in rec.of("note")]
+        self.assertEqual(len(notes), 2)
+        self.assertIn("released at commit aaaaaaaaaaaa from the Console", notes[0])
+        self.assertIn("lead-spec-e001 for SPEC-e001", notes[1])
+        _, name, message = rec.of("kickoff")[0]
+        self.assertEqual(name, "lead-spec-e001")
+        self.assertTrue(message.startswith("Claim Bead SPEC-e001 and implement its mapped task in change board-filters."))
+        self.assertIn("human ticket SPEC-ab12 (change board-filters)", message)
+        self.assertNotIn("Board filters for priority", message)
+
+    def test_a_released_bead_is_not_launched_twice(self):
+        rec = ReleaseRecorder()
+        earlier = {**LINKED, "metadata": {"nogg_release": {"at": "2026-12-10T08:00:00Z", "plan_commit": PLAN, "by": "console"}}}
+        running = [lead("lead-spec-e002", "SPEC-e002")]
+        data = ct.release_ticket(lambda: release_facts(beads=3, bead=earlier, records=running, confirmed=PLAN),
+                                 rec.effects())
+        self.assertEqual([call[1][-1] for call in rec.of("launch")], ["SPEC-e001", "SPEC-e003"])
+        self.assertEqual(rec.of("record"), [])
+        self.assertFalse(data["release"]["recorded"])
+        self.assertIn({"bead": "SPEC-e002", "reason": "held", "message": "a live Lead already holds it"}, data["skipped"])
+        self.assertEqual(data["room"], 2)
+
+    def test_an_ended_lead_holds_nothing(self):
+        rec = ReleaseRecorder()
+        ended = [lead("lead-spec-e001", "SPEC-e001", state="exited")]
+        data = ct.release_ticket(lambda: release_facts(beads=1, records=ended), rec.effects())
+        self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e001"])
+
+    def test_a_changed_plan_needs_a_new_confirmation(self):
+        _, rec = self.refused("plan_changed", lambda: release_facts(confirmed=NEWER))
+        self.assertEqual(rec.calls, [])
+
+    def test_a_changed_plan_is_recorded_again(self):
+        rec = ReleaseRecorder()
+        earlier = {**LINKED, "metadata": '{"nogg_release": "{\\"plan_commit\\": \\"%s\\"}"}' % NEWER}
+        data = ct.release_ticket(lambda: release_facts(beads=1, bead=earlier, via="operator"), rec.effects())
+        self.assertEqual(rec.of("record")[0][1]["by"], "operator")
+        self.assertIn("released again for a changed plan", rec.of("note")[0][1])
+        self.assertTrue(data["release"]["recorded"])
+
+    def test_nothing_launches_before_a_release(self):
+        # Only the release verb launches Leads: a plan or link call on a planned ticket starts none,
+        # and a refused release starts none either.
+        rec = ReleaseRecorder()
+        with self.assertRaises(ct.Refused):
+            ct.plan_ticket(lambda: facts(bead=LINKED), Recorder().effects())
+        self.refused("plan_not_on_develop", lambda: release_facts(plan_commit=lambda change: None), rec)
+        self.assertEqual(rec.calls, [])
+
+    def test_a_ticket_that_is_not_planned_or_not_on_develop_is_refused(self):
+        for read, code in ((lambda: release_facts(bead=ticket()), "not_planned"),
+                           (lambda: release_facts(plan_commit=lambda change: None), "plan_not_on_develop"),
+                           (lambda: release_facts(beads=0), "no_beads"),
+                           (lambda: release_facts(bead=ticket(labels=["openspec:task:TASK-X-001"])), "not_a_ticket"),
+                           (lambda: release_facts(bead=None or {**LINKED, "status": "closed"}), "ticket_closed")):
+            _, rec = self.refused(code, read)
+            self.assertEqual(rec.calls, [], code)
+
+    def test_a_usage_denial_for_one_bead_leaves_the_others_launched(self):
+        rec = ReleaseRecorder(answers={"SPEC-e002": (75, "usage gate: claude is over its limit; resets 2026-12-11T12:00:00Z")})
+        data = ct.release_ticket(lambda: release_facts(beads=3), rec.effects())
+        self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e001", "SPEC-e003"])
+        denied = [s for s in data["skipped"] if s["reason"] == "usage_denied"]
+        self.assertEqual(denied[0]["bead"], "SPEC-e002")
+        self.assertEqual(denied[0]["reset"], "2026-12-11T12:00:00Z")
+
+    def test_a_failed_launch_is_reported_and_the_rest_go_on(self):
+        rec = ReleaseRecorder(answers={"SPEC-e001": (1, "tmux is not running")})
+        data = ct.release_ticket(lambda: release_facts(beads=2), rec.effects())
+        self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e002"])
+        self.assertEqual(data["skipped"][0], {"bead": "SPEC-e001", "reason": "launch_failed", "message": "tmux is not running"})
+
+    def test_a_full_cap_is_lead_cap_reached(self):
+        running = [lead(f"lead-{n}", f"SPEC-x{n}") for n in range(2)]
+        refused, rec = self.refused("lead_cap_reached",
+                                    lambda: release_facts(beads=2, records=running, console_config={"max_leads": 2}))
+        self.assertEqual(rec.of("launch"), [])
+        self.assertEqual([s["bead"] for s in refused.extra["skipped"]], ["SPEC-e001", "SPEC-e002"])
+
+    def test_max_leads_out_of_range_is_refused_at_read(self):
+        for value in (0, 6, "5", True, 2.5):
+            _, rec = self.refused("bad_config", lambda: release_facts(console_config={"max_leads": value}))
+            self.assertEqual(rec.of("launch"), [], value)
+        self.assertEqual(ct.max_leads_of({}), 5)
+        self.assertEqual(ct.max_leads_of({"max_leads": 1}), 1)
+
+    def test_full_access_only_with_full_access(self):
+        for access, flagged in (("full-access", True), ("default", False), ("trusted", False), (None, False)):
+            rec = ReleaseRecorder()
+            ct.release_ticket(lambda: release_facts(beads=1, console_config={"lead_access": access}), rec.effects())
+            self.assertEqual("--full-access" in rec.of("launch")[0][1], flagged, access)
+
+    def test_only_ready_beads_start_in_task_order(self):
+        rec = ReleaseRecorder()
+        data = ct.release_ticket(lambda: release_facts(beads=12, ready={"SPEC-e011", "SPEC-e002", "SPEC-e010"}),
+                                 rec.effects())
+        self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e002", "SPEC-e010", "SPEC-e011"])
+
+    def test_a_call_near_the_time_limit_starts_no_more(self):
+        rec = ReleaseRecorder(elapsed=ct.LAUNCH_WINDOW + 1)
+        data = ct.release_ticket(lambda: release_facts(beads=2), rec.effects())
+        self.assertEqual(rec.of("launch"), [])
+        self.assertEqual({s["reason"] for s in data["skipped"]}, {"out_of_time"})
+
+    def test_a_concurrent_release_starts_nothing(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def busy():
+            yield False
+        rec = ReleaseRecorder()
+        effects = rec.effects()
+        effects.exclusive = busy
+        data = ct.release_ticket(lambda: self.fail("facts read without the lock"), effects)
+        self.assertEqual(data["outcome"], "busy")
+        self.assertEqual(rec.calls, [])
+
+    def test_a_failed_kickoff_keeps_the_message(self):
+        rec = ReleaseRecorder(kicked=False)
+        data = ct.release_ticket(lambda: release_facts(beads=1), rec.effects())
+        self.assertEqual(data["launched"][0]["kickoff"], "failed")
+        self.assertIn("human ticket SPEC-ab12", data["launched"][0]["kickoff_message"])
+        self.assertIn("did not reach lead-spec-e001", rec.of("note")[-1][1])
 
 
 if __name__ == "__main__":

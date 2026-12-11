@@ -70,6 +70,8 @@ class Sources:
     redact: Callable[[str], str]
     scrub_secrets: Callable[[str], str]
     now: Callable[[], datetime] = field(default_factory=lambda: (lambda: datetime.now(timezone.utc)))
+    # The latest local `develop` commit that touched a change: the plan a release confirms.
+    plan_commit: Callable[[str], str | None] = field(default_factory=lambda: (lambda name: None))
     session_entry: Callable[..., dict] = field(default_factory=lambda: _session_entry)
 
 
@@ -556,7 +558,12 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
         developed = bool(link and src.on_develop(link))
     except Exception:
         developed = False
-    plan = {"change": link, "on_develop": developed, "tasks": tasks,
+    try:
+        commit = src.plan_commit(link) if developed else None
+    except Exception:
+        commit = None
+    commit = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None
+    plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release}
     progress = []
     for bead_id in change_beads:
