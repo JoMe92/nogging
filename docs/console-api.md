@@ -50,7 +50,12 @@ configuration labels, lifecycle/live status, timestamps, a scrubbed exit
 reason and the working-directory basename. They never expose commands,
 prompts, environment, paths, process IDs, or tokens. Live status and
 `status_source` come from Nogging's one-shot classifier. A `limit` includes
-`limit_reset_at` when known. Latest `done` and `blocked` signals take precedence.
+`limit_reset_at` when known. A latest `done` or `blocked` signal decides the status only when
+it is not older than the live classification's evidence (the time of the event that decided
+it): a Lead that signalled `blocked` and was resumed shows `working`, source `event`. A session
+whose lifecycle state is `running`, `starting` or `idle` is never `done` from its record alone,
+for example when its backend does not answer; without a fresh `done` signal it shows its live
+status, or `unknown` with source `record`.
 
 `unmanaged` contains agents from this repository's workspace in the dedicated
 herdr namespace that have no session record. Each entry has `harness`, `status`,
@@ -97,7 +102,9 @@ times, oldest first and at most 50: `started`, each state its own events imply
 (`working`, `idle`, `needs_input`, `limit`, `waiting_background`, `ended`; a
 repeat of the same state is not a change), the `blocked` and `done` signals, and
 the lifecycle state it ended in. `latest_signal` is the newest `done` or
-`blocked` signal unless a later turn started, with its excerpt, or `null`. A
+`blocked` signal unless a later turn started, with its excerpt, or `null`.
+`data.signal_is_current` is `true` when that signal decided the status and `false` when it is
+older than the live evidence (or there is none). A
 name that matches no record, or is not a valid session name, is the error
 `unknown_session` (exit 1). A name is only ever matched against the records; it
 is never used as a path.
