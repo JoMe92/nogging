@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api attention",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "items",
+        "total",
+        "act",
+        "watch",
+        "sections"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        },
+        "total": {
+          "type": "integer"
+        },
+        "act": {
+          "type": "integer"
+        },
+        "watch": {
+          "type": "integer"
+        },
+        "sections": {
+          "type": "object",
+          "required": [
+            "sessions",
+            "tickets",
+            "beads",
+            "acceptance",
+            "sync"
+          ],
+          "properties": {
+            "sessions": {
+              "$ref": "#/$defs/section"
+            },
+            "tickets": {
+              "$ref": "#/$defs/section"
+            },
+            "beads": {
+              "$ref": "#/$defs/section"
+            },
+            "acceptance": {
+              "$ref": "#/$defs/section"
+            },
+            "sync": {
+              "$ref": "#/$defs/section"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "section": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "ok"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "error"
+          ],
+          "properties": {
+            "state": {
+              "const": "unavailable"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "kind",
+        "level",
+        "ref",
+        "since",
+        "title",
+        "detail",
+        "target"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "session-needs-input",
+            "session-blocked",
+            "session-limit",
+            "plan-awaits-release",
+            "result-awaits-review",
+            "planner-ended",
+            "discovery-blocking",
+            "bead-blocked",
+            "acceptance-unsigned",
+            "develop-diverged",
+            "ci-failing"
+          ]
+        },
+        "level": {
+          "enum": [
+            "act",
+            "watch"
+          ]
+        },
+        "ref": {
+          "type": "string"
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": "object",
+          "required": [
+            "kind",
+            "href"
+          ],
+          "properties": {
+            "kind": {
+              "const": "console"
+            },
+            "href": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
