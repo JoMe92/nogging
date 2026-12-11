@@ -177,28 +177,37 @@ def sessions_data(records: list[dict[str, Any]], classify: Callable[[dict[str, A
                   now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> dict[str, Any]:
     """Build the allow-listed, grouped session snapshot from injected readers."""
     current = now().astimezone(timezone.utc)
-    included = []
+    window = timedelta(hours=24)
+    listed = []
     for rec in records:
         if not isinstance(rec, dict) or not rec.get("name"):
             continue
-        classification = classify(rec)
-        lifecycle = rec.get("state") or "unknown"
-        ended = rec.get("ended_at")
-        if lifecycle not in {"starting", "running", "idle"}:
+        if (rec.get("state") or "unknown") not in {"starting", "running", "idle"}:
+            # Decide from the record alone, before any backend or event read: a terminal
+            # record older than the window (or with no usable end time) costs nothing.
             try:
-                age = current - datetime.fromisoformat(str(ended).replace("Z", "+00:00"))
+                age = current - datetime.fromisoformat(str(rec.get("ended_at")).replace("Z", "+00:00"))
             except (TypeError, ValueError, OverflowError):
                 continue
-            if age > timedelta(hours=24):
+            if age > window:
                 continue
+        listed.append(rec)
+    included = []
+    for rec in listed:
+        classification = classify(rec)
         signal = latest_signal(rec)
         included.append(_session_entry(rec, classification or {}, signal, redact, scrub_secrets))
+    first_record = {}
+    for rec in records:
+        if isinstance(rec, dict):
+            first_record.setdefault(rec.get("name"), rec)
+    lead_of = {}
+    for item in included:
+        if item["role"] == "lead":
+            lead_of.setdefault(item.get("bead_id"), item["name"])
     for item in included:
         if item["role"].startswith("specialist:"):
-            specialist = next((r for r in records if r.get("name") == item["name"]), {})
-            bead = specialist.get("bead_id")
-            parent = next((s["name"] for s in included if s["role"] == "lead" and s.get("bead_id") == bead), None)
-            item["parent"] = parent
+            item["parent"] = lead_of.get(first_record.get(item["name"], {}).get("bead_id"))
     groups = {key: [] for key in ("orchestrator", "planning", "execution", "loop")}
     for item in included:
         groups[item["group"]].append(item)

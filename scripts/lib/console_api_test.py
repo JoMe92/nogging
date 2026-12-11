@@ -78,6 +78,34 @@ class ConsoleApiTests(unittest.TestCase):
         data = self.result()
         self.assertNotIn("old", [x["name"] for group in data["groups"].values() for x in group])
 
+    def test_only_listed_sessions_are_classified(self):
+        """SPEC-oir9: a record that is dropped (ended over 24 h ago, or with no usable end
+        time) is never classified, signalled or looked up in the backend."""
+        records = self.records + [
+            {"name": "ancient", "role": "lead", "state": "stopped", "ended_at": "2026-11-01T05:00:00Z"},
+            {"name": "undated", "role": "lead", "state": "failed"},
+            {"name": "recent", "role": "lead", "state": "stopped", "ended_at": "2026-12-08T09:00:00Z"}]
+        classified, signalled = [], []
+        data = api.sessions_data(
+            records, lambda rec: classified.append(rec["name"]) or {"state": "done", "source": "record"},
+            lambda rec: signalled.append(rec["name"]), lambda names: [], identity, identity, self.now)
+        self.assertEqual(sorted(classified), ["lead-a", "recent", "specialist-a"])
+        self.assertEqual(sorted(signalled), ["lead-a", "recent", "specialist-a"])
+        self.assertEqual(len(data["groups"]["execution"]), 3)
+
+    def test_session_snapshot_stays_fast_with_thousands_of_records(self):
+        """SPEC-oir9: 2939 records, 50 listed, must build in well under the Console's 20 s limit."""
+        import time
+        records = [{"name": f"old-{i}", "role": "specialist:backend-engineer", "bead_id": f"SPEC-{i}",
+                    "state": "stopped", "ended_at": "2026-10-01T00:00:00Z"} for i in range(2889)]
+        records += [{"name": f"live-{i}", "role": "specialist:backend-engineer" if i % 2 else "lead",
+                     "bead_id": f"SPEC-{i // 2}", "state": "running"} for i in range(50)]
+        started = time.monotonic()
+        data = api.sessions_data(records, lambda rec: {"state": "working", "source": "event"},
+                                 lambda rec: None, lambda names: [], identity, identity, self.now)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(len(data["groups"]["execution"]), 50)
+
     def test_secrets_and_control_characters_never_leave(self):
         record = dict(self.records[0], exit_reason="token=abc123\nnext\x1b[31m")
         scrub = lambda value: value.replace("abc123", "***REDACTED***")
