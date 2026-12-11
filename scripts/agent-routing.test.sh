@@ -11,6 +11,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/lib/test-fixture-config.sh"
 source "$here/lib/test-agents.sh"
 (cd "$here/lib" && python3 agent_routing_test.py)
+(cd "$here/lib" && python3 tier_overrides_test.py)
 
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
@@ -144,6 +145,32 @@ run 0 models --agent codex --tier standard --json
 json_is "models: routes in the lookup JSON" 'd["routes"][0]["role"] == "lead" and d["routes"][0]["index"] == 1 and d["routes"][0]["model"] == "gpt-6-terra"'
 run 0 models --agent claude --tier standard --json
 json_is "models: no override, empty routes" 'd["routes"] == []'
+
+# --- models: a project override of model and effort, shown with the table's --
+table_sum=$(sha256sum "$root/.nogging/model-selection.json")
+set_overrides() {
+  python3 - "$root/.nogging/config.json" "$1" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+cfg["tier_overrides"] = json.loads(sys.argv[2])
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+PY
+}
+set_overrides '{"complex": {"claude": {"model": "claude-sonnet-5-5", "effort": "medium"}, "codex": {"effort": "medium"}}}'
+run 0 models check
+said "override: check counts entries once" "2 tier overrides"
+run 0 models --agent claude --tier complex
+said "override: model shown with the table's" "model=claude-sonnet-5-5 (project; table claude-opus-5-5) effort=medium (project; table xhigh)"
+run 0 models --agent claude --tier complex --json
+json_is "override: lookup JSON carries sources" 'd["model_source"] == "project" and d["table_model"] == "claude-opus-5-5" and d["effort_source"] == "project"'
+run 0 models --agent codex --tier complex --json
+json_is "override: effort-only leaves the table's model" 'd["model_source"] == "table" and d["model"] == "gpt-6.1-sol"'
+[[ "$table_sum" == "$(sha256sum "$root/.nogging/model-selection.json")" ]] \
+  && ok "override: the table is unchanged" || bad "override: the table changed"
+set_overrides '{"complex": {"claude": {"model": "two words"}}}'
+run 1 models check
+said "override: a bad model names its key" "tier_overrides.complex.claude.model"
+set_overrides '{}'
 
 [[ "$fail" == 0 ]] && echo "all agent routing checks passed"
 exit "$fail"
