@@ -20,6 +20,8 @@ FakeNode.prototype.querySelector = function querySelector() { return null; };
 globalThis.document.addEventListener = () => {};
 globalThis.document.removeEventListener = () => {};
 const { pendingSection, requestForm, settingsNodes } = await import('../web/views/settings.js');
+const { buildNodes } = await import('../web/views/settings-build.js');
+const { diagnose, pageBuildId, readOf } = await import('../web/build-model.js');
 
 const NOW = Date.parse('2026-12-11T09:30:00Z');
 const KEY = '11111111-2222-4333-8444-555555555555';
@@ -198,4 +200,111 @@ test('A pending request is listed', () => {
   assert.deepEqual(pendingRows([{ id: '<img>', tier: 'routine' }]), []);
   const page = settingsNodes('models', { fetched_at: '2026-12-11T09:30:00Z', stale: false, data: EXAMPLE.data, error: null }, NOW);
   assert.ok(findAll(page.flat(Infinity), (n) => n.getAttribute?.('id') === 'settings-pending').length === 1, 'on "Models per tier"');
+});
+
+// ---- Which Console is this (workspace-delivery-trust TASK-WDT-003) ----
+
+const A = 'a1b2c3d4e5f6';
+const B = '0f1e2d3c4b5a';
+const buildAnswer = (over = {}) => ({
+  service: { build_id: A, files: 80, started_at: '2026-12-12T08:00:00.000Z', version: '3.6.0' },
+  cli: { version: '3.6.0', state: 'known' },
+  installed_files: { build_id: A, state: 'known' },
+  release: { state: 'unknown', latest: null, source: null, checked_at: null },
+  ...over,
+});
+const ok = (data) => ({ state: 'ok', data });
+const valueOf = (verdict, label) => verdict.rows.find((row) => row.label === label).value;
+
+test('one build everywhere is current, and the latest release stays unknown', () => {
+  const verdict = diagnose({ pageId: A, read: ok(buildAnswer()) });
+  assert.equal(verdict.state, 'current');
+  assert.equal(verdict.reload, false);
+  assert.deepEqual(verdict.guidance, []);
+  assert.match(valueOf(verdict, 'Latest release'), /^unknown: .*says nothing about being up to date/);
+});
+
+test('a tab that outlived a deployment is stale and offers a reload with the draft warning', () => {
+  const verdict = diagnose({ pageId: B, read: ok(buildAnswer()) });
+  assert.equal(verdict.state, 'stale-page');
+  assert.equal(verdict.reload, true);
+  assert.ok(verdict.guidance.some((line) => /Reload/.test(line)));
+  assert.ok(verdict.guidance.some((line) => /drops what you typed.*nothing is saved/.test(line)), 'drafts are not silently dropped');
+  const node = buildNodes(verdict, { reload: () => { reloaded += 1; } });
+  let reloaded = 0;
+  const reload = find(node, (n) => n.tag === 'button');
+  assert.equal(textOf(reload), 'Reload this page');
+  assert.equal(reloaded, 0, 'nothing reloads by itself');
+});
+
+test('the same version with different files is a stale service, not current', () => {
+  const verdict = diagnose({ pageId: A, read: ok(buildAnswer({ installed_files: { build_id: B, state: 'known' } })) });
+  assert.equal(verdict.state, 'stale-service');
+  assert.ok(verdict.guidance.some((line) => /same version \(3\.6\.0\), but their files differ/.test(line)));
+  assert.ok(verdict.guidance.some((line) => /Restart the Console service/.test(line)));
+  assert.equal(verdict.reload, false, 'a reload cannot help while the service is the stale one');
+});
+
+test('an updated CLI with the old service names both versions and the unknown release', () => {
+  const verdict = diagnose({ pageId: A, read: ok(buildAnswer({ cli: { version: '3.7.0', state: 'known' } })) });
+  assert.equal(verdict.state, 'stale-service');
+  assert.ok(verdict.guidance[0].includes('installed CLI is 3.7.0') && verdict.guidance[0].includes('started on 3.6.0'));
+  assert.match(valueOf(verdict, 'Installed CLI'), /3\.7\.0/);
+  assert.match(valueOf(verdict, 'Serving build'), /version 3\.6\.0/);
+  assert.match(valueOf(verdict, 'Latest release'), /^unknown/);
+});
+
+test('both a stale service and a stale tab are told, the service first', () => {
+  const verdict = diagnose({ pageId: B, read: ok(buildAnswer({ cli: { version: '3.7.0', state: 'known' } })) });
+  assert.equal(verdict.state, 'stale-service');
+  assert.equal(verdict.reload, true);
+  assert.ok(verdict.guidance.findIndex((l) => /Restart/.test(l)) < verdict.guidance.findIndex((l) => /Reload/.test(l)));
+});
+
+test('unknown facts are unknown, never current', () => {
+  const noCli = diagnose({ pageId: A, read: ok(buildAnswer({ cli: { version: null, state: 'unavailable' }, installed_files: { build_id: null, state: 'unavailable' } })) });
+  assert.equal(noCli.state, 'unknown');
+  assert.match(noCli.guidance.join(' '), /Not known: .*installed CLI version.*installed Console files/);
+  assert.match(noCli.guidance.join(' '), /nogg api version/);
+  assert.equal(valueOf(noCli, 'Installed CLI'), 'version unknown');
+  const older = diagnose({ pageId: null, read: ok(buildAnswer()) });
+  assert.equal(older.state, 'unknown', 'a page an older service did not stamp');
+  assert.match(valueOf(older, 'This page'), /^unknown/);
+  assert.equal(diagnose({ pageId: A, read: ok({}) }).state, 'unknown');
+  assert.equal(diagnose({ pageId: '<img>', read: ok(buildAnswer()) }).state, 'unknown', 'an unsafe identifier is not a build');
+});
+
+test('an old server, a lost login and an offline read are explicit states', () => {
+  assert.equal(diagnose({ pageId: B, read: readOf({ failure: 'x', status: 404 }) }).state, 'old-server');
+  assert.match(diagnose({ pageId: B, read: readOf({ failure: 'x', status: 404 }) }).guidance[0], /Restart/);
+  assert.equal(diagnose({ pageId: B, read: readOf({ failure: 'x', status: 401 }) }).state, 'login');
+  const first = readOf({ failure: 'x', status: 0 });
+  assert.equal(diagnose({ pageId: A, read: first }).state, 'offline');
+  const good = readOf({ body: { fetched_at: 'now', data: buildAnswer() }, status: 200 });
+  const later = readOf({ failure: 'x', status: 0 }, good);
+  assert.equal(later.state, 'offline');
+  assert.equal(valueOf(diagnose({ pageId: A, read: later }), 'Serving build').split(' · ')[0], `build ${A}`, 'the last good answer stays visible');
+});
+
+test('hostile text in an answer is shown as text and as nothing it is not', () => {
+  const verdict = diagnose({ pageId: A, read: ok(buildAnswer({
+    service: { build_id: A, version: '<script>x</script>', started_at: '2026-12-12T08:00:00.000Z' },
+    cli: { version: '3.6.0\nX', state: 'known' },
+  })) });
+  const text = JSON.stringify(verdict);
+  assert.doesNotMatch(text, /<script>/);
+  assert.doesNotMatch(text, /\/home|\.git/);
+  assert.equal(pageBuildId({ querySelector: () => ({ getAttribute: () => A }) }), A);
+  assert.equal(pageBuildId({ querySelector: () => ({ getAttribute: () => '"><x' }) }), null);
+  assert.equal(pageBuildId({ querySelector: () => null }), null);
+});
+
+test('the diagnostics row says its verdict in a notice, with the rows as a list of terms', () => {
+  const node = buildNodes(diagnose({ pageId: A, read: ok(buildAnswer()) }));
+  assert.ok(find(node, (n) => hasClass(n, 'ds-notice-success')));
+  assert.equal(find(node, (n) => n.tag === 'button'), null, 'no reload when the page is current');
+  const warn = buildNodes(diagnose({ pageId: B, read: ok(buildAnswer()) }));
+  assert.ok(find(warn, (n) => hasClass(n, 'ds-notice-warning')));
+  const terms = findAll(warn, (n) => n.tag === 'dt').map(textOf);
+  assert.deepEqual(terms, ['This page', 'Serving build', 'Installed files', 'Installed CLI', 'Latest release']);
 });

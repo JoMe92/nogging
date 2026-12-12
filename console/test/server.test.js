@@ -6,7 +6,10 @@ import { EventEmitter } from 'node:events';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { createConsoleServer } from '../server/server.js';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { loadAssets } from '../server/assets.js';
+import { assetDigest, createBuildDiagnosis, stampBuild } from '../server/build-info.js';
 import { CSP, LIMITS } from '../server/policy.js';
 import { main } from '../bin/nogg-console.js';
 import { CONSOLE_DIR, makeRoot, send } from './helpers/root.js';
@@ -254,5 +257,130 @@ test('a usage error exits 2', async () => {
     assert.deepEqual(made.calls(), []);
   } finally {
     made.remove();
+  }
+});
+
+// ---- Which Console is running (workspace-delivery-trust TASK-WDT-003) ----
+
+const copyAssets = () => new Map([...assets].map(([url, asset]) => [url, { ...asset }]));
+const versionAnswer = (nogging_version) => async () => ({ supported: [1], nogging_version, root: '/home/someone/repo', console_state_dir: '/home/someone/repo/.nogging/state/console' });
+
+test('an equal version with different assets gives a different build digest', () => {
+  const one = copyAssets();
+  const two = copyAssets();
+  assert.equal(assetDigest(one), assetDigest(two), 'the digest is deterministic');
+  assert.match(assetDigest(one), /^[0-9a-f]{12}$/);
+  two.set('/app.js', { ...two.get('/app.js'), body: Buffer.concat([two.get('/app.js').body, Buffer.from('\n// changed')]) });
+  assert.notEqual(assetDigest(one), assetDigest(two));
+  const extra = copyAssets();
+  extra.set('/extra.txt', { body: Buffer.from('x'), type: 'text/plain' });
+  assert.notEqual(assetDigest(one), assetDigest(extra), 'a added file changes the build');
+});
+
+test('the served page names the build it belongs to, taken from the files as shipped', async () => {
+  const set = copyAssets();
+  const before = assetDigest(set);
+  const identity = stampBuild(set);
+  assert.equal(identity.id, before);
+  assert.equal(identity.files, set.size);
+  const page = set.get('/index.html').body.toString('utf8');
+  assert.match(page, new RegExp(`<meta name="nogging-console-build" content="${before}">`));
+  assert.equal(page.match(/nogging-console-build/g).length, 1);
+  const made = await start({ assets: set, sessionCheck: fixedSession });
+  try {
+    const answer = await send({ port: made.port, path: '/', headers: { host: made.host } });
+    assert.equal(answer.status, 200);
+    assert.ok(answer.body.includes(`content="${before}"`));
+    assert.equal(answer.headers['cache-control'], 'no-cache');
+  } finally {
+    await made.close();
+  }
+});
+
+test('the diagnosis names versions and builds, never a path, and cleans what it is given', async () => {
+  const identity = stampBuild(copyAssets());
+  let reads = 0;
+  let clock = 1_000;
+  const diagnosis = createBuildDiagnosis({
+    identity, startedVersion: '3.6.0', now: () => clock,
+    readVersion: async () => { reads += 1; return versionAnswer('3.7.0')(); },
+    readAssets: () => copyAssets(),
+  });
+  const data = await diagnosis.current();
+  assert.deepEqual(data.service, { build_id: identity.id, files: identity.files, started_at: '1970-01-01T00:00:01.000Z', version: '3.6.0' });
+  assert.deepEqual(data.cli, { version: '3.7.0', state: 'known' });
+  assert.equal(data.installed_files.state, 'known');
+  assert.deepEqual(data.release, { state: 'unknown', latest: null, source: null, checked_at: null });
+  assert.doesNotMatch(JSON.stringify(data), /\/home|\.nogging|\/repo/);
+  await diagnosis.current();
+  assert.equal(reads, 1, 'browsers share one read inside the window');
+  clock += 20_000;
+  await diagnosis.current();
+  assert.equal(reads, 2);
+});
+
+test('a missing, hostile or unreadable version is unknown, not a guess', async () => {
+  const identity = stampBuild(copyAssets());
+  const cases = [
+    ['unknown', { state: 'unknown', version: null }],
+    ['/home/someone/secret path', { state: 'unknown', version: null }],
+    ['3.7.0\nAuthorization: x', { state: 'unknown', version: null }],
+    ['x'.repeat(200), { state: 'unknown', version: null }],
+  ];
+  for (const [given, expected] of cases) {
+    const data = await createBuildDiagnosis({ identity, startedVersion: given, readVersion: versionAnswer(given) }).current();
+    assert.deepEqual(data.cli, expected, given);
+    assert.equal(data.service.version, null, given);
+    assert.equal(data.installed_files.state, 'unavailable', 'no readable files is said, not guessed');
+  }
+  const failing = await createBuildDiagnosis({ identity, startedVersion: '3.6.0', readVersion: async () => { throw new Error('/home/x/nogg: boom'); } }).current();
+  assert.deepEqual(failing.cli, { version: null, state: 'unavailable' });
+  assert.doesNotMatch(JSON.stringify(failing), /boom|home/);
+});
+
+test('a packed install without Git metadata is identified from its files alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nogg-packed-'));
+  try {
+    cpSync(join(CONSOLE_DIR, 'web'), dir, { recursive: true });
+    const packed = loadAssets(dir);
+    const identity = stampBuild(packed);
+    const diagnosis = createBuildDiagnosis({ identity, startedVersion: '3.6.0', readVersion: versionAnswer('3.6.0'), readAssets: () => loadAssets(dir) });
+    const same = await diagnosis.current();
+    assert.equal(same.installed_files.build_id, identity.id, 'files unchanged on disk');
+    // The same version string, but a file replaced on disk since the service started.
+    writeFileSync(join(dir, 'app.js'), `${packed.get('/app.js').body}\n// replaced`);
+    const later = await createBuildDiagnosis({ identity, startedVersion: '3.6.0', readVersion: versionAnswer('3.6.0'), readAssets: () => loadAssets(dir) }).current();
+    assert.equal(later.cli.version, later.service.version);
+    assert.notEqual(later.installed_files.build_id, later.service.build_id);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('/api/v1/build needs a login, answers a signed-in browser and is read-only', async () => {
+  const identity = stampBuild(copyAssets());
+  const build = createBuildDiagnosis({ identity, startedVersion: '3.6.0', readVersion: versionAnswer('3.6.0') });
+  const made = await start({ sessionCheck: fixedSession, deps: { build } });
+  const bare = await start({ sessionCheck: fixedSession });
+  try {
+    const refused = await send({ port: refusing.port, path: '/api/v1/build', headers: { host: refusing.host } });
+    assert.equal(refused.status, 401);
+    assert.deepEqual(Object.keys(JSON.parse(refused.body)), ['error']);
+    const answer = await send({ port: made.port, path: '/api/v1/build', headers: { host: made.host } });
+    assert.equal(answer.status, 200);
+    policyHeaders(answer.headers);
+    const doc = JSON.parse(answer.body);
+    assert.equal(doc.data.service.build_id, identity.id);
+    assert.equal(doc.data.cli.version, '3.6.0');
+    const head = await send({ port: made.port, method: 'HEAD', path: '/api/v1/build', headers: { host: made.host } });
+    assert.equal(head.status, 200);
+    const post = await send({ port: made.port, method: 'POST', path: '/api/v1/build', headers: { host: made.host, 'content-length': '0' } });
+    assert.ok([404, 405].includes(post.status), `POST: ${post.status}`);
+    const none = await send({ port: bare.port, path: '/api/v1/build', headers: { host: bare.host } });
+    assert.equal(none.status, 503);
+    assert.equal(JSON.parse(none.body).error.code, 'unavailable');
+  } finally {
+    await made.close();
+    await bare.close();
   }
 });

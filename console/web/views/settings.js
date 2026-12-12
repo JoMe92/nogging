@@ -18,6 +18,8 @@ import { readJson } from '../ticket-read.js';
 import { ticketHref } from '../ticket-format.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
+import { diagnose, pageBuildId, readOf } from '../build-model.js';
+import { buildNodes } from './settings-build.js';
 import {
   KEEP, OTHER, REQUEST_HARNESSES, REQUEST_TIERS, effortChoices, modelChoices, pendingRows, requestConfirmation, requestFields,
   requestOutcome,
@@ -234,7 +236,22 @@ registerView('settings', {
   render(container, params) {
     const page = SETTINGS_PAGES.some((entry) => entry.page === params.page) ? params.page : 'models';
     const body = el('div', { class: 'settings' });
-    container.append(pageHeading('Settings'), submenu(page), body);
+    // The diagnostics row has its own slot, repainted only when the verdict changes, so a refresh
+    // never takes the focus from its button.
+    const buildSlot = el('div', { class: 'settings-build-slot' });
+    container.append(pageHeading('Settings'), submenu(page), buildSlot, body);
+    const loadedBuild = pageBuildId(document);
+    let buildRead = null;
+    let buildKey = null;
+    const paintBuild = () => {
+      if (closed || buildRead === null) return;
+      const verdict = diagnose({ pageId: loadedBuild, read: buildRead });
+      const key = JSON.stringify(verdict);
+      if (key === buildKey) return;
+      buildKey = key;
+      clear(buildSlot);
+      buildSlot.appendChild(buildNodes(verdict));
+    };
     let answer = null;
     let board = null;
     let closed = false;
@@ -257,7 +274,11 @@ registerView('settings', {
     };
     const load = async () => {
       if (closed || document.hidden) return;
-      const [routing, tickets] = await Promise.all([readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null]);
+      const [routing, tickets, build] = await Promise.all([
+        readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null, readJson('/api/v1/build'),
+      ]);
+      buildRead = readOf(build, buildRead);
+      paintBuild();
       if (routing.failure) {
         answer = answer
           ? { ...answer, stale: true }
