@@ -154,14 +154,6 @@ push` before it ends if it made a Bead write. `restricted` sessions are unaffect
 reach the remote with the next `trusted`/orchestrator push. `./scripts/nogg doctor` prints a NOTE
 when local Dolt is ahead; for diverged machines see `docs/failure-recovery.md`.
 
-A direct claim or Bead write that waits is one blocking call with a generous
-timeout. If it is interrupted or times out, inspect `bd show <id>` once,
-including status and notes, before deciding whether another write is needed.
-Never retry a claim automatically or treat silence as success. Keep the
-required pull before reading Beads and push after writes; where practical,
-schedule the push outside a burst of claims. Nogging's observed sync lock
-shows managed sync activity only; elapsed time alone does not identify a
-holder or cause.
 
 ## Commands
 

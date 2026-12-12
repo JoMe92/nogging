@@ -138,13 +138,6 @@ Dolt is ahead of its configured remote. See
 `docs/nogging/failure-recovery.md` for the recovery path if two machines
 write before either has pulled.
 
-A direct claim or Bead write that waits is one blocking call with a generous
-timeout. If interrupted or timed out, inspect `bd show <id>` once, including
-status and notes, before deciding whether another write is needed. Never retry
-a claim automatically or infer success from silence. Keep the required pull
-before reading Beads and push after writes; schedule the push outside a burst
-of claims where practical. Elapsed time does not identify a lock holder or
-cause.
 
 ### Tool notes
 

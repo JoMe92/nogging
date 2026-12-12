@@ -59,12 +59,6 @@ end, read when the situation calls for one. The block is tool-neutral;
    what it reports first. Never re-implement committed work, and leave a Bead
    marked `owned by session <name>` alone.
 
-When a direct `bd` claim or write waits, run it once with a generous timeout.
-After interruption or timeout inspect `bd show <id>` once before deciding on
-another write. Never retry a claim automatically or infer success from silence.
-In multi-machine mode keep the required `bd dolt pull` before reading Beads
-and `bd dolt push` after writes; schedule pushes outside claim bursts where
-practical.
 
 ### The write boundary
 
