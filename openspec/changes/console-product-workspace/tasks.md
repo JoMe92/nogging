@@ -52,7 +52,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Offer optional interview prompts, suggested answers with tradeoffs, custom text, skip and revise. Remember open questions, decisions and reasons in the project language. Ship a shared planning-interview skill and integrate it with existing exploration guidance.
   Tests: small (language, skip, revise, contradictory answers and advice-only skills). Medium (resume an interview and switch between Explore and Design). Check: console/test/planner-interview.test.js, scripts/planner-skills.test.sh.
 
-- [ ] TASK-NCW-012 [complex] [security] [~770 loc] Use Claude Code as a separately selected planning client.
+- [x] TASK-NCW-012 [complex] [security] [~770 loc] Use Claude Code as a separately selected planning client.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Adapt the supported native structured stream to the chat contract with explicit capability checks and pinned identity. Confirm model, context transfer and possible charges on an explicit fork. Disable unavailable or overprivileged modes with reasons.
   Tests: small (runtime detection, event normalisation and authority refusal). Medium (stub Claude process, fork, cancellation and exact resume). Check: scripts/planner-claude.test.sh, console/test/planner-runtime.test.js.
 

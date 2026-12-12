@@ -10,7 +10,7 @@
 // up, or outlives its login cancels the turn. Every line is one JSON event of chat.js's
 // ALLOWED_FIELDS; blank lines are keepalives.
 import { responseHeaders } from '../policy.js';
-import { ChatRefused, createChatTurns, turnFields } from './chat.js';
+import { ChatRefused, clientOf, createChatTurns, turnFields } from './chat.js';
 import { sessionHash } from '../actions.js';
 import { DraftRefused } from './drafts.js';
 
@@ -54,7 +54,11 @@ export async function streamTurn(ctx, { owner, chat, body, refuse, ledger = null
   } catch {
     return refuse(503, 'unavailable', 'the planning chat cannot say what it offers right now');
   }
-  if (!caps?.available) return refuse(503, 'unavailable', caps?.reason ?? 'the planning chat is off on this host');
+  // The client the turn names (Pi when none) decides alone: the top-level fields are Pi's, so a host
+  // without Pi still runs Claude Code, and an unavailable client is refused with its own reason, never another's.
+  const client = clientOf(caps, body?.runtime ?? 'pi');
+  if (!client) return refuse(400, 'bad_request', 'that planning client does not exist');
+  if (!client.available) return refuse(503, 'unavailable', client.reason ?? 'the planning chat is off on this host');
   const { req, res } = ctx;
   let started = false;
   return new Promise((resolve) => {
@@ -80,7 +84,7 @@ export async function streamTurn(ctx, { owner, chat, body, refuse, ledger = null
     };
     let begun = false;
     try {
-      const fields = turnFields(body, caps.models ?? []);
+      const fields = turnFields(body, client.models ?? []);
       const turns = turnsFor(ctx.deps);
       let { message } = fields;
       if (ledger) {

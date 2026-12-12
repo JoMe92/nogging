@@ -92,11 +92,11 @@ test('only known events and fields reach the browser', () => {
 
 test('a turn request is checked before anything runs', () => {
   const ok = { request: 'req-0001', message: 'hi', provider: 'zai', model: 'glm-5.3', thinking: 'high' };
-  assert.deepEqual(turnFields(ok, OFFERED), ok);
+  assert.deepEqual(turnFields(ok, OFFERED), { ...ok, runtime: 'pi' }); // no client named is Pi
   assert.ok(turnFields({ ...ok, message: 'x'.repeat(MESSAGE_MAX_BYTES) }, OFFERED), 'at the byte limit');
   const cases = [[{ request: 'x' }, 'bad_request'], [{ message: '' }, 'bad_request'], [{ message: 'x'.repeat(MESSAGE_MAX_BYTES + 1) }, 'too_large'],
     [{ message: 'ü'.repeat(MESSAGE_MAX_BYTES / 2 + 1) }, 'too_large'],
-    [{ model: 'gpt-6' }, 'model_unavailable'], [{ model: '--tools=bash' }, 'bad_request'], [{ thinking: 'ultra' }, 'bad_request']];
+    [{ model: 'gpt-6' }, 'model_unavailable'], [{ model: '--tools=bash' }, 'bad_request'], [{ thinking: 'ultra' }, 'bad_request'], [{ runtime: 'codex' }, 'bad_request']];
   for (const [change, code] of cases) {
     assert.throws(() => turnFields({ ...ok, ...change }, OFFERED), (e) => e instanceof ChatRefused && e.code === code, JSON.stringify(change));
   }
@@ -441,7 +441,7 @@ test('the panel: Enter sends, Shift+Enter and an IME do not, answers are text, S
   const textarea = find(host, (n) => n.tag === 'textarea');
   textarea.value = 'Plan alerts';
   textarea.listeners.keydown.forEach((fn) => fn({ key: 'Enter', preventDefault() {} }));
-  assert.deepEqual(calls[0], { request: calls[0].request, message: 'Plan alerts', provider: 'zai', model: 'glm-5.3', thinking: 'high' });
+  assert.deepEqual(calls[0], { request: calls[0].request, message: 'Plan alerts', provider: 'zai', model: 'glm-5.3', thinking: 'high', runtime: 'pi' });
   emit({ event: 'started', model: { provider: 'zai', id: 'glm-5.3', name: 'GLM' }, thinking: 'high' });
   emit({ event: 'tool', name: 'project_read', state: 'running' });
   emit({ event: 'delta', text: '<img src=x onerror=alert(1)>' });

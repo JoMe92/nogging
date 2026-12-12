@@ -54,8 +54,9 @@ const TURN_FILE = /^([0-9]{6})-([0-9])\.json$/;
 export class ConversationRefused extends DraftRefused {}
 
 /** The SHA-256 of what a request asks for: the same id with other content is another request. */
-export function requestDigest({ message, provider, model, thinking }) {
-  return createHash('sha256').update(`${provider}\0${model}\0${thinking}\0${message}`, 'utf8').digest('hex').slice(0, 32);
+export function requestDigest({ message, provider, model, thinking, runtime = 'pi' }) {
+  const client = runtime === 'pi' ? '' : `${runtime}\0`; // a Pi request keeps the digest it always had
+  return createHash('sha256').update(`${client}${provider}\0${model}\0${thinking}\0${message}`, 'utf8').digest('hex').slice(0, 32);
 }
 
 /** Text split into parts of at most `max` UTF-8 bytes, never inside a code point. */
@@ -319,13 +320,14 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         if (head.unresolved) {
           throw new ConversationRefused(409, 'turn_unknown', 'the last reply was interrupted and may have finished; resolve it before sending again', { chat: headView(head) });
         }
-        if (head.provider && (head.provider !== fields.provider || head.model !== fields.model)) {
-          throw new ConversationRefused(409, 'model_pinned', `this chat continues with ${head.provider}/${head.model}; fork it to use another model`);
+        const runtime = fields.runtime ?? 'pi';
+        if (head.provider && (head.provider !== fields.provider || head.model !== fields.model || (head.runtime ?? 'pi') !== runtime)) {
+          throw new ConversationRefused(409, 'model_pinned', `this chat continues with ${head.runtime ?? 'pi'} ${head.provider}/${head.model}; fork it to use another client or model`);
         }
         if (head.seq + 2 > MAX_TURNS) throw new ConversationRefused(409, 'chat_full', `a chat holds at most ${MAX_TURNS} turns; fork it to continue`);
         const at = iso();
         const replay = head.replay ? replayText(owner, head.replay.chat, head.replay.through) : null;
-        head.runtime = head.runtime ?? 'pi';
+        head.runtime = head.runtime ?? runtime;
         head.provider = fields.provider;
         head.model = fields.model;
         head.thinking = fields.thinking;
@@ -384,7 +386,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
      * A new draft continuing from turn `seq`: its turns are copies, its provider session is new,
      * and its first message replays a bounded transcript. The source stays as it is.
      */
-    forkAt(owner, chat, { seq, revision, title, requestId, provider, model }) {
+    forkAt(owner, chat, { seq, revision, title, requestId, runtime, provider, model }) {
       const draft = check(owner, chat);
       return withLock(owner, chat, () => {
         const head = reconcile(owner, chat, readHead(owner, chat));
@@ -396,7 +398,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         const copy = readHead(owner, made.id);
         Object.assign(copy, {
           forked_from: { chat, seq }, session_ref: made.id, replay: { chat: made.id, through: 0 },
-          runtime: head.runtime, provider: provider ?? head.provider, model: model ?? head.model, thinking: head.thinking,
+          runtime: runtime ?? head.runtime, provider: provider ?? head.provider, model: model ?? head.model, thinking: head.thinking,
         });
         for (let at = 1; at <= seq; at += 1) {
           const turn = readTurn(owner, chat, at);
@@ -410,6 +412,22 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         saveHead(owner, made.id, copy);
         return { draft: made, repeat: false, chat: headView(copy) };
       });
+    },
+
+    /**
+     * What a fork from turn `seq` would carry to its new client (TASK-NCW-012): the client it leaves,
+     * and how many turns and bytes of quoted transcript its first message replays.
+     */
+    forkPreview(owner, chat, { seq, revision }) {
+      check(owner, chat);
+      const head = readHead(owner, chat);
+      if (revision !== head.revision) throw new ConversationRefused(409, 'stale_version', 'the chat changed; reload it first', { chat: headView(head) });
+      if (!Number.isInteger(seq) || seq < 1 || seq > head.seq) throw new ConversationRefused(400, 'bad_request', 'fork names a turn of this chat');
+      const replay = replayText(owner, chat, seq);
+      return {
+        from: { runtime: head.runtime ?? null, provider: head.provider, model: head.model },
+        transfer: { turns: replay ? replay.split('\n').filter((line) => !line.startsWith(REPLAY_INDENT)).length : 0, bytes: Buffer.byteLength(replay, 'utf8') },
+      };
     },
 
     /** The chat as a portable document: no owner, device, provider session or host detail. */
