@@ -47,10 +47,10 @@ class ResolveTest(unittest.TestCase):
             with self.assertRaises(o.Refused):
                 o.resolve(*args)
 
-    def test_only_claude_native_is_launchable_in_this_version(self):
+    def test_both_native_selections_are_launchable_in_this_version(self):
         self.assertIsNone(o.launch_refusal(CLAUDE))
-        for selection in (CODEX_NATIVE, CODEX_HAPPIER):
-            self.assertIn("cannot launch", o.launch_refusal(selection))
+        self.assertIsNone(o.launch_refusal(CODEX_NATIVE))
+        self.assertIn("Happier adapter", o.launch_refusal(CODEX_HAPPIER))
 
 
 class StateTest(unittest.TestCase):

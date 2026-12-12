@@ -242,10 +242,10 @@ def adoption(record, selection: Selection, checkpoint, observed: Observed,
     return Adoption(not reasons, reasons)
 
 
-def adoption_refusal(session_name: str, verdict: Adoption) -> str:
+def adoption_refusal(session_name: str, verdict: Adoption, socket: str = "nogging") -> str:
     what = "unknown ownership" if verdict.unknown else "ownership that does not match"
     return (f"the tmux session {session_name} exists with {what}: {'; '.join(verdict.reasons)}. "
             f"It was neither adopted nor terminated, and no agent was started. Reconcile it "
-            f"yourself: attach (`tmux -L <socket> attach -t {session_name}`) and check what runs "
+            f"yourself: attach (`tmux -L {socket} attach -t {session_name}`) and check what runs "
             f"there; end it if it is not this orchestrator, or stop it with `scripts/nogg "
             f"orchestrator stop` if it is, then start the orchestrator again")

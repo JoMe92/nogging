@@ -288,8 +288,11 @@ unit="$name.service"
 
 mkdir -p "$root/.nogging/state/sessions"
 touch "$TMUX_STUB_DIR/sess-$name"     # live orchestrator tmux session exists
+# The record is this orchestrator's own: role, name, main checkout, runtime and its ID.
 cat >"$root/.nogging/state/sessions/$name.json" <<JSON
-{"name":"$name","role":"orchestrator","bead_id":null,"state":"running","floor_lifted":true,"backend_ref":"$name"}
+{"name":"$name","role":"orchestrator","bead_id":null,"state":"running","floor_lifted":true,"backend_ref":"$name",
+ "agent":"claude","control":"native","working_dir":"$(cd "$root" && pwd -P)",
+ "claude_session_id":"00000000-0000-4000-8000-0000000000aa"}
 JSON
 
 "$nogg" orchestrator restart >"$out" 2>&1 \
@@ -430,9 +433,9 @@ check "unprepared: missing Codex configuration is not trust" "Codex trust for $r
 # --- Unsupported remote control refuses before mutation --------------------
 start_root unsupported
 trust_codex "$root"; baseline
-"$nogg" orchestrator start --agent codex --control native >"$out" 2>&1 \
-  && { echo "FAIL - unsupported: a prepared Codex/native started in this version"; fail=1; }
-check "unsupported: a prepared Codex is refused until its supervisor exists" "cannot launch a codex/native orchestrator yet"
+"$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 \
+  && { echo "FAIL - unsupported: a prepared Codex/happier started in this version"; fail=1; }
+check "unsupported: a prepared Codex/happier is refused until its adapter exists" "cannot launch a codex/happier orchestrator yet"
 "$nogg" orchestrator start --agent claude --control happier >"$out" 2>&1 \
   && { echo "FAIL - unsupported: Claude/happier started"; fail=1; }
 check "unsupported: Claude/happier is refused" "claude/happier is not a supported orchestrator selection"
@@ -555,11 +558,12 @@ for event, groups in json.load(open(path))["hooks"].items():
             print(f"\n[hooks.state.\"{key}\"]\ntrusted_hash = \"sha256:00\"")
 ' "$root/.codex/hooks.json" >>"$CODEX_HOME/config.toml"
 baseline
-"$nogg" orchestrator start --agent codex --control native >"$out" 2>&1 && { echo "FAIL - hooks: started"; fail=1; }
-check "hooks: every handler trusted passes the trust preflight" "cannot launch a codex/native orchestrator yet"
+"$nogg" orchestrator start --agent codex --control native >"$out" 2>&1 || { echo "FAIL - hooks: refused"; fail=1; }
+check "hooks: every handler trusted passes the trust preflight" "started codex/native ($unit)"
 refute "hooks: no trust problem remains" "Codex trust for"
 globals_kept "hooks, trusted"
-[[ ! -e "$state" ]] && echo "ok   - hooks: no selection recorded" || { echo "FAIL - hooks: state written"; fail=1; }
+[[ "$(state_of "$state")" == "1 codex native claude/native,codex/happier,codex/native" ]] \
+  && echo "ok   - hooks: Codex/native is recorded" || { echo "FAIL - hooks: state is $(state_of "$state" 2>&1)"; fail=1; }
 
 # --- A unit that cannot be enabled, or unobservable tmux, refuses first ----
 start_root unitless
@@ -589,11 +593,27 @@ check "restart trust: names the Claude trust dialog" "not a trusted Claude works
   && echo "ok   - restart trust: the running orchestrator was not stopped" \
   || { echo "FAIL - restart trust: something stopped"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
 
+# --- An ambiguous live session is not adopted -------------------------------
+# The singleton exists without any record: unknown ownership, neither adopted nor ended.
+"$nogg" orchestrator run >"$out" 2>&1 && { echo "FAIL - ambiguous: run adopted"; fail=1; }
+check "ambiguous: reports unknown ownership" "exists with unknown ownership: it has no orchestrator record"
+check "ambiguous: neither adopted nor terminated" "neither adopted nor terminated"
+[[ -f "$TMUX_STUB_DIR/sess-$name" && ! -f "$root/.nogging/locks/orchestrator.lock" ]] \
+  && ! grep -qE '^(new-session|kill-session|send-keys)' "$TMUX_STUB_DIR/calls.log" \
+  && echo "ok   - ambiguous: the session is kept, no lock taken, nothing started or killed" \
+  || { echo "FAIL - ambiguous: side effects"; cat "$TMUX_STUB_DIR/calls.log"; fail=1; }
+
 # --- Adoption of the live session checks no trust ---------------------------
+mkdir -p "$root/.nogging/state/sessions"
+cat >"$root/.nogging/state/sessions/$name.json" <<JSON
+{"name":"$name","role":"orchestrator","state":"running","backend_ref":"$name","agent":"claude",
+ "control":"native","working_dir":"$root","claude_session_id":"00000000-0000-4000-8000-0000000000ab"}
+JSON
 ( set +e; "$nogg" orchestrator run >"$work/adopt.out" 2>&1; echo "$?" >"$work/adopt.rc" ) &
 for _ in $(seq 1 100); do
-  # the adopted record is written only after adoption, so the session may end then
-  [[ -f "$root/.nogging/state/sessions/$name.json" || -f "$work/adopt.rc" ]] && break; sleep 0.1
+  # the record turns adopted only after adoption, so the session may end then
+  grep -q adopted_at "$root/.nogging/state/sessions/$name.json" 2>/dev/null && break
+  [[ -f "$work/adopt.rc" ]] && break; sleep 0.1
 done
 rm -f "$TMUX_STUB_DIR/sess-$name"     # the session ends
 for _ in $(seq 1 100); do [[ -f "$work/adopt.rc" ]] && break; sleep 0.1; done
