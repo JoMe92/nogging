@@ -56,6 +56,8 @@ expect idle "a limit line older than a newer, finished turn" \
   "$limit_line\n❯ the usage limit has reset, continue\n\n● Continuing with the rebase.\n\n✻ Brewed for 12s · done 3:12 AM\n\n$composer"
 expect working "a limit line older than a newer, running turn" \
   "$limit_line\n❯ continue\n✶ Drizzling… (esc to interrupt)\n$composer"
+expect needs_input "a permission dialog over a diff that quotes the limit wording" \
+  "● Update(scripts/session-observability.test.sh)\n  47 +expect limit \"You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)\"\n  48 +  \"You've hit your weekly limit\"\nDo you want to make this edit?\n❯ 1. Yes\n  2. No\n"
 scrolled="$limit_line"; for i in $(seq 1 14); do scrolled+="  newer output line $i\n"; done
 expect idle "a limit line that scrolled past" "$scrolled$composer"
 expect idle "a bare prompt" 'some prior output\n❯ \n'
@@ -145,9 +147,9 @@ composer = "─" * 40 + "\n❯ \n" + "─" * 40 + "\n  ⏵⏵ bypass permissions
 screen = ("✻ Brewed for 2m 58s · done 1:44 AM\n\n❯ [nogg wake w-1]\n  ⎿  " + LIMIT
           + "\n     /upgrade or /usage-credits to finish what you’re working on.\n\n" + composer)
 failed = []
-def detail(name, check):
+def detail(name, check, keep=True):
     d = m.classify_session_detail({"name": name, "agent": "claude"}, live={name},
-                                  moment=dt.datetime.fromisoformat(check))
+                                  moment=dt.datetime.fromisoformat(check), keep=keep)
     return d["state"], d["source"], d["until"], d["at"]
 def expect(desc, want, got):
     desc = f"TZ={os.environ['TZ']}: {desc}"
@@ -174,6 +176,20 @@ for name, pane in (("with-prompt", screen), ("alone", "  ⎿  " + LIMIT + "\n"))
 panes["alone"] += "\n" + composer
 expect("screen alone: the composer drawn below it later keeps the first sighting",
        ("limit", "pane", BERLIN_0310, "2026-12-12T01:00:30+00:00"), detail("alone", "2026-12-12T02:12:00+00:00"))
+
+panes["alone"] = "  ⎿  You've hit your 5-hour limit · resets\n  3:10am (Europe/Berlin)\n" + composer
+expect("screen alone: re-wrapped at another width it keeps the first sighting",
+       ("limit", "pane", BERLIN_0310, "2026-12-12T01:00:30+00:00"), detail("alone", "2026-12-12T02:20:00+00:00"))
+panes["alone"] = "● Continuing.\n" + composer
+detail("alone", "2026-12-12T05:00:00+00:00")
+panes["alone"] = "  ⎿  " + LIMIT + "\n" + composer
+expect("screen alone: the same limit after a screen without one is a new sighting",
+       ("limit", "pane", "2026-12-14T03:10:00+01:00", "2026-12-14T01:00:00+00:00"), detail("alone", "2026-12-14T01:00:00+00:00"))
+
+panes["read-only"] = "  ⎿  " + LIMIT + "\n" + composer
+expect("a read-only check still reads the reset", ("limit", "pane", BERLIN_0310, "2026-12-12T01:00:30+00:00"),
+       detail("read-only", "2026-12-12T01:00:30+00:00", keep=False))
+expect("a read-only check writes no sighting", False, m._limit_sighting_path("read-only").exists())
 
 panes["midnight"] = "  ⎿  You've hit your 5-hour limit · resets 12:20am (Europe/Berlin)\n" + composer
 for check in ("2026-12-12T22:50:00+00:00", "2026-12-12T23:25:00+00:00"):

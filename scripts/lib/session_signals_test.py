@@ -303,13 +303,6 @@ class LimitResetTests(unittest.TestCase):
             with self.subTest(host=zone), host_zone(zone):
                 self.assertEqual("2026-12-12T03:10:00+01:00", sig.reset_instant(CLAUDE_LIMIT, error))
 
-    def test_the_instant_does_not_move_with_a_later_check(self):
-        """It depends on the error moment only: there is no clock to move it."""
-        error = at("2026-12-12T01:00:07+00:00")
-        first = sig.reset_instant(CLAUDE_LIMIT, error)
-        self.assertEqual(first, sig.reset_instant(CLAUDE_LIMIT, error))
-        self.assertEqual(at("2026-12-12T03:10:00+01:00"), at(first))
-
     def test_a_reset_after_midnight_is_on_the_next_day(self):
         error = at("2026-12-12T22:50:00+00:00")   # 23:50 Berlin
         text = "You've hit your 5-hour limit · resets 12:20am (Europe/Berlin)"
@@ -321,6 +314,34 @@ class LimitResetTests(unittest.TestCase):
         self.assertEqual("2026-12-12T03:10:00+01:00",
                          sig.reset_instant(CLAUDE_LIMIT, at("2026-12-12T02:10:40+00:00")))
 
+    def test_a_5_hour_reset_already_past_when_seen_stays_that_instant(self):
+        """A second error just after the minute, or a late first sighting, is not a day later."""
+        for seen in ("2026-12-12T02:11:00+00:00", "2026-12-12T07:00:00+00:00"):
+            with self.subTest(seen=seen):
+                self.assertEqual("2026-12-12T03:10:00+01:00", sig.reset_instant(CLAUDE_LIMIT, at(seen)))
+
+    def test_a_reset_without_a_5_hour_window_is_the_next_one(self):
+        self.assertEqual("2026-12-12T09:00:00+01:00", sig.reset_instant(
+            "You've hit your weekly limit · resets 9am (Europe/Berlin)", at("2026-12-12T00:00:00+00:00")))
+        self.assertEqual("2026-12-12T09:00:00+01:00", sig.reset_instant(
+            "You've hit your weekly limit · resets Dec 12, 9am (Europe/Berlin)", at("2026-12-11T12:00:00+00:00")))
+        self.assertEqual("2026-12-11T09:00:00+01:00", sig.reset_instant(
+            "You've hit your weekly limit · resets Dec 11, 9am (Europe/Berlin)", at("2026-12-12T01:00:00+00:00")),
+            "a dated reset already past is that date, not next year")
+
+    def test_the_first_readable_reset_clause_counts(self):
+        text = "I will reset 2 branches. " + CLAUDE_LIMIT
+        self.assertEqual("2026-12-12T03:10:00+01:00", sig.reset_instant(text, at("2026-12-12T01:00:07+00:00")))
+
+    def test_a_zone_named_outside_the_parentheses_is_never_the_host_zone(self):
+        error = at("2026-12-12T01:00:07+00:00")
+        with host_zone("America/New_York"):
+            for text in ("You've hit your weekly limit · resets at 3:10am on Dec 15 (Europe/Berlin)",
+                         "You've hit your 5-hour limit · resets 3:10am Europe/Berlin",
+                         "You've hit your 5-hour limit · resets 3:10am UTC"):
+                with self.subTest(text=text):
+                    self.assertIsNone(sig.reset_instant(text, error))
+
     def test_other_clock_times_are_ignored(self):
         error = at("2026-12-12T01:00:07+00:00")
         screen = f"✻ Brewed for 2m 58s · done 1:44 AM ❯ wake at 01:00 ⎿ {CLAUDE_LIMIT} at 9:15"
@@ -331,7 +352,7 @@ class LimitResetTests(unittest.TestCase):
         error = at("2026-12-12T01:00:07+00:00")
         cases = {
             "You've hit your 5-hour limit · resets 3am (Europe/Berlin)": "2026-12-12T03:00:00+01:00",
-            "5-hour limit reached ∙ resets 15:30 (UTC)": "2026-12-12T15:30:00+00:00",
+            "5-hour limit reached ∙ resets 04:30 (UTC)": "2026-12-12T04:30:00+00:00",
             "You've hit your weekly limit · resets Dec 15, 9am (Europe/Berlin)": "2026-12-15T09:00:00+01:00",
             "You've hit your weekly limit · resets Jan 2 at 9:30 am (Europe/Berlin)": "2027-01-02T09:30:00+01:00",
         }
@@ -348,6 +369,7 @@ class LimitResetTests(unittest.TestCase):
     def test_unreadable_is_none(self):
         error = at("2026-12-12T01:00:07+00:00")
         for text in ("resets soon", "resets 3 (Europe/Berlin)", "resets 25:10 (UTC)", "resets 13pm (UTC)",
+                     "resets decimal 15, 9am (UTC)",
                      "resets 3:10am (Mars/Olympus)", "resets 3:10am (../../etc/passwd)", "resets Feb 30, 9am (UTC)",
                      None, 42):
             with self.subTest(text=text):
@@ -374,20 +396,30 @@ class LimitSightingTests(unittest.TestCase):
 
     def test_a_new_limit_or_a_turn_since_the_sighting_starts_a_new_one(self):
         seen = sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, [])
-        later = at("2026-12-12T03:00:00+00:00")
-        other = "You've hit your 5-hour limit · resets 9am (Europe/Berlin)"
-        self.assertEqual("2026-12-12T09:00:00+01:00", sig.limit_sighting(seen, other, later, [])["until"])
+        later = at("2026-12-12T22:30:00+00:00")   # 23:30 Berlin
+        other = "You've hit your 5-hour limit · resets 1am (Europe/Berlin)"
+        self.assertEqual("2026-12-13T01:00:00+01:00", sig.limit_sighting(seen, other, later, [])["until"])
         turns = [{"event": "turn_start", "timestamp": "2026-12-12T02:10:05+00:00"}]
         renewed = sig.limit_sighting(seen, CLAUDE_LIMIT, later, turns)
-        self.assertEqual(("2026-12-12T03:00:00+00:00", "2026-12-13T03:10:00+01:00"),
+        self.assertEqual(("2026-12-12T22:30:00+00:00", "2026-12-13T03:10:00+01:00"),
                          (renewed["observed_at"], renewed["until"]))
         older = [{"event": "turn_start", "timestamp": "2026-12-12T01:00:06+00:00"}]
         self.assertEqual(seen, sig.limit_sighting(seen, CLAUDE_LIMIT, later, older), "the limited turn itself")
 
-    def test_the_key_alone_decides_it_is_the_same_limit(self):
-        seen = sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, [], key=CLAUDE_LIMIT)
-        redrawn = sig.limit_sighting(seen, CLAUDE_LIMIT + " ────", at("2026-12-12T02:11:00+00:00"), [], key=CLAUDE_LIMIT)
-        self.assertEqual(seen, redrawn)
+    def test_a_redrawn_or_rewrapped_screen_is_the_same_limit(self):
+        seen = sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, [])
+        later = at("2026-12-12T02:20:00+00:00")
+        for text in (CLAUDE_LIMIT + " ──────── ❯", "⎿ You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)",
+                     "You've hit your 5-hour limit · resets 3:10 am (Europe/Berlin) /upgrade"):
+            with self.subTest(text=text):
+                self.assertEqual(seen, sig.limit_sighting(seen, text, later, []))
+
+    def test_a_sighting_without_a_reset_learns_it_keeping_its_moment(self):
+        seen = sig.limit_sighting(None, "You've hit your 5-hour limit · resets", self.FIRST, [])
+        self.assertIsNone(seen["until"])
+        learnt = sig.limit_sighting(seen, CLAUDE_LIMIT + " ignored", at("2026-12-12T02:20:00+00:00"), [])
+        self.assertEqual(("2026-12-12T01:00:30+00:00", "2026-12-12T03:10:00+01:00"),
+                         (learnt["observed_at"], learnt["until"]))
 
     def test_a_junk_or_future_sighting_is_replaced(self):
         for junk in ({}, {"observed_at": "soon"}, [], "x",
