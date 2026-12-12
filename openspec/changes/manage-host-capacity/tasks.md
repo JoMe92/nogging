@@ -5,7 +5,7 @@ and focused tests in the same slice. Test paths include new suites to create.
 
 ## 1. Capacity and evidence
 
-- [ ] TASK-HCP-001 [standard] [~225 loc: advisory filesystem diagnosis without a benchmark] Warn about likely slow test temporary storage (GitHub #397).
+- [x] TASK-HCP-001 [standard] [~225 loc: advisory filesystem diagnosis without a benchmark] Warn about likely slow test temporary storage (GitHub #397).
   Follow design §1 and the matching host-capacity requirement. Resolve TMPDIR and the actual mount. Explain backend and nightly inheritance, memory, cleanup and retention. Keep the shared test slot directory fixed.
   Tests: small (mount escapes, nested paths, detection and fallback). Medium (fixture proc files, environment and nonfatal doctor output). Check: scripts/doctor-test-storage.test.sh, scripts/lib/testing_stages_test.py
 
