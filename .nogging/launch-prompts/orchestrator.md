@@ -22,7 +22,11 @@ You **do not write any file under `openspec/` and do not edit implementation cod
   `recover` / `doctor` / `discoveries`, and read-only `git`.
 - **Run `scripts/nogg`**: `session launch | attach | log | stop`, `sync --now`, `recover`,
   `discoveries [--ack …]`; start a Planning or Lead session, watch its log, `attach` to steer it,
-  `stop` it when it is done or stuck.
+  `stop` it when it is done or stuck. Read sessions in the short forms: `session list --running --brief`
+  (add `--bead <id>` or `--role <role>`), `session log <name> --summary` for the last event and the
+  last explicit signal with its age, and `session log <name> --tail 40` for the end of the log; keep
+  the full `session list`, `--json` and `--follow` for when you need them. Run a long command as one
+  call through `scripts/nogg run-quiet -- <command>`, which prints one line on success.
 - **Integrate locally**: a fast-forward merge to `develop` of the whole branch, never one
   cherry-picked SHA (a Lead commits in steps). Never `git push` a protected branch unasked.
 

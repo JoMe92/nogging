@@ -1344,12 +1344,22 @@ launch sessions.
 
 ### session list
 
-List every session with its reconciled state, agent, backend and launch
-profile.
+List sessions with their reconciled state, agent, backend and launch profile.
+Without a flag the table lists every record when piped or redirected, as it
+always did. On a terminal it lists every active session and the newest few
+stopped ones, and says how many it left out; `--all` lists the full history.
 
 ```bash
-./scripts/nogg session list
+./scripts/nogg session list [--running] [--brief] [--bead <id>] [--role <role>] [--all] [--json]
 ```
+
+`--running` keeps live sessions, including one whose liveness could not be
+confirmed (marked `?` in the brief view). `--bead` and `--role` filter by Bead
+and role (`--role specialist` matches every `specialist:<type>`); the filters
+combine by intersection. `--brief` prints one short line per session: name,
+Bead, role, agent, tier, state and age, with the warnings kept. The brief
+running view of ten live sessions among hundreds of records is well under 2 KiB.
+`--json` prints the complete, sanitised and stably ordered answer, never capped.
 
 **Used by.** The operator and the Orchestration Agent. See
 [Watch without touching](running-work-in-sessions.md#watch-without-touching).
@@ -1367,11 +1377,23 @@ Attach your terminal to a session. `--read-only` blocks input.
 
 ### session log
 
-Print a session's log, or follow it, without attaching.
+Print a session's log, or follow it, without attaching. With no option it
+prints the whole file; `--follow` tails it.
 
 ```bash
-./scripts/nogg session log <name> --follow
+./scripts/nogg session log <name> [--follow | --tail <n> | --since <ISO time> | --summary]
 ```
+
+`--tail <n>` (1 to 500) prints the last readable lines, without terminal escape
+sequences and with secrets redacted, and says when it cut anything. `--since`
+keeps lines that start with an ISO 8601 time with a zone at or after it; it says
+so when the log has no such timestamps, never guesses a clock without a zone, and
+combines with `--tail`. `--summary` reads only the structured lifecycle events
+and prints the last event with its age and the last explicit `session signal`
+with its age and any pull request number; an old signal is labelled `(old)`, a
+missing or unreadable event stream is `unknown`, and a signal is never turned
+into a finished verdict. For a long command, use
+[`run-quiet`](#run-quiet) rather than reading its log.
 
 **Used by.** The operator and the Orchestration Agent.
 
