@@ -5064,8 +5064,8 @@ def pi_launch_authority(profile_path, spec):
     except OSError:
         return "restricted"
 # Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
-# guard is required; a missing lifecycle extension only warns in the wrapper.
-PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts")
+# guard is required; a missing lifecycle or context extension only warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts")
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
     new owner-only directory `target`, each file read-only (0400), and return the
