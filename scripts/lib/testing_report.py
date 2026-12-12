@@ -331,3 +331,141 @@ def bead_test_changes(repo, beads, timeout=60, run=subprocess.run):
         out[bead] = {"tests_added": len(result.tests_added) - len(result.tests_moved),
                      "tests_deleted": len(result.tests_deleted), "skips_added": len(result.skips_added)}
     return out
+
+
+# Review candidates (design §5): a bounded, read-only list of areas a person may
+# want to inspect. A finding is a question, never a verdict: it does not declare
+# a test redundant, approve a deletion or change the integrity rule.
+CANDIDATES_LISTED = 10
+REVIEW_NOTE = ("a prompt for manual inspection, not a finding of redundancy; removing, skipping or weakening "
+               "a test still needs a Test-Integrity: trailer and a discovery note")
+_TEST_SUFFIXES = (("_test.py", ".py"), (".test.sh", ""), (".test.sh", ".sh"), (".test.ts", ".ts"),
+                  (".test.js", ".js"), ("_test.go", ".go"))
+
+
+def test_area(name):
+    """The test file a recorded case name points at, or None when the name has
+    no supported form: `<path>::<case>` or `<path> <case>` whose file name has
+    a known test suffix or a `test_*.py` name."""
+    head = str(name).split("::", 1)[0].split(" ", 1)[0].strip()
+    base = head.rpartition("/")[2]
+    if any(base.endswith(s) for s, _ in _TEST_SUFFIXES) or (base.startswith("test_") and base.endswith(".py")):
+        return head
+    return None
+
+
+def source_candidates(area):
+    """The production paths the supported mappings derive from a test file."""
+    folder, _, base = area.rpartition("/")
+    prefix = folder + "/" if folder else ""
+    found = []
+    for suffix, replacement in _TEST_SUFFIXES:
+        if base.endswith(suffix) and len(base) > len(suffix):
+            found.append(prefix + base[: -len(suffix)] + replacement)
+    if base.startswith("test_") and base.endswith(".py") and len(base) > 8:
+        found.append(prefix + base[5:])
+    return list(dict.fromkeys(found))
+
+
+def map_source(area, exists):
+    """(source path or None, limitation or None) for a test area."""
+    paths = source_candidates(area)
+    if not paths:
+        return None, "no supported source mapping for this file name"
+    present = [p for p in paths if exists(p)]
+    if len(present) == 1:
+        return present[0], None
+    if not present:
+        return None, ("no source file at " + ", ".join(paths)
+                      + "; a moved, renamed or deleted source is not inferred")
+    return None, "ambiguous source mapping: " + ", ".join(present)
+
+
+def runtime_candidates(records, now, days, exists, limit=CANDIDATES_LISTED):
+    """Areas of measured slow cases, ranked by summed seconds (each case counted
+    once at its longest seen time), at most `limit`."""
+    areas, unmapped = {}, []
+    for test in slowest_tests(records, now, days, limit=None):
+        area = test_area(test["name"])
+        if area is None:
+            unmapped.append(test)
+            continue
+        row = areas.setdefault(area, {"area": area, "seconds": 0.0, "cases": 0, "slowest_case": test["name"]})
+        row["seconds"] = round(row["seconds"] + test["seconds"], 3)
+        row["cases"] += 1
+    out = []
+    for row in sorted(areas.values(), key=lambda r: (-r["seconds"], r["area"]))[:limit]:
+        source, missing = map_source(row["area"], exists)
+        row.update(kind="measured", source=source,
+                   evidence=f"{row['seconds']:.1f} s over {row['cases']} recorded slow case"
+                            f"{'s' if row['cases'] != 1 else ''} (slowest: {row['slowest_case']})",
+                   limitations=[m for m in (missing, "only the slowest cases of each run are recorded") if m])
+        out.append(row)
+    for test in unmapped[: max(limit - len(out), 0)]:
+        out.append({"area": None, "kind": "measured", "seconds": test["seconds"], "cases": 1,
+                    "slowest_case": test["name"], "source": None,
+                    "evidence": f"{test['seconds']:.1f} s for {test['name']}",
+                    "limitations": ["the case name has no supported file form: no area or source is inferred"]})
+    return out
+
+
+def change_candidates(lines, ratio=None, limit=CANDIDATES_LISTED):
+    """Beads ranked by changed test lines, with the test to production ratio
+    where production lines exist. `ratio` is an opt-in advisory threshold: a
+    Bead at or above it is marked, nothing else follows from it."""
+    out = []
+    for bead, row in (lines or {}).items():
+        if not row.get("commits") or not row.get("test_lines"):
+            continue
+        tests, prod = row["test_lines"], row["production_lines"]
+        value = round(tests / prod, 2) if prod else None
+        limitations = ["an inferred grouping by Bead commits, not measured time"]
+        if not prod:
+            limitations.append("no production lines changed: no ratio is computed")
+        out.append({"bead": bead, "kind": "inferred", "test_lines": tests, "production_lines": prod,
+                    "ratio": value, "over_ratio": bool(ratio is not None and value is not None and value >= ratio),
+                    "evidence": f"{tests} test lines and {prod} production lines in {row['commits']} commit"
+                                f"{'s' if row['commits'] != 1 else ''}",
+                    "limitations": limitations})
+    out.sort(key=lambda r: (not r["over_ratio"], -r["test_lines"], r["bead"]))
+    return out[:limit]
+
+
+def build_candidates(records, now, days, lines, exists, ratio=None, limit=CANDIDATES_LISTED):
+    """The `candidates` block of the report document."""
+    timed = runtime_candidates(records, now, days, exists, limit)
+    missing = []
+    if not timed:
+        missing.append("no recorded slow cases in the window: runtime is absent, nothing is inferred")
+    unmapped = sum(1 for test in slowest_tests(records, now, days, limit=None) if test_area(test["name"]) is None)
+    if unmapped:
+        missing.append(f"{unmapped} recorded slow case{'s have' if unmapped != 1 else ' has'} no supported "
+                       "file form: no area or source is inferred")
+    if lines is None:
+        missing.append("git could not report the Beads' changed lines")
+    return {"window_from": window_start(now, days).date().isoformat(), "days": days, "ratio": ratio,
+            "limit": limit, "runtime": timed, "changes": change_candidates(lines, ratio, limit),
+            "missing": missing, "note": REVIEW_NOTE,
+            "ranking": "runtime: summed seconds of recorded slow cases per test file; changes: Beads at or above "
+                       "--ratio first, then by changed test lines"}
+
+
+def render_candidates(block):
+    """The text of `nogg test report --candidates`."""
+    lines = [f"review candidates, last {block['days']} days (from {block['window_from']}); {block['note']}",
+             f"ranking: {block['ranking']}"]
+    lines.extend(f"  missing: {m}" for m in block["missing"])
+    if block["runtime"]:
+        lines.append("measured runtime by test file")
+        for row in block["runtime"]:
+            lines.append(f"  {row['area'] or '(unmapped)'}: {row['evidence']}"
+                         + (f"; source {row['source']}" if row["source"] else ""))
+            lines.extend(f"    limitation: {m}" for m in row["limitations"])
+    if block["changes"]:
+        lines.append("changed lines by Bead" + (f" (advisory ratio {block['ratio']:g})" if block["ratio"] else ""))
+        for row in block["changes"]:
+            ratio = "ratio n/a" if row["ratio"] is None else f"ratio {row['ratio']:g}"
+            mark = "  at or above the advisory ratio" if row["over_ratio"] else ""
+            lines.append(f"  {row['bead']}: {row['evidence']}; {ratio}{mark}")
+            lines.extend(f"    limitation: {m}" for m in row["limitations"])
+    return lines
