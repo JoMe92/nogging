@@ -8,8 +8,9 @@ selectable without Pi. Setting up Pi itself, its guard and its authority levels 
 
 `session launch` without `--agent` walks the routing file in order and starts the first runtime
 that is installed and admitted. Listing `pi` first for the `lead` or `specialist` role makes Pi
-the preferred runtime for that role; see [`agent_routing_file`](configuration.md#agent_routing_file).
-Removing it from the front of the list is the way back. The shipped default agent stays Claude Code.
+the preferred runtime for that role. The routing file is `.nogging/agent-routing.json` unless the
+`agent_routing_file` key of `.nogging/config.json` names another.
+Removing `pi` from the front of the list is the way back. The shipped default agent stays Claude Code.
 
 ## What differs per runtime
 

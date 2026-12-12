@@ -74,9 +74,9 @@ What limits a Claude Code or Pi session instead:
 
 Nogging has no setting that refuses a launch because its isolation answer is not `yes`; the
 answer is shown so nobody assumes a boundary that is not there. An operator who needs OS
-isolation routes the role to Codex's `restricted` level (see
-[`agent_routing_file`](configuration.md#agent_routing_file)), or runs the whole host inside a
-VM or container of their own.
+isolation routes the role to Codex's `restricted` level (the routing file named by the
+`agent_routing_file` key of `.nogging/config.json`), or runs the whole host inside a VM or
+container of their own.
 
 See also the [security and threat model](security-model.md#vendor-specific-limits) and
 [Pi as the primary runtime](pi-primary.md).
