@@ -27,6 +27,13 @@ test('the unit restarts the Console whenever it ends, from the canonical checkou
   assert.match(text, /^RestartPreventExitStatus=78$/m);
   assert.match(text, /^NoNewPrivileges=yes$/m);
   assert.match(text, /^RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6$/m);
+  // Confined (SPEC-h2xp): the system and the home read-only; the checkout's parent, which
+  // holds the worktrees beside it, nogg's cache, /tmp and herdr's state writable.
+  assert.match(text, /^ProtectSystem=strict$/m);
+  assert.match(text, /^ProtectHome=read-only$/m);
+  assert.match(text, /^PrivateTmp=no$/m);
+  assert.match(text, /^CacheDirectory=nogging\nCacheDirectoryMode=0700$/m);
+  assert.match(text, /^ReadWritePaths="\/home\/op\/src" \/tmp -%E\/herdr$/m);
   assert.match(text, /^WorkingDirectory=\/home\/op\/src\/nogging$/m);
   assert.match(text, /^ExecStart="\/home\/op\/src\/nogging\/scripts\/nogg" console service run$/m);
   assert.match(text, /^\[Install\]\nWantedBy=default\.target$/m);
@@ -36,6 +43,7 @@ test('the unit restarts the Console whenever it ends, from the canonical checkou
 
 test('the unit escapes % and refuses what a unit file cannot carry', () => {
   assert.match(renderUnit({ name: 'a%b', workdir: '/srv/a%b' }), /^WorkingDirectory=\/srv\/a%%b$/m);
+  assert.match(renderUnit({ name: 'b', workdir: '/srv/a%b/b' }), /^ReadWritePaths="\/srv\/a%%b" /m);
   for (const workdir of ['relative/path', '/srv/a"b', '/srv/a\\b', '/srv/$HOME', '/srv/a\nb', '/srv/a ']) {
     assert.throws(() => renderUnit({ name: 'x', workdir }), ServiceRefused, JSON.stringify(workdir));
   }

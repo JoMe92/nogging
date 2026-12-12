@@ -690,6 +690,14 @@ inside a supervised session, outside the unit's own cgroup, or without a valid r
 `0600` file of yours holding a private address). The service prints no login link: get one
 with `nogg console login --bind <address> --port <port>` at your terminal on the host.
 
+The unit confines the Console's file system (`ProtectSystem=strict`, `ProtectHome=read-only`):
+it and everything it starts may write only the directory holding the checkout (with the
+worktrees beside it), nogg's cache, `/tmp` and `~/.config/herdr`; see
+[Security model](security-model.md#the-console). A ticket action launches its sessions on the
+tmux or herdr server already running on the host and refuses when none runs: start one from
+your own shell, for example with the Orchestration Agent, and press again. Set up herdr after
+enabling the service? Run `nogg console service enable` again, so the unit sees its directory.
+
 `service status` prints whether the unit is enabled and active, the recorded address, and
 the last five gated acts. It is read-only and open to every caller. `service disable`
 removes the record first (so a restart now refuses), runs `systemctl --user disable --now`,

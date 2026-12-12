@@ -16,7 +16,7 @@
 import {
   closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync,
 } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { checkBind } from './bind.js';
 import { appendAudit, auditTail } from './audit.js';
@@ -49,6 +49,18 @@ UMask=0077
 LimitCORE=0
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Filesystem confinement, which everything the Console starts inherits: the system and the
+# home directory are read-only. Writable: the directory holding the checkout and the
+# worktrees a planner launch allocates beside it, nogg's cache (usage reservations, the pull
+# request cache), /tmp, and herdr's session state when it exists. /tmp stays the host's (no
+# PrivateTmp), for the shared tmux server's socket. A launch from here uses the running
+# tmux or herdr server and never starts one; start it from your own shell.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=no
+CacheDirectory=nogging
+CacheDirectoryMode=0700
+ReadWritePaths="{{WORKTREES}}" /tmp -%E/herdr
 ExecStart="{{WORKDIR}}/scripts/nogg" console service run
 Restart=always
 RestartSec=5
@@ -81,6 +93,7 @@ export function unitDir(env) {
  * The unit text for the canonical checkout. WorkingDirectory= takes a path verbatim and
  * ExecStart= quotes it and expands `$`, so a quote, a backslash, a dollar sign, a control
  * character or edge whitespace has no safe form and is refused; `%` is escaped.
+ * ReadWritePaths= names the checkout's parent ({{WORKTREES}}): worktrees are its siblings.
  * @param {{name: string, workdir: string}} values
  */
 export function renderUnit({ name, workdir }) {
@@ -93,7 +106,9 @@ export function renderUnit({ name, workdir }) {
     }
     return text.replace(/%/g, '%%');
   };
-  return UNIT_TEMPLATE.replaceAll('{{NAME}}', safe(name, 'repository name')).replaceAll('{{WORKDIR}}', safe(workdir, 'checkout path'));
+  const checkout = safe(workdir, 'checkout path');
+  return UNIT_TEMPLATE.replaceAll('{{NAME}}', safe(name, 'repository name')).replaceAll('{{WORKDIR}}', checkout)
+    .replaceAll('{{WORKTREES}}', dirname(checkout));
 }
 
 /**

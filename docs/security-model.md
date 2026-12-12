@@ -526,6 +526,28 @@ an enforcement boundary against agents sharing the operator's user account. File
 record checks and the service cgroup check do not prevent that user from changing the
 record or unit outside the gated command.
 
+**The service's file system is confined.** The unit runs with `NoNewPrivileges=yes`,
+`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `ProtectSystem=strict` and
+`ProtectHome=read-only`, and everything the Console starts inherits them: a `nogg ticket`
+call, its `nogg session launch`, `git` and `bd`. Only what the Console and its ticket actions
+write stays writable: the directory that holds the canonical checkout (the checkout with its
+`.nogging/` state and locks, and the planner worktrees allocated beside it), nogg's cache
+(`CacheDirectory=nogging`, mode `0700`: usage reservations and the pull request cache),
+`/tmp`, and `~/.config/herdr` when it exists at start. `/tmp` is the host's (`PrivateTmp=no`),
+because the shared tmux server's socket lives in `/tmp/tmux-<uid>/`. A compromised Console
+process can therefore not write your shell rc files, `~/.ssh`, your user units or
+`~/.local/bin`. It is defence in depth, not a boundary: the checkout and its siblings stay
+writable, and code there runs later outside the unit. When the checkout sits directly in your
+home directory, its parent is the home directory and this confinement adds nothing.
+
+A launch from the Console uses the tmux or herdr session server that runs on the host, and
+the agent runs in that server, outside the confinement. It never starts a server itself: a
+server started there would run confined and end with the next service restart, taking every
+session on it down. With no server running, `nogg session launch` (and so a ticket action)
+refuses before it writes a record and says to start the server from your own shell. The
+Console process is recognised by its cgroup, `nogg-console-<slug>.service`, which a child
+cannot leave.
+
 **The Orchestration Agent may open the Console (accepted trade-off).** The Product Owner
 decided on 2026-12-10 that the Orchestration Agent may start and configure the Console
 itself, so they can ask for it on the phone. Before, every act that opens the Console to a

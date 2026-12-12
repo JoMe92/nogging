@@ -334,6 +334,8 @@ check "the console unit runs the recorded service from the checkout" \
   grep -qx "ExecStart=\"$repo/scripts/nogg\" console service run" "$csvc"
 check "the console unit restarts the Console whenever it ends" grep -qx "Restart=always" "$csvc"
 check "the console unit works from the checkout" grep -qx "WorkingDirectory=$repo" "$csvc"
+check "the console unit can write the worktrees beside the checkout" \
+  grep -qx "ReadWritePaths=\"$(dirname "$repo")\" /tmp -%E/herdr" "$csvc"
 if command -v systemd-analyze >/dev/null 2>&1; then
   cverify=$(systemd-analyze --user verify "$csvc" 2>&1) || true
   check "the rendered console unit passes systemd-analyze" test -z "$cverify"

@@ -9,6 +9,7 @@ const fsops = require('./fsops');
 function render(tmpl, ctx) {
   return tmpl
     .replace(/\{\{WORKDIR\}\}/g, ctx.targetRoot)
+    .replace(/\{\{WORKTREES\}\}/g, path.dirname(ctx.targetRoot))
     .replace(/\{\{SLUG\}\}/g, ctx.slug)
     .replace(/\{\{NAME\}\}/g, ctx.repoName);
 }
