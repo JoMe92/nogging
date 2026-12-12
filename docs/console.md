@@ -121,10 +121,40 @@ There is no control socket: `nogg console login` writes the code's hash itself, 
 server deletes it on redemption. Any process running as the operator's user can read these
 files, as for the dashboard; see Security.
 
+## Navigation
+
+The shell has six parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Features**
+(`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/roadmap`, `#/graph`, `#/graph/<id>`),
+**Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
+`#/cockpit/delivery`, `discoveries`, `usage` and `release`) and **Settings** (`#/settings/…`). Every
+address that worked before still works. A detail page keeps its parent selected: a ticket keeps
+Features current, a session keeps Agents current. The parent is `aria-current="page"` on its own
+landing address and `aria-current="true"` anywhere deeper. The login page, the hidden reference page
+(`#/design`) and an unknown address select no section. Planner and Inbox join the list with the pages
+that build them.
+
+| Width | Navigation |
+| --- | --- |
+| 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
+| 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
+| Below 768 px | A bottom bar of Home, Work and More over one pane. Work covers Features, Queue and Roadmap and Agents; More opens the drawer with every section. |
+
+The bottom bar respects the phone's safe area and steps aside while a text field has the focus, so the
+keyboard never covers a control (the page asks for `viewport-fit=cover` and
+`interactive-widget=resizes-content`). The page has no horizontal scroll at 320 px; a long section
+name wraps, and tables, the graph and code scroll inside their own box.
+
+Back returns to where the owner was. Each history entry remembers its scroll position and the link
+that was used to leave it: Back from a ticket or a session restores the list's position and puts the
+focus on the card that was opened, as soon as the list has loaded (scrolling by hand cancels it). A
+new visit starts at the top with the focus on the page. The Board's filters are kept while the owner
+is on a ticket. The code is `web/router.js` (sections), `web/shell.js` (rail and drawer),
+`web/navigation.js` (Back) and `web/css/shell.css`.
+
 ## Cockpit
 
 The Cockpit is the Console's start page: `#/` opens it, and it answers "does anything need me?".
-The navigation is Cockpit, Agents, Board, Roadmap and Settings. The Cockpit has a submenu of its
+The navigation is described under [Navigation](#navigation); the Overview section opens the Cockpit. The Cockpit has a submenu of its
 sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
 has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
 Overview: `#/agents`, with `#/overview` still opening it; a session's "← Agents" link goes there.
@@ -151,7 +181,7 @@ Cockpit), and how long it has been waiting. The kinds are:
 The list is computed on every read and stores nothing: an item disappears when its fact changes,
 and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
 in words. A source that cannot be read is named above the list ("Could not read ...") and only its
-own items are missing. The Cockpit entry of the navigation carries the number of act-now items, and
+own items are missing. The Overview entry of the navigation (and Home on a phone) carries the number of act-now items, and
 no number at zero.
 
 The Cockpit only reads. The page asks the Console every 30 seconds while it is open (the navigation
@@ -266,7 +296,7 @@ Each page has one job, and no list or count is shown on two pages:
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
 | Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
 
-The navigation is Cockpit, Agents, Board, Roadmap, Graph, Settings.
+The navigation is the six sections of [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
