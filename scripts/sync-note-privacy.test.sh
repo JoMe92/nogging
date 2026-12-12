@@ -76,6 +76,24 @@ ok("placeholders in secret-named assignments are kept")
 assert tok not in f(f"TOKEN=<{tok}>"), "a token shape inside angle brackets is no placeholder"
 ok("a token shape dressed as a placeholder is still removed")
 
+# A credential after a scheme word, and trailers that only look secret-named.
+out = f(f"Authorization: Bearer {tok}\nGIT_AUTHOR_NAME=Jo\nCo-authored-by: Jo <jo@example.com>")
+assert out == "Authorization: ***REDACTED***\nGIT_AUTHOR_NAME=Jo\nCo-authored-by: Jo <jo@example.com>", out
+ok("a Bearer value is removed whole; non-secret names and trailers stay")
+
+# The rules stay fast on the worst notes the bounds admit (an earlier rule
+# backtracked for minutes on a run of `tokentoken...`).
+import time
+for unit in ("token" * 51 + " ", "_key" * 64 + " ", "a." * 128 + " ", "a" * 250 + "@b.c "):
+    note = (unit * (nogg.NOTE_FILTER_MAX_CHARS // len(unit)))[:nogg.NOTE_FILTER_MAX_CHARS]
+    started = time.monotonic()
+    try:
+        f(note)
+    except nogg.NotePrivacyError:
+        pass
+    assert time.monotonic() - started < 20, (unit[:12], time.monotonic() - started)
+ok("a note at the size and run bounds is filtered in bounded time")
+
 # Control characters and CRLF never reach the evidence.
 assert f("a\r\nb\x1b[31mc\x00") == "a\nb[31mc", repr(f("a\r\nb\x1b[31mc\x00"))
 ok("control characters are dropped and line ends normalised")
@@ -90,6 +108,7 @@ def refused(text, reason):
     raise AssertionError("expected NotePrivacyError")
 refused("x" * (nogg.NOTE_FILTER_MAX_CHARS + 1), "note exceeds the filter limit")
 refused(None, "note is not text")
+refused("blob " + "A" * (nogg.NOTE_FILTER_MAX_RUN + 1), "note has an unbroken run over the filter limit")
 real = nogg.filter_note.__globals__["_note_signals"]
 def broken():
     raise ImportError(f"scanner gone {tok}")
@@ -99,7 +118,7 @@ nogg._note_signals = real
 nogg.NOTE_PRIVATE_ADDRESS = addr + " "  # a replacement that leaves the value in place
 refused(f"mail {addr}", "redaction could not be verified")
 nogg.NOTE_PRIVATE_ADDRESS = "<private address>"
-ok("an unavailable scanner, an oversized note or unverified output is refused with a safe reason")
+ok("an unavailable scanner, an oversized note or run, or unverified output is refused with a safe reason")
 
 # The entry withholds a refused note and names only the Bead.
 nogg._note_signals = broken
