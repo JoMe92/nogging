@@ -7,6 +7,18 @@
 import { plainText } from './ticket-format.js';
 
 export const ORDER_NOTE = "The order is the Product Owner's recorded intent. It does not yet steer which work starts.";
+/** What a chart edit never does: the roadmap and the graph show work, they do not authorise it. */
+export const AUTHORITY_NOTE = 'Ordering a change here does not approve, release or start it. A start needs its own release and passes '
+  + "the queue's checks; moving a change, in the chart or with the Move menu, only records intent.";
+
+/** The legend of the chart: what a step and each mark mean, in words (never colour alone). */
+export const ORDER_LEGEND = Object.freeze([
+  { term: 'Step N', text: 'Changes in one step may run side by side; a later step follows the earlier ones.' },
+  { term: 'Suggested', text: 'Placed by nogg from the dependencies, not yet recorded by the Product Owner.' },
+  { term: 'Waits on', text: 'The change depends on another one, with the Beads that show it.' },
+  { term: 'Warning', text: 'The recorded order disagrees with a dependency; move the change.' },
+  { term: 'Conflicts with', text: 'Two changes touch the same files and must not share a step.' },
+]);
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const name = (value) => plainText(String(value ?? ''), 120);
@@ -52,6 +64,39 @@ export function orderModel(order) {
     }),
   }));
   return { version: Number.isInteger(order.version) ? order.version : 0, steps, empty: steps.every((s) => s.items.length === 0) };
+}
+
+/**
+ * The chart as plain sentences, for a reader who cannot see or use the chart: one line per step and
+ * one line per change that has a mark. `{steps: string[], reasons: string[]}`; null without a model.
+ * @param {ReturnType<typeof orderModel>} model
+ */
+export function orderText(model) {
+  if (!model) return null;
+  const filled = model.steps.filter((step) => step.items.length);
+  return {
+    steps: filled.map((step) => {
+      const names = step.items.map((item) => item.name);
+      return `Step ${step.number}: ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}, side by side` : names[0]}.`;
+    }),
+    reasons: filled.flatMap((step) => step.items.filter((item) => item.marks.some((mark) => mark.kind !== 'suggested'))
+      .map((item) => `${item.name} (step ${step.number}): ${item.marks.filter((mark) => mark.kind !== 'suggested').map((mark) => mark.text).join('; ')}.`)),
+  };
+}
+
+/** The compact facts of one change row: its step, whether it is suggested and what it waits on or conflicts with. */
+export function rowFacts(model, change) {
+  const found = stepOf(model, change);
+  if (!found) return null;
+  const item = model.steps.flatMap((step) => step.items).find((entry) => entry.name === change);
+  const only = (kind) => item.marks.filter((mark) => mark.kind === kind);
+  return {
+    step: found.number,
+    suggested: found.suggested,
+    waits: only('waits').length,
+    conflicts: only('conflict').length,
+    warnings: only('warning').length,
+  };
 }
 
 /** The step and the placement of one change in a model, or null: how a list row finds its step. */

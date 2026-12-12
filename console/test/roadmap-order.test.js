@@ -229,10 +229,11 @@ test('A forbidden choice of the menu is disabled and says why', () => {
   const controls = controlsFor(order());
   const menu = moveMenu({ name: 'gamma' }, controls);
   const join = buttonLabelled(menu, 'Join step 1');
-  assert.ok(join.hasAttribute('disabled'));
+  assert.equal(join.getAttribute('aria-disabled'), 'true');
+  assert.ok(!join.hasAttribute('disabled'), 'still focusable, so a keyboard user can try it and hear the reason');
   const reason = find(menu, (n) => n.getAttribute('id') === join.getAttribute('aria-describedby'));
   assert.equal(textOf(reason), 'Not allowed: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
-  assert.ok(!buttonLabelled(menu, 'New step after step 2').hasAttribute('disabled'));
+  assert.ok(!buttonLabelled(menu, 'New step after step 2').hasAttribute('aria-disabled'));
   assert.deepEqual(moveChoices(controls.context, 'gamma').filter((c) => c.allowed).map((c) => c.label), ['New step before step 2', 'New step after step 2']);
 });
 
@@ -249,7 +250,7 @@ test('A busy control says so', () => {
     assert.equal(other.getAttribute('aria-busy'), null);
   }
   assert.equal(find(chart, (n) => hasClass(n, 'order-handle')), null, 'no drag starts while a move runs');
-  assert.equal(find(chart, (n) => n.tag === 'details'), null);
+  assert.equal(find(chart, (n) => n.tag === 'details' && hasClass(n, 'order-move')), null);
 });
 
 test('The outcome of a move is a notice above the steps, as text', () => {
@@ -355,4 +356,91 @@ test('A move that ends after the page was left changes nothing on it', async () 
   assert.equal(mover.state.moving, null);
   active = false;
   assert.equal(await mover.move('gamma', 'after', 2), null);
+});
+
+// TASK-NCW-006: the roadmap and the graph are two views of the same work.
+const { AUTHORITY_NOTE, ORDER_LEGEND, orderText, rowFacts } = await import('../web/roadmap-order.js');
+const { rowFactsText, changeSection } = await import('../web/views/roadmap.js');
+const { resetSelection, selectChange, selectedChange, onSelectionChange } = await import('../web/workspace-selection.js');
+
+test('A keyboard move into a conflicting step names the conflicting change and sends nothing', async () => {
+  const theOrder = order();
+  const controls = controlsFor(theOrder);
+  const menu = moveMenu({ name: 'beta' }, controls);
+  const forbidden = buttonLabelled(menu, 'Join step 2');
+  assert.equal(forbidden.getAttribute('aria-disabled'), 'true');
+  const reason = find(menu, (n) => n.getAttribute('id') === forbidden.getAttribute('aria-describedby'));
+  assert.match(textOf(reason), /beta must not run in parallel with gamma: both rewrite the router/);
+  // Activating it (Enter or Space on a button is a click) runs the mover, which checks again and only explains.
+  const calls = [];
+  const mover = createMover({ shown: () => moveContext(theOrder), run: async (fields) => { calls.push(fields); return { state: 'done' }; },
+    show: () => {}, reread: async () => {} });
+  forbidden.listeners.click[0] = () => mover.move('beta', 'join', 2);
+  await forbidden.listeners.click[0]();
+  assert.deepEqual(calls, [], 'no move and no launch');
+  assert.match(mover.state.note.text, /^Not moved: beta must not run in parallel with gamma: both rewrite the router/);
+});
+
+test('The chart says that its order authorises nothing and carries a legend and a text alternative', () => {
+  const chart = chartOf(data());
+  assert.equal(textOf(find(chart, (n) => hasClass(n, 'order-authority'))), AUTHORITY_NOTE);
+  assert.match(AUTHORITY_NOTE, /does not approve, release or start/);
+  const legend = find(chart, (n) => hasClass(n, 'order-legend'));
+  assert.deepEqual(findAll(legend, (n) => n.tag === 'dt').map(textOf), ORDER_LEGEND.map((entry) => entry.term));
+  const alternative = find(chart, (n) => hasClass(n, 'order-text'));
+  assert.deepEqual(findAll(alternative, (n) => hasClass(n, 'order-text-steps')).flatMap((n) => findAll(n, (m) => m.tag === 'li')).map(textOf),
+    ['Step 1: alpha and beta, side by side.', 'Step 2: gamma and delta, side by side.']);
+  const reasons = findAll(alternative, (n) => hasClass(n, 'order-text-reasons')).flatMap((n) => findAll(n, (m) => m.tag === 'li')).map(textOf);
+  assert.equal(reasons.length, 3, 'beta, gamma and delta have reasons');
+  assert.match(reasons.join('\n'), /gamma \(step 2\): Waits on alpha[^\n]*Conflicts with beta: both rewrite the router/);
+  assert.equal(orderText(null), null);
+});
+
+test('A change row is compact and carries its order facts as words', () => {
+  const model = orderModel(order());
+  assert.deepEqual(rowFacts(model, 'gamma'), { step: 2, suggested: true, waits: 1, conflicts: 1, warnings: 0 });
+  assert.equal(rowFactsText(rowFacts(model, 'gamma')), 'Step 2 · suggested · waits on 1 · conflicts with 1');
+  assert.equal(rowFactsText(rowFacts(model, 'delta')), 'Step 2 · waits on 1 · 1 warning');
+  assert.equal(rowFacts(model, 'nobody'), null);
+  const change = example.data.changes[0];
+  const row = changeSection(change, 0, { selected: null, onSelect: () => {}, facts: () => rowFacts(model, 'alpha') });
+  assert.ok(find(row, (n) => hasClass(n, 'roadmap-row-facts')));
+  const more = find(row, (n) => n.tag === 'details' && hasClass(n, 'roadmap-more'));
+  assert.ok(more && !more.hasAttribute('open'), 'the summary, tickets and task list fold into Details');
+  assert.ok(find(more, (n) => hasClass(n, 'roadmap-tasks')) || find(more, (n) => hasClass(n, 'group-empty')));
+});
+
+test('Selecting a change marks it in the row and in the chart, with words, and a second press clears it', () => {
+  resetSelection();
+  const seen = [];
+  const stop = onSelectionChange((name) => seen.push(name));
+  const names = findAll(roadmapNodes(data()), (n) => hasClass(n, 'roadmap-change')).map((n) => n.getAttribute('data-change'));
+  assert.ok(names.length > 0);
+  const selection = { selected: null, onSelect: selectChange };
+  const target = 'gamma';
+  const pick = (nodes) => find(nodes, (n) => hasClass(n, 'select-change') && n.getAttribute('data-change') === target);
+  const before = roadmapNodes(data(), null, selection);
+  assert.equal(pick(before).getAttribute('aria-pressed'), 'false');
+  pick(before).listeners.click[0]();
+  assert.equal(selectedChange(), 'gamma');
+  const after = roadmapNodes(data(), null, { ...selection, selected: selectedChange() });
+  assert.equal(pick(after).getAttribute('aria-pressed'), 'true');
+  assert.equal(textOf(pick(after)), 'Selected');
+  const item = find(after, (n) => hasClass(n, 'order-item') && n.getAttribute('data-change') === 'gamma');
+  assert.equal(item.getAttribute('aria-current'), 'true');
+  assert.ok(hasClass(item, 'order-selected'));
+  pick(after).listeners.click[0]();
+  assert.equal(selectedChange(), null);
+  assert.deepEqual(seen, ['gamma', null]);
+  stop();
+  resetSelection();
+});
+
+test('A selection of an odd shape selects nothing', () => {
+  resetSelection();
+  assert.equal(selectChange('<img src=x>'), false);
+  assert.equal(selectedChange(), null);
+  assert.equal(selectChange('alpha'), true);
+  assert.equal(selectChange('alpha'), false, 'the same change is no change');
+  resetSelection();
 });

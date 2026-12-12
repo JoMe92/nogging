@@ -75,3 +75,11 @@
     border-radius: var(--radius) var(--radius) 0 0; box-shadow: var(--elevation-2);
   }
 }
+
+/* The shared selection and the text alternative of the map. The selected change has a thicker outline and the word "selected" in its name. */
+.graph-group.graph-selected rect { stroke-width: 4; stroke-dasharray: 8 4; }
+.graph-roadmap-link { min-height: var(--target); display: inline-flex; align-items: center; }
+.graph-roadmap-link[hidden] { display: none; }
+.graph-text { margin: 0 0 var(--space-3); }
+.graph-text > summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--text-2); }
+.graph-text-list { margin: 0; padding-left: var(--space-4); overflow-wrap: anywhere; }
