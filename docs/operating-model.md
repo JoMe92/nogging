@@ -547,8 +547,8 @@ named `plan/<planning-id>/<description>`:
   This is what makes the branch traceable to agreed intent. Any of the `<type>`
   values may front a change branch, e.g. `feat/dark-mode-toggle`.
 - A **task branch** is `<type>/task-<area>-<number>[-<description>]`, such as
-  `feat/task-gar-003-request-layer` for `TASK-GAR-003`. The task ID keeps its
-  original number width (`task-gar-3` does not name `TASK-GAR-003`), compound
+  `feat/task-gar-003-request-layer` for area `GAR`, number `003`. The task ID (`TASK-<AREA>-<NUMBER>`) keeps its
+  original number width (`task-gar-3` does not name number `003`), compound
   areas such as `task-gar-api-004` are read with the same grammar as
   `tasks.md`, and the optional kebab description lets parallel work on one task
   use distinct branches. The ID must be exactly one `- [ ] TASK-…` row across
