@@ -3646,6 +3646,11 @@ class Adapter:
     # (the pane has no scrollback), so `limit` counts only with the idle composer
     # showing and no working marker. Codex-only.
     limit_idle_only: bool = False
+    # A limit line is stale once a newer turn follows it: a line matching
+    # `limit_newer_turn`, or a second `prompt` line (a submitted prompt above the
+    # composer). Claude-only.
+    limit_newer_turn: list = field(default_factory=list)
+    prompt: list = field(default_factory=list)
     idle: list = field(default_factory=list)
     # Checked only when `idle` would otherwise be reported (Claude-only — no
     # equivalent permission-mode status line exists for Codex).
@@ -3663,7 +3668,14 @@ CLAUDE_ADAPTER = Adapter(
     working=_pats(r"esc to interrupt"),
     waiting_bg=_pats(r"\d+ shells?( still running)?", r"\d+ monitors?"),
     needs_input=_pats(r"Do you want to proceed", r"Allow this", r"❯ 1\. Yes"),
-    limit=_pats(r"usage limit reached", r"rate limit", flags=re.I),
+    # `⎿  You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)` (Claude Code,
+    # 2026-12-12); the weekly and model limits share the wording. Anchored to the
+    # start of the line as Claude prints it, so a diff or a command quoting the
+    # wording does not hide the dialog it sits in.
+    limit=_pats(r"usage limit reached", r"rate limit", r"^\s*(?:⎿\s+)?You(?:'|’)ve hit your (?:[\w-]+ )*limit\b",
+                flags=re.I),
+    limit_newer_turn=_pats(r"^\s*[●⏺]\s", r"esc to interrupt"),
+    prompt=_pats(r"^\s*❯"),
     idle=_pats(r"❯\s*$"),
     manual_mode=_pats(r"⏸ manual mode on"),
 )
@@ -3706,21 +3718,44 @@ _CLASSIFY_ORDER = (
     ("working", "working"), ("waiting_bg", "waiting_background"),
     ("idle", "idle"),
 )
+def _kept_lines(pane_text, adapter):
+    """The last ~15 lines of a pane (never full scrollback) without benign chrome."""
+    lines = (pane_text or "").splitlines()[-15:]
+    return [ln for ln in lines if not any(p.search(ln) for p in adapter.ignore)]
+def _live_limit_index(kept, adapter):
+    """Index of the limit line that decides `limit`, or None: the last one, and
+    only while no newer turn follows it."""
+    hits = [i for i, ln in enumerate(kept) if any(p.search(ln) for p in adapter.limit)]
+    if not hits:
+        return None
+    after = kept[hits[-1] + 1:]
+    if any(p.search(ln) for ln in after for p in adapter.limit_newer_turn):
+        return None
+    if adapter.prompt and sum(1 for ln in after if any(p.search(ln) for p in adapter.prompt)) > 1:
+        return None
+    return hits[-1]
+def limit_text(pane_text, adapter):
+    """The pane's live limit line with the two after it (a reset clause wrapped at a
+    narrow width), or None when the pane shows no live limit."""
+    kept = _kept_lines(pane_text, adapter)
+    index = _live_limit_index(kept, adapter)
+    return None if index is None else " ".join(ln.strip() for ln in kept[index:index + 3])
 def classify(pane_text, adapter):
     """Classify `pane_text` (a captured tmux pane) under `adapter`.
 
     Reads only the last ~15 lines (never full scrollback), strips lines
     matching `adapter.ignore` first, then checks states in the fixed
-    precedence order above. An `idle` hit is narrowed to
+    precedence order above. A limit line counts only while no newer turn
+    follows it. An `idle` hit is narrowed to
     `awaiting_manual_approval` when `adapter.manual_mode` also matches one of
     the kept lines (Claude-only: `CODEX_ADAPTER.manual_mode` is empty, so
     this never fires for Codex). Returns `unknown` when nothing matches."""
-    lines = (pane_text or "").splitlines()[-15:]
-    kept = [ln for ln in lines
-            if not any(p.search(ln) for p in adapter.ignore)]
+    kept = _kept_lines(pane_text, adapter)
     for attr, state in _CLASSIFY_ORDER:
         patterns = getattr(adapter, attr)
         if patterns and any(p.search(ln) for ln in kept for p in patterns):
+            if state == "limit" and _live_limit_index(kept, adapter) is None:
+                continue
             if state == "limit" and adapter.limit_idle_only and (
                     not any(p.search(ln) for ln in kept for p in adapter.idle)
                     or any(p.search(ln) for ln in kept for p in adapter.working)):
@@ -11632,13 +11667,51 @@ def _local_moment(stamp):
         return dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone()
     except (ValueError, OverflowError, OSError):
         return None
-def classify_session_detail(rec, live=None):
+def _limit_sighting_path(name): return session_store(name) / f"{name}.limit.json"
+def _claude_limit_reset(name, source, event, pane, events, moment, keep):
+    """(until, at) of a Claude limit: a hook's from its own excerpt (or, without one,
+    the screen's limit line) at its own timestamp, a screen's from its first sighting.
+    Never another clock time on the screen, never the host's zone when the message
+    names one. Only a `keep` caller stores the sighting; any other reads it."""
+    signals = signals_module()
+    text = limit_text(pane, CLAUDE_ADAPTER)
+    if source == "event" and event:
+        observed = _local_moment(event.get("timestamp"))
+        until = signals.reset_instant(event.get("excerpt"), observed) or signals.reset_instant(text, observed)
+        return until, event.get("timestamp")
+    if text is None:
+        return None, None
+    path = _limit_sighting_path(name)
+    try:
+        previous = json.loads(pause_module().read_regular(path, 4096))
+    except (OSError, ValueError, RecursionError):
+        previous = None
+    sighting = signals.limit_sighting(previous, text, moment or dt.datetime.now(dt.timezone.utc), events)
+    if keep and sighting is not previous:
+        try:
+            atomic_json_state(path, sighting)
+        except OSError:
+            pass   # unkept, the next check anchors anew; the state itself still stands
+    return sighting["until"], sighting["observed_at"]
+def _drop_limit_sighting(name, pane):
+    """A captured screen without a live limit ends the limit its sighting was for, so
+    the same text seen later is a new one. An empty capture proves nothing."""
+    if (pane or "").strip() and limit_text(pane, CLAUDE_ADAPTER) is None:
+        try:
+            _limit_sighting_path(name).unlink(missing_ok=True)
+        except OSError:
+            pass
+def classify_session_detail(rec, live=None, moment=None, keep=False):
     """One-shot state classification with one evidence order for every agent: a
     fresh structured event, then a Codex rollout turn state, then herdr
     `agent_status`, then the pane adapter keyed off the recorded agent. Returns `{"state", "source", "pane", "excerpt"}`. An
     `idle` or stale `needs_input` yields to live evidence, and `unknown` stays
     `unknown`: no source may infer completion. A `limit` also carries `until`
-    (its reset time, or None) and `at` (the Codex error's own timestamp)."""
+    (its absolute reset time, or None) and `at` (the moment its error was seen: the
+    Codex error's or the Claude hook event's own timestamp, or a Claude screen's first
+    sighting). `moment` is the check's time, injected by tests; `keep` is for the
+    observers that track a limit over time (dispatch, `watch`), the only callers that
+    write its first sighting."""
     name = rec.get("name")
     live = tmux_sessions() if live is None else live
     if name not in live:
@@ -11670,7 +11743,11 @@ def classify_session_detail(rec, live=None):
         until = resolve_clock_time(error["message"], _local_moment(at))
     elif source != "event":
         excerpt = None
-    if state == "limit" and source != "rollout":
+    if agent == "claude" and state == "limit":
+        until, at = _claude_limit_reset(name, source, event, pane, events, moment, keep)
+    elif agent == "claude" and keep:
+        _drop_limit_sighting(name, pane)
+    elif state == "limit" and source != "rollout":
         until = resolve_clock_time(pane)
     # The time of the event that decided the state, so a signal older than it does not
     # override it. A turn end that only closes the turn which signalled is not newer evidence.
@@ -11679,10 +11756,10 @@ def classify_session_detail(rec, live=None):
         evidence_at = None
     return {"state": state, "source": source, "pane": pane, "excerpt": excerpt, "until": until, "at": at,
             "evidence_at": evidence_at}
-def classify_session(rec, live=None):
+def classify_session(rec, live=None, keep=False):
     """`(state, pane_text)` of `classify_session_detail`; `pane_text` is the real
     pane capture whichever source decided the state."""
-    detail = classify_session_detail(rec, live)
+    detail = classify_session_detail(rec, live, keep=keep)
     return detail["state"], detail["pane"]
 def _watch_targets(names):
     if names:
@@ -11725,11 +11802,12 @@ def watch_poll_once(tracked, stall_secs, fmt):
             continue
         if rec.get("state") in SESSION_ACTIVE_STATES and name in live:
             running.append(rec)
-        state, pane = classify_session(rec, live)
+        state, pane = classify_session(rec, live, keep=True)
         prev = st.get("state")
         if state != prev:
             fields = {}
-            detail = classify_session_detail(rec, live) if state in ("idle", "waiting_background", "limit") else {}
+            detail = (classify_session_detail(rec, live, keep=True)
+                      if state in ("idle", "waiting_background", "limit") else {})
             if detail.get("excerpt"):
                 fields["excerpt"] = detail["excerpt"]
             if state == "limit":
@@ -13983,7 +14061,7 @@ def _dispatch_evidence(rec, live, issues, live_beads, dry_run):
     if name not in live:
         return {"state": "gone", "bead_status": bead_status, "started_at": rec.get("started_at"),
                 "exit_reason": rec.get("exit_reason"), "superseded": bead in live_beads}
-    detail = classify_session_detail(rec, live)
+    detail = classify_session_detail(rec, live, keep=not dry_run)
     state = "gone" if detail["state"] == "ended" else detail["state"]
     events = signals.read_events(session_events_path(name))
     _, last = signals.latest_state(events)
