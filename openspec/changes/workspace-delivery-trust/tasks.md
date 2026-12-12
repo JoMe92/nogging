@@ -13,7 +13,7 @@ compatible payloads and focused tests. Keep all existing authorisation checks.
   Follow design §2 and the changed-commit requirement. Compare both committed change trees with bounded reads, using the exact task parser. Give a clear reason and next action in ticket detail and confirmation. Preserve the plan commit, grants, audit, worker base, current authority and plan_changed refusal. Document unavailable history and reconfirmation.
   Tests: small (task tick, arbitrary checklist, criterion, file, dependency and mode changes, malformed input). Medium (temporary Git history, stale dialog, missing objects, permission change, denied launch and no writes). Check: scripts/lib/console_api_tickets_test.py, scripts/lib/console_ticket_test.py, scripts/console-tickets.test.sh, console/test/ticket-release.test.js.
 
-- [ ] TASK-WDT-003 [standard] [~470 loc] Identify the loaded Console page, serving build and installed CLI in Settings.
+- [x] TASK-WDT-003 [standard] [~470 loc] Identify the loaded Console page, serving build and installed CLI in Settings.
   Follow design §3 and the build requirement. Reuse authenticated refreshes, startup asset identity and version information. Offer reload or operator guidance with explicit unknown and stale states. Cover installed files, offline use and older clients. Document diagnosis with no forced restart or external request.
   Tests: small (equal version with different assets, missing release, redaction and UI states). Medium (old browser versus new server, updated CLI versus old server, unauthenticated access and no Git metadata). Check: scripts/lib/console_api_test.py, console/test/server.test.js, console/test/settings-request.test.js, scripts/package-manifest.test.sh.
 
