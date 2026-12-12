@@ -117,4 +117,24 @@ although no bypass flag was set.
 | Stop leaves no captured identity and the owned remote inactive | satisfied | *Complete stop*: scoped stop `stopped: true`, final remote inactive, every captured PID/start-time identity gone. |
 | Every post-setup global configuration and rule hash unchanged | satisfied | *Policy immutability*: all five post-setup hashes identical. |
 
+The earlier report supplies no pass to this list. Its rows on the native trust
+dialog, the role-scoped floor exceptions, the inherited parent environment and
+the global trust mutation stay blocked or failed, as recorded. Its
+*Local wrapper termination alone confirms remote stop: not established* is why
+the stop row needs both local and remote evidence; the retest has both.
+
+The failed exact Happier resume rows move unchanged to TASK-DRO-009
+(SPEC-nc1w):
+
+- the direct resume flags exit with a missing session attach secret;
+- a send to an inactive remote ID starts the session through the Happier
+  daemon, outside the owned tmux session;
+- the actual effort drops from `medium` to `low` on resume;
+- the public resume opens a second, remote-connected Codex frontend.
+
+The earlier report's *Exact Happier conversation resume: not run* goes with
+them. Service recovery, Claude and the mobile UI stay with TASK-DRO-008. Every
+row of the narrowed list has evidence, so TASK-DRO-001 closes on this review.
+The section is not acceptance of the dual-runtime orchestrator.
+
 Signed-off-by:
