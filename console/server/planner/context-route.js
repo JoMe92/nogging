@@ -1,0 +1,169 @@
+// The attachment routes of a planning draft (console-product-workspace TASK-NCW-010), used by
+// routes/planner.js once it has the request's owner from the owner cookie:
+//
+//   GET  …/drafts/<id>/context                        the draft's attachments and limits
+//   GET  …/drafts/<id>/context/choices?kind=…         what the project chooser offers:
+//        kind=bead|discovery|change (&q=), or kind=source&path=… (&start=&count=) for a directory
+//        or a numbered line range at HEAD
+//   POST …/drafts/<id>/context/reference              {kind, id} or {kind: 'source', path, start, count}
+//   POST …/drafts/<id>/context/upload                 {request, name, size, sha256}  begin an upload
+//   POST …/drafts/<id>/context/upload/<u>             {index, data}  one base64 chunk
+//   POST …/drafts/<id>/context/upload/<u>/finish      {}  check it and make it an attachment
+//   GET  …/drafts/<id>/context/<a>/preview            the image, metadata removed, sandboxed
+//   POST …/drafts/<id>/context/<a>/remove             {}
+//
+// A reference is never taken from the browser's text: the route reads the record itself, from the
+// shared Beads graph and discoveries refreshers or `nogg planner source`, and attaches that excerpt
+// with its revision. Ids, paths and names are checked against their patterns before any read.
+import { sourcesOf } from '../tickets-source.js';
+import { ContextRefused, createContext } from './context.js';
+
+export const GETS = Object.freeze(['context', 'context-choices', 'context-preview']);
+export const POSTS = Object.freeze(['context-reference', 'context-upload', 'context-chunk', 'context-finish', 'context-remove']);
+export const CHOICES_MAX = 100;
+const BEAD = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const CHANGE = /^[a-z0-9][a-z0-9-]{0,80}$/;
+const integer = (value) => (typeof value === 'string' && /^[0-9]{1,6}$/.test(value) ? Number(value) : undefined);
+
+/** The context route of a path below the planner prefix: `{kind, id, item?}`, or null. */
+export function contextRoute(rest) {
+  let m = /^drafts\/([0-9a-f]{32})\/context(?:\/(choices|reference|upload))?$/.exec(rest);
+  if (m) return { kind: m[2] ? `context-${m[2]}` : 'context', id: m[1] };
+  m = /^drafts\/([0-9a-f]{32})\/context\/upload\/([0-9a-f]{32})(\/finish)?$/.exec(rest);
+  if (m) return { kind: m[3] ? 'context-finish' : 'context-chunk', id: m[1], item: m[2] };
+  m = /^drafts\/([0-9a-f]{32})\/context\/([0-9a-f]{32})\/(preview|remove)$/.exec(rest);
+  return m ? { kind: `context-${m[3]}`, id: m[1], item: m[2] } : null;
+}
+
+async function read(ctx, name) {
+  const source = sourcesOf(ctx.deps)[name];
+  const snapshot = source ? await source.current() : null;
+  if (!snapshot?.data) throw new ContextRefused(503, 'unavailable', `the project's ${name === 'graph' ? 'Beads' : 'discoveries'} cannot be read right now`);
+  return { data: snapshot.data, at: new Date(snapshot.at).toISOString(), stale: snapshot.stale === true };
+}
+
+async function source(ctx, query) {
+  if (!ctx.deps.nogg?.plannerSource) throw new ContextRefused(503, 'unavailable', 'the project source cannot be read on this Console');
+  try {
+    return await ctx.deps.nogg.plannerSource(query);
+  } catch (error) {
+    const known = ['bad_path', 'private_path', 'not_found', 'not_text', 'too_large', 'bad_range'];
+    if (known.includes(error?.code)) throw new ContextRefused(error.code === 'not_found' ? 404 : 422, error.code, error.message);
+    throw new ContextRefused(503, 'unavailable', 'the project source cannot be read right now');
+  }
+}
+
+const matches = (q, ...fields) => !q || fields.some((field) => typeof field === 'string' && field.toLowerCase().includes(q));
+
+/** What the chooser offers for one kind; every item carries the revision it would be attached at. */
+export async function choices(ctx, search) {
+  const kind = search.get('kind');
+  const q = (search.get('q') ?? '').trim().toLowerCase().slice(0, 120);
+  if (kind === 'source') {
+    const data = await source(ctx, { path: search.get('path') ?? '', start: integer(search.get('start') ?? undefined), count: integer(search.get('count') ?? undefined) });
+    return { kind, revision: data.commit.slice(0, 12), ...data };
+  }
+  if (kind === 'bead' || kind === 'change') {
+    const graph = await read(ctx, 'graph');
+    const nodes = (graph.data.nodes ?? []).filter((node) => node.kind !== 'other');
+    if (kind === 'bead') {
+      const items = nodes.filter((node) => matches(q, node.id, node.title)).slice(0, CHOICES_MAX)
+        .map((node) => ({ id: node.id, title: node.title, status: node.status, change: node.change, revision: `${node.status}, as of ${graph.at}` }));
+      return { kind, fetched_at: graph.at, stale: graph.stale, items };
+    }
+    const changes = new Map();
+    for (const node of nodes) {
+      if (!node.change || !CHANGE.test(node.change)) continue;
+      const row = changes.get(node.change) ?? { id: node.change, title: node.change, open: 0, total: 0 };
+      row.total += 1;
+      if (node.status !== 'closed') row.open += 1;
+      changes.set(node.change, row);
+    }
+    const items = [...changes.values()].filter((row) => matches(q, row.id)).sort((a, b) => a.id.localeCompare(b.id)).slice(0, CHOICES_MAX)
+      .map((row) => ({ ...row, revision: 'its proposal at HEAD' }));
+    return { kind, fetched_at: graph.at, stale: graph.stale, items };
+  }
+  if (kind === 'discovery') {
+    const found = await read(ctx, 'discoveries');
+    const items = (found.data.items ?? []).filter((item) => matches(q, item.id, item.title, item.note)).slice(0, CHOICES_MAX)
+      .map((item) => ({ id: item.id, title: item.title, status: item.status, change: item.change, revision: `since ${item.since ?? 'an unknown time'}, as of ${found.at}` }));
+    return { kind, fetched_at: found.at, stale: found.stale, items };
+  }
+  throw new ContextRefused(400, 'bad_request', 'kind is source, change, bead or discovery');
+}
+
+/** The record a reference names, read now: `{reference, title, text}` for context.reference(). */
+export async function referenceOf(ctx, body) {
+  const { kind } = body;
+  if (kind === 'source') {
+    const data = await source(ctx, { path: body.path, start: body.start, count: body.count });
+    if (data.kind !== 'blob') throw new ContextRefused(400, 'bad_request', 'attach a file\'s lines, not a directory');
+    const id = `${data.path}:${data.start}-${data.end}`;
+    return { reference: { kind, id, revision: data.commit.slice(0, 12) }, title: `${data.path}, lines ${data.start}-${data.end} of ${data.total_lines}`, text: data.text };
+  }
+  if (typeof body.id !== 'string') throw new ContextRefused(400, 'bad_request', 'a reference names its record');
+  if (kind === 'change') {
+    if (!CHANGE.test(body.id)) throw new ContextRefused(400, 'bad_request', 'not a change name');
+    const graph = await read(ctx, 'graph');
+    if (!(graph.data.nodes ?? []).some((node) => node.change === body.id)) throw new ContextRefused(404, 'unknown_record', 'there is no such change');
+    const data = await source(ctx, { change: body.id });
+    return { reference: { kind, id: body.id, revision: data.commit.slice(0, 12) }, title: `Change ${body.id} (proposal)`, text: data.text };
+  }
+  if (kind === 'bead') {
+    if (!BEAD.test(body.id)) throw new ContextRefused(400, 'bad_request', 'not a Bead id');
+    const graph = await read(ctx, 'graph');
+    const node = (graph.data.nodes ?? []).find((n) => n.id === body.id && n.kind !== 'other');
+    if (!node) throw new ContextRefused(404, 'unknown_record', 'there is no such Bead');
+    const text = [`Bead ${node.id}: ${node.title}`, `Status: ${node.status}`, `Type: ${node.type}`, `Change: ${node.change ?? 'none'}`,
+      `Task: ${node.task_id ?? 'none'}`, `Created: ${node.created_at ?? 'unknown'}${node.closed_at ? `, closed ${node.closed_at}` : ''}`].join('\n');
+    return { reference: { kind, id: node.id, revision: `${node.status}, as of ${graph.at}` }, title: `${node.id} ${node.title}`, text };
+  }
+  if (kind === 'discovery') {
+    if (!BEAD.test(body.id)) throw new ContextRefused(400, 'bad_request', 'not a Bead id');
+    const found = await read(ctx, 'discoveries');
+    const item = (found.data.items ?? []).find((i) => i.id === body.id);
+    if (!item) throw new ContextRefused(404, 'unknown_record', 'there is no such discovery');
+    const text = [`Discovery on ${item.id}: ${item.title}`, `Status: ${item.status}`, `Change: ${item.change ?? 'none'}`, `Since: ${item.since ?? 'unknown'}`,
+      'Note:', `${item.note ?? ''}${item.note_cut ? ' (cut)' : ''}`].join('\n');
+    return { reference: { kind, id: item.id, revision: `since ${item.since ?? 'unknown'}, as of ${found.at}` }, title: `Discovery on ${item.id}: ${item.title}`, text };
+  }
+  throw new ContextRefused(400, 'bad_request', 'kind is source, change, bead or discovery');
+}
+
+/** The attachments of an opened planner state over its conversations. */
+export function contextFor(ctx, state, chats) {
+  return createContext(state, { chats, now: ctx.deps.now ?? Date.now });
+}
+
+/** Answer one context route for `owner`; refusals are thrown and answered by the planner route. */
+export async function handleContext(ctx, { kind, id, item, owner, body, search, context }) {
+  switch (kind) {
+    case 'context':
+      return ctx.sendJson(200, context.list(owner, id));
+    case 'context-choices':
+      context.list(owner, id); // the draft is the owner's
+      return ctx.sendJson(200, await choices(ctx, search));
+    case 'context-reference': {
+      context.list(owner, id);
+      const found = await referenceOf(ctx, body);
+      return ctx.sendJson(201, { attachment: context.reference(owner, id, found) });
+    }
+    case 'context-upload':
+      return ctx.sendJson(201, context.start(owner, id, { name: body.name, size: body.size, sha256: body.sha256, request: body.request }));
+    case 'context-chunk':
+      return ctx.sendJson(200, context.chunk(owner, id, item, { index: body.index, data: body.data }));
+    case 'context-finish':
+      return ctx.sendJson(201, { attachment: context.finish(owner, id, item) });
+    case 'context-remove':
+      return ctx.sendJson(200, context.remove(owner, id, item));
+    case 'context-preview': {
+      const image = context.preview(owner, id, item);
+      return ctx.send(200, image.bytes, {
+        'Content-Type': image.media, 'Content-Length': String(image.bytes.length), 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'none'", 'Content-Disposition': 'inline', 'Cache-Control': 'no-store',
+      });
+    }
+    default:
+      return ctx.sendJson(404, { error: { code: 'not_found', message: 'nothing is served here' } });
+  }
+}
