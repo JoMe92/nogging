@@ -204,6 +204,7 @@ test('a task tick alone reads as a progress update and names the commit being co
   assert.equal(dialog.planCommit, PLAN, 'the confirmed commit is the current one, never the released one');
   assert.match(text, /Progress update only: since it was released at dddddddddddd, commit cccccccccccc changed only task checkboxes in tasks\.md \(ticked TASK-BF-001\)\./);
   assert.match(text, /Confirming records commit cccccccccccc as the released plan\./);
+  assert.match(text, /No task text, acceptance check, dependency text or other file changed\./);
   assert.ok(dialog.lines.includes(COMPARISON_LIMIT), 'the limit of the comparison is said');
   assert.match(text, /Plan commit: cccccccccccc\. If the plan changes before this runs, nothing starts\./);
   const section = releaseSection(t);
@@ -256,6 +257,25 @@ test('no comparison is shown for a first release or an unchanged commit', () => 
   const identical = planComparison(compared(answer('identical')));
   assert.match(identical.headline, /The plan content is the same since it was released at dddddddddddd/);
   assert.match(identical.next, /records commit cccccccccccc/);
+});
+
+test('a comparison for another plan or release commit is unavailable', () => {
+  for (const mismatch of [{ plan_commit: 'e'.repeat(40) }, { released_commit: 'f'.repeat(40) }]) {
+    const view = planComparison(compared(answer('changed', { paths: ['secret.md'], ...mismatch })));
+    assert.equal(view.status, 'unavailable');
+    assert.match(view.headline, /comparison does not match the commits shown/);
+    assert.doesNotMatch(view.headline, /secret\.md/);
+  }
+});
+
+test('a comparison matches an abbreviated released commit by prefix', () => {
+  const shortRelease = OLD.slice(0, 12);
+  const t = compared(answer('changed', { paths: ['specs/board/spec.md'] }));
+  t.plan.release.plan_commit = shortRelease;
+  const view = planComparison(t);
+  assert.equal(view.status, 'changed');
+  assert.match(view.headline, /since it was released at dddddddddddd/);
+  assert.match(view.headline, /specs\/board\/spec\.md/);
 });
 
 test('a stale confirmation is refused by nogg and the dialog sends the commit it showed', async () => {

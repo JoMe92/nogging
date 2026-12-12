@@ -29,7 +29,9 @@ per pair of tree objects for one refresh. Nothing here writes.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import selectors
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -155,6 +157,7 @@ class GitTrees:
     limits: Limits = field(default_factory=Limits)
     clock: Callable[[], float] = time.monotonic
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
+    popen: Callable[..., subprocess.Popen] = subprocess.Popen
 
     def _git(self, deadline: float, *args: str, data: bytes | None = None) -> bytes:
         left = deadline - self.clock()
@@ -182,33 +185,62 @@ class GitTrees:
         return lines[0], lines[1]
 
     def entries(self, tree: str, deadline: float) -> list[Entry]:
-        raw = self._git(deadline, "ls-tree", "-r", "-l", "-z", "--full-tree", tree)
-        found = []
-        for record in raw.split(b"\0"):
-            if not record:
-                continue
-            head, sep, name = record.partition(b"\t")
-            parts = head.split()
-            if not sep or len(parts) != 4:
-                raise Unavailable("git_failed")
-            mode, kind, oid, size = (part.decode("ascii", "replace") for part in parts)
-            if kind != "blob" or mode not in REGULAR_MODES:
-                raise Unavailable("unsupported_entry")
-            try:
-                path = name.decode("utf-8")
-            except UnicodeDecodeError:
-                raise Unavailable("bad_path") from None
-            if (not path or path.startswith("/") or "\\" in path or any(c < " " for c in path)
-                    or any(part in ("", ".", "..") for part in path.split("/"))):
-                raise Unavailable("bad_path")
-            if size in ("-", "BAD"):   # `ls-tree -l` cannot size a blob it cannot find
-                raise Unavailable("missing_object")
-            if not FULL_COMMIT.match(oid) or not size.isdigit():
-                raise Unavailable("git_failed")
-            found.append(Entry(path, mode, oid, int(size)))
-            if len(found) > self.limits.files:
+        argv = ["git", "-C", self.repository, "ls-tree", "-r", "-l", "-z", "--full-tree", tree]
+        left = deadline - self.clock()
+        if left <= 0:
+            raise Unavailable("limit")
+        try:
+            process = self.popen(argv, env=self.env or None, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        except OSError:
+            raise Unavailable("git_failed") from None
+
+        def records():
+            pending = bytearray()
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    left = deadline - self.clock()
+                    if left <= 0 or not selector.select(left):
+                        raise Unavailable("limit")
+                    chunk = os.read(process.stdout.fileno(), 4096)
+                    if not chunk:
+                        if pending:
+                            yield bytes(pending)
+                        return
+                    pending.extend(chunk)
+                    while True:
+                        boundary = pending.find(b"\0")
+                        if boundary < 0:
+                            break
+                        yield bytes(pending[:boundary])
+                        del pending[:boundary + 1]
+
+        record_stream = records()
+        try:
+            found = parse_entries(record_stream, self.limits.files)
+            left = deadline - self.clock()
+            if left <= 0:
                 raise Unavailable("limit")
-        return found
+            if process.wait(timeout=left):
+                raise Unavailable("missing_object")
+            return found
+        except subprocess.TimeoutExpired:
+            raise Unavailable("limit") from None
+        except Unavailable:
+            raise
+        except OSError:
+            raise Unavailable("git_failed") from None
+        finally:
+            record_stream.close()
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=max(0.01, deadline - self.clock()))
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            process.stdout.close()
 
     def blobs(self, oids: list[str], deadline: float) -> dict[str, bytes]:
         if not oids:
@@ -231,6 +263,36 @@ class GitTrees:
             found[oid] = content
             at = end + 2 + size
         return found
+
+
+def parse_entries(records, file_limit: int) -> list[Entry]:
+    """Parse at most the file limit plus one record from a lazy NUL-delimited listing."""
+    found = []
+    for record in records:
+        if not record:
+            continue
+        head, sep, name = record.partition(b"\t")
+        parts = head.split()
+        if not sep or len(parts) != 4:
+            raise Unavailable("git_failed")
+        mode, kind, oid, size = (part.decode("ascii", "replace") for part in parts)
+        if kind != "blob" or mode not in REGULAR_MODES:
+            raise Unavailable("unsupported_entry")
+        try:
+            path = name.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Unavailable("bad_path") from None
+        if (not path or path.startswith("/") or "\\" in path or any(c < " " for c in path)
+                or any(part in ("", ".", "..") for part in path.split("/"))):
+            raise Unavailable("bad_path")
+        if size in ("-", "BAD"):
+            raise Unavailable("missing_object")
+        if not FULL_COMMIT.match(oid) or not size.isdigit():
+            raise Unavailable("git_failed")
+        found.append(Entry(path, mode, oid, int(size)))
+        if len(found) > file_limit:
+            raise Unavailable("limit")
+    return found
 
 
 @dataclass
