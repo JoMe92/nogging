@@ -32,7 +32,7 @@ from session_signals import clean_excerpt
 
 URGENT_KINDS = frozenset({"blocked", "needs_input", "crashed", "stuck"})
 # Told once: its condition has a home of its own, a `doctor` WARN, until it clears.
-NO_REMINDER_KINDS = frozenset({"nightly_failed"})
+NO_REMINDER_KINDS = frozenset({"nightly_failed", "done_no_pr"})
 DIGEST_BYTES = 1536
 FIELD_CHARS = 300
 SHOWN_CHARS = 160
@@ -160,10 +160,31 @@ def _from_signal(entry: dict[str, Any]) -> bool:
     return entry.get("origin") == "signal"
 
 
-def _resolved(entry: dict[str, Any], evidence: dict[str, Any] | None, present: dict[str, Any]) -> bool:
+def _retained(entry: dict[str, Any]) -> bool:
+    """An item that outlives the evidence that raised it: an explicit blocker, or the
+    explicit final report of a Lead whose work has no pull request."""
+    return entry.get("origin") in ("signal", "report")
+
+
+def _has_pr(fact: dict[str, Any]) -> bool:
+    """Whether a pass read a pull request for this session's work. What it could not
+    read (no checks, `unknown`) is no pull request and no answer."""
+    checks = fact.get("checks") or {}
+    return checks.get("status") not in (None, "no-pr", "unknown") or checks.get("pr_state") in ("OPEN", "MERGED")
+
+
+def _resolved(entry: dict[str, Any], evidence: dict[str, Any] | None, present: dict[str, Any],
+              has_pr: bool = False) -> bool:
     """Whether readable evidence answers a retained explicit blocker: a later `done` of
     the same session instance, or a later blocker of it that this pass reports and that
-    takes its place. Missing evidence answers nothing."""
+    takes its place. Missing evidence answers nothing. A final report without a pull
+    request is answered by any later explicit signal of its session instance, or by a
+    pull request that a pass reads for it."""
+    if entry.get("origin") == "report":
+        if has_pr:
+            return True
+        return bool(evidence) and entry.get("signal_key") not in (None, evidence["key"]) and (
+            not (entry.get("instance") and evidence.get("instance")) or entry["instance"] == evidence["instance"])
     if not evidence or (entry.get("instance") and evidence.get("instance")
                         and entry["instance"] != evidence["instance"]):
         return False
@@ -215,6 +236,7 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
     known = {fact["session"]: explicit_evidence(fact) for fact in facts if "explicit" in fact}
     known.update(evidence or {})
     seen = {fact["session"] for fact in facts}
+    with_pr = {fact["session"] for fact in facts if _has_pr(fact)}
     current = seen - {fact["session"] for fact in facts if fact.get("stopped") or fact.get("state") == "gone"}
 
     queue["items"], queue["delivered"] = queue.get("items") or [], queue.get("delivered") or {}
@@ -229,22 +251,26 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
         return waited is None or waited < policy["remind_after"]
 
     def stands(entry: dict[str, Any]) -> bool:
-        return _from_signal(entry) and not _resolved(entry, known.get(entry["session"]), present)
+        return _retained(entry) and not _resolved(entry, known.get(entry["session"]), present,
+                                                  entry["session"] in with_pr)
 
     items, delivered = queue["items"], queue["delivered"]
     for item in items:
-        if reported(item) or _from_signal(item):
+        if reported(item) or _retained(item):
             item.pop("unsure_since", None)
         elif item["session"] in unsure:
             item.setdefault("unsure_since", iso(now))
     kept = [item for item in items
-            if stands(item) or (not _from_signal(item)
+            if stands(item) or (not _retained(item)
                                 and (reported(item) or (item["session"] in unsure and waits(item))))]
     still = {key: entry for key, entry in delivered.items()
              if (stands(entry) and entry["session"] in seen)
-             or (not _from_signal(entry) and (reported(entry) or entry["session"] in unsure or entry["session"] in busy))}
+             or (not _retained(entry) and (reported(entry) or entry["session"] in unsure or entry["session"] in busy))}
     gone = {entry["key"]: entry for entry in [*items, *delivered.values()]
             if not any(entry is row for row in [*kept, *still.values()])}
+    for entry in gone.values():
+        if entry.get("origin") == "report" and entry["session"] in with_pr:
+            entry["cleared_by"] = "a pull request now tracks this work"
     queue["items"], queue["delivered"] = kept, still
     pending = {item["key"]: item for item in kept}
     # A blocker that a later one of its session replaced lends that one its age.
@@ -264,7 +290,7 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
                 queue["items"][-1]["created_at"] = ages[key]
             added.append(item)
     for item in queue["items"]:
-        if _from_signal(item):
+        if _retained(item):
             if item["session"] in current:
                 item.pop("historical", None)
             else:

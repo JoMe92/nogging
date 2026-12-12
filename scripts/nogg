@@ -14521,7 +14521,7 @@ def _retained_evidence(queue, records, facts):
     targets = {fact["session"] for fact in facts}
     by_name = {rec.get("name"): rec for rec in records}
     names = {row["session"] for row in [*queue.get("items", []), *queue.get("delivered", {}).values()]
-             if row.get("origin") == "signal"} - targets
+             if row.get("origin") in ("signal", "report")} - targets
     evidence = {}
     for name in sorted(names):
         rec = by_name.get(name) or {}
@@ -14579,7 +14579,7 @@ def _audit_item(row, outcome, moment):
     """An item that appeared or cleared. A pause summarizes from these rows."""
     _append_dispatch_audit({"time": dispatch_module().iso(moment), "session": row.get("session"), "action": "item",
                             "kind": row.get("kind"), "key": row["key"], "reason": row.get("reason"),
-                            "outcome": outcome})
+                            "outcome": outcome, **({"cause": row["cleared_by"]} if row.get("cleared_by") else {})})
 def _dispatch_apply(action, fact, memory, queue, moment):
     """Run one action and persist it at once, so a crash repeats nothing recorded. A
     failed step is spent like one that ran: an unverified send may still have landed,
