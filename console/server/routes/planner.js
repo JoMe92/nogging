@@ -24,15 +24,19 @@
 //   POST /api/v1/planner/drafts/<id>/turn/cancel  {request}      stop that turn (planner/chat-route.js)
 //   …/drafts/<id>/conversation, resolve, fork, export, deletion, delete and …/retention:
 //   the conversation and its lifetime (TASK-NCW-009, planner/conversation-route.js)
+//   …/drafts/<id>/context…: attached files and project references (TASK-NCW-010, planner/context-route.js)
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
 import { secretsFor } from './actions.js';
-import { OPAQUE_ID, PlannerUnavailable, openPlannerState } from '../planner/store.js';
+import { OPAQUE_ID, PLANNER_DIR, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
 import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
 import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
 import * as conversation from '../planner/conversation-route.js';
+import * as context from '../planner/context-route.js';
 
 export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
@@ -74,11 +78,11 @@ export function plannerRoute(pathname) {
   if (m) return { kind: m[2] ? m[2] : 'draft', id: m[1] };
   m = /^drafts\/([0-9a-f]{32})\/turn(\/cancel)?$/.exec(rest);
   if (m) return { kind: m[2] ? 'cancel' : 'turn', id: m[1] };
-  return conversation.conversationRoute(rest);
+  return conversation.conversationRoute(rest) ?? context.contextRoute(rest);
 }
 
-const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS]);
-const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS]);
+const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS, ...context.POSTS]);
+const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS, ...context.GETS]);
 
 function bodyOf(ctx) {
   if (!ctx.body || ctx.body.length === 0) return {};
@@ -87,6 +91,25 @@ function bodyOf(ctx) {
     return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : null;
   } catch {
     return null;
+  }
+}
+
+/** How often expired uploads are looked for across every owner. */
+export const UPLOAD_SWEEP_MS = 5 * 60 * 1000;
+
+/**
+ * Remove every owner's expired uploads. Planner state that does not exist yet is not created;
+ * a failure is left for the next sweep. @returns {number} the uploads removed
+ */
+export function sweepUploads(deps) {
+  if (!existsSync(join(deps.stateDir, PLANNER_DIR))) return 0;
+  try {
+    const ctx = { deps };
+    const state = openPlannerState({ stateDir: deps.stateDir, root: deps.root });
+    const drafts = createDrafts(state, { now: deps.now ?? Date.now });
+    return context.contextFor(ctx, state, conversation.conversationsFor(ctx, state, drafts)).sweep();
+  } catch {
+    return 0;
   }
 }
 
@@ -100,6 +123,15 @@ export default {
   auth: true,
   methods: ['GET', 'HEAD', 'POST'],
   match: (pathname) => plannerRoute(pathname),
+  /** Abandoned uploads are removed on a timer, not only when their draft is next opened. */
+  start(deps) {
+    if (typeof deps.stateDir !== 'string' || !deps.stateDir) return () => {};
+    const sweep = () => sweepUploads(deps);
+    sweep();
+    const timer = setInterval(sweep, UPLOAD_SWEEP_MS);
+    timer.unref();
+    return () => clearInterval(timer);
+  },
   /** @param {import('../server.js').RouteContext} ctx */
   async handle(ctx) {
     const refuse = (status, code, message, extra = {}, headers = {}) =>
@@ -116,6 +148,13 @@ export default {
     if (body === null) return refuse(400, 'bad_request', 'the body is not a JSON object');
     const port = ctx.req.socket?.localPort;
     const now = ctx.deps.now ?? Date.now;
+    const failed = (error) => {
+      if (error instanceof OwnerRefused || error instanceof DraftRefused) {
+        return refuse(error.status, error.code, error.message, error.extra ?? {});
+      }
+      if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
+      return refuse(500, 'planner_failed', 'the planner state could not be changed');
+    };
     try {
       const state = openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root });
       const owners = createOwners(state, { now });
@@ -174,6 +213,10 @@ export default {
       if (conversation.conversationRoute(ctx.pathname.slice(PREFIX.length))) {
         return conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats });
       }
+      const attachments = context.contextFor(ctx, state, chats);
+      if (context.contextRoute(ctx.pathname.slice(PREFIX.length))) {
+        return context.handleContext(ctx, { kind, id, item: ctx.params.item, owner: identity.owner, body, search: searchOf(ctx.req), context: attachments }).catch(failed);
+      }
       switch (kind) {
         case 'pair-code': {
           const stop = limited('pairCode', identity.owner, 'too many pairing codes');
@@ -215,7 +258,10 @@ export default {
             owner: identity.owner, chat: id, body, refuse,
             // Looked up again on every heartbeat: a revoked device must not keep a turn running.
             deviceActive: () => identityOf(owners, ctx.req.headers.cookie).identity?.device === identity.device,
-            ledger: conversation.turnLedger(chats, identity.owner, id, { now, maxBytes: MESSAGE_MAX_BYTES }),
+            ledger: conversation.turnLedger(chats, identity.owner, id, {
+              now, maxBytes: MESSAGE_MAX_BYTES, attach: (request) => attachments.take(identity.owner, id, request),
+              unattach: (request) => attachments.untake(identity.owner, id, request),
+            }),
           });
         case 'cancel': {
           const stopped = turnsFor(ctx.deps).cancel({ owner: identity.owner, chat: id, request: body.request });
@@ -226,11 +272,7 @@ export default {
           return refuse(404, 'not_found', 'nothing is served here');
       }
     } catch (error) {
-      if (error instanceof OwnerRefused || error instanceof DraftRefused) {
-        return refuse(error.status, error.code, error.message, error.extra ?? {});
-      }
-      if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
-      return refuse(500, 'planner_failed', 'the planner state could not be changed');
+      return failed(error);
     }
   },
 };

@@ -162,7 +162,7 @@ export function chatPanel(on) {
  * Mount the chat of draft `draftId` into `container`. `api` is planner-client's chat calls.
  * @returns {{leave: () => void}}
  */
-export function mountChat(container, { api, draftId, readUsage = async () => null, storage = sessionStore(), onForked = openDraft }) {
+export function mountChat(container, { api, draftId, readUsage = async () => null, storage = sessionStore(), onForked = openDraft, onTurnEnd = () => {} }) {
   const state = { caps: null, choice: null, quota: null, turns: [], active: null, abort: null, closed: false, copy: null, timer: null,
     pinApplied: false, consent: null };
   const view = chatPanel({ send: (text) => send(text), stop: () => stop() });
@@ -287,6 +287,7 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
     state.abort = null;
     paintTurns();
     await refresh();
+    onTurnEnd(); // attached material went with this message (TASK-NCW-010)
   }
 
   async function stop() {

@@ -9616,6 +9616,8 @@ def console_planner_command(args):
         grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
         claim = lambda grant_id: grants.claim_grant(grants_dir, grant_id, action=planner.GRANT_ACTION,
                                                     ticket=None, plan_commit=None, now=now_fn)
+        if args.verb == "source":
+            return console_planner_source(args, api, now_fn)
         host = console_planner_host(planner, klass, claim)
         claude = planner_claude_module()
         if args.verb == "capabilities":
@@ -9652,11 +9654,38 @@ def console_planner_command(args):
     except Exception as exc:
         import session_signals as signals
         message = signals.clean_excerpt(str(exc), redact, limit=300) or "the planning chat failed"
-        if args.verb == "capabilities":
+        if args.verb in ("capabilities", "source"):
             print(json.dumps(api.envelope(error={"code": "source_error", "message": message}, now=now_fn)))
             return 1
         emit(planner.done_event("failed", code="source_error", message=message))
         return 0
+
+
+def console_planner_source(args, api, now_fn):
+    """`nogg planner source [--path P] [--start N] [--count M]`: one directory or a numbered line
+    range of one tracked file at the canonical HEAD, for the planning chat's chooser (TASK-NCW-010).
+    Read only, Git objects only; planner_source.py decides what may be read."""
+    import planner_source as source
+    import session_signals as signals
+    root = ORCHESTRATOR_HOME.resolve()
+    def git(argv):
+        done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(root), *argv], capture_output=True,
+                              timeout=15, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+        return done.returncode, done.stdout
+    status, head = git(["rev-parse", "--verify", "HEAD^{commit}"])
+    try:
+        path, start, count = args.path, args.start, args.count
+        if args.change is not None:  # a change's proposal, the first 200 lines
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", args.change):
+                raise source.Refused("bad_path", "not a change name")
+            path, start, count = f"openspec/changes/{args.change}/proposal.md", 1, 200
+        data = source.read_source(git, head.decode("ascii", "replace").strip() if status == 0 else "", path,
+                                  start, count, scrub=lambda text: signals.scrub_secrets(redact(text)))
+    except source.Refused as refused:
+        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}, now=now_fn)))
+        return 1
+    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
+    return 0
 
 
 def _ticket_bd(*args, readonly=False, timeout=60):
@@ -20076,6 +20105,11 @@ def main():
     planner_sub.add_parser("capabilities", help="whether the planning chat works here, its models, efforts and tools (read only)")
     pturn = planner_sub.add_parser("turn", help="one streamed planning turn; the message arrives on stdin (Console grant only)")
     pturn.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    psource = planner_sub.add_parser("source", help="a directory or numbered lines of one tracked file at HEAD, for the planning chooser (read only)")
+    psource.add_argument("--path", default="", help="a path relative to the project root; empty for the root")
+    psource.add_argument("--start", type=int, default=None, help="the first line (from 1)")
+    psource.add_argument("--count", type=int, default=None, help="how many lines (at most 400)")
+    psource.add_argument("--change", default=None, help="instead of a path: the proposal of this OpenSpec change")
     roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
     roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
     conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
