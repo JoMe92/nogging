@@ -398,6 +398,27 @@ grep -qF -- '- [x] TASK-DEMO-002' "$root/openspec/changes/demo/tasks.md" \
   && echo "ok   - sync-bare: task checkbox still flipped" \
   || { echo "FAIL - sync-bare: checkbox not flipped"; fail=1; }
 unset NOGGING_ROOT
+
+# --- Scenario: the mirrored note passes the privacy filter (TASK-CCW-001) --
+# Only the shape of the integration; scripts/sync-note-privacy.test.sh holds
+# the filter's own cases. The value is synthetic and assembled at run time.
+root="$work/sync-privacy"; make_root "$root"
+export NOGGING_ROOT="$root"
+export BD_FIXTURE="$work/sync-privacy-beads.json"
+syn_secret="syn-$(printf 'Zq9%.0s' 1 2 3 4)"
+python3 -c 'import json,sys; print(json.dumps([{"id": "SPEC-d10", "status": "closed",
+  "closed_at": "2026-09-03T09:00:00Z", "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"],
+  "notes": "fixed in abc1234\nAPI_KEY=" + sys.argv[1] + "\nasked jo@" + "corp-mail.de"}]))' "$syn_secret" >"$BD_FIXTURE"
+"$nogg" sync >"$out" 2>&1 || { echo "FAIL - sync-privacy: sync errored"; cat "$out"; fail=1; }
+log="$root/openspec/changes/demo/execution-log.md"
+grep -qF -- '    fixed in abc1234' "$log" && grep -qF -- '    API_KEY=***REDACTED***' "$log" \
+  && grep -qF -- '    asked <private address>' "$log" \
+  && echo "ok   - sync-privacy: the entry keeps the note's lines with sensitive values replaced" \
+  || { echo "FAIL - sync-privacy: filtered note missing"; cat "$log"; fail=1; }
+if grep -qF -e "$syn_secret" -e "corp-mail.de" -- "$log" "$out"; then
+  echo "FAIL - sync-privacy: an unfiltered value reached the log or the output"; fail=1
+else echo "ok   - sync-privacy: no unfiltered value reaches the log or the output"; fi
+unset NOGGING_ROOT
 fi  # all
 
 # ===========================================================================
