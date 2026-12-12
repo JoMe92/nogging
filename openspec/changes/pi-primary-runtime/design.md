@@ -120,7 +120,24 @@ Revised by the Product Owner's decision of 2026-12-11 that Pi gets no OS sandbox
   decided);
 - no orchestrator entry: the orchestrator is not routed.
 
-Without `--write` it prints the file and what `nogg route` would decide for each role and tier.
+Without `--write` it prints the file and a preview per role and tier. Revision of 2026-12-12
+(discovery on SPEC-flzq): a real routing decision needs a launch context, because `nogg route`
+refuses an execution role without a Bead and its admission checks the Bead's authority, the
+backend, the model and provider, and usage. The preview is therefore one of two kinds:
+
+- **Conditional, the default.** Each row is labelled conditional and shows the entry order the
+  preset would try, the model and provider that the table and `tier_overrides` resolve for the
+  tier, and an entry whose CLI is missing as a known skip. It names the checks a real launch still
+  runs (authority, backend, model and provider readiness, usage admission) and claims no runtime
+  as chosen.
+- **Exact, with `--bead <id>`.** For that Bead, each row is the same read-only decision `nogg
+  route --role <role> --bead <id> --tier <tier>` makes, evaluated over the preset's entries instead
+  of the installed routing file: it reserves nothing and changes nothing, and a refused row shows
+  the refusal and its reasons. `--tier` narrows the rows to one tier.
+
+`--bead` changes only what is printed, never the file `--write` writes. The preview adds no
+dispatch behaviour and nothing in dispatch, loops or session wake changes.
+
 With `--write` it writes the host-local routing path only when no routing file exists there, and
 validates it with `route check`; an existing file is refused with a diff. The written file carries
 a `"preset": "pi-first"` marker; `nogg route preset remove` deletes only a file that still matches

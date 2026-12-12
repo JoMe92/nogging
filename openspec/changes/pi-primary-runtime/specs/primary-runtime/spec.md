@@ -4,7 +4,7 @@
 
 `nogg route preset pi-first` SHALL print a routing file that puts Pi first,
 then Codex, then Claude, for the Lead and specialist roles, leaving planning
-and the orchestrator unrouted, and SHALL show the decision per role and tier.
+and the orchestrator unrouted, and SHALL show a preview per role and tier.
 With `--write` it SHALL write the host-local routing path only when no routing
 file exists there, validate it, and mark it as the preset. It SHALL refuse an
 existing file and show the difference.
@@ -13,6 +13,25 @@ existing file and show the difference.
 
 - **WHEN** a host-local routing file exists and `nogg route preset pi-first --write` runs
 - **THEN** the file is unchanged, the command is refused, and the difference is shown
+
+### Requirement: The preset preview says what it has not checked
+
+Without `--bead`, the preview SHALL label every row conditional, show the entry
+order, the resolved model and provider and a missing CLI as a known skip, name
+the checks a real launch still runs (authority, backend, model and provider
+readiness, usage admission) and claim no runtime as chosen. With `--bead <id>`,
+each row SHALL be the read-only decision `nogg route` makes for that Bead over
+the preset's entries, reserving and changing nothing.
+
+#### Scenario: The preview without a Bead is conditional
+
+- **WHEN** `nogg route preset pi-first` runs without `--bead`
+- **THEN** every row is labelled conditional, names the checks a launch still runs and names no chosen runtime
+
+#### Scenario: A Bead gives the launch's own decision
+
+- **WHEN** `nogg route preset pi-first --bead <id> --tier standard` runs and usage would deny the Pi entry
+- **THEN** the Lead row shows Pi skipped for usage and the next entry chosen, as `nogg route` decides it, and nothing is reserved or written
 
 ### Requirement: The way back takes only what the preset wrote
 
