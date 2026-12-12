@@ -47,8 +47,10 @@ function ipv4Refusal(o: number[]): Refusal | undefined {
   if (a === 169 && b === 254) return "link-local";
   if (a === 100 && b >= 64 && b <= 127) return "carrier-grade NAT";
   if (a >= 224 && a <= 239) return "multicast";
-  // 240/4 (with the broadcast address), IETF protocol assignments, benchmarking.
-  if (a >= 240 || (a === 192 && b === 0 && c === 0) || (a === 198 && (b === 18 || b === 19))) return "reserved";
+  // 240/4 (with the broadcast address), IETF protocol assignments, benchmarking,
+  // documentation and the retired 6to4 relay anycast range.
+  if (a >= 240 || (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 198 && (b === 18 || b === 19))) return "reserved";
+  if ((a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) || (a === 192 && b === 88 && c === 99)) return "reserved";
   return undefined;
 }
 
@@ -172,10 +174,12 @@ export function decodeEntities(text: string): string {
 
 // Elements whose content is never readable text.
 const DROPPED = /<(script|style|noscript|template|svg)\b[\s\S]*?(?:<\/\1\s*>|$)/gi;
+// Every tag pattern may end at the end of input: an unclosed `<tag` must not make
+// the engine rescan the rest of the page for each opening, which is quadratic.
 // Elements that start and end a line; rows and list entries only start one.
 const BLOCK =
-  /<\/?(?:address|article|aside|blockquote|body|caption|details|div|dl|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|main|nav|ol|p|pre|section|summary|table|tbody|tfoot|thead|title|ul)\b[^>]*>/gi;
-const ROW = /<(?:tr|dt|dd)\b[^>]*>/gi;
+  /<\/?(?:address|article|aside|blockquote|body|caption|details|div|dl|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|main|nav|ol|p|pre|section|summary|table|tbody|tfoot|thead|title|ul)\b[^>]*(?:>|$)/gi;
+const ROW = /<(?:tr|dt|dd)\b[^>]*(?:>|$)/gi;
 
 /** Readable text of an HTML document: scripts, styles and tags removed, entities decoded. */
 export function htmlToText(html: string): string {
@@ -184,13 +188,13 @@ export function htmlToText(html: string): string {
     .replace(DROPPED, " ")
     // Source line breaks are only whitespace in HTML; tags make the lines.
     .replace(/[\t\n\r\f ]+/g, " ")
-    .replace(/<br\b[^>]*>/gi, "\n")
-    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<br\b[^>]*(?:>|$)/gi, "\n")
+    .replace(/<li\b[^>]*(?:>|$)/gi, "\n- ")
     .replace(BLOCK, "\n")
     .replace(ROW, "\n")
-    .replace(/<\/?(?:td|th)\b[^>]*>/gi, " ")
-    .replace(/<\/?[A-Za-z][^>]*>/g, "")
-    .replace(/<[!?][^>]*>/g, "");
+    .replace(/<\/?(?:td|th)\b[^>]*(?:>|$)/gi, " ")
+    .replace(/<\/?[A-Za-z][^>]*(?:>|$)/g, "")
+    .replace(/<[!?][^>]*(?:>|$)/g, "");
   return decodeEntities(text)
     .split(/\r\n?|\n/)
     .map((line) => line.replace(/[\s ]+/g, " ").trim())

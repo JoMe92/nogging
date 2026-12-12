@@ -29,6 +29,7 @@ test("A private address is refused: every refused range, IPv4 and IPv6", () => {
     ["169.254.169.254", "cloud-metadata"], ["169.254.170.2", "cloud-metadata"],
     ["100.100.100.200", "cloud-metadata"], ["192.0.0.192", "cloud-metadata"], ["fd00:ec2::254", "cloud-metadata"],
     ["255.255.255.255", "reserved"], ["240.0.0.1", "reserved"], ["192.0.0.8", "reserved"], ["198.18.0.1", "reserved"],
+    ["192.0.2.1", "reserved"], ["198.51.100.1", "reserved"], ["203.0.113.1", "reserved"], ["192.88.99.1", "reserved"],
     ["2001:db8::1", "reserved"], ["2001:0:4136:e378::1", "reserved"], ["100::1", "reserved"], ["::5.6.7.8", "reserved"],
     ["fec0::1", "private"], ["64:ff9b:1::a00:5", "private"],
   ];
@@ -123,6 +124,17 @@ test("A page is read as text: scripts, styles and tags removed, entities decoded
 test("an unclosed script drops the rest of the page instead of leaking code", () => {
   assert.equal(htmlToText("<p>Kept</p><script>steal('x')"), "Kept");
   assert.equal(htmlToText("<p>Kept</p><!-- open comment"), "Kept");
+});
+
+test("unclosed tags cannot stall the reduction: 2 MiB of them stays linear", () => {
+  // Quadratic backtracking took about 38 s for 200 KB of "<div " and blocked the
+  // 20 s timer, which cannot fire while this synchronous step runs.
+  for (const opening of ["<div ", "<br", "<a ", "<!x", "<li", "<tr", "<td"]) {
+    const page = `<p>Kept</p>${opening.repeat(Math.floor(MAX_BYTES / opening.length))}`;
+    const started = Date.now();
+    assert.match(htmlToText(page), /^Kept[^<]*$/, opening);
+    assert.ok(Date.now() - started < 2_000, `${opening}: ${Date.now() - started} ms`);
+  }
 });
 
 test("entities: numeric, hex, named, unknown and out of range", () => {

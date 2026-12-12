@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fetchPage, nodeTransport, pinnedLookup, REQUEST_HEADERS } from "./fetch.ts";
 import type { Answer, TransportRequest } from "./fetch.ts";
@@ -89,7 +91,7 @@ test("a DNS answer that changes between check and connect cannot reach a refused
   const page = await fetchPage("http://rebind.example/", {}, n.deps);
   assert.equal(page.text, "public page");
   assert.equal(calls, 1, "the host is resolved once per hop");
-  assert.equal(n.requests[0].address, PUBLIC, "the transport connects to the checked address");
+  assert.deepEqual(n.requests[0].addresses, [{ address: PUBLIC, family: 4 }], "the transport gets only the checked address");
 });
 
 test("redirects: five are followed, the sixth is refused, relative and unsafe ones are handled", async () => {
@@ -122,6 +124,23 @@ test("the size limit: reading stops at 2 MiB", async () => {
   assert.equal(page.text.length, MAX_BYTES);
   assert.ok(yielded <= 33, `stopped reading after ${yielded} chunks`);
   assert.deepEqual(n.closed, ["http://big.example/"]);
+});
+
+test("a compressed body is capped as received too: empty deflate blocks cannot be read without limit", async () => {
+  // Each 00 00 00 ff ff is an empty stored block: it decompresses to nothing.
+  const gzipHeader = new Uint8Array([0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff]);
+  const empty = new Uint8Array(13_107 * 5);
+  for (let i = 0; i < empty.length; i += 5) empty.set([0, 0, 0, 0xff, 0xff], i);
+  let yielded = 0;
+  const n = net({ "z.example": [PUBLIC] }, {
+    "http://z.example/": {
+      headers: { "content-type": "text/plain", "content-encoding": "gzip" },
+      body: (async function* () { yield gzipHeader; for (let i = 0; i < 1_000; i++) { yielded++; yield empty; } })(),
+    },
+  });
+  const page = await fetchPage("http://z.example/", {}, n.deps);
+  assert.deepEqual([page.text, page.bytes, page.truncatedBytes], ["", 0, true]);
+  assert.ok(yielded <= 34, `stopped reading after ${yielded} chunks`);
 });
 
 test("a compressed body is decoded and capped after decompression", async () => {
@@ -183,19 +202,13 @@ test("content types: HTML is reduced, text and JSON pass, other types are refuse
 });
 
 test("no credentials are sent: fixed headers only, user info refused before any lookup", async () => {
-  const saved = { ...process.env };
-  Object.assign(process.env, { HTTP_PROXY: "http://user:pw@proxy.example:3128", HTTPS_PROXY: "http://user:pw@proxy.example:3128" });
-  try {
-    const n = net({ "a.example": [PUBLIC] }, { "https://a.example/": { chunks: ["x"] } });
-    await fetchPage("https://a.example/", {}, n.deps);
-    assert.deepEqual(n.requests[0].headers, { ...REQUEST_HEADERS });
-    const names = Object.keys(n.requests[0].headers).map((h) => h.toLowerCase());
-    for (const banned of ["cookie", "authorization", "proxy-authorization"]) assert.ok(!names.includes(banned), banned);
-    await assert.rejects(fetchPage("https://user:secret@a.example/", {}, n.deps), /carries user credentials/);
-    assert.equal(n.lookups.length, 1);
-  } finally {
-    process.env = saved;
-  }
+  const n = net({ "a.example": [PUBLIC] }, { "https://a.example/": { chunks: ["x"] } });
+  await fetchPage("https://a.example/", {}, n.deps);
+  assert.deepEqual(n.requests[0].headers, { ...REQUEST_HEADERS });
+  const names = Object.keys(n.requests[0].headers).map((h) => h.toLowerCase());
+  for (const banned of ["cookie", "authorization", "proxy-authorization"]) assert.ok(!names.includes(banned), banned);
+  await assert.rejects(fetchPage("https://user:secret@a.example/", {}, n.deps), /carries user credentials/);
+  assert.equal(n.lookups.length, 1);
 });
 
 test("schemes other than http and https are refused before any lookup", async () => {
@@ -224,14 +237,34 @@ test("a cancelled call and an unresolvable host fail with a reason", async () =>
   await assert.rejects(fetchPage("http://nowhere.example/", { signal: controller.signal }, n.deps), /cancelled/);
 });
 
-test("the pinned lookup answers every query form with the checked address", () => {
-  const lookup = pinnedLookup("203.0.113.7", 4);
+test("a cancel that arrives while waiting for the server stops the call", async () => {
+  let aborted = false;
+  const n = net({ "slow.example": [PUBLIC] }, {
+    "http://slow.example/": (r: TransportRequest) =>
+      new Promise((_, reject) => r.signal.addEventListener("abort", () => { aborted = true; reject(r.signal.reason); })),
+  });
+  const controller = new AbortController();
+  const pending = fetchPage("http://slow.example/", { signal: controller.signal }, n.deps);
+  await new Promise((r) => setImmediate(r));
+  controller.abort();
+  await assert.rejects(pending, /cancelled/);
+  assert.equal(aborted, true, "the transport saw the abort");
+});
+
+test("the pinned lookup answers every query form with the checked answers only", () => {
+  const lookup = pinnedLookup([{ address: "2606:4700::1", family: 6 }, { address: PUBLIC, family: 4 }]);
+  const answer = (options: unknown) => { let got: unknown[] = []; lookup("anything.example", options, (...a: unknown[]) => { got = a; }); return got; };
+  assert.deepEqual(answer({}), [null, "2606:4700::1", 6]);
+  assert.deepEqual(answer({ all: true }), [null, [{ address: "2606:4700::1", family: 6 }, { address: PUBLIC, family: 4 }]]);
+  assert.deepEqual(answer({ family: 4 }), [null, PUBLIC, 4]);
+  assert.deepEqual(answer({ family: "IPv6", all: true }), [null, [{ address: "2606:4700::1", family: 6 }]]);
   let single: unknown[] = [];
-  let all: unknown[] = [];
-  lookup("anything.example", {}, (...args: unknown[]) => { single = args; });
-  lookup("anything.example", { all: true }, (...args: unknown[]) => { all = args; });
-  assert.deepEqual(single, [null, "203.0.113.7", 4]);
-  assert.deepEqual(all, [null, [{ address: "203.0.113.7", family: 4 }]]);
+  lookup("anything.example", (...a: unknown[]) => { single = a; });
+  assert.deepEqual(single, [null, "2606:4700::1", 6]);
+  const v4only = pinnedLookup([{ address: PUBLIC, family: 4 }]);
+  let none: any[] = [];
+  v4only("anything.example", { family: 6 }, (...a: any[]) => { none = a; });
+  assert.equal(none[0]?.code, "ENOTFOUND");
 });
 
 test("the Node transport connects to the checked address, keeps the name as Host and sends only the fixed headers", async () => {
@@ -246,7 +279,7 @@ test("the Node transport connects to the checked address, keeps the name as Host
   try {
     // `.invalid` never resolves: only the pinned lookup can reach the server.
     const res = await nodeTransport({
-      url: new URL(`http://pinned.invalid:${port}/p?q=1#frag`), address: "127.0.0.1", family: 4,
+      url: new URL(`http://pinned.invalid:${port}/p?q=1#frag`), addresses: [{ address: "127.0.0.1", family: 4 }],
       headers: { ...REQUEST_HEADERS }, signal: new AbortController().signal,
     });
     let text = "";
@@ -259,5 +292,62 @@ test("the Node transport connects to the checked address, keeps the name as Host
     for (const banned of ["cookie", "authorization", "proxy-authorization"]) assert.equal(seen.headers?.[banned], undefined, banned);
   } finally {
     server.close();
+  }
+});
+
+test("the Node transport ignores an environment proxy that Node's global agent uses", async (t) => {
+  const hits = { proxy: [] as { url?: string; auth?: string }[], target: [] as string[] };
+  const proxy = createServer((req, res) => {
+    hits.proxy.push({ url: req.url, auth: req.headers["proxy-authorization"] as string | undefined });
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("via proxy");
+  });
+  const target = createServer((req, res) => {
+    hits.target.push(req.url ?? "");
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("direct");
+  });
+  await Promise.all([proxy, target].map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", r))));
+  const proxyPort = (proxy.address() as AddressInfo).port;
+  const targetPort = (target.address() as AddressInfo).port;
+  // The control request goes through Node's global agent, the other through nodeTransport.
+  const child = `
+    import http from "node:http";
+    const { nodeTransport } = await import(process.env.FETCH_TS);
+    const control = await new Promise((done) => {
+      http.get(process.env.CONTROL_URL, (res) => { res.resume(); res.on("end", () => done(res.statusCode)); }).on("error", (e) => done(e.code));
+    });
+    const res = await nodeTransport({ url: new URL(process.env.DIRECT_URL), addresses: [{ address: "127.0.0.1", family: 4 }], headers: {}, signal: new AbortController().signal });
+    let text = "";
+    for await (const c of res.body) text += c;
+    res.close();
+    console.log(JSON.stringify({ control, text }));
+  `;
+  const proxyUrl = `http://user:secret@127.0.0.1:${proxyPort}`;
+  try {
+    const out = await new Promise<string>((resolve, reject) => {
+      execFile(process.execPath, [...process.execArgv, "--input-type=module", "-e", child], {
+        env: {
+          ...process.env,
+          NODE_USE_ENV_PROXY: "1", HTTP_PROXY: proxyUrl, http_proxy: proxyUrl, HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl,
+          NO_PROXY: "", no_proxy: "",
+          FETCH_TS: fileURLToPath(new URL("./fetch.ts", import.meta.url)),
+          CONTROL_URL: `http://127.0.0.1:${targetPort}/control`,
+          DIRECT_URL: `http://pinned.invalid:${targetPort}/direct`,
+        },
+        timeout: 15_000,
+      }, (err, stdout, stderr) => (err ? reject(new Error(`${err.message}\n${stderr}`)) : resolve(stdout)));
+    });
+    const result = JSON.parse(out.trim().split("\n").pop() as string);
+    if (!hits.proxy.some((h) => h.url?.endsWith("/control"))) {
+      t.skip("this Node has no environment proxy support, so there is nothing to bypass");
+      return;
+    }
+    assert.ok(hits.proxy.every((h) => !h.url?.includes("/direct")), "nodeTransport never reached the proxy");
+    assert.deepEqual(hits.target, ["/direct"]);
+    assert.equal(result.text, "direct");
+  } finally {
+    proxy.close();
+    target.close();
   }
 });

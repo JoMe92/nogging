@@ -3,7 +3,7 @@
  * every hop.
  *
  * Each hop resolves the host once, refuses it when any answer is refused, and
- * connects to the answer it checked: the Node transport pins that address
+ * connects only to the answers it checked: the Node transport pins them
  * through `lookup`, so a DNS answer that changes after the check cannot be
  * reached. The resolver and transport are injected so tests need no network.
  * No cookie, authorization or proxy is used: the request headers are the fixed
@@ -22,7 +22,8 @@ import {
 
 export type Answer = { address: string; family: number };
 export type Resolver = (hostname: string) => Promise<Answer[]>;
-export type TransportRequest = { url: URL; address: string; family: number; headers: Record<string, string>; signal: AbortSignal };
+/** `addresses` are the checked answers, in resolver order; the transport may connect to no other. */
+export type TransportRequest = { url: URL; addresses: Answer[]; headers: Record<string, string>; signal: AbortSignal };
 export type TransportResponse = {
   status: number;
   headers: Record<string, string | string[] | undefined>;
@@ -62,12 +63,19 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 export const systemResolver: Resolver = async (hostname) =>
   (await dnsLookup(hostname, { all: true, verbatim: true })).map((a) => ({ address: a.address, family: a.family }));
 
-/** A `lookup` that answers every query with the checked address. */
-export function pinnedLookup(address: string, family: number) {
+/** A `lookup` that answers every query with the checked answers only (of the family asked for). */
+export function pinnedLookup(answers: Answer[]) {
   return (_hostname: string, options: any, callback?: any): void => {
     const cb = typeof options === "function" ? options : callback;
-    if (typeof options === "object" && options?.all) cb(null, [{ address, family }]);
-    else cb(null, address, family);
+    const opts = typeof options === "object" && options ? options : {};
+    const family = opts.family === 4 || opts.family === "IPv4" ? 4 : opts.family === 6 || opts.family === "IPv6" ? 6 : 0;
+    const list = family ? answers.filter((a) => a.family === family) : answers;
+    if (!list.length) {
+      cb(Object.assign(new Error("no checked address of that family"), { code: "ENOTFOUND" }));
+      return;
+    }
+    if (opts.all) cb(null, list.map((a) => ({ address: a.address, family: a.family })));
+    else cb(null, list[0].address, list[0].family);
   };
 }
 
@@ -86,7 +94,7 @@ export const nodeTransport: Transport = (request) =>
         method: "GET",
         headers: { ...request.headers },
         agent,
-        lookup: pinnedLookup(request.address, request.family) as any,
+        lookup: pinnedLookup(request.addresses) as any,
         signal: request.signal,
       },
       (res) => {
@@ -98,7 +106,7 @@ export const nodeTransport: Transport = (request) =>
         });
       },
     );
-    req.once("error", (err) => { agent.destroy(); reject(err); });
+    req.on("error", (err) => { agent.destroy(); reject(err); });
     req.end();
   });
 
@@ -123,14 +131,14 @@ function untilAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function checkedAddress(url: URL, hop: string, resolve: Resolver, signal: AbortSignal): Promise<Answer> {
+async function checkedAddresses(url: URL, hop: string, resolve: Resolver, signal: AbortSignal): Promise<Answer[]> {
   const host = hostOf(url);
   const refuse = (address: string, why: string) =>
     new Refused(`web_fetch refused ${url.href}${hop}: ${host === address ? `${address} is` : `${host} resolves to ${address},`} a ${why} address; only public addresses are fetched`);
   if (isIP(host)) {
     const why = addressRefusal(host);
     if (why) throw refuse(host, why);
-    return { address: host, family: isIP(host) };
+    return [{ address: host, family: isIP(host) }];
   }
   let answers: Answer[];
   try {
@@ -145,17 +153,36 @@ async function checkedAddress(url: URL, hop: string, resolve: Resolver, signal: 
     const why = addressRefusal(a.address);
     if (why) throw refuse(a.address, why);
   }
-  return { address: answers[0].address, family: isIP(answers[0].address) };
+  return answers.map((a) => ({ address: a.address, family: isIP(a.address) }));
 }
 
-function decoded(res: TransportResponse): AsyncIterable<Uint8Array> {
+/** At most MAX_BYTES of `body` as received; `cut.truncated` says whether more was there. */
+async function* rawCapped(body: AsyncIterable<Uint8Array>, cut: { truncated: boolean }): AsyncGenerator<Uint8Array> {
+  let total = 0;
+  for await (const chunk of body) {
+    if (total + chunk.length > MAX_BYTES) {
+      cut.truncated = true;
+      yield chunk.subarray(0, MAX_BYTES - total);
+      return;
+    }
+    total += chunk.length;
+    yield chunk;
+  }
+}
+
+// A sync finish flush decodes a cut stream as far as it goes instead of failing on it.
+const SYNC = { finishFlush: zlib.constants.Z_SYNC_FLUSH };
+
+/** The decompressed body. A compressed body is also capped as received, so a stream
+ * that decompresses to nothing cannot be read without limit. */
+function decoded(res: TransportResponse, cut: { truncated: boolean }): AsyncIterable<Uint8Array> {
   const encoding = (header(res.headers, "content-encoding") ?? "identity").trim().toLowerCase();
   const inflate =
-    encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip()
-    : encoding === "deflate" ? zlib.createInflate()
-    : encoding === "br" ? zlib.createBrotliDecompress()
+    encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip(SYNC)
+    : encoding === "deflate" ? zlib.createInflate(SYNC)
+    : encoding === "br" ? zlib.createBrotliDecompress({ finishFlush: zlib.constants.BROTLI_OPERATION_FLUSH })
     : undefined;
-  if (inflate) return pipeline(Readable.from(res.body), inflate, () => {});
+  if (inflate) return pipeline(Readable.from(rawCapped(res.body, cut)), inflate, () => {});
   if (encoding === "identity" || encoding === "") return res.body;
   throw new Refused(`web_fetch refused the response: the content encoding ${encoding} is not supported`);
 }
@@ -165,9 +192,10 @@ async function readCapped(res: TransportResponse, signal: AbortSignal): Promise<
   const chunks: Uint8Array[] = [];
   let total = 0;
   let truncated = false;
+  const cut = { truncated: false };
   let iterator: AsyncIterator<Uint8Array> | undefined;
   try {
-    iterator = decoded(res)[Symbol.asyncIterator]();
+    iterator = decoded(res, cut)[Symbol.asyncIterator]();
     for (;;) {
       const { value, done } = await untilAbort(iterator.next(), signal);
       if (done) break;
@@ -191,7 +219,7 @@ async function readCapped(res: TransportResponse, signal: AbortSignal): Promise<
   const bytes = new Uint8Array(total);
   let at = 0;
   for (const c of chunks) { bytes.set(c, at); at += c.length; }
-  return { bytes, truncated };
+  return { bytes, truncated: truncated || cut.truncated };
 }
 
 /** GET `rawUrl` under the web_fetch policy and return its text. Throws with a reason on refusal or failure. */
@@ -218,9 +246,9 @@ export async function fetchPage(rawUrl: string, options: { maxChars?: number; si
     let url = first.url;
     for (let redirects = 0; ; redirects++) {
       const hop = redirects ? ` at redirect ${redirects}` : "";
-      const target = await checkedAddress(url, hop, resolve, signal);
+      const addresses = await checkedAddresses(url, hop, resolve, signal);
       const res = await untilAbort(
-        transport({ url, address: target.address, family: target.family, headers: { ...REQUEST_HEADERS }, signal }),
+        transport({ url, addresses, headers: { ...REQUEST_HEADERS }, signal }),
         signal,
       );
       if (REDIRECTS.has(res.status)) {
