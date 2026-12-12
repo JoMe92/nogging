@@ -109,6 +109,12 @@ with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
           done.returncode == 0 and calls and calls[0][-1] == "progress: -x looks like a flag but is the text",
           (done.returncode, done.stderr, calls))
 
+    # An argument byte that is no UTF-8 reaches Python as a lone surrogate: refused, not a crash.
+    done, calls = nogg_bead("progress", "SPEC-a", b"parser \xff done")
+    check("a text that is no valid UTF-8 is refused before bd runs",
+          done.returncode == 2 and not calls and "U+DCFF (surrogate)" in done.stderr,
+          (done.returncode, done.stderr, calls))
+
     # Serialized data is refused naming the prose rule, and bd is not called.
     done, calls = nogg_bead("discovery", "SPEC-a", '{"found": "x"}')
     check("serialized data is refused before bd runs",

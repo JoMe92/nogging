@@ -142,8 +142,10 @@ A write is refused, before `bd` runs, when:
   mostly `key: value` or `key=value` fields; or a block of three or more lines that are all
   labels. A labelled sentence such as `Evidence: the guard test shows it.` stays prose, and the
   text's own leading `progress:` or `Discovery:` is no field.
-- **it is too long or too short**: over 4 KiB, a control or bidirectional-override character,
-  or a discovery under 40 characters.
+- **it is too long or too short, or hides text**: over 4 KiB; a control, format (bidirectional
+  marks and overrides, zero-width spaces and joiners, U+FEFF, U+061C, the tag characters
+  U+E0000 to U+E007F), private-use or surrogate character (bytes that are no UTF-8); or a
+  discovery under 40 characters.
 
 The caller is the session that process ancestry proves, as for `nogg evidence add`; a session
 name the proof does not confirm is refused, and the refusal names the raw `bd update` form.
@@ -162,7 +164,11 @@ too); a timeout says the note may or may not have landed, so read the brief befo
 | 1 | `bd` failed; its first line is printed |
 | 2 | a rule refused the write, or a usage error; `bd` was not called |
 
-Raw `bd update <id> --append-notes …` stays valid; the commands are the preferred form.
+**The checks are advisory.** Raw `bd update <id> --append-notes …` stays allowed (design
+Decision 3) and bypasses every check above: it is the fallback when a command refuses, and any
+process that may run `bd` may write any note that way. The commands are the preferred form and
+keep honest writes well-formed and on the right Bead; nothing that reads the notes, the brief
+included, may treat a note as checked or trusted because these commands exist.
 
 ## Pi tools
 

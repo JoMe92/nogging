@@ -46,7 +46,9 @@ PATH_TOKEN_RE = re.compile(r"(?<![\w/.-])(\.?[\w*-]+(?:/[\w.*-]*)+|[\w*-]+\.(?:m
 BRANCH_FIELD_RE = re.compile(r"\bBranch\s+([\w./-]+?)\.?(?:\s|$)")
 HARD_RULE_RE = re.compile(r"^(\d+)\.\s+(.*)$")
 DISCOVERY_LINE_RE = re.compile(r"\bdiscover(?:y|ies)\b[^:\n]{0,40}:", re.I)
-PROGRESS_RE = re.compile(r"\bprogress:\s*(.+)$", re.I)
+# A progress note starts its line, as `nogg bead progress` writes it: a `progress:` inside a
+# discovery's or another note's prose is that note's text, never the Bead's next step.
+PROGRESS_RE = re.compile(r"^\s*progress:\s*(.+)$", re.I)
 HANDOFF_RE = re.compile(r"^\s*handoff:\s*(.*)$", re.I)
 NEXT_RE = re.compile(r"\bnext(?:\s+step)?\s*:\s*(.+)$", re.I)
 TICK_RE = re.compile(r"^- \[x\] ")

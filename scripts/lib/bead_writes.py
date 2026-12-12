@@ -19,7 +19,7 @@ The rules, each a refusal before `bd` is called:
   or is a bracketed or markup structure, inside a code fence or not, no text
   whose lines (or `;` parts, or `key=value` words) are mostly `key: value` or
   `key=value` fields, and no block made only of labelled lines; at most 4 KiB;
-  no control or bidirectional-override characters; a discovery of at least 40
+  no control, format, private-use or surrogate character; a discovery of at least 40
   characters.
 
 The note is stored as one paragraph, so the brief of `nogg bead context`
@@ -29,6 +29,7 @@ The note is stored as one paragraph, so the brief of `nogg bead context`
 import json
 import os
 import re
+import unicodedata
 
 MAX_BYTES = 4096
 MIN_DISCOVERY_CHARS = 40
@@ -50,9 +51,25 @@ LABELLED_BLOCK = 3
 STRUCTURE_LINE_RE = re.compile(r"^\s*(?:[\[\]{}(),]+|---|\.\.\.)\s*$")
 KV_PAIR_RE = re.compile(r"^[A-Za-z_][\w.\-]*=\S*$")
 FENCE_RE = re.compile(r"^\s*(?:```|~~~)[^\n]*\n(?P<body>.*?)\n\s*(?:```|~~~)\s*$", re.S)
-# C0 and C1 controls (but tab and newlines), DEL, and the bidirectional overrides
-# and isolates that make text read differently from what it holds.
-CONTROL_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Characters a note may not hold, by Unicode general category: controls (Cc) but tab
+# and line ends, format characters (Cf: the bidirectional marks, overrides and
+# isolates, zero-width spaces and joiners, U+FEFF, U+061C, the tag characters
+# U+E0000-U+E007F), private use (Co) and lone surrogates (Cs, what undecodable
+# argument bytes become). They make text read differently from what it holds or
+# carry text no reader sees. No format character is allowed.
+REFUSED_CATEGORIES = {"Cc": "control", "Cf": "format", "Co": "private-use", "Cs": "surrogate"}
+ALLOWED_CONTROLS = frozenset("\t\n\r")
+
+
+def hidden_character(text):
+    """The first character a note may not hold, as `U+XXXX (category)`, or None."""
+    for char in text:
+        category = unicodedata.category(char)
+        if category in REFUSED_CATEGORIES and char not in ALLOWED_CONTROLS:
+            return f"U+{ord(char):04X} ({REFUSED_CATEGORIES[category]})"
+    return None
+
+
 OWN_PREFIX = {"progress": re.compile(r"^\s*progress\s*:\s*", re.I),
               "discovery": re.compile(r"^\s*discover(?:y|ies)\s*(?:\([^)\n]{0,30}\))?\s*:\s*", re.I)}
 PROSE_RULE = ("AGENTS.md hard rule 4 asks for a human-readable prose note, never serialized data; "
@@ -109,12 +126,13 @@ def check_text(kind, text):
         raise ValueError(kind)
     if not isinstance(text, str) or not text.strip():
         raise Refused(f"the {kind} text is empty; write one or more sentences")
+    hidden = hidden_character(text)
+    if hidden:
+        raise Refused(f"the {kind} text holds the invisible or control character {hidden}; write plain text")
     size = len(text.encode("utf-8"))
     if size > MAX_BYTES:
         raise Refused(f"the {kind} text is {size} bytes, over the {MAX_BYTES // 1024} KiB limit; "
                       "keep the note short and point to the file or commit that holds the detail")
-    if CONTROL_RE.search(text):
-        raise Refused(f"the {kind} text holds a control character; write plain text")
     # Judged without the kind's own prefix, which is no field: `progress: x; next: y`
     # is prose, and `Discovery: {"found": "x"}` is JSON all the same.
     unprefixed = OWN_PREFIX[kind].sub("", text.strip(), count=1)

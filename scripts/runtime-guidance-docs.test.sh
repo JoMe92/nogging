@@ -102,6 +102,9 @@ for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-le
             "`bead_discovery`", "`bead_progress`", "stays valid", "--blocking",
             "bd update <id> [--status blocked] --add-label discovery --append-notes",
             '--append-notes "progress: …"')
+# The security statement of the writes (PR 560 review, L4): raw `bd update` stays allowed and
+# bypasses the checks, which are advisory.
+require("docs/work-context.md", "The checks are advisory.", "stays allowed (design Decision 3) and bypasses every check above")
 
 # The orchestrator classifies Pi like any agent (pi-harness-parity TASK-PIH-004): its prompt
 # passes `--tier` for Pi too, and no guidance still sends Pi out without a tier.
