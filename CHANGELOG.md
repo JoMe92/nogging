@@ -25,6 +25,12 @@ and GitHub Releases for that history.
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
   prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
   result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
+- A supervised Pi session can be resumed exactly: a cold launch starts Pi with `--session-id`
+  and records `pi_session_id`, and `session launch --agent pi --resume <uuid>` reopens only that
+  session's verified file with the cold launch's authority and recorded model, sending no
+  message. A missing, empty, duplicate, foreign or concurrently owned session, and a Pi older
+  than 1.4.0, are refused before any side effect; a resumed session that opens another session
+  is stopped before input. (SPEC-3u1z)
 - A trusted Pi session can read web pages: the opt-in `.pi/nogging/extensions/web-fetch/`
   extension registers `web_fetch {url, max_chars?}` only when the session is trusted, writable
   and not a loop. It fetches `http`/`https` on ports 80, 443, 8080 and 8443 only, never follows a

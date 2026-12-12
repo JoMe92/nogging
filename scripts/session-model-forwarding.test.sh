@@ -56,6 +56,8 @@ for rt in claude codex pi; do
   cat >"$work/bin/$rt" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys
+if sys.argv[1:] == ["--help"]:   # the Pi 1.4.0 check of a Pi launch
+    print("  --session-id <id>"); sys.exit(0)
 with open(os.environ["RUNTIME_ARGV"], "w") as f:
     json.dump({"bin": os.path.basename(sys.argv[0]), "argv": sys.argv[1:],
                "env": {k: os.environ.get(k) for k in ("NOGG_SESSION_AUTHORITY", "NOGG_SESSION_READ_ONLY")},
@@ -357,8 +359,10 @@ run = json.load(open(sys.argv[1]))
 assert run["env"]["NOGG_SESSION_AUTHORITY"] == "restricted" and "--no-mcp" in run["argv"], run
 PY2
 
-# An unhonourable flag refuses instead of being dropped.
-for flag in --continue "--session-id 00000000-0000-4000-8000-000000000001" "--resume 00000000-0000-4000-8000-000000000001" \
+# An unhonourable flag refuses instead of being dropped; an exact session is
+# honoured (scripts/pi-exact-resume.test.sh), but not both forms or a bad one.
+for flag in --continue "--session-id 00000000-0000-4000-8000-000000000001 --resume 00000000-0000-4000-8000-000000000001" \
+            "--session-id not-a-uuid" "--session-dir /tmp/x" \
             "--sandbox read-only" "--approval never" "--network off" "--settings x.json" "--mode plan" \
             "--remote-control x" "--writable-roots []" "--readonly-root x" "--authority root"; do
   # shellcheck disable=SC2086

@@ -92,9 +92,10 @@ in the record as `pi_extension_snapshot`); the extensions enabled in
 when `herdr integration status` reports it installed. Personal and project
 extensions, packages and replacement MCP extensions do not load, so editing
 `.pi/extensions/` in a worktree changes nothing for the session running
-there. A flag Pi cannot honour (`--continue`, `--session-id`, `--resume`,
-`--sandbox`, `--settings` and the like) refuses the launch instead of being
-dropped.
+there. A flag Pi cannot honour (`--continue`, `--sandbox`, `--settings` and
+the like) refuses the launch instead of being dropped; an exact `--session-id`
+or `--resume` is honoured. A resumed session gets its own launch snapshot and
+inbox, like a cold one.
 
 **Tiers under routing.** Pi has no model-selection table entries, so
 `--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
@@ -422,6 +423,46 @@ canonical checkout; `discoveries` /
 retirement: run it from the planning worktree, then retire the worktree with
 `worktree cleanup <record>` from the surviving canonical checkout. If cleanup
 refuses, hand off with `./scripts/nogg session stop <name>`, then `./scripts/nogg worktree cleanup <record>` from the canonical checkout.
+
+## Resuming a Pi session exactly
+
+Every supervised Pi session runs under a session ID Nogging chose, so it can be
+reopened later and only that one:
+
+- **Cold launch.** `session launch --agent pi` generates a UUID, starts Pi with
+  `--session-id <uuid>` and records it as `pi_session_id`, with the requested
+  provider and model. It needs Pi 1.4.0 or newer: when `pi --help` does not list
+  `--session-id`, the launch is refused before anything exists. Once the session
+  reports ready, its readiness marker names the session file, recorded as
+  `pi_session_file` before the first input reaches it.
+- **Resume.** `session launch --agent pi --resume <uuid>` reopens that session
+  in a new supervised session:
+
+  ```bash
+  scripts/nogg session launch --role lead --bead <id> --agent pi --full-access \
+    --resume <pi_session_id>
+  ```
+
+  It starts Pi with the same authority, extensions and appended prompt as a cold
+  launch, restores the recorded provider and model (`--model` still wins), and
+  sends no message; kick the session off afterwards. `--kickoff` and
+  `--continue` are refused: nothing is ever chosen by recency.
+- **What a resume proves first.** The file is the recorded `pi_session_file`,
+  else the one file named for the ID under Pi's own session root: the recorded
+  `--session-dir`, `PI_CODING_AGENT_SESSION_DIR`, the project
+  `.pi/settings.json` `sessionDir` (relative to the working directory), the
+  global one, then `~/.pi/agent/sessions/--<cwd>--/`. Its header must name this
+  ID and this working directory. A resume is refused, before any record,
+  worktree or backend session exists, when there is no file or an empty one
+  (Pi writes the file only after the first message: launch such a session
+  cold), two files, another working directory or worktree, a fork Nogging did
+  not launch, or another owner: an active session record with the ID, a live
+  readiness marker of another Pi process, or a herdr pane whose agent state
+  reports it. Stop the owner first.
+- **After the resume.** Before any kickoff, send or nudge, the new session's
+  readiness marker must name the recorded session (and file). A resumed session
+  that opened another one is stopped and reported; one that has not reported yet
+  gets nothing until it does.
 
 ## Resuming a run after a tool switch
 

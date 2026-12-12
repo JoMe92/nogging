@@ -37,6 +37,7 @@ if [[ "${1:-}" == auth && "${2:-}" == print-api-key ]]; then
   [[ -n "${PI_STUB_EXIT:-}" ]] && exit "$PI_STUB_EXIT"
   printf '%s\n' "${PI_STUB_KEY:-}"; exit 0
 fi
+[[ "${1:-}" == --help ]] && echo "  --session-id <id>"
 exit 0
 STUB
 cat >"$work/bin/bd" <<'STUB'

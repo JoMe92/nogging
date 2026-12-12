@@ -5422,6 +5422,9 @@ def validate_launch_contract(contract, argv, agent):
         raise RuntimeError("session-launch contract lacks Claude effort forwarding; run Nogging update")
     if "--pi-extension" in argv[1:] and "pi-extensions" not in contract["features"]:
         raise RuntimeError("session-launch contract lacks pi-extensions loading; run Nogging update")
+    if (agent == "pi" and {"--session-id", "--resume"} & set(argv[1:])
+            and "pi-session-id" not in contract["features"]):
+        raise RuntimeError("session-launch contract lacks the exact Pi session; run Nogging update")
     # A wrapper predating Pi authority would drop the authority, the snapshot
     # and the MCP and tool flags, and start Pi unrestricted; refuse it.
     if agent == "pi" and "pi-authority" not in contract["features"]:
@@ -5504,7 +5507,7 @@ def session_helper_diagnostics():
     for flag in ("--agent", "--settings", "--prompt", "--cwd", "--bead",
                  "--sandbox", "--approval", "--network", "--readonly-root",
                  "--provider", "--model", "--reasoning-effort", "--effort", "--mode", "--session-id", "--resume", "--remote-control",
-                 "--pi-extension", "--authority", "--pi-snapshot", "--pi-herdr-integration"):
+                 "--pi-extension", "--session-dir", "--authority", "--pi-snapshot", "--pi-herdr-integration"):
         argv += [flag, "probe"]
     argv += ["--read-only", "--instructions-only", "--no-commands", "--continue"]
     try:
@@ -8219,10 +8222,95 @@ def validate_launch_effort(agent, effort):
     else:
         raise RuntimeError("--effort is Claude- and Codex-only; launch refused")
 def validate_launch_resume(agent, resume):
-    if resume is not None and agent not in ("claude", "antigravity", "codex"):
-        raise RuntimeError("exact resume is supported only for Claude, Codex and Antigravity")
+    if resume is not None and agent not in ("claude", "antigravity", "codex", "pi"):
+        raise RuntimeError("exact resume is supported only for Claude, Codex, Pi and Antigravity")
     if agent == "antigravity" and resume is not None:
         validate_antigravity_conversation_id(resume)
+    if agent == "pi" and resume is not None:
+        mod = pi_session_module()
+        try:
+            mod.validate_session_id(resume)
+        except mod.PiSessionError as exc:
+            raise RuntimeError(f"{exc}; launch refused") from None
+
+def pi_session_module():
+    """Load the Pi session resolver (shared with the Pi token adapter) from scripts/lib."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    import pi_session
+    return pi_session
+
+def require_pi_session_id_option():
+    """Pi 1.4.0 added `--session-id`; refuse an older Pi before any side effect.
+    Reads `pi --help` only, like `codex_resume_options`."""
+    try:
+        result = subprocess.run(["pi", "--help"], text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("cannot inspect Pi's options (`pi --help`); Pi 1.4.0 or newer is needed "
+                           "for an exact session; launch refused") from exc
+    if result.returncode or not re.search(r"(?m)^\s*--session-id\b", result.stdout + result.stderr):
+        raise RuntimeError("the installed Pi does not support --session-id; Pi 1.4.0 or newer is "
+                           "needed for an exact session; launch refused")
+
+def pi_herdr_agents(records):
+    """herdr agents that report a runtime session, or none when herdr is not
+    installed. A herdr that is installed but cannot be read refuses the resume:
+    a pane it restored might hold the session."""
+    binary = CFG.get("session_herdr_command", "herdr")
+    if not isinstance(binary, str) or not shutil.which(binary):
+        return []
+    namespaces = sorted({(rec.get("backend_ref") or {}).get("herdr_session") for rec in records
+                         if record_backend_name(rec) == "herdr"} - {None})
+    try:
+        return session_backend("herdr").agent_sessions(namespaces)
+    except RuntimeError as exc:
+        raise RuntimeError(f"cannot read herdr's agents to show that no herdr pane holds this Pi "
+                           f"session ({exc}); resume refused") from None
+
+def pi_launch_session(resume, workdir, kickoff):
+    """The exact Pi session of one launch, decided before any side effect
+    (pi-harness-parity Decisions 4 and 15). A cold launch gets a fresh UUID. A
+    resume reopens only the session file it can prove is its own: the recorded
+    `pi_session_file`, else the one file under Pi's own session root, with a
+    header naming this ID and this working directory, no fork, and no other
+    owner (an active record, a live readiness marker, a herdr pane). It sends no
+    message. Returns `{id, file, dir, prior, launch_env}`."""
+    require_pi_session_id_option()
+    mod = pi_session_module()
+    launch_env = {key: os.environ[key] for key in mod.LAUNCH_ENV_KEYS if os.environ.get(key)}
+    if resume is None:
+        return {"id": mod.new_session_id(), "file": None, "dir": None, "prior": None,
+                "launch_env": launch_env}
+    if kickoff:
+        raise RuntimeError("a Pi resume sends no message: drop --kickoff and run `nogg session "
+                           "kickoff <name>` once the session is ready; launch refused")
+    # The store is read where the launch will write, without creating it.
+    store = ROOT / scfg("session_state_dir", ".nogging/state/sessions")
+    records = [rec for _, rec in session_records(store)] if store.is_dir() else []
+    holders = [rec for rec in records if rec.get("agent") == "pi" and rec.get("pi_session_id") == resume]
+    prior = max(holders, key=lambda rec: rec.get("started_at") or "") if holders else None
+    basis = dict(prior or {}, pi_session_id=resume, working_dir=workdir)
+    home = os.path.expanduser("~")
+    try:
+        path = mod.resolve_session_file(basis)
+        mod.check_header(mod.read_header(path), resume, workdir, path)
+        # The resume passes the file's directory as --session-dir: prove that
+        # Pi's own lookup there opens this file and does not start a new one.
+        mod.check_pi_lookup(path.parent, resume, workdir, path,
+                            mod.default_session_dir(workdir, launch_env, home))
+        markers = [(str(marker), mod.read_owned_json(marker)) for marker in
+                   sorted(store.glob(f"*{mod.INBOX_SUFFIX}/{mod.READY_MARKER}"))] if store.is_dir() else []
+        owner = mod.concurrent_owner(resume, records=records, markers=markers,
+                                     herdr_agents=pi_herdr_agents(records), alive=pid_alive,
+                                     start_of=process_start, file=str(path), pid_ns=pid_namespace())
+    except mod.PiSessionError as exc:
+        raise RuntimeError(str(exc)) from None
+    if owner:
+        raise RuntimeError(f"{owner}; stop that session before resuming it; resume refused")
+    return {"id": resume, "file": str(path), "dir": str(path.parent), "prior": prior,
+            "launch_env": launch_env}
 def load_launch_spec(agent, path):
     """The launch spec of `agent`: a `permissions` JSON for Claude, a `.codex.toml`
     sandbox/approval spec for Codex, an optional `.pi.toml` provider/model spec
@@ -8632,6 +8720,15 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if agy_spec and Path(profile_path).name == "restricted.agy.toml" and agy_spec["approval"] != "ask":
         raise RuntimeError("Antigravity restricted profile requires ask approval")
     validate_launch_resume(agent, resume)
+    pi_session = pi_launch_session(resume, str(Path(cwd or ROOT).resolve()), kickoff) if agent == "pi" else None
+    pi_provider = (pi_spec or {}).get("provider")
+    pi_prior = pi_session and pi_session["prior"]
+    if pi_prior and model is None and not routed:
+        # An exact resume keeps the recorded selection; an explicit --model still
+        # wins, and a routed launch takes its admitted entry's selection.
+        selected_model, model_source = pi_prior.get("requested_model"), pi_prior.get("model_source")
+        if "requested_provider" in pi_prior:
+            pi_provider = pi_prior["requested_provider"]
     # The command-floor / openspec-boundary lift is the orchestrator's alone: the
     # `nogging_floor` / `nogging_openspec_readonly` profile keys are honoured
     # ONLY for --role orchestrator. For every other role they are ignored — the
@@ -8648,7 +8745,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(
         role_meta, agent, records, ignore_usage_gate, selected_model,
-        provider=(pi_spec or {}).get("provider"))
+        provider=pi_provider)
     # The orchestrator is a singleton: a fixed, nonce-free `nogg-orchestrator-<slug>`
     # name (a stale terminal record of the same name is reused in place). Every
     # other role gets the deterministic `sf-<role>-<bead>-<nonce>` shape.
@@ -8768,8 +8865,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
         pi_authority = pi_launch_authority(profile_path, pi_spec)
         inner += ["--agent", "pi", "--authority", pi_authority,
                   "--pi-snapshot", str(sdir / f"{name}.pi-extensions")]
-        if "provider" in pi_spec:
-            inner += ["--provider", pi_spec["provider"]]
+        if resume is not None:
+            inner += ["--resume", resume, "--session-dir", pi_session["dir"]]
+        else:
+            inner += ["--session-id", pi_session["id"]]
+        if pi_provider:
+            inner += ["--provider", pi_provider]
         for extension in pi_extensions:
             inner += ["--pi-extension", extension]
         pi_herdr_path = pi_herdr_extension(backend_name, selected_backend)
@@ -8911,6 +9012,13 @@ def _session_launch(role, bead, cwd, read_only, owner,
     }
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
+    if pi_session:
+        # The session's own ID and, on a resume, the file and directory it was
+        # verified in; a cold session reports its file once it is ready.
+        record.update({"pi_session_id": pi_session["id"], "pi_session_file": pi_session["file"],
+                       "pi_session_dir": pi_session["dir"], "pi_launch_env": pi_session["launch_env"],
+                       "requested_provider": pi_provider, "pi_resumed": resume is not None,
+                       "pi_resumed_from": pi_prior and pi_prior.get("name")})
     if agent == "pi":
         record["pi_authority"] = pi_authority
         record["pi_extension_snapshot"] = {"path": str(sdir / f"{name}.pi-extensions"),
@@ -8948,6 +9056,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
             "NOGG_OPENSPEC_FENCE": str(int(openspec_readonly)),
             "NOGG_STARTUP_LOG": str(log_path),
             "NOGG_PID_RECEIPT": str(identity_receipt) if backend_name == "tmux" else "",
+            # Pi sees exactly the directory variables the record names (empty
+            # means unset to Pi), never a server-wide value.
+            **({key: pi_session["launch_env"].get(key, "")
+                for key in pi_session_module().LAUNCH_ENV_KEYS} if pi_session else {}),
             **({"NOGG_PI_INBOX": str(pi_inbox)} if pi_inbox else {}),
         }, inner, session_log_capture(log_path))
         write_session(rec_path, record)
@@ -9474,6 +9586,11 @@ def session_stop(name, reason):
     if (record_backend_name(rec) != "tmux"
             and rec.get("name") in unknown_sessions()):
         raise RuntimeError(f"{name} backend liveness is unknown; stop refused without proof the session can be reached")
+    if (rec.get("agent") == "pi" and rec.get("pi_session_id") and not rec.get("pi_session_file")):
+        try:
+            pi_record_reported_file(name, path, rec)   # while its process still runs
+        except Exception:
+            pass    # never fails a stop; a later resume falls back to the resolver
     grace = float(scfg("session_stop_grace_seconds", 10))
     stop_started = time.monotonic()
     if tmux_has_session(name):
@@ -11239,6 +11356,11 @@ def _await_pi_ready(name, timing):
         if state == "ready":
             _record_input_ready(path, "pi-marker", max(deadline, time.monotonic() + interval))
             return
+        # A resumed session whose marker names another session is not merely
+        # stale: it opened the wrong one, so it is stopped and reported now.
+        if (state == "stale" and _rec.get("pi_resumed") and not _rec.get("pi_identity_proven_at")
+                and pi_record_reported_file(name, path, _rec)[0] == "mismatch"):
+            pi_session_identity(name, path, _rec, timing)
         missing = "no readiness marker yet" if state == "absent" else f"its readiness marker is stale ({why})"
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -11271,6 +11393,60 @@ def _session_send_locked(name, message, agent, verify, timing, attempt=None, hol
     _deliver_pane_locked(name, agent, message, timing=timing, attempt=attempt,
                          hold_when_working=hold_when_working)
     return "pane"
+
+def pi_record_reported_file(name, path, rec):
+    """Record the session file a Pi session reports in its live readiness
+    marker, once. Returns the marker's verdict for `pi_session_identity`."""
+    mod = pi_session_module()
+    verdict, detail = mod.marker_identity(mod.read_owned_json(mod.marker_path(path, name)), rec,
+                                          alive=pid_alive, start_of=process_start,
+                                          pid_ns=pid_namespace())
+    if verdict == "match" and detail and not rec.get("pi_session_file"):
+        with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
+            fcntl.flock(lifecycle, fcntl.LOCK_EX)
+            latest = load_session(name)[1]
+            latest["pi_session_file"] = detail
+            write_session(path, latest)
+        rec["pi_session_file"] = detail
+    return verdict, detail
+
+def pi_session_identity(name, path, rec, timing):
+    """Before input reaches a Pi session (pi-harness-parity Decision 15): record
+    the session file it reports, and prove once that a resumed session opened
+    exactly its recorded session. A resumed session that opened another one is
+    stopped and reported; one that has not reported within the delivery bound
+    gets nothing. A cold session, and a resumed one already proven, is never
+    held back: a later /new or /fork in it is the operator's own act."""
+    if (rec.get("agent") or "claude") != "pi" or not rec.get("pi_session_id"):
+        return
+    gated = bool(rec.get("pi_resumed")) and not rec.get("pi_identity_proven_at")
+    deadline = time.monotonic() + (timing["session_delivery_timeout_seconds"] if gated else 0)
+    while True:
+        verdict, detail = pi_record_reported_file(name, path, rec)
+        if verdict != "absent" or time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    if not gated:
+        return
+    if verdict == "match":
+        with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
+            fcntl.flock(lifecycle, fcntl.LOCK_EX)
+            latest = load_session(name)[1]
+            latest["pi_identity_proven_at"] = now()
+            write_session(path, latest)
+        rec["pi_identity_proven_at"] = latest["pi_identity_proven_at"]
+        return
+    if verdict == "mismatch":
+        reason = (f"the resumed Pi session opened {detail}, not its recorded session "
+                  f"{rec['pi_session_id']}")
+        try:
+            session_stop(name, reason)
+        except Exception as exc:
+            raise RuntimeError(f"{name}: {reason}; nothing was sent, and stopping it failed: {exc}. "
+                               f"Stop it with `nogg session stop {name}`") from None
+        raise RuntimeError(f"{name}: {reason}; the session was stopped and nothing was sent")
+    raise RuntimeError(f"{name}: the resumed Pi session has not proved it opened its recorded session "
+                       f"{rec['pi_session_id']} ({detail}); nothing was sent. Retry once it reports ready")
 
 def _require_running(name):
     """Return `(path, rec)` for `name`, refusing with no tmux key-sending
@@ -11521,8 +11697,9 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
     timing = validate_session_timing_config()
     deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
     with _locked_delivery(name, deadline):
-        _, rec = _require_running(name)
+        path, rec = _require_running(name)
         agent = rec.get("agent") or "claude"
+        pi_session_identity(name, path, rec, timing)
         route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working,
                                      pi_inbox_required)
     if route == "codex queue":
@@ -11588,12 +11765,13 @@ def session_nudge(name, message=None):
     timing = validate_session_timing_config()
     deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
     with _locked_delivery(name, deadline):
-        _, rec = _require_running(name)
+        path, rec = _require_running(name)
         agent = rec.get("agent") or "claude"
         if agent == "pi":
             if not message:
                 print(f"{name}: nothing to nudge (the prompt cannot be positively identified); nothing was submitted — pass --message \"<instruction>\" to send an explicit instruction")
                 return
+            pi_session_identity(name, path, rec, timing)
             delivered = _pi_inbox_deliver_locked(name, message, timing)
             if delivered:
                 print(f"nudged {name}: {delivered}")
@@ -15588,7 +15766,8 @@ def main():
     sl.add_argument("--prompt", help="named launch prompt or a path to a system-prompt file")
     sl.add_argument("--full-access", action="store_true",
                     help="shorthand for --profile trusted --prompt autonomous")
-    sl.add_argument("--resume", help="exact conversation ID (Claude, Codex or Antigravity); never latest")
+    sl.add_argument("--resume", help="exact conversation ID (Claude, Codex or Antigravity) or Pi session "
+                                     "ID; never latest")
     sl.add_argument("--model", help="model for this launch; overrides the profile model, "
                                     "which overrides the runtime default")
     sl.add_argument("--tier", help="model-selection tier (routine, standard, complex): take the model "

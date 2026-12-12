@@ -60,6 +60,7 @@ module.exports = {
     'scripts/lib/loop_cli.py',
     'scripts/lib/session_backend_tmux.py',
     'scripts/lib/session_backend_herdr.py',
+    'scripts/lib/pi_session.py',
     'scripts/lib/session_codex_delivery.py',
     'scripts/lib/session_pi_inbox.py',
     'scripts/lib/session_composer.py',
