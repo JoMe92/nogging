@@ -8,15 +8,18 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 import { parseActionBody, createActions, stateAudit } from '../server/actions.js';
 import { queueHandler, queueMessage } from '../server/actions/queue.js';
 import { grantsDir } from '../server/grants.js';
 import { TICKET_VERBS } from '../server/nogg-client.js';
+import { parseRoute, sectionOf } from '../web/router.js';
 
 const {
-  queueModel, peersOf, revisionLines, adoption, moveCheck, keyboardMove, optimistic, queueOutcome,
+  queueModel, peersOf, revisionLines, adoption, selectionPreview, moveCheck, moveChoices, keyboardMove, optimistic, queueOutcome,
   createQueueWriter,
 } = await import('../web/queue-model.js');
+const { queueNodes, moveMenu, dropMove } = await import('../web/views/queue.js');
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const KEY = '11111111-2222-4333-8444-555555555555';
@@ -57,12 +60,33 @@ test('the queue model keeps the four groups in order with one reason and next ac
   assert.equal(queueModel({ groups: 'x' }), null);
 });
 
+test('a high priority item on unfinished work shows the next permitted peer and names the dependency', () => {
+  const nodes = queueNodes(queueModel(answer()));
+  const explanation = find(nodes, (n) => hasClass(n, 'queue-explanation'));
+  assert.match(textOf(explanation), /Next: beta \(step 1\), because alpha comes earlier but waits on gamma/);
+  const waiting = find(nodes, (n) => hasClass(n, 'queue-waiting'));
+  assert.match(textOf(waiting), /Why: waits on gamma.*Next: finish gamma first\./);
+  assert.equal(find(waiting, (n) => hasClass(n, 'queue-handle')), null, 'waiting work has no handle');
+  assert.equal(find(waiting, (n) => n.tag === 'select'), null, 'and no Move menu');
+});
+
 test('the revision preview lists each step change and adoption sends both versions', () => {
   const model = queueModel(answer());
   assert.deepEqual(revisionLines(model), ['epsilon: step 1 becomes step 2', 'zeta: joins the queue in step 1']);
   assert.deepEqual(adoption(model), { op: 'adopt', version: 4, roadmap_version: 3 });
   const current = queueModel(answer({ revision: { adopted: { roadmap_version: 3, at: null }, roadmap_version: 3, current: true, diff: [] } }));
   assert.equal(adoption(current), null);
+  const nodes = queueNodes(current, { onAdopt: () => {} });
+  assert.equal(find(nodes, (n) => hasClass(n, 'queue-adopt')), null, 'a current revision offers no adoption');
+  assert.match(textOf(find(nodes, (n) => hasClass(n, 'queue-revision'))), /roadmap version 3, the latest/);
+});
+
+test('the selection preview only reads and names the launch constraint', () => {
+  const model = queueModel(answer());
+  assert.deepEqual(selectionPreview(model), ['1. beta (step 1, P2, would start in a free slot)', '2. delta (step 1, P2, waits for a slot)',
+    '3. epsilon (step 2, P2, waits for a slot)', '1 of 5 Lead slots are free.']);
+  const preview = find(queueNodes(model, { onMove: () => {}, onAdopt: () => {} }), (n) => hasClass(n, 'queue-preview'));
+  assert.equal(findAll(preview, (n) => n.tag === 'button' || n.tag === 'select').length, 0, 'the preview has no control');
 });
 
 test('a move is checked before it is sent: blocked paths name why, an allowed one carries the version', () => {
@@ -95,6 +119,15 @@ test('the optimistic order applies an allowed move to its step and leaves the re
   assert.equal(optimistic(model, moveCheck(model, 'alpha', 'top')), model);
 });
 
+test('a drop before or after a peer follows the pointer half, and only eligible items are targets', () => {
+  const target = (change, cls) => ({ getAttribute: (k) => ({ 'data-change': change, class: cls })[k], getBoundingClientRect: () => ({ top: 100, height: 40 }) });
+  const model = queueModel(answer());
+  assert.deepEqual(dropMove(model, 'delta', target('beta', 'queue-item queue-eligible'), 110), { position: 'before', other: 'beta' });
+  assert.deepEqual(dropMove(model, 'delta', target('beta', 'queue-item queue-eligible'), 130), { position: 'after', other: 'beta' });
+  assert.equal(dropMove(model, 'delta', target('alpha', 'queue-item queue-waiting'), 110), null);
+  assert.equal(dropMove(model, 'delta', target('delta', 'queue-item queue-eligible'), 110), null);
+});
+
 test('the outcome of a queue write is a notice; stale and changed reads say what to do', () => {
   assert.deepEqual(queueOutcome({ state: 'done', message: 'placed delta at position 1 of 2 among the eligible work of step 1' }),
     { kind: 'success', text: 'Placed delta at position 1 of 2 among the eligible work of step 1.' });
@@ -102,6 +135,12 @@ test('the outcome of a queue write is a notice; stale and changed reads say what
   assert.match(queueOutcome({ state: 'refused', code: 'plan_changed' }).text, /roadmap changed since the preview/);
   assert.match(queueOutcome({ state: 'refused', code: 'not_eligible', message: 'alpha cannot be ordered' }).text, /^Not saved: alpha/);
   assert.equal(queueOutcome({ state: 'cancelled' }), null);
+});
+
+test('the queue route is the landing page of Queue and Roadmap and the Roadmap stays in it', () => {
+  assert.deepEqual(parseRoute('#/queue'), { view: 'queue', params: {} });
+  assert.equal(sectionOf(parseRoute('#/queue')), 'queue');
+  assert.equal(sectionOf(parseRoute('#/roadmap')), 'queue');
 });
 
 // ---- medium ----
@@ -144,6 +183,35 @@ test('a changed roadmap refuses an adoption with the preview of the newer revisi
   assert.match(writer.state.note.text, /Review the new revision/);
   assert.deepEqual(revisionLines(model), ['beta: step 1 becomes step 2']);
   assert.deepEqual(adoption(model), { op: 'adopt', version: 4, roadmap_version: 4 });
+});
+
+test('the Move menu is the path without a drag on a phone: each place among the peers, the unchanged ones left out', () => {
+  const model = queueModel(answer({ groups: [...answer().groups.slice(0, 1),
+    { group: 'eligible', items: [item('beta'), item('delta'), item('eta')] }, ...answer().groups.slice(2)] }));
+  const moves = [];
+  const menu = moveMenu(model, 'delta', (...args) => moves.push(args), false);
+  const options = findAll(menu, (n) => n.tag === 'option').map((n) => [textOf(n), n.getAttribute('disabled')]);
+  assert.deepEqual(options.map(([text]) => text), ['Move…', 'Move to the top of its step', 'Move before beta', 'Move after eta']);
+  assert.deepEqual(moveChoices(model, 'delta').map((c) => c.allowed), [true, true, true]);
+  menu.value = '2';
+  for (const listener of menu.listeners.change) listener();
+  assert.deepEqual(moves, [['delta', 'after', 'eta']]);
+  // Every eligible item is reachable by keyboard and names its shortcut.
+  const nodes = queueNodes(model, { onMove: () => {} });
+  const eligible = findAll(nodes, (n) => hasClass(n, 'queue-eligible'));
+  assert.ok(eligible.every((n) => n.getAttribute('tabindex') === '0' && n.getAttribute('aria-keyshortcuts')));
+  assert.equal(moveMenu(queueModel(answer({ groups: [{ group: 'eligible', items: [item('beta')] }] })), 'beta', () => {}, false), null,
+    'a change alone in its step has nothing to choose');
+});
+
+test('after a cold restart the same answer gives the same queue and the writer holds no state', () => {
+  const first = queueModel(JSON.parse(JSON.stringify(answer())));
+  const again = queueModel(JSON.parse(JSON.stringify(answer())));
+  assert.deepEqual(again, first);
+  const writer = createQueueWriter({ shown: () => again, run: async () => ({}), show: () => {}, reread: async () => {} });
+  assert.deepEqual(writer.state, { busy: false, pending: null, note: null });
+  const unavailable = queueNodes(null);
+  assert.match(textOf(unavailable[0]), /The queue is not available/);
 });
 
 test('ticket.queue takes only its fields, runs nogg ticket queue with them in the grant and reads the roadmap once', async () => {
