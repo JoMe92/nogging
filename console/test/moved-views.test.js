@@ -56,7 +56,7 @@ test('A busy control says so: Refresh while the session is read', async () => {
   const container = new FakeNode('div');
   getView('session').render(container, { name: 'lead-a' });
   const [pause, refresh] = buttonsOf(container);
-  assert.equal(textOf(pause), 'Pause');
+  assert.equal(textOf(pause), 'Pause live updates');
   assert.ok(hasClass(refresh, 'ds-btn') && hasClass(pause, 'ds-btn'), 'the shared button');
   assert.equal(refresh.getAttribute('aria-busy'), 'true', 'Refresh says it runs');
   assert.equal(refresh.hasAttribute('disabled'), true);
@@ -65,7 +65,7 @@ test('A busy control says so: Refresh while the session is read', async () => {
   for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(refresh.getAttribute('aria-busy'), null, 'and says so no more when the read is done');
   assert.equal(refresh.hasAttribute('disabled'), false);
-  assert.equal(textOf(refresh), 'Refresh');
+  assert.equal(textOf(refresh), 'Refresh now');
   const classes = classesOf(container);
   for (const name of ['ds-page-heading', 'ds-chip-agent-claude', 'ds-chip-status-working', 'ds-notice-info', 'ds-time', 'ds-card']) assert.ok(classes.has(name), name);
   for (const legacy of ['detail-refresh', 'detail-more', 'badge', 'detail-head']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);

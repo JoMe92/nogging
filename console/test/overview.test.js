@@ -179,3 +179,24 @@ test('A running card shows its last output line, as text, and an idle one does n
   assert.equal(textOf(lines[0]), '<img src=x onerror=alert(1)> editing file');
   assert.equal(findAll(nodes, (n) => n.tag === 'img').length, 0);
 });
+
+// ---- TASK-NCW-005: current activity is not history, and the freshness sits in one status row ----
+
+test('The Agents page says what is active now and what is history', async () => {
+  const { FakeNode, find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  FakeNode.prototype.querySelector = function querySelector() { return null; };
+  const { agentsNodes } = await import('../web/views/agents.js');
+  const data = EXAMPLE;
+  const live = agentsNodes({ live: true, fetched_at: '2026-12-08T11:59:30Z', stale: false, error: null, data }, NOW);
+  const row = find(live, (node) => node.getAttribute('role') === 'status');
+  assert.match(row.className, /ds-status-row/);
+  assert.equal(find(row, (node) => node.getAttribute('data-freshness') !== null).textContent, 'Live · last confirmed 30 s ago');
+  assert.match(textOf(row), /Following the live stream/);
+  assert.match(textOf(row), /ended ones are history/);
+  const polled = agentsNodes({ fetched_at: '2026-12-08T11:59:30Z', stale: true, error: null, data }, NOW);
+  const polledRow = find(polled, (node) => node.getAttribute('role') === 'status');
+  assert.match(textOf(polledRow), /Reading the list every 15 s/);
+  assert.match(polledRow.className, /ds-status-row-stale/);
+  const summaries = findAll(live, (node) => node.tag === 'summary').map(textOf);
+  assert.ok(summaries.length > 0 && summaries.every((text) => /^History: ended in the last 24 hours \(\d+\), not current activity$/.test(text)), summaries.join('|'));
+});
