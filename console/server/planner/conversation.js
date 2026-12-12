@@ -22,10 +22,10 @@
 // are pinned at the first message; another model is an explicit fork, never a silent switch.
 import { createHash } from 'node:crypto';
 import {
-  closeSync, constants, lstatSync, openSync, writeSync,
+  closeSync, constants, lstatSync, openSync, rmSync, statSync, writeSync,
 } from 'node:fs';
 import {
-  OPAQUE_ID, PlannerUnavailable, readDoc, removeDoc, writeDoc,
+  OPAQUE_ID, PlannerUnavailable, namesIn, newId, readDoc, removeDoc, writeDoc,
 } from './store.js';
 import { DraftRefused } from './drafts.js';
 
@@ -34,8 +34,12 @@ export const EVENT_WINDOW = 200;
 export const SNAPSHOT_TURNS = 60;
 export const PART_BYTES = 40 * 1024;
 export const MAX_PARTS = 8;
+export const CONTEXT_BYTES = 12 * 1024;
 export const LOCK_STALE_MS = 30_000;
 export const LOCK_WAIT_MS = 500;
+export const ORPHAN_TEMP_MS = 60 * 60_000;
+export const TOMBSTONE_KEEP_MS = 90 * 24 * 60 * 60_000;
+export const RETENTION_DAYS_MAX = 3650;
 export const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** The statuses a reply ends in; `unknown` and `abandoned` are the two an interruption leads to. */
 export const FINAL = Object.freeze(['completed', 'cancelled', 'failed', 'refused', 'abandoned']);
@@ -214,6 +218,59 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
     return { chat: headView(head), turns, more_before: top - count >= 1 };
   }
 
+  // The bounded transcript a fork's first message carries, newest turns kept, quoted as data.
+  function replayText(owner, chat, through) {
+    const lines = [];
+    let bytes = 0;
+    for (let seq = through; seq >= 1; seq -= 1) {
+      const turn = readTurn(owner, chat, seq);
+      if (!turn || !['completed', 'cancelled'].includes(turn.status) || !turn.text) continue;
+      const line = `[${turn.author === 'owner' ? 'Owner' : 'Planner'}] ${turn.text}`;
+      const size = Buffer.byteLength(line, 'utf8') + 1;
+      if (bytes + size > CONTEXT_BYTES) break;
+      lines.unshift(line);
+      bytes += size;
+    }
+    return lines.join('\n');
+  }
+
+  function linkedForks(owner, chat) {
+    return namesIn(state.path('owners', owner, 'chats'))
+      .filter((name) => OPAQUE_ID.test(name) && name !== chat)
+      .filter((name) => {
+        try { return readDoc(chatPath(owner, name, 'head.json'))?.forked_from?.chat === chat; } catch { return false; }
+      });
+  }
+
+  function previewOf(owner, chat) {
+    const draft = check(owner, chat);
+    const head = readHead(owner, chat);
+    const files = namesIn(chatPath(owner, chat, 'attachments')).length;
+    const facts = {
+      draft: chat, title: draft.title, turns: head.seq, attachments: files, provider_session: head.runtime,
+      forks_kept: linkedForks(owner, chat), formal_records_kept: head.links ?? [],
+    };
+    const digest = createHash('sha256').update(JSON.stringify([draft.version, head.revision, facts])).digest('hex');
+    return { ...facts, confirm: digest.slice(0, 32) };
+  }
+
+  function remove(owner, chat, reason) {
+    const head = readHead(owner, chat);
+    state.ensure('owners', owner, 'tombstones');
+    writeDoc(tombPath(owner, chat), {
+      chat, deleted_at: iso(), reason, formal_records_kept: head.links ?? [],
+      provider_session: head.runtime ? { runtime: head.runtime, ref: head.session_ref, forgotten: false } : null,
+    });
+    const dir = chatPath(owner, chat);
+    try {
+      if (lstatSync(dir).isDirectory()) rmSync(dir, { recursive: true, force: true }); // a link is never followed
+    } catch { /* nothing was recorded */ }
+    removeDoc(state.path('owners', owner, 'drafts', `${chat}.json`));
+  }
+
+  /** The owner's retention: archived drafts older than `archived_days` are deleted by the sweep. */
+  const retention = (owner) => readDoc(state.path('owners', owner, 'retention.json')) ?? { archived_days: null };
+
   return {
     /** The bounded snapshot: the newest turns (or those before `before`), and the cursor. */
     snapshot(owner, chat, options = {}) {
@@ -259,7 +316,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         }
         if (head.seq + 2 > MAX_TURNS) throw new ConversationRefused(409, 'chat_full', `a chat holds at most ${MAX_TURNS} turns; fork it to continue`);
         const at = iso();
-        const replay = null;
+        const replay = head.replay ? replayText(owner, head.replay.chat, head.replay.through) : null;
         head.runtime = head.runtime ?? 'pi';
         head.provider = fields.provider;
         head.model = fields.model;
@@ -315,5 +372,142 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
       });
     },
 
+    /**
+     * A new draft continuing from turn `seq`: its turns are copies, its provider session is new,
+     * and its first message replays a bounded transcript. The source stays as it is.
+     */
+    fork(owner, chat, { seq, revision, title, requestId, provider, model }) {
+      const draft = check(owner, chat);
+      return withLock(owner, chat, () => {
+        const head = reconcile(owner, chat, readHead(owner, chat));
+        if (revision !== head.revision) throw new ConversationRefused(409, 'stale_version', 'the chat changed; reload it first', { chat: headView(head) });
+        if (!Number.isInteger(seq) || seq < 1 || seq > head.seq) throw new ConversationRefused(400, 'bad_request', 'fork names a turn of this chat');
+        const repeat = drafts.byRequest(owner, requestId);
+        const made = repeat ?? drafts.create(owner, { title: title ?? `${draft.title} (fork)`.slice(0, 120), requestId });
+        if (repeat) return { draft: made, repeat: true };
+        const copy = readHead(owner, made.id);
+        Object.assign(copy, {
+          forked_from: { chat, seq }, session_ref: newId(), replay: { chat: made.id, through: 0 },
+          runtime: head.runtime, provider: provider ?? head.provider, model: model ?? head.model, thinking: head.thinking,
+        });
+        for (let at = 1; at <= seq; at += 1) {
+          const turn = readTurn(owner, chat, at);
+          if (!turn) continue;
+          const kept = FINAL.includes(turn.status) ? turn.status : 'abandoned';
+          writeTurn(owner, made.id, copy, { ...turn, seq: at, status: kept, request: `fork-${turn.request}` });
+          if (turn.author === 'owner') copy.requests[`fork-${turn.request}`] = { digest: 'fork', owner: at, reply: at + 1 };
+        }
+        copy.seq = seq;
+        copy.replay.through = seq;
+        saveHead(owner, made.id, copy);
+        return { draft: made, repeat: false, chat: headView(copy) };
+      });
+    },
+
+    /** The chat as a portable document: no owner, device, provider session or host detail. */
+    export(owner, chat) {
+      const draft = check(owner, chat);
+      return withLock(owner, chat, () => {
+        const head = readHead(owner, chat);
+        const turns = [];
+        for (let seq = 1; seq <= head.seq; seq += 1) {
+          const turn = readTurn(owner, chat, seq);
+          if (turn) turns.push({ seq, author: turn.author, status: turn.status, text: turn.text, model: turn.model ?? null, usage: turn.usage ?? null, created_at: turn.created_at });
+        }
+        return {
+          format: 'nogging-planner-chat', version: 1, exported_at: iso(), title: draft.title, created_at: draft.created_at,
+          provider: head.provider, model: head.model, forked_from: head.forked_from ? { seq: head.forked_from.seq } : null, turns,
+        };
+      });
+    },
+
+    /** What a permanent deletion removes and keeps; its `confirm` value authorises exactly that. */
+    deletionPreview(owner, chat) {
+      return withLock(owner, chat, () => previewOf(owner, chat));
+    },
+
+    /** Delete the chat, its turns, attachments and draft for good; formal records and forks stay. */
+    delete(owner, chat, { confirm }) {
+      return withLock(owner, chat, () => {
+        const preview = previewOf(owner, chat);
+        if (confirm !== preview.confirm) throw new ConversationRefused(409, 'preview_stale', 'the chat changed since the preview; preview the deletion again', { preview });
+        const head = readHead(owner, chat);
+        if (head.active) throw new ConversationRefused(409, 'turn_running', 'stop the running turn first');
+        remove(owner, chat, 'owner');
+        // For the runtime to forget (never sent to a browser): which provider session this was.
+        const session = head.runtime ? { runtime: head.runtime, ref: head.session_ref } : null;
+        return { deleted: chat, provider_session: session, formal_records_kept: preview.formal_records_kept };
+      });
+    },
+
+    retention,
+    setRetention(owner, { archived_days: days }) {
+      if (days !== null && !(Number.isInteger(days) && days >= 1 && days <= RETENTION_DAYS_MAX)) {
+        throw new ConversationRefused(400, 'bad_request', `archived_days is null or 1 to ${RETENTION_DAYS_MAX}`);
+      }
+      state.ensure('owners', owner);
+      writeDoc(state.path('owners', owner, 'retention.json'), { archived_days: days });
+      return { archived_days: days };
+    },
+
+    /**
+     * Apply the retention and clean orphans of one owner: archived drafts past their retention,
+     * chat directories without a draft, temporary files left by a crash, locks of dead processes
+     * and old tombstones. Returns what it removed, by id; never a formal record.
+     */
+    sweep(owner) {
+      const removed = { expired: [], orphans: [], temporary: 0, locks: 0, tombstones: 0 };
+      const { archived_days: days } = retention(owner);
+      if (days) {
+        for (const draft of drafts.list(owner, { archived: true }).drafts) {
+          if (now() - Date.parse(draft.updated_at) < days * 86_400_000) continue;
+          try {
+            withLock(owner, draft.id, () => { if (!readHead(owner, draft.id).active) { remove(owner, draft.id, 'retention'); removed.expired.push(draft.id); } });
+          } catch (error) { if (!(error instanceof ConversationRefused)) throw error; }
+        }
+      }
+      const chats = state.path('owners', owner, 'chats');
+      for (const name of namesIn(chats)) {
+        const at = state.path('owners', owner, 'chats', name);
+        if (/^[0-9a-f]{32}\.lock$/.test(name)) {
+          let held = null;
+          try { held = readDoc(at); } catch { /* unreadable: left to the stale-lock rule */ }
+          if (held && Number.isInteger(held.pid) && !alive(held.pid) && removeDoc(at)) removed.locks += 1;
+          continue;
+        }
+        if (OPAQUE_ID.test(name) && !readDoc(state.path('owners', owner, 'drafts', `${name}.json`))) {
+          try { if (lstatSync(at).isDirectory()) rmSync(at, { recursive: true, force: true }); } catch { /* gone */ }
+          removed.orphans.push(name);
+        } else if (OPAQUE_ID.test(name)) {
+          for (const dir of [at, state.path('owners', owner, 'chats', name, 'turns')]) {
+            for (const file of namesIn(dir).filter((n) => n.endsWith('.tmp'))) {
+              try { if (now() - statSync(`${dir}/${file}`).mtimeMs > ORPHAN_TEMP_MS && removeDoc(`${dir}/${file}`)) removed.temporary += 1; } catch { /* gone */ }
+            }
+          }
+        }
+      }
+      for (const name of namesIn(state.path('owners', owner, 'tombstones'))) {
+        const path = state.path('owners', owner, 'tombstones', name);
+        try {
+          const tomb = readDoc(path);
+          if (tomb && now() - Date.parse(tomb.deleted_at) > TOMBSTONE_KEEP_MS && tomb.provider_session?.forgotten !== false && removeDoc(path)) removed.tombstones += 1;
+        } catch { /* left for the next sweep */ }
+      }
+      return removed;
+    },
+
+    /** Provider sessions of deleted chats that the runtime has not forgotten yet. */
+    unforgotten(owner) {
+      return namesIn(state.path('owners', owner, 'tombstones'))
+        .map((name) => { try { return readDoc(state.path('owners', owner, 'tombstones', name)); } catch { return null; } })
+        .filter((tomb) => tomb?.provider_session && tomb.provider_session.forgotten === false)
+        .map((tomb) => ({ chat: tomb.chat, ...tomb.provider_session }));
+    },
+
+    /** Note that the runtime forgot the provider session of deleted `chat`. */
+    forgotten(owner, chat) {
+      const tomb = readDoc(tombPath(owner, chat));
+      if (tomb?.provider_session) writeDoc(tombPath(owner, chat), { ...tomb, provider_session: { ...tomb.provider_session, forgotten: true } });
+    },
   };
 }
