@@ -228,6 +228,25 @@ check "status: names the per-repo unit"      "nogg-orchestrator-status.service"
   && echo "ok   - status: wrote no session state (read-only)" \
   || { echo "FAIL - status: mutated session state"; fail=1; }
 
+# A live Codex orchestrator shows its host access with the floor retained, never
+# FULL-ACCESS, even when a record claims floor_lifted (TASK-DRO-003).
+mkdir -p "$root/.nogging/state/sessions"
+touch "$TMUX_STUB_DIR/sess-nogg-orchestrator-status"
+cat >"$root/.nogging/state/sessions/nogg-orchestrator-status.json" <<'JSON'
+{"name":"nogg-orchestrator-status","role":"orchestrator","agent":"codex","bead_id":null,"state":"running",
+ "floor_lifted":true,"profile":"orchestrator","backend":"tmux","backend_ref":"nogg-orchestrator-status",
+ "log_path":"/nonexistent/nogg-orchestrator-status.log","requested_model":"gpt-6-luna","model_source":"profile","reasoning_effort":"medium",
+ "reasoning_effort_source":"profile","authority":{"label":"HOST-ACCESS (command floor retained)","host_access":true}}
+JSON
+"$nogg" orchestrator status >"$out" 2>&1
+check "status: a Codex orchestrator shows HOST-ACCESS with the floor retained" "codex HOST-ACCESS (command floor retained)"
+check "status: the Codex orchestrator's model and effort" "gpt-6-luna effort=medium (profile)"
+refute "status: a Codex orchestrator never shows FULL-ACCESS" "FULL-ACCESS"
+"$nogg" doctor >"$out" 2>&1 || true
+check "doctor: the live Codex orchestrator's label" "a HOST-ACCESS (command floor retained) session is live"
+refute "doctor: a Codex orchestrator never shows FULL-ACCESS" "FULL-ACCESS session is live"
+rm -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-status" "$root/.nogging/state/sessions/nogg-orchestrator-status.json"
+
 "$nogg" orchestrator stop >"$out" 2>&1 \
   || { echo "FAIL - stop: errored"; cat "$out"; fail=1; }
 check "stop: reports stopped and disabled" "stopped and disabled"
