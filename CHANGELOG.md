@@ -47,8 +47,13 @@ and GitHub Releases for that history.
   `startup`, `resume` and `compact`) run the new `nogg bead context --hook claude|codex`, and Pi's
   context extension adds `--hook pi`'s text to its replaceable `bd prime` message. All three
   carry the same text, cut at 9 KiB. A session without a Bead gets nothing, and a failure is one
-  line with exit 0. `--section` can now be repeated. See `docs/work-context.md` *The brief arrives
-  by itself*. (SPEC-40tn)
+  line with exit 0. `--section` can now be repeated. A Pi specialist child gets sections 1 to 4
+  of its Lead's brief (the Bead, the task, the requirements and the non-goals) at the end of its
+  appended prompt, from the launching checkout's `nogg`, bounded to 10 s. In a hook brief the
+  lines from Bead notes (discoveries, progress, a next step from a note) arrive quoted as data
+  between markers with a fresh nonce, under a line saying that no orchestrator, Product Owner or
+  operator authority speaks through them. See `docs/work-context.md` *The brief arrives by
+  itself*. (SPEC-40tn)
 - `nogg bead checks <id> [--json]` says which `nogg test` stages a recorded run proves on the
   Bead's current worktree state: `proven` (also after a docs-only change), `stale` naming the
   relevant changed files, `failed`, `missing` or `unknown`, with the task's `Tests:` scenarios as

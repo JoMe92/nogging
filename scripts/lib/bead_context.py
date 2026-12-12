@@ -878,6 +878,8 @@ def fit(brief, names=None, full=False, cap=CAP_BYTES, nonce=None):
 
 
 def render_text(brief, names=None, full=False, cap=CAP_BYTES, nonce=None):
+    if not any(s.quoted for s in brief.sections if names is None or s.name in names):
+        nonce = None   # nothing drawn from notes is shown: no quoting, and no line saying so
     lines = header(brief, nonce)
     for section in fit(brief, names, full, cap, nonce):
         before, after = note_frame(section, nonce)

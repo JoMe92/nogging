@@ -44,7 +44,8 @@ Claude's and Codex's `SessionStart` hooks run `scripts/nogg bead context --hook
 claude|codex`, and Pi's context extension adds the brief to its `bd prime`
 message. All three get the same text from one generator. A session without a
 Bead gets nothing, and a brief that cannot be built is one line that never holds
-the session up. On Codex, trust the repository's hooks in a new worktree, or
+the session up. A Pi Lead's specialist child gets the Bead, its task, its
+requirements and its non-goals at the end of its prompt. On Codex, trust the repository's hooks in a new worktree, or
 the entry does not run. See [`work-context.md`](work-context.md), *The brief
 arrives by itself*.
 

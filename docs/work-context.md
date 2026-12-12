@@ -32,6 +32,7 @@ after every compaction, on all three runtimes, from the same generator.
 | Claude Code | `SessionStart` with the sources `startup`, `resume` and `compact` | `.claude/settings.json` runs `"$CLAUDE_PROJECT_DIR"/scripts/nogg bead context --hook claude`; its `additionalContext` is the brief |
 | Codex | `SessionStart` with the sources `startup`, `resume` and `compact` | `.codex/hooks.json` runs `./scripts/nogg bead context --hook codex`, after Beads' own `bd codex-hook` entry |
 | Pi | session start (startup, resume, reload, new, fork) and after each compaction | `.pi/extensions/nogging-context.ts` runs `scripts/nogg bead context --hook pi` beside `bd prime` and puts the brief into the same priming message, which a later one replaces, so it never piles up |
+| Pi specialist child | each `specialist` tool call of a supervised Pi Lead | `.pi/extensions/nogging-specialists.ts` runs the launching checkout's `scripts/nogg bead context --hook pi` with sections 1 to 4 (Bead, Task, Requirements, Non-goals) and ends the child's appended prompt with them, so a reviewer reviews against the requirement; a failure adds nothing (see [Using Nogging with Pi](using-with-pi.md#specialists)) |
 
 `--hook` reads the Bead from the calling session's record (`NOGG_SESSION_NAME`, the records under
 `.nogging/state/sessions/` of the main checkout) and prints the runtime's hook output: one line of

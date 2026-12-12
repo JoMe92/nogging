@@ -584,6 +584,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual([head.split(" — ")[0] for head in heads],
                          ["## 1. Bead", "## 2. Task", "## 3. Requirements", "## 4. Non-goals"])
         self.assertIn("### Decision 2: The count", text)
+        self.assertNotIn("bead-notes", text, "sections 1 to 4 hold no note, so nothing is quoted or announced")
 
     def test_a_bead_less_session_prints_nothing(self):
         records = [("a.json", {"name": "lead-a", "bead_id": "SPEC-a", "state": "running"}),
