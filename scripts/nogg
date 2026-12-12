@@ -9150,7 +9150,8 @@ def console_ticket_answer(api, args, grant, via, now_fn):
             try:
                 with redirect_stdout(io.StringIO()):
                     route = _send_serialized(name, message, verify=True, attempt=attempt,
-                                             hold_when_working=True, pi_inbox_required=pi_inbox)
+                                             hold_when_working=True, pi_inbox_required=pi_inbox,
+                                             codex_queue=(kind == "option"))
             except cd.Refused:
                 raise
             except Exception as exc:
@@ -14690,8 +14691,8 @@ def _await_pi_ready(name, timing):
         time.sleep(min(interval, remaining))
 
 def _session_send_locked(name, message, agent, verify, timing, attempt=None, hold_when_working=False,
-                         pi_inbox_required=False):
-    if agent == "codex" and _codex_queue_deliver_locked(
+                         pi_inbox_required=False, codex_queue=True):
+    if agent == "codex" and codex_queue and _codex_queue_deliver_locked(
             name, load_session(name)[1], message, timing, attempt) == "submitted":
         return "codex queue"
     if agent == "pi":
@@ -15005,7 +15006,7 @@ def session_send(name, message, verify=False, hold_when_working=False):
     _send_serialized(name, message, verify, hold_when_working=hold_when_working)
 
 def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False,
-                     pi_inbox_required=False):
+                     pi_inbox_required=False, codex_queue=True):
     """The delivery half of `session_send`: take the delivery lock and send.
     Callers have already established readiness (once per operation). Returns
     the route the message took."""
@@ -15022,7 +15023,7 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
             route = happier_send(name, rec, message, timing)
         else:
             route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working,
-                                         pi_inbox_required)
+                                         pi_inbox_required, codex_queue)
     if route == "codex queue":
         print(f"sent to {name} (codex queue)")
     elif route.startswith("pi inbox: "):

@@ -2,7 +2,7 @@
 # Answer one current worker question (console-product-workspace TASK-NCW-024, medium): in a temporary
 # repository with session records and events, `nogg api question` shows a live Lead's current question
 # read-only for every other target; `nogg ticket answer` is refused for an agent caller, sends one reviewed
-# answer through the verified send path (stubbed per transport: Pi inbox, Codex queue, Claude pane), is
+# answer through the verified send path (stubbed per transport: Pi inbox, Codex queue/verified pane, Claude pane), is
 # refused as stale for a replacement launch that claims the same Bead, records queued, started and unknown
 # separately, reconciles an unknown outcome from evidence on retry without sending again, and lets a
 # repeated or concurrent answer go out once. The transport and the liveness probe are stubbed in-process:
@@ -57,7 +57,8 @@ def events(name, *rows):
             stream.write(json.dumps({"schema": 2, "event": kind, "timestamp": at, "session": name,
                                      "excerpt": excerpt, "notification_type": None}) + "\n")
 
-def transport(name, message, verify=False, attempt=None, hold_when_working=False, pi_inbox_required=False):
+def transport(name, message, verify=False, attempt=None, hold_when_working=False, pi_inbox_required=False,
+              codex_queue=True):
     """The verified send, per transport: `begin` just before the first effect, as the real one does."""
     agent = json.loads((sessions / f"{name}.json").read_text())["agent"]
     mode = os.environ.get("STUB_MODE", "ok")
@@ -72,7 +73,7 @@ def transport(name, message, verify=False, attempt=None, hold_when_working=False
         raise RuntimeError(f"{name}: Pi took message m0 but did not acknowledge it within 15s")
     if agent == "pi":
         return "pi inbox: delivered (queued): Pi runs it after the current turn"
-    return "codex queue" if agent == "codex" else "pane"
+    return "codex queue" if agent == "codex" and codex_queue else "pane"
 
 @contextlib.contextmanager
 def stubs(caller=(None, None, False), send=None):
@@ -255,12 +256,38 @@ with operator():
     _, pq = question("pi-a")
     code, queued = answer(pq, option=2)
     assert code == 0 and queued["result"] == "queued" and '"Option 2: no"' in SENT[-1][1], queued
-    # Codex queue: started.
+    # A Codex free answer takes the verified pane route; the free text is not a codex argument.
     session("codex-a", agent="codex", bead="SPEC-c2")
     events("codex-a", ("blocked", stamp(-3), "Which API?"))
     _, cq = question("codex-a")
-    code, started = answer(cq, text="the v2 one")
-    assert code == 0 and started["result"] == "started" and started["route"] == "codex queue", started
+    codex_argv, pane_messages = [], []
+    def codex_pane(name, message, verify=False, attempt=None, hold_when_working=False,
+                   pi_inbox_required=False, codex_queue=True):
+        def queue(_name, _rec, queued_message, _timing, _attempt):
+            codex_argv.append(["codex", "queue", "--message", queued_message])
+            _attempt.begin()
+            return "submitted"
+        def pane(_name, _agent, pane_message, _timing=None, attempt=None, **_kwargs):
+            attempt.begin()
+            pane_messages.append(pane_message)
+        with patch.object(m, "load_session", lambda _name: (None, {"name": name})), \
+             patch.object(m, "_codex_queue_deliver_locked", queue), \
+             patch.object(m, "_deliver_pane_locked", pane), \
+             patch.object(m, "_is_legacy_mock", lambda: False):
+            return m._session_send_locked(name, message, "codex", verify,
+                                         {"session_delivery_timeout_seconds": 1}, attempt,
+                                         hold_when_working, pi_inbox_required, codex_queue)
+    code, started = answer(cq, send=codex_pane, text="the v2 one")
+    assert code == 0 and started["result"] == "started" and started["route"] == "pane", started
+    assert pane_messages == ["[nogg console answer " + cq["question"]["observation"] + "] The Product Owner answers your blocked signal on SPEC-c2: \"the v2 one\". This answers that question only; it does not widen your task."], pane_messages
+    assert not codex_argv and not any("the v2 one" in arg for argv in codex_argv for arg in argv), codex_argv
+    # A typed option is agent-authored text and keeps the codex queue path.
+    session("codex-option", agent="codex", bead="SPEC-c2b")
+    events("codex-option", ("blocked", stamp(-3), "Which? 1. first 2. second"))
+    _, co = question("codex-option")
+    code, queued = answer(co, send=codex_pane, option=2)
+    assert code == 0 and queued["result"] == "started" and queued["route"] == "codex queue", queued
+    assert len(codex_argv) == 1 and "Option 2: second" in codex_argv[0][-1], codex_argv
     # A refusal before the first effect sends nothing and leaves no receipt: the owner may answer again.
     session("claude-r", bead="SPEC-c3")
     events("claude-r", ("blocked", stamp(-3), "Go?"))
