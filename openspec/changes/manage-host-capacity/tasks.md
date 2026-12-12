@@ -17,7 +17,7 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §3 and the matching host-capacity requirement. Extend the existing launch admission check with an optional cap and verified reservation lifecycle. Expose active counts in doctor and list output. Do not silently change agent, add queueing or imply cross-host account enforcement.
   Tests: small (cap schema, role scope, counting and unknown liveness). Medium (parallel starts, failed launch, crash recovery, exact resume, lowered cap, quota and slot independence). Check: scripts/usage-gate.test.sh, scripts/session.test.sh, scripts/session-capacity.test.sh
 
-- [ ] TASK-HCP-004 [standard] [~310 loc: reuse existing timing records without changing test policy] Find a comparable full-suite timing baseline before handoff (GitHub #399).
+- [x] TASK-HCP-004 [standard] [~310 loc: reuse existing timing records without changing test policy] Find a comparable full-suite timing baseline before handoff (GitHub #399).
   Follow design §4 and the matching host-capacity requirement. Extend the timing record and report compatibility path. Include a bounded freshness rule, non-identifying host discriminator and explicit unknown treatment for old records. Document the existing CI and exception policy.
   Tests: small (matching, legacy records, lineage, failure, stale and dirty facts). Medium (isolated timing history on two hosts, no execution side effects). Check: scripts/lib/testing_runs_test.py, scripts/lib/testing_report_test.py, scripts/nogg-test-report.test.sh
 
