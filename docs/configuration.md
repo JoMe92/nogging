@@ -47,6 +47,7 @@ behind them.
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `session_agent` | string | `claude` | Agent a launch uses when you pass no `--agent`. |
+| `session_limits` | object | absent (no ceiling) | Most sessions of one agent that may run at once for this project on this host. See [the block below](#session_limits). |
 | `pi_extensions` | array of strings | `[]` | Names of the optional Nogging Pi extensions under `.pi/nogging/extensions/` that every `session launch --agent pi` loads, after the guard and in this order, for example `["glm-usage"]`. A name must be kebab-case, unique and have an `index.ts` in the launch working directory; otherwise the launch refuses before any side effect, naming the key and the value, and `validate` and `doctor` report a FAIL. The session record stores the loaded names and the launch output prints `pi-extensions=<names>`. An empty or absent list changes nothing, and other agents ignore the key. `init` scaffolds `[]` and `update` keeps your value. See [Pi extensions](pi-extensions.md) and [Using Nogging with Pi](using-with-pi.md). |
 | `pi_specialists.timeout_seconds` | integer | `1800` | Wall time in seconds of one in-process Pi specialist, a child Pi process the `specialist` tool of `.pi/extensions/nogging-specialists.ts` runs. When it runs out, the child's process group gets SIGTERM, then SIGKILL after 5 seconds, and the tool reports the timeout with the child's usage so far. A whole number from 1 to 86400; any other value, or none, means 1800. The extension reads the key from the configuration of the checkout that launched the session. Other agents ignore it. See [Using Nogging with Pi](using-with-pi.md#specialists). |
 | `session_backend` | string | `tmux` | Terminal backend for launches without `--backend`: `tmux` or `herdr` (experimental). The `--backend` flag wins over this key. See [Using Nogging with herdr](using-with-herdr.md). |
@@ -184,6 +185,39 @@ Unknown keys and out-of-range or mistyped values refuse every launch until
 they are fixed. The semantics are in
 [Running work in sessions](running-work-in-sessions.md) and
 [Usage limits](usage-limits.md).
+
+### `session_limits`
+
+An optional object. Without it, or without an agent in `max_sessions`, no
+launch is limited by a session count:
+
+```json
+"session_limits": {
+  "max_sessions": {"claude": 3, "codex": 2},
+  "exclude_roles": ["orchestrator"]
+}
+```
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `max_sessions` | object | `{}` | Ceiling per agent (`claude`, `codex`, `antigravity`, `pi`): a whole number from 1 to 64. An agent without an entry is not limited. |
+| `exclude_roles` | array of strings | `["orchestrator"]` | Roles a ceiling does not count or refuse: any of `lead`, `specialist`, `planning`, `orchestrator`, `loop`. |
+
+A ceiling counts this project's managed sessions of that agent on this host:
+active records whose backend session is live or cannot be checked, plus
+launches already admitted and still starting. It is not an account-wide quota
+and knows nothing about other hosts, other projects or provider limits; the
+[usage gate](#usage_gate) and the test slots of [`testing`](#testing) stay
+separate. At the ceiling, `session launch` exits 1 with
+`session limit: <n> of <cap> <agent> session(s) in use`. It does not choose
+another agent, wait or queue, and `--ignore-usage-gate` does not bypass it.
+Lowering a ceiling only refuses new launches; running sessions are never
+stopped to meet it. `doctor` and `session list` show each count and ceiling.
+
+Unknown keys and out-of-range or mistyped values refuse every launch until
+they are fixed, and `doctor` reports a FAIL. To remove the limit, delete the
+block. [Running work in sessions](running-work-in-sessions.md#session-ceilings)
+describes counting and recovery.
 
 ### `session_dispatch`
 
