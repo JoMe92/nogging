@@ -356,6 +356,36 @@ the reap and the cleanup in one step.
   with `tmux -L nogging attach -t <name>` and killed with `tmux -L nogging
   kill-session -t <name>`.
 
+## A Lead launch refused: the Bead already has a writer
+
+A Bead has one live writer per host. `session launch --role lead --bead <id>` refuses before it
+writes a record or starts a backend session when another Lead record holds that Bead in an active
+state (`starting`, `running`, `idle`) and its backend session is live:
+
+```text
+Bead SPEC-abc already has a live writer: session sf-lead-spec-abc-… holds it; stop it first with `scripts/nogg session stop sf-lead-spec-abc-…`; launch refused
+```
+
+A record holds a Bead when it was launched for it, or when `session kickoff --change` authorized
+its whole change and it has not yet signalled `done`; then it holds that change's other open Beads
+too. A specialist launched for the Bead is not a second Lead and is not refused.
+
+- **The holder is still working.** Leave it, or steer it with `session send`. To move the Bead to
+  another runtime, let the holder finish its step, then `session stop <name>` and launch the new
+  Lead; the new Lead starts from the brief (`nogg bead context <id>`).
+- **The holder is gone but its record says running.** The backend session vanished without a final
+  state. A record whose liveness cannot be read refuses too, naming `session reap`: run
+  `scripts/nogg session reap` (it marks a vanished record `failed`), then launch again. A stopped
+  or failed record never blocks.
+- **`multi_machine` is on and the Bead is assigned to a session this host has no record of.** That
+  session may be live on another machine, so the launch is refused naming the assignee. Stop it
+  there; if it has already ended, clear or change the Bead's assignee (`bd update <id> --assignee
+  <name>`) before launching here. An assignee that is not shaped like a session name (`sf-…`,
+  `nogg-…`) is a person and does not block.
+
+The refusal reads only the session records and the Bead; Beads stays the store of ownership. The
+dispatcher does not call `session launch`, so it is not affected.
+
 ## Tmux server born in a sandbox
 
 If a shared tmux server was started inside an OpenSpec execution sandbox (for

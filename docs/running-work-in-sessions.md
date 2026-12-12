@@ -203,6 +203,23 @@ starts.
 Codex reads any credential it needs from its own `~/.codex/auth.json` — no
 token is ever passed on the command line, exactly as for Claude.
 
+### Switching a Bead to another runtime
+
+A Bead can move between Pi, Codex and Claude Code mid-task. No transcript moves: the old Lead
+writes a hand-off into the Bead, stops, and the new Lead starts from the brief.
+
+```bash
+./scripts/nogg bead handoff SPEC-xxx --next "finish the parser"   # by the old Lead, or you
+./scripts/nogg session stop <old-session-name>
+./scripts/nogg session launch --role lead --agent codex --bead SPEC-xxx
+```
+
+The hand-off note names the owner, the branch and head, the open criteria, the evidence, the
+failed attempts and the next step; the new session's brief shows it in its *Progress* and *Next
+step* sections. A launch while the old session still lives is refused (one writer per Bead), and
+`nogg bead checks SPEC-xxx` flags a commit the old Lead makes on its branch after the hand-off as a
+late commit. Details: [Work context](work-context.md#switching-runtimes).
+
 ## Choosing the model
 
 With no model setting a session runs on the runtime's own default. To pick one:
@@ -593,6 +610,12 @@ git worktree add ../nogg-cmd feat/planning-and-discovery-commands
 ```
 
 Otherwise: **one session at a time against the repo root.**
+
+Parallel sessions never share a Bead: a second `session launch --role lead --bead <id>` is
+refused while another Lead holds that Bead and its backend session is live, naming the holder and
+`session stop <name>`. A stopped or failed holder does not block. With `multi_machine` on, a Bead
+assigned to a session this host has no record of is refused too. The refusal and its way out are in
+[Failure recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer).
 
 ## The always-on Orchestration Agent
 
