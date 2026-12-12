@@ -19,12 +19,15 @@
 //   GET  /api/v1/planner/drafts/<id>              one draft
 //   POST /api/v1/planner/drafts/<id>/rename       {title, version}
 //   POST /api/v1/planner/drafts/<id>/archive      {archived, version}
+//   …/drafts/<id>/conversation, resolve, fork, export, deletion, delete and …/retention:
+//   the conversation and its lifetime (TASK-NCW-009, planner/conversation-route.js)
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
 import { secretsFor } from './actions.js';
 import { OPAQUE_ID, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
+import * as conversation from '../planner/conversation-route.js';
 
 export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
@@ -64,11 +67,11 @@ export function plannerRoute(pathname) {
   if (m) return { kind: 'revoke', id: m[1] };
   m = /^drafts\/([0-9a-f]{32})(?:\/(rename|archive))?$/.exec(rest);
   if (m) return { kind: m[2] ? m[2] : 'draft', id: m[1] };
-  return null;
+  return conversation.conversationRoute(rest);
 }
 
-const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive']);
-const GETS = new Set(['owner', 'devices', 'drafts', 'draft']);
+const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', ...conversation.POSTS]);
+const GETS = new Set(['owner', 'devices', 'drafts', 'draft', ...conversation.GETS]);
 
 function bodyOf(ctx) {
   if (!ctx.body || ctx.body.length === 0) return {};
@@ -159,6 +162,11 @@ export default {
 
       // Everything below belongs to an owner.
       if (!identity) return refuse(403, 'owner_required', 'enrol this device or pair it with a code from an enrolled device first');
+      const chats = conversation.conversationsFor(ctx, state, drafts);
+      conversation.sweepWhenDue(ctx, chats, identity.owner);
+      if (conversation.conversationRoute(ctx.pathname.slice(PREFIX.length))) {
+        return conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats });
+      }
       switch (kind) {
         case 'pair-code': {
           const stop = limited('pairCode', identity.owner, 'too many pairing codes');
