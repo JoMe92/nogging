@@ -13,6 +13,28 @@
         "target": {
           "kind": "console",
           "href": "#/session/sf-lead-spec-ab12-20261211t090000-1a2b"
+        },
+        "group": "decision",
+        "source": "sessions",
+        "risk": "high",
+        "instance": "2026-12-11T09:00:00Z",
+        "observation": "2026-12-11T10:30:00Z",
+        "impact": "The worker is stopped until someone answers, so its Bead does not advance.",
+        "explanation": "The session's last output asks for input that only a person can give.",
+        "recommendation": "Open the session, read the question and answer it there.",
+        "affected": [
+          {
+            "label": "SPEC-ab12",
+            "href": "#/ticket/SPEC-ab12"
+          }
+        ],
+        "resolution": {
+          "label": "Open the session",
+          "target": {
+            "kind": "console",
+            "href": "#/session/sf-lead-spec-ab12-20261211t090000-1a2b"
+          },
+          "instruction": null
         }
       },
       {
@@ -25,6 +47,28 @@
         "target": {
           "kind": "pull_request",
           "href": "https://github.com/example-org/example-repo/pull/123"
+        },
+        "group": "problem",
+        "source": "ci",
+        "risk": "high",
+        "instance": null,
+        "observation": "2026-12-11T09:40:00Z",
+        "impact": "The pull request cannot merge while its checks fail.",
+        "explanation": "A check of the pull request failed.",
+        "recommendation": "Read the failing check, then have the Lead repair it in its own worktree.",
+        "affected": [
+          {
+            "label": "SPEC-ab12",
+            "href": "#/ticket/SPEC-ab12"
+          }
+        ],
+        "resolution": {
+          "label": "Open delivery",
+          "target": {
+            "kind": "console",
+            "href": "#/cockpit/delivery"
+          },
+          "instruction": null
         }
       },
       {
@@ -37,6 +81,28 @@
         "target": {
           "kind": "console",
           "href": "#/ticket/SPEC-cd34"
+        },
+        "group": "decision",
+        "source": "tickets",
+        "risk": "medium",
+        "instance": null,
+        "observation": "2026-12-10T16:00:00Z",
+        "impact": "Planned work does not start until a person releases it.",
+        "explanation": "The planner finished a plan and nothing is released yet.",
+        "recommendation": "Review the plan, then release it or ask the planner to change it.",
+        "affected": [
+          {
+            "label": "SPEC-cd34",
+            "href": "#/ticket/SPEC-cd34"
+          }
+        ],
+        "resolution": {
+          "label": "Open the ticket",
+          "target": {
+            "kind": "console",
+            "href": "#/ticket/SPEC-cd34"
+          },
+          "instruction": null
         }
       },
       {
@@ -49,6 +115,28 @@
         "target": {
           "kind": "console",
           "href": "#/ticket/SPEC-ef56"
+        },
+        "group": "watch",
+        "source": "beads",
+        "risk": "low",
+        "instance": null,
+        "observation": "2026-12-09T08:00:00Z",
+        "impact": "The task waits, and so does any task that depends on it.",
+        "explanation": "The Bead is marked blocked.",
+        "recommendation": "Open the ticket to see what blocks it; nothing is needed from you unless it names a decision.",
+        "affected": [
+          {
+            "label": "SPEC-ef56",
+            "href": "#/ticket/SPEC-ef56"
+          }
+        ],
+        "resolution": {
+          "label": "Open the ticket",
+          "target": {
+            "kind": "console",
+            "href": "#/ticket/SPEC-ef56"
+          },
+          "instruction": null
         }
       },
       {
@@ -61,6 +149,20 @@
         "target": {
           "kind": "console",
           "href": "#/cockpit"
+        },
+        "group": "problem",
+        "source": "sync",
+        "risk": "medium",
+        "instance": null,
+        "observation": "4/19",
+        "impact": "New work starts from a base that differs from origin/develop, and a push may need a force.",
+        "explanation": "Local develop has commits that origin lacks and lacks commits that origin has.",
+        "recommendation": "On the host run ./scripts/nogg doctor and follow it. Do not reset develop by hand.",
+        "affected": [],
+        "resolution": {
+          "label": "Operator instruction",
+          "target": null,
+          "instruction": "./scripts/nogg doctor"
         }
       }
     ],

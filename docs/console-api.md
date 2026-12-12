@@ -343,7 +343,17 @@ the navigation shows. An item has:
 - `ref`: what it is about (a session name, a Bead id, a report file, `develop`);
 - `since`: when its fact began, or `null` when that is unknown (those sort last);
 - `title` and `detail`: plain text, `detail` or `null`;
-- `target`: `{"kind": "console", "href": "#/..."}`, a Console address.
+- `target`: `{"kind": "console", "href": "#/..."}`, a Console address;
+- for the Inbox (console-product-workspace TASK-NCW-023), derived from the kind and never stored:
+  `group` (`decision`, `review`, `problem` or `watch`), `source` (the section it came from), `risk`
+  (`high`, `medium` or `low`), `impact`, `explanation` and `recommendation` (plain text),
+  `affected` (`[{"label", "href"}]`: the ticket or Bead the report is about), `resolution`
+  (`{"label", "target", "instruction"}`: a Console page, or, where only the operator can fix it, an
+  instruction such as `./scripts/nogg doctor` with a `null` target), `instance` (the worker's start time,
+  or `null`) and `observation` (the evidence the report rests on). One report is kept per `kind`,
+  `ref`, `instance` and `observation`; a later observation of the same object is a report of its own. A
+  blocked session whose reason names a credential, token or login is a `problem`, never a decision, and
+  its resolution is an instruction: no credential is typed into the Console.
 
 `sections` has one entry per source (`sessions`, `tickets`, `beads`, `acceptance`, `sync`, `ci`), either
 `{"state": "ok"}` or `{"state": "unavailable", "error": "<code>"}` with `beads_unavailable`,
