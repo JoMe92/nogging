@@ -14759,7 +14759,13 @@ def orchestrator_liveness():
     lock = classify_orchestrator_lock()
     owner = None
     name = orchestrator_session_name()
-    if tmux_has_session(name, "tmux"):
+    substrate = session_backend("tmux")
+    try:                               # a failed query is no proof the session is gone
+        present = substrate.exists(name)
+        gone = not present and substrate.proves_gone(name)
+    except OSError:
+        present = gone = False
+    if present:
         rec_path = orchestrator_sessions_dir() / f"{name}.json"
         try:
             rec = json.loads(rec_path.read_text())
@@ -14767,7 +14773,9 @@ def orchestrator_liveness():
             rec = None
         owner = (rec.get("agent") or "unknown") if isinstance(rec, dict) and rec.get(
             "role") == "orchestrator" else "unknown"
-    return module.Liveness(unit=unit if unit in module.UNIT_LIVE + module.UNIT_DOWN else (unit or "unknown"),
+    elif not gone:
+        owner = "unobservable"
+    return module.Liveness(unit=unit if unit in module.UNIT_LIVE + module.UNIT_DOWN else "unknown",
                            lock=lock.state, lock_stale=lock.stale, owner=owner)
 @contextmanager
 def _orchestrator_start_lock():
@@ -14784,7 +14792,11 @@ def orchestrator_unit_install_step():
     """The systemctl step that installs or re-enables the rendered unit, or None
     when it is enabled; refuses, before any change, when it cannot be enabled."""
     unit = orchestrator_unit()
-    enabled = _systemctl("is-enabled", unit).stdout.strip()
+    res = _systemctl("is-enabled", unit)
+    enabled = res.stdout.strip()
+    if not enabled and res.returncode and res.stderr.strip():
+        raise RuntimeError(f"systemctl --user cannot answer for {unit} ({res.stderr.strip()}); nothing "
+                           f"was changed. The orchestrator needs a reachable systemd user manager")
     if enabled in ("enabled", "enabled-runtime"):
         return None
     if enabled in ("masked", "masked-runtime"):
@@ -14813,9 +14825,10 @@ def orchestrator_start(agent=None, control=None):
     except module.Refused as exc:
         raise RuntimeError(str(exc)) from None
     orchestrator_preflight(selection)
-    install = orchestrator_unit_install_step()
+    orchestrator_unit_install_step()   # refuses an unusable unit before the lock
     unit, name = orchestrator_unit(), orchestrator_session_name()
     with _orchestrator_start_lock():
+        install = orchestrator_unit_install_step()
         state, saved_now = orchestrator_saved_state()
         if saved_now != saved:
             raise RuntimeError("the saved orchestrator selection changed during this start; nothing "
@@ -14826,6 +14839,14 @@ def orchestrator_start(agent=None, control=None):
         except module.Refused as exc:
             raise RuntimeError(str(exc)) from None
         if decision == "already":
+            if install:                # running but not enabled: it would not come back
+                for step in (install, ["daemon-reload"]):
+                    res = _systemctl(*step)
+                    if res.returncode:
+                        raise RuntimeError(f"`systemctl --user {' '.join(step)}` failed: "
+                                           f"{res.stderr.strip() or res.stdout.strip()}")
+                print(f"orchestrator: {selection} is already running ({unit}); re-enabled the unit")
+                return
             print(f"orchestrator: {selection} is already running ({unit}); nothing was changed")
             return
         refusal = module.launch_refusal(selection)
@@ -15005,6 +15026,12 @@ def orchestrator_restart(supervisor_only=False):
                            "(terminating the session would abort before restart completes); "
                            "run 'scripts/nogg orchestrator restart' from an external shell")
     unit = orchestrator_unit()
+    # The supervisor that comes back reads the canonical selection: refuse a state or
+    # selection it would refuse, before the working one is stopped.
+    selection = orchestrator_selection()
+    refusal = orchestrator_selection_module().launch_refusal(selection)
+    if refusal:
+        raise RuntimeError(f"orchestrator restart: {refusal}")
     if supervisor_only:
         res = _systemctl("restart", unit)
         if res.returncode:
@@ -15013,7 +15040,7 @@ def orchestrator_restart(supervisor_only=False):
         print(f"orchestrator: restarted ({unit})")
         return
     # A full restart cold-starts the runtime: preflight it before anything stops.
-    orchestrator_preflight(orchestrator_selection())
+    orchestrator_preflight(selection)
     _systemctl("stop", unit)
     terminate_orchestrator_session("restarted by operator")
     res = _systemctl("start", unit)

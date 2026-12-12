@@ -1205,10 +1205,13 @@ the main checkout, also when you run the command from a linked worktree. Repeati
 start of the running selection changes nothing.
 
 It refuses before anything changes when the runtime, its sign-in or Happier is missing,
-the pair is unsupported (Claude/happier), the exact repository and its hooks are not
-trusted by the runtime you prepared yourself, the state file is corrupt or of another
-version, or another orchestrator may still be live (stop it first). It never logs in,
-trusts a folder, enables lingering or writes a user-global file. This version launches
+the pair is unsupported (Claude/happier), the state file is corrupt or of another
+version, another orchestrator may still be live (stop it first), or trust is missing:
+Codex needs your own prior trust of exactly this repository and of every hook handler
+it loads, and Claude refuses a repository whose trust dialog it records as not
+accepted. It never logs in, trusts a folder, enables lingering or writes a user-global
+file. If a `systemctl` step fails after the checks, the selection stays recorded and
+the message names the step; fix it and run the command again. This version launches
 Claude/native only; Codex selections are checked and refused until the Codex
 supervisor is installed.
 

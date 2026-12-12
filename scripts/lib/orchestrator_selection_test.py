@@ -151,6 +151,13 @@ class TrustTest(unittest.TestCase):
         # A sibling sharing the prefix is not an ancestor.
         self.assertEqual(o.codex_trust(codex_config([("/srv/work/re", "trusted")]), REPO).status, "missing")
 
+    def test_unreadable_toml_on_old_python_names_the_python_remedy(self):
+        trust = o.Trust("unknown", "cannot be read", "run scripts/nogg with Python 3.11 or newer")
+        facts = o.Facts(REPO, {"codex": True}, trust, codex_auth=True)
+        problem = o.prerequisite_problems(CODEX_NATIVE, facts)[0]
+        self.assertIn("Python 3.11", problem)
+        self.assertNotIn("run `codex`", problem)
+
     def test_codex_missing_or_unreadable_configuration_is_not_trust(self):
         self.assertEqual(o.codex_trust(None, REPO).status, "missing")
         self.assertEqual(o.codex_trust("[projects\nbroken", REPO).status, "unknown")
@@ -161,8 +168,10 @@ class TrustTest(unittest.TestCase):
         trust = o.codex_trust(config, REPO, [(HOOKS_PATH, HOOKS)])
         self.assertEqual(trust.status, "missing")
         self.assertIn("pre_compact:0:0", trust.detail)
-        self.assertEqual(o.codex_trust(config + '\n[hooks.state."x"]\nenabled = false\n', REPO,
-                                       [(HOOKS_PATH, HOOKS)]).status, "missing")
+        other = "/srv/other/.codex/hooks.json:pre_compact:0:0"
+        self.assertEqual(o.codex_trust(codex_config([(REPO, "trusted")], ALL_HOOKS[:2] + [other]), REPO,
+                                       [(HOOKS_PATH, HOOKS)]).status, "missing",
+                         "another repository's trusted hook does not count")
 
     def test_a_disabled_hook_trust_is_not_trust(self):
         config = codex_config([(REPO, "trusted")], ALL_HOOKS).replace(
@@ -239,7 +248,8 @@ class StartDecisionTest(unittest.TestCase):
         for live in (o.Liveness("active", "held_verified", False, "claude"),
                      o.Liveness("inactive", "held_unverifiable", False, None),
                      o.Liveness("unknown", "free", False, None),
-                     o.Liveness("inactive", "free", False, "unknown")):
+                     o.Liveness("inactive", "free", False, "unknown"),
+                     o.Liveness("inactive", "free", False, "unobservable")):
             with self.assertRaises(o.Refused) as caught:
                 self.decide(CODEX_HAPPIER, CLAUDE, live)
             text = str(caught.exception)
@@ -251,6 +261,8 @@ class StartDecisionTest(unittest.TestCase):
             self.decide(CLAUDE, CLAUDE, o.Liveness("inactive", "held_verified", False, "claude"))
         with self.assertRaises(o.Refused):
             self.decide(CLAUDE, CLAUDE, o.Liveness("active", "held_verified", False, "unknown"))
+        with self.assertRaises(o.Refused):
+            self.decide(CLAUDE, CLAUDE, o.Liveness("active", "held_verified", False, "unobservable"))
 
 
 if __name__ == "__main__":

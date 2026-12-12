@@ -209,9 +209,11 @@ def write_state(path: Path, state: dict) -> None:
 @dataclass(frozen=True)
 class Trust:
     """What the configuration says about one runtime's trust of the repository.
-    status: trusted | untrusted | ancestor-only | missing | unknown."""
+    status: trusted | untrusted | ancestor-only | missing | unknown. `remedy`, when
+    set, replaces the usual "prepare the trust yourself" instruction."""
     status: str
     detail: str
+    remedy: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -296,7 +298,8 @@ def codex_trust(config_toml: str | None, repo: str, hook_files=(),
         return Trust("missing", f"{source} does not exist")
     data, problem = _parse_toml(config_toml)
     if problem:
-        return Trust("unknown", f"{source} {problem}")
+        return Trust("unknown", f"{source} {problem}",
+                     "run scripts/nogg with Python 3.11 or newer" if "tomllib" in problem else None)
     projects = data.get("projects")
     projects = projects if isinstance(projects, dict) else {}
     entry = projects.get(repo)
@@ -357,7 +360,9 @@ def prerequisite_problems(selection: Selection, facts: Facts) -> list[str]:
     if not facts.on_path.get(selection.agent):
         problems.append(f"the `{selection.agent}` CLI is not on PATH: install it and sign in yourself")
     if selection.agent == "codex" and not facts.codex_auth:
-        problems.append("Codex is not signed in (no auth.json in its CODEX_HOME): run `codex login` yourself")
+        problems.append("Codex has no file-stored sign-in (no auth.json in its CODEX_HOME; a sign-in kept "
+                        "only in the OS keyring cannot be observed here): run `codex login` yourself with "
+                        "the file credential store")
     if selection.control == "happier":
         if not facts.on_path.get("happier"):
             problems.append("the `happier` CLI is not on PATH: install Happier yourself, "
@@ -366,7 +371,10 @@ def prerequisite_problems(selection: Selection, facts: Facts) -> list[str]:
             problems.append("Happier is not signed in (no access key for its active server): run "
                             "`happier auth login` yourself, or choose --control native")
     if trust_blocks(selection, facts.trust):
-        if selection.agent == "codex":
+        if facts.trust.remedy:
+            problems.append(f"{selection.agent} trust for {facts.repo} is {facts.trust.status}: "
+                            f"{facts.trust.detail}; {facts.trust.remedy}")
+        elif selection.agent == "codex":
             problems.append(
                 f"Codex trust for {facts.repo} is {facts.trust.status}: {facts.trust.detail}. Prepare "
                 f"it yourself before an unattended start: run `codex` in {facts.repo}, trust the folder "
@@ -385,8 +393,9 @@ def prerequisite_problems(selection: Selection, facts: Facts) -> list[str]:
 @dataclass(frozen=True)
 class Liveness:
     """unit: `systemctl --user is-active` (or `unknown`); lock: the canonical lock's
-    classified state and whether it is stale; owner: None with no singleton tmux
-    session, `unknown` for one without a record, else the agent its record names."""
+    classified state and whether it is stale; owner: None when tmux proves there is no
+    singleton session, `unobservable` when tmux could not say, `unknown` for a session
+    without a record, else the agent its record names."""
     unit: str
     lock: str
     lock_stale: bool
@@ -398,12 +407,14 @@ def live_reasons(live: Liveness, unit_name: str, session_name: str) -> list[str]
     if live.unit in UNIT_LIVE:
         reasons.append(f"the service {unit_name} is {live.unit}")
     elif live.unit not in UNIT_DOWN:
-        reasons.append(f"the state of the service {unit_name} is unknown ({live.unit})")
+        reasons.append(f"the state of the service {unit_name} could not be read")
     if live.lock not in LOCK_FREE and not live.lock_stale:
         reasons.append(f"the orchestrator lock is held ({live.lock})")
     if live.owner == "unknown":
         reasons.append(f"the tmux session {session_name} exists without an orchestrator record "
                        f"(unknown ownership)")
+    elif live.owner == "unobservable":
+        reasons.append(f"tmux could not show whether the session {session_name} exists")
     elif live.owner:
         reasons.append(f"the tmux session {session_name} runs a {live.owner} orchestrator")
     return reasons

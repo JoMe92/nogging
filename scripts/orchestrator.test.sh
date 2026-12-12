@@ -46,7 +46,10 @@ printf '%s %s\n' "$cmd" "$*" >>"$d/calls.log"
 arg_after(){ local f="$1"; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$f" ]] && { printf '%s' "$2"; return; }; shift; done; }
 case "$cmd" in
   new-session)  touch "$d/sess-$(arg_after -s "$@")" ;;
-  has-session)  [[ -f "$d/sess-$(arg_after -t "$@")" ]] ;;
+  has-session)
+    if [[ -n "${TMUX_STUB_UNREACHABLE:-}" ]]; then echo "error connecting to the server (Permission denied)" >&2; exit 1; fi
+    n="$(arg_after -t "$@")"
+    [[ -f "$d/sess-$n" ]] || { echo "can't find session: $n" >&2; exit 1; } ;;
   list-sessions) for f in "$d"/sess-*; do [[ -e "$f" ]] || continue; echo "${f##*/sess-}"; done ;;
   kill-session)
     n="$(arg_after -t "$@")"
@@ -113,6 +116,7 @@ done
 
 cat >"$work/bin/loginctl" <<'STUB'
 #!/usr/bin/env bash
+printf 'loginctl %s\n' "$*" >>"${LOGINCTL_CALLS:-/dev/null}"
 echo "Linger=${LINGER_STATE:-no}"
 STUB
 
@@ -326,6 +330,7 @@ start_root() {
   unit="nogg-orchestrator-$1.service"
 }
 : >"$RUNTIME_CALLS"
+export LOGINCTL_CALLS="$work/loginctl-calls.log"
 
 # --- Legacy installation starts Claude --------------------------------------
 start_root legacy; baseline
@@ -343,13 +348,22 @@ grep -qxF -- "--user enable $root/systemd/$unit" "$SYSTEMCTL_STATE_DIR/calls.log
   && echo "ok   - legacy start: spawns no agent itself (the service runs it)" \
   || { echo "FAIL - legacy start: an agent or tmux session was started directly"; fail=1; }
 check "legacy start: names lingering without enabling it" "loginctl enable-linger"
-refute "legacy start: never runs loginctl enable-linger" "Linger=yes"
+! grep -q 'enable-linger' "$LOGINCTL_CALLS" 2>/dev/null \
+  && echo "ok   - legacy start: never runs loginctl enable-linger" \
+  || { echo "FAIL - legacy start: enabled lingering"; cat "$LOGINCTL_CALLS"; fail=1; }
 calls_before="$(wc -l <"$SYSTEMCTL_STATE_DIR/calls.log")"
 "$nogg" orchestrator start --agent claude >"$out" 2>&1 || { echo "FAIL - repeat start errored"; cat "$out"; fail=1; }
 check "repeat start: the same healthy selection is idempotent" "already running"
 ! tail -n +"$((calls_before + 1))" "$SYSTEMCTL_STATE_DIR/calls.log" | grep -qE ' (enable|start|daemon-reload)' \
   && echo "ok   - repeat start: no further enable or start" \
   || { echo "FAIL - repeat start: changed the service"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+echo "disabled" >"$SYSTEMCTL_STATE_DIR/enabled"     # running, but would not come back
+"$nogg" orchestrator start >"$out" 2>&1 || { echo "FAIL - repeat start of a disabled unit errored"; cat "$out"; fail=1; }
+check "repeat start: re-enables a running but disabled unit" "re-enabled the unit"
+grep -qxF -- "--user enable $unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
+  && [[ "$(grep -c -- '--user start ' "$SYSTEMCTL_STATE_DIR/calls.log")" == "1" ]] \
+  && echo "ok   - repeat start: enables without a second start" \
+  || { echo "FAIL - repeat start: systemctl calls"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
 "$nogg" orchestrator status >"$out" 2>&1
 check "status: shows the saved selection" "selection: claude/native"
 globals_kept "legacy start"
@@ -424,8 +438,7 @@ check "live: names the live runtime" "runs a claude orchestrator"
 check "live: gives stop guidance" "scripts/nogg orchestrator stop"
 [[ "$(sha256sum <"$state")" == "$state_bytes" \
    && "$(sha256sum <"$root/.nogging/state/sessions/nogg-orchestrator-live.json")" == "$record_bytes" \
-   && -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-live" \
-   && "$(wc -l <"$SYSTEMCTL_STATE_DIR/calls.log")" -le "$((calls_before + 2))" ]] \
+   && -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-live" ]] \
   && ! tail -n +"$((calls_before + 1))" "$SYSTEMCTL_STATE_DIR/calls.log" | grep -qE ' (enable|start|stop|disable|daemon-reload)' \
   && echo "ok   - live: no selection, checkpoint, record, process or service changed" \
   || { echo "FAIL - live: something changed"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
@@ -488,6 +501,73 @@ for _ in $(seq 1 100); do [[ -f "$work/first.rc" ]] && break; sleep 0.1; done
 [[ "$(grep -c -- '--user start ' "$SYSTEMCTL_STATE_DIR/calls.log")" == "1" ]] \
   && echo "ok   - concurrent: the service was started once" \
   || { echo "FAIL - concurrent: start calls"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+
+# --- Codex hook trust is read from the exact hooks.json paths --------------
+start_root hooks
+mkdir -p "$root/.codex" && cp "$repo_root/.codex/hooks.json" "$root/.codex/hooks.json"
+trust_codex "$root"; baseline
+"$nogg" orchestrator start --agent codex --control native >"$out" 2>&1 && { echo "FAIL - hooks: started"; fail=1; }
+check "hooks: an untrusted repository hook handler refuses" "hook handler(s): $root/.codex/hooks.json:"
+globals_kept "hooks, untrusted"
+python3 -c '
+import json, re, sys
+path = sys.argv[1]
+for event, groups in json.load(open(path))["hooks"].items():
+    for g, group in enumerate(groups):
+        for h, _ in enumerate(group["hooks"]):
+            key = f"{path}:{re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()}:{g}:{h}"
+            print(f"\n[hooks.state.\"{key}\"]\ntrusted_hash = \"sha256:00\"")
+' "$root/.codex/hooks.json" >>"$CODEX_HOME/config.toml"
+baseline
+"$nogg" orchestrator start --agent codex --control native >"$out" 2>&1 && { echo "FAIL - hooks: started"; fail=1; }
+check "hooks: every handler trusted passes the trust preflight" "cannot launch a codex/native orchestrator yet"
+refute "hooks: no trust problem remains" "Codex trust for"
+globals_kept "hooks, trusted"
+[[ ! -e "$state" ]] && echo "ok   - hooks: no selection recorded" || { echo "FAIL - hooks: state written"; fail=1; }
+
+# --- A unit that cannot be enabled, or unobservable tmux, refuses first ----
+start_root unitless
+rm "$root/systemd/nogg-orchestrator-unitless.service"
+"$nogg" orchestrator start >"$out" 2>&1 && { echo "FAIL - unitless: started"; fail=1; }
+check "unitless: names the missing rendered unit" "neither installed nor rendered"
+echo "masked" >"$SYSTEMCTL_STATE_DIR/enabled"
+"$nogg" orchestrator start >"$out" 2>&1 && { echo "FAIL - masked: started"; fail=1; }
+check "masked: leaves unmasking to the operator" "systemctl --user unmask $unit"
+echo "disabled" >"$SYSTEMCTL_STATE_DIR/enabled"
+TMUX_STUB_UNREACHABLE=1 "$nogg" orchestrator start >"$out" 2>&1 && { echo "FAIL - unobservable tmux: started"; fail=1; }
+check "unobservable tmux: is no proof the session is gone" "tmux could not show whether the session"
+[[ ! -e "$state" ]] && ! grep -qE ' (enable|daemon-reload|start)( |$)' "$SYSTEMCTL_STATE_DIR/calls.log" \
+  && echo "ok   - unitless, masked, unobservable: nothing recorded or started" \
+  || { echo "FAIL - unitless, masked, unobservable: changed something"; fail=1; }
+
+# --- A full restart refuses missing trust before anything stops ------------
+start_root restarttrust
+name="nogg-orchestrator-restarttrust"
+printf '{"projects": {"%s": {"hasTrustDialogAccepted": false}}}\n' "$root" >"$home/.claude.json"
+echo "enabled" >"$SYSTEMCTL_STATE_DIR/enabled"; echo "active" >"$SYSTEMCTL_STATE_DIR/active"
+touch "$TMUX_STUB_DIR/sess-$name"
+"$nogg" orchestrator restart >"$out" 2>&1 && { echo "FAIL - restart trust: restarted"; fail=1; }
+check "restart trust: names the Claude trust dialog" "not a trusted Claude workspace"
+! grep -qE ' (stop|start|restart)( |$)' "$SYSTEMCTL_STATE_DIR/calls.log" 2>/dev/null \
+  && [[ -f "$TMUX_STUB_DIR/sess-$name" ]] \
+  && echo "ok   - restart trust: the running orchestrator was not stopped" \
+  || { echo "FAIL - restart trust: something stopped"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+
+# --- Adoption of the live session checks no trust ---------------------------
+( set +e; "$nogg" orchestrator run >"$work/adopt.out" 2>&1; echo "$?" >"$work/adopt.rc" ) &
+for _ in $(seq 1 100); do
+  # the adopted record is written only after adoption, so the session may end then
+  [[ -f "$root/.nogging/state/sessions/$name.json" || -f "$work/adopt.rc" ]] && break; sleep 0.1
+done
+rm -f "$TMUX_STUB_DIR/sess-$name"     # the session ends
+for _ in $(seq 1 100); do [[ -f "$work/adopt.rc" ]] && break; sleep 0.1; done
+grep -qF "adopting the live session $name" "$work/adopt.out" \
+  && echo "ok   - adopt: a live session is adopted although Claude trust is refused" \
+  || { echo "FAIL - adopt: not adopted"; cat "$work/adopt.out"; fail=1; }
+[[ "$(cat "$work/adopt.rc" 2>/dev/null)" == "1" ]] && ! grep -q '^new-session' "$TMUX_STUB_DIR/calls.log" \
+  && echo "ok   - adopt: supervised to the end without a new session" \
+  || { echo "FAIL - adopt: rc $(cat "$work/adopt.rc" 2>/dev/null)"; cat "$work/adopt.out"; fail=1; }
+rm "$home/.claude.json"
 
 # --- Lifecycle from a linked checkout targets the main checkout -------------
 start_root linkmain
