@@ -1,0 +1,21 @@
+/* The Inbox: layout only. Panel, chip, notice, button, select and the states are the shared
+   components (css/components.css). A report is one card that reads top to bottom on a phone. */
+
+.inbox { display: grid; gap: var(--space-4); }
+.inbox-summary { margin: 0; color: var(--text-2); }
+.inbox-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.inbox-report { display: grid; gap: var(--space-2); padding: var(--space-3); overflow-wrap: anywhere; }
+.inbox-report-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.inbox-report-title { margin: 0; font-size: var(--type-3); }
+.inbox-facts { display: grid; gap: var(--space-2); margin: 0; }
+.inbox-facts dt { color: var(--text-2); font-size: var(--type-2); }
+.inbox-facts dd { margin: 0; }
+.inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.inbox-defer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.inbox-note { margin: 0; color: var(--text-2); font-size: var(--type-2); }
+.inbox-instruction { display: inline-block; padding: var(--space-1) var(--space-2); }
+.inbox-history { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.inbox-history-item { display: grid; gap: var(--space-1); }
+@media (min-width: 768px) {
+  .inbox-facts { grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-3); }
+}
