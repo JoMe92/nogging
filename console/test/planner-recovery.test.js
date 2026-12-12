@@ -440,3 +440,57 @@ test('the conversation contract: the examples and the real answers conform to th
   conforms(defs.deleted, (await laptop.post(`${base}/delete`, { confirm: preview.preview.confirm })).body, defs, 'deleted');
   conforms(defs.retention, (await laptop.get('/api/v1/planner/retention')).body, defs, 'retention');
 });
+
+// --- small: the browser client and the lifetime builders ----------------------------------------
+
+test('the browser client reads the conversation by cursor and deletes only with the preview value', async () => {
+  const { plannerClient, REFUSAL_TEXT } = await import('../web/planner-client.js');
+  const calls = [];
+  const replies = [
+    { status: 200, body: { reset: false, chat: {}, turns: [] } },
+    { status: 200, body: { token: 't'.repeat(43) } },
+    { status: 409, body: { error: { code: 'preview_stale', message: 'raw' }, preview: { confirm: 'c'.repeat(32) } } },
+  ];
+  const client = plannerClient(async (url, init = {}) => {
+    calls.push({ url, init });
+    const reply = replies.shift();
+    return { status: reply.status, json: async () => reply.body };
+  });
+  const id = 'a'.repeat(32);
+  await client.conversation(id, { since: 7 });
+  assert.equal(calls[0].url, `/api/v1/planner/drafts/${id}/conversation?since=7`);
+  const gone = await client.remove(id, 'x'.repeat(32));
+  assert.equal(calls[2].url, `/api/v1/planner/drafts/${id}/delete`);
+  assert.deepEqual(JSON.parse(calls[2].init.body), { confirm: 'x'.repeat(32) });
+  assert.equal(gone.text, REFUSAL_TEXT.preview_stale);
+  assert.equal(client.exportHref(id), `/api/v1/planner/drafts/${id}/export`);
+  for (const code of ['request_mismatch', 'turn_unknown', 'model_pinned', 'deleted', 'busy']) assert.ok(REFUSAL_TEXT[code], code);
+});
+
+test('the lifetime panel names what a deletion removes and keeps before it asks', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { lifetimeNodes, retentionNodes } = await import('../web/views/planner-lifetime.js');
+  const draft = { id: 'c'.repeat(32), title: 'Import' };
+  const seen = [];
+  const on = { preview: () => seen.push('preview'), cancel: () => seen.push('cancel'), remove: (c) => seen.push(c), retention: (d) => seen.push(d) };
+  const first = lifetimeNodes({ draft, exportHref: '/x' }, on);
+  assert.deepEqual(findAll(first, (n) => n.tag === 'button').map(textOf), ['Delete permanently…']);
+  assert.equal(find(first, (n) => n.tag === 'a').getAttribute('download'), 'planner-chat-cccccccc.json');
+  find(first, (n) => n.tag === 'button').listeners.click[0]();
+  const preview = { title: 'Import', turns: 4, attachments: 1, provider_session: 'pi', forks_kept: ['d'.repeat(32)], formal_records_kept: [], confirm: 'e'.repeat(32) };
+  const asking = lifetimeNodes({ draft, exportHref: '/x', preview }, on);
+  const text = textOf(asking);
+  assert.match(text, /Deletes 4 messages, 1 attachment, the Pi session of this chat\./);
+  assert.match(text, /Keeps 1 fork and tickets, plans and audit records made from it\./);
+  find(asking, (n) => n.tag === 'button' && textOf(n) === 'Delete permanently').listeners.click[0]();
+  find(asking, (n) => n.tag === 'button' && textOf(n) === 'Cancel').listeners.click[0]();
+  const form = find(retentionNodes({ retention: { archived_days: 45 } }, on), (n) => n.tag === 'form');
+  const options = findAll(form, (n) => n.tag === 'option');
+  assert.equal(options.length, 5, 'a value set elsewhere is shown, not lost');
+  assert.equal(options.at(-1).getAttribute('selected'), '');
+  find(form, (n) => n.tag === 'select').value = '90';
+  form.listeners.submit[0]({ preventDefault() {} });
+  find(form, (n) => n.tag === 'select').value = '';
+  form.listeners.submit[0]({ preventDefault() {} });
+  assert.deepEqual(seen, ['preview', 'e'.repeat(32), 'cancel', 90, null]);
+});

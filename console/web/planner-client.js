@@ -37,6 +37,14 @@ export const REFUSAL_TEXT = Object.freeze({
   advice_only: 'A suggestion is advice only; only you can answer.',
   already_answered: 'This question has an answer already; revise it instead.',
   bad_language: 'A language is a tag such as en, de or pt-BR.',
+  request_mismatch: 'That message was already sent with other text. Reload the chat and send it again.',
+  turn_unknown: 'The last reply was interrupted and may have finished. Resolve it before you send again.',
+  nothing_unresolved: 'That reply needs nothing more.',
+  model_pinned: 'This chat continues with the model it started with. Fork it to use another model.',
+  chat_full: 'This chat holds the most messages it can. Fork it to continue.',
+  preview_stale: 'The chat changed since the preview. Check the new preview before deleting.',
+  deleted: 'This chat was deleted permanently.',
+  busy: 'This chat is being changed on another device. Try again in a moment.',
 });
 
 /**
@@ -136,6 +144,19 @@ export function plannerClient(fetchFn) {
     /** The guided interview (TASK-NCW-011): read it, or one owner action (mode, language, ask, answer, skip, revise). */
     interview: (id) => get(`${draft(id)}/interview`),
     interviewAction: (id, action, fields) => post(`${draft(id)}/interview/${encodeURIComponent(action)}`, fields),
+    // The conversation and its lifetime (TASK-NCW-009).
+    conversation: (id, { since = null, before = null } = {}) => {
+      const query = since !== null ? `?since=${Number(since)}` : before !== null ? `?before=${Number(before)}` : '';
+      return get(`${draft(id)}/conversation${query}`);
+    },
+    resolve: (id, request, revision) => post(`${draft(id)}/resolve`, { request, revision }),
+    /** `requestId` makes a retry of the same fork return the draft it made, not a second one. */
+    fork: (id, seq, revision, requestId) => post(`${draft(id)}/fork`, { seq, revision, request_id: requestId }),
+    exportHref: (id) => `${BASE}${draft(id)}/export`,
+    deletion: (id) => get(`${draft(id)}/deletion`),
+    remove: (id, confirm) => post(`${draft(id)}/delete`, { confirm }),
+    retention: () => get('/retention'),
+    setRetention: (days) => post('/retention', { archived_days: days }),
   };
 }
 

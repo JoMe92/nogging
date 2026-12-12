@@ -1589,8 +1589,14 @@ over) and replaces whole files atomically.
 | `POST …/drafts/<id>/delete` `{"confirm"}` | `{"deleted", "formal_records_kept"}`; `409 preview_stale` |
 | `GET`/`POST /api/v1/planner/retention` `{"archived_days"}` | `{"retention": {"archived_days"}}`, `null` or 1 to 3650 |
 
+On a draft's page, **Keep, export or delete** offers **Export as JSON** and **Delete permanently…**,
+which first shows the preview in words (*Deletes 4 messages, 1 attachment, the Pi session of this
+chat. Keeps 1 fork and tickets, plans and audit records made from it.*) and deletes only on a second
+press. The draft list's **Retention** panel sets the owner's `archived_days` for every paired device.
+
 The shapes are in `schemas/console-api/v1/planner-conversation.schema.json`. The code is
-`server/planner/conversation.js` and `server/planner/conversation-route.js`.
+`server/planner/conversation.js`, `server/planner/conversation-route.js` and
+`web/views/planner-lifetime.js`.
 
 ## Security
 
