@@ -214,7 +214,7 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
     port,
     assets: loadAssets(WEB_DIR),
     sessionCheck: auth,
-    deps: { nogg, sessionsSource, live, auth, stateDir },
+    deps: { nogg, sessionsSource, live, auth, stateDir, root },
   });
   let bound;
   try {

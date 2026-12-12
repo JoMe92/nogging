@@ -19,6 +19,7 @@ import health from './health.js';
 import release from './release.js';
 import ticket from './ticket.js';
 import evidence from './evidence.js';
+import planner from './planner.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, planner, staticFiles]);

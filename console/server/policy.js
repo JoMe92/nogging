@@ -18,6 +18,8 @@ export const LIMITS = Object.freeze({
 export const LOGIN_PATH = '/api/v1/login';
 /** A named action: `/api/v1/actions/<name>`, a dotted lower-case name (console-tickets Decision 4). */
 export const ACTION_PATH = /^\/api\/v1\/actions\/[a-z]+(?:\.[a-z]+)+$/;
+/** A private planner change (console-product-workspace TASK-NCW-007): routes/planner.js names each one. */
+export const PLANNER_PATH = /^\/api\/v1\/planner\/[a-z0-9/-]{1,96}$/;
 
 export const CSP = [
   "default-src 'none'",
@@ -89,7 +91,7 @@ export function checkHostAndOrigin(headers, host) {
  */
 export function checkMethod(method, pathname, headers) {
   if (method === 'GET' || method === 'HEAD') return { ok: true };
-  const action = ACTION_PATH.test(pathname);
+  const action = ACTION_PATH.test(pathname) || PLANNER_PATH.test(pathname);
   if (method === 'POST' && (pathname === LOGIN_PATH || action)) {
     const what = action ? 'an action' : 'a login';
     if (headers.origin === undefined) {
