@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from loop_config import check_prompt, prompt_path
+from loop_config import check_prompt, prompt_path, validate_hosts
 
 class PromptTests(unittest.TestCase):
     def setUp(self):
@@ -85,6 +85,15 @@ class PromptTests(unittest.TestCase):
             self.assertRegex(message.lower(), r"token|key")
         with self.assertRaisesRegex(ValueError, "private.key"):
             check_prompt(self.prompt("-----BEGIN " + "RSA PRIVATE" + " KEY-----"))
+
+class HostCandidateTests(unittest.TestCase):
+    def test_a_candidate_is_checked_without_a_file_and_names_the_loop(self):
+        candidate = {"loops": {"a": {"host": "alpha"}, "b": {}, "c": {"enabled": False}}}
+        validate_hosts(candidate, False)
+        with self.assertRaisesRegex(ValueError, "b.*host"):
+            validate_hosts(candidate, True)
+        del candidate["loops"]["b"]
+        validate_hosts(candidate, True)
 
 if __name__ == "__main__":
     unittest.main()
