@@ -219,10 +219,7 @@ and GitHub Releases for that history.
   AGENTS.md, the agent blocks, the operating model and the Pi guidance say so. (SPEC-67nk)
 - Planned, not yet built: the Console Dashboard page replaces `nogg dashboard`; nothing in this
   release runs it.
-- Planned, not yet built: `docs-site-cache-hardening` moves the docs site build's gem and toolchain
-  caches out of fixed `/tmp` paths into the user's cache directory, refuses an unsafe cache
-  directory before any container starts and pins the Ruby image by digest; nothing in this release
-  runs it.
+- `scripts/docs-site-build` keeps its gem and toolchain caches in `${XDG_CACHE_HOME:-$HOME/.cache}/nogging/docs-site/` (mode `0700`) instead of fixed `/tmp` paths, refuses a cache directory that is a symbolic link, not yours or group- or other-writable before any container starts, and runs a Ruby image pinned by digest, refusing when `pages.github.com` reports a different Ruby version.
 - A Codex lead, planning or specialist launch under a host-access profile (`sandbox =
   "danger-full-access"`) is now refused before any side effect, and `session capabilities` answers
   `no` for it, enforced by `launch`: only `--role orchestrator` receives Codex host access, through

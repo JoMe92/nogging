@@ -68,6 +68,19 @@ a release candidate or a final release.
    widths and in both colour schemes, plus the axe accessibility scan, which
    must report no serious or critical finding.
 
+   The build keeps its gem and toolchain caches in
+   `${XDG_CACHE_HOME:-$HOME/.cache}/nogging/docs-site/`, mode `0700`, and
+   refuses (without changing anything) a cache directory or its `nogging`
+   parents that is a symbolic link, not yours, or writable by group or others;
+   remove it or fix its owner and mode, then run again. A cache an older
+   version left under `/tmp/nogging-docs-site-*` is no longer read; delete it
+   at your convenience. The Ruby image is pinned by tag and digest
+   (`ruby_pin_version` and `ruby_image` in `scripts/docs-site-build`). When
+   `pages.github.com/versions.json` reports a different Ruby version, the build
+   refuses before any pull and names both versions: set the new tag, look up
+   its digest (`docker buildx imagetools inspect ruby:<version>`), update both
+   constants and commit the change on its own.
+
 8. **Tag** the release commit with an annotated tag and push both:
 
    ```bash
