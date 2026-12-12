@@ -150,5 +150,52 @@ class TranslatorTest(unittest.TestCase):
         self.refused(self.proven(), {"type": "result", "session_id": "other"}, "session_mismatch")
 
 
+class HostTest(unittest.TestCase):
+    def test_runtime_detection(self):
+        cases = ((dict(enabled=False), "planning chat is off"), (dict(billing=None), "console.planner_claude"),
+                 (dict(claude=None), "not installed"), (dict(version=(2, 0, 9)), "too old"), (dict(rows=[]), "no Claude model"),
+                 (dict(auth=lambda: {**AUTH, "logged_in": False}), "not signed in"),
+                 (dict(auth=lambda: {**AUTH, "provider": "bedrock"}), "another provider"),
+                 (dict(auth=lambda: {**AUTH, "method": "api_key"}), "Claude plan"),
+                 (dict(billing="api_key"), "ANTHROPIC_API_KEY"))
+        for extra, reason in cases:
+            self.assertIn(reason, pc.unavailable_reason(host(**extra)), extra)
+        self.assertIsNone(pc.unavailable_reason(host()))
+        self.assertIsNone(pc.unavailable_reason(host(billing="api_key", env={"ANTHROPIC_API_KEY": "k"}, auth=None)))
+
+    def test_capabilities_disable_modes_with_reasons(self):
+        caps = pc.capabilities(host())
+        self.assertTrue(caps["available"])
+        self.assertEqual(caps["tools"], [])
+        self.assertEqual(caps["models"], [{"provider": "anthropic", "model": "claude-opus-5-5", "effort": "high", "state": "ready"}])
+        off = [m for m in caps["modes"] if not m["available"]]
+        self.assertTrue(off and all(m["reason"] for m in off))
+        self.assertIn("plan", caps["charges"])
+        self.assertFalse(pc.capabilities(host(claude=None))["available"])
+
+    def test_turn_gate(self):
+        events = []
+        self.assertEqual(pc.turn(host(caller_class="lead"), "g", 0, events.append)["code"], "not_allowed")
+        self.assertEqual(pc.turn(host(), None, 0, events.append)["code"], "not_allowed")
+        pi_grant = host(claim=lambda g: {"params": {"chat": CHAT, "provider": "zai"}})
+        self.assertEqual(pc.turn(pi_grant, "g", 0, events.append)["code"], "bad_grant")
+        logged_out = host(claim=lambda g: {"params": {"runtime": "claude"}}, auth=lambda: {})
+        self.assertEqual(pc.turn(logged_out, "g", 0, events.append)["code"], "unavailable")
+        self.assertTrue(all(e["event"] == "done" for e in events))
+
+    def test_turn_refuses_an_effort_claude_does_not_have(self):
+        read, write = os.pipe()
+        message = "hello"
+        os.write(write, b'{"message": "hello"}\n')
+        params = {"runtime": "claude", "chat": CHAT, "request": "req-00000001", "provider": "anthropic",
+                  "model": "claude-opus-5-5", "thinking": "off", "message_sha256": pp.message_digest(message)}
+        try:
+            done = pc.turn(host(claim=lambda g: {"params": params}), "g", read, lambda e: None)
+        finally:
+            os.close(read)
+            os.close(write)
+        self.assertEqual((done["code"], done["status"]), ("bad_request", "refused"))
+
+
 if __name__ == "__main__":
     unittest.main()
