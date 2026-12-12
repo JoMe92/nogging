@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Bead notes are filtered before `sync` writes tracked evidence (TASK-CCW-001,
+# GitHub #382 point 3).
+#
+# Small: `filter_note` on multiline notes, mixed safe prose, placeholders and a
+# failed redaction. Medium: a scratch `sync` whose execution-log entry keeps the
+# safe references and drops the sensitive values, a repeat that adds nothing, a
+# scanner that is missing, and checks that the source note, the command output
+# and the generated file carry no unfiltered text. Every value is synthetic.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/test-env.sh
+source "$here/lib/test-env.sh"
+source "$here/lib/test-fixture-config.sh"
+nogg="$here/nogg"
+repo_root="$(cd "$here/.." && pwd)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/codex-home" "$work/bin"
+export CODEX_HOME="$work/codex-home"
+
+fail=0
+ok() { echo "ok   - $1"; }
+bad() { echo "FAIL - $1"; fail=1; }
+
+# Synthetic sensitive values, assembled at run time so this file never holds
+# one whole: a token shape, a secret-named assignment, a private address and a
+# home path.
+tok="ghp_$(printf 'Syn%.0s' 1 2 3 4 5 6 7)Thetic0123456789"
+pw="pw-$(printf 'q7Z%.0s' 1 2 3)"
+addr="jane.doe@$(printf 'mail')box-private.de"
+home_path="/ho""me/alice/src/demo"
+
+# --- small: the filter in process -------------------------------------------
+python3 - "$nogg" "$tok" "$pw" "$addr" "$home_path" <<'PY' || bad "small: filter_note unit checks"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("nogg", sys.argv[1])
+spec = importlib.util.spec_from_loader("nogg", loader)
+nogg = importlib.util.module_from_spec(spec); sys.modules["nogg"] = nogg
+loader.exec_module(nogg)
+tok, pw, addr, home = sys.argv[2:6]
+f = nogg.filter_note
+
+def ok(label): print(f"ok   - small: {label}")
+
+# Multiline note: order and line count survive, sensitive values do not.
+note = "\n".join([
+    "progress: implemented the filter",
+    f"export GITHUB_TOKEN={tok}",
+    f'db password: "{pw}"',
+    f"asked {addr} about it",
+    f"built in {home}",
+    "commits 3f9c2a1b7d4e, 0123456789abcdef0123456789abcdef01234567",
+])
+out = f(note)
+lines = out.splitlines()
+assert len(lines) == 6 and lines[0] == "progress: implemented the filter", out
+assert tok not in out and pw not in out and addr not in out and "/home/alice" not in out, out
+assert "GITHUB_TOKEN=***REDACTED***" in lines[1], out
+assert "<private address>" in lines[3] and lines[4] == "built in ~/src/demo", out
+assert lines[5] == "commits 3f9c2a1b7d4e, 0123456789abcdef0123456789abcdef01234567", out
+ok("a multiline note keeps its order and commit SHAs and loses every sensitive value")
+
+# Mixed safe prose stays byte for byte.
+safe = ("TASK-CCW-001 [SPEC-vu08] fixed in a1b2c3d; see PR #382 and https://github.com/o/r/pull/1.\n"
+        "Fixture identity test@example.com, bot 1+app[bot]@users.noreply.github.com, "
+        "noreply@anthropic.com; Test-Integrity: none; Nogging-Writer: sync.")
+assert f(safe) == safe, f(safe)
+ok("safe prose, task and Bead IDs, URLs, example and noreply addresses are unchanged")
+
+# Placeholders in secret-named assignments are documentation, not values.
+ph = "set TOKEN=<your-token>, api_key: ${API_KEY}, password=***REDACTED*** and /home/<user>/x"
+assert f(ph) == ph, f(ph)
+ok("placeholders in secret-named assignments are kept")
+assert tok not in f(f"TOKEN=<{tok}>"), "a token shape inside angle brackets is no placeholder"
+ok("a token shape dressed as a placeholder is still removed")
+
+# Control characters and CRLF never reach the evidence.
+assert f("a\r\nb\x1b[31mc\x00") == "a\nb[31mc", repr(f("a\r\nb\x1b[31mc\x00"))
+ok("control characters are dropped and line ends normalised")
+
+# Failed redaction fails closed with a fixed reason, never the note.
+def refused(text, reason):
+    try:
+        f(text)
+    except nogg.NotePrivacyError as exc:
+        assert str(exc) == reason and tok not in str(exc), str(exc)
+        return
+    raise AssertionError("expected NotePrivacyError")
+refused("x" * (nogg.NOTE_FILTER_MAX_CHARS + 1), "note exceeds the filter limit")
+refused(None, "note is not text")
+real = nogg.filter_note.__globals__["_note_signals"]
+def broken():
+    raise ImportError(f"scanner gone {tok}")
+nogg._note_signals = broken
+refused(f"TOKEN={tok}", "privacy filter unavailable")
+nogg._note_signals = real
+nogg.NOTE_PRIVATE_ADDRESS = addr + " "  # a replacement that leaves the value in place
+refused(f"mail {addr}", "redaction could not be verified")
+nogg.NOTE_PRIVATE_ADDRESS = "<private address>"
+ok("an unavailable scanner, an oversized note or unverified output is refused with a safe reason")
+
+# The entry withholds a refused note and names only the Bead.
+nogg._note_signals = broken
+entry = nogg.execution_log_entry({"id": "SPEC-x1", "notes": f"TOKEN={tok}", "closed_at": "t"}, "TASK-X-001")
+nogg._note_signals = real
+assert "Bead note: withheld (privacy filter unavailable); it stays in Bead SPEC-x1" in entry, entry
+assert tok not in entry, entry
+ok("execution_log_entry withholds a refused note without a raw fallback")
+PY
+
+# --- medium: a scratch sync --------------------------------------------------
+cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  list) cat "$BD_FIXTURE" ;;
+  show) echo '[]' ;;
+  *) echo "unexpected bd call: $1" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$work/bin/bd"
+export PATH="$work/bin:$PATH"
+
+make_root() {
+  local r="$1"
+  mkdir -p "$r/.nogging/state" "$r/.nogging/locks" "$r/openspec/changes/demo" "$r/scripts"
+  copy_host_config "$repo_root/.nogging/config.json" "$r/.nogging/config.json"
+  cp "$repo_root/scripts/session-launch" "$repo_root/scripts/session-log-writer" \
+    "$repo_root/scripts/openspec-sandbox" "$r/scripts/"
+  printf '# Tasks\n\n- [ ] TASK-DEMO-001 First\n- [ ] TASK-DEMO-002 Second\n' >"$r/openspec/changes/demo/tasks.md"
+  printf '# Execution log\n' >"$r/openspec/changes/demo/execution-log.md"
+  git -C "$r" init -q
+  git -C "$r" config user.email test@example.com
+  git -C "$r" config user.name "Nogging Test"
+  git -C "$r" add -A && git -C "$r" commit -q -m "chore: scratch root [SPEC-000]"
+  git -C "$r" checkout -q -b work
+}
+
+# bead_json <id> <task> <note> — one closed, mapped Bead as a JSON list item.
+bead_json() {
+  python3 -c 'import json,sys; print(json.dumps({"id": sys.argv[1], "status": "closed",
+    "closed_at": "2026-12-12T10:00:00Z", "updated_at": "2026-12-12T10:00:00Z", "notes": sys.argv[3],
+    "labels": ["openspec:change:demo", "openspec:task:" + sys.argv[2]]}))' "$@"
+}
+
+# no_raw <label> <file>... — none of the synthetic values appear in the files.
+no_raw() {
+  local label=$1; shift
+  if grep -qF -e "$tok" -e "$pw" -e "$addr" -e "/home/alice" -- "$@"; then
+    bad "$label"; grep -nF -e "$tok" -e "$pw" -e "$addr" -e "/home/alice" -- "$@" | sed 's/^/    /'
+  else ok "$label"; fi
+}
+
+root="$work/root"; make_root "$root"
+git -C "$root" commit -q --allow-empty -m "feat(demo): first [SPEC-p01]"
+sha="$(git -C "$root" rev-parse --short=12 HEAD)"
+note="$(printf 'done in %s for TASK-DEMO-001\nexport GITHUB_TOKEN=%s\ndb password: "%s"\nasked %s\nbuilt in %s\nexample TOKEN=<your-token>' \
+  "$sha" "$tok" "$pw" "$addr" "$home_path")"
+export NOGGING_ROOT="$root" BD_FIXTURE="$work/beads.json"
+printf '[%s]\n' "$(bead_json SPEC-p01 TASK-DEMO-001 "$note")" >"$BD_FIXTURE"
+fixture_sum="$(sha256sum "$BD_FIXTURE")"
+log="$root/openspec/changes/demo/execution-log.md"
+
+"$nogg" sync >"$work/out1" 2>&1 || { bad "medium: first sync errored"; cat "$work/out1"; }
+grep -qF -- "- [x] TASK-DEMO-001" "$root/openspec/changes/demo/tasks.md" \
+  && ok "medium: the task is still mirrored" || bad "medium: task checkbox not flipped"
+grep -qF -- "done in $sha for TASK-DEMO-001" "$log" && grep -qF -- "implementation commits: $sha" "$log" \
+  && ok "medium: the entry keeps the commit reference and task ID" || { bad "medium: safe references missing"; cat "$log"; }
+grep -qF -- "GITHUB_TOKEN=***REDACTED***" "$log" && grep -qF -- "asked <private address>" "$log" \
+  && grep -qF -- "built in ~/src/demo" "$log" && grep -qF -- "example TOKEN=<your-token>" "$log" \
+  && ok "medium: sensitive values are replaced and the placeholder kept" || { bad "medium: filtered note missing"; cat "$log"; }
+no_raw "medium: the generated execution log holds no unfiltered value" "$log"
+no_raw "medium: the sync output never logs the unfiltered text" "$work/out1"
+git -C "$root" show HEAD >"$work/commit1"
+no_raw "medium: the sync commit holds no unfiltered value" "$work/commit1"
+[[ -z "$(git -C "$root" status --porcelain -- openspec)" ]] \
+  && ok "medium: sync leaves no temporary or untracked file in openspec/" \
+  || { bad "medium: stray files after sync"; git -C "$root" status --porcelain -- openspec; }
+[[ ! -e "$root/.nogging/state/sync-failure.json" ]] \
+  && ok "medium: a filtered note is no sync failure" || bad "medium: sync-failure.json written"
+
+head_before="$(git -C "$root" rev-parse HEAD)"
+"$nogg" sync >"$work/out2" 2>&1 || { bad "medium: repeat sync errored"; cat "$work/out2"; }
+[[ "$(grep -cF '<!-- nogg:SPEC-p01:' "$log")" == 1 && "$(git -C "$root" rev-parse HEAD)" == "$head_before" ]] \
+  && ok "medium: a repeated sync adds no duplicate evidence" || { bad "medium: repeat changed evidence"; cat "$log"; }
+
+# The scanner is unavailable: a copy of the CLI without the shared scrubber.
+mkdir -p "$work/cli"
+cp "$nogg" "$work/cli/nogg"
+cp -R "$here/lib" "$work/cli/lib"
+rm -f "$work/cli/lib/session_signals.py"
+printf '[%s,%s]\n' "$(bead_json SPEC-p01 TASK-DEMO-001 "$note")" \
+  "$(bead_json SPEC-p02 TASK-DEMO-002 "$note")" >"$BD_FIXTURE"
+fixture_sum="$(sha256sum "$BD_FIXTURE")"
+"$work/cli/nogg" sync >"$work/out3" 2>&1 || { bad "medium: sync without the scanner errored"; cat "$work/out3"; }
+grep -qF -- "Bead note: withheld (privacy filter unavailable); it stays in Bead SPEC-p02" "$log" \
+  && ok "medium: an unavailable scanner withholds the note" || { bad "medium: note not withheld"; cat "$log"; }
+grep -qF -- "sync: withheld the note of SPEC-p02: privacy filter unavailable" "$work/out3" \
+  && ok "medium: the withheld note is reported by Bead ID and a safe reason" || { bad "medium: no safe report"; cat "$work/out3"; }
+no_raw "medium: no raw fallback reaches the log without the scanner" "$log"
+no_raw "medium: no raw fallback reaches the output without the scanner" "$work/out3"
+"$work/cli/nogg" sync >"$work/out4" 2>&1 || { bad "medium: repeat without the scanner errored"; cat "$work/out4"; }
+[[ "$(grep -cF '<!-- nogg:SPEC-p02:' "$log")" == 1 ]] \
+  && ok "medium: a repeated withheld entry is not duplicated" || { bad "medium: withheld entry duplicated"; cat "$log"; }
+[[ "$(sha256sum "$BD_FIXTURE")" == "$fixture_sum" ]] \
+  && ok "medium: the original Bead note is unchanged" || bad "medium: the Bead source changed"
+
+# The generated file passes the public-tree private-path gate's own pattern.
+if grep -qE '/home/[a-z]+(/|$)|/Users/[^ /]+/' "$log"; then bad "medium: generated log carries a home path"
+else ok "medium: the generated log passes the private-path pattern"; fi
+unset NOGGING_ROOT BD_FIXTURE
+
+exit "$fail"
