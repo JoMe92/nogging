@@ -8,10 +8,12 @@ that name as a test, and its lines would vanish from the production count.
 from __future__ import annotations
 
 import copy
+import json
 import math
 import os
 import re
 import shlex
+import stat
 from pathlib import Path
 
 from token_usage_report import TEST_PATH_RE
@@ -49,6 +51,17 @@ def _is_int(value, minimum):
 
 def _is_number(value):
     return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+# The two heavy-test capacity keys, the only ones a host-local file may set. One table, so the
+# tracked block and the local file use the same validator and bounds.
+CAPACITY_KEYS = {
+    "max_parallel_heavy": (lambda v: _is_int(v, 1), "a positive integer"),
+    "slot_wait_seconds": (lambda v: _is_int(v, 0), "a non-negative integer"),
+}
+HOST_FILE = "host-capacity.json"   # under the canonical checkout's .nogging/state/testing/
+HOST_FILE_MAX_BYTES = 4096
+SOURCE_TRACKED, SOURCE_DEFAULT, SOURCE_HOST = "tracked config", "built-in default", "host-local file"
 
 
 def stage_problem(value):
@@ -178,8 +191,7 @@ def parse_testing(raw):
     if not isinstance(raw, dict):
         return settings, ["testing in .nogging/config.json must be an object; using the defaults"]
     scalar = {
-        "max_parallel_heavy": (lambda v: _is_int(v, 1), "a positive integer"),
-        "slot_wait_seconds": (lambda v: _is_int(v, 0), "a non-negative integer"),
+        **CAPACITY_KEYS,
         "full_lock": (lambda v: v in ("auto", "always", "never"), "auto, always or never"),
         "integrity": (lambda v: v in ("report", "enforce"), "report or enforce"),
         "trend_threshold_percent": (_is_number, "a positive number"),
@@ -202,6 +214,69 @@ def parse_testing(raw):
         else:
             settings[key] = value
     return settings, problems
+
+
+def read_host_capacity(directory, uid=None):
+    """(overrides, problems) from `<directory>/host-capacity.json`: the one untracked,
+    per-host file that may set `max_parallel_heavy` and `slot_wait_seconds`. An absent file is
+    no override and no problem. A file that is not a regular, owner-controlled file, is too
+    big or is not a JSON object is ignored whole; a key that is unknown (a command, a path, a
+    policy, an agent limit) or out of bounds is ignored alone. Never raises, never writes."""
+    path, uid = Path(directory) / HOST_FILE, os.getuid() if uid is None else uid
+    shown = f"host capacity file {path}"
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return {}, []
+    except OSError as exc:
+        return {}, [f"{shown} cannot be read ({exc.strerror or exc}); ignored"]
+    if not stat.S_ISREG(info.st_mode):
+        return {}, [f"{shown} is not a regular file (a link or special file is refused); ignored"]
+    if info.st_uid != uid:
+        return {}, [f"{shown} is not owned by the current user; ignored"]
+    if info.st_mode & 0o022:
+        return {}, [f"{shown} is writable by group or others (chmod go-w); ignored"]
+    if info.st_size > HOST_FILE_MAX_BYTES:
+        return {}, [f"{shown} is larger than {HOST_FILE_MAX_BYTES} bytes; ignored"]
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
+            raw = json.loads(handle.read(HOST_FILE_MAX_BYTES + 1).decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        return {}, [f"{shown} is not readable JSON ({exc.__class__.__name__}); ignored"]
+    if not isinstance(raw, dict):
+        return {}, [f"{shown} must be a JSON object; ignored"]
+    overrides, problems = {}, []
+    for key, value in raw.items():
+        if key not in CAPACITY_KEYS:
+            problems.append(f"{shown}: {key} is not a host-local key (only "
+                            f"{', '.join(CAPACITY_KEYS)}); ignored")
+        elif not isinstance(value, (str, int, float)) or not CAPACITY_KEYS[key][0](value):
+            problems.append(f"{shown}: {key} must be {CAPACITY_KEYS[key][1]}; ignored, "
+                            "the tracked setting stays effective")
+        else:
+            overrides[key] = value
+    return overrides, problems
+
+
+def resolve_capacity(raw_testing, directory, uid=None):
+    """(settings, sources, problems): `parse_testing` of the tracked block with the valid host-local
+    overrides applied. `sources` names where each capacity key came from. The one reader that
+    doctor, the stages, nightly and run-quiet share, so they cannot disagree."""
+    settings, problems = parse_testing(raw_testing)
+    tracked = raw_testing if isinstance(raw_testing, dict) else {}
+    sources = {key: SOURCE_TRACKED if key in tracked and not any(p.startswith(f"testing.{key} ") for p in problems)
+               else SOURCE_DEFAULT for key in CAPACITY_KEYS}
+    overrides, host_problems = read_host_capacity(directory, uid)
+    for key, value in overrides.items():
+        settings[key], sources[key] = value, SOURCE_HOST
+    return settings, sources, problems + host_problems
+
+
+def capacity_line(settings, sources):
+    """The effective capacity and where each value came from, for doctor and test output."""
+    return ", ".join(f"{key}={settings[key]} ({sources[key]})" for key in CAPACITY_KEYS)
 
 
 def stage_commands(stage, settings, test_changed=False, ci_configured=False):
