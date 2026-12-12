@@ -23,8 +23,28 @@
 #     valid only when `ceremony.mode` in .nogging/config.json is not
 #     `always-full`. The mode is asked of `scripts/nogg ceremony`, which reads the
 #     configuration file and needs no `bd`, so CI applies the same rule.
+#   - A task branch is `<type>/task-<area>-<number>[-<description>]`, for example
+#     `feat/task-gar-003-request-layer`. The tokens after `task-` up to a
+#     number are the normalised task ID (TASK-GAR-003, original width kept); the
+#     rest is an optional kebab description for parallel work. It is valid when
+#     that ID is exactly one `- [ ] TASK-…` row in exactly one live
+#     openspec/changes/<change>/tasks.md or archived
+#     openspec/changes/archive/*/tasks.md. An absent, duplicated, prefix-only
+#     or ambiguous ID is refused. An existing change directory named like the
+#     slug wins. Only repository files are read: no `bd`, network or prompt.
+#   - `--resolve-task <ref>` prints `task=<ID> state=live|archived` for a task
+#     branch that resolves uniquely (exit 0), `change` when a change directory
+#     of that name takes precedence (exit 0), `none` when the ref is not a task
+#     branch (exit 2), or a refusal (exit 1). `worktree implement` uses it to
+#     compare the supplied Bead's mapping before it reserves anything.
 #   - An unresolvable ref (detached HEAD, empty head_ref) fails closed.
 set -euo pipefail
+
+resolve_mode=0
+if [[ "${1-}" == "--resolve-task" ]]; then
+  resolve_mode=1
+  shift
+fi
 
 types='feat|fix|chore|docs|refactor|perf|test'
 
@@ -38,6 +58,7 @@ usage() {
     echo "Nogging: branch name must be <type>/<slug>, or plan/<planning-id>/<description>."
     echo "  <type> is one of: feat, fix, chore, docs, refactor, perf, test"
     echo "  a change branch's <slug> must equal an openspec/changes/<slug>/ directory name"
+    echo "  a task branch is <type>/task-<area>-<number>[-<description>] and names exactly one task row"
     echo "  chore/<topic> takes a free kebab topic; planning IDs and descriptions are kebab-case"
     echo "  main and develop are exempt"
   } >&2
@@ -46,6 +67,86 @@ usage() {
 if [[ -z "$ref" || "$ref" == "HEAD" ]]; then
   echo "Nogging: could not resolve a branch name (detached HEAD or empty ref)." >&2
   usage
+  exit 1
+fi
+
+# Task branches. Every interpretation of the slug is tried, so a description
+# that begins with a number cannot silently pick a different task: the branch is
+# valid only when exactly one candidate ID names exactly one row.
+task_rows() { # <TASK-ID>: print "<state>" per matching row, ignoring fenced and prose lines
+  local id="$1" base="$root/openspec/changes" dir file state
+  [[ -d "$root/openspec" && ! -L "$root/openspec" && -d "$base" && ! -L "$base" ]] || return 0
+  for dir in "$base"/*/ "$base"/archive/*/; do
+    dir="${dir%/}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    state=live
+    [[ "$(dirname "$dir")" == "$base/archive" ]] && state=archived
+    [[ "$state" == live && "$(basename "$dir")" == "archive" ]] && continue
+    file="$dir/tasks.md"
+    [[ -f "$file" && ! -L "$file" ]] || continue
+    awk -v id="$id" -v state="$state" '
+      /^ *(```|~~~)/ { fence = !fence; next }
+      fence { next }
+      index($0, "- [") == 1 && match($0, /^- \[[ xX]\] TASK-[A-Z0-9]+(-[A-Z0-9]+)*-[0-9]+/) {
+        row = substr($0, 7, RLENGTH - 6)
+        rest = substr($0, RLENGTH + 1)
+        if (row == id && (rest == "" || rest ~ /^[ \t]/)) print state
+      }' "$file"
+  done
+}
+
+# resolve_task_slug <slug>: sets task_id and task_state on a unique match, else
+# task_err. Returns 0 when resolved, 1 when refused.
+task_id="" task_state="" task_err=""
+resolve_task_slug() {
+  local slug="$1" i n found=0 candidate id rows count
+  local -a tok
+  local -A seen=()
+  IFS=- read -r -a tok <<<"$slug"
+  n=${#tok[@]}
+  task_id="" task_state="" task_err=""
+  # tok[0] is "task"; an ID needs at least one area token and a numeric token.
+  for ((i = 2; i < n; i++)); do
+    [[ "${tok[i]}" =~ ^[0-9]+$ ]] || continue
+    candidate="${tok[*]:1:i}"
+    id="TASK-$(tr ' a-z' '-A-Z' <<<"$candidate")"
+    [[ -z "${seen[$id]-}" ]] || continue
+    seen[$id]=1
+    rows=$(task_rows "$id")
+    [[ -n "$rows" ]] || continue
+    count=$(wc -l <<<"$rows")
+    if [[ "$count" -gt 1 ]]; then
+      task_err="task $id has $count rows across live and archived changes; a task branch needs exactly one"
+      return 1
+    fi
+    found=$((found + 1))
+    task_id="$id" task_state="$rows"
+  done
+  if [[ "$found" -eq 0 ]]; then
+    task_err="no task row for the task ID in '$slug' (a complete TASK-<AREA>-<NUMBER>, with its original width, must be one row of an openspec/changes/*/tasks.md; a prefix of another ID does not count)"
+    return 1
+  fi
+  if [[ "$found" -gt 1 ]]; then
+    task_id="" task_state=""
+    task_err="'$slug' reads as more than one existing task; end the task number with a description that does not start with a number"
+    return 1
+  fi
+  return 0
+}
+
+is_task_slug() { [[ "$1" =~ ^task-[a-z0-9]+(-[a-z0-9]+)*$ ]]; }
+
+if [[ $resolve_mode -eq 1 ]]; then
+  rtype="" slug=""
+  if [[ "$ref" =~ ^($types)/([a-z0-9]+(-[a-z0-9]+)*)$ ]]; then rtype="${BASH_REMATCH[1]}" slug="${BASH_REMATCH[2]}"; fi
+  if [[ -z "$slug" || "$rtype" == "chore" ]] || ! is_task_slug "$slug"; then
+    echo none; exit 2
+  fi
+  if [[ -d "$root/openspec/changes/$slug" ]]; then echo change; exit 0; fi
+  if resolve_task_slug "$slug"; then
+    echo "task=$task_id state=$task_state"; exit 0
+  fi
+  echo "Nogging: branch '$ref': $task_err." >&2
   exit 1
 fi
 
@@ -88,6 +189,18 @@ fi
 for d in "$root"/openspec/changes/archive/*-"$slug"; do
   [[ -d "$d" ]] && exit 0
 done
+
+
+if is_task_slug "$slug"; then
+  if resolve_task_slug "$slug"; then
+    exit 0
+  fi
+  echo "Nogging: branch '$ref': $task_err." >&2
+  echo "  A task branch is <type>/task-<area>-<number>[-<description>], for example feat/task-gar-003-request-layer for TASK-GAR-003." >&2
+  echo "  Correct the task ID to one that exists once in openspec/changes/*/tasks.md (or its archive), or use a change slug or chore/<topic>." >&2
+  usage
+  exit 1
+fi
 
 # A fast-lane branch has no change directory. `nogg ceremony` is the one reader
 # of the `ceremony` block; a missing configuration file, a missing or failing
