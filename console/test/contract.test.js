@@ -30,9 +30,11 @@ test('Only one module starts processes', () => {
   assert.deepEqual(spawners, ['server/nogg-client.js']);
 });
 
-test('Only two command words are started', async () => {
-  const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
-  assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
+test('Only three command words are started', async () => {
+  const { COMMAND_WORDS, TICKET_VERBS, PLANNER_VERBS } = await import('../server/nogg-client.js');
+  assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket', 'planner']);
+  // The planning chat (TASK-NCW-008): its read and its one turn, nothing else.
+  assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn']);
   // Each console-board-actions task adds its own verbs; `link` is never among them.
   assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap']);
   assert.ok(!TICKET_VERBS.includes('link'));

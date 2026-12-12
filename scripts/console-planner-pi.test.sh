@@ -142,8 +142,8 @@ PY
 }
 
 # turn <mode> <grant> <message> <control>: run one turn; <control> is `hold` (stdin stays open
-# until the turn ends), `cancel` (a cancel line after the first delta) or `close` (stdin ends
-# after the first delta: the browser went away). Prints the events.
+# until the turn ends), `cancel` (a cancel line after the first delta), `close` (stdin ends
+# after the first delta: the browser went away) or `term` (SIGTERM to nogg). Prints the events.
 turn() {
   local mode="$1" id="$2" message="$3" control="$4"
   printf '%s\n' "$mode" >"$work/bin/mode"
@@ -162,9 +162,11 @@ for line in child.stdout:
     event = json.loads(line)
     assert event["api_version"] == 1, event
     events.append(event)
-    if event["event"] == "delta" and control in ("cancel", "close") and not child.stdin.closed:
+    if event["event"] == "delta" and control in ("cancel", "close", "term") and not child.stdin.closed:
         if control == "cancel":
             child.stdin.write(b'{"type":"cancel"}\n'); child.stdin.flush()
+        elif control == "term":
+            child.terminate()
         else:
             child.stdin.close()
     if event["event"] == "done":
@@ -278,7 +280,10 @@ check "$events" "$work/bin/pi.log" "status=cancelled,text=partial " >/dev/null
 grant 66666666666666666666666666666666 "think long"
 events="$(turn slow 66666666666666666666666666666666 "think long" close)"
 check "$events" "$work/bin/pi.log" "status=cancelled" >/dev/null
-echo "ok   - cancel and a browser disconnect abort the turn, keep the partial text and stop the child's group"
+grant 99999999999999999999999999999999 "think long"
+events="$(turn slow 99999999999999999999999999999999 "think long" term)"
+check "$events" "$work/bin/pi.log" "status=cancelled" >/dev/null
+echo "ok   - cancel, a browser disconnect and SIGTERM abort the turn, keep the partial text and stop the child's group"
 
 grant 77777777777777777777777777777777 "hello"
 started=$SECONDS

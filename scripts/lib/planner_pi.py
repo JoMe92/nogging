@@ -85,6 +85,15 @@ class FrameError(Exception):
     """Pi printed something that is not one bounded JSON object per line."""
 
 
+class Terminated(BaseException):
+    """SIGTERM reached the turn: it ends as cancelled, and the child is still stopped."""
+
+
+def _terminated(signum, frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the cleanup that follows is not interrupted again
+    raise Terminated()
+
+
 def sanitise_text(text: Any, scrub: Callable[[str], str] = lambda s: s, limit: int = MAX_TURN_TEXT) -> str:
     """Model or tool text made safe to show: escape sequences, controls and bidi overrides removed,
     secrets scrubbed, at most `limit` characters. Line feeds and tabs stay; it is chat text."""
@@ -440,6 +449,9 @@ def run_turn(request: TurnRequest, child: Any, emit: Callable[[dict[str, Any]], 
                 pass
     except FrameError as error:
         outcome = done_event("failed", code="bad_frame", message=str(error))
+    except Terminated:
+        cancelled = True
+        outcome = done_event("cancelled")
     finally:
         selector.close()
         stop_child(child, limits.exit_seconds, clock)
@@ -549,6 +561,7 @@ class Host:
     git: str = "git"
     scrub: Callable[[str], str] = lambda s: s
     limits: Limits = field(default_factory=Limits)
+    handle_sigterm: bool = False                    # the CLI turns SIGTERM into a cancel
 
 
 def unavailable_reason(host: Host) -> str | None:
@@ -668,6 +681,16 @@ def turn(host: Host, grant_id: str | None, stdin_fd: int, emit: Callable[[dict[s
             child = host.spawn(argv, env, cwd)
         except OSError:
             return refuse("unavailable", "the Pi runtime could not be started", status="failed")
-        return run_turn(request, child, emit, control_fd=stdin_fd, limits=host.limits, scrub=host.scrub)
+        previous = signal.signal(signal.SIGTERM, _terminated) if host.handle_sigterm else None
+        try:
+            return run_turn(request, child, emit, control_fd=stdin_fd, limits=host.limits, scrub=host.scrub)
+        except Terminated:  # it arrived while the child was being stopped: stop it again, then report
+            stop_child(child, host.limits.exit_seconds)
+            event = done_event("cancelled")
+            emit(event)
+            return event
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
     finally:
         host.remove_cwd(cwd)
