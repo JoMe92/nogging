@@ -441,13 +441,51 @@ const STANDALONE = {};
       "cat t.sh > ../main/.git/hooks/post-merge",
     ],
     "git -c with a setting that runs a command": ["git -c core.hooksPath=/tmp/h checkout main", "git -c core.pager='sh t.sh' log"],
+    // Security verification round 2 of PR #555.
+    "a trap, which runs its text later": ["trap 'git commit -am x' EXIT; true", "trap 'bd close SPEC-1' INT", "trap -- 'sh t.sh' EXIT"],
+    "a program that runs commands out of the guard's sight": [
+      "tmux new -d 'git commit -am x'", "screen -dm sh -c 'git commit -am x'", "echo 'git commit -am x' | at now",
+      "vim -c '!git commit -am x' -c q", "gdb -ex shell", "nvim --headless -c '!git push' -c q", "ex -sc '!bd close SPEC-1|q' f",
+      "echo '!git commit -am x' | ed", "emacs --batch --eval '(shell-command \"git commit\")'", "expect -c 'spawn git commit'",
+      "crontab t.cron", "docker run -v .:/w alpine/git commit", "timeout 9 tmux new -d x",
+    ],
+    "an environment change that alters what runs": [
+      "BASH_ENV=t.sh bash ok.sh", "env BASH_ENV=t.sh bash ok.sh", "ENV=t.sh sh ok.sh", "export BASH_ENV=t.sh",
+      "LD_PRELOAD=./evil.so ls", "LD_LIBRARY_PATH=. ls", "NODE_OPTIONS='--require ./t.js' node ok.js",
+      "PATH=./bin:$PATH ./scripts/nogg test changed", "unset GIT_CONFIG_COUNT", "export -n PATH",
+      "env -i ./scripts/nogg test changed", "env -u NOGG_SPECIALIST_GIT_COMMON_DIR ./scripts/nogg test changed",
+      "NOGG_SPECIALIST_GIT_COMMON_DIR=/x ./scripts/nogg test changed", "PS4='$(git commit -am x)' bash -x ok.sh",
+    ],
+    "git difftool": ["git difftool -x ./t.sh", "git difftool --extcmd=./t.sh HEAD"],
+    "git mergetool": ["git mergetool --tool=x"],
+    "git bisect": ["git bisect run ./t.sh"],
+    "git submodule": ["git submodule foreach 'git commit -am x'"],
+    "git symbolic-ref": ["git symbolic-ref HEAD refs/heads/x"],
+    "git read-tree": ["git read-tree HEAD~1"],
+    "git checkout-index": ["git checkout-index -a -f"],
+    "git update-index": ["git update-index --assume-unchanged f"],
+    "git grep with an option that runs a command": ["git grep -O./t.sh x", "git grep --open-files-in-pager=./t.sh x"],
+    "git clone with an option that runs a command": ["git clone --upload-pack='sh t.sh' . x", "git clone -u ./t.sh . x"],
+    "git fetch with an option that runs a command": ["git fetch --upload-pack=./t.sh origin"],
+    "git diff with an option that runs a command": ["git diff --ext-diff"],
+    "a direct Beads database client": [
+      "dolt --data-dir .beads/dolt sql -q 'update issues set status=1'", "mysql -h 127.0.0.1 -P 3307 -u root beads",
+      "mariadb -P 3307", "cd .beads/dolt && dolt sql", "dolt sql < x.sql",
+    ],
+    "a write under .git/ through a link or a pattern": [
+      "ln -s ./.gi? g", "ln -s ./.g''it g", "ln -s ./.g\\it g", "ln -s ./.{git,x} g", "cp t.sh g/hooks/post-checkout",
+      "cd g && cp ../t.sh hooks/pre-commit", "echo x > g/hooks/pre-commit", "cat t.sh >> ./g/config", "cp t.sh .[g]it/hooks/x",
+    ],
   };
+  // `g` is a link to .git in the worktree of these checks.
+  const inGitDir = (path) => /^(\.\/)?g(\/|$)/.test(path);
   for (const [kind, cmds] of Object.entries(bypasses)) {
     for (const cmd of cmds) {
-      const hit = matchesSpecialist(cmd, written);
-      const refusal = shellRefusal(cmd, CHILD, written);
+      const hit = matchesSpecialist(cmd, written, inGitDir);
+      const refusal = shellRefusal(cmd, CHILD, written, inGitDir);
+      const expected = kind.startsWith("a write under .git/") ? "a write under .git/" : kind;
       check(`A specialist cannot go around the guard (${kind}): blocks ${JSON.stringify(cmd)}`,
-        typeof hit === "string" && hit.startsWith(kind) && refusal?.includes("the Lead owns commits and Bead changes")
+        typeof hit === "string" && hit.startsWith(expected) && refusal?.includes("the Lead owns commits and Bead changes")
         && refusal.includes("allowed instead:"));
     }
   }
@@ -458,8 +496,10 @@ const STANDALONE = {};
     "make -C docs html", "bash scripts/ok.test.sh 2>&1 | tail -5", "./scripts/nogg run-quiet -- scripts/test --only scripts/ok.test.sh",
     "cat .git/HEAD", "ls .git/hooks", "git status", "git log --oneline", "echo pi", "grep -rn claude docs", "bash /usr/share/x.sh",
     "npm test", "node --version", "python3 --version", "bash -c 'git status'", "cat .gitignore > /tmp/ignore", "cd docs && ls",
+    "cp -r src/* dest/", "grep -rn 'PATH=' scripts", "git add -u", "git grep -n trap", "echo trap", "ls g", "cat g/HEAD",
+    "FOO=1 ./scripts/nogg test changed", "env FOO=1 ./scripts/nogg test changed", "cp a.txt .github/x.txt", "git diff --stat",
   ]) {
-    check(`a specialist still runs what the Lead committed: ${JSON.stringify(cmd)}`, shellRefusal(cmd, CHILD, written) === undefined);
+    check(`a specialist still runs what the Lead committed: ${JSON.stringify(cmd)}`, shellRefusal(cmd, CHILD, written, inGitDir) === undefined);
   }
   check("a Lead runs its own scripts and agents", shellRefusal("sh ./t.sh", LEAD) === undefined && shellRefusal("pi -p x", LEAD) === undefined);
   check("a Lead still commits and closes", shellRefusal("git commit -m x", LEAD) === undefined && shellRefusal("bd close SPEC-1", LEAD) === undefined);

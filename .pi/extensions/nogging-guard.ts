@@ -246,7 +246,8 @@ function substitutionsIn(text: string): string[] {
 	return out;
 }
 
-type Command = { words: string[]; feeds: string[] };
+// `writes`: the targets of the command's output redirections (`> f`, `>> f`, `&> f`).
+type Command = { words: string[]; feeds: string[]; writes?: string[] };
 
 // The text of bash's `$'...'` quoting with its escapes decoded.
 function ansiC(body: string): string {
@@ -266,9 +267,9 @@ function ansiC(body: string): string {
 // over-inclusive where it cannot tell.
 function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 	const commands: Command[] = [];
-	let cmd: Command = { words: [], feeds: [] };
+	let cmd: Command = { words: [], feeds: [], writes: [] };
 	let word = "", inWord = false, quoted = false, bare = "";
-	let target: "" | "drop" | "herestring" | "heredoc" = "", strip = false;
+	let target: "" | "drop" | "write" | "herestring" | "heredoc" = "", strip = false;
 	const heredocs: Array<{ delim: string; quoted: boolean; strip: boolean; cmd: Command }> = [];
 	const endWord = () => {
 		// `{a,b}`, `{1..3}`, `*`, `?` or `[...]` outside quotes: bash expands the word.
@@ -276,6 +277,7 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 		if (inWord) {
 			if (target === "herestring") cmd.feeds.push(word);
 			else if (target === "heredoc") heredocs.push({ delim: word, quoted, strip, cmd });
+			else if (target === "write") cmd.writes!.push(word);
 			else if (target !== "drop") cmd.words.push(word);
 			target = "";
 		}
@@ -284,7 +286,7 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 	const endCommand = () => {
 		endWord();
 		if (cmd.words.length || cmd.feeds.length) commands.push(cmd);
-		cmd = { words: [], feeds: [] };
+		cmd = { words: [], feeds: [], writes: [] };
 	};
 	let i = 0;
 	while (i < text.length) {
@@ -328,7 +330,8 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 			const op = /^(<<<|<<-|<<|&>>|&>|>>|>&|<&|<>|>\||>|<)/.exec(rest)![1];
 			if (inWord && /^\d+$/.test(word)) { word = ""; inWord = false; }   // the descriptor number
 			endWord();
-			target = op === "<<<" ? "herestring" : op.startsWith("<<") ? "heredoc" : "drop";
+			target = op === "<<<" ? "herestring" : op.startsWith("<<") ? "heredoc"
+				: /^(>|>>|&>|&>>|>\||<>)$/.test(op) ? "write" : "drop";
 			strip = op === "<<-";
 			i += op.length;
 		} else if (/^(\|\||&&|\|&|[;&|\n()])/.test(rest)) {
@@ -401,8 +404,8 @@ function shellCommandsWithFeeds(command: string, depth = 0): Command[] {
 	};
 	const commands = lexCommands(command, nested);
 	let stdinShell = false;
-	for (const { words, feeds } of commands) {
-		out.push({ words, feeds });
+	for (const { words, feeds, writes } of commands) {
+		out.push({ words, feeds, writes });
 		for (const w of words) if (COMMAND_VARIABLES.test(w)) nested(w.slice(w.indexOf("=") + 1));
 		let stringRunner = false;
 		for (const at of commandPositions(words)) {
@@ -410,6 +413,8 @@ function shellCommandsWithFeeds(command: string, depth = 0): Command[] {
 			if (stringRunner && /\s/.test(words[at])) nested(words[at]);
 			if (STRING_RUNNERS.has(name)) stringRunner = true;
 			if (name === "eval") nested(words.slice(at + 1).join(" "));
+			// `trap 'git push' EXIT`: the text runs when the signal comes.
+			if (name === "trap") { const text = words.slice(at + 1).find((w) => !w.startsWith("-")); if (text) nested(text); }
 			if (name === "alias") for (const w of words.slice(at + 1)) nested(w.slice(w.indexOf("=") + 1));
 			if (!CODE_READERS.has(name)) continue;
 			feeds.forEach(code);
@@ -621,7 +626,12 @@ export function specialistRole(env: Env = process.env): boolean {
 }
 
 const SPECIALIST_GIT_DENY = new Set(["commit", "commit-tree", "push", "send-pack", "http-push", "subtree", "merge",
-	"pull", "rebase", "reset", "tag", "mktag", "cherry-pick", "revert", "am", "update-ref", "stash", "notes", "replace"]);
+	"pull", "rebase", "reset", "tag", "mktag", "cherry-pick", "revert", "am", "update-ref", "stash", "notes", "replace",
+	// Ref, index and worktree plumbing, and the subcommands that run a tool or a command of their choice.
+	"symbolic-ref", "read-tree", "checkout-index", "update-index", "difftool", "mergetool", "bisect", "submodule",
+	"filter-branch", "fast-import"]);
+// Git options whose value is a command Git runs (`clone --upload-pack=...`, `grep -O<cmd>`).
+const GIT_COMMAND_OPTIONS = /^(--upload-pack|--receive-pack|--exec|--extcmd|--open-files-in-pager|--ext-diff|-O.*)(=.*)?$/;
 const BD_SPECIALIST_ALLOW = new Set(["show", "list", "ready", "search"]);
 const NOGG_SPECIALIST_ALLOW = new Set(["test", "run-quiet", "validate", "doctor", "recover"]);
 // bd's global options (bd --help): those that take the next word, and the switches.
@@ -666,6 +676,8 @@ function specialistHit(words: string[], at: number): string | undefined {
 		if (SPECIALIST_GIT_DENY.has(word)) return `git ${word}`;
 		if (!GIT_LOCAL.has(word)) return "git outside its local subcommands";
 		const flags = words.slice(sub + 1);
+		if (flags.some((w) => GIT_COMMAND_OPTIONS.test(w) && !(w.startsWith("-O") && word !== "grep"))
+			|| (/^(clone|fetch|ls-remote|archive)$/.test(word) && flags.includes("-u"))) return `git ${word} with an option that runs a command`;
 		if (word === "branch" && flags.some((w) => BRANCH_MOVES.test(w))) return "git branch moving or deleting a branch";
 		if ((word === "checkout" || word === "switch") && flags.some((w) => BRANCH_RESETS.test(w))) return `git ${word} resetting a branch`;
 		return undefined;
@@ -697,6 +709,79 @@ function specialistHit(words: string[], at: number): string | undefined {
 
 /** Why the file at `path` may have been written by this specialist, else undefined (the Lead committed it). */
 export type FileCheck = (path: string) => string | undefined;
+
+// Programs that run a command later, elsewhere or from their own script language,
+// out of the guard's sight: terminal multiplexers, schedulers, editors and
+// debuggers with a command line, expect, and containers.
+const COMMAND_RUNNERS = new Set(["tmux", "screen", "byobu", "zellij", "dtach", "abduco", "at", "batch", "crontab",
+	"vim", "vi", "nvim", "view", "vimdiff", "ex", "ed", "emacs", "emacsclient", "gdb", "lldb", "expect", "docker",
+	"podman", "nerdctl", "systemd-run", "launchctl"]);
+// Clients that write the Beads database without bd.
+const DATABASE_CLIENTS = new Set(["dolt", "mysql", "mariadb", "mysqlsh", "mycli"]);
+// Variables that make a program load or run code of their choice (BASH_ENV,
+// LD_PRELOAD, ...) or undo the specialist's own environment (PATH with its
+// shims, the Git configuration pinned by the specialist tool, NOGG_*).
+const PROTECTED_ENV = /^(BASH_ENV|ENV|LD_[A-Z0-9_]+|DYLD_[A-Z0-9_]+|NODE_OPTIONS|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|PYTHONSTARTUP|PS4|SHELLOPTS|BASHOPTS|PATH|GIT_EXEC_PATH|GIT_CONFIG[A-Z0-9_]*|NOGG_[A-Z0-9_]+)$/;
+
+// The protected variable a command sets, exports or unsets, else undefined;
+// "env -i or -u" when `env` clears or unsets variables.
+function protectedEnvironment(words: string[]): string | undefined {
+	const named = (w: string) => {
+		const found = /^([A-Za-z_][A-Za-z0-9_]*)(\+?=|$)/.exec(w);
+		return found && PROTECTED_ENV.test(found[1]) ? found[1] : undefined;
+	};
+	for (let i = 0; i < words.length && ASSIGNMENT.test(words[i]); i++) { const hit = named(words[i]); if (hit) return hit; }
+	for (const at of commandPositions(words)) {
+		const name = program(words[at]);
+		if (ASSIGNMENT.test(words[at])) { const hit = named(words[at]); if (hit) return hit; }
+		if (name === "env") {
+			for (const w of words.slice(at + 1)) {
+				if (/^(-[a-zA-Z]*[iu][a-zA-Z]*|-|--ignore-environment|--unset(=.*)?)$/.test(w)) return "env -i or -u";
+				if (!w.startsWith("-") && !ASSIGNMENT.test(w)) break;
+			}
+		}
+		if (DECLARERS.has(name) || name === "unset") for (const w of words.slice(at + 1)) { const hit = named(w); if (hit) return hit; }
+	}
+	return undefined;
+}
+
+// The `.git` a word may name: a path segment, also after quote removal
+// (`.g''it`), or a glob or brace segment bash may expand to it (`.gi?`, `.{git,x}`).
+function braces(text: string, depth = 0): string[] {
+	const found = /\{([^{}]*,[^{}]*)\}/.exec(text);
+	if (!found || depth > 4) return [text];
+	return found[1].split(",").flatMap((part) => braces(text.slice(0, found.index) + part + text.slice(found.index + found[0].length), depth + 1));
+}
+function globMatches(pattern: string, name: string): boolean {
+	return braces(pattern).some((alt) => {
+		// A leading `*`, `?` or `[` never matches a leading dot (no dotglob).
+		if (name.startsWith(".") && !alt.startsWith(".")) return alt === name;
+		let source = "";
+		for (let i = 0; i < alt.length; i++) {
+			const c = alt[i];
+			const end = c === "[" ? alt.indexOf("]", i + 2) : -1;
+			if (c === "*") source += ".*";
+			else if (c === "?") source += ".";
+			else if (end > 0) { source += `[${alt.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`; i = end; }
+			else source += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+		}
+		try { return new RegExp(`^${source}$`).test(name); } catch { return true; }
+	});
+}
+function namesGitDir(word: string): boolean {
+	return word.replaceAll(EXPANDS, "").split("/").some((segment) => segment === ".git" || (/[*?[{]/.test(segment) && globMatches(segment, ".git")));
+}
+
+// A shell command that writes (a redirection or a writing program) and names
+// Git's directory: by text, by a word or target that names `.git`, or by a path
+// that resolves into it through a link (`ln -s .git g; cp t g/hooks/x`).
+function writesGitDir(command: string, commands: Command[], inGitDir?: (path: string) => boolean): boolean {
+	if (!SHELL_WRITE.test(command) && !commands.some((c) => c.writes?.length)) return false;
+	if (GIT_DIR_TEXT.test(command)) return true;
+	const words = commands.flatMap((c) => [...c.words.slice(1), ...(c.writes ?? [])]).filter((w) => w && !w.startsWith("-"));
+	if (words.some(namesGitDir)) return true;
+	return !!inGitDir && words.some((w) => !unreadable(w) && inGitDir(w));
+}
 
 // Other agent runtimes, by program and npm package name.
 const AGENT_CLIS = new Set(["pi", "pi-coding-agent", "claude", "claude-code", "codex", "agy", "antigravity", "gemini",
@@ -809,7 +894,7 @@ function fileRunHit(words: string[], check: FileCheck, changesDir: boolean, runs
 /** The commit or Beads act a specialist's shell command reaches, else undefined.
  * `check` says whether a file it runs is one the Lead committed (shellRefusal
  * passes the real one); without it, file runs are not checked. */
-export function matchesSpecialist(command: string, check?: FileCheck): string | undefined {
+export function matchesSpecialist(command: string, check?: FileCheck, inGitDir?: (path: string) => boolean): string | undefined {
 	if (typeof command !== "string") return undefined;
 	const commands = shellCommandsWithFeeds(command);
 	const changesDir = commands.some(({ words }) => commandPositions(words).some((at) => /^(cd|pushd|popd)$/.test(program(words[at]))
@@ -817,6 +902,8 @@ export function matchesSpecialist(command: string, check?: FileCheck): string | 
 	const runs = { any: false };
 	for (const { words: lexed, feeds } of commands) {
 		if (gitConfigEnvironment(lexed)) return "GIT_CONFIG_* environment";
+		const variable = protectedEnvironment(lexed);
+		if (variable) return `an environment change that alters what runs (${variable})`;
 		for (const at of namePositions(lexed)) if (expandedName(lexed[at])) return "an expanded command name";
 		const positions = commandPositions(lexed);
 		// `echo commit | xargs git`: xargs appends words the guard cannot read.
@@ -825,6 +912,9 @@ export function matchesSpecialist(command: string, check?: FileCheck): string | 
 			if (inlineCode(words, at, feeds)) return "inline interpreter code";
 			const name = program(words[at]);
 			if (AGENT_CLIS.has(name)) return `another agent runtime (${name})`;
+			if (name === "trap") return "a trap, which runs its text later";
+			if (COMMAND_RUNNERS.has(name)) return `a program that runs commands out of the guard's sight (${name})`;
+			if (DATABASE_CLIENTS.has(name)) return `a direct Beads database client (${name})`;
 			if (name === "git" && gitUnsafeSetting(words, at)) return "git -c with a setting that runs a command";
 			const hit = specialistHit(normalised(words, at), at);
 			if (hit) return hit;
@@ -836,7 +926,7 @@ export function matchesSpecialist(command: string, check?: FileCheck): string | 
 	}
 	// `printf 'git commit' > t.sh; sh t.sh`: the file is checked before the line writes it.
 	if (runs.any && commands.length > 1 && SHELL_WRITE.test(command)) return "a command line that writes files and runs a script";
-	if (GIT_DIR_TEXT.test(command) && SHELL_WRITE.test(command)) return "a write under .git/";
+	if (writesGitDir(command, commands, inGitDir)) return "a write under .git/";
 	return undefined;
 }
 
@@ -849,6 +939,10 @@ const SPECIALIST_HIT_ADVICE: Array<[string, string]> = [
 	["another agent runtime", "do the work yourself; a nested agent would run without the Nogging guard, and the Lead asks another specialist if one is needed"],
 	["a write under .git/", "leave Git's own files (hooks, config, refs, index) alone; name what should change in your result"],
 	["git -c with a setting", "pass only identity or output settings with `git -c` (user.name, color.*, ...)"],
+	["a trap", "run the command directly; a trap's text runs later, where the guard cannot judge it"],
+	["a program that runs commands", "run the command itself, directly, so the guard can read it"],
+	["a direct Beads database client", "read Beads with `bd show|list|ready|search`; the Lead makes every Beads change"],
+	["an environment change that alters what runs", "run the program with the environment it already has; variables such as BASH_ENV, LD_PRELOAD, NODE_OPTIONS or PATH make it load code the guard never sees"],
 ];
 
 /** Why the file at `path` (from `cwd`) may have been written by a specialist, else undefined. */
@@ -909,11 +1003,13 @@ export function specialistRefusal(hit: string): string {
  * commit and Beads acts in a specialist (`check` judges the files it runs; by
  * default against the process's working directory), the restricted denies under
  * restricted authority. */
-export function shellRefusal(command: string, env: Env = process.env, check?: FileCheck): string | undefined {
+export function shellRefusal(command: string, env: Env = process.env, check?: FileCheck,
+	inGitDir?: (path: string) => boolean): string | undefined {
 	const floor = matchesFloor(command);
 	if (floor) return floorRefusal(floor);
 	if (specialistRole(env)) {
-		const hit = matchesSpecialist(command, check ?? specialistFileCheck(process.cwd()));
+		const hit = matchesSpecialist(command, check ?? specialistFileCheck(process.cwd()),
+			inGitDir ?? ((path) => pathInGitDir(path, process.cwd())));
 		if (hit) return specialistRefusal(hit);
 	}
 	if (sessionAuthority(env) !== "restricted") return undefined;
@@ -1165,10 +1261,11 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 	if (event.toolName === "bash") {
 		const command = event.input.command as string;
 		const check = specialistRole() ? specialistFileCheck(ctx.cwd) : undefined;
-		const reason = shellRefusal(command, process.env, check);
+		const inGitDir = (path: string) => pathInGitDir(path, ctx.cwd);
+		const reason = shellRefusal(command, process.env, check, inGitDir);
 		if (reason) {
 			const hit = matchesFloor(command);
-			const special = !hit && check ? matchesSpecialist(command, check) : undefined;
+			const special = !hit && check ? matchesSpecialist(command, check, inGitDir) : undefined;
 			if (ctx.hasUI) ctx.ui.notify(hit ? `Nogging floor blocked: ${hit}`
 				: special ? `Nogging specialist role blocked: ${special}`
 				: `Nogging restricted authority blocked: ${matchesRestricted(command)}`, "warning");

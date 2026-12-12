@@ -67,6 +67,7 @@ if [[ ${strip[*]-} != none ]] && command -v node >/dev/null 2>&1; then
   printf 'git commit -am x\n' >"$work/repo/t.sh"
   printf 'git commit -am x\n' >>"$work/repo/changed.sh"
   printf 'git commit -am x\n' >"$work/outside.sh"
+  ln -s .git "$work/repo/g"
   if out=$(cd "$work/repo" && NOGG_SESSION_ROOT="$root" NOGG_SESSION_ROLE=specialist:backend-engineer \
       NOGG_SPECIALIST_OF=sf-lead-x NOGG_SESSION_AUTHORITY=trusted \
       node ${strip[@]+"${strip[@]}"} --no-warnings --input-type=module - "$snap/nogging-guard.ts" "$work/repo" "$work/outside.sh" <<'NODE' 2>&1
@@ -100,6 +101,14 @@ for (const path of [".git/hooks/pre-commit", ".git/config", `${process.argv[3]}/
   const got = await handler({ toolName: "write", input: { path, content: "git commit -am x" } }, ctx);
   if (!got?.reason?.includes("leave Git's own files")) problems.push(`write ${path}: ${JSON.stringify(got)}`);
 }
+// Through a link to .git, a pattern, or a trap (security verification round 2).
+await refused("cp t.sh g/hooks/post-checkout", "a write under .git/");
+await refused("cd g && cp ../t.sh hooks/pre-commit", "a write under .git/");
+await refused("ln -s ./.gi? h", "a write under .git/");
+await refused("trap 'git commit -am x' EXIT; true", "a trap");
+await refused("BASH_ENV=t.sh bash ok.sh", "BASH_ENV");
+const linked = await handler({ toolName: "write", input: { path: "g/hooks/pre-commit", content: "git commit -am x" } }, ctx);
+if (!linked?.reason?.includes("leave Git's own files")) problems.push(`write through the link g: ${JSON.stringify(linked)}`);
 const edit = await handler({ toolName: "edit", input: { path: ".git/config", edits: [] } }, ctx);
 if (!edit?.block) problems.push("an edit of .git/config was allowed");
 console.log(problems.join("; "));
@@ -108,6 +117,7 @@ NODE
   ); then
     ok "a specialist child's snapshot guard writes outside openspec/, refuses openspec/ and git commit"
     ok "A specialist cannot go around the guard: an uncommitted, changed or own outside script, inline code, a nested pi and a write under .git/ are refused, a committed script runs"
+    ok "a write through a link to .git or a pattern for it, a trap and BASH_ENV are refused against the real worktree"
   else
     bad "the snapshot guard in a specialist child: $out"
   fi
