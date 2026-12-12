@@ -436,22 +436,99 @@ is tool-neutral; nothing about it is Pi-specific.
 
 ## Specialists
 
-Pi has **no in-process subagent mechanism** — there is no Pi equivalent of
-Claude Code's Task tool, and the six `.claude/agents/*.md` specialists are not
-ported. A Pi Lead Agent therefore either:
+A Pi Lead delegates **in process**, as a Claude Lead does with the Task tool.
+Every supervised Pi launch loads `.pi/extensions/nogging-specialists.ts` from
+its launch snapshot; it gives the session one `specialist` tool with two
+parameters: `type`, a roster entry, and `task`, which holds the Bead ID, the
+task slice and the spec excerpt. The roster is `.claude/agents/<type>.md`, the
+same six files Claude uses: the frontmatter gives the description and the
+tools, the body the instructions. The roster tools map to Pi tools:
 
-- does the isolated implementation or review slice **inline**, under the same
-  specialist constraints; or
-- when the operator wants a separate observable process, starts one with:
+| Roster tool | Pi tools |
+| --- | --- |
+| `Read` | `read` |
+| `Grep` | `grep` |
+| `Glob` | `find`, `ls` |
+| `Bash` | `bash` |
+| `Edit` | `edit` |
+| `Write` | `write` |
 
-  ```bash
-  scripts/nogg session launch --agent pi \
-    --role specialist:<type> --bead <id>
-  ```
+An entry that names any other tool is unavailable, and so is an entry with no
+tools or no instructions. The tool's description names each unavailable entry
+and why.
 
-Either way every specialist boundary rule holds: exactly one already-claimed
-Bead, no `openspec/` writes, no claim/close/commit, and plan-relevant findings
-are reported back to the Lead Agent as discoveries.
+**The child.** Each call runs one child Pi:
+
+```text
+pi --mode json -p --no-session --approve --no-mcp --no-extensions
+   --extension <the launch snapshot's guard> --tools <mapped tools>
+   --provider <Lead's provider> --model <Lead's model> --thinking <Lead's level>
+   --append-system-prompt <boundary rules, then the roster body>
+   "Task: <task>"
+```
+
+Its environment is the Lead's without `NOGG_SESSION_NAME`, so lifecycle, inbox
+and context stay quiet. It has `NOGG_SESSION_ROLE=specialist:<type>`,
+`NOGG_SPECIALIST_OF=<Lead's session name>` and the Lead's authority. A
+supervised Lead without a known authority passes `restricted`.
+
+**Bounds.**
+
+- At most two children run at once in a session. At most one of them is a
+  writing specialist: `backend-engineer`, `frontend-engineer`, `test-runner`,
+  or any entry whose tools include `Edit` or `Write`. `architect`,
+  `code-reviewer` and `ui-ux-designer` may run beside it. A call
+  over either limit starts no child and names the limit, or the writer that
+  holds it.
+- A read-only Lead (`--read-only`, or a restricted loop run) offers only the
+  read-only entries, and its children get only `read`, `grep`, `find` and `ls`
+  and stay read-only under their own guard.
+- Each child has a wall time, `pi_specialists.timeout_seconds` (default 1800;
+  see [Configuration](configuration.md)).
+- On the wall time or an abort, the child's process group gets SIGTERM, then
+  SIGKILL 5 seconds later. On the session's shutdown, which includes `/reload`,
+  every child of the runtime is killed at once.
+- The result is the child's final assistant text, at most 64 KiB. Stderr appears
+  only on a failure, and only its last 2 KiB.
+
+**The result** starts with `[specialist <type>: started from commit <sha>,
+worktree state sha256:<hash>]`. The hash covers HEAD, every tracked change and
+every untracked file the child could see. That ties a review to one Git state.
+`details.nogging_usage` holds the child's usage, summed from its `message_end`
+events: `provider`, `model`, `input`, `output`, `cacheRead`, `cacheWrite`,
+`reasoning` when reported, and `totalTokens`. Pi token accounting counts it
+once under the Lead. A failure, a timeout or an abort still reports that usage.
+
+**What the guard refuses a specialist.** For a `specialist:` role, whether the
+in-process child or an out-of-process session, the guard refuses:
+
+- Git commands that commit, push, merge, rebase, reset or tag, and their other
+  spellings: `commit-tree`, `cherry-pick`, `revert`, `am`, `pull`, `stash`,
+  `update-ref`, a branch move or reset, an alias, or `-c alias.*`;
+- every `bd` subcommand except `show`, `list`, `ready` and `search`;
+- every `nogg` subcommand except `test`, `run-quiet`, `validate`, `doctor` and
+  `recover`.
+
+Each refusal names the Lead as the owner of commits and Bead changes. A
+specialist never delegates further. The Lead validates the result, commits it
+with the `Co-authored-by:` trailer of the specialist's persona, and closes the
+Bead. These are guard rules on Pi's tools, not an OS boundary, as everywhere in
+Pi.
+
+**Out of process.** When the operator wants a separate, observable process, a
+Pi specialist session gets the same instructions:
+
+```bash
+scripts/nogg session launch --agent pi \
+  --role specialist:<type> --bead <id>
+```
+
+The launch appends the boundary rules and the roster body to the launch
+prompt, read-only in the launch snapshot, and records its hash as
+`pi_specialist`. An unknown type is refused before any side effect.
+`session capabilities --agent pi` reports in-process specialists as `yes`
+with the number of available entries, or `no` when the extension or every
+entry is missing.
 
 ## Known limitations
 
@@ -487,13 +564,13 @@ The per-runtime notes that `AGENTS.md` points here for.
   there is no network or filesystem sandbox at either authority level, by
   decision — the guard extension, the launch flags and the mount fence are the
   only enforcement.
-- **Specialists.** Pi has no in-process subagent mechanism. A specialist run
-  is a **separate supervised session**:
+- **Specialists.** Pi delegates in process: the `specialist` tool of
+  `.pi/extensions/nogging-specialists.ts` runs a `.claude/agents/<type>.md`
+  entry as a bounded child Pi process, and the guard keeps every Pi specialist
+  out of commits and Beads changes. A separate supervised session,
   `scripts/nogg session launch --agent pi --role specialist:<type>
-  --bead <id>`, under every specialist boundary rule of `AGENTS.md`. The six
-  `.claude/agents/*.md` are Claude-Code-only and are not ported to Pi. Where a
-  separate session is overkill, the Lead Agent does the work inline under the
-  same constraints.
+  --bead <id>`, gets the same roster text in its launch prompt. See
+  [Specialists](#specialists).
 - **Optional extensions.** Opt-in features such as the `glm-usage` quota footer
   live under `.pi/nogging/`; see [Pi extensions](pi-extensions.md).
 - **Operator entry points.** `.pi/prompts/{plan,discovery-review,sync-now}.md`

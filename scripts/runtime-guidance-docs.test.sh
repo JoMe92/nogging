@@ -95,6 +95,21 @@ for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs
         if old in value:
             bad.append(f"{rel}: still says {old!r}")
 
+# A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
+# and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
+# guidance still says Pi has no in-process subagent.
+require("AGENTS.md", "Codex and Antigravity have no in-process subagent", "Pi delegates in process",
+        "`.pi/extensions/nogging-specialists.ts`")
+require("templates/agents-block.md", "Pi delegates in process", "`.pi/extensions/nogging-specialists.ts`")
+require("docs/using-with-pi.md", "`specialist` tool", "`pi_specialists.timeout_seconds`",
+        "names the Lead as the owner of commits and Bead changes")
+for rel in ("AGENTS.md", "templates/agents-block.md", "docs/using-with-pi.md"):
+    value = text(rel).casefold()
+    for old in ("pi has no in-process subagent", "none has an in-process subagent",
+                "not ported to pi"):
+        if old in value:
+            bad.append(f"{rel}: still says {old!r}")
+
 for line in bad:
     print("FAIL -", line)
 if bad:

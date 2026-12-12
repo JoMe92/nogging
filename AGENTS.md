@@ -206,8 +206,12 @@ Everything above is tool-neutral; read only the subsection for your runtime.
 
 ### Codex, Pi and Antigravity
 
-None has an in-process subagent: a specialist is a separate supervised session (`scripts/nogg
-session launch --agent {codex|pi|agy} --role specialist:<type> --bead <id>`) under every rule above.
+Codex and Antigravity have no in-process subagent: a specialist is a separate supervised session
+(`scripts/nogg session launch --agent {codex|agy} --role specialist:<type> --bead <id>`) under every
+rule above. **Pi delegates in process**, like Claude's Task tool: the `specialist` tool of
+`.pi/extensions/nogging-specialists.ts` runs a `.claude/agents/<type>.md` entry as a bounded child Pi
+process that the guard keeps out of commits and Beads changes, and an out-of-process Pi specialist
+(`--agent pi --role specialist:<type>`) gets that roster text in its launch prompt.
 Write boundary, command floor, entry points and long-command notes are under *Agent notes* in
 [`docs/using-with-codex.md`](docs/using-with-codex.md) (floor `.codex/rules/nogging.rules`),
 [`docs/using-with-pi.md`](docs/using-with-pi.md) (guard `.pi/extensions/nogging-guard.ts`;

@@ -11,6 +11,17 @@ and GitHub Releases for that history.
 
 ### Added
 
+- A Pi Lead runs the six specialists in process, like Claude's Task tool: the new
+  `.pi/extensions/nogging-specialists.ts`, loaded by every supervised Pi launch, gives it a
+  `specialist` tool that runs a `.claude/agents/<type>.md` entry as a child Pi in JSON print mode
+  with no session, no MCP, only the guard and the entry's mapped tools, and the Lead's provider,
+  model and thinking level. At most two run at once and at most one of them writes; a read-only
+  Lead offers only the reviewers. Each child has a wall time (`pi_specialists.timeout_seconds`,
+  default 1800), is killed on abort and on shutdown or `/reload`, and returns at most 64 KiB with
+  its usage and the commit and worktree state hash it started from. The guard keeps every Pi
+  specialist out of commits and Beads changes, an out-of-process Pi specialist session gets its
+  roster text in its launch prompt, and `session capabilities --agent pi` reports the specialists.
+  (SPEC-hplr)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later

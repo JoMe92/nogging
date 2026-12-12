@@ -110,7 +110,9 @@ export function parseRosterEntry(type: string, text: string): RosterEntry {
 		if (!mapped) unknown.push(name);
 		else for (const tool of mapped) if (!tools.includes(tool)) tools.push(tool);
 	}
-	const writer = WRITERS.has(type) || (!READERS.has(type) && tools.some((t) => !READ_ONLY_TOOLS.has(t)));
+	// A file-writing tool always makes a writer; `bash` does except for the stock reviewers (Decision 18).
+	const writer = WRITERS.has(type) || tools.includes("edit") || tools.includes("write")
+		|| (!READERS.has(type) && tools.some((t) => !READ_ONLY_TOOLS.has(t)));
 	const entry: RosterEntry = { type, description: fields.description ?? "", tools, body, writer };
 	if (fields.name !== undefined && fields.name !== type) entry.unavailable = `its frontmatter names ${JSON.stringify(fields.name)}, not ${type}`;
 	else if (unknown.length) entry.unavailable = `it names the tool${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")}, which Pi has no mapping for`;

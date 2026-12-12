@@ -53,6 +53,10 @@ test("The stock roster loads six available entries with their classes", () => {
 	assert.deepEqual(roster.filter((e) => e.unavailable), []);
 	assert.deepEqual(roster.filter((e) => e.writer).map((e) => e.type), ["backend-engineer", "frontend-engineer", "test-runner"]);
 	assert.deepEqual(roster.find((e) => e.type === "code-reviewer").tools, ["read", "grep", "find", "ls", "bash"]);
+	// An edited roster cannot make a reviewer that edits run beside a writer.
+	assert.equal(parseRosterEntry("code-reviewer", entryFile("Read, Edit")).writer, true);
+	assert.equal(parseRosterEntry("my-notes", entryFile("Read, Grep")).writer, false);
+	assert.equal(parseRosterEntry("my-runner", entryFile("Read, Bash")).writer, true);
 });
 
 test("A roster file whose name is not a kebab-case type is ignored", (t) => {
