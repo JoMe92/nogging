@@ -15,6 +15,7 @@ globalThis.fetch = () => { throw new Error('a pure test must not read'); };
 globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
 const { needsYouNodes, cockpitMenu } = await import('../web/views/cockpit.js');
 const { developmentNodes, eligibleNodes, resultNodes, deepLinkNodes } = await import('../web/views/cockpit-overview.js');
+const { attentionFeed, deliveryFeed, healthFeed, roadmapFeed } = await import('../web/attention-feed.js');
 const overviewModel = await import('../web/overview-model.js');
 await import('../web/views/agents.js');
 
@@ -307,4 +308,42 @@ test('The Overview keeps its deep links to Delivery, Discoveries, Usage and Rele
   assert.deepEqual(links.map((a) => [textOf(a), a.getAttribute('href')]), [
     ['Delivery', '#/cockpit/delivery'], ['Discoveries', '#/cockpit/discoveries'], ['Usage', '#/cockpit/usage'], ['Release', '#/cockpit/release']]);
   for (const a of links) assert.equal(parseRoute(a.getAttribute('href')).view, 'cockpit');
+});
+
+// ---- the page: shared reads, one failing source, and the way to a decision (medium) ----------------
+
+test('Today reads each source once, keeps working when health fails and links a decision to its page', async () => {
+  const calls = [];
+  const bodies = {
+    '/api/v1/attention': exampleOf('attention'),
+    '/api/v1/roadmap': { data: { changes: [change('alpha', [task('A1', { bead_status: 'in_progress' }), task('A2', { ready: true })], { in_work: 1 })], flow: { closed_7d: 2 } } },
+    '/api/v1/delivery': exampleOf('delivery'),
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (path) => {
+    calls.push(path);
+    if (path === '/api/v1/health') return { ok: false, status: 502, json: async () => ({ error: { message: 'The health source failed.' } }) };
+    return { ok: true, status: 200, json: async () => ({ ...bodies[path], fetched_at: new Date(Date.now() - 30_000).toISOString(), stale: false, error: null }) };
+  };
+  const view = getView('cockpit');
+  const container = { children: [], append(...nodes) { this.children.push(...nodes); } };
+  try {
+    view.render(container, { page: 'today' });
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    const text = textOf(container.children);
+    for (const heading of ['Needs you', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
+    assert.match(text, /The health is not available/, 'the failing source is said in words');
+    assert.match(text, /Task A1\./, 'running work still shows');
+    assert.match(text, /Task A2\./, 'next work still shows');
+    assert.deepEqual(['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/roadmap'], [...new Set(calls)].sort(), 'one read per source');
+    assert.equal(calls.length, 4, 'one read each, shared by every section');
+    const decision = findAll(container.children, (n) => n.tag === 'a').map((a) => a.getAttribute('href')).find((href) => href === '#/ticket/SPEC-cd34');
+    assert.equal(parseRoute(decision).view, 'ticket', 'a decision opens its ticket');
+    assert.deepEqual(parseRoute(decision).params, { id: 'SPEC-cd34' });
+  } finally {
+    view.leave();
+    attentionFeed.stop();
+    for (const feed of [roadmapFeed, deliveryFeed, healthFeed]) assert.ok(feed.state().loaded, 'the feed finished its read');
+    globalThis.fetch = realFetch;
+  }
 });
