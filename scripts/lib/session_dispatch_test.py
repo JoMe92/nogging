@@ -198,6 +198,7 @@ class NoPullRequest(unittest.TestCase):
         action = Pass().settled(lead(gaps=["no-signal"], checks={"status": "no-pr"}))[0]
         self.assertEqual((action["type"], action["reason"]), ("nudge", "no-pr"))
         self.assertIn("session signal blocked", action["text"])
+        self.assertIn("pull request", action["text"])
 
     def test_a_done_signal_needs_no_pr_nudge(self):
         self.assertEqual(Pass().settled(lead(gaps=[], checks={"status": "no-pr"})), [])
