@@ -67,11 +67,15 @@ def digest(path, algorithm):
         return blob_id(handle.read(LARGE_FILE_BYTES + 1), algorithm)
 
 
+READ_ONLY_ENV = {"GIT_OPTIONAL_LOCKS": "0"}   # no opportunistic index refresh: a read never writes
+
+
 class _Git:
     """Read-only Git calls in `root`, each limited by one shared deadline."""
 
     def __init__(self, root, deadline, clock):
         self.root, self.deadline, self.clock = str(root), deadline, clock
+        self.env = {**os.environ, **READ_ONLY_ENV}
 
     def remaining(self):
         left = self.deadline - self.clock()
@@ -81,7 +85,7 @@ class _Git:
 
     def out(self, *args):
         try:
-            result = subprocess.run(["git", "-C", self.root, *args], capture_output=True,
+            result = subprocess.run(["git", "-C", self.root, *args], capture_output=True, env=self.env,
                                     stdin=subprocess.DEVNULL, timeout=self.remaining())
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Unknown(str(exc)) from exc
@@ -93,7 +97,7 @@ class _Git:
         """The SHA-256 of a Git command's output, streamed so a large diff is never held whole."""
         total = hashlib.sha256()
         try:
-            proc = subprocess.Popen(["git", "-C", self.root, *args], stdout=subprocess.PIPE,
+            proc = subprocess.Popen(["git", "-C", self.root, *args], stdout=subprocess.PIPE, env=self.env,
                                     stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         except OSError as exc:
             raise Unknown(str(exc)) from exc

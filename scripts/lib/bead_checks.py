@@ -57,6 +57,7 @@ class Decision:
     verdict_at: str | None = None
     report: str | None = None
     signed: bool | None = None
+    ticket_read: bool = True            # False where the caller did not look the ticket up
 
 
 @dataclass
@@ -237,7 +238,9 @@ def handoff_block(h: Handoff) -> dict:
 
 def decision_block(d: Decision) -> dict:
     """The human decision as read. Nothing here decides or writes it."""
-    if d.ticket is None:
+    if not d.ticket_read:
+        ticket = "the ticket's verdict is not read here (nogg bead checks reads it)"
+    elif d.ticket is None:
         ticket = f"no ticket links change {d.change}" if d.change else "the Bead maps to no change"
     elif d.verdict in ("accepted", "rejected"):
         ticket = f"ticket {d.ticket}: {d.verdict}" + (f" at {d.verdict_at}" if d.verdict_at else "")

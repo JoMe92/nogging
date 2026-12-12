@@ -142,6 +142,7 @@ class HandoffAndDecision(unittest.TestCase):
         self.assertEqual(block["reason"], "ticket SPEC-tk: accepted at 2026-12-01; docs/acceptance/2026-12-01-x.md: not signed")
         self.assertTrue(block["read_only"])
         self.assertIn("no ticket links change x", c.decision_block(c.Decision(change="x"))["reason"])
+        self.assertIn("verdict is not read here", c.decision_block(c.Decision(change="x", ticket_read=False))["reason"])
         view = c.build(facts([run()], handoff=c.Handoff(), decision=c.Decision(change="x", ticket="SPEC-tk",
                                                                                verdict="accepted")))
         self.assertEqual(stage(view, "commit")["status"], "proven", "a verdict changes no technical check")
