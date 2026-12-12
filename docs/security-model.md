@@ -98,6 +98,23 @@ alongside `read_url_content`: trusted permits a non-empty query, while
 restricted requires approval. Malformed queries and unsupported tools are
 denied with sanitized reasons that do not echo argument values.
 
+### OS isolation is reported, never enforced
+
+Claude Code and Pi have **no OS isolation by decision**: both run without a
+filesystem or network sandbox under every profile, and none is planned. Their
+limits are the permission profile (Claude Code) or the guard extension (Pi),
+the fixed command floor, the `openspec/` fence and mount boundary the launch
+wrapper enters, and visibility: every supervised session has a record, a log
+and a place in the Console. Only Codex with its workspace-write or read-only
+sandbox runs inside an OS boundary.
+
+`nogg session capabilities` and the Console's Agents page report this as the
+`isolation` answer (`no`, enforced by `none`, for Claude Code and Pi), so no
+one assumes a boundary that is not there. Nogging has no setting that refuses
+a launch for missing isolation. An operator who needs OS isolation routes the
+role to Codex's `restricted` level, or runs the whole host inside a VM or
+container of their own. See [agent capabilities](agent-capabilities.md).
+
 ### Session backends: tmux and herdr
 
 Supervised agent sessions run on either `tmux` (default) or `herdr` (experimental;

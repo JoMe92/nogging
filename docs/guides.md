@@ -2,8 +2,9 @@
 
 Follow practical guides for running Nogging with supported agents and session
 tools. Start with [Using Nogging with Claude Code](using-with-claude-code.md),
-the default agent, or pick the guide for the agent you run. To compare what each
-runtime enforces, and with which mechanism, see
+the default agent, or pick the guide for the agent you run. To prefer Pi for Lead and
+specialist work, see [Pi as the primary runtime](pi-primary.md); to compare what each runtime
+enforces, and with which mechanism, and where OS isolation exists, see
 [agent capabilities by runtime](agent-capabilities.md).
 
 To follow the work in a browser or on a phone, see the [dashboard](dashboard.md), an

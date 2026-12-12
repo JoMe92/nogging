@@ -124,6 +124,13 @@ and GitHub Releases for that history.
   refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
   without control, bidi or zero-width characters, between untrusted-content markers that carry a
   random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
+- `nogg session capabilities --json` carries `schema_version: 2`: every answer names the control
+  that enforces it (`enforced_by`: `profile`, `sandbox`, `guard`, `launch` or `none`), a new
+  `isolation` answer reads `yes` only behind Codex's sandbox and `no` for Claude Code and Pi, and
+  `effective_authority` gives the profile, read-only, the command floor and the `openspec/` fence;
+  every earlier key stays. The new `nogg api capabilities` serves the same answer for every agent,
+  and the Console's Agents page ends with "What each agent may do". Missing isolation is reported,
+  never enforced. See `docs/agent-capabilities.md`. (SPEC-yt8v)
 - A Pi session can run Claude and GPT models, or any provider Pi supports: each Pi tier of the
   model-selection table gains `anthropic` and `openai-codex` rows beside its `zai` default, and
   `tier_overrides.<tier>.pi.providers` orders them while `.rows.<provider>` adds or replaces a

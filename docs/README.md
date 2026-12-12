@@ -30,6 +30,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Using Nogging with Codex](using-with-codex.md) | Run Nogging workflows from OpenAI Codex |
 | [Using Nogging with Pi](using-with-pi.md) | Run Nogging workflows from Pi |
 | [Pi extensions](pi-extensions.md) | Optional Pi extensions, including the `glm-usage` Z.ai quota footer |
+| [Pi as the primary runtime](pi-primary.md) | Prefer Pi for Lead and specialist work, and what that means for isolation |
 | [Agent capabilities by runtime](agent-capabilities.md) | What Claude Code, Codex, Pi and Antigravity each enforce, and with which mechanism, OS isolation and model providers included |
 | [Using Nogging with Antigravity](using-with-antigravity.md) | Experimental Antigravity integration |
 | [Running work in sessions](running-work-in-sessions.md) | Start, monitor, and steer supervised agent sessions |
