@@ -118,7 +118,7 @@ A host can set its own `max_parallel_heavy` and `slot_wait_seconds` in an untrac
 `.nogging/state/testing/host-capacity.json` of the canonical checkout; the waiting line,
 the give-up line and `doctor` show the effective value and whether it came from that file,
 the tracked config or the default. See
-[Host-local heavy-test capacity](configuration.md#host-local-heavy-test-capacity).
+[Host-local heavy-test capacity](https://jome92.github.io/nogging/configuration/#host-local-heavy-test-capacity).
 
 The slots are `flock` files under `/tmp/nogg-test-slots-<uid>/`. The kernel frees one
 when its holder exits, however it exits, so nothing goes stale and nothing needs
