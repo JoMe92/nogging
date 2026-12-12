@@ -163,13 +163,17 @@ the test runs and the next step, each with its source. It only reads. `bead prog
 ./scripts/nogg bead context <id> --section <name> [--full]
 ./scripts/nogg bead progress <id> "<what is done, what is next>"
 ./scripts/nogg bead discovery <id> [--blocking] "<what was found, the evidence, the follow-up>"
+./scripts/nogg bead checks <id> [--json]
 ```
 
 Any role or the operator. The text is capped at 16 KiB, and a cut section names the
 `--section <name> --full` command that reloads it; `--json` carries the same content with
 `schema_version: 1`. A missing task mapping and a plan changed after the Bead was created are
 said in the brief; when Beads is unreachable the brief says so, still prints the OpenSpec and
-Git sections, and exits 3.
+Git sections, and exits 3. `bead checks` says per `nogg test` stage whether a recorded run proves
+it on the Bead's current worktree state (`proven`, `stale` naming the changed files, `failed`,
+`missing` or `unknown`), and shows the hand-off and the human decision apart; a note never proves
+a stage.
 
 `progress` appends `progress: <text>`; `discovery` adds the `discovery` label and the prose, and
 `--blocking` also sets the Bead `blocked`. Inside a supervised session only its own Bead, and

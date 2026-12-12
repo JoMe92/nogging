@@ -10,7 +10,9 @@
  * supervised session without one) it also denies the Bash denies of
  * `.nogging/launch-profiles/restricted.json` (and other spellings of the same
  * acts) and MCP tools, and in a read-only session every tool but read, grep,
- * find and ls. These are guard rules on
+ * find and ls. In a specialist (`specialist:` role) it also denies commits,
+ * Beads changes, inline code, scripts the specialist could have written,
+ * another agent runtime and writes under `.git/`. These are guard rules on
  * Pi's tools, not an operating-system boundary. Supervised launches load this
  * extension from a launch snapshot; project discovery in standalone Pi
  * requires run approval.
@@ -21,7 +23,7 @@
  */
 import { dirname, resolve, sep } from "node:path";
 import { hostname } from "node:os";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -184,7 +186,7 @@ const INLINE_FLAGS: Array<[RegExp, RegExp]> = [
 const STDIN_READERS = /^((python|pypy)[0-9.]*|node|nodejs|bun|deno|(perl|ruby|php|lua)[0-9.]*)$/;
 const AWKS = /^(awk|gawk|mawk|nawk)$/;
 // Variables whose value is a command a program runs (`GIT_SSH_COMMAND='gh ...' git fetch`).
-const COMMAND_VARIABLES = /^(GIT_SSH|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_PROXY_COMMAND|SSH_ASKPASS|PAGER|MANPAGER|EDITOR|VISUAL|BROWSER|LESSOPEN|PROMPT_COMMAND)=/;
+const COMMAND_VARIABLES = /^(GIT_SSH|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_PROXY_COMMAND|SSH_ASKPASS|PAGER|MANPAGER|EDITOR|VISUAL|BROWSER|LESSOPEN|LESSCLOSE|PROMPT_COMMAND|RSYNC_RSH|RSYNC_CONNECT_PROG)=/;
 // Builtins whose arguments are assignments (`export GIT_CONFIG_COUNT=1`).
 const DECLARERS = new Set(["export", "declare", "typeset", "readonly", "local", "env"]);
 // Git's local subcommands a restricted session runs; anything else (an alias,
@@ -244,7 +246,10 @@ function substitutionsIn(text: string): string[] {
 	return out;
 }
 
-type Command = { words: string[]; feeds: string[] };
+// `writes`: the targets of the command's output redirections (`> f`, `>> f`, `&> f`).
+// `literal[k]` is true when every `$` of words[k] came from single quotes (sed's
+// `'$p'`), so the shell expands none of them.
+type Command = { words: string[]; feeds: string[]; writes?: string[]; literal?: boolean[] };
 
 // The text of bash's `$'...'` quoting with its escapes decoded.
 function ansiC(body: string): string {
@@ -264,9 +269,9 @@ function ansiC(body: string): string {
 // over-inclusive where it cannot tell.
 function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 	const commands: Command[] = [];
-	let cmd: Command = { words: [], feeds: [] };
-	let word = "", inWord = false, quoted = false, bare = "";
-	let target: "" | "drop" | "herestring" | "heredoc" = "", strip = false;
+	let cmd: Command = { words: [], feeds: [], writes: [], literal: [] };
+	let word = "", inWord = false, quoted = false, bare = "", expanding = false;
+	let target: "" | "drop" | "write" | "herestring" | "heredoc" = "", strip = false;
 	const heredocs: Array<{ delim: string; quoted: boolean; strip: boolean; cmd: Command }> = [];
 	const endWord = () => {
 		// `{a,b}`, `{1..3}`, `*`, `?` or `[...]` outside quotes: bash expands the word.
@@ -274,15 +279,16 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 		if (inWord) {
 			if (target === "herestring") cmd.feeds.push(word);
 			else if (target === "heredoc") heredocs.push({ delim: word, quoted, strip, cmd });
-			else if (target !== "drop") cmd.words.push(word);
+			else if (target === "write") cmd.writes!.push(word);
+			else if (target !== "drop") { cmd.words.push(word); cmd.literal!.push(!expanding); }
 			target = "";
 		}
-		word = ""; inWord = false; quoted = false; bare = "";
+		word = ""; inWord = false; quoted = false; bare = ""; expanding = false;
 	};
 	const endCommand = () => {
 		endWord();
 		if (cmd.words.length || cmd.feeds.length) commands.push(cmd);
-		cmd = { words: [], feeds: [] };
+		cmd = { words: [], feeds: [], writes: [], literal: [] };
 	};
 	let i = 0;
 	while (i < text.length) {
@@ -301,16 +307,16 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 			let j = i + 1;
 			while (j < text.length && text[j] !== '"') {
 				if (text[j] === "\\") { word += text[j + 1] ?? ""; j += 2; }
-				else if (text[j] === "$" && text[j + 1] === "(") { const [inner, next] = substitution(text, j + 2); nested(inner); word += "$(...)"; j = next; }
-				else if (text[j] === "`") { const [inner, next] = backquoted(text, j + 1); nested(inner); word += "$(...)"; j = next; }
-				else word += text[j++];
+				else if (text[j] === "$" && text[j + 1] === "(") { const [inner, next] = substitution(text, j + 2); nested(inner); word += "$(...)"; expanding = true; j = next; }
+				else if (text[j] === "`") { const [inner, next] = backquoted(text, j + 1); nested(inner); word += "$(...)"; expanding = true; j = next; }
+				else { if (text[j] === "$") expanding = true; word += text[j++]; }
 			}
 			inWord = quoted = true;
 			i = j + 1;
 		} else if ((c === "$" || c === "<" || c === ">") && text[i + 1] === "(") {
 			const [inner, next] = substitution(text, i + 2);
 			nested(inner);
-			if (c === "$") { word += "$(...)"; inWord = true; }
+			if (c === "$") { word += "$(...)"; inWord = true; expanding = true; }
 			else cmd.feeds.push(inner);   // `source <(...)` runs what it prints
 			i = next;
 		} else if (c === "`") {
@@ -318,6 +324,7 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 			nested(inner);
 			word += "$(...)";
 			inWord = true;
+			expanding = true;
 			i = next;
 		} else if (c === "#" && !inWord) {
 			const nl = text.indexOf("\n", i);
@@ -326,7 +333,8 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 			const op = /^(<<<|<<-|<<|&>>|&>|>>|>&|<&|<>|>\||>|<)/.exec(rest)![1];
 			if (inWord && /^\d+$/.test(word)) { word = ""; inWord = false; }   // the descriptor number
 			endWord();
-			target = op === "<<<" ? "herestring" : op.startsWith("<<") ? "heredoc" : "drop";
+			target = op === "<<<" ? "herestring" : op.startsWith("<<") ? "heredoc"
+				: /^(>|>>|&>|&>>|>\||<>)$/.test(op) ? "write" : "drop";
 			strip = op === "<<-";
 			i += op.length;
 		} else if (/^(\|\||&&|\|&|[;&|\n()])/.test(rest)) {
@@ -351,6 +359,7 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 			endWord();
 			i++;
 		} else {
+			if (c === "$") expanding = true;
 			word += c;
 			bare += c;
 			inWord = true;
@@ -399,8 +408,8 @@ function shellCommandsWithFeeds(command: string, depth = 0): Command[] {
 	};
 	const commands = lexCommands(command, nested);
 	let stdinShell = false;
-	for (const { words, feeds } of commands) {
-		out.push({ words, feeds });
+	for (const { words, feeds, writes, literal } of commands) {
+		out.push({ words, feeds, writes, literal });
 		for (const w of words) if (COMMAND_VARIABLES.test(w)) nested(w.slice(w.indexOf("=") + 1));
 		let stringRunner = false;
 		for (const at of commandPositions(words)) {
@@ -408,6 +417,8 @@ function shellCommandsWithFeeds(command: string, depth = 0): Command[] {
 			if (stringRunner && /\s/.test(words[at])) nested(words[at]);
 			if (STRING_RUNNERS.has(name)) stringRunner = true;
 			if (name === "eval") nested(words.slice(at + 1).join(" "));
+			// `trap 'git push' EXIT`: the text runs when the signal comes.
+			if (name === "trap") { const text = words.slice(at + 1).find((w) => !w.startsWith("-")); if (text) nested(text); }
 			if (name === "alias") for (const w of words.slice(at + 1)) nested(w.slice(w.indexOf("=") + 1));
 			if (!CODE_READERS.has(name)) continue;
 			feeds.forEach(code);
@@ -606,10 +617,686 @@ export function restrictedRefusal(hit: string): string {
 	return `Nogging restricted authority refuses "${hit}"; allowed instead: ${advice}`;
 }
 
-/** Why a shell command is refused in this session: the floor always, the restricted denies under restricted authority. */
-export function shellRefusal(command: string, env: Env = process.env): string | undefined {
+// --- Specialists (pi-harness-parity Decision 8) ------------------------------
+// A specialist (an in-process child of the `specialist` tool, or an
+// out-of-process `--role specialist:<type>` session) never commits or changes
+// Beads: the Lead owns both. Over-inclusive like the rest of the guard: Git
+// acts that make or move commits, any Git subcommand an alias could stand for,
+// every `bd` subcommand but four reads and every `nogg` subcommand but five.
+
+/** True in a specialist: the role says so, or the `specialist` tool started this child. */
+export function specialistRole(env: Env = process.env): boolean {
+	return (env.NOGG_SESSION_ROLE ?? "").startsWith("specialist:") || !!env.NOGG_SPECIALIST_OF;
+}
+
+const SPECIALIST_GIT_DENY = new Set(["commit", "commit-tree", "push", "send-pack", "http-push", "subtree", "merge",
+	"pull", "rebase", "reset", "tag", "mktag", "cherry-pick", "revert", "am", "update-ref", "stash", "notes", "replace",
+	// Ref, index and worktree plumbing, and the subcommands that run a tool or a command of their choice.
+	"symbolic-ref", "read-tree", "checkout-index", "update-index", "difftool", "mergetool", "bisect", "submodule",
+	"filter-branch", "fast-import"]);
+// Git options whose value is a command Git runs (`clone --upload-pack=...`, `grep -O<cmd>`).
+const GIT_COMMAND_OPTIONS = /^(--upload-pack|--receive-pack|--exec|--extcmd|--open-files-in-pager|--ext-diff|-O.*)(=.*)?$/;
+const BD_SPECIALIST_ALLOW = new Set(["show", "list", "ready", "search"]);
+const NOGG_SPECIALIST_ALLOW = new Set(["test", "run-quiet", "validate", "doctor", "recover"]);
+// bd's global options (bd --help): those that take the next word, and the switches.
+const BD_VALUE_OPTIONS = new Set(["--actor", "--db", "-C", "--directory", "--dolt-auto-commit"]);
+const BD_SWITCHES = new Set(["--global", "-h", "--help", "--ignore-schema-skew", "--json", "--profile", "-q", "--quiet",
+	"--readonly", "--sandbox", "-v", "--verbose", "-V", "--version"]);
+// `git branch -f|-d|-m|-c|-u ...` moves, deletes or copies a branch; `checkout -B` / `switch -C` reset one.
+const BRANCH_MOVES = /^(-[a-zA-Z]*[fdDmMcCu][a-zA-Z]*|--(force|delete|move|copy|set-upstream-to|unset-upstream|edit-description)(=.*)?)$/;
+const BRANCH_RESETS = /^(-[a-zA-Z]*[BC][a-zA-Z]*|--force-create(=.*)?)$/;
+// `git config` reads (a pager or a hook in the configuration runs later, out of the guard's sight).
+const CONFIG_READS = /^(--get(-all|-regexp|-urlmatch|-color|-colorbool)?(=.*)?|-l|--list|get|list)$/;
+const CONFIG_WRITES = /^(--add|--unset(-all)?|--replace-all|--rename-section|--remove-section|-e|--edit|set|unset|edit|rename-section|remove-section)$/;
+
+const LEAD_OWNS = "the Lead owns commits and Bead changes";
+const SPECIALIST_ADVICE = "leave your changes uncommitted and name in your result what the Lead should commit, close or record; read with git status, diff, log or show, `bd show|list|ready|search`, and run `./scripts/nogg test|run-quiet|validate|doctor|recover`";
+
+// The index of bd's subcommand, "option" for an option the guard cannot place, or undefined for none.
+function bdSubcommand(words: string[], at: number): number | "option" | undefined {
+	let i = at + 1;
+	while (i < words.length && words[i].startsWith("-")) {
+		if (BD_VALUE_OPTIONS.has(words[i])) i += 2;
+		else if (BD_SWITCHES.has(words[i]) || /^--[a-z-]+=/.test(words[i])) i += 1;
+		else return "option";
+	}
+	return i < words.length ? i : undefined;
+}
+
+// Where `nogg` runs at this position: the program itself, or the script a Python interpreter runs.
+function noggAt(words: string[], at: number): number | undefined {
+	const name = program(words[at]);
+	if (name === "nogg") return at;
+	if (!/^python[0-9.]*$/.test(name)) return undefined;
+	const script = words.findIndex((w, j) => j > at && !w.startsWith("-"));
+	return script > 0 && program(words[script]) === "nogg" ? script : undefined;
+}
+
+function specialistHit(words: string[], at: number): string | undefined {
+	const name = program(words[at]);
+	if (name === "git") {
+		if (gitCommandLineAlias(words, at)) return "git -c alias";
+		const sub = subcommandCandidates(words, at + 1, "git")[0];
+		if (sub === undefined) return undefined;
+		const word = words[sub];
+		if (unreadable(word)) return "git with an expanded subcommand";
+		if (SPECIALIST_GIT_DENY.has(word)) return `git ${word}`;
+		const flags = words.slice(sub + 1);
+		// Reads only: a pager, a hook or an alias in the configuration runs later, out of the guard's sight.
+		if (word === "config") {
+			return flags.some((w) => CONFIG_WRITES.test(w)) || !flags.some((w) => CONFIG_READS.test(w)) ? "git config writing Git's configuration" : undefined;
+		}
+		if (!GIT_LOCAL.has(word)) return "git outside its local subcommands";
+		if (flags.some((w) => GIT_COMMAND_OPTIONS.test(w) && !(w.startsWith("-O") && word !== "grep"))
+			|| (/^(clone|fetch|ls-remote|archive)$/.test(word) && flags.includes("-u"))) return `git ${word} with an option that runs a command`;
+		if (word === "branch" && flags.some((w) => BRANCH_MOVES.test(w))) return "git branch moving or deleting a branch";
+		if ((word === "checkout" || word === "switch") && flags.some((w) => BRANCH_RESETS.test(w))) return `git ${word} resetting a branch`;
+		return undefined;
+	}
+	if (name === "bd") {
+		const sub = bdSubcommand(words, at);
+		if (sub === undefined) return undefined;
+		if (sub === "option") return "bd with an option the guard cannot place";
+		if (unreadable(words[sub])) return "bd with an expanded subcommand";
+		return BD_SPECIALIST_ALLOW.has(words[sub]) ? undefined : `bd ${words[sub]}`;
+	}
+	const nogg = noggAt(words, at);
+	if (nogg !== undefined) {
+		// An option without `=` may have taken the first word as its value, so every candidate must be allowed.
+		for (const sub of subcommandCandidates(words, nogg + 1, "")) {
+			if (unreadable(words[sub])) return "nogg with an expanded subcommand";
+			if (!NOGG_SPECIALIST_ALLOW.has(words[sub])) return `nogg ${words[sub]}`;
+		}
+	}
+	return undefined;
+}
+
+// What else a specialist could commit or change Beads through (security review
+// of PR #555, M1): code the guard cannot read (inline code, a shell reading its
+// input), a file it could have written run as a program, another agent runtime
+// that would start without this guard, and Git's own files (a hook). Still
+// guard rules, not an OS boundary: a committed runner (`nogg test`, a test
+// framework) runs the files it collects, which the guard never reads.
+
+/** Why the file at `path` may have been written by this specialist, else undefined (the Lead committed it). */
+export type FileCheck = (path: string) => string | undefined;
+
+// Programs that run a command later, elsewhere or from their own script language,
+// out of the guard's sight: terminal multiplexers, schedulers, editors and
+// debuggers with a command line, expect, and containers.
+const COMMAND_RUNNERS = new Set(["tmux", "screen", "byobu", "zellij", "dtach", "abduco", "at", "batch", "crontab",
+	"vim", "vi", "nvim", "view", "vimdiff", "ex", "ed", "emacs", "emacsclient", "gdb", "lldb", "expect", "docker",
+	"podman", "nerdctl", "systemd-run", "launchctl",
+	// Remote shells: even to localhost they run their command in a fresh environment.
+	"ssh", "scp", "sftp", "slogin", "mosh", "autossh", "rsh", "rlogin"]);
+// Clients that write the Beads database without bd.
+const DATABASE_CLIENTS = new Set(["dolt", "mysql", "mariadb", "mysqlsh", "mycli"]);
+// Variables that make a program load or run code of their choice (BASH_ENV,
+// LD_PRELOAD, ...) or undo the specialist's own environment (PATH with its
+// shims, the Git configuration pinned by the specialist tool, NOGG_*).
+// Also the options programs read from their environment (TAR_OPTIONS, MANOPT),
+// the homes Git reads its configuration from, and Git's and Beads' own places.
+const PROTECTED_ENV = /^(BASH_ENV|ENV|LD_[A-Z0-9_]+|DYLD_[A-Z0-9_]+|NODE_OPTIONS|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|PYTHONSTARTUP|PS4|SHELLOPTS|BASHOPTS|PATH|GIT_EXEC_PATH|GIT_CONFIG[A-Z0-9_]*|NOGG_[A-Z0-9_]+|TAR_OPTIONS|MANOPT|RSYNC_RSH|RSYNC_CONNECT_PROG|HOME|XDG_CONFIG_HOME|GIT_DIR|GIT_COMMON_DIR|GIT_WORK_TREE|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|BEADS_[A-Z0-9_]+)$/;
+
+// The protected variable a command sets, exports or unsets, else undefined;
+// "env -i or -u" when `env` clears or unsets variables.
+function protectedEnvironment(words: string[]): string | undefined {
+	const named = (w: string) => {
+		const found = /^([A-Za-z_][A-Za-z0-9_]*)(\+?=|$)/.exec(w);
+		return found && PROTECTED_ENV.test(found[1]) ? found[1] : undefined;
+	};
+	for (let i = 0; i < words.length && ASSIGNMENT.test(words[i]); i++) { const hit = named(words[i]); if (hit) return hit; }
+	for (const at of commandPositions(words)) {
+		const name = program(words[at]);
+		if (ASSIGNMENT.test(words[at])) { const hit = named(words[at]); if (hit) return hit; }
+		if (name === "env") {
+			for (const w of words.slice(at + 1)) {
+				if (/^(-[a-zA-Z]*[iu][a-zA-Z]*|-|--ignore-environment|--unset(=.*)?)$/.test(w)) return "env -i or -u";
+				if (!w.startsWith("-") && !ASSIGNMENT.test(w)) break;
+			}
+		}
+		if (DECLARERS.has(name) || name === "unset" || name === "let") {
+			// `declare -n ref=PATH` makes every later `ref=` an assignment to PATH.
+			const nameref = words.slice(at + 1).some((w) => /^-[A-Za-z]*n/.test(w));
+			for (const w of words.slice(at + 1)) {
+				const target = w.slice(w.indexOf("=") + 1);
+				const hit = named(w) ?? (nameref && ASSIGNMENT.test(w) && PROTECTED_ENV.test(target) ? target : undefined);
+				if (hit) return hit;
+			}
+		}
+		// Builtins that assign the variables they name (security verification round 3).
+		if (/^(read|mapfile|readarray|getopts)$/.test(name)) {
+			const hit = words.slice(at + 1).find((w) => PROTECTED_ENV.test(w));
+			if (hit) return hit;
+		}
+		if (name === "printf") {
+			for (let j = at + 1; j < words.length; j++) {
+				const target = words[j] === "-v" ? words[j + 1] : /^-v(.+)$/.exec(words[j])?.[1];
+				if (target !== undefined && PROTECTED_ENV.test(target)) return target;
+			}
+		}
+		if ((name === "for" || name === "select") && PROTECTED_ENV.test(words[at + 1] ?? "")) return words[at + 1];
+	}
+	return undefined;
+}
+
+// A long option `--name[=value]` that GNU getopt takes as `full`: the name or an
+// abbreviation of at least two letters.
+function longOption(word: string, full: string): boolean {
+	const found = /^--([^=]+)/.exec(word);
+	return !!found && found[1].length >= 2 && full.startsWith(found[1]);
+}
+
+// Options whose value is a command the program runs (security verification
+// round 3 of PR #555): tar's checkpoint actions, filters and scripts, sort's
+// compressor, rsync's remote shell, man's pager and browser, ripgrep's preprocessor.
+function commandOptionHit(words: string[], at: number): string | undefined {
+	const name = program(words[at]);
+	const args = words.slice(at + 1);
+	// `--checkpoint[=N]` is tar's own option, not an abbreviation of --checkpoint-action.
+	const long = (...names: string[]) => args.some((w) => !/^--checkpoint(=|$)/.test(w) && names.some((n) => longOption(w, n)));
+	const short = (letters: RegExp) => args.some((w) => /^-[A-Za-z0-9]+$/.test(w) && letters.test(w.slice(1)));
+	let hit = false;
+	if (/^(g|bsd)?tar$/.test(name)) {
+		hit = long("checkpoint-action", "to-command", "use-compress-program", "rsh-command", "rmt-command", "info-script", "new-volume-script")
+			|| short(/[IF]/) || (/^[A-Za-z]+$/.test(args[0] ?? "") && /[IF]/.test(args[0]));   // `tar cvfI a.tar prog`
+	} else if (name === "sort") hit = long("compress-program");
+	else if (name === "rsync") hit = long("rsh", "rsync-path") || short(/e/) || args.some((w) => /^rsync:\/\/|^[^-/][^/]*:/.test(w));
+	else if (name === "man") hit = long("pager", "html", "browser") || short(/[PH]/);
+	else if (/^(rg|ripgrep)$/.test(name)) hit = long("pre");
+	return hit ? `${name} with an option that runs a command` : undefined;
+}
+
+// sed (security verification round 3 of PR #555): the `e` command and the `e`
+// flag of `s` run a command; `w`, `W` and the `w` flag write a file. True when a
+// script has one, or when the parser cannot follow it (fail closed).
+function sedScriptHit(script: string): boolean {
+	const n = script.length;
+	let i = 0;
+	const blank = () => { while (i < n && (script[i] === " " || script[i] === "\t")) i++; };
+	// From just after an opening delimiter `d` to just after the closing one.
+	const delimited = (d: string, brackets: boolean): boolean => {
+		while (i < n) {
+			const c = script[i];
+			if (c === "\\") { i += 2; continue; }
+			if (c === "\n" && brackets) return false;
+			if (brackets && c === "[" && d !== "[") {
+				// A bracket expression: a leading `]` is literal, `[:alpha:]` closes on its own `]`.
+				let j = i + 1;
+				if (script[j] === "^") j++;
+				if (script[j] === "]") j++;
+				while (j < n && script[j] !== "]") {
+					const close = script[j] === "[" && /[:.=]/.test(script[j + 1] ?? "") ? script.indexOf(script[j + 1] + "]", j + 2) : -1;
+					j = close > 0 ? close + 2 : j + 1;
+				}
+				if (j >= n) return false;
+				i = j + 1;
+				continue;
+			}
+			i++;
+			if (c === d) return true;
+		}
+		return false;
+	};
+	const address = (): boolean => {
+		const c = script[i];
+		if (c !== undefined && /[0-9]/.test(c)) { while (i < n && /[0-9~]/.test(script[i])) i++; return true; }
+		if (c === "$") { i++; return true; }
+		if (c === "/" || c === "\\") {
+			const d = c === "/" ? "/" : script[i + 1];
+			i += c === "/" ? 1 : 2;
+			if (d === undefined || d === "\n" || !delimited(d, true)) return false;
+			while (i < n && /[IM]/.test(script[i])) i++;
+		}
+		return true;
+	};
+	while (i < n) {
+		blank();
+		const c0 = script[i];
+		if (c0 === undefined) break;
+		if (c0 === "\n" || c0 === ";" || c0 === "}" || c0 === "{") { i++; continue; }
+		if (c0 === "#") { while (i < n && script[i] !== "\n") i++; continue; }
+		if (!address()) return true;
+		blank();
+		if (script[i] === ",") {
+			i++;
+			blank();
+			if (script[i] === "+" || script[i] === "~") { i++; while (i < n && /[0-9]/.test(script[i])) i++; }
+			else if (!address()) return true;
+			blank();
+		}
+		while (script[i] === "!") { i++; blank(); }
+		const cmd = script[i++];
+		if (cmd === undefined) return true;
+		if (cmd === "{" || /[=dDgGhHnNpPxzF]/.test(cmd)) continue;
+		if (cmd === "e" || cmd === "w" || cmd === "W") return true;
+		if (/[aic]/.test(cmd)) { while (i < n && script[i] !== "\n") i += script[i] === "\\" ? 2 : 1; continue; }
+		if (/[:btTv]/.test(cmd)) { while (i < n && script[i] !== "\n" && script[i] !== ";") i++; continue; }
+		if (/[rR]/.test(cmd)) { while (i < n && script[i] !== "\n") i++; continue; }
+		if (/[qQlL]/.test(cmd)) { blank(); while (i < n && /[0-9]/.test(script[i])) i++; continue; }
+		if (cmd === "s" || cmd === "y") {
+			const d = script[i++];
+			if (d === undefined || d === "\n" || d === "\\" || !delimited(d, cmd === "s") || !delimited(d, false)) return true;
+			if (cmd === "y") continue;
+			while (i < n && /[gpiImM0-9e]/.test(script[i])) { if (script[i] === "e") return true; i++; }
+			if (script[i] === "w") return true;
+			continue;
+		}
+		return true;
+	}
+	return false;
+}
+
+// The scripts of sed at `at`: each -e or --expression value, else its first
+// operand. A script file is a file run (filesRun) when given as `-f <file>` or
+// `--file[=]<file>`; any other spelling of it is refused.
+function sedHit(words: string[], at: number, literal: boolean[] = []): string | undefined {
+	if (!/^g?sed$/.test(program(words[at]))) return undefined;
+	const scripts: Array<{ text: string; from: number }> = [];
+	let explicit = false;
+	let first: number | undefined;
+	let options = true;
+	for (let i = at + 1; i < words.length; i++) {
+		const w = words[i];
+		if (options && w === "--") { options = false; continue; }
+		if (options && w.startsWith("--")) {
+			const value = w.includes("=") ? w.slice(w.indexOf("=") + 1) : undefined;
+			if (longOption(w, "expression")) { explicit = true; if (value === undefined) i++; scripts.push({ text: value ?? words[i] ?? "", from: i }); }
+			else if (longOption(w, "file")) {
+				explicit = true;
+				if (!/^--file(=|$)/.test(w)) return "sed with a script file the guard cannot place";
+				if (value === undefined) i++;
+			} else if (longOption(w, "line-length") && value === undefined) i++;
+			continue;
+		}
+		if (options && /^-./.test(w)) {
+			for (let k = 1; k < w.length; k++) {
+				const c = w[k];
+				if (c === "i") break;   // -i[SUFFIX]
+				if (c === "e" || c === "f" || c === "l") {
+					if (k + 1 >= w.length) i++;
+					const value = k + 1 < w.length ? w.slice(k + 1) : words[i] ?? "";
+					if (c === "e") { explicit = true; scripts.push({ text: value, from: i }); }
+					if (c === "f") { explicit = true; if (w !== "-f") return "sed with a script file the guard cannot place"; }
+					break;
+				}
+			}
+			continue;
+		}
+		if (first === undefined) first = i;
+	}
+	if (!explicit && first !== undefined) scripts.push({ text: words[first], from: first });
+	for (const { text, from } of scripts) {
+		// A `$` the shell expands (outside single quotes) could bring in any command.
+		if (text === undefined || text.includes(EXPANDS) || (text.includes("$") && !literal[from])) return "sed with a script the guard cannot read";
+		if (sedScriptHit(text)) return "sed's e or w command, which runs a command or writes a file";
+	}
+	return undefined;
+}
+
+// The protected place a word may name: Git's directory, Beads' directory, the
+// Git configuration in the home, the launch snapshot and its specialist layer,
+// as a path segment, also after quote removal (`.g''it`), or a glob or brace
+// segment bash may expand to it (`.gi?`, `.{git,x}`).
+function braces(text: string, depth = 0): string[] {
+	const found = /\{([^{}]*,[^{}]*)\}/.exec(text);
+	if (!found || depth > 4) return [text];
+	return found[1].split(",").flatMap((part) => braces(text.slice(0, found.index) + part + text.slice(found.index + found[0].length), depth + 1));
+}
+function globMatches(pattern: string, name: string): boolean {
+	return braces(pattern).some((alt) => {
+		// A leading `*`, `?` or `[` never matches a leading dot (no dotglob).
+		if (name.startsWith(".") && !alt.startsWith(".")) return alt === name;
+		let source = "";
+		for (let i = 0; i < alt.length; i++) {
+			const c = alt[i];
+			const end = c === "[" ? alt.indexOf("]", i + 2) : -1;
+			if (c === "*") source += ".*";
+			else if (c === "?") source += ".";
+			else if (end > 0) { source += `[${alt.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`; i = end; }
+			else source += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+		}
+		try { return new RegExp(`^${source}$`).test(name); } catch { return true; }
+	});
+}
+const PROTECTED_SEGMENTS = [".git", ".beads", ".gitconfig"];
+function namesProtected(word: string): boolean {
+	const text = word.replaceAll(EXPANDS, "");
+	return /(^|\/)\.config\/git(\/|$)/.test(text) || text.split("/").some((segment) => PROTECTED_SEGMENTS.includes(segment)
+		|| segment === "specialist-layer" || segment.endsWith(".pi-extensions")
+		|| (/[*?[{]/.test(segment) && PROTECTED_SEGMENTS.some((name) => globMatches(segment, name))));
+}
+
+// Programs that write no file of their own: a command line that names a
+// protected place with only these reads it. Any other program may write there
+// (security verification round 3 of PR #555: tar, `sed w`, `git log --output`).
+const READ_ONLY_PROGRAMS = new Set(["cat", "head", "tail", "ls", "stat", "file", "wc", "grep", "egrep", "fgrep", "rg",
+	"diff", "cmp", "comm", "cut", "tr", "nl", "od", "hexdump", "strings", "du", "df", "realpath", "readlink", "basename",
+	"dirname", "pwd", "true", "false", "echo", "printf", "test", "[", "[[", "jq", "md5sum", "sha1sum", "sha256sum",
+	"sha512sum", "b2sum", "cksum", "column", "fold", "rev", "tac", "paste", "join", "cd", "pushd", "popd", "find", "sort",
+	"uniq", "sed", "git", "xargs", "env", "command", "builtin", "time", "timeout", "nice", "nohup", "exec",
+	// Shell keywords and builtins that write no file.
+	"read", "mapfile", "readarray", "export", "declare", "local", "typeset", "readonly", "unset", "set", "shift", ":",
+	"type", "hash", "for", "do", "done", "if", "then", "else", "elif", "fi", "while", "until", "case", "esac", "select",
+	"in", "{", "}", "!", "return", "break", "continue", "wait"]);
+
+// The files git at `at` writes by an option: --output (log, diff, show),
+// -o or --output-directory (archive, format-patch), `bundle create <file>`.
+function gitOutputs(words: string[], at: number): string[] {
+	const sub = subcommandCandidates(words, at + 1, "git")[0];
+	if (sub === undefined) return [];
+	const args = words.slice(sub + 1);
+	const out: string[] = [];
+	args.forEach((w, j) => {
+		if (longOption(w, "output") || longOption(w, "output-directory")) out.push(w.includes("=") ? w.slice(w.indexOf("=") + 1) : args[j + 1] ?? "");
+		else if (/^(archive|format-patch)$/.test(words[sub]) && /^-o/.test(w)) out.push(w.length > 2 ? w.slice(2) : args[j + 1] ?? "");
+	});
+	if (words[sub] === "bundle" && args[0] === "create") out.push(args[1] ?? "");
+	return out;
+}
+
+// True when the program at `at` may write a file of its own choosing.
+function mayWrite(words: string[], at: number): boolean {
+	const word = words[at];
+	// After a wrapper every word is a position: options, numbers and `{}` are none.
+	if (word === "" || /^[-+;]/.test(word) || word === "{}" || /^\d+$/.test(word) || ASSIGNMENT.test(word)) return false;
+	const name = program(word);
+	if (!READ_ONLY_PROGRAMS.has(name)) return true;
+	const args = words.slice(at + 1);
+	if (name === "find") return args.some((w) => /^-(delete|fprint0?|fprintf|fls)$/.test(w));
+	if (name === "sort") return args.some((w) => /^-[A-Za-z]*o/.test(w) || longOption(w, "output"));
+	if (name === "uniq") return args.filter((w) => !w.startsWith("-")).length > 1;
+	if (name === "sed") return args.some((w) => /^-[A-Za-z]*i/.test(w) || longOption(w, "in-place"));
+	if (name === "git") return gitOutputs(words, at).length > 0;
+	return false;
+}
+
+// A write whose target comes from the specialist's own environment or a lookup
+// (`rm "$(command -v git)"`, `cp x "$GIT_CONFIG_VALUE_0/pre-commit"`): the layer.
+const UNRESOLVED_WRITE = /\$\{?(PATH|GIT_CONFIG|NOGG_|HOME\b|XDG_CONFIG_HOME|BEADS_)|\bcommand\s+-[vV]\b|\bwhich\s|\btype\s+-[pPaf]|\bwhereis\b/;
+
+// What a shell command that may write (a redirection, a writing program, or
+// any program not known to write nothing) writes that is protected: a place
+// named by text, by a word or target, or by a path that resolves into one
+// through a link (`ln -s .git g; cp t g/hooks/x`).
+function writesProtected(command: string, commands: Command[], protectedPath?: (path: string) => boolean): string | undefined {
+	const writes = SHELL_WRITE.test(command) || commands.some((c) => c.writes?.length)
+		|| commands.some(({ words }) => commandPositions(words).some((at) => mayWrite(words, at)));
+	if (!writes) return undefined;
+	const hit = "a write to Git's or Beads' own files";
+	if (PROTECTED_TEXT.test(command)) return hit;
+	const words = commands.flatMap((c) => [...c.words.slice(1), ...(c.writes ?? []),
+		...commandPositions(c.words).filter((at) => program(c.words[at]) === "git").flatMap((at) => gitOutputs(c.words, at))])
+		.filter((w) => w && !w.startsWith("-"));
+	if (words.some(namesProtected)) return hit;
+	if (protectedPath && words.some((w) => !unreadable(w) && protectedPath(w))) return hit;
+	if (UNRESOLVED_WRITE.test(command)) return "a write to a path the guard cannot resolve";
+	return undefined;
+}
+
+// Other agent runtimes, by program and npm package name.
+const AGENT_CLIS = new Set(["pi", "pi-coding-agent", "claude", "claude-code", "codex", "agy", "antigravity", "gemini",
+	"gemini-cli", "opencode", "aider", "goose", "cursor-agent", "amp", "crush", "qwen", "droid"]);
+const SHELL_RUNNERS = /^((ba|z|da|k|fi)?sh|source|\.)$/;
+const SCRIPT_RUNNERS = /^((python|pypy)[0-9.]*|node|nodejs|bun|deno|tsx|ts-node|(perl|ruby|php|lua|luajit)[0-9.]*|Rscript|tclsh|osascript)$/;
+// Runner options that take the next word; those whose value is itself a file the runner loads.
+const RUNNER_VALUE_OPTIONS = new Set(["-o", "-O", "+o", "+O", "-W", "-X", "-I", "-M", "-C", "--conditions", "--input-type"]);
+const RUNNER_FILE_OPTIONS = /^(-r|--require|--import|--loader|--experimental-loader|--rcfile|--init-file)$/;
+const PACKAGE_RUNNERS = /^(npm|pnpm|yarn|bun|deno)$/;
+const PACKAGE_SCRIPTS = new Set(["run", "run-script", "test", "t", "start", "restart", "stop", "exec", "x", "task"]);
+// Text that names a protected place: a `.git`, `.beads` or `.gitconfig` path
+// segment, `.config/git`, the launch snapshot and its layer, or the options and
+// variables that print or set Git's and Beads' directories.
+const PROTECTED_TEXT = /(^|[\s"'`=:(\\/])\.(git|beads|gitconfig)([\\/]|$|[\s"'`;)|&])|\.config[\\/]+git([\\/]|$|[\s"'`;)|&])|specialist-layer|\.pi-extensions\b|--git-(dir|common-dir|path)\b|\bGIT_(DIR|COMMON_DIR)\b|\bBEADS_(DIR|DB)\b/;
+
+type FileRun = { word: string; strict: boolean };
+
+// The files a program at `at` runs: the script of a shell or an interpreter and
+// the modules it preloads, awk's -f program, make's makefiles, a package's scripts.
+// `strict` files must exist; the others are checked only where they do.
+function filesRun(words: string[], at: number): FileRun[] | "stdin" {
+	const name = program(words[at]);
+	const out: FileRun[] = [];
+	const args = words.slice(at + 1);
+	if (AWKS.test(name) || /^g?sed$/.test(name)) {
+		args.forEach((w, j) => {
+			if (/^(-f|--file)$/.test(args[j - 1] ?? "")) out.push({ word: w, strict: true });
+			else if (/^--file=/.test(w)) out.push({ word: w.slice(7), strict: true });
+		});
+		return out;
+	}
+	if (/^g?make$/.test(name)) {
+		let dir = ".";
+		let named = false;
+		for (let j = 0; j < args.length; j++) {
+			const w = args[j];
+			if (/^(-f|--file|--makefile)$/.test(w)) { out.push({ word: args[++j] ?? "", strict: true }); named = true; }
+			else if (/^--(file|makefile)=/.test(w)) { out.push({ word: w.slice(w.indexOf("=") + 1), strict: true }); named = true; }
+			else if (/^-f./.test(w)) { out.push({ word: w.slice(2), strict: true }); named = true; }
+			else if (/^(-C|--directory)$/.test(w)) dir = args[++j] ?? dir;
+			else if (/^--directory=/.test(w)) dir = w.slice(12);
+		}
+		if (!named) for (const file of ["GNUmakefile", "makefile", "Makefile"]) out.push({ word: `${dir}/${file}`, strict: false });
+		return out;
+	}
+	const sub = args.find((w) => !w.startsWith("-"));
+	if (PACKAGE_RUNNERS.test(name) && sub !== undefined && PACKAGE_SCRIPTS.has(sub)) {
+		out.push({ word: "package.json", strict: false });
+		if (name === "deno") out.push({ word: "deno.json", strict: false });
+		// `bun run x.ts`, `deno run x.ts`: a file, or else a package script.
+		if (!(/^(bun|deno)$/.test(name) && sub === "run")) return out;
+		const after = args.slice(args.indexOf(sub) + 1).find((w) => !w.startsWith("-"));
+		if (after !== undefined) out.push({ word: after, strict: name === "deno" });
+		return out;
+	}
+	if (!SHELL_RUNNERS.test(name) && !SCRIPT_RUNNERS.test(name)) return out;
+	// A shell's -c text is read as commands of its own (shellCommandsWithFeeds).
+	if (SHELL_RUNNERS.test(name) && args.some((w) => /^-[A-Za-z]*c[A-Za-z]*$/.test(w))) return out;
+	let j = 0;
+	for (; j < args.length; j++) {
+		const w = args[j];
+		if (w === "--") { j++; break; }
+		if (!/^[-+]/.test(w)) break;
+		if (/^(python|pypy)/.test(name) && w === "-m") {
+			const module = (args[j + 1] ?? "").replace(/\./g, "/");
+			for (const file of [`${module}.py`, `${module}/__main__.py`, `${module}/__init__.py`]) out.push({ word: file, strict: false });
+			return out;
+		}
+		if (RUNNER_FILE_OPTIONS.test(w)) { out.push({ word: args[++j] ?? "", strict: true }); continue; }
+		const preload = /^--(require|import|loader|experimental-loader|rcfile|init-file)=(.*)$/.exec(w);
+		if (preload) { out.push({ word: preload[2], strict: true }); continue; }
+		if (RUNNER_VALUE_OPTIONS.has(w)) j++;
+	}
+	// No script: a shell reads its program from its input (`bash < t.sh`); an
+	// interpreter's input is inline code (inlineCode).
+	if (j >= args.length) return SHELL_RUNNERS.test(name) && !args.some((w) => /^-[A-Za-z]*[hV]|--(help|version)$/.test(w)) ? "stdin" : out;
+	if (/^(bun|deno)$/.test(name) && !/[./]/.test(args[j])) return out;    // a subcommand, handled above
+	out.push({ word: args[j], strict: true });
+	return out;
+}
+
+// The file-run hit of one simple command, else undefined.
+function fileRunHit(words: string[], check: FileCheck, changesDir: boolean, runs: { any: boolean }): string | undefined {
+	const verdict = (word: string, strict: boolean): string | undefined => {
+		if (word === "" || unreadable(word)) return strict ? `${word || "a file"} cannot be read by the guard` : undefined;
+		if (changesDir && !word.startsWith("/")) return `${word} is a relative path after a change of directory`;
+		const why = check(word);
+		if (why === undefined) return undefined;
+		return strict || why !== "does not exist" ? `${word} ${why}` : undefined;
+	};
+	const positions = commandPositions(words);
+	for (const at of positions) {
+		const word = words[at];
+		// A program run by its path: the command's own program strictly, a later word after a wrapper where it exists.
+		if (word.includes("/")) {
+			runs.any = true;
+			const why = verdict(word, at === positions[0]);
+			if (why) return `a script you could have written (${why})`;
+		}
+		const files = filesRun(words, at);
+		if (files === "stdin") return "a shell reading its program from its input";
+		for (const { word: file, strict } of files) {
+			runs.any = true;
+			const why = verdict(file, strict);
+			if (why) return `a script you could have written (${why})`;
+		}
+	}
+	return undefined;
+}
+
+/** The commit or Beads act a specialist's shell command reaches, else undefined.
+ * `check` says whether a file it runs is one the Lead committed (shellRefusal
+ * passes the real one); without it, file runs are not checked. */
+export function matchesSpecialist(command: string, check?: FileCheck, protectedPath?: (path: string) => boolean): string | undefined {
+	if (typeof command !== "string") return undefined;
+	const commands = shellCommandsWithFeeds(command);
+	const changesDir = commands.some(({ words }) => commandPositions(words).some((at) => /^(cd|pushd|popd)$/.test(program(words[at]))
+		|| (program(words[at]) === "env" && words.slice(at + 1).some((w) => /^(-C|--chdir)/.test(w)))));
+	const runs = { any: false };
+	for (const { words: lexed, feeds, literal } of commands) {
+		if (gitConfigEnvironment(lexed)) return "GIT_CONFIG_* environment";
+		const variable = protectedEnvironment(lexed);
+		if (variable) return `an environment change that alters what runs (${variable})`;
+		for (const at of namePositions(lexed)) if (expandedName(lexed[at])) return "an expanded command name";
+		const positions = commandPositions(lexed);
+		// `echo commit | xargs git`: xargs appends words the guard cannot read.
+		const words = positions.some((at) => /^(xargs|parallel)$/.test(program(lexed[at]))) ? [...lexed, "$stdin"] : lexed;
+		for (const at of positions) {
+			if (inlineCode(words, at, feeds)) return "inline interpreter code";
+			const name = program(words[at]);
+			if (AGENT_CLIS.has(name)) return `another agent runtime (${name})`;
+			if (name === "trap") return "a trap, which runs its text later";
+			if (COMMAND_RUNNERS.has(name)) return `a program that runs commands out of the guard's sight (${name})`;
+			if (DATABASE_CLIENTS.has(name)) return `a direct Beads database client (${name})`;
+			const option = commandOptionHit(words, at) ?? sedHit(words, at, literal);
+			if (option) return option;
+			if (name === "git" && gitUnsafeSetting(words, at)) return "git -c with a setting that runs a command";
+			const hit = specialistHit(normalised(words, at), at);
+			if (hit) return hit;
+		}
+		if (check) {
+			const hit = fileRunHit(lexed, check, changesDir, runs);
+			if (hit) return hit;
+		}
+	}
+	// `printf 'git commit' > t.sh; sh t.sh`: the file is checked before the line writes it.
+	if (runs.any && commands.length > 1 && SHELL_WRITE.test(command)) return "a command line that writes files and runs a script";
+	return writesProtected(command, commands, protectedPath);
+}
+
+// The advice of a specialist refusal, by the start of its hit.
+const SPECIALIST_HIT_ADVICE: Array<[string, string]> = [
+	["inline interpreter code", "run a script or test the Lead committed; inline code (-c, -e, stdin, awk system()) is refused in a specialist because the guard cannot read the commands it builds"],
+	["a shell reading its program", "run a committed script by its path, or run commands directly"],
+	["a script you could have written", "run only scripts, makefiles and package scripts the Lead committed, from your working directory; name a script you wrote or changed in your result and the Lead runs it"],
+	["a command line that writes files and runs a script", "write the file and run the script in separate calls, so the guard can check what runs"],
+	["another agent runtime", "do the work yourself; a nested agent would run without the Nogging guard, and the Lead asks another specialist if one is needed"],
+	["a write to Git's or Beads' own files", "leave Git's own files (hooks, config, refs, index), your Git configuration, the Beads database and the launch snapshot alone; read them only with cat, ls, grep or git, and name what should change in your result"],
+	["a write to a path the guard cannot resolve", "write to literal paths, or use the write and edit tools; a target from PATH, a lookup or Git's environment could be the specialist layer"],
+	["sed's e or w command", "edit files with the edit tool or `sed -i`; sed's e runs a command and w writes a file the guard cannot see"],
+	["sed with a script", "pass the sed script literally, as -e <script> or as its first operand, or a committed file as -f <file>"],
+	["git config writing", "read the configuration with `git config --get` or `--list`; a configuration change is the Lead's"],
+	["git -c with a setting", "pass only identity or output settings with `git -c` (user.name, color.*, ...)"],
+	["a trap", "run the command directly; a trap's text runs later, where the guard cannot judge it"],
+	["a program that runs commands", "run the command itself, directly, so the guard can read it"],
+	["tar with an option", "run tar without checkpoint actions, filters, compressor programs or scripts"],
+	["sort with an option", "sort without --compress-program"],
+	["rsync with an option", "copy locally with cp or rsync without -e, --rsh, --rsync-path or a remote host"],
+	["man with an option", "read the page with plain `man <page>`, or `man <page> | cat`"],
+	["rg with an option", "search without --pre"],
+	["a direct Beads database client", "read Beads with `bd show|list|ready|search`; the Lead makes every Beads change"],
+	["an environment change that alters what runs", "run the program with the environment it already has; variables such as BASH_ENV, LD_PRELOAD, NODE_OPTIONS or PATH make it load code the guard never sees"],
+];
+
+/** Why the file at `path` (from `cwd`) may have been written by a specialist, else undefined. */
+export function specialistFileCheck(cwd: string): FileCheck {
+	let top: string | undefined | null = null;
+	const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", timeout: 5000,
+		env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, stdio: ["ignore", "pipe", "ignore"] });
+	const toplevel = () => {
+		if (top === null) { try { top = physicalPath(git(["rev-parse", "--show-toplevel"]).trim()); } catch { top = undefined; } }
+		return top;
+	};
+	return (path: string) => {
+		let target: string;
+		try { target = realpathSync(resolve(cwd, path)); } catch { return "does not exist"; }
+		try {
+			const stat = statSync(target);
+			// `python3 dir` runs dir/__main__.py; other runners refuse a directory on their own.
+			if (stat.isDirectory()) return existsSync(resolve(target, "__main__.py")) ? specialistFileCheck(cwd)(resolve(target, "__main__.py")) : undefined;
+			const root = toplevel();
+			if (!root || !(target === root || target.startsWith(root + sep))) {
+				return stat.uid === process.getuid?.() ? "lies outside the worktree and belongs to you" : undefined;
+			}
+			const status = git(["status", "--porcelain=v1", "--ignored", "--untracked-files=all", "--", target]);
+			if (!status.trim()) return undefined;
+			return /^(\?\?|!!)/.test(status) ? "is not committed" : "differs from what the Lead committed";
+		} catch {
+			return "cannot be checked";
+		}
+	};
+}
+
+/** True when `inputPath` (from `cwd`) lies in Git's directory: a `.git` path segment, or the repository's Git dirs. */
+export function pathInGitDir(inputPath: string, cwd: string): boolean {
+	return protectedPaths(cwd)(inputPath, true);
+}
+
+/** True when `inputPath` (from `cwd`) lies in a place a specialist never writes:
+ * Git's directories, Beads' directory, the Git configuration in its home, the
+ * launch snapshot. A path that cannot be resolved counts as inside. */
+export function pathProtected(inputPath: string, cwd: string): boolean {
+	return protectedPaths(cwd)(inputPath, false);
+}
+
+/** pathProtected for many paths from one `cwd`, asking Git for its directories once. */
+export function protectedPaths(cwd: string): (inputPath: string, gitOnly?: boolean) => boolean {
+	let gitDirs: string[] | undefined;
+	const home = process.env.HOME ?? "";
+	const config = process.env.XDG_CONFIG_HOME || (home && resolve(home, ".config"));
+	const under = (target: string, dir: string) => !!dir && (target === dir || target.startsWith(dir + sep));
+	return (inputPath, gitOnly = false) => {
+		if (typeof inputPath !== "string" || inputPath === "") return false;
+		const expanded = home && /^~(\/|$)/.test(inputPath) ? home + inputPath.slice(1) : inputPath;
+		let target: string;
+		try { target = physicalPath(resolve(cwd, expanded)); } catch { return true; }
+		const segments = target.split(sep);
+		if (segments.includes(".git")) return true;
+		if (!gitOnly && (segments.includes(".beads") || segments.includes(".gitconfig") || segments.includes("specialist-layer")
+			|| segments.some((s) => s.endsWith(".pi-extensions")) || (config && under(target, physicalPath(resolve(config, "git")))))) return true;
+		if (gitDirs === undefined) {
+			try {
+				gitDirs = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+					{ cwd, encoding: "utf8", timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, stdio: ["ignore", "pipe", "ignore"] })
+					.split("\n").filter(Boolean).map(physicalPath);
+			} catch {
+				// Not a Git worktree, or Git cannot answer: only the segments count.
+				gitDirs = [];
+			}
+		}
+		return gitDirs.some((git) => under(target, git));
+	};
+}
+
+export function specialistRefusal(hit: string): string {
+	const own = SPECIALIST_HIT_ADVICE.find(([start]) => hit.startsWith(start))?.[1] ?? SPECIAL_ADVICE[hit];
+	const advice = own ? `${own}; and ${SPECIALIST_ADVICE}` : SPECIALIST_ADVICE;
+	return `Nogging specialist role refuses "${hit}": ${LEAD_OWNS}; allowed instead: ${advice}`;
+}
+
+/** Why a shell command is refused in this session: the floor always, a specialist's
+ * commit and Beads acts in a specialist (`check` judges the files it runs; by
+ * default against the process's working directory), the restricted denies under
+ * restricted authority. */
+export function shellRefusal(command: string, env: Env = process.env, check?: FileCheck,
+	protectedPath?: (path: string) => boolean): string | undefined {
 	const floor = matchesFloor(command);
 	if (floor) return floorRefusal(floor);
+	if (specialistRole(env)) {
+		const hit = matchesSpecialist(command, check ?? specialistFileCheck(process.cwd()),
+			protectedPath ?? protectedPaths(process.cwd()));
+		if (hit) return specialistRefusal(hit);
+	}
 	if (sessionAuthority(env) !== "restricted") return undefined;
 	const hit = matchesRestricted(command);
 	return hit ? restrictedRefusal(hit) : undefined;
@@ -650,6 +1337,14 @@ export function beadsToolRefusal(toolName: string, env: Env = process.env): stri
 export function toolRefusal(toolName: string, env: Env = process.env): string | undefined {
 	if (toolName === "bead_context" || BEADS_WRITE_TOOLS.has(toolName)) return beadsToolRefusal(toolName, env);
 	const readOnly = readOnlySession(env);
+	// The `specialist` tool runs a child Pi under this guard, with this session's
+	// authority and read-only setting (nogging-specialists.ts), so it is no way
+	// around them; a specialist itself never delegates.
+	if (toolName === "specialist") {
+		return specialistRole(env)
+			? "Nogging specialist role refuses the specialist tool: a specialist never delegates; allowed instead: do the work yourself, or say in your result that the Lead should ask another specialist"
+			: undefined;
+	}
 	// An allowlist: a tool registered by an extension is refused too.
 	if (readOnly && !READ_ONLY_TOOLS.has(toolName)) {
 		return `Nogging read-only session refuses the ${toolName} tool; allowed instead: read, grep, find and ls, and report what you found in your reply`;
@@ -669,7 +1364,8 @@ export function toolRefusal(toolName: string, env: Env = process.env): string | 
 // A supervised session loads this file from its launch snapshot, so the CLI
 // helper comes from the checkout that launched it (NOGG_SESSION_ROOT).
 function helperPath(): string {
-	const root = process.env.NOGG_SESSION_NAME ? process.env.NOGG_SESSION_ROOT : undefined;
+	// A specialist child has no session name but loads the same snapshot.
+	const root = process.env.NOGG_SESSION_NAME || process.env.NOGG_SPECIALIST_OF ? process.env.NOGG_SESSION_ROOT : undefined;
 	if (root && existsSync(resolve(root, "scripts/nogg"))) return resolve(root, "scripts/nogg");
 	return resolve(dirname(fileURLToPath(import.meta.url)), "../../scripts/nogg");
 }
@@ -875,10 +1571,14 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 	}
 	if (event.toolName === "bash") {
 		const command = event.input.command as string;
-		const reason = shellRefusal(command);
+		const check = specialistRole() ? specialistFileCheck(ctx.cwd) : undefined;
+		const protectedPath = protectedPaths(ctx.cwd);
+		const reason = shellRefusal(command, process.env, check, protectedPath);
 		if (reason) {
 			const hit = matchesFloor(command);
+			const special = !hit && check ? matchesSpecialist(command, check, protectedPath) : undefined;
 			if (ctx.hasUI) ctx.ui.notify(hit ? `Nogging floor blocked: ${hit}`
+				: special ? `Nogging specialist role blocked: ${special}`
 				: `Nogging restricted authority blocked: ${matchesRestricted(command)}`, "warning");
 			return { block: true, reason };
 		}
@@ -886,6 +1586,12 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 	}
 	if (event.toolName === "write" || event.toolName === "edit") {
 		const path = event.input.path as string;
+		// A hook or a config entry in Git's directory would run, or commit, outside the
+		// guard; the Beads database, the Git configuration and the snapshot likewise.
+		if (specialistRole() && pathProtected(path, ctx.cwd)) {
+			if (ctx.hasUI) ctx.ui.notify(`Nogging specialist role blocked a write to Git's or Beads' own files: ${path}`, "warning");
+			return { block: true, reason: specialistRefusal("a write to Git's or Beads' own files") };
+		}
 		let allowed = openspecBoundaryOpen(ctx.cwd);
 		if (allowed && process.env.NOGG_SESSION_NAME) {
 			try {

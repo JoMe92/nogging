@@ -82,6 +82,7 @@ class Facts:
     sessions: list = field(default_factory=list)   # [(source path text, record)]
     runs: list = field(default_factory=list)       # validated `nogg test` run records
     runs_source: str = ".nogging/state/testing/runs.jsonl"
+    checks: list | None = None                     # the summary of `nogg bead checks` (Decision 7)
     develop_ref: str | None = None
     git: object = None
 
@@ -696,7 +697,12 @@ def progress_section(facts):
 
 
 def checks_section(facts, head):
+    """The summary of `nogg bead checks`; without it (the view could not be built) the newest run
+    per stage against the current head."""
     bid = facts.bead_id
+    if facts.checks is not None:
+        return Section("checks", "Checks", f"nogg bead checks {bid} (run records against the current worktree state)",
+                       [*facts.checks, f"A note in the Bead proves nothing; nogg bead checks {bid} has the whole view."])
     mine = [r for r in facts.runs if isinstance(r, dict) and r.get("bead") == bid]
     lines = []
     for stage in STAGES:

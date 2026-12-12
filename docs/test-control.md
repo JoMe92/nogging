@@ -179,6 +179,22 @@ checkout, so all worktrees feed one history. The file rotates to `runs.jsonl.1` 
 budget, Bead, session, role, branch, head, test counts and the ten slowest tests. It
 never holds the command line, because a command may hold a secret.
 
+A record also holds `state`, the worktree state the run tested, taken as the run starts:
+
+- `head`: the commit checked out;
+- `diff`: the SHA-256 of `git diff --binary HEAD` (no renames, no external diff or text
+  conversion), so any uncommitted change to a tracked file changes it;
+- `untracked`: the SHA-256 of the sorted untracked paths, each with its content digest;
+- `paths`: the content digest of every path that differs from the head, when there are at most
+  100 of them. A digest is the file's Git blob id, `size:<bytes>` for a file over 1 MiB (counted
+  by size only), or `deleted`.
+
+Computing it takes at most 2 s. Past that, or when Git cannot answer, `state` reads `unknown` and
+the run keeps its result and exit code. A record written before this field existed has no `state`
+and counts as unknown. `nogg bead checks` compares a run's `state` with the Bead's current
+worktree by content, so a pass on a dirty tree still proves its stage once the same edit is
+committed unchanged (see [Work context](work-context.md)).
+
 Test detail comes from `{junit}` if the command uses it, else from `{timings}`. A
 malformed result file, one above 32 MiB, or a record that cannot be written changes
 nothing about the test result.

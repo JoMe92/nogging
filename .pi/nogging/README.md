@@ -10,6 +10,8 @@ session.
 .pi/nogging/
   README.md               this file: conventions and the extension index
   lib/                    shared helpers (no Pi runtime import)
+  specialist-layer/       a Pi specialist's git, bd and database shims and Git hook,
+                          copied read-only into each launch snapshot (not an extension)
   extensions/<name>/
     index.ts              Pi entry: default-exports the extension factory
     test/                 tests and fixtures, shipped with the code

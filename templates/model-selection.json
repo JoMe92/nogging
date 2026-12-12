@@ -54,9 +54,15 @@
       "complex": {"model": "gemini-3.8-flash-high"}
     },
     "pi": {
-      "routine": {"provider": "zai", "model": "glm-5.3-flash", "effort": "low"},
-      "standard": {"provider": "zai", "model": "glm-5.3-flash", "effort": "medium"},
-      "complex": {"provider": "zai", "model": "glm-5.3", "effort": "high"}
+      "routine": {"provider": "zai", "model": "glm-5.3-flash", "effort": "low",
+                  "providers": {"anthropic": {"model": "claude-sonnet-5-5", "effort": "low"},
+                                "openai-codex": {"model": "gpt-6-luna", "effort": "low"}}},
+      "standard": {"provider": "zai", "model": "glm-5.3-flash", "effort": "medium",
+                   "providers": {"anthropic": {"model": "claude-sonnet-5-5", "effort": "high"},
+                                 "openai-codex": {"model": "gpt-6-luna", "effort": "medium"}}},
+      "complex": {"provider": "zai", "model": "glm-5.3", "effort": "high",
+                  "providers": {"anthropic": {"model": "claude-opus-5-5", "effort": "xhigh"},
+                                "openai-codex": {"model": "gpt-6.1-sol", "effort": "low"}}}
     }
   }
 }

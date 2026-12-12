@@ -252,7 +252,10 @@ sdir, victim = base / "sessions", base / "openspec"
 sdir.mkdir(parents=True); victim.mkdir(); (victim / "spec.md").write_text("keep")
 record = sdir / "lead-pi.json"
 hashes = m.pi_extension_snapshot(repo, sdir / "lead-pi.pi-extensions")
-assert set(hashes) == {"nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts", "nogging-beads.ts"}, hashes
+assert set(hashes) == {"nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts", "nogging-beads.ts",
+    "nogging-specialists.ts",
+    *(f"roster/{t}.md" for t in m.PI_ROSTER_TYPES), "specialist-layer/hook",
+    *(f"specialist-layer/{src}" for src in set(m.PI_SPECIALIST_SHIMS.values()))}, hashes
 # A record that names another directory steers nothing.
 rec = {"agent": "pi", "pi_extension_snapshot": {"path": str(victim)}}
 m.remove_pi_extension_snapshot(record, rec)

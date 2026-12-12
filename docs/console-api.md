@@ -164,15 +164,18 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
   configuration, with the historical `claude` and `tmux` defaults.
 - `roles`: per role (`lead`, `specialist`, `planning`) the ordered entries of the routing file as
   written: `agent` (`agy` shown as `antigravity`), `backend` (null for the default), `tiers`,
-  `models` (tier to `model` and `effort`), `allow`, `on_unknown` and `note`. Empty when the file
-  is absent or invalid.
+  `models` (tier to `model` and `effort`, and for Pi `provider` when the entry names one),
+  `allow`, `on_unknown` and `note`. Empty when the file is absent or invalid.
 - `models`: harness to tier to `model`, `model_source`, `effort`, `effort_source` and
   `table_effort`. The values come from the model-selection table; a source is `project` when a
   `tier_overrides` entry in `.nogging/config.json` changed the table's value, else `table`. A cell
   whose model is overridden also carries `table_model`, the table's model; `table_effort` is the
   table's effort. A Pi cell also carries `provider`, the Pi provider ID of its model, and its
-  effort is a Pi thinking level. Empty when the table is missing or invalid; the rest of the
-  document is unaffected.
+  effort is a Pi thinking level. It is the first row of the tier's provider `order` (with
+  `order_source`, `project` when `tier_overrides` orders the providers), and `rows` holds every
+  row keyed by provider ID, each with `model`, `effort` and `source`. Which provider is ready is
+  not probed: a launch takes the first ready one, and `nogg models --agent pi` shows it. Empty
+  when the table is missing or invalid; the rest of the document is unaffected.
 - No session is listed here: the `sessions` part is gone (a minor change of the schema, version 1).
   What a session uses is on its entry of `nogg api sessions` and `nogg api session`.
 - `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but
@@ -526,7 +529,24 @@ linked change, each with
   never an error;
 - `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
   stored;
-- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name).
+- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name);
+- `checks`: the view of `nogg bead checks <id> --json` (see [Work context](work-context.md#checks)),
+  with the same reason strings, or `null` when it could not be built. `technical` holds `current`
+  (where the Bead's work was read, its head and how many paths differ from it) and per stage
+  (`changed` and `commit`, plus `bead` or `full` where the task's `Check:` names them or a run
+  exists) its `status`: `proven` (passed on the current worktree state, or on one that differs
+  only in `docs/` or Markdown), `stale` (passed on an earlier state; `changed_files` names the
+  relevant files changed since), `failed`, `missing` (no passing or failing run) or `unknown` (a
+  run without a recorded state, or a state that cannot be read or compared), the `reason`, the
+  newest `run` and `repeated_failure`; `scenarios` is the task's `Tests:` checklist, which a
+  passing stage does not prove one by one. `handoff` holds the branch, `committed`, `pushed`, the
+  `pull_request` and `ci` from the `pr` entry above, `restricted`, `complete` and its `reason`;
+  for a restricted Lead "committed, not pushed" is complete. `decision` is the ticket's newest
+  verdict and the change's acceptance report, read only. `diagnostics` gives the claim time and
+  `repeated_failures`; the ticket page does not read the token store, so `tokens` is `null`. Only a
+  run record proves a stage: a note never does. The checkout's local path is left out, and every
+  string is cleaned like ticket text. Every Bead's worktree state of one read shares a 6-second
+  budget; a Bead past it reads `unknown` with that reason.
 
 A time in the manifest that is not a plain UTC timestamp reads as `null`; no other manifest field
 reaches an answer.

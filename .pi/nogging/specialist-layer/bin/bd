@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Nogging specialist bd shim (pi-harness-parity Decision 8; security
+# verification of PR #555). First on a Pi specialist's PATH, from its launch
+# snapshot: only the reads `show`, `list`, `ready` and `search` (and --help,
+# --version) reach the next bd on PATH. Every other subcommand would change
+# Beads, which the Lead owns.
+set -u
+self=$(cd "${0%/*}" && pwd -P)
+real=
+IFS=: read -ra dirs <<<"${PATH-}"
+for dir in "${dirs[@]}"; do
+  [ -n "$dir" ] || continue
+  [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$self" ] && continue
+  if [ -x "$dir/bd" ] && [ ! -d "$dir/bd" ]; then real=$dir/bd; break; fi
+done
+args=("$@")
+k=0
+sub=
+while [ "$k" -lt "${#args[@]}" ]; do
+  word=${args[$k]}
+  case $word in
+    --actor|--db|-C|--directory|--dolt-auto-commit) k=$((k + 2)) ;;
+    -h|--help|-V|--version) sub=help; break ;;
+    --*=*|--global|--ignore-schema-skew|--json|--profile|-q|--quiet|--readonly|--sandbox|-v|--verbose) k=$((k + 1)) ;;
+    -*) sub="bd $word"; break ;;
+    *) sub=$word; break ;;
+  esac
+done
+case $sub in
+  ""|help|show|list|ready|search|version)
+    [ -n "$real" ] || { echo "Nogging specialist bd shim: no bd on PATH after the shim" >&2; exit 127; }
+    exec "$real" "$@" ;;
+esac
+echo "Nogging specialist: \"bd $sub\" is refused: the Lead owns commits and Bead changes;" \
+  "read with bd show, list, ready or search, and name what should change in your result" >&2
+exit 1

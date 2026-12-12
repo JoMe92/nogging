@@ -105,6 +105,20 @@ for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-le
 # The security statement of the writes (PR 560 review, L4): raw `bd update` stays allowed and
 # bypasses the checks, which are advisory.
 require("docs/work-context.md", "The checks are advisory.", "stays allowed (design Decision 3) and bypasses every check above")
+# A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
+# and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
+# guidance still says Pi has no in-process subagent.
+require("AGENTS.md", "in Codex and Antigravity a specialist is a separate session",
+        "Pi delegates in process (the `specialist` tool)")
+require("templates/agents-block.md", "Pi delegates in process", "`.pi/extensions/nogging-specialists.ts`")
+require("docs/using-with-pi.md", "`specialist` tool", "`pi_specialists.timeout_seconds`",
+        "names the Lead as the owner of commits and Bead changes")
+for rel in ("AGENTS.md", "templates/agents-block.md", "docs/using-with-pi.md"):
+    value = text(rel).casefold()
+    for old in ("pi has no in-process subagent", "none has an in-process subagent",
+                "not ported to pi"):
+        if old in value:
+            bad.append(f"{rel}: still says {old!r}")
 
 # The orchestrator classifies Pi like any agent (pi-harness-parity TASK-PIH-004): its prompt
 # passes `--tier` for Pi too, and no guidance still sends Pi out without a tier.
