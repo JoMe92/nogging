@@ -1560,6 +1560,13 @@ over) and replaces whole files atomically.
 | `POST …/drafts/<id>/delete` `{"confirm"}` | `{"deleted", "formal_records_kept"}`; `409 preview_stale` |
 | `GET`/`POST /api/v1/planner/retention` `{"archived_days"}` | `{"retention": {"archived_days"}}`, `null` or 1 to 3650 |
 
+The planning chat opens with the recorded turns and reads what changed since its cursor when the
+page becomes visible again or the network returns, and every 2 s while another tab's answer runs.
+An *unknown* answer offers **Resolve**, after which **Retry** sends the message again as a new
+turn; a finished answer offers **Fork from here**, which opens the new draft. The chat keeps the
+model it started with. Unsent text stays in the tab's session storage until the Console has the
+message, so a reload does not lose it.
+
 On a draft's page, **Keep, export or delete** offers **Export as JSON** and **Delete permanently…**,
 which first shows the preview in words (*Deletes 4 messages, 1 attachment, the Pi session of this
 chat. Keeps 1 fork and tickets, plans and audit records made from it.*) and deletes only on a second
