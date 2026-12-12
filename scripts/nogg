@@ -2491,6 +2491,112 @@ def bead_record(bead_id):
     records = [row for row in records if isinstance(row, dict) and str(issue_id(row)) == bead_id]
     return records[0] if len(records) == 1 else None
 
+# `bead context` (agent-work-context, design Decision 2): the sourced, read-only
+# task brief. The sections live in scripts/lib/bead_context.py; this is the
+# wiring: one bounded `bd show`, the mapping, the session and run records.
+BEAD_CONTEXT_BD_TIMEOUT = 10
+# The sections `--section` accepts, the module's SECTION_NAMES. A constant here, not
+# an import, so every other command still runs where the module is not installed.
+BEAD_CONTEXT_SECTIONS = ("bead", "task", "requirements", "non-goals", "dependencies",
+                         "discoveries", "rules", "progress", "checks", "next-step")
+def bead_context_module():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import bead_context
+    return bead_context
+
+def bead_context_show(bead_id):
+    """(record, None), or (None, the first line of why Beads cannot answer). A Bead
+    the tracker does not know is an error of its own, not an unreachable tracker."""
+    try:
+        result = run(CFG["beads_command"], "show", bead_id, "--json", check=False,
+                     timeout=BEAD_CONTEXT_BD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, f"bd show {bead_id} gave no answer within {BEAD_CONTEXT_BD_TIMEOUT} s"
+    except OSError as exc:
+        return None, f"cannot run {CFG['beads_command']}: {exc.strerror or exc}"
+    said = f"{result.stderr}\n{result.stdout}"
+    if result.returncode:
+        if re.search(r"no issues? found", said, re.I):
+            raise RuntimeError(f"bead context: no such Bead {bead_id}")
+        first = next((line.strip() for line in said.splitlines() if line.strip()), "")
+        return None, first or f"bd show exited {result.returncode}"
+    try:
+        decoded = json.loads(result.stdout.strip() or "[]")
+    except ValueError:
+        return None, "bd show printed no readable JSON"
+    records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
+    records = [records] if isinstance(records, dict) else records if isinstance(records, list) else []
+    records = [row for row in records if isinstance(row, dict) and str(issue_id(row)) == bead_id]
+    if not records:
+        raise RuntimeError(f"bead context: no such Bead {bead_id}")
+    return records[0], None
+
+def bead_context_branches(bead_id, sessions):
+    """The branches the Bead's work is recorded on: its implementation worktree's,
+    then each holding session's checkout. Used only to find the task without Beads."""
+    out = []
+    try:
+        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
+                                 / _bead_worktree_record(bead_id)).read_text())
+        if allocation.get("bead_id") == bead_id and allocation.get("branch"):
+            out.append(str(allocation["branch"]))
+    except (OSError, ValueError, AttributeError):
+        pass
+    for _path, rec in sessions:
+        workdir = rec.get("working_dir")
+        if rec.get("bead_id") != bead_id or not workdir or not Path(workdir).is_dir():
+            continue
+        try:
+            branch = subprocess.run(["git", "-C", workdir, "rev-parse", "--abbrev-ref", "HEAD"],
+                                    capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if branch and branch != "HEAD" and branch not in out:
+            out.append(branch)
+    return out
+
+def bead_context_facts(bead_id):
+    module = bead_context_module()
+    issue, bd_error = bead_context_show(bead_id)
+    change = task = problem = acceptance = None
+    if issue is not None:
+        classified = classify_mapping(issue)
+        if classified.kind == "invalid":
+            problem = "; ".join(d.message for d in classified.diagnostics)
+        elif classified.kind == "mapped":
+            change, task = classified.change, classified.task
+        if not task and not problem and fast_lane_bead(issue):
+            acceptance = ceremony_module().acceptance_criteria(
+                issue.get("acceptance_criteria") or issue.get("acceptance"))
+    sessions = [(str(path.relative_to(ORCHESTRATOR_HOME)) if path.is_relative_to(ORCHESTRATOR_HOME) else str(path), rec)
+                for path, rec in session_records(orchestrator_sessions_dir())]
+    try:
+        runs = testing_modules()[1].read_records(TEST_STATE)
+    except (OSError, ValueError):
+        runs = []
+    develop = next((ref for ref in ("origin/develop", "develop")
+                    if test_git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")), None)
+    return module.Facts(bead_id, ROOT, issue=issue, bd_error=bd_error, change=change, task=task,
+                        mapping_problem=problem, acceptance=acceptance,
+                        branches=bead_context_branches(bead_id, sessions) if issue is None else [],
+                        sessions=sessions, runs=runs, develop_ref=develop,
+                        runs_source=str(TEST_STATE.relative_to(ORCHESTRATOR_HOME) / "runs.jsonl"))
+
+def bead_context_cmd(args):
+    """`nogg bead context <id>`: print the brief; exit 3 when Beads is unreachable.
+    Reads `bd show`, the checkout and the state files only; it never writes."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.bead_id):
+        raise RuntimeError(f"bead context: {args.bead_id!r} is not a Bead ID")
+    module = bead_context_module()
+    brief = module.build(bead_context_facts(args.bead_id), full=args.full)
+    names = [args.section] if args.section else None
+    render = module.render_json if args.json else module.render_text
+    print(render(brief, names, args.full))
+    if brief.exit_code:
+        sys.exit(brief.exit_code)
+
 def fast_kickoff_message(bead_id):
     """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
     if ceremony_mode() == "always-full":
@@ -15196,6 +15302,16 @@ def main():
     api_parser.add_argument("name", nargs="?", help="session name for the session and output verbs, ticket id for the ticket verb")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
+    bead_parser = sub.add_parser("bead", help="what a Lead needs about one Bead, for any runtime")
+    bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
+    bctx = bead_sub.add_parser("context", help="the sourced task brief of a Bead (read-only; "
+                               "exit 3 when Beads is unreachable)")
+    bctx.add_argument("bead_id")
+    bctx.add_argument("--json", action="store_true", help="the same content as JSON (schema_version 1)")
+    bctx.add_argument("--section", choices=BEAD_CONTEXT_SECTIONS,
+                      help="print only this section")
+    bctx.add_argument("--full", action="store_true",
+                      help="lift the 16 KiB cap and the 40-line excerpt limit")
     evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
     evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
     eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
@@ -15637,6 +15753,8 @@ def main():
         code = console_roadmap_command(args)
         if code:
             sys.exit(code)
+    elif args.command == "bead":
+        bead_context_cmd(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:

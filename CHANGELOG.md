@@ -11,6 +11,15 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `nogg bead context <id>` prints a Bead's task brief for any runtime, read-only: the Bead and
+  its holding session, the mapped task line, the design Decisions and requirements it cites as
+  excerpts with path and line range, the non-goals, the dependencies and whether their commits
+  are on `develop`, discoveries, the hard rules and matching `.claude/rules/` files, the newest
+  progress and hand-off, the newest `nogg test` runs and the next step, each section naming its
+  source. It is capped at 16 KiB (`--section <name> --full` reloads a cut section), `--json`
+  carries `schema_version: 1`, and it says "no task mapping", "the plan changed after this Bead
+  was created" and "Beads unreachable" (exit 3, the OpenSpec sections still printed). See
+  `docs/work-context.md`. (SPEC-kkkc)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
