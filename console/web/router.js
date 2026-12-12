@@ -4,6 +4,7 @@
 //   #/agents        agents          #/settings[/<page>]   settings {page}
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
+//   #/inbox         inbox           #/inbox/<kind>/<ref>  inbox {kind, ref} (one report, a phone deep link)
 //   #/board         board           #/roadmap       roadmap
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
@@ -15,12 +16,13 @@ import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigati
 /**
  * The parent sections of the shell, in the order of the rail and the drawer (design Decision 1).
  * `view` is the view the entry opens, `group` is where the phone's bottom bar files it: Home and
- * Work have an entry of their own there, every other section sits behind More. Planner and Inbox
- * join this list with the tasks that build their pages, so the shell never links to a page that
+ * Work have an entry of their own there, every other section sits behind More. Planner
+ * joins this list with the task that builds its page, so the shell never links to a page that
  * is not there.
  */
 export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'home' },
+  { id: 'inbox', view: 'inbox', label: 'Inbox', href: '#/inbox', group: 'home' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'queue', view: 'roadmap', label: 'Queue and Roadmap', href: '#/roadmap', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
@@ -40,7 +42,7 @@ export const BOTTOM_BAR = Object.freeze([
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  board: 'features', ticket: 'features', roadmap: 'queue', graph: 'queue',
+  inbox: 'inbox', board: 'features', ticket: 'features', roadmap: 'queue', graph: 'queue',
   agents: 'agents', session: 'agents', settings: 'settings',
 });
 
@@ -120,6 +122,12 @@ export function parseRoute(hash) {
   if (path === '/settings') return { view: 'settings', params: { page: 'models' } };
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
+  if (path === '/inbox') return { view: 'inbox', params: {} };
+  const report = /^\/inbox\/([a-z-]{1,40})\/([^/]+)$/.exec(path);
+  if (report) {
+    const ref = decoded(report[2]);
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ref)) return { view: 'inbox', params: { kind: report[1], ref } };
+  }
   if (path === '/board') return { view: 'board', params: {} };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
   if (path === '/design') return { view: 'design', params: {} };
