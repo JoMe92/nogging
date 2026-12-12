@@ -14,8 +14,8 @@ export const ACTION_POLL_LIMIT = 400;  // 10 minutes at 1.5 s: longer than the 3
  * @param {string} title
  * @param {string[]} lines
  */
-export function confirmationText(title, lines) {
-  return [title, '', ...lines.filter((line) => typeof line === 'string' && line), '', 'Start it now?'].join('\n');
+export function confirmationText(title, lines, ask = 'Start it now?') {
+  return [title, '', ...lines.filter((line) => typeof line === 'string' && line), '', ask].join('\n');
 }
 
 /**
@@ -37,9 +37,9 @@ export function confirmationText(title, lines) {
  * @returns {Promise<{state: 'cancelled'} | {state: 'error', code: string, message: string} | object>}
  *   the ended action (`done`, `refused` or `failed`), or why nothing ended
  */
-export async function runAction({ name, ticket = null, planCommit = null, fields = {}, key = null, confirm = true, title = '', lines = [] },
-  deps) {
-  if (confirm && !deps.confirm(confirmationText(title, lines))) return { state: 'cancelled' };
+export async function runAction({ name, ticket = null, planCommit = null, fields = {}, key = null, confirm = true, title = '', lines = [],
+  ask = undefined }, deps) {
+  if (confirm && !deps.confirm(confirmationText(title, lines, ask))) return { state: 'cancelled' };
   const tokenAnswer = await deps.fetch('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
   if (tokenAnswer.status !== 200) return errorOf(tokenAnswer, 'no_token');
   const { token } = await tokenAnswer.json();

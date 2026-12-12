@@ -77,6 +77,7 @@ export function confirmation(model, answer) {
       `Your answer: “${answer}”`,
       'It goes to this launch of this worker only, once. If its question has changed by then, nothing is sent.',
     ],
+    ask: 'Send this answer now?',
   };
 }
 
@@ -137,6 +138,9 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
     try {
       const ended = await run({ name: ANSWER_ACTION, fields, key: keys.get(keyOf), ...confirmation(model, checked.answer) });
       result.textContent = outcomeText(ended);
+      // A failed call may have reached nogg: its retry is the same action, which nogg reconciles.
+      // Anything else sent nothing, so the next click is a new action.
+      if (ended?.state !== 'failed') keys.delete(keyOf);
       if (ended?.state === 'done') reload();
     } finally {
       setBusy(send, false);
@@ -186,4 +190,44 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
 
   update(null);
   return { node, update, model: () => model };
+}
+
+const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const ANSWER_KIND = 'session-blocked';
+export const PANEL_LIMIT = 10;
+
+/**
+ * The answer panels of one Inbox page: one per blocked Lead report, kept across repaints so an
+ * unsent draft survives a new reading of the list. A panel reads its question once, again when the
+ * report's observation time changes, and after an answer; at most PANEL_LIMIT are kept.
+ * @param {{read: (name: string) => Promise<{data?: object, failure?: string}>, run: (request: object) => Promise<object>,
+ *   randomUUID: () => string}} deps
+ */
+export function createAnswerSlots({ read, run, randomUUID }) {
+  const slots = new Map();
+  const load = async (name, slot) => {
+    const answer = await read(name);
+    if (slots.get(name) !== slot) return;
+    slot.panel.update(answer?.data ?? { session: name, answerable: false, reason: 'no_question' });
+  };
+  return {
+    nodeFor(row) {
+      if (row?.kind !== ANSWER_KIND || typeof row.key !== 'string') return null;
+      const name = row.key.slice(ANSWER_KIND.length + 1);
+      if (!SESSION_NAME.test(name)) return null;
+      let slot = slots.get(name);
+      if (!slot) {
+        if (slots.size >= PANEL_LIMIT) slots.delete(slots.keys().next().value);
+        slot = { since: null };
+        slot.panel = createAnswerPanel({ name, run, randomUUID, reload: () => load(name, slot) });
+        slots.set(name, slot);
+      }
+      if (slot.since !== (row.since ?? '')) {
+        slot.since = row.since ?? '';
+        load(name, slot);
+      }
+      return slot.panel.node;
+    },
+    size: () => slots.size,
+  };
 }

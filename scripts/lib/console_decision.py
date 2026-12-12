@@ -47,6 +47,7 @@ BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 INVISIBLE = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]")
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 # `1. a 2. b`, `(1) a (2) b`, `A) a B) b`: a marker at the start or after a space.
+TOKEN = re.compile(r"^[a-z_]{1,40}$")
 _MARKER = re.compile(r"(?:(?<=\s)|^)\(?([1-9]|[A-D])[).:](?=\s)")
 
 
@@ -125,13 +126,18 @@ def question_view(rec: dict[str, Any], events: list[dict[str, Any]], *, live: bo
     name = rec.get("name") if isinstance(rec.get("name"), str) else ""
     role = rec.get("role") or "lead"
     agent = rec.get("agent") or "claude"
-    bead = rec.get("bead_id") if isinstance(rec.get("bead_id"), str) else None
+    bead = rec.get("bead_id") if isinstance(rec.get("bead_id"), str) and BEAD_ID.fullmatch(rec["bead_id"]) else None
     event = current_event(events) if live else None
     question = None
     if event is not None:
+        # The events file is the session's own: only the excerpt is free text (cleaned by the caller,
+        # never put into the message), and every other field is kept only in its expected shape.
         text = event.get("excerpt") if isinstance(event.get("excerpt"), str) else ""
+        asked = _time(event.get("timestamp"))
+        notification = event.get("notification_type")
         question = {"observation": observation_of(rec, event), "kind": event.get("event"),
-                    "notification": event.get("notification_type"), "asked_at": event.get("timestamp"),
+                    "notification": notification if isinstance(notification, str) and TOKEN.fullmatch(notification) else None,
+                    "asked_at": asked.isoformat() if asked else None,
                     "text": text, "options": parse_options(text)}
     reason = None
     if not live:
@@ -190,25 +196,35 @@ def action_digest(view: dict[str, Any], kind: str, answer: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def launch_key(session: str, instance: str) -> str:
+    """The first half of every issue key of one launch: its receipts are found by this prefix."""
+    return _digest("launch", session, instance)[:16]
+
+
 def issue_key(view: dict[str, Any]) -> str:
-    return _digest("issue", view["session"], view["instance"], (view["question"] or {}).get("observation") or "")[:32]
+    return launch_key(view["session"], view["instance"]) + _digest(
+        "issue", view["session"], view["instance"], (view["question"] or {}).get("observation") or "")[:16]
 
 
 def compose(view: dict[str, Any], answer: str) -> str:
     """The one message the worker receives: a header naming the question it answers, then the
-    owner's answer quoted as one line."""
+    owner's answer quoted as one line. Besides that answer it holds only values nogg made or checked
+    (the observation id and a Bead id of its pattern), never a field of the session's events file."""
     question = view["question"]
+    if not OBSERVATION.fullmatch(question.get("observation") or "") or not BEAD_ID.fullmatch(view.get("bead") or ""):
+        raise Refused("not_eligible", "the question cannot be named safely; nothing was sent")
     quoted = " / ".join(line.strip() for line in answer.splitlines() if line.strip())
-    return (f"[nogg console answer {question['observation']}] The Product Owner answers your "
-            f"{'blocked signal' if question['kind'] == 'blocked' else 'question'} of {question['asked_at']} "
+    return (f"[nogg console answer {question['observation']}] The Product Owner answers your blocked signal "
             f"on {view['bead']}: \"{quoted}\". This answers that question only; it does not widen your task.")
 
 
 def prior_decision(receipt: dict[str, Any] | None, digest: str) -> str:
     """`send` for a question not answered yet, `repeat` for the same answer again (its recorded
     outcome stands, reconciled if unknown) and `conflict` for a different answer."""
-    if not isinstance(receipt, dict) or receipt.get("state") not in STATES:
+    if receipt is None:
         return "send"
+    if not isinstance(receipt, dict) or receipt.get("state") not in STATES:
+        raise Refused("source_error", "the receipt of this question is unreadable; nothing was sent")
     return "repeat" if receipt.get("digest") == digest else "conflict"
 
 
@@ -241,10 +257,12 @@ def turn_started_after(events: list[dict[str, Any]], at: Any) -> bool:
 
 
 def reconcile(receipt: dict[str, Any], events: list[dict[str, Any]]) -> str:
-    """An unknown or queued outcome becomes `started` only on evidence: a turn that began after the
-    attempt. Otherwise it stays as it is; nothing is ever sent again to find out."""
+    """A queued answer (the transport accepted it for after the current turn) becomes `started` once
+    a turn began after it. An unknown one changes only on the transport's own evidence of this
+    answer (the caller rechecks it), never on some later turn, which may have another cause.
+    Nothing is ever sent again to find out."""
     state = receipt.get("state")
-    if state in ("pending", "unknown", "queued") and turn_started_after(events, receipt.get("attempted_at")):
+    if state == "queued" and turn_started_after(events, receipt.get("attempted_at")):
         return "started"
     return "unknown" if state == "pending" else state
 

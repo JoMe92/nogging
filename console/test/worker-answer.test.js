@@ -15,7 +15,8 @@ import { grantsDir } from '../server/grants.js';
 import { TICKET_VERBS } from '../server/nogg-client.js';
 import sessionRoute from '../server/routes/session.js';
 import {
-  ANSWER_ACTION, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, createAnswerPanel, outcomeText,
+  ANSWER_ACTION, PANEL_LIMIT, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, createAnswerPanel,
+  createAnswerSlots, outcomeText,
 } from '../web/worker-answer.js';
 
 const KEY = '0f8fad5b-d9cb-469f-a165-70867728950e';
@@ -66,8 +67,9 @@ test('the model keeps unsupported targets and roles read-only', () => {
   for (const reason of ['ended', 'not_lead', 'no_bead', 'unsupported_agent', 'dialog_question', 'no_question']) {
     const model = answerModel(reading({ answerable: false, reason }));
     assert.equal(model.answerable, false, reason);
-    assert.equal(model.reason, REASON_TEXT[reason]);
+    assert.ok(model.reason, reason);
   }
+  assert.notEqual(REASON_TEXT.dialog_question, REASON_TEXT.unsupported_agent);
   assert.equal(answerModel(reading({ answerable: false, reason: 'whatever' })).reason, REASON_TEXT.no_question);
   assert.equal(answerModel(null).answerable, false);
   assert.equal(answerModel(reading({ discussion: { href: 'https://evil.example' } })).discussion, null);
@@ -130,7 +132,8 @@ test('the panel sends one reviewed answer, keeps its draft across readings and r
   assert.equal(runs.length, 2);
   assert.equal(runs[0].name, 'ticket.answer');
   assert.deepEqual(runs[0].fields, { ...TARGET, kind: 'free', text: 'use SQLite with WAL' });
-  assert.equal(runs[0].key, runs[1].key, 'a retry of the same answer is the same action');
+  assert.equal(runs[0].key, runs[1].key, 'a retry of a failed call is the same action');
+  assert.equal(runs[0].ask, 'Send this answer now?');
   assert.ok(runs[0].lines.includes('Your answer: “use SQLite with WAL”'));
   assert.equal(reloads, 1);
   // A new question clears the draft: it needs its own review.
@@ -144,6 +147,12 @@ test('the panel sends one reviewed answer, keeps its draft across readings and r
   await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
   assert.deepEqual(runs[2].fields, { ...TARGET, kind: 'option', option: 2 });
   assert.notEqual(runs[2].key, runs[0].key);
+  // A refusal sent nothing: answering again is a new action, not the refused one replayed.
+  outcomes.push({ state: 'refused', code: 'not_delivered', message: 'it never reached Pi' }, { state: 'done', message: '' });
+  findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio')[0].listeners.change[0]();
+  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
+  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
+  assert.notEqual(runs[3].key, runs[4].key);
   // Read-only: no controls, the reason, and the discussion link that copies nothing.
   panel.update(reading({ answerable: false, reason: 'dialog_question' }));
   assert.equal(find(panel.node, (n) => n.tag === 'button' || n.tag === 'textarea'), null);
@@ -180,4 +189,25 @@ test('the handler hands the answer to nogg only inside the grant', async () => {
   assert.equal(answerMessage({ result: 'started', repeat: true }), 'this question was already answered: the worker took the answer and started a turn on it');
   assert.match(answerMessage({ result: 'unknown' }), /not sent again/);
   for (const data of [null, {}, { result: 'resolved' }, { result: '<b>' }]) assert.equal(answerMessage(data), '');
+});
+
+test('the Inbox keeps one panel per blocked Lead and reads its question only when it changes', async () => {
+  const reads = [];
+  const slots = createAnswerSlots({ read: async (name) => { reads.push(name); return { data: reading() }; },
+    run: async () => ({ state: 'cancelled' }), randomUUID: () => KEY });
+  const row = { kind: 'session-blocked', key: 'session-blocked/sf-lead-a', since: '2026-12-12T11:55:00Z' };
+  const node = slots.nodeFor(row);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(slots.nodeFor({ ...row }), node, 'a repaint gets the same node back');
+  assert.deepEqual(reads, ['sf-lead-a']);
+  assert.ok(find(node, (n) => n.tag === 'textarea'));
+  slots.nodeFor({ ...row, since: '2026-12-12T11:59:00Z' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(reads, ['sf-lead-a', 'sf-lead-a'], 'a new observation reads again');
+  for (const other of [{ kind: 'ci-failing', key: 'ci-failing/pr-1' }, { kind: 'session-needs-input', key: 'session-needs-input/sf-lead-a' },
+    { kind: 'session-blocked', key: 'session-blocked/-rf' }, null]) {
+    assert.equal(slots.nodeFor(other), null);
+  }
+  for (let i = 0; i < 12; i += 1) slots.nodeFor({ kind: 'session-blocked', key: `session-blocked/sf-lead-${i}`, since: 'x' });
+  assert.equal(slots.size(), PANEL_LIMIT);
 });

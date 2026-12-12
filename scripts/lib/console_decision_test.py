@@ -140,6 +140,19 @@ class TextLimits(unittest.TestCase):
         with self.assertRaises(cd.Refused):
             cd.clean_answer({"kind": "shell", "text": "x"}, [])
 
+    def test_agent_written_fields_never_reach_the_message(self):
+        hostile = "2026\x1b[201~\x1b[Z\rINJECT\n"
+        events = [ev("blocked", hostile, "Go? 1. yes 2. no", notification="x\x1b[Zy")]
+        v = view(events=events)
+        self.assertIsNone(v["question"]["asked_at"])
+        self.assertIsNone(v["question"]["notification"])
+        message = cd.compose(v, "Option 1: yes")
+        self.assertNotIn("INJECT", message)
+        self.assertFalse(any(ord(c) < 32 for c in message), repr(message))
+        self.assertEqual(view(events=[ev("blocked", "2026-12-12T10:05:00Z", "Go?")])["question"]["asked_at"],
+                         "2026-12-12T10:05:00+00:00")
+        self.assertIsNone(view(rec(bead_id="SPEC-a1\rINJECT"))["bead"])
+
     def test_message_quotes_the_answer_on_one_line(self):
         message = cd.compose(view(), "use SQLite\n\nand WAL")
         self.assertIn('"use SQLite / and WAL"', message)
@@ -168,16 +181,34 @@ class Receipts(unittest.TestCase):
         self.assertEqual(cd.outcome_state("pane unverified"), "unknown")
         self.assertEqual(cd.outcome_state(None), "unknown")
 
-    def test_unknown_receipt_needs_evidence(self):
+    def test_unknown_receipt_needs_the_transports_evidence(self):
         shown = cd.shown_receipt(self.receipt, self.v, BLOCKED, self.receipt["observation"])
         self.assertEqual(shown["state"], "unknown")   # pending reads as unknown
         later = BLOCKED + [ev("turn_start", "2026-12-12T10:11:00+00:00")]
         after = cd.question_view(rec(), later, live=True)
-        self.assertEqual(cd.reconcile(dict(self.receipt, state="unknown"), later), "started")
+        # A later turn may have another cause (a nudge, a wake): it is no evidence of this answer.
+        self.assertEqual(cd.reconcile(dict(self.receipt, state="unknown"), later), "unknown")
         self.assertEqual(cd.shown_receipt(dict(self.receipt, state="unknown"), after, later,
+                                          self.receipt["observation"])["state"], "unknown")
+        # A queued answer runs after the current turn: the next turn is it.
+        self.assertEqual(cd.reconcile(dict(self.receipt, state="queued"), later), "started")
+        self.assertEqual(cd.shown_receipt(dict(self.receipt, state="queued"), after, later,
                                           self.receipt["observation"])["state"], "resolved")
         earlier = BLOCKED + [ev("turn_start", "2026-12-12T10:09:00+00:00")]
-        self.assertEqual(cd.reconcile(dict(self.receipt, state="unknown"), earlier), "unknown")
+        self.assertEqual(cd.reconcile(dict(self.receipt, state="queued"), earlier), "queued")
+
+    def test_a_corrupt_receipt_is_never_a_fresh_send(self):
+        for bad in ({"state": "bogus"}, {"digest": self.digest}, ["state"]):
+            with self.assertRaises(cd.Refused) as caught:
+                cd.prior_decision(bad, self.digest)
+            self.assertEqual(caught.exception.code, "source_error")
+
+    def test_issue_keys_of_one_launch_share_a_prefix(self):
+        other = view(events=BLOCKED + [ev("turn_start", "2026-12-12T10:06:00+00:00"),
+                                       ev("blocked", "2026-12-12T10:07:00+00:00", "Another?")])
+        self.assertEqual(cd.issue_key(self.v)[:16], cd.issue_key(other)[:16])
+        self.assertNotEqual(cd.issue_key(self.v), cd.issue_key(other))
+        self.assertEqual(cd.issue_key(self.v)[:16], cd.launch_key(self.v["session"], self.v["instance"]))
 
     def test_started_is_not_resolved_while_the_question_stands(self):
         started = dict(self.receipt, state="started")

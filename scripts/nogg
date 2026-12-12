@@ -8301,7 +8301,9 @@ def console_ticket_queue(api, args, grant, via, records, now_fn):
 
 
 CONSOLE_RESPONSES = ".nogging/state/console/responses"
-RESPONSES_SCANNED = 500
+RESPONSES_SCANNED = 50          # receipts of one launch read per question read
+RESPONSES_KEEP_DAYS = 30        # an answer is swept this long after its last change
+RESPONSES_SWEPT = 200           # files looked at per sweep
 
 
 def _question_task(bead):
@@ -8346,37 +8348,52 @@ def console_question(api, name, signals, *, task=True):
 
 
 def console_latest_receipt(directory, view):
-    """The newest receipt of this launch of the session, whatever question it answered."""
+    """The newest receipt of this launch of the session, whatever question it answered. Its issue
+    keys share the launch's prefix, so only its own files are read; one that cannot be read safely
+    is left out, never shown as another session's state."""
+    import console_decision as cd
     import console_receipts as store
-    if not directory.is_dir():
+    if not directory.is_dir() or directory.is_symlink():
         return None
+    prefix = cd.launch_key(view["session"], view["instance"])
     newest = None
-    for path in sorted(directory.glob("*.json"))[:RESPONSES_SCANNED]:
+    for path in sorted(directory.glob(f"{prefix}*.json"))[:RESPONSES_SCANNED]:
         issue = path.name[:-len(".json")]
         if not store.ISSUE.fullmatch(issue):
             continue
-        doc = store.read(directory, issue)
+        try:
+            doc = store.read(directory, issue)
+        except store.StoreError:
+            continue
         if (doc.get("session") == view["session"] and doc.get("instance") == view["instance"]
                 and (newest is None or str(doc.get("attempted_at")) > str(newest.get("attempted_at")))):
             newest = doc
     return newest
 
 
+def console_sweep_receipts(directory, now_fn):
+    """Remove receipts and locks unchanged for RESPONSES_KEEP_DAYS; bounded, best effort."""
+    import stat as stat_module
+    cutoff = now_fn().timestamp() - RESPONSES_KEEP_DAYS * 86400
+    for path in sorted(directory.iterdir())[:RESPONSES_SWEPT]:
+        try:
+            info = path.lstat()
+            if stat_module.S_ISREG(info.st_mode) and info.st_mtime < cutoff and path.suffix in (".json", ".lock"):
+                path.unlink()
+        except OSError:
+            continue
+
+
 def console_question_data(api, name, signals):
     """`nogg api question <session>` (console-product-workspace §7): the session's current question,
     whether a reviewed answer can reach it, and the receipt of its last answer. Read-only."""
     import console_decision as cd
-    import console_receipts as store
     found = console_question(api, name, signals)
     if found is None:
         return None
     _rec, events, view = found
-    try:
-        receipt = console_latest_receipt(ORCHESTRATOR_HOME / CONSOLE_RESPONSES, view)
-        shown = cd.shown_receipt(receipt, view, events, receipt.get("observation") if receipt else None)
-    except store.StoreError:
-        shown = {"state": "unknown", "kind": None, "attempted_at": None, "updated_at": None, "route": None,
-                 "observation": None, "digest": None, "unreadable": True}
+    receipt = console_latest_receipt(ORCHESTRATOR_HOME / CONSOLE_RESPONSES, view)
+    shown = cd.shown_receipt(receipt, view, events, receipt.get("observation") if receipt else None)
     return {**view, "receipt": shown, "limits": {"answer_bytes": cd.ANSWER_BYTES, "options": cd.OPTION_LIMIT},
             "discussion": {"href": "#/planner", "label": "Discuss this in a new private draft"}}
 
@@ -8413,15 +8430,25 @@ class _AnswerAttempt:
         store.write(self.directory, self.issue, self.record)
 
 
-def _answer_reconciled(name, directory, issue, prior, events):
-    """A repeat of an answer already attempted: its outcome from evidence (Pi's acknowledgement of
-    its message id, or a turn that began after it), never by sending it again."""
+def _answer_reconciled(name, directory, issue, prior, events, message):
+    """A repeat of an answer already attempted: its outcome from the transport's own evidence of
+    it (Pi's acknowledgement of its message id, Codex's receipt of this exact message from the
+    recorded offsets), never from some later turn and never by sending it again."""
     import console_decision as cd
     import console_receipts as store
     state = cd.reconcile(prior, events)
-    if state in ("unknown", "queued") and prior.get("pi_message_id"):
+    if state == "unknown" and isinstance(prior.get("receipt_source"), dict) and prior.get("route") != "pane":
+        try:
+            receipt, _snapshot = _scan_codex_receipt(
+                codex_delivery_module().restore_snapshot(prior["receipt_source"]), message)
+        except Exception:
+            receipt = None
+        if receipt:
+            state = "started"
+    pi_id = prior.get("pi_message_id")
+    if state in ("unknown", "queued") and isinstance(pi_id, str) and pi_inbox_module().ID_RE.fullmatch(pi_id):
         mod = pi_inbox_module()
-        outcome = mod.recheck(mod.InboxFiles(mod.inbox_dir(load_session(name)[0], name)), prior["pi_message_id"])
+        outcome = mod.recheck(mod.InboxFiles(mod.inbox_dir(load_session(name)[0], name)), pi_id)
         if outcome is not None and outcome.status == "delivered":
             state = "queued" if outcome.detail == "queued" and state != "started" else "started"
         elif outcome is not None and outcome.status in ("withdrawn", "rejected"):
@@ -8462,6 +8489,7 @@ def console_ticket_answer(api, args, grant, via, now_fn):
         digest = cd.action_digest(view, kind, answer)
         message = cd.compose(view, answer)
         directory = store.private_dir(ORCHESTRATOR_HOME / CONSOLE_RESPONSES)
+        console_sweep_receipts(directory, now_fn)
         issue = cd.issue_key(view)
         result = {"session": name, "bead": view["bead"], "observation": view["question"]["observation"],
                   "kind": kind, "digest": digest}
@@ -8472,7 +8500,7 @@ def console_ticket_answer(api, args, grant, via, now_fn):
                 raise cd.Refused("already_answered", "this question already has another answer; "
                                                      "a new question needs a new preview")
             if decision == "repeat":
-                state = _answer_reconciled(name, directory, issue, prior, events)
+                state = _answer_reconciled(name, directory, issue, prior, events, message)
                 return {**result, "result": state, "repeat": True, "route": prior.get("route")}
 
             def recheck():

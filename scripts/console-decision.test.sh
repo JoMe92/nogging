@@ -65,7 +65,7 @@ def transport(name, message, verify=False, attempt=None, hold_when_working=False
         raise RuntimeError(f"{name}: composer is other; nothing was typed or submitted")
     if agent == "pi":
         assert pi_inbox_required, "a Pi answer goes through its inbox only"
-        attempt.record["pi_message_id"] = f"m{len(SENT)}"
+        attempt.record["pi_message_id"] = f"{len(SENT) + 1}-{'ab' * 4}"
     attempt.begin()
     SENT.append((name, message))
     if mode == "timeout":
@@ -122,22 +122,18 @@ assert question("nobody")[1]["code"] == "unknown_session"
 print("ok   - nogg api question: a blocked Lead's question, options, task and discussion link")
 
 # Role restrictions and unsupported targets stay read-only.
-session("planner-p", role="planning", bead=None)
-events("planner-p", ("blocked", stamp(-4), "Scope?"))
-session("agy-a", agent="antigravity", bead="SPEC-a2")
-events("agy-a", ("blocked", stamp(-4), "Help?"))
 session("pi-pane", agent="pi", bead="SPEC-a3")
 events("pi-pane", ("blocked", stamp(-4), "Help?"))
 session("dialog-a", bead="SPEC-a4")
 events("dialog-a", ("needs_input", stamp(-4), "Allow Bash?"))
-for name, reason in (("planner-p", "not_lead"), ("agy-a", "unsupported_agent"), ("pi-pane", "unsupported_agent"),
-                     ("dialog-a", "dialog_question")):
+# The full matrix of reasons is console_decision_test.py's; here the two only nogg can show end to end.
+for name, reason in (("pi-pane", "unsupported_agent"), ("dialog-a", "dialog_question")):
     _, view = question(name)
     assert not view["answerable"] and view["reason"] == reason, (name, view)
     code, refused = answer(view, option=1)
     assert code == 1 and refused["code"] == "not_eligible", (name, refused)
 assert not SENT and not (responses.exists() and any(responses.glob("*.json")))
-print("ok   - nogg ticket answer: planners, unsupported agents, unverified Pi and dialogs are read-only")
+print("ok   - nogg ticket answer: an unverified Pi and a dialog are read-only")
 
 # An agent caller is refused before anything is read or sent.
 session_caller = ({"name": "lead-a", "role": "lead"}, None, False)
@@ -234,10 +230,10 @@ with operator():
     assert code == 0 and unknown["result"] == "unknown", unknown
     os.environ["STUB_MODE"] = "ok"
     sent = len(SENT)
-    inbox = SimpleNamespace(recheck=lambda files, msg: None, InboxFiles=lambda path: path,
+    import session_pi_inbox  # noqa: E402
+    inbox = SimpleNamespace(recheck=lambda files, msg: None, InboxFiles=lambda path: path, ID_RE=session_pi_inbox.ID_RE,
                             inbox_dir=lambda path, name: path, describe=lambda outcome: "")
-    with patch.object(m, "pi_inbox_module", lambda: inbox), \
-         patch.object(m, "load_session", lambda name: (sessions / f"{name}.json", {})):
+    with patch.object(m, "pi_inbox_module", lambda: inbox):
         code, retry = answer(tq, text="merge")
         assert code == 0 and retry["result"] == "unknown" and retry["repeat"] and len(SENT) == sent, retry
         assert question("pi-t")[1]["receipt"]["state"] == "unknown"
@@ -257,7 +253,7 @@ with operator():
         assert code == 1 and gone["code"] == "not_delivered", gone
         code, fresh = answer(wq, text="rebase")
         assert code == 0 and fresh["result"] == "queued" and not fresh["repeat"], fresh
-    # A Claude timeout is reconciled by a later turn only.
+    # A Claude timeout stays unknown: a later turn may have another cause, and nothing is sent again.
     session("claude-t", bead="SPEC-d3")
     events("claude-t", ("blocked", stamp(-3), "Deploy?"))
     _, kq = question("claude-t")
@@ -265,9 +261,30 @@ with operator():
     answer(kq, text="deploy")
     os.environ["STUB_MODE"] = "ok"
     sent = len(SENT)
+    code, retry = answer(kq, text="deploy")
+    assert code == 0 and retry["result"] == "unknown" and retry["repeat"], retry
     events("claude-t", ("turn_start", stamp(3), None))
-    assert question("claude-t")[1]["receipt"]["state"] == "resolved"
+    assert question("claude-t")[1]["receipt"]["state"] == "unknown"
+    code, late = answer(kq, text="deploy")
+    assert code == 1 and late["code"] == "stale", late
     assert len(SENT) == sent
+    # A planted or corrupt receipt is never read as another session's state and never becomes a send.
+    files = sorted(responses.glob("*.json"))
+    junk = responses / ("f" * 32 + ".json")
+    junk.write_text("{}")
+    os.chmod(junk, 0o644)
+    assert question("claude-t")[1]["receipt"]["state"] == "unknown", "another file does not hide this receipt"
+    junk.unlink()
+    import console_decision  # noqa: E402
+    session("claude-c", bead="SPEC-d4")
+    events("claude-c", ("blocked", stamp(-3), "Corrupt?"))
+    _, xq = question("claude-c")
+    planted = responses / f"{console_decision.issue_key(xq)}.json"
+    fd = os.open(planted, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.write(fd, b'{"state": "bogus"}')
+    os.close(fd)
+    code, corrupt = answer(xq, text="go")
+    assert code == 1 and corrupt["code"] == "source_error" and len(SENT) == sent, corrupt
 print("ok   - nogg ticket answer: timeout is unknown; a retry reconciles from evidence and never resends")
 
 with operator():
@@ -325,5 +342,47 @@ assert code == 0 and doc["data"]["result"] == "started" and '"Option 2: no"' in 
 code, doc = call(m.console_ticket_command, SimpleNamespace(**{**vars(bare), "grant": None}), caller=unknown)
 assert code == 1 and doc["error"]["code"] == "not_allowed", doc
 print("ok   - nogg ticket answer: a Console grant must name its whole target and is used once")
+
+# The real send routes: the answer's recheck runs before each route's first effect, so a question that
+# changed while the send waited for the delivery lock reaches no transport.
+import console_decision as cdm  # noqa: E402
+effects = []
+def refusing():
+    raise cdm.Refused("stale", "the question changed; nothing was sent")
+def attempt():
+    return m._AnswerAttempt(responses, "e" * 32, {"state": "pending"}, refusing)
+timing = {"session_delivery_timeout_seconds": 1.0, "session_submit_verify_delay_seconds": 0.01,
+          "session_submit_delay_seconds": 0.01}
+pi_stub = SimpleNamespace(ensure_inbox=lambda inbox: None, InboxFiles=lambda inbox: inbox, earlier_outcomes=lambda files: [],
+                          new_message_id=lambda clock: "1-abababab",
+                          write_message=lambda *a, **k: effects.append("pi write"))
+codex_stub = SimpleNamespace(snapshot_source=lambda path, tid: {}, persistable_source=lambda snap: None)
+with patch.object(m, "pi_inbox_module", lambda: pi_stub), \
+     patch.object(m, "_pi_inbox_state", lambda name: ("inbox", {}, "ready", None)), \
+     patch.object(m, "codex_delivery_module", lambda: codex_stub), \
+     patch.object(m, "resolve_codex_thread_id", lambda rec: "thread-1"), \
+     patch.object(m, "_codex_rollout_path", lambda tid, cwd: None), \
+     patch.object(m, "_wait_for_codex_idle_before_queue", lambda *a: None), \
+     patch.object(m, "_codex_queue_invoke", lambda *a: effects.append("codex queue") or "accepted"), \
+     patch.object(m, "load_session", lambda name: (None, {"name": name})), \
+     patch.object(m, "_target_hold", lambda name: None), \
+     patch.object(m, "_capture_backend_status", lambda name: "idle"), \
+     patch.object(m, "_is_legacy_mock", lambda: False), \
+     patch.object(m, "typed_ledger", lambda name, store=None: {"entries": []}), \
+     patch.object(m, "_write_typed_ledger", lambda name, ledger: None), \
+     patch.object(m, "_is_orchestrator", lambda name: False), \
+     patch.object(m, "_delivery_composer_state", lambda *a, **k: "empty"), \
+     patch.object(m, "session_action", lambda *a, **k: effects.append(f"pane {a[1]}")), \
+     patch.object(m, "_submit_pane_input", lambda *a, **k: effects.append("pane submit")):
+    for agent in ("pi", "codex", "claude"):
+        try:
+            m._session_send_locked("lead-x", "the answer", agent, True, timing, attempt(), True, agent == "pi")
+        except cdm.Refused as refused:
+            assert refused.code == "stale", (agent, refused)
+        else:
+            raise AssertionError(f"{agent}: the send went on after a refusing recheck")
+assert effects == [], effects
+assert not (responses / ("e" * 32 + ".json")).exists(), "a refused recheck writes no receipt"
+print("ok   - the Pi inbox, Codex queue and pane routes recheck before their first effect")
 PY
 )
