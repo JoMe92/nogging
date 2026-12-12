@@ -14,9 +14,9 @@
 // Every refusal comes before anything is written and before any systemctl call. `systemctl`
 // runs through server/nogg-client.js, the Console's only process boundary.
 import {
-  closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync,
+  closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { checkBind } from './bind.js';
 import { appendAudit, auditTail } from './audit.js';
@@ -90,24 +90,61 @@ export function unitDir(env) {
 }
 
 /**
- * The unit text for the canonical checkout. WorkingDirectory= takes a path verbatim and
- * ExecStart= quotes it and expands `$`, so a quote, a backslash, a dollar sign, a control
- * character or edge whitespace has no safe form and is refused; `%` is escaped.
- * ReadWritePaths= names the checkout's parent ({{WORKTREES}}): worktrees are its siblings.
- * @param {{name: string, workdir: string}} values
+ * `text` as a unit file can carry it: WorkingDirectory= takes a path verbatim and ExecStart=
+ * quotes it and expands `$`, so a quote, a backslash, a dollar sign, a control character
+ * (a newline among them) or edge whitespace has no safe form and is refused; `%` is escaped.
+ * bin/lib/systemd.js unitValue() applies the same rule to the installer's units.
  */
-export function renderUnit({ name, workdir }) {
-  if (!isAbsolute(workdir)) throw new ServiceRefused(`refusing to render the unit: ${workdir} is not an absolute path`);
-  const safe = (text, what) => {
-    // eslint-disable-next-line no-control-regex
-    if (/["\\$\x00-\x1f\x7f]/.test(text) || text !== text.trim()) {
-      throw new ServiceRefused(`refusing to render the unit: the ${what} ${JSON.stringify(text)} holds a character ` +
-        'a unit file cannot carry safely; move the checkout to a plain path');
+export function unitValue(text, what) {
+  // eslint-disable-next-line no-control-regex
+  if (/["\\$\x00-\x1f\x7f]/.test(text) || text !== text.trim()) {
+    throw new ServiceRefused(`refusing to render the unit: the ${what} ${JSON.stringify(text)} holds a character ` +
+      'a unit file cannot carry safely; move the checkout to a plain path');
+  }
+  return text.replace(/%/g, '%%');
+}
+
+/**
+ * Why ReadWritePaths= on the checkout's parent would void the confinement, or null. Worktrees
+ * are the checkout's siblings, so its whole parent is writable: when that is `/`, ProtectSystem
+ * is void, and when it is the home directory or holds it, ProtectHome is.
+ * bin/lib/systemd.js writableParentProblem() is the same check.
+ */
+export function writableParentProblem(workdir, home) {
+  const real = (path) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
     }
-    return text.replace(/%/g, '%%');
   };
-  const checkout = safe(workdir, 'checkout path');
-  return UNIT_TEMPLATE.replaceAll('{{NAME}}', safe(name, 'repository name')).replaceAll('{{WORKDIR}}', checkout)
+  // The directory the unit names, as systemd resolves it.
+  const parent = real(dirname(resolve(workdir)));
+  if (parent === '/') return `the checkout ${workdir} sits directly in /, so the unit would make the whole file system writable`;
+  if (home && isAbsolute(home)) {
+    const own = real(home);
+    if (own === parent || own.startsWith(parent.endsWith('/') ? parent : `${parent}/`)) {
+      return `the checkout ${workdir} sits directly in ${parent}, which holds your home directory, so the unit would make your home directory writable`;
+    }
+  }
+  return null;
+}
+
+/**
+ * The unit text for the canonical checkout, every value through unitValue().
+ * ReadWritePaths= names the checkout's parent ({{WORKTREES}}): worktrees are its siblings. A
+ * parent that would void the confinement (writableParentProblem()) is refused.
+ * @param {{name: string, workdir: string, home?: string}} values
+ */
+export function renderUnit({ name, workdir, home }) {
+  if (!isAbsolute(workdir)) throw new ServiceRefused(`refusing to render the unit: ${workdir} is not an absolute path`);
+  const checkout = unitValue(workdir, 'checkout path');
+  const problem = writableParentProblem(workdir, home);
+  if (problem) {
+    throw new ServiceRefused(`refusing to render the unit: ${problem}; move the checkout one directory down, ` +
+      'for example into ~/src/');
+  }
+  return UNIT_TEMPLATE.replaceAll('{{NAME}}', unitValue(name, 'repository name')).replaceAll('{{WORKDIR}}', checkout)
     .replaceAll('{{WORKTREES}}', dirname(checkout));
 }
 
@@ -229,7 +266,7 @@ export async function enable({ bind, port }, ctx) {
   if (!allowed.ok) throw new ServiceRefused(allowed.message);
   if (port === 0) throw new ServiceRefused(`refusing ${command} --port 0: a service needs a fixed port`);
   const unit = unitName(ctx.root);
-  const text = renderUnit({ name: basename(ctx.root), workdir: ctx.root });
+  const text = renderUnit({ name: basename(ctx.root), workdir: ctx.root, home: ctx.env.HOME });
   const dir = unitDir(ctx.env);
   const before = await unitState(ctx, unit);
   const record = { schema: RECORD_SCHEMA, bind: allowed.address, port, unit, at: new Date(ctx.now()).toISOString() };

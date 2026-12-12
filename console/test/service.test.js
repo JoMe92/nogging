@@ -5,11 +5,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../bin/nogg-console.js';
 import {
-  EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, writeRecord,
+  EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, unitValue,
+  writableParentProblem, writeRecord,
 } from '../server/service.js';
 import { makeRoot, REPO_DIR, send } from './helpers/root.js';
 
@@ -47,6 +50,53 @@ test('the unit escapes % and refuses what a unit file cannot carry', () => {
   for (const workdir of ['relative/path', '/srv/a"b', '/srv/a\\b', '/srv/$HOME', '/srv/a\nb', '/srv/a ']) {
     assert.throws(() => renderUnit({ name: 'x', workdir }), ServiceRefused, JSON.stringify(workdir));
   }
+});
+
+test('the unit is refused when the writable parent would void the confinement', () => {
+  // The checkout's parent is writable (worktrees are its siblings): directly in / it voids
+  // ProtectSystem, directly in the home directory or a directory holding it, ProtectHome.
+  for (const workdir of ['/repo', '/home/op/repo', '/home/repo']) {
+    assert.throws(() => renderUnit({ name: 'repo', workdir, home: '/home/op' }), ServiceRefused, workdir);
+  }
+  assert.throws(() => renderUnit({ name: 'repo', workdir: '/home/op/repo', home: '/home/op/' }), ServiceRefused);
+  for (const workdir of ['/home/op/src/repo', '/home/opx/repo', '/srv/repo']) {
+    assert.match(renderUnit({ name: 'repo', workdir, home: '/home/op' }), /^ProtectHome=read-only$/m, workdir);
+  }
+  // A symlink is judged by what systemd resolves: the directory the unit names.
+  const dir = mkdtempSync(join(tmpdir(), 'nogg-unit-'));
+  try {
+    mkdirSync(join(dir, 'home', 'src'), { recursive: true });
+    symlinkSync(join(dir, 'home'), join(dir, 'link'));
+    assert.match(writableParentProblem(join(dir, 'link', 'repo'), join(dir, 'home')), /home directory/);
+    assert.equal(writableParentProblem(join(dir, 'link', 'src', 'repo'), join(dir, 'home')), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the installer renders unit values and judges the parent as the Console does', () => {
+  const installer = createRequire(import.meta.url)(join(REPO_DIR, 'bin', 'lib', 'systemd.js'));
+  const values = ['/srv/a%b', '/srv/plain dir', '/srv/a"b', '/srv/a\\b', '/srv/$HOME', '/srv/a\nb', '/srv/a\rb',
+    '/srv/a\x7fb', ' /srv/a', '/srv/a\t'];
+  for (const value of values) {
+    let console;
+    let cli;
+    try { console = unitValue(value, 'checkout path'); } catch { console = 'refused'; }
+    try { cli = installer.unitValue(value, 'checkout path'); } catch { cli = 'refused'; }
+    assert.equal(cli, console, JSON.stringify(value));
+  }
+  for (const [workdir, home] of [['/repo', '/home/op'], ['/home/op/repo', '/home/op'], ['/home/repo', '/home/op'],
+    ['/home/op/src/repo', '/home/op'], ['/srv/repo', undefined]]) {
+    assert.equal(installer.writableParentProblem(workdir, home), writableParentProblem(workdir, home), workdir);
+  }
+  // Every installer unit gets the same values: a newline or a quote is refused, % escaped.
+  const ctx = { slug: 's', repoName: 'r' };
+  assert.equal(installer.render('WorkingDirectory={{WORKDIR}}\nReadWritePaths="{{WORKTREES}}"', { ...ctx, targetRoot: '/srv/a%b/r' }),
+    'WorkingDirectory=/srv/a%%b/r\nReadWritePaths="/srv/a%%b"');
+  for (const targetRoot of ['/srv/a\nExecStartPre=/bin/x', '/srv/a"b', '/srv/a\\b']) {
+    assert.throws(() => installer.render('WorkingDirectory={{WORKDIR}}', { ...ctx, targetRoot }), /cannot carry safely/);
+  }
+  assert.throws(() => installer.render('Description={{NAME}}', { ...ctx, targetRoot: '/srv/r', repoName: 'a\nb' }), /cannot carry safely/);
 });
 
 test('the template file is the unit the Console renders', () => {
