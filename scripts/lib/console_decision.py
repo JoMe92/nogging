@@ -44,8 +44,8 @@ OBSERVATION = re.compile(r"^[0-9a-f]{24}$")
 INSTANCE = re.compile(r"^[0-9a-f]{16}$")
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-INVISIBLE = re.compile(r"[­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]")
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
+INVISIBLE = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]")
+CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 # `1. a 2. b`, `(1) a (2) b`, `A) a B) b`: a marker at the start or after a space.
 _MARKER = re.compile(r"(?:(?<=\s)|^)\(?([1-9]|[A-D])[).:](?=\s)")
 

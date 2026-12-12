@@ -91,8 +91,13 @@ def call(fn, args, caller=(None, None, False), send=None):
         code = fn(args)
     return code, json.loads(out.getvalue())
 
+sys.path.insert(0, str(Path(nogg).parent / "lib"))
+from console_api_test import validate_subset  # noqa: E402
+SCHEMA = json.loads((Path(nogg).parents[1] / "schemas/console-api/v1/question.schema.json").read_text())
+
 def question(name):
     code, doc = call(lambda a: m.console_api_command("question", name), None)
+    assert validate_subset(doc, SCHEMA, SCHEMA), doc   # every reading keeps the published contract
     return code, doc.get("data") or doc.get("error")
 
 def answer_args(target, **choice):
