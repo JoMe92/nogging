@@ -15328,8 +15328,10 @@ def orchestrator_status():
     if not live:
         print("  session: no live orchestrator session"); return
     _, rec = live
-    print(f"  session: {rec.get('name')} FULL-ACCESS "
+    label = orchestrator_authority_module().record_label(rec) or _profile_display(rec)
+    print(f"  session: {rec.get('name')} {_agent_display(rec)} {label} "
           f"{reconciled_state(rec, tmux_sessions())} (started {rec.get('started_at')})")
+    print(f"  model:   {_model_display(rec)}")
     lp = Path(rec.get("log_path") or "")
     if lp.exists():
         print("  last log lines:")
@@ -16501,7 +16503,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     except RuntimeError as exc:
         notes.append(f"canonical repository state unavailable; OpenSpec authorization denied: {exc}")
     # The always-on Orchestration Agent: report the service state, linger, and
-    # whether a FULL-ACCESS orchestrator session is live. Its absence or
+    # the authority label of a live orchestrator session. Its absence or
     # inactivity is never a failure (it is opt-in, like the Codex/Pi paths);
     # only a service that is enabled while user lingering is off rates a NOTE.
     orch_unit = orchestrator_unit()
@@ -16514,14 +16516,17 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         enabled = _systemctl("is-enabled", orch_unit).stdout.strip()
         active = _systemctl("is-active", orch_unit).stdout.strip() or "inactive"
         linger = _linger_on()
-        live = orchestrator_live_session() is not None
+        live_session = orchestrator_live_session()
+        live = live_session is not None
+        live_label = live and (orchestrator_authority_module().record_label(live_session[1])
+                               or _profile_display(live_session[1]))
         if enabled in ("", "not-found"):
             notes.append(f"orchestrator service {orch_unit} not installed "
                          f"(optional — run the printed `systemctl --user enable --now` line to use it)")
         else:
             notes.append(f"orchestrator service {orch_unit}: {enabled}, {active}; "
                          f"linger {'on' if linger else 'off'}; "
-                         f"{'a FULL-ACCESS session is live' if live else 'no live session'}")
+                         f"{f'a {live_label} session is live' if live else 'no live session'}")
             if enabled == "enabled" and not linger:
                 notes.append("orchestrator service is enabled but user lingering is off — "
                              "it will not start at boot without a login; run "
