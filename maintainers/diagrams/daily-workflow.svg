@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1742" viewBox="0 0 1240 1742" role="img" aria-labelledby="t d"><title id="t">Daily workflow: plan, assign, build, review and mirror</title><desc id="d">Five stages. 1 Agree the plan: a planning session writes the change under a lock and you approve it. 2 Assign work: you pick a Bead and the authority level and launch a Lead. 3 The Lead claims one Bead, commits in steps with tests run in stages and closes it with an evidence note. 4 You review the commits and checks; a restricted Lead hands back a branch, a trusted Lead may open a pull request. 5 Sync mirrors closed Beads into OpenSpec and you triage discoveries and decide when to archive.</desc><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1d3526"/></marker></defs><rect x="0.5" y="0.5" width="1239" height="1741" fill="#f4f4f2" stroke="#e1e2de"/>
+<text x="57" y="84" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="36" font-weight="700" fill="#1d3526" text-anchor="start">One change, day to day</text>
+<text x="57" y="124" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="16" font-weight="400" fill="#4f5c55" text-anchor="start">Plan, assign, build, review, mirror. Five stages, two kinds of owner:</text>
+<text x="57" y="148" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="16" font-weight="400" fill="#4f5c55" text-anchor="start">people decide, agents work inside the boundary.</text>
+<rect x="836" y="46" width="348" height="112" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="836" y="46" width="4" height="112" rx="0" fill="#a8762a" stroke="#a8762a" stroke-width="1"/>
+<text x="858" y="74" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="15" font-weight="700" fill="#6e4a10" text-anchor="start">Reading the commands</text>
+<text x="858" y="98" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#6e4a10" text-anchor="start">nogg means ./scripts/nogg. Only a</text>
+<text x="858" y="120" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#6e4a10" text-anchor="start">planning session writes openspec/.</text>
+<circle cx="72" cy="214" r="17" fill="#1d3526"/>
+<text x="72" y="220" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+<text x="105" y="221" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="23" font-weight="700" fill="#1d3526" text-anchor="start">Agree the plan</text>
+<text x="105" y="248" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#4f5c55" text-anchor="start">A planner works in its own worktree under a planning lock, then you review the plan.</text>
+<rect x="1062.0" y="202" width="122.0" height="26" rx="13" fill="#1d3526" stroke="#1d3526" stroke-width="1"/>
+<path d="M1078.0 208 l7 7 l-7 7 l-7 -7 z" fill="#fff"/>
+<text x="1092.0" y="220" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#fff" text-anchor="start">YOU DECIDE</text>
+<rect x="105" y="270" width="570" height="226" rx="3" fill="#1a2a1f" stroke="#1a2a1f" stroke-width="1"/>
+<text x="121" y="302" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># in Claude Code</text>
+<text x="121" y="327" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ /plan</text>
+<text x="121" y="352" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># or start a planner session</text>
+<text x="121" y="377" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session launch --role planning</text>
+<text x="121" y="402" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># the planner validates, then turns tasks into Beads</text>
+<text x="121" y="427" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg validate</text>
+<text x="121" y="452" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg materialize &lt;change&gt;</text>
+<text x="121" y="477" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg plan-end</text>
+<rect x="695" y="270" width="489" height="226" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="695" y="270" width="489" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="711" y="302" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">What you check</text>
+<text x="711" y="328" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Tasks and checks say what you asked for.</text>
+<text x="711" y="352" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Each task becomes one Bead with a stable task ID.</text>
+<text x="711" y="376" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Nothing runs until you approve the plan.</text>
+<circle cx="72" cy="542" r="17" fill="#1d3526"/>
+<text x="72" y="548" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<text x="105" y="549" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="23" font-weight="700" fill="#1d3526" text-anchor="start">Assign work and choose the authority</text>
+<text x="105" y="576" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#4f5c55" text-anchor="start">You pick the Bead and how much the Lead may do on its own.</text>
+<rect x="1062.0" y="530" width="122.0" height="26" rx="13" fill="#1d3526" stroke="#1d3526" stroke-width="1"/>
+<path d="M1078.0 536 l7 7 l-7 7 l-7 -7 z" fill="#fff"/>
+<text x="1092.0" y="548" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#fff" text-anchor="start">YOU DECIDE</text>
+<rect x="105" y="598" width="570" height="151" rx="3" fill="#1a2a1f" stroke="#1a2a1f" stroke-width="1"/>
+<text x="121" y="630" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ bd ready</text>
+<text x="121" y="655" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># unblocked Beads</text>
+<text x="121" y="680" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ bd show &lt;id&gt;</text>
+<text x="121" y="705" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session launch --role lead --bead &lt;id&gt;</text>
+<text x="121" y="730" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session kickoff &lt;name&gt;</text>
+<rect x="695" y="598" width="489" height="181" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="695" y="598" width="489" height="4" rx="0" fill="#a8762a" stroke="#a8762a" stroke-width="0"/>
+<text x="711" y="630" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">Restricted is the default</text>
+<text x="711" y="656" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">No git push, no remote Dolt sync, no destructive</text>
+<text x="711" y="676" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">shell.</text>
+<text x="711" y="700" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">--full-access is a separate choice: read the security</text>
+<text x="711" y="720" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">model first and use it only on a host and repository</text>
+<text x="711" y="740" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">you trust.</text>
+<circle cx="72" cy="825" r="17" fill="#1d3526"/>
+<text x="72" y="831" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+<text x="105" y="832" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="23" font-weight="700" fill="#1d3526" text-anchor="start">The Lead builds and proves one Bead</text>
+<text x="105" y="859" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#4f5c55" text-anchor="start">One Bead, one worktree. The Lead claims it, commits in steps and records evidence.</text>
+<rect x="105" y="881" width="570" height="204" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="105" y="881" width="570" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="121" y="913" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">In order</text>
+<circle cx="135" cy="937" r="10" fill="#1d3526"/>
+<text x="135" y="942" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+<text x="155" y="942" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">bd update &lt;id&gt; --claim</text>
+<circle cx="135" cy="965" r="10" fill="#1d3526"/>
+<text x="135" y="970" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<text x="155" y="970" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">nogg worktree implement &lt;bead&gt; &lt;branch&gt;</text>
+<circle cx="135" cy="993" r="10" fill="#1d3526"/>
+<text x="135" y="998" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+<text x="155" y="998" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">git commit: Conventional subject with [&lt;id&gt;]</text>
+<circle cx="135" cy="1021" r="10" fill="#1d3526"/>
+<text x="135" y="1026" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+<text x="155" y="1026" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">bd close &lt;id&gt;  then  nogg task-done &lt;id&gt;</text>
+<circle cx="135" cy="1049" r="10" fill="#1d3526"/>
+<text x="135" y="1054" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+<text x="155" y="1054" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">evidence note: every commit SHA and the checks</text>
+<rect x="695" y="881" width="489" height="204" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="695" y="881" width="489" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="711" y="913" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">Test in stages</text>
+<text x="711" y="941" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">nogg test changed</text>
+<text x="925" y="941" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">while working</text>
+<text x="711" y="971" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">nogg test commit</text>
+<text x="925" y="971" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">before each commit</text>
+<text x="711" y="1001" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">nogg test bead</text>
+<text x="925" y="1001" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">once per Bead, before closing</text>
+<text x="711" y="1031" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">nogg test full</text>
+<text x="925" y="1031" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">CI, a release, the nightly run</text>
+<text x="711" y="1065" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Never delete, skip or weaken a test to pass.</text>
+<circle cx="72" cy="1131" r="17" fill="#1d3526"/>
+<text x="72" y="1137" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+<text x="105" y="1138" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="23" font-weight="700" fill="#1d3526" text-anchor="start">Review the result</text>
+<text x="105" y="1165" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#4f5c55" text-anchor="start">Read the commits and the check evidence. A failing check means ask for a fix, not accept.</text>
+<rect x="1062.0" y="1119" width="122.0" height="26" rx="13" fill="#1d3526" stroke="#1d3526" stroke-width="1"/>
+<path d="M1078.0 1125 l7 7 l-7 7 l-7 -7 z" fill="#fff"/>
+<text x="1092.0" y="1137" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#fff" text-anchor="start">YOU DECIDE</text>
+<rect x="105" y="1187" width="570" height="126" rx="3" fill="#1a2a1f" stroke="#1a2a1f" stroke-width="1"/>
+<text x="121" y="1219" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session list</text>
+<text x="121" y="1244" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session log &lt;name&gt; --follow</text>
+<text x="121" y="1269" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session watch</text>
+<text x="121" y="1294" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># or open the Console: nogg console</text>
+<rect x="695" y="1187" width="236.5" height="186" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="695" y="1187" width="236.5" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="711" y="1219" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">Restricted Lead</text>
+<text x="711" y="1245" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Commits, then hands the</text>
+<text x="711" y="1265" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">branch back. It cannot</text>
+<text x="711" y="1285" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">push.</text>
+<text x="711" y="1309" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">You deliver it.</text>
+<rect x="947.5" y="1187" width="236.5" height="186" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="947.5" y="1187" width="236.5" height="4" rx="0" fill="#a8762a" stroke="#a8762a" stroke-width="0"/>
+<text x="963.5" y="1219" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">Trusted Lead</text>
+<text x="963.5" y="1245" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">May push its branch and</text>
+<text x="963.5" y="1265" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">open a pull request. CI</text>
+<text x="963.5" y="1285" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">runs the checks.</text>
+<text x="963.5" y="1309" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">You still accept.</text>
+<circle cx="72" cy="1419" r="17" fill="#1d3526"/>
+<text x="72" y="1425" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+<text x="105" y="1426" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="23" font-weight="700" fill="#1d3526" text-anchor="start">Mirror the evidence and close out</text>
+<text x="105" y="1453" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#4f5c55" text-anchor="start">A mechanical sync copies facts from closed Beads into OpenSpec. It makes no decisions.</text>
+<rect x="1062.0" y="1407" width="122.0" height="26" rx="13" fill="#1d3526" stroke="#1d3526" stroke-width="1"/>
+<path d="M1078.0 1413 l7 7 l-7 7 l-7 -7 z" fill="#fff"/>
+<text x="1092.0" y="1425" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#fff" text-anchor="start">YOU DECIDE</text>
+<rect x="105" y="1475" width="570" height="176" rx="3" fill="#1a2a1f" stroke="#1a2a1f" stroke-width="1"/>
+<text x="121" y="1507" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg sync --now</text>
+<text x="121" y="1532" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># or the optional 30-second systemd timer</text>
+<text x="121" y="1557" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ /discovery-review</text>
+<text x="121" y="1582" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># triage what execution found</text>
+<text x="121" y="1607" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg doctor</text>
+<text x="121" y="1632" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># reports when a change is ready to archive</text>
+<rect x="695" y="1475" width="489" height="176" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="695" y="1475" width="489" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="711" y="1507" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">What sync never does</text>
+<text x="711" y="1533" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">It does not push, close a Bead, archive a change or</text>
+<text x="711" y="1553" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">edit the agreed spec.</text>
+<text x="711" y="1577" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">You archive. Acceptance is a signed human report.</text>
+<text x="105" y="1691" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Commands and flags: docs/commands.md. Roles: docs/operating-model.md. Test stages: docs/testing-policy.md.</text>
+</svg>

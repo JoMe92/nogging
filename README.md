@@ -46,6 +46,10 @@ Try the empty-search example in a sample repository, without enabling background
 
 ## Install
 
+[![Quick start diagram: check the host and tools, choose an install path, verify with doctor, optionally enable background sync, then run a first change.](docs/brand/guide-quick-start.png)](docs/brand/guide-quick-start.png)
+
+The diagram shows the order; the commands below are the pinned, copyable ones. [Full-size image](docs/brand/guide-quick-start.png) · [the same steps as text](docs/guide-diagrams.md#quick-start).
+
 ### Fresh machine (scripts/bootstrap)
 
 Starting from a completely fresh machine? One pinned command provisions the
@@ -93,6 +97,10 @@ payload with `npx github:JoMe92/nogging#v3.10.1 remove`.
 The full reference is in [docs/installation.md](docs/installation.md).
 
 ## Use it day to day
+
+[![Daily workflow diagram: agree the plan, assign work, the Lead builds and proves one Bead, review the result, mirror the evidence. You decide at four of the five stages.](docs/brand/guide-daily-workflow.png)](docs/brand/guide-daily-workflow.png)
+
+[Full-size image](docs/brand/guide-daily-workflow.png) · [the same stages as text](docs/guide-diagrams.md#daily-workflow).
 
 ### Plan a change
 
@@ -273,6 +281,9 @@ LLM process. The Main Worker and specialist agents must never edit `openspec/`.
 The **Product Owner** decides what is built; the **Planning Agent** turns that
 into an OpenSpec change; the **Lead Agent** executes the Beads tasks and may
 delegate to six specialists; an optional **Orchestration Agent** drives both.
+The [communication model](docs/guide-diagrams.md#communication-model) ([full-size image](docs/brand/guide-communication-model.png))
+and the [tool map](docs/guide-diagrams.md#tool-map) ([full-size image](docs/brand/guide-tool-map.png))
+draw who talks to whom and what runs on top of what, each with a text version.
 
 ### Non-negotiable boundaries
 
