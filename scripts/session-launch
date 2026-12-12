@@ -450,6 +450,14 @@ $(cat "$prompt")"
     else
       echo "session-launch: warning: Pi lifecycle extension is missing: $lifecycle; watch cannot see this session's turns" >&2
     fi
+    # Project context (Beads priming, path rules) never blocks a launch either:
+    # without it the session runs unprimed, as a failing `bd prime` would leave it.
+    context="$(pwd)/.pi/extensions/nogging-context.ts"
+    if [ -f "$context" ]; then
+      set -- "$@" --extension "$context"
+    else
+      echo "session-launch: warning: Pi context extension is missing: $context; the session starts without Beads priming or path rules" >&2
+    fi
     # Enabled project extensions load after the guard, in config order, resolved
     # from the working directory like the guard. A missing one refuses startup.
     for ext_name in $pi_extensions; do

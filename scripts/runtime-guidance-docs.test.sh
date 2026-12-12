@@ -83,6 +83,18 @@ for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchest
         if model in value:
             bad.append(f"{rel}: prescribes the fixed Codex model {model!r}")
 
+# Pi discovers the shipped skills (pi-harness-parity TASK-PIH-002): the lean block and the Pi
+# page state the discovery rule, and no longer say that Pi loads none.
+require("templates/agents-block-lean.md", "so does Pi in a trusted project", "`/skill:<name>`")
+require("docs/using-with-pi.md", "Pi discovers the skills the installer ships under `.agents/skills/`",
+        "`/skill:<name>`")
+for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs/using-with-pi.md"):
+    value = text(rel).casefold()
+    for old in ("skills auto-discovery is not verified for pi", "such as pi, reads the file",
+                "pi loads no skills"):
+        if old in value:
+            bad.append(f"{rel}: still says {old!r}")
+
 for line in bad:
     print("FAIL -", line)
 if bad:

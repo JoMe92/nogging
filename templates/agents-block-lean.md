@@ -81,9 +81,10 @@ never makes `openspec/` writable for an execution role. The lock toggles a
 
 Each skill is one file, installed twice with the same content: under
 `.claude/skills/` (Claude Code loads it by itself) and under `.agents/skills/`
-(Codex and other runtimes that load skills from there). An agent that does not
-load skills by itself, such as Pi, reads the file by the path below when the
-situation in the right column arises.
+(Codex loads it from there, and so does Pi in a trusted project, which a
+supervised launch is; `/skill:<name>` loads one on demand). An agent that does
+not load skills by itself reads the file by the path below when the situation in
+the right column arises.
 
 | Skill | Path | Read it when |
 | --- | --- | --- |
