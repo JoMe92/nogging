@@ -1537,7 +1537,13 @@ chat is never blocked by the interview.
 | Route | Answer |
 | --- | --- |
 | `GET /api/v1/planner/drafts/<id>/interview` | `{interview}`: `mode`, `language`, `questions`, `current`, `decisions`, `open_questions`, `version` |
-| `POST .../interview/{mode,language,ask,answer,skip,revise}` with `version` | `{interview}`; `409 stale_version`, `409 question_open`, `409 contradiction` (with `conflicts`), `400 no_answer`, `403 advice_only` |
+| `POST .../interview/{mode,language,ask,answer,skip,revise}` with `version` | `{interview}`; `409 stale_version`, `409 question_open`, `409 contradiction` (with `conflicts`), `409 interview_full`, `400 no_answer`, `403 advice_only` |
+
+The record keeps headroom under the 64 KiB private-state file limit: once asking a question,
+answering or revising one would take it past 48 KiB, the request is refused with `409 interview_full`, the
+record is left byte-identical and the panel says why. Switching the mode or language, Decide later
+and reopening a question keep working, so the owner can always move on. Each question keeps only
+its latest five earlier answers in its history.
 
 The shapes are in `schemas/console-api/v1/planner-interview.schema.json`; the record is
 `planner/owners/<owner>/interviews/<draft>.json` (`0600`). The code is `server/planner/interview.js`,

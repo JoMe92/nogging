@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openPlannerState } from '../server/planner/store.js';
 import { createDrafts } from '../server/planner/drafts.js';
-import { InterviewRefused, createInterviews } from '../server/planner/interview.js';
+import { GROWTH_LIMIT_BYTES, InterviewRefused, MAX_HISTORY, createInterviews } from '../server/planner/interview.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
@@ -142,6 +142,63 @@ test('contradictory answers: refused with the earlier decision until the owner s
   assert.deepEqual(v.decisions.map((d) => d.answer), ['In Git']);
 });
 
+test('TASK-SRF-005: a question keeps only its latest few revisions', () => {
+  const { interviews, draft } = setup();
+  let v = interviews.ask(OWNER, draft, { ...STORAGE, version: 0 });
+  const q = v.current;
+  v = interviews.answer(OWNER, draft, { question: q, text: 'answer 0', version: v.version });
+  for (let i = 1; i <= 30; i += 1) {
+    v = interviews.revise(OWNER, draft, { question: q, text: `answer ${i}`, version: v.version });
+  }
+  const history = v.questions[0].history;
+  assert.equal(history.length, MAX_HISTORY);
+  assert.deepEqual(history.map((h) => h.text), [25, 26, 27, 28, 29].map((i) => `answer ${i}`));
+});
+
+const LONG = 'x'.repeat(2000);
+
+/** Ask long questions, each left for later, until the record refuses; the first one is answered. */
+function fill(ask, answerFirst) {
+  return (async () => {
+    let r = await ask(0);
+    const first = r.interview.questions[0].id;
+    r = await answerFirst(first, r.interview.version);
+    for (let i = 1; i < 100; i += 1) {
+      const next = await ask(r.interview.version, i);
+      if (next.error) return { full: next, view: r.interview, first };
+      r = next;
+    }
+    throw new Error('the record never filled');
+  })();
+}
+
+test('TASK-SRF-005: a full record refuses ask and revise with a code and stays byte-identical', async () => {
+  const { where, interviews, draft } = setup();
+  const attempt = (fn) => { try { return { interview: fn() }; } catch (e) { if (e instanceof InterviewRefused) return { error: e }; throw e; } };
+  const ask = async (version, i = 0) => {
+    const r = attempt(() => interviews.ask(OWNER, draft, { topic: `t${i}`, text: LONG, version }));
+    if (r.error) return r;
+    return { interview: interviews.skip(OWNER, draft, { question: r.interview.current, version: r.interview.version }) };
+  };
+  const { full, view, first } = await fill(ask, async (q, version) => ({ interview: interviews.answer(OWNER, draft, { question: q, text: 'short', version }) }));
+  assert.equal(full.error.code, 'interview_full');
+  assert.equal(full.error.status, 409);
+  const file = join(where.stateDir, 'planner', 'owners', OWNER, 'interviews', `${draft}.json`);
+  const before = readFileSync(file);
+  assert.ok(before.length <= GROWTH_LIMIT_BYTES);
+  assert.throws(() => interviews.revise(OWNER, draft, { question: first, text: LONG, reason: LONG, version: view.version }), refused('interview_full'));
+  assert.deepEqual(readFileSync(file), before);
+  // Answering a deferred question grows the record too: refused, nothing written.
+  const deferred = view.questions[1].id;
+  assert.throws(() => interviews.answer(OWNER, draft, { question: deferred, text: LONG, reason: LONG, version: view.version }), refused('interview_full'));
+  assert.deepEqual(readFileSync(file), before);
+  // Moving on still works.
+  let v = interviews.setMode(OWNER, draft, { mode: 'prepare', version: view.version });
+  v = interviews.revise(OWNER, draft, { question: first, reopen: true, version: v.version });
+  v = interviews.skip(OWNER, draft, { question: first, version: v.version });
+  assert.equal(v.mode, 'prepare');
+});
+
 // --- medium: the routes on a real server ---
 
 const SECRET = Buffer.alloc(32, 7);
@@ -227,6 +284,33 @@ test('routes: resume an interview after a restart and switch between Explore and
   assert.deepEqual([r.body.interview.mode, r.body.interview.decisions[0].reason], ['explore', 'Privacy first']);
   r = await again.post(`${base}/answer`, { question: q, choice: 'host', source: 'skill', version: r.body.interview.version });
   assert.equal(r.body.error.code, 'advice_only');
+});
+
+test('TASK-SRF-005 routes: fill a record to the cap, then switch mode, skip and reopen', async () => {
+  const where = project();
+  const port = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  assert.equal((await laptop.post('/api/v1/planner/owner/enrol', {})).status, 201);
+  const id = (await laptop.post('/api/v1/planner/drafts', { title: 'Plan search' })).body.draft.id;
+  const base = `/api/v1/planner/drafts/${id}/interview`;
+  const ask = async (version, i = 0) => {
+    const r = await laptop.post(`${base}/ask`, { topic: `t${i}`, text: LONG, version });
+    if (r.status !== 200) return { error: r };
+    return (await laptop.post(`${base}/skip`, { question: r.body.interview.current, version: r.body.interview.version })).body;
+  };
+  const answer = async (q, version) => (await laptop.post(`${base}/answer`, { question: q, text: 'short', version })).body;
+  const { full, view, first } = await fill(ask, answer);
+  assert.deepEqual([full.error.status, full.error.body.error.code], [409, 'interview_full']);
+  const r = await laptop.post(`${base}/revise`, { question: first, text: LONG, reason: LONG, version: view.version });
+  assert.deepEqual([r.status, r.body.error.code], [409, 'interview_full']);
+  const a = await laptop.post(`${base}/answer`, { question: view.questions[1].id, text: LONG, reason: LONG, version: view.version });
+  assert.deepEqual([a.status, a.body.error.code], [409, 'interview_full']);
+  let v = (await laptop.post(`${base}/mode`, { mode: 'design', version: view.version })).body.interview;
+  assert.equal(v.mode, 'design');
+  v = (await laptop.post(`${base}/revise`, { question: first, reopen: true, version: v.version })).body.interview;
+  assert.equal(v.current, first);
+  const s = await laptop.post(`${base}/skip`, { question: first, version: v.version });
+  assert.equal(s.status, 200);
 });
 
 test('the interview contract: its example and a live view conform', () => {

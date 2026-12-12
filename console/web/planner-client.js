@@ -34,6 +34,7 @@ export const REFUSAL_TEXT = Object.freeze({
   no_turn: 'That answer has already finished.',
   question_open: 'Answer the open question or choose Decide later before the next one.',
   no_answer: 'Pick a suggestion or write your own answer; nothing is answered by default.',
+  interview_full: 'The interview record is full. You can still switch the view, leave a question for later or reopen one, but not ask, answer or revise.',
   contradiction: 'This answer contradicts an earlier decision. Revise that one, or confirm that this one replaces it.',
   advice_only: 'A suggestion is advice only; only you can answer.',
   already_answered: 'This question has an answer already; revise it instead.',
