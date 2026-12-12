@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import session_dispatch as d
 import session_wake as w
+import session_signals as s
 
 T0 = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
 POLICY = w.policy_from(None)
@@ -469,13 +470,237 @@ class TheWakeStorm(unittest.TestCase):
         _, gone = self.run_pass({**self.idle, "head": "b" * 40, "gaps": []}, 461)
         self.assertEqual((self.queue["delivered"], len(gone)), ({}, 1))
 
-    def test_a_blocked_item_with_a_new_head_is_new(self):
+    def test_an_explicit_blocker_with_a_new_head_is_the_same_item(self):
         signal = {"kind": "blocked", "reason": "refused", "at": d.iso(T0)}
         self.run_pass({**self.idle, "signal": signal, "gaps": []}, 0)
         first, _ = self.run_pass({**self.idle, "signal": signal, "gaps": []}, 61)
         deliver(self.queue, self.queue["items"], at(200))
         moved, _ = self.run_pass({**self.idle, "head": "b" * 40, "signal": signal, "gaps": []}, 300)
-        self.assertEqual([len(first), first[0]["key"] != moved[0]["key"]], [1, True])
+        self.assertEqual((len(first), moved, self.queue["items"]), (1, [], []))
+        self.assertEqual(list(self.queue["delivered"]), [first[0]["key"]])
+
+
+SIGNAL_AT = datetime(2026, 12, 12, 12, 5, 5, tzinfo=timezone.utc)
+LEAD_START = "2026-12-12T11:00:00+00:00"
+
+
+class ExplicitBlockers(unittest.TestCase):
+    """retain-explicit-blockers TASK-REB-001: an explicit Lead blocker stands until the
+    same session answers it or a verified digest carries it. decide() and reconcile()
+    run the way a pass runs them, on facts built from real event lines."""
+
+    def setUp(self):
+        self.policy = d.policy_from({"enabled": True, "max_nudges": 0})
+        self.memory, self.queue, self.events = {}, {}, {"s1": [], "s2": []}
+
+    def emit(self, session, kind, moment, reason="x"):
+        if kind in s.SIGNALS:
+            self.events[session].append(s.build_signal(session, kind, reason, d.iso(moment)))
+        else:
+            self.events[session].append(s.build_event(session, kind, {}, d.iso(moment), "pi"))
+
+    def lead(self, session="s1", state="idle", **fields):
+        events = self.events[session]
+        signal = s.current_signal(events)
+        return {"session": session, "role": "lead", "agent": "pi", "bead": "B1", "state": state, "nudgeable": True,
+                "head": "a" * 40, "gaps": [], "bead_status": "in_progress", "checks": {}, "started_at": LEAD_START,
+                "explicit": s.latest_explicit(events),
+                "signal": {"kind": signal["event"], "reason": signal["excerpt"], "at": signal["timestamp"]} if signal else None,
+                **fields}
+
+    def run_pass(self, moment, *facts, evidence=None):
+        actions, self.memory = d.decide(list(facts), self.memory, self.policy, moment)
+        for action in actions:
+            if action["type"] != "queue":
+                d.record(self.memory, action, moment)
+        return actions, w.reconcile(self.queue, actions, list(facts), self.memory, POLICY, moment, evidence=evidence)
+
+    def kinds(self):
+        return [entry["kind"] for entry in self.queue["items"]]
+
+    def test_the_spec_540h_replay_keeps_the_blocker_through_a_busy_orchestrator(self):
+        start = SIGNAL_AT - timedelta(minutes=5)
+        self.run_pass(start, self.lead())
+        self.emit("s1", "turn_start", SIGNAL_AT - timedelta(seconds=40))
+        self.emit("s1", "blocked", SIGNAL_AT, "rebase refused on develop")
+        self.emit("s1", "turn_end", SIGNAL_AT)
+        _, (added, _) = self.run_pass(SIGNAL_AT, self.lead())
+        self.assertEqual([entry["kind"] for entry in added], ["blocked"], "queued at 12:05:05")
+        self.emit("s1", "turn_start", SIGNAL_AT + timedelta(seconds=30))
+        for offset in (59, 119, 179):          # 12:06:04 and on: a new turn, the orchestrator busy
+            _, (added, gone) = self.run_pass(SIGNAL_AT + timedelta(seconds=offset), self.lead(state="working"))
+            self.assertEqual((added, gone, self.kinds()), ([], [], ["blocked"]), offset)
+        moment = SIGNAL_AT + timedelta(seconds=240)
+        due = w.plan(self.queue, POLICY, moment)
+        self.assertEqual(([entry["kind"] for entry in due["items"]], due["urgent"]), (["blocked"], True))
+        message, shown, told = w.render("w-1", due["items"], [])
+        self.assertIn("rebase refused on develop", message)
+        self.assertEqual(self.queue["items"][0]["created_at"], d.iso(SIGNAL_AT), "the original age")
+        deliver(self.queue, shown, moment)
+        for offset in (300, 360, 900):
+            _, (added, _) = self.run_pass(SIGNAL_AT + timedelta(seconds=offset), self.lead(state="working"))
+            self.assertEqual((added, self.queue["items"]), ([], []), "no duplicate after delivery")
+
+    def test_a_turn_before_the_first_pass_does_not_lose_it(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT)
+        self.emit("s1", "turn_start", SIGNAL_AT + timedelta(seconds=5))
+        actions, _ = self.run_pass(SIGNAL_AT + timedelta(seconds=30), self.lead(state="working"))
+        self.assertEqual((actions, self.kinds()), ([], []))
+        actions, _ = self.run_pass(SIGNAL_AT + timedelta(seconds=90), self.lead(state="working"))
+        self.assertEqual([action["type"] for action in actions], ["queue"], "nothing is sent to the working Lead")
+        self.assertEqual(self.kinds(), ["blocked"])
+
+    def test_same_second_order_decides(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT)
+        self.emit("s1", "done", SIGNAL_AT, "resolved")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=90), self.lead())
+        self.assertNotIn("blocked", self.kinds())
+        self.emit("s1", "blocked", SIGNAL_AT + timedelta(seconds=100), "again")
+        self.emit("s1", "done", SIGNAL_AT + timedelta(seconds=100))
+        self.emit("s1", "blocked", SIGNAL_AT + timedelta(seconds=100), "last word")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=200), self.lead())
+        self.assertEqual([entry["reason"] for entry in self.queue["items"] if entry["kind"] == "blocked"], ["last word"])
+
+    def test_a_head_change_and_successive_blockers_coalesce_with_the_original_age(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT, "first reason")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead())
+        self.run_pass(SIGNAL_AT + timedelta(seconds=70), self.lead(state="working", head="b" * 40))
+        self.emit("s1", "blocked", SIGNAL_AT + timedelta(seconds=75), "second reason")
+        _, (added, gone) = self.run_pass(SIGNAL_AT + timedelta(seconds=140), self.lead(state="working", head="c" * 40))
+        self.assertEqual([entry["reason"] for entry in self.queue["items"]], ["second reason"])
+        self.assertEqual(self.queue["items"][0]["created_at"], d.iso(SIGNAL_AT + timedelta(seconds=60)))
+        self.assertEqual((len(added), [entry["reason"] for entry in gone]), (1, ["first reason"]))
+
+    def test_an_inferred_blocker_still_clears_on_recovery(self):
+        self.run_pass(SIGNAL_AT, self.lead(bead_status="blocked"))
+        self.run_pass(SIGNAL_AT + timedelta(seconds=61), self.lead(bead_status="blocked"))
+        self.assertEqual(self.kinds(), ["blocked"])
+        self.assertNotEqual(self.queue["items"][0].get("origin"), "signal")
+        _, (_, gone) = self.run_pass(SIGNAL_AT + timedelta(seconds=122), self.lead())
+        self.assertEqual((self.kinds(), len(gone)), ([], 1))
+
+    def test_only_the_same_session_answers_it(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead(), self.lead("s2"))
+        self.emit("s1", "blocked", SIGNAL_AT, "needs a decision")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead(), self.lead("s2"))
+        self.emit("s2", "done", SIGNAL_AT + timedelta(seconds=70), "replacement finished")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=130), self.lead(), self.lead("s2", checks={"status": "no-pr"}))
+        self.assertEqual(sorted(self.kinds()), ["blocked", "done_no_pr"])
+        self.emit("s1", "done", SIGNAL_AT + timedelta(seconds=140), "unblocked, nothing to merge")
+        _, (_, gone) = self.run_pass(SIGNAL_AT + timedelta(seconds=200), self.lead(checks={"status": "no-pr"}),
+                                     self.lead("s2", checks={"status": "no-pr"}))
+        self.assertEqual(sorted((entry["kind"], entry["session"]) for entry in self.queue["items"]),
+                         [("done_no_pr", "s1"), ("done_no_pr", "s2")], "only the blocker cleared")
+        self.assertEqual([entry["kind"] for entry in gone], ["blocked"])
+
+    def test_a_stopped_lead_keeps_a_historical_report_and_is_sent_nothing(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT, "cannot rebase")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead())
+        self.emit("s2", "done", SIGNAL_AT + timedelta(seconds=70))
+        evidence = {"s1": d.explicit_evidence({**self.lead(), "stopped": True})}
+        actions, _ = self.run_pass(SIGNAL_AT + timedelta(seconds=130), self.lead("s2"), evidence=evidence)
+        self.assertEqual(self.kinds(), ["blocked"])
+        self.assertTrue(self.queue["items"][0]["historical"])
+        self.assertNotIn("s1", {action["session"] for action in actions})
+        self.assertIn("! historical blocked B1 s1", w.render("w-1", self.queue["items"], [])[0])
+        self.run_pass(SIGNAL_AT + timedelta(seconds=190))
+        self.assertEqual(self.kinds(), ["blocked"], "no fact and no evidence resolve nothing")
+
+    def test_missing_or_unknown_evidence_keeps_it_deliverable(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT)
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead())
+        unknown = {"session": "s1", "role": "lead", "bead": "B1", "state": "unknown"}
+        for offset in (120, 4 * 3600 + 200):
+            self.run_pass(SIGNAL_AT + timedelta(seconds=offset), unknown)
+            self.assertEqual(self.kinds(), ["blocked"])
+            self.assertNotIn("unsure_since", self.queue["items"][0])
+        self.assertEqual(len(w.plan(self.queue, POLICY, SIGNAL_AT + timedelta(hours=5))["items"]), 1)
+
+    def test_a_restart_and_a_failed_send_keep_it_and_a_verified_one_ends_it(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT)
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead())
+        self.queue, self.memory = json.loads(json.dumps(self.queue)), json.loads(json.dumps(self.memory))
+        moment = SIGNAL_AT + timedelta(seconds=200)
+        _, (added, _) = self.run_pass(moment, self.lead(state="working"))
+        due = w.plan(self.queue, POLICY, moment)["items"]
+        w.begin_send(self.queue, "w-1", due, moment)
+        w.mark_failed(self.queue, "send-keys failed", moment, landed=True)
+        self.assertEqual((added, self.kinds()), ([], ["blocked"]))
+        self.queue = w.normalized(json.loads(json.dumps(self.queue)))
+        later = moment + timedelta(seconds=120)
+        self.run_pass(later, self.lead(state="working"))
+        due = w.plan(self.queue, POLICY, later)
+        self.assertEqual((len(due["items"]), due["hold"]), (1, None))
+        deliver(self.queue, due["items"], later)
+        for offset in (60, 400, 4000):
+            _, (added, _) = self.run_pass(later + timedelta(seconds=offset), self.lead(head="d" * 40))
+            self.assertEqual((added, self.queue["items"]), ([], []), offset)
+
+    def test_an_old_queue_upgrades_only_with_matching_evidence(self):
+        old_key = d.dedupe_key("s1", "blocked", f"{d.iso(SIGNAL_AT)}@{'a' * 40}")
+        pending = {"key": old_key, "kind": "blocked", "session": "s1", "bead": "B1", "reason": "x",
+                   "created_at": d.iso(SIGNAL_AT), "next": "./scripts/nogg session log s1"}
+        inferred = {**pending, "key": d.dedupe_key("s1", "blocked", "a" * 40), "session": "s2"}
+        self.queue = {"items": [pending, inferred], "delivered": {}}
+        self.emit("s1", "blocked", SIGNAL_AT)
+        self.emit("s1", "turn_start", SIGNAL_AT + timedelta(seconds=10))
+        moment = SIGNAL_AT + timedelta(seconds=100)
+        self.run_pass(moment, self.lead(state="working"), self.lead("s2"))
+        rows = {entry["session"]: entry for entry in self.queue["items"]}
+        self.assertEqual((rows["s1"].get("origin"), rows["s1"]["created_at"]), ("signal", d.iso(SIGNAL_AT)))
+        self.assertNotIn("s2", rows, "a blocked row without matching evidence is not taken for explicit")
+
+    def test_a_delivered_old_row_stays_told_and_cleared_history_does_not_replay(self):
+        old_key = d.dedupe_key("s1", "blocked", f"{d.iso(SIGNAL_AT)}@{'a' * 40}")
+        told = {"key": old_key, "kind": "blocked", "session": "s1", "bead": "B1", "reason": "x",
+                "delivered_at": d.iso(SIGNAL_AT), "reminded": False}
+        self.queue = {"items": [], "delivered": {old_key: told}}
+        self.emit("s1", "blocked", SIGNAL_AT)
+        self.emit("s1", "turn_start", SIGNAL_AT + timedelta(seconds=10))
+        _, (added, _) = self.run_pass(SIGNAL_AT + timedelta(seconds=100), self.lead(state="working"))
+        self.assertEqual((added, self.queue["items"]), ([], []))
+        self.assertEqual([entry.get("origin") for entry in self.queue["delivered"].values()], ["signal"])
+        self.queue, self.memory = {}, {}
+        _, (added, _) = self.run_pass(SIGNAL_AT + timedelta(seconds=200), self.lead(state="working"))
+        self.assertEqual((added, self.queue["items"]), ([], []), "a blocker cleared before the rule ran stays cleared")
+
+    def test_a_lost_state_file_cannot_drop_a_retained_blocker_that_coalesces(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT, "first")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT + timedelta(seconds=70), "second")
+        self.memory = {}                                   # state.json quarantined: the rule restarts now
+        self.run_pass(SIGNAL_AT + timedelta(seconds=200), self.lead(state="working"))
+        self.assertEqual([(entry["reason"], entry["created_at"]) for entry in self.queue["items"]],
+                         [("second", d.iso(SIGNAL_AT + timedelta(seconds=60)))])
+
+    def test_overflow_and_redaction_hold_for_retained_blockers(self):
+        secret = "ghp_" + "A1b2C3d4" * 4
+        facts = []
+        for index in range(12):
+            name = f"lead-{index}"
+            self.events[name] = []
+            facts.append(self.lead(name))
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), *facts)
+        for index in range(12):
+            self.emit(f"lead-{index}", "blocked", SIGNAL_AT, f"token={secret} mail ops@example.com " + "w" * 250)
+        facts = [self.lead(f"lead-{index}", state="working") for index in range(12)]
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), *facts)
+        moment = SIGNAL_AT + timedelta(seconds=200)
+        message, shown, _ = w.render("w-1", w.plan(self.queue, POLICY, moment)["items"], [])
+        self.assertLessEqual(len(message.encode()), w.DIGEST_BYTES)
+        self.assertTrue(message.endswith(w.OVERFLOW))
+        self.assertNotIn(secret, json.dumps(self.queue) + message)
+        self.assertNotIn("ops@example.com", message)
+        deliver(self.queue, shown, moment)
+        self.run_pass(moment + timedelta(seconds=60), *facts)
+        self.assertEqual(len(self.queue["items"]), 12 - len(shown), "the rest stays pending, once each")
 
 
 class UnknownEvidence(unittest.TestCase):

@@ -27,7 +27,7 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from session_dispatch import SETTLE_SECONDS, enqueue, iso, seconds, seconds_since
+from session_dispatch import SETTLE_SECONDS, enqueue, explicit_evidence, iso, seconds, seconds_since
 from session_signals import clean_excerpt
 
 URGENT_KINDS = frozenset({"blocked", "needs_input", "crashed", "stuck"})
@@ -155,17 +155,71 @@ def _remind(queue: dict[str, Any], present: dict[str, dict[str, Any]], policy: d
             queue["items"].append({**item, **current, "reminder": True})
 
 
+def _from_signal(entry: dict[str, Any]) -> bool:
+    """An explicit Lead blocker, which only that session's next signal resolves."""
+    return entry.get("origin") == "signal"
+
+
+def _resolved(entry: dict[str, Any], evidence: dict[str, Any] | None, present: dict[str, Any]) -> bool:
+    """Whether readable evidence answers a retained explicit blocker: a later `done` of
+    the same session instance, or a later blocker of it that this pass reports and that
+    takes its place. Missing evidence answers nothing."""
+    if not evidence or (entry.get("instance") and evidence.get("instance")
+                        and entry["instance"] != evidence["instance"]):
+        return False
+    return evidence["kind"] == "done" or (evidence["key"] != entry["key"] and evidence["key"] in present)
+
+
+def _upgrade_legacy(queue: dict[str, Any], key: str, item: dict[str, Any], prefix: str) -> str | None:
+    """Carry a blocker an older dispatcher queued (keyed by its head) over to the explicit
+    key, only where its signal matches: pending keeps its age, delivered stays told.
+    Returns `pending` or `delivered`, or None when nothing matched."""
+    def legacy(row: dict[str, Any]) -> bool:
+        return (not _from_signal(row) and row.get("kind") == "blocked" and row["session"] == item["session"]
+                and row["key"].startswith(prefix))
+    old = [row for row in queue["items"] if legacy(row)]
+    if old:
+        queue["items"] = [row for row in queue["items"] if not legacy(row)]
+        queue["items"].append({**old[0], **item, "key": key, "created_at": old[0].get("created_at")})
+        return "pending"
+    told = [name for name, row in queue["delivered"].items() if legacy(row)]
+    if told:
+        entry = queue["delivered"].pop(told[0])
+        for name in told[1:]:
+            queue["delivered"].pop(name)
+        queue["delivered"][key] = {**entry, **item, "key": key}
+        return "delivered"
+    return None
+
+
 def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[dict[str, Any]],
               memory: dict[str, Any], policy: dict[str, Any], now: datetime,
-              redact: Callable[[str], str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+              redact: Callable[[str], str] | None = None,
+              evidence: dict[str, dict[str, Any] | None] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Re-evaluate the queue against this pass and return what appeared and what
     cleared. A pending condition decide() no longer reports is gone, unless its session
     could not be read: then it waits, unsent, for `remind_after` at most. One still
     reported keeps its age and takes the latest text. A delivered one stays quiet
-    until its reminder, and only a settled pass can clear it."""
+    until its reminder, and only a settled pass can clear it.
+
+    An explicit Lead blocker (`origin: signal`) is the exception: it stays pending until
+    readable evidence of the same session answers it (`_resolved`), through a turn, a
+    head change, a stop, missing evidence or a restart. A later blocker of that session
+    takes its place with the latest reason and the original age. `evidence` adds what
+    is known of sessions this pass has no fact for, so a retained blocker of a stopped
+    Lead is still checked; such a report is `historical`."""
     present = {action["key"]: clean_item(action["item"], redact) for action in actions if action["type"] == "queue"}
+    legacy = {action["key"]: action for action in actions if action["type"] == "queue" and action.get("legacy_prefix")}
     unsure = {fact["session"] for fact in facts if not conclusive(fact)}
     busy = {fact["session"] for fact in facts if not _settled(fact, memory, now)}
+    known = {fact["session"]: explicit_evidence(fact) for fact in facts if "explicit" in fact}
+    known.update(evidence or {})
+    seen = {fact["session"] for fact in facts}
+    current = seen - {fact["session"] for fact in facts if fact.get("stopped") or fact.get("state") == "gone"}
+
+    queue["items"], queue["delivered"] = queue.get("items") or [], queue.get("delivered") or {}
+    upgraded = {key: _upgrade_legacy(queue, key, present[key], action["legacy_prefix"])
+                for key, action in legacy.items()}
 
     def reported(entry: dict[str, Any]) -> bool:
         return bool(entry.get("sticky")) or entry["key"] in present
@@ -174,26 +228,47 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
         waited = seconds_since(item.get("unsure_since"), now)
         return waited is None or waited < policy["remind_after"]
 
-    items, delivered = queue.get("items") or [], queue.get("delivered") or {}
+    def stands(entry: dict[str, Any]) -> bool:
+        return _from_signal(entry) and not _resolved(entry, known.get(entry["session"]), present)
+
+    items, delivered = queue["items"], queue["delivered"]
     for item in items:
-        if reported(item):
+        if reported(item) or _from_signal(item):
             item.pop("unsure_since", None)
         elif item["session"] in unsure:
             item.setdefault("unsure_since", iso(now))
-    kept = [item for item in items if reported(item) or (item["session"] in unsure and waits(item))]
+    kept = [item for item in items
+            if stands(item) or (not _from_signal(item)
+                                and (reported(item) or (item["session"] in unsure and waits(item))))]
     still = {key: entry for key, entry in delivered.items()
-             if reported(entry) or entry["session"] in unsure or entry["session"] in busy}
+             if (stands(entry) and entry["session"] in seen)
+             or (not _from_signal(entry) and (reported(entry) or entry["session"] in unsure or entry["session"] in busy))}
     gone = {entry["key"]: entry for entry in [*items, *delivered.values()]
             if not any(entry is row for row in [*kept, *still.values()])}
     queue["items"], queue["delivered"] = kept, still
     pending = {item["key"]: item for item in kept}
+    # A blocker that a later one of its session replaced lends that one its age.
+    ages = {}
+    for entry in gone.values():
+        newer = (known.get(entry["session"]) or {}).get("key")
+        if _from_signal(entry) and newer in present and entry["key"] in {row["key"] for row in items}:
+            ages[newer] = min(filter(None, (ages.get(newer), entry.get("created_at"))), default=None)
     added = []
     for key, item in present.items():
         if key in pending:
             pending[key].update(item)
-        elif key not in still:
+        elif key not in still and not (key in legacy and legacy[key].get("legacy") and not upgraded.get(key)
+                                       and key not in ages):
             enqueue(queue, item, now)
+            if ages.get(key):
+                queue["items"][-1]["created_at"] = ages[key]
             added.append(item)
+    for item in queue["items"]:
+        if _from_signal(item):
+            if item["session"] in current:
+                item.pop("historical", None)
+            else:
+                item["historical"] = True
     _remind(queue, present, policy, now)
     if not queue["items"]:
         for name in ("failures", "failed_at", "last_error"):
@@ -278,6 +353,7 @@ def _item_lines(item: dict[str, Any], redact: Callable[[str], str] | None) -> st
     field = lambda name: _shaped(item, name, redact)
     pr, ci, head = item.get("pr"), field("ci"), field("head")
     title = ["!" if _is_urgent(item) else "·", "reminder" if item.get("reminder") else None,
+             "historical" if item.get("historical") is True else None,
              _KIND_LABELS.get(item.get("kind")) or field("kind") or "item", field("bead"), field("session"),
              f"PR #{pr}" if type(pr) is int else None, f"CI {ci}" if ci else None, field("diff"),
              f"head {head}" if head else None]

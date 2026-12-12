@@ -12,7 +12,8 @@ which no action may depend:
     head, gaps      the checkout's HEAD and `completion_gaps`, None when unreadable
     bead_status, sweep                  the Bead and `_sweep_state`
     checks          the `_observe_checks` observation
-    signal          {"kind", "reason", "at"}
+    signal          {"kind", "reason", "at"}, unless a turn has started since
+    explicit        the latest explicit signal whatever followed it: {"kind", "reason", "at", "seq"}
     turn_error      {"at", "error"} when the last turn ended in a non-limit error
     turn, excerpt   the last event's timestamp and its excerpt
     pane_excerpt, switch_prompt, limit_until, limit_source, limit_at   from the pane, the
@@ -455,8 +456,70 @@ def _worktree_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[st
     return _ci_step(fact, memory, policy, now) if open_pr else []
 
 
+def explicit_key(session: str, instance: Any, at: Any, seq: Any) -> str:
+    """One explicit blocker's identity: the session instance and the signal occurrence,
+    never the head, so a commit or a rebase is not a new blocker."""
+    return dedupe_key(session, "blocked", instance or "-", f"{at}+{seq if type(seq) is int else 0}")
+
+
+def _explicit(fact: dict[str, Any]) -> dict[str, Any] | None:
+    """The latest explicit signal in append order. A fact gathered without it (an older
+    caller) falls back to the turn-bounded `signal`."""
+    explicit = fact["explicit"] if "explicit" in fact else fact.get("signal")
+    return explicit if isinstance(explicit, dict) and explicit.get("kind") in ("blocked", "done") else None
+
+
+def explicit_evidence(fact: dict[str, Any]) -> dict[str, Any] | None:
+    """What a pass knows about a session's explicit decision, for the queue to judge a
+    retained blocker by: None when there is no readable explicit signal."""
+    explicit = fact.get("explicit")
+    if not isinstance(explicit, dict) or explicit.get("kind") not in ("blocked", "done"):
+        return None
+    instance = fact.get("started_at")
+    return {"kind": explicit["kind"], "key": explicit_key(fact["session"], instance, explicit.get("at"), explicit.get("seq")),
+            "instance": instance, "stopped": bool(fact.get("stopped")) or fact.get("state") == "gone"}
+
+
+def _blocker_step(fact: dict[str, Any], memory: dict[str, Any], since: Any,
+                  now: datetime) -> tuple[dict[str, Any] | None, bool]:
+    """(the explicit blocker item, whether it is the session's only report). A blocker
+    stands until the same session signals again: a turn, a new head or a stop does not
+    answer it, so it is reported whatever the state, and only a settled idle Lead has
+    nothing else to report. A fresh one waits out SETTLE_SECONDS like a settled state.
+    One signalled before this rule first ran (`since`) is `legacy`: the queue takes it
+    only where it already holds that blocker, so no history cleared before replays."""
+    explicit = _explicit(fact)
+    if fact.get("role", "lead") != "lead" or not explicit or explicit["kind"] != "blocked":
+        return None, False
+    held = seconds_since(memory.get("since"), now) or 0
+    idle = fact["state"] in ("idle", "waiting_background") and held >= SETTLE_SECONDS
+    age = seconds_since(explicit.get("at"), now)
+    if not idle and age is not None and age < SETTLE_SECONDS:
+        return None, False
+    at, name = explicit.get("at"), fact["session"]
+    action = _queue(fact, "blocked", None, explicit.get("reason") or "blocked", f"./scripts/nogg session log {name}")
+    key = explicit_key(name, fact.get("started_at"), at, explicit.get("seq"))
+    action["key"] = action["item"]["key"] = key
+    action["item"].update(origin="signal", instance=fact.get("started_at"), signal_at=at)
+    signal = fact.get("signal") or {}
+    old_rule = idle and signal.get("kind") == "blocked" and signal.get("at") == at
+    before = seconds_since(at, _moment(since)) if since and _moment(since) else None
+    action["legacy"] = before is not None and before > 0 and not old_rule
+    action["legacy_prefix"] = dedupe_key(name, "blocked", f"{at}@")
+    return action, idle and not action["legacy"]
+
+
 def _decide_session(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any],
                     now: datetime) -> list[dict[str, Any]]:
+    blocker, only = _blocker_step(fact, memory, policy.get("explicit_since"), now)
+    if only:
+        return [blocker]
+    rest = _decide_state(fact, memory, policy, now)
+    return [blocker, *rest] if blocker else rest
+
+
+def _decide_state(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any],
+                  now: datetime) -> list[dict[str, Any]]:
     state, name, agent = fact["state"], fact["session"], fact.get("agent")
     held = seconds_since(memory.get("since"), now) or 0
     if state == "gone":
@@ -485,10 +548,6 @@ def _decide_session(fact: dict[str, Any], memory: dict[str, Any], policy: dict[s
         return _stall_step(fact, memory, policy, now)
     if held < SETTLE_SECONDS or state not in ("idle", "waiting_background"):
         return []
-    signal = fact.get("signal") or {}
-    if signal.get("kind") == "blocked":
-        return [_queue(fact, "blocked", f"{signal.get('at')}@{fact.get('head')}", signal.get("reason") or "blocked",
-                       f"./scripts/nogg session log {name}")]
     sweep = fact.get("sweep") or ""
     if fact.get("bead_status") == "blocked" or sweep.startswith("bead-blocked"):
         return [_queue(fact, "blocked", fact.get("head"), f"Bead {fact.get('bead')} is {sweep or 'blocked'}",
@@ -536,6 +595,9 @@ def decide(facts: list[dict[str, Any]], memory: dict[str, Any], policy: dict[str
     `unknown` keeps what it had."""
     known = memory.get("sessions") if isinstance(memory.get("sessions"), dict) else {}
     next_memory, actions = {**memory, "sessions": {}}, []
+    if not isinstance(next_memory.get("explicit_since"), str) or _moment(next_memory["explicit_since"]) is None:
+        next_memory["explicit_since"] = iso(now)
+    policy = {**policy, "explicit_since": next_memory["explicit_since"]}
     for fact in facts:
         remembered = known.get(fact["session"])
         session = copy.deepcopy(remembered) if isinstance(remembered, dict) else {}
@@ -545,7 +607,7 @@ def decide(facts: list[dict[str, Any]], memory: dict[str, Any], policy: dict[str
         chosen = _decide_remembering(fact, session, policy, now)
         actions.extend(action for action in chosen
                        if (action["type"] == "queue" or action["key"] not in session.get("done", []))
-                       and not (policy.get("hold_sends") and action["type"] in SENDS))
+                       and not ((policy.get("hold_sends") or fact.get("stopped")) and action["type"] in SENDS))
     return actions, next_memory
 
 

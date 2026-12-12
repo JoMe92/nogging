@@ -96,7 +96,8 @@ Each condition is judged after a settle of 60 seconds.
 | CI failing | Nudges with up to 5 failing check names | `ci_stuck`, once `max_ci_nudges` is spent |
 | Pull request conflicting | Nothing | `conflict`, at once, with the `worktree rebase` command |
 | CI passing | Nothing | `ready_for_review` |
-| `blocked` signal, or the Bead is blocked | Nothing | `blocked`, at once, with the reason |
+| `blocked` signal | Nothing, whatever the Lead does next | `blocked`, with the reason, until the same session signals `done` or a digest carries it ([below](#an-explicit-blocker-stands-until-it-is-answered)) |
+| The Bead is blocked | Nothing | `blocked`, at once, cleared when the Bead is no longer blocked |
 | A prompt waiting for over 120 seconds | Nothing, and it is never answered | `needs_input`, with a redacted excerpt |
 | A usage limit with a reset time | Waits, then sends one resume per limit error, never a nudge | Only if the resume fails |
 | A usage limit with no readable reset time | Sends nothing | `stuck`, "usage limit, reset time unknown", until the state leaves `limit` |
@@ -135,6 +136,62 @@ start time counts, so a failure that a later re-run superseded is no longer red.
 runs tie, or a run has no readable time, the worse outcome is kept, and a newer run that
 is still going makes the check pending. This also holds when two pull requests share a
 commit. A rollup that cannot be read is `unknown`, never passing.
+
+## Text, a signal and a digest
+
+Three things look alike and are not:
+
+- **Text** is what an agent writes in its turn: a lifecycle excerpt, a pane line, a Pi
+  inbox acknowledgement. It stays local. Text that says "done" or "blocked" is no
+  signal and never makes an item.
+- **A signal** is a line `nogg session signal blocked|done "<why>"` appends to the
+  session's event file (source `session-signal`). It is the Lead's own decision, and
+  the only evidence the dispatcher reads as one.
+- **A digest** is the dispatcher's message to the orchestrator. It carries items, and an
+  explicit blocker reaches the orchestrator only through it.
+
+### An explicit blocker stands until it is answered
+
+The pass reads each Lead's latest explicit signal in append order, however many turns
+followed it. A turn only shows the Lead is working: it does not answer the blocker. So
+a Lead that signals `blocked` and goes on with a follow-up turn, even before the first
+pass sees the signal, still has its blocker queued once the signal is 60 seconds old.
+Nothing is sent to a working Lead for it. Its item is keyed to the session instance
+and the signal occurrence, never to the head, so a commit or rebase is no new blocker.
+
+A queued explicit blocker then stays pending through a turn, a head change, a busy or
+held orchestrator, a restart of the dispatcher, a failed or unverified send, a stopped
+Lead and missing evidence. Only these end it:
+
+- **A verified digest carried it.** It is then delivered, and the existing reminder
+  rule applies: one repeat after `remind_after` while the Lead stays blocked. A failed,
+  held or unverified send counts as nothing.
+- **The same session signalled `done`** after it. A `done` from another session, even a
+  replacement on the same Bead, does not answer it.
+- **The same session signalled `blocked` again.** The newer reason replaces the pending
+  one and keeps the original age, so several reports make one item.
+
+A blocker of a stopped Lead stays in the queue and goes out marked `historical`; judge
+it knowing the session is gone. Signals written in the same second keep their
+append order: a `done` written after a `blocked` in the same second answers it.
+
+Inferred conditions are unchanged. A blocked Bead, a stuck or stalled Lead and the CI,
+conflict and limit rows clear as soon as their condition does.
+
+The guarantee starts with readable evidence or an item already queued. An event file
+deleted before a pass first read the signal cannot be recovered, and a delivered digest
+proves only that the send was verified, not that someone read it.
+
+**Rollout.** The first pass of this version records `explicit_since` in
+`.nogging/state/dispatch/state.json`. A blocker signalled before it is reported only if
+the older rule would have reported it: the Lead is idle with that signal current, or the
+queue already holds it. A blocker that an older dispatcher already cleared is never
+replayed. A queued `blocked` item of the older format moves to the new identity only
+when its signal matches the current evidence, so it keeps its age, or its delivered
+state if it was delivered. Any other `blocked` row is treated as inferred. **Rollback
+risk:** an older binary keys blockers to the head and drops them on a turn, so after a
+rollback a pending explicit blocker can be cleared without delivery again. Check
+`nogg session inbox` before you roll back.
 
 ## The digest format
 

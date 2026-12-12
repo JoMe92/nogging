@@ -14438,12 +14438,13 @@ def _dispatch_evidence(rec, live, issues, live_beads, dry_run):
     name, bead = rec["name"], rec.get("bead_id")
     issue = next((item for item in issues or [] if str(issue_id(item)) == bead), None)
     bead_status = issue.get("status") if issue else None
+    events = signals.read_events(session_events_path(name))
     if name not in live:
         return {"state": "gone", "bead_status": bead_status, "started_at": rec.get("started_at"),
-                "exit_reason": rec.get("exit_reason"), "superseded": bead in live_beads}
+                "exit_reason": rec.get("exit_reason"), "superseded": bead in live_beads,
+                "stopped": rec.get("state") in SESSION_TERMINAL_STATES, "explicit": signals.latest_explicit(events)}
     detail = classify_session_detail(rec, live, keep=not dry_run)
     state = "gone" if detail["state"] == "ended" else detail["state"]
-    events = signals.read_events(session_events_path(name))
     _, last = signals.latest_state(events)
     checkout = _session_checkout(rec)
     git = session_git_facts(rec) if checkout else None
@@ -14468,6 +14469,7 @@ def _dispatch_evidence(rec, live, issues, live_beads, dry_run):
     if signal_event:
         fact["signal"] = {"kind": signal_event["event"], "reason": signal_event.get("excerpt"),
                           "at": signal_event.get("timestamp")}
+    fact["explicit"] = signals.latest_explicit(events)
     if last and last.get("event") == "turn_error" and last.get("error") != "rate_limit":
         fact["turn_error"] = {"at": last.get("timestamp"), "error": last.get("error")}
     if state == "needs_input":
@@ -14489,6 +14491,26 @@ def _dispatch_fact(rec, live, unknown, issues, live_beads, dry_run):
     except Exception:
         fact["state"] = "unknown"
     return fact
+def _retained_evidence(queue, records, facts):
+    """The explicit signals of sessions that still hold a queued Lead blocker but are no
+    target of this pass (stopped, retired, or with no record left), so a later `done`
+    of theirs still resolves it. Only their own bounded event file is read; a session
+    without one has no evidence, which resolves nothing."""
+    lib, signals = dispatch_module(), signals_module()
+    targets = {fact["session"] for fact in facts}
+    by_name = {rec.get("name"): rec for rec in records}
+    names = {row["session"] for row in [*queue.get("items", []), *queue.get("delivered", {}).values()]
+             if row.get("origin") == "signal"} - targets
+    evidence = {}
+    for name in sorted(names):
+        rec = by_name.get(name) or {}
+        try:
+            events = signals.read_events(session_events_path(name))
+        except Exception:
+            events = []
+        evidence[name] = lib.explicit_evidence({"session": name, "started_at": rec.get("started_at"), "stopped": True,
+                                                "explicit": signals.latest_explicit(events)})
+    return evidence
 def _dispatch_targets(records):
     """Leads with a Bead and planning sessions, live or failed. A session stopped on
     purpose is nobody's follow-up, and the orchestrator, loops and specialists are
@@ -14832,7 +14854,8 @@ def _dispatch_pass(dry_run, as_json):
         if action["type"] != "queue":
             outcome = "dry-run" if dry_run else _dispatch_apply(action, by_session[action["session"]], memory, queue, moment)
             results.append({**action, "outcome": outcome})
-    added, cleared = wake_lib.reconcile(queue, actions, [*facts, *nightly_facts], memory, wake_policy(), moment, redact)
+    added, cleared = wake_lib.reconcile(queue, actions, [*facts, *nightly_facts], memory, wake_policy(), moment, redact,
+                                        evidence=_retained_evidence(queue, records, facts))
     results.extend({"type": "queue", "session": item["session"], "key": item["key"], "reason": item.get("reason"),
                     "kind": item["kind"], "outcome": "dry-run" if dry_run else "queued"} for item in added)
     if not dry_run:

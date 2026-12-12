@@ -181,6 +181,32 @@ class StateTests(unittest.TestCase):
         self.assertEqual("blocked", sig.current_signal(rows)["event"])
         self.assertIsNone(sig.current_signal(rows + [{"event": "turn_start"}]))
 
+    def test_the_latest_explicit_signal_survives_later_turns(self):
+        blocked = sig.build_signal("s1", "blocked", "rebase refused", STAMP)
+        rows = [{"event": "turn_end"}, blocked, {"event": "turn_start"}, {"event": "turn_end"}]
+        self.assertIsNone(sig.current_signal(rows), "the guard's view still forgets it at turn_start")
+        self.assertEqual({"kind": "blocked", "reason": "rebase refused", "at": STAMP, "seq": 0},
+                         sig.latest_explicit(rows))
+        done = sig.build_signal("s1", "done", "fixed it", "2026-10-30T10:05:00Z")
+        self.assertEqual("done", sig.latest_explicit([*rows, done])["kind"])
+        self.assertIsNone(sig.latest_explicit([]))
+
+    def test_same_second_signals_keep_their_append_order(self):
+        blocked = sig.build_signal("s1", "blocked", "first", STAMP)
+        again = sig.build_signal("s1", "blocked", "second", STAMP)
+        done = sig.build_signal("s1", "done", "ok", STAMP)
+        self.assertEqual(("done", 1), (sig.latest_explicit([blocked, done])["kind"], sig.latest_explicit([blocked, done])["seq"]))
+        self.assertEqual("blocked", sig.latest_explicit([done, blocked])["kind"])
+        self.assertEqual(("second", 1), (sig.latest_explicit([blocked, again])["reason"],
+                                         sig.latest_explicit([blocked, again])["seq"]))
+        later = sig.build_signal("s1", "blocked", "third", "2026-10-30T10:00:01Z")
+        self.assertEqual(0, sig.latest_explicit([blocked, again, later])["seq"])
+
+    def test_text_that_says_done_is_no_explicit_signal(self):
+        excerpt = sig.build_event("s1", "turn_end", {"last_assistant_message": "done, PR #7 open"}, STAMP, "pi")
+        hooked = {**sig.build_event("s1", "turn_end", {}, STAMP, "pi"), "event": "done"}
+        self.assertIsNone(sig.latest_explicit([excerpt, hooked]))
+
     def test_a_guard_continuation_is_not_a_state(self):
         self.assertIsNone(sig.event_state({"event": "guard_continue"}))
         state, record = sig.latest_state([{"event": "turn_start"}, {"event": "guard_continue"}])
