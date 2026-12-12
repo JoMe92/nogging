@@ -61,9 +61,12 @@ GRANT_PARAMS = {
     # A queue write (console-product-workspace §6): adopt the previewed roadmap revision, or move one
     # eligible change among its peers; each names the queue version it was made on.
     "ticket.queue": ("op", "version", "roadmap_version", "change", "position", "other"),
+    # A planning-chat turn (console-product-workspace TASK-NCW-008): the chat, the client's request
+    # id, the model and effort, and the SHA-256 of the message, which itself arrives on stdin.
+    "planner.turn": ("chat", "request", "provider", "model", "thinking", "message_sha256"),
 }
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
-GRANT_PARAMS_REQUIRED = ("ticket.roadmap",)
+GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "planner.turn")
 
 
 class GateRefused(Exception):

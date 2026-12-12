@@ -1,10 +1,11 @@
 """Small tests of the planning chat's Pi adapter (TASK-NCW-008): the frame decoder, the command
-allow-list, the request checks, the child's argv and environment, and the event translation with its
-refusals of unsafe tools. No process is started here;
+allow-list, the request checks, the child's argv and environment, the event translation with its
+refusals of unsafe tools, and the gate of a turn. No process is started here;
 scripts/console-planner-pi.test.sh runs a fake Pi child."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -187,6 +188,91 @@ class TranslatorTest(unittest.TestCase):
         usage = tr.usage_event()
         self.assertEqual(usage, {"event": "usage", "tokens": {"input": 10, "output": 5, "total": 15}, "cost": 0.01, "context_percent": 3})
         self.assertNotIn("sessionFile", json.dumps(usage))
+
+
+class HostStub:
+    def __init__(self, **overrides):
+        self.spawned = []
+        self.values = dict(enabled=True, pi="/usr/bin/pi", pi_version=(1, 10, 0), min_version=(1, 4, 0), rows=ROWS,
+                           auth_state=lambda provider: "ready", caller_class="unknown", claim=self.claim,
+                           root="/repo", commit=lambda: "a" * 40, sessions_dir="/state/planner-pi", readers=__file__,
+                           env={}, key_variables={}, make_cwd=lambda: "/tmp/x", remove_cwd=lambda path: None,
+                           spawn=self.spawn, ensure_private_dir=lambda path: None)
+        self.grant = {"params": {"chat": CHAT, "request": "req-00000001", "provider": "zai", "model": "glm-5.3",
+                                 "thinking": "high", "message_sha256": pp.message_digest("hello")}}
+        self.values.update(overrides)
+
+    def claim(self, grant_id):
+        return self.grant
+
+    def spawn(self, argv, env, cwd):
+        self.spawned.append(argv)
+        raise OSError("not in a unit test")
+
+    def host(self):
+        return pp.Host(**self.values)
+
+
+def run_gate(stub, stdin_bytes, grant="g" * 32):
+    read, write = os.pipe()
+    os.write(write, stdin_bytes)
+    os.close(write)
+    events = []
+    try:
+        result = pp.turn(stub.host(), grant, read, events.append)
+    finally:
+        os.close(read)
+    return result, events
+
+
+class GateTest(unittest.TestCase):
+    def test_callers_other_than_the_console_are_refused(self):
+        for klass in ("operator", "session", "orchestrator", "unrecognised"):
+            stub = HostStub(caller_class=klass)
+            result, _ = run_gate(stub, b'{"message":"hello"}\n')
+            self.assertEqual((result["status"], result["code"]), ("refused", "not_allowed"), klass)
+            self.assertEqual(stub.spawned, [])
+        result, _ = run_gate(HostStub(), b'{"message":"hello"}\n', grant=None)
+        self.assertEqual(result["code"], "not_allowed")
+
+    def test_a_bad_grant_is_refused(self):
+        def bad(grant_id):
+            error = Exception("no such grant")
+            error.code, error.message = "bad_grant", "no such grant"
+            raise error
+        result, events = run_gate(HostStub(claim=bad), b'{"message":"hello"}\n')
+        self.assertEqual(result["code"], "bad_grant")
+        self.assertEqual(events, [result])
+
+    def test_disabled_and_old_pi(self):
+        self.assertEqual(run_gate(HostStub(enabled=False), b'{"message":"hello"}\n')[0]["code"], "unavailable")
+        self.assertEqual(run_gate(HostStub(pi_version=(1, 3, 9)), b'{"message":"hello"}\n')[0]["code"], "unavailable")
+        caps = pp.capabilities(HostStub(enabled=False).host())
+        self.assertFalse(caps["available"])
+        self.assertEqual(caps["models"], [])
+        caps = pp.capabilities(HostStub().host())
+        self.assertTrue(caps["available"])
+        self.assertEqual([m["model"] for m in caps["models"]], ["glm-5.3", "claude-opus-5-5"])
+
+    def test_the_message_must_be_the_granted_one(self):
+        stub = HostStub()
+        result, _ = run_gate(stub, b'{"message":"something else"}\n')
+        self.assertEqual(result["code"], "bad_grant")
+        for line in (b"not json\n", b'{"message":"hello","type":"bash"}\n', b""):
+            self.assertEqual(run_gate(HostStub(), line)[0]["status"], "refused", line)
+        self.assertEqual(stub.spawned, [])
+
+    def test_a_model_outside_the_tier_is_refused(self):
+        stub = HostStub()
+        stub.grant["params"]["model"] = "gpt-6"
+        self.assertEqual(run_gate(stub, b'{"message":"hello"}\n')[0]["code"], "model_unavailable")
+
+    def test_spawn_failure_is_reported(self):
+        stub = HostStub()
+        result, _ = run_gate(stub, b'{"message":"hello"}\n')
+        self.assertEqual((result["status"], result["code"]), ("failed", "unavailable"))
+        self.assertEqual(len(stub.spawned), 1)
+        self.assertNotIn("hello", " ".join(stub.spawned[0]))
 
 
 if __name__ == "__main__":

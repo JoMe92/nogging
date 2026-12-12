@@ -8630,6 +8630,109 @@ def console_ticket_command(args):
     return answer(data)
 
 
+# The planning chat's tier: its Pi rows are the models a planning turn may use.
+PLANNER_TIER = "complex"
+def planner_pi_module():
+    console_api_modules()
+    import planner_pi
+    return planner_pi
+def console_planner_host(planner, klass, claim):
+    """The facts a planning turn decides from (planner_pi.Host): the feature flag, Pi and its
+    version, the planning tier's Pi rows, the caller class and its grant claim, the canonical root
+    and its HEAD, and the private directories. Nothing here reads a message or a credential."""
+    import tempfile
+    console = CFG.get("console") if isinstance(CFG.get("console"), dict) else {}
+    pi = shutil.which("pi")
+    rows = []
+    try:
+        table = load_model_selection()
+        entry = model_selection_entry(table, "pi", PLANNER_TIER, CFG.get("tier_overrides", {}))
+        rows = [{"provider": row["provider"], "model": row["model"], "effort": row["effort"]}
+                for row in entry.get("rows") or [] if isinstance(row.get("model"), str)]
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        rows = []
+    state = (ORCHESTRATOR_HOME / ".nogging/state/console").resolve()
+    root = ORCHESTRATOR_HOME.resolve()
+    def commit():
+        done = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"],
+                              capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+        value = done.stdout.strip()
+        if done.returncode or not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", value):
+            raise RuntimeError("no commit")
+        return value
+    import stat as stat_module
+    def private_dir(path):
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        info = os.lstat(path)
+        if not stat_module.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeError("the planner state is not a private directory")
+        os.chmod(path, 0o700)
+    def make_cwd():
+        path = os.path.realpath(tempfile.mkdtemp(prefix="nogg-planner-"))
+        if path == str(root) or path.startswith(str(root) + os.sep):
+            shutil.rmtree(path, ignore_errors=True)
+            raise RuntimeError("the temporary directory lies inside the checkout")
+        return path
+    def spawn(argv, env, cwd):
+        return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    def scrub(text):
+        import session_signals as signals
+        return signals.scrub_secrets(redact(text))
+    return planner.Host(
+        enabled=console.get("planner_chat") is True, pi=pi,
+        pi_version=_tool_version([pi, "--version"]) if pi else None, min_version=PI_MIN_VERSION,
+        rows=rows, auth_state=lambda provider: pi_auth_state(provider, refresh=False) if pi_auth_checks_enabled() else "unknown",
+        caller_class=klass, claim=claim, root=str(root), commit=commit,
+        sessions_dir=str(state / "planner-pi"), readers=str(Path(__file__).resolve().parent / "lib/planner_pi_readers.ts"),
+        env=dict(os.environ), key_variables=PI_PROVIDER_KEY_VARIABLES, make_cwd=make_cwd,
+        remove_cwd=lambda path: shutil.rmtree(path, ignore_errors=True), spawn=spawn,
+        ensure_private_dir=private_dir, git=shutil.which("git") or "git", scrub=scrub,
+        limits=planner.Limits(turn_seconds=planner_seconds(console, "planner_turn_seconds", 600),
+                              idle_seconds=planner_seconds(console, "planner_idle_seconds", 120)))
+def planner_seconds(console, key, default):
+    """A planning-turn limit from the `console` block: whole seconds from 1 to 3600, else the default."""
+    value = console.get(key)
+    return float(value) if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 3600 else float(default)
+
+
+def console_planner_command(args):
+    """`nogg planner capabilities` (one envelope) and `nogg planner turn --grant <id>` (a stream of
+    events, each with `api_version`, ending in one `done`): the Console's planning chat
+    (console-product-workspace TASK-NCW-008). The caller class comes from console_caller_facts(),
+    as for `nogg ticket`; a turn needs the Console's single-use grant."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import console_ticket_grants as grants
+    planner = planner_pi_module()
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    def emit(event):
+        sys.stdout.write(json.dumps({"api_version": api.API_VERSION, **event}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    try:
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session, refusal, proof_failed = console_caller_facts(records)
+        klass = api.caller_class(None if proof_failed else session, refusal,
+                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
+        grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
+        claim = lambda grant_id: grants.claim_grant(grants_dir, grant_id, action=planner.GRANT_ACTION,
+                                                    ticket=None, plan_commit=None, now=now_fn)
+        host = console_planner_host(planner, klass, claim)
+        if args.verb == "capabilities":
+            print(json.dumps(api.envelope(planner.capabilities(host), now=now_fn), ensure_ascii=False))
+            return 0
+        planner.turn(host, args.grant, sys.stdin.fileno(), emit)
+        return 0
+    except Exception as exc:
+        import session_signals as signals
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the planning chat failed"
+        if args.verb == "capabilities":
+            print(json.dumps(api.envelope(error={"code": "source_error", "message": message}, now=now_fn)))
+            return 1
+        emit(planner.done_event("failed", code="source_error", message=message))
+        return 0
+
+
 def _ticket_bd(*args, readonly=False, timeout=60):
     """One `bd` call for `nogg ticket` in the canonical checkout, Dolt auto-start off."""
     command = CFG["beads_command"]
@@ -18605,6 +18708,11 @@ def main():
     eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
     eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
     eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
+    planner_parser = sub.add_parser("planner", help="the Console's read-only planning chat with Pi (Console grant only)")
+    planner_sub = planner_parser.add_subparsers(dest="verb", required=True)
+    planner_sub.add_parser("capabilities", help="whether the planning chat works here, its models, efforts and tools (read only)")
+    pturn = planner_sub.add_parser("turn", help="one streamed planning turn; the message arrives on stdin (Console grant only)")
+    pturn.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
     roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
     conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
@@ -19058,6 +19166,10 @@ def main():
             sys.exit(code)
     elif args.command == "ticket":
         code = console_ticket_command(args)
+        if code:
+            sys.exit(code)
+    elif args.command == "planner":
+        code = console_planner_command(args)
         if code:
             sys.exit(code)
     elif args.command == "roadmap":
