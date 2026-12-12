@@ -101,6 +101,21 @@ class RoutingViewTests(unittest.TestCase):
         self.assertEqual(plain["model_source"], "table")
         self.assertNotIn("table_model", plain)
 
+    def test_the_models_answer_lists_pi_with_its_provider(self):
+        data = build(entries=[
+            {"agent": "pi", "tier": tier, "provider": "zai", "model": model, "model_source": "table",
+             "table_model": None, "effort": effort, "effort_source": "table", "table_effort": effort}
+            for tier, model, effort in (("routine", "glm-5.3-flash", "low"),
+                                        ("standard", "glm-5.3-flash", "medium"),
+                                        ("complex", "glm-5.3", "high"))] + [
+            {"agent": "claude", "tier": "complex", "model": "claude-opus-5-5", "effort": "xhigh",
+             "effort_source": "table", "table_effort": "xhigh"}])
+        self.assertEqual(sorted(data["models"]["pi"]), ["complex", "routine", "standard"])
+        self.assertEqual(data["models"]["pi"]["complex"],
+                         {"provider": "zai", "model": "glm-5.3", "model_source": "table", "effort": "high",
+                          "effort_source": "table", "table_effort": "high"})
+        self.assertNotIn("provider", data["models"]["claude"]["complex"])
+
     def test_missing_model_table_leaves_the_rest(self):
         data = build(entries=None)
         self.assertEqual(data["models"], {})

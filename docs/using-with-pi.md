@@ -96,16 +96,21 @@ there. A flag Pi cannot honour (`--continue`, `--session-id`, `--resume`,
 `--sandbox`, `--settings` and the like) refuses the launch instead of being
 dropped.
 
-**Tiers under routing.** Pi has no model-selection table entries, so
-`--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
-the [agent routing file](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#agent_routing_file). The tier is
-recorded as `selection_tier` with a null effort, and the model comes from that
-entry, the `.pi.toml` `provider`/`model` pair or Pi's own default. A `--tier`
-without such an entry refuses and names routing. See
-[Model selection](model-selection.md#routing-and-the-tier).
+**Tiers and thinking levels.** Pi has model-selection table entries like
+Claude and Codex: each tier names a provider, a model and a thinking level
+(`zai` with GLM 5.3 Flash or GLM 5.3 by default). `session launch --agent pi
+--tier <tier>` forwards them as `--provider`, `--model` and `--thinking`, and
+records `selection_tier` with its effort and sources. `--effort <level>` takes
+one of Pi's thinking levels (`off`, `minimal`, `low`, `medium`, `high`,
+`xhigh`, `max`) and also reaches Pi as `--thinking`; an unknown level refuses
+before any side effect. A project changes a level or model with
+`tier_overrides.<tier>.pi`, and a routing entry's `models` may set a Pi model
+and level. See [Model selection](model-selection.md#launching-with-a-tier).
 
 Both `.pi.toml` files may optionally name a `provider`/`model` pair to forward
-to `pi --provider`/`pi --model`; neither key is required. **Read this
+to `pi --provider`/`pi --model`, and a `thinking` level for `pi --thinking`
+(below the tier and `--effort` in precedence); no key is required. An `effort`
+key in a `.pi.toml` is refused, as is `thinking` in another agent's profile. **Read this
 honestly:** Pi runs without OS isolation under every profile. That is a
 Product Owner decision of 2026-12-11, not a pending item: no network or
 filesystem sandbox is built for Pi, now or later. Pi's own built-in tools run

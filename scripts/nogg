@@ -9290,7 +9290,7 @@ def _profile_display(rec):
 def _model_display(rec):
     """`session list` MODEL cell: the requested model, `runtime-default` when
     none was requested (the effective model is the runtime's choice and is not
-    invented here), with an effort suffix for Claude and Codex: new records
+    invented here), with an effort suffix for Claude, Codex and Pi: new records
     show `effort=<level> (<source>)` or `effort=runtime-default`; a record
     predating `reasoning_effort_source` shows a stored effort as
     `effort=<level> (unknown)` (historical provenance is never inferred) and
@@ -15573,8 +15573,9 @@ def main():
                                     "which overrides the runtime default")
     sl.add_argument("--tier", help="model-selection tier (routine, standard, complex): take the model "
                     "and effort from the table; --model still wins (see `nogg models`)")
-    sl.add_argument("--effort", help="reasoning effort for Claude (low, medium, high, xhigh, max) or Codex "
-                                     "(none, minimal, low, medium, high, xhigh, max, ultra); overrides the "
+    sl.add_argument("--effort", help="reasoning effort for Claude (low, medium, high, xhigh, max), Codex "
+                                     "(none, minimal, low, medium, high, xhigh, max, ultra) or Pi's "
+                                     "thinking level (off, minimal, low, medium, high, xhigh, max); overrides the "
                                      "--tier effort, which overrides the profile effort, which overrides the "
                                      "runtime default")
     sl.add_argument("--complexity", choices=("routine", "standard", "complex"),

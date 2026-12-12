@@ -19,6 +19,14 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- Pi now takes part in tier selection like Claude and Codex, where `--tier` and `--effort`
+  used to refuse it. The model-selection table has a Pi entry per tier (`zai` with GLM 5.3 Flash
+  at `low` and `medium`, GLM 5.3 at `high`; `table_version` 2026-12-12), and `session launch
+  --agent pi --tier <tier>` forwards its provider, model and thinking level. `--effort` on Pi and a `.pi.toml` `thinking` key set Pi's thinking level
+  (`off` to `max`); `tier_overrides`, routing entries, `nogg models --agent pi` and the Console
+  models row accept Pi. An installed table without Pi entries stays valid; merge them from
+  `templates/model-selection.json`. The wrapper's new `pi-thinking` capability is required.
+  (SPEC-ysoa)
 - A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
   extension takes it once and acknowledges it, so `session kickoff`, `send` and `nudge --message`
   report `delivered (started)` or `delivered (queued)` and never type into Pi's pane on that path.

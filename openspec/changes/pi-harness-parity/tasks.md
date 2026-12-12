@@ -62,7 +62,7 @@
 
 ## 3. Tiers and accounting (after resume)
 
-- [ ] TASK-PIH-004 [standard] [~600 loc] Pi takes part in tier selection like Claude and Codex: the table has Pi entries, `--effort` and the profile's `thinking` become Pi's thinking level, and `tier_overrides`, routing, `nogg models` and the Console models row accept Pi.
+- [x] TASK-PIH-004 [standard] [~600 loc] Pi takes part in tier selection like Claude and Codex: the table has Pi entries, `--effort` and the profile's `thinking` become Pi's thinking level, and `tier_overrides`, routing, `nogg models` and the Console models row accept Pi.
   Per design Decision 5, the `model-selection` requirements on Pi table entries and Pi tier launches, and the `launch-profiles` requirement on Pi effort.
   Add `agents.pi` to .nogging/model-selection.json and templates/model-selection.json with OQ2's recommended values, after confirming both model IDs offline against Pi's bundled model catalog (a missing ID is a blocking discovery); the validator checks provider, model and thinking level.
   In scripts/nogg: Pi in the model-selection agents, `--effort` and the `.pi.toml` `thinking` key for Pi with the precedence and refusals, `nogg models --agent pi` and `models check`, and a resume that restores the recorded selection. scripts/session-launch forwards `--thinking` under an extended contract. scripts/lib/tier_overrides.py and scripts/lib/agent_routing.py accept `pi` with thinking levels. The `nogg api` models answer includes Pi, with its schema and example.

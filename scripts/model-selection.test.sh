@@ -79,6 +79,16 @@ assert (e["provider"], e["model"], e["effort"], e["effort_source"]) == ("zai", "
 ' "$out"; then ok "a Pi lookup carries its provider, model and thinking level"
 else bad "a Pi lookup carries its provider, model and thinking level"; fi
 
+# The Console lists Pi: the models answer of `nogg api routing` has every Pi tier.
+if NOGGING_ROOT="$r" "$nogg" api routing >"$out" 2>&1 && python3 -c '
+import json, sys
+pi = json.load(open(sys.argv[1]))["data"]["models"]["pi"]
+assert sorted(pi) == ["complex", "routine", "standard"], pi
+assert all(cell["provider"] == "zai" for cell in pi.values()), pi
+assert (pi["complex"]["model"], pi["complex"]["effort"]) == ("glm-5.3", "high"), pi
+' "$out"; then ok "The Console lists Pi: nogg api routing has the Pi entries for every tier"
+else bad "The Console lists Pi"; fi
+
 # An invalid Pi level in tier_overrides is refused naming the key and Pi's levels.
 r="$work/pi-override"; make_root "$r"
 python3 -c '
