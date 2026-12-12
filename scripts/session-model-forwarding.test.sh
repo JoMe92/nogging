@@ -19,7 +19,7 @@
 #     without `pi-thinking` is refused; an exact resume keeps the recorded
 #     selection.
 #
-# tmux, bd, claude, codex and pi are PATH-injected stubs; no real session or
+# tmux, bd, claude, codex, pi and agy are PATH-injected stubs; no real session or
 # runtime is ever started.
 set -euo pipefail
 # A run from inside a supervised session must not inherit its session or backend.
@@ -59,7 +59,7 @@ if args[:1] == ["new-session"]:
         json.dump(dict(head[i + 1].split("=", 1) for i, a in enumerate(head) if a == "-e"), f)
 STUB
 # Each runtime stub records its exact argv and touches nothing else.
-for rt in claude codex pi; do
+for rt in claude codex pi agy; do
   cat >"$work/bin/$rt" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys
