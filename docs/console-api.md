@@ -524,7 +524,24 @@ linked change, each with
   never an error;
 - `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
   stored;
-- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name).
+- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name);
+- `checks`: the view of `nogg bead checks <id> --json` (see [Work context](work-context.md#checks)),
+  with the same reason strings, or `null` when it could not be built. `technical` holds `current`
+  (where the Bead's work was read, its head and how many paths differ from it) and per stage
+  (`changed` and `commit`, plus `bead` or `full` where the task's `Check:` names them or a run
+  exists) its `status`: `proven` (passed on the current worktree state, or on one that differs
+  only in `docs/` or Markdown), `stale` (passed on an earlier state; `changed_files` names the
+  relevant files changed since), `failed`, `missing` (no passing or failing run) or `unknown` (a
+  run without a recorded state, or a state that cannot be read or compared), the `reason`, the
+  newest `run` and `repeated_failure`; `scenarios` is the task's `Tests:` checklist, which a
+  passing stage does not prove one by one. `handoff` holds the branch, `committed`, `pushed`, the
+  `pull_request` and `ci` from the `pr` entry above, `restricted`, `complete` and its `reason`;
+  for a restricted Lead "committed, not pushed" is complete. `decision` is the ticket's newest
+  verdict and the change's acceptance report, read only. `diagnostics` gives the claim time and
+  `repeated_failures`; the ticket page does not read the token store, so `tokens` is `null`. Only a
+  run record proves a stage: a note never does. The checkout's local path is left out, and every
+  string is cleaned like ticket text. Every Bead's worktree state of one read shares a 6-second
+  budget; a Bead past it reads `unknown` with that reason.
 
 A time in the manifest that is not a plain UTC timestamp reads as `null`; no other manifest field
 reaches an answer.
