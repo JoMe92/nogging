@@ -111,5 +111,32 @@ git -C "$main" rm -q failing; commit_and_push "fix: pass"
 fire 0.1 2
 check "a later run passes" test "$(record 'r["status"], r["failed"]')" = "('passed', [])"
 
+# --- a host-local capacity applies to the nightly run too (TASK-HCP-002) --------------
+hold_slot() { # one heavy run elsewhere holds slot 1 of the host's pool
+  python3 - "$here/lib" "$NOGG_TEST_SLOT_ROOT" "$work/held" <<'PY' &
+import sys, time
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import testing_slots as s
+s.prepare(sys.argv[2])
+fd = s.try_acquire(sys.argv[2], 2, "bead")
+open(sys.argv[3], "w").write("ready" if fd is not None else "busy")
+time.sleep(60)
+PY
+  holder=$!
+  for _ in $(seq 100); do [[ -s "$work/held" ]] && break; sleep 0.05; done
+}
+rm -f "$work/held"; hold_slot
+new_commit shared
+fire 0.1 5
+check "with the tracked two slots the last firing still takes the free one" test "$(record 'r["status"]')" = passed
+new_commit local
+mkdir -p "$(state)"; printf '{"max_parallel_heavy": 1, "slot_wait_seconds": 1}' >"$(state)/host-capacity.json"; chmod 600 "$(state)/host-capacity.json"
+before=$(wc -l <"$work/suite-runs" | tr -d ' ')
+fire 0.1 5
+check "a host-local single slot is held, so the run waits out its short wait" has "$out" "deferred: no heavy test slot in time"
+check "and the suite did not run" test "$(wc -l <"$work/suite-runs" | tr -d ' ')" = "$before"
+kill -KILL "$holder"; wait "$holder" 2>/dev/null || true
+rm -f "$(state)/host-capacity.json"
+
 [[ $fail -eq 0 ]] && echo "all nogg test nightly checks passed"
 exit "$fail"
