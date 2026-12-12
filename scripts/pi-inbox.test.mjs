@@ -14,8 +14,8 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 const extension = process.env.PI_LIFECYCLE_EXTENSION;
 const mod = await import(extension);
 const {
-  openInbox, prepareInbox, entryProblem, writeReadyMarker, removeReadyMarker, markerOwnedElsewhere,
-  INBOX_MAX_BYTES, INBOX_PROTOCOL, ACCEPT_TIMEOUT_MS,
+  openInbox, prepareInbox, entryProblem, writeReadyMarker, removeReadyMarker, acquireReaderLock,
+  INBOX_MAX_BYTES, INBOX_PROTOCOL, ACCEPT_TIMEOUT_MS, INBOX_MAX_HORIZON_MS, INBOX_SCAN_LIMIT, READER_LOCK,
 } = mod;
 const uid = process.getuid();
 let seq = 0;
@@ -32,11 +32,12 @@ function tempInbox() {
   return { root, dir };
 }
 
-function put(dir, text, { id, mode = 0o600, body, expires } = {}) {
+// Every message nogg writes carries an expiry; `expires: null` leaves it out.
+function put(dir, text, { id, mode = 0o600, body, expires = Date.now() + 60_000 } = {}) {
   id = id ?? `${++seq}-${String(seq).padStart(8, "0")}abcdef`;
   const file = path.join(dir, `${id}.msg.json`);
   const message = { id, text, deliver: "prompt" };
-  if (expires !== undefined) message.expires_at = expires;
+  if (expires !== null) message.expires_at = expires;
   fs.writeFileSync(file, body ?? JSON.stringify(message), { mode });
   fs.chmodSync(file, mode);
   return id;
@@ -56,7 +57,7 @@ function ledger(dir) {
 function manual(dir, extra = {}) {
   const submitted = [];
   const ticks = [];
-  const clock = { now: 1_800_000_000_000 };
+  const clock = { now: Date.now() };
   const inbox = openInbox({
     dir, uid, watch: null, defer: () => {}, now: () => clock.now,
     setInterval: (fn) => { ticks.push(fn); return 1; }, clearInterval: () => {},
@@ -185,6 +186,39 @@ test("an expired message is rejected, never delivered late", () => {
   assert.deepEqual(inbox.scan(), [{ id: fresh, status: "submitted" }]);
 });
 
+test("a message without an expiry, or with one too far ahead, is rejected", () => {
+  const { dir } = tempInbox();
+  const { inbox, submitted, clock } = manual(dir);
+  const none = put(dir, "no expiry", { expires: null });
+  const text = put(dir, "text expiry", { expires: "soon" });
+  const far = put(dir, "lingering", { expires: clock.now + INBOX_MAX_HORIZON_MS + 1000 });
+  inbox.scan();
+  assert.equal(readJson(path.join(dir, `${none}.rejected.json`)).reason, "it carries no expiry");
+  assert.equal(readJson(path.join(dir, `${text}.rejected.json`)).reason, "it carries no expiry");
+  assert.equal(readJson(path.join(dir, `${far}.rejected.json`)).reason, "its expiry is too far ahead");
+  assert.deepEqual(submitted, []);
+});
+
+test("a hard-linked message is rejected and its other name left alone", () => {
+  const { root, dir } = tempInbox();
+  const id = put(dir, "linked twice");
+  const other = path.join(root, "other-name.json");
+  fs.linkSync(path.join(dir, `${id}.msg.json`), other);
+  const { inbox, submitted } = manual(dir);
+  assert.deepEqual(inbox.scan(), [{ id, status: "rejected" }]);
+  assert.equal(readJson(path.join(dir, `${id}.rejected.json`)).reason, "hard-linked");
+  assert.deepEqual(submitted, []);
+  assert.equal(readJson(other).text, "linked twice");
+});
+
+test("a scan examines a bounded number of entries", () => {
+  const { dir } = tempInbox();
+  const { inbox } = manual(dir);
+  for (let i = 0; i < INBOX_SCAN_LIMIT + 8; i++) put(dir, "", { body: "{flood" });
+  assert.equal(inbox.scan().length, INBOX_SCAN_LIMIT, "the first scan stops at the limit");
+  assert.equal(inbox.scan().length, 8, "the next scan takes the rest");
+});
+
 test("A planted link is not followed", () => {
   const { root, dir } = tempInbox();
   const target = path.join(root, "elsewhere.json");
@@ -209,10 +243,11 @@ test("a world-writable message is rejected", () => {
 });
 
 test("a message owned by another user is rejected", () => {
-  const stats = { isSymbolicLink: () => false, isFile: () => true, uid: uid + 1, mode: 0o100600, size: 10 };
+  const stats = { isSymbolicLink: () => false, isFile: () => true, uid: uid + 1, mode: 0o100600, size: 10, nlink: 1 };
   assert.equal(entryProblem(stats, uid), "owned by another user");
   assert.equal(entryProblem({ ...stats, uid }, uid), "");
   assert.equal(entryProblem({ ...stats, uid, isFile: () => false }, uid), "not a regular file");
+  assert.equal(entryProblem({ ...stats, uid, nlink: 2 }, uid), "hard-linked");
 });
 
 test("an oversize message is rejected", () => {
@@ -307,6 +342,34 @@ test("the inbox directory must be this user's own, owner-only directory", () => 
   const fresh = path.join(root, "fresh.pi-inbox");
   assert.equal(prepareInbox(fresh, uid), "");
   assert.equal(fs.statSync(fresh).mode & 0o777, 0o700);
+  // A link swapped in where the inbox was is refused and its target left as it was.
+  const target = path.join(root, "target");
+  fs.mkdirSync(target, { mode: 0o755 });
+  fs.chmodSync(target, 0o755);
+  const swapped = path.join(root, "swapped.pi-inbox");
+  fs.symlinkSync(target, swapped);
+  assert.equal(prepareInbox(swapped, uid), "the inbox is not a directory");
+  assert.equal(fs.statSync(target).mode & 0o777, 0o755);
+});
+
+test("one reader holds an inbox's lock at a time", async () => {
+  const { dir } = tempInbox();
+  const first = acquireReaderLock(dir);
+  assert.ok(first, "the first reader takes the lock");
+  assert.equal(acquireReaderLock(dir), null, "a second copy in the same process stays out");
+  first.release();
+  const second = acquireReaderLock(dir);
+  assert.ok(second, "a released lock can be taken");
+  second.release();
+  assert.ok(!fs.existsSync(path.join(dir, READER_LOCK)));
+  // A dead holder's lock is taken over.
+  const dead = spawn("true");
+  await new Promise((resolve) => dead.once("exit", resolve));
+  fs.writeFileSync(path.join(dir, READER_LOCK), JSON.stringify({ pid: dead.pid, start_time: "1", token: "x" }), { mode: 0o600 });
+  const third = acquireReaderLock(dir);
+  assert.ok(third, "a stale lock is taken over");
+  assert.equal(fs.readdirSync(dir).filter((n) => n.includes("lock")).length, 1, "nothing is left beside it");
+  third.release();
 });
 
 test("the readiness marker names this process and the Pi session", () => {
@@ -444,8 +507,9 @@ test("a second Pi in another window stays out of a live reader's inbox", async (
     await until(() => fs.existsSync(`/proc/${other.pid}/stat`));
     const stat = fs.readFileSync(`/proc/${other.pid}/stat`, "utf8");
     const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    const holder = { pid: other.pid, start_time: start, token: "other" };
+    fs.writeFileSync(path.join(dir, READER_LOCK), JSON.stringify(holder), { mode: 0o600 });
     fs.writeFileSync(path.join(dir, "ready.json"), JSON.stringify({ protocol: 1, pid: other.pid, start_time: start }), { mode: 0o600 });
-    assert.equal(markerOwnedElsewhere(dir), true);
     await withEnv(SESSION(dir), async () => {
       const pi = fakePi();
       mod.default(pi);
@@ -454,6 +518,7 @@ test("a second Pi in another window stays out of a live reader's inbox", async (
       await new Promise((r) => setTimeout(r, 1200));
       assert.ok(fs.existsSync(path.join(dir, `${id}.msg.json`)), "the second Pi takes nothing");
       assert.equal(readJson(path.join(dir, "ready.json")).pid, other.pid, "and leaves the marker alone");
+      assert.equal(readJson(path.join(dir, READER_LOCK)).token, "other", "and the lock");
       assert.deepEqual(pi.sent, []);
       await pi.fire("session_shutdown", { reason: "quit" });
     });
@@ -461,7 +526,27 @@ test("a second Pi in another window stays out of a live reader's inbox", async (
     other.kill();
   }
   await gone;
-  assert.equal(markerOwnedElsewhere(dir), false, "a marker whose process is gone is free to take over");
+  const taken = acquireReaderLock(dir);
+  assert.ok(taken, "a lock whose holder is gone is free to take over");
+  taken.release();
+});
+
+test("Readers starting together: only one takes the inbox", async () => {
+  const { dir } = tempInbox();
+  await withEnv(SESSION(dir), async () => {
+    const runtimes = [fakePi(), fakePi()];
+    for (const pi of runtimes) mod.default(pi);
+    await Promise.all(runtimes.map((pi) => pi.fire("session_start", { reason: "startup" }, TUI())));
+    const id = put(dir, "exactly one reader");
+    await until(() => ackOf(dir, id));
+    await new Promise((r) => setTimeout(r, 1100)); // one more poll of each runtime
+    assert.deepEqual(runtimes.map((pi) => pi.sent.length).sort(), [0, 1]);
+    const [reader, idle] = runtimes[0].sent.length ? runtimes : [runtimes[1], runtimes[0]];
+    await idle.fire("session_shutdown", { reason: "quit" });
+    assert.ok(fs.existsSync(path.join(dir, READER_LOCK)), "the idle runtime does not release the reader's lock");
+    await reader.fire("session_shutdown", { reason: "quit" });
+    assert.ok(!fs.existsSync(path.join(dir, READER_LOCK)), "the reader releases it on quit");
+  });
 });
 
 test("After a reload there is one watcher", async () => {

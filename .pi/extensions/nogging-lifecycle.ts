@@ -48,6 +48,13 @@ const LEDGER_LIMIT = 500;
 // started a run for it (Pi reports a refused prompt only to its own error
 // listener). Inside `scripts/nogg`'s default 15 s delivery bound.
 export const ACCEPT_TIMEOUT_MS = 10000;
+// A message must expire, and no further ahead than this: nothing written long
+// ago, or meant to linger, is ever delivered.
+export const INBOX_MAX_HORIZON_MS = 10 * 60 * 1000;
+// At most this many entries are examined per scan, so a flood of files cannot
+// stall Pi; the rest wait for the next scan.
+export const INBOX_SCAN_LIMIT = 32;
+export const READER_LOCK = "reader.lock";
 const COMPACTING_MAX_MS = 10 * 60 * 1000;
 const MESSAGE_RE = /^(\d{1,20}-[0-9a-f]{8,64})\.msg\.json$/;
 const TAKEN_RE = /^(\d{1,20}-[0-9a-f]{8,64})\.msg\.taken$/;
@@ -103,6 +110,7 @@ export function entryProblem(st: fs.Stats, uid: number): string {
 	if (st.uid !== uid) return "owned by another user";
 	if ((st.mode & 0o022) !== 0) return "group- or world-writable";
 	if (st.size > INBOX_MAX_BYTES) return "larger than 64 KiB";
+	if (st.nlink !== 1) return "hard-linked";
 	return "";
 }
 
@@ -135,7 +143,7 @@ function readOwnFile(path: string, uid: number, limit: number): string | null {
 	}
 	try {
 		const st = fs.fstatSync(fd);
-		if (!st.isFile() || st.uid !== uid || (st.mode & 0o022) !== 0 || st.size > limit) return null;
+		if (!st.isFile() || st.uid !== uid || (st.mode & 0o022) !== 0 || st.nlink !== 1 || st.size > limit) return null;
 		const buffer = Buffer.alloc(limit + 1);
 		let length = 0;
 		while (length < buffer.length) {
@@ -166,13 +174,23 @@ export function prepareInbox(dir: string, uid: number): string {
 		st = lstatOrNull(dir);
 	}
 	if (!st || !st.isDirectory()) return "the inbox is not a directory";
-	if (st.uid !== uid) return "the inbox belongs to another user";
-	if ((st.mode & 0o077) !== 0) {
-		try {
-			fs.chmodSync(dir, 0o700);
-		} catch {
-			return "the inbox is not owner-only";
-		}
+	// The checks that count are made on the opened directory itself, so a link
+	// swapped in after the lstat is neither trusted nor chmodded.
+	let fd: number;
+	try {
+		fd = fs.openSync(dir, fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
+	} catch {
+		return "the inbox is not a directory";
+	}
+	try {
+		const opened = fs.fstatSync(fd);
+		if (!opened.isDirectory()) return "the inbox is not a directory";
+		if (opened.uid !== uid) return "the inbox belongs to another user";
+		if ((opened.mode & 0o077) !== 0) fs.fchmodSync(fd, 0o700);
+	} catch {
+		return "the inbox is not owner-only";
+	} finally {
+		fs.closeSync(fd);
 	}
 	return "";
 }
@@ -373,9 +391,11 @@ export function openInbox(options: InboxOptions): Inbox | null {
 			return reject(id, taken, "unknown delivery mode");
 		}
 		// A sender that stopped waiting has withdrawn it, or would have: never late.
-		if (message.expires_at !== undefined && (typeof message.expires_at !== "number" || now() > message.expires_at)) {
-			return reject(id, taken, "expired: its sender stopped waiting for it");
+		if (typeof message.expires_at !== "number" || !Number.isFinite(message.expires_at)) {
+			return reject(id, taken, "it carries no expiry");
 		}
+		if (now() > message.expires_at) return reject(id, taken, "expired: its sender stopped waiting for it");
+		if (message.expires_at > now() + INBOX_MAX_HORIZON_MS) return reject(id, taken, "its expiry is too far ahead");
 		const ledger = readLedger(dir, uid);
 		if (ledger.has(id)) {
 			fs.rmSync(taken, { force: true });
@@ -406,7 +426,7 @@ export function openInbox(options: InboxOptions): Inbox | null {
 			const names = fs.readdirSync(dir).filter((n) => MESSAGE_RE.test(n)).sort((a, b) => {
 				const [sa, sb] = [a, b].map((n) => BigInt(n.slice(0, n.indexOf("-"))));
 				return sa < sb ? -1 : sa > sb ? 1 : a < b ? -1 : 1;
-			});
+			}).slice(0, INBOX_SCAN_LIMIT);
 			for (const name of names) {
 				const outcome = takeOne(name, MESSAGE_RE.exec(name)![1]);
 				if (outcome) outcomes.push(outcome);
@@ -549,28 +569,76 @@ function startTimeOf(pid: number): string | null {
 	}
 }
 
-/**
- * Whether the inbox's marker names another live reader: the same process ID
- * with the same start time. A second Pi started in another window of the
- * session (it inherits the environment) then stays out of the inbox.
- */
-export function markerOwnedElsewhere(dir: string, uid: number = process.getuid?.() ?? -1): boolean {
-	const text = readOwnFile(join(dir, READY_MARKER), uid, INBOX_MAX_BYTES);
-	let marker: any;
-	try {
-		marker = text === null ? null : JSON.parse(text);
-	} catch {
-		return false;
-	}
-	const pid = marker?.pid;
-	if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
-	try {
-		process.kill(pid, 0);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+function liveHolder(holder: any): boolean {
+	const pid = holder?.pid;
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	if (pid !== process.pid) {
+		try {
+			process.kill(pid, 0);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+		}
 	}
 	const start = startTimeOf(pid);
-	return start !== null && start === marker.start_time;
+	return start !== null && start === holder.start_time;
+}
+
+/**
+ * Take the inbox's exclusive reader lock, or return null while another live
+ * reader holds it: another Pi started in the session's terminal (it inherits
+ * the environment), or a second copy of this extension in the same process.
+ * The lock appears whole (a hard link of a complete file); a dead holder's
+ * lock is moved aside under a unique name, so only one starter removes it.
+ */
+export function acquireReaderLock(dir: string, uid: number = process.getuid?.() ?? -1): { release(): void } | null {
+	const path = join(dir, READER_LOCK);
+	const token = randomBytes(8).toString("hex");
+	const parse = (file: string): any => {
+		const text = readOwnFile(file, uid, INBOX_MAX_BYTES);
+		try {
+			return text === null ? undefined : JSON.parse(text);
+		} catch {
+			return null;
+		}
+	};
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const temporary = join(dir, `.${READER_LOCK}.${token}.tmp`);
+		try {
+			writeAtomic(dir, `.${READER_LOCK}.${token}.tmp`, JSON.stringify({
+				pid: process.pid, start_time: processStartTime(), token,
+			}) + "\n");
+			fs.linkSync(temporary, path);
+			return {
+				release() {
+					if (parse(path)?.token === token) fs.rmSync(path, { force: true });
+				},
+			};
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+		} finally {
+			fs.rmSync(temporary, { force: true });
+		}
+		const holder = parse(path);
+		// A lock that cannot be read as this user's own file is not taken over.
+		if (holder === undefined || liveHolder(holder)) return null;
+		const aside = `${path}.${token}.stale`;
+		try {
+			fs.renameSync(path, aside);
+		} catch {
+			continue; // another starter moved it first
+		}
+		const moved = parse(aside);
+		if (moved && liveHolder(moved)) {
+			// A racing starter's fresh lock: put it back and stay out.
+			try {
+				fs.linkSync(aside, path);
+			} catch {}
+			fs.rmSync(aside, { force: true });
+			return null;
+		}
+		fs.rmSync(aside, { force: true });
+	}
+	return null;
 }
 
 /** Remove the readiness marker, but only this process's own. */
@@ -602,6 +670,7 @@ export default function (pi: any) {
 	let errored = false;
 	let compactingSince = 0;
 	let inbox: Inbox | null = null;
+	let readerLock: { release(): void } | null = null;
 	// In memory on purpose: Pi offers no stop_hook_active, and this bound must not
 	// depend on anything a broken check could lose.
 	let guarded = false;
@@ -684,13 +753,19 @@ export default function (pi: any) {
 	const closeInbox = () => {
 		inbox?.stop();
 		inbox = null;
+		try {
+			readerLock?.release();
+		} catch {}
+		readerLock = null;
 	};
 
 	on("session_start", (_event, ctx) => {
 		closeInbox();
 		if (!inboxDir || !interactive(ctx)) return;
 		const uid = process.getuid?.() ?? -1;
-		if (prepareInbox(inboxDir, uid) || markerOwnedElsewhere(inboxDir, uid)) return;
+		if (prepareInbox(inboxDir, uid)) return;
+		readerLock = acquireReaderLock(inboxDir, uid);
+		if (!readerLock) return; // another live reader owns this inbox
 		inbox = openInbox({
 			dir: inboxDir,
 			uid,
@@ -700,6 +775,7 @@ export default function (pi: any) {
 			marker: join(inboxDir, READY_MARKER),
 		});
 		if (inbox) writeReadyMarker(inboxDir, ctx?.sessionManager);
+		else closeInbox();
 	});
 
 	on("input", (event) => {
