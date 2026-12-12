@@ -272,7 +272,7 @@ for row in limited("You've hit your 5-hour limit · resets 7:30am (Europe/Berlin
                    "2026-12-12T02:21:05+00:00", "2026-12-12T02:21:10+00:00"):
     event("s-a", **row)
 expect("a new limit after the resumed turn gets its own resume", "resumed",
-       m.resume_step("s-a", "2026-12-12T02:21:10+00:00", moment=at("2026-12-12T06:31:00+00:00")))
+       m.resume_step("s-a", anchor="2026-12-12T02:21:10+00:00", moment=at("2026-12-12T06:31:00+00:00")))
 expect("and only one", "already resumed; nothing was sent", m.resume_step("s-a", moment=at("2026-12-12T06:32:00+00:00")))
 expect("two sends in all, one per limit", ["s-a", "s-a"], sent)
 
@@ -327,6 +327,35 @@ except RuntimeError:
     pass
 expect("a send that may have landed keeps its claim", "already resumed; nothing was sent",
        m.resume_step("s-fail", moment=at("2026-12-12T08:32:00+00:00")))
+
+session("s-on", events=(*limited(), {"event": "turn_start", "timestamp": "2026-12-12T01:40:00+00:00"},
+                        {"event": "turn_end", "timestamp": "2026-12-12T01:41:00+00:00"}), pane="● Done.\n" + composer)
+expect("a session that went on since the limit the send was for gets nothing",
+       "the session went on by itself; nothing was sent",
+       m.resume_step("s-on", anchor="2026-12-12T01:00:07+00:00", moment=at("2026-12-12T02:11:00+00:00")))
+session("s-newer", events=())
+old_anchor = sighted("s-newer", "2026-12-12T01:00:30+00:00")
+panes["s-newer"] = "  ⎿  You've hit your weekly limit · resets Dec 15, 9am (Europe/Berlin)\n" + composer
+sighted("s-newer", "2026-12-12T02:05:00+00:00")
+expect("a newer limit whose reset has not come holds the send", "held: a newer limit has not reset",
+       m.resume_step("s-newer", anchor=old_anchor, moment=at("2026-12-12T02:11:00+00:00")))
+expect("nothing went to either", [0, 0], [sent.count("s-on"), sent.count("s-newer")])
+
+session("s-junk", events=limited())
+m._resume_marker_path("s-junk").write_text("[not a marker")
+try:
+    m.resume_step("s-junk", moment=at("2026-12-12T02:11:00+00:00"))
+    expect("an unreadable marker is reported", True, False)
+except RuntimeError as exc:
+    expect("an unreadable marker is reported, never a silent skip", True, "cannot be read; nothing was sent" in str(exc))
+expect("and nothing was sent", 0, sent.count("s-junk"))
+
+record = m.load_session("s-a")[1]
+fact = m._dispatch_evidence(record, {"s-a"}, None, set(), True)
+expect("dispatch reads the newest turn start and whether the record stopped",
+       ("2026-12-12T02:21:05+00:00", False), (fact.get("turn_started"), fact.get("stopped")))
+fact = m._dispatch_evidence(m.load_session("s-stop")[1], {"s-stop"}, None, set(), True)
+expect("a stopped record is a stopped fact", True, fact.get("stopped"))
 sys.exit(1 if failed else 0)
 PY
 ) && rc=0 || rc=$?
@@ -340,6 +369,7 @@ for host_tz in UTC America/New_York; do
   out=$(NOGGING_ROOT="$root" TZ="$host_tz" python3 - "$nogg" <<'PY' 2>&1
 import contextlib, datetime as dt, io, json, os, sys
 from importlib.machinery import SourceFileLoader
+from zoneinfo import ZoneInfo
 m = SourceFileLoader("sf_sob_resume_ready", sys.argv[1]).load_module()
 panes, live, sent = {}, set(), []
 clock, naps, wakes = [None], [], []
@@ -428,6 +458,19 @@ expect("a switch-model prompt before the reset still waits for it", "resumed r-s
        run("r-switch", "2026-12-12T01:00:30+00:00"))
 expect("the prompt is dismissed, then the resume goes out at the reset",
        [("r-switch", "send_keys:escape"), ("r-switch", RESET)], sent)
+
+limited("r-held", hook=False)
+panes["r-held"] = "Allow this command?\n❯ 1. Yes\n  2. No\n"
+expect("a held send waits for the next check", (600, []),
+       (m._resume_when_due("r-held", None, {"at": "2026-12-12T01:00:07+00:00", "since": "x"},
+                           at("2026-12-12T02:11:00+00:00"), 600), [row for row in sent if row[0] == "r-held"]))
+
+sent.clear()
+limited("r-local", text="You've hit your 5-hour limit · resets 3:10am", hook=False)
+local = dt.datetime(2026, 12, 12, 3, 10, tzinfo=ZoneInfo(os.environ["TZ"]))
+start = (local - dt.timedelta(hours=1)).astimezone(dt.timezone.utc).isoformat()
+expect("a reset without a zone is waited for on the host clock", f"resumed r-local", run("r-local", start))
+expect("its one send is at 03:10 host time", [("r-local", local)], sent)
 
 sent.clear()
 limited("r-night", text=hit("12:20am"), error="2026-12-12T22:50:07+00:00")

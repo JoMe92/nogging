@@ -300,7 +300,8 @@ def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> 
     time and resume key, so one that outlasts the reported reset cannot loop; with no
     readable reset time nothing is sent and one `stuck` item stands until the state
     leaves `limit`. A session that works again or started a turn since the limit went
-    on by itself, and a stopped or `done` one is left alone: neither is resumed."""
+    on by itself, and a stopped or `done` one is left alone: neither is resumed, and
+    once off its limit screen either gets the usual follow-ups."""
     state, limit = fact["state"], memory.get("limit")
     if state == "limit":
         at = fact.get("limit_at")
@@ -320,10 +321,10 @@ def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> 
         return [] if remaining < 0 else [_resume(fact, limit)]
     if not limit:
         return None
-    if state == "working" or went_on(fact.get("turn_started"), limit):
+    if state == "working" or went_on(fact.get("turn_started"), limit) or _finished(fact):
         memory.pop("limit")
         return None
-    if _finished(fact) or (state != "idle" and not (state == "needs_input" and fact.get("switch_prompt"))):
+    if state != "idle" and not (state == "needs_input" and fact.get("switch_prompt")):
         return []
     remaining = seconds_since(limit["until"], now) if limit.get("until") else None
     return [] if remaining is not None and remaining < 0 else [_resume(fact, limit)]

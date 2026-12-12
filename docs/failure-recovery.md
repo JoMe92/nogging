@@ -566,7 +566,9 @@ stopped or signalled `done`; it says why and exits. Before the message goes out
 it writes `<session>.resume.json` beside the session record. The dispatcher
 reads the same marker, so a second run, or a dispatcher pass that already
 resumed the limit, sends nothing (`already resumed`). A send that provably
-typed nothing gives the marker back, so a later run can still resume.
+typed nothing gives the marker back, so a later run can still resume. A marker
+that cannot be read stops the resume with an error that names it: check the
+session, then remove the marker.
 
 For a Claude Code session the reset time comes from the limit message itself,
 for example `You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)`. The

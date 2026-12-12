@@ -394,26 +394,44 @@ class Limit(unittest.TestCase):
         self.assertNotEqual(first[0]["key"], second[0]["key"])
         self.assertEqual(p.run(again, advance=61), [])
 
-    def test_a_reset_after_midnight_in_another_host_zone_ends_at_that_instant(self):
-        # 00:20 Berlin on the next day, read on a host in New York: only the instant counts.
+    def test_a_reset_after_midnight_ends_at_that_instant(self):
+        p = Pass()
+        p.now = datetime(2026, 12, 12, 22, 50, tzinfo=timezone.utc)
+        fact = lead(state="limit", limit_source="pane", limit_at="2026-12-12T22:50:00+00:00",
+                    limit_until="2026-12-13T00:20:00+01:00", turn_started="2026-12-12T22:40:00+00:00")
+        self.assertEqual(p.run(fact), [])
+        self.assertEqual(p.run(fact, advance=29 * 60), [], "23:19 UTC is still before 00:20 Berlin")
+        self.assertEqual(kinds(p.run(fact, advance=2 * 60)), ["resume"])
+        self.assertEqual(p.run(fact, advance=61), [])
+
+    def test_a_reset_without_a_zone_is_read_on_the_host_clock(self):
+        # A Codex reset is resolved to local wall time: on a New York host 19:20 is 00:20 UTC.
         previous = os.environ.get("TZ")
         os.environ["TZ"] = "America/New_York"
         time.tzset()
         try:
             p = Pass()
-            p.now = datetime(2026, 12, 12, 22, 50, tzinfo=timezone.utc)
-            fact = lead(state="limit", limit_source="pane", limit_at="2026-12-12T22:50:00+00:00",
-                        limit_until="2026-12-13T00:20:00+01:00", turn_started="2026-12-12T22:40:00+00:00")
-            self.assertEqual(p.run(fact), [])
-            self.assertEqual(p.run(fact, advance=29 * 60), [], "23:19 UTC is still before it")
+            p.now = datetime(2026, 12, 13, 0, 0, tzinfo=timezone.utc)
+            fact = self.codex_limit(limit_until="2026-12-12T19:20:00")
+            self.assertEqual(p.run(fact), [], "19:20 in New York has not come at 00:00 UTC")
+            self.assertEqual(p.run(fact, advance=19 * 60), [])
             self.assertEqual(kinds(p.run(fact, advance=2 * 60)), ["resume"])
-            self.assertEqual(p.run(fact, advance=61), [])
         finally:
             if previous is None:
                 os.environ.pop("TZ", None)
             else:
                 os.environ["TZ"] = previous
             time.tzset()
+
+    def test_a_finished_session_off_its_limit_screen_gets_the_usual_follow_ups(self):
+        done = {"signal": {"kind": "done", "reason": "PR #7 open", "at": self.SEEN}, "checks": checks()}
+        limited, plain = Pass(), Pass()
+        limited.run(self.screen(**done))
+        after = [limited.run(lead(**done), advance=61), limited.run(lead(**done), advance=61)]
+        before = [plain.run(lead(**done), advance=61), plain.run(lead(**done), advance=61)]
+        self.assertNotIn("limit", limited.memory["sessions"]["s1"])
+        self.assertEqual([kinds(a) for a in before], [kinds(a) for a in after])
+        self.assertNotIn("resume", kinds(after[0] + after[1]))
 
     def test_an_event_limit_ends_at_its_reset_time(self):
         p = Pass()

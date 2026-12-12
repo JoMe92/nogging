@@ -462,6 +462,16 @@ class ResumeMarkerTests(unittest.TestCase):
         self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:20:00+00:00", hookless, "2026-12-12T07:30"),
                          "a reset without a zone tells nothing")
 
+    def test_a_resumed_turn_that_hits_the_old_reset_again_is_a_new_episode(self):
+        # The server was a little late: the resumed turn's error names the reset just gone by.
+        resumed_turn = "2026-12-12T02:10:21+00:00"
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:10:23+00:00", resumed_turn,
+                                           "2026-12-12T03:10:00+01:00"))
+
+    def test_a_resumed_turn_in_the_same_second_as_the_resume_is_newer(self):
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:10:30+00:00", "2026-12-12T02:10:20+00:00",
+                                           "2026-12-15T09:00:00+01:00"))
+
     def test_a_limit_after_the_resumed_turn_is_a_new_episode(self):
         resumed_turn = "2026-12-12T02:10:25+00:00"
         self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:11:00+00:00", resumed_turn))
