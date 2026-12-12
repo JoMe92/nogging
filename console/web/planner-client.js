@@ -46,7 +46,41 @@ export const REFUSAL_TEXT = Object.freeze({
   preview_stale: 'The chat changed since the preview. Check the new preview before deleting.',
   deleted: 'This chat was deleted permanently.',
   busy: 'This chat is being changed on another device. Try again in a moment.',
+  // Attachments (TASK-NCW-010).
+  attachment_limit: 'This draft holds the most attachments it can (10). Remove one first.',
+  bad_name: 'That file name cannot be used. Rename the file without slashes or special characters.',
+  unsupported_type: 'Only text (.txt), Markdown (.md), PDF, PNG and JPEG files can be attached.',
+  type_mismatch: 'That file is not what its name says. Check the file and its extension.',
+  active_content: 'That PDF contains scripts, actions, forms, embedded files or a password. Print it to a plain PDF or attach its text.',
+  image_invalid: 'That image is damaged, uses an unknown feature or is larger than 16384 pixels a side.',
+  empty: 'That file is empty.',
+  unreadable: 'That file could not be read.',
+  digest_mismatch: 'The file changed while it was uploaded. Upload it again.',
+  chunk_gap: 'Part of the upload went missing. Upload the file again.',
+  chunk_conflict: 'Part of the upload arrived twice with different content. Upload the file again.',
+  unknown_upload: 'That upload expired. Upload the file again.',
+  upload_incomplete: 'The upload did not finish. Upload the file again.',
+  unknown_attachment: 'That attachment was removed already.',
+  unknown_record: 'That project record no longer exists. Refresh the list.',
+  bad_path: 'Only a plain path inside the project can be attached.',
+  private_path: 'That path is private and is never given to the planner.',
+  not_found: 'There is no such file at the current commit.',
+  not_text: 'That entry is not a text file (a link, a submodule or a binary file).',
+  bad_range: 'Those lines are not in the file.',
 });
+
+/** What the Console accepts as an attachment, checked in the browser before anything is sent. */
+export const ATTACH_LIMITS = Object.freeze({ fileBytes: 5 * 1024 * 1024, attachments: 10, extensions: Object.freeze(['txt', 'text', 'md', 'markdown', 'pdf', 'png', 'jpg', 'jpeg']) });
+
+/** Why `file` ({name, size}) cannot be attached, in words, or null. The server checks again. */
+export function fileProblem(file, attached = 0) {
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(file?.name ?? '')?.[1]?.toLowerCase();
+  if (attached >= ATTACH_LIMITS.attachments) return REFUSAL_TEXT.attachment_limit;
+  if (!ext || !ATTACH_LIMITS.extensions.includes(ext)) return REFUSAL_TEXT.unsupported_type;
+  if (!(file.size > 0)) return REFUSAL_TEXT.empty;
+  if (file.size > ATTACH_LIMITS.fileBytes) return `That file is ${(file.size / 1048576).toFixed(1)} MiB; a file is at most 5 MiB.`;
+  return null;
+}
 
 /**
  * @param {(url: string, init?: object) => Promise<{status: number, json: () => Promise<any>}>} fetchFn
@@ -89,6 +123,37 @@ export function plannerClient(fetchFn) {
   }
 
   const draft = (id) => `/drafts/${encodeURIComponent(id)}`;
+
+  /**
+   * Upload `bytes` as `name` to draft `id`: begin with its length and digest, send the chunks in
+   * order (a lost answer is sent again, which the Console takes as a no-op), then finish. One
+   * CSRF token serves the whole upload. `onProgress(sent, total)` follows the chunks.
+   */
+  async function upload(id, { name, bytes, sha256, request }, onProgress = () => {}) {
+    try {
+      const token = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
+      if (token.status !== 200) return answer(token);
+      const { token: csrf } = await token.json();
+      const send = (path, body) => fetchFn(`${BASE}${draft(id)}/context${path}`, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf }, body: JSON.stringify(body),
+      }).then(answer);
+      const begun = await send('/upload', { request, name, size: bytes.length, sha256 });
+      if (!begun.ok) return begun;
+      const size = begun.body.chunk_bytes;
+      const total = Math.ceil(bytes.length / size);
+      for (let index = begun.body.next; index < total; index += 1) {
+        const data = base64(bytes.subarray(index * size, (index + 1) * size));
+        let sent = await send(`/upload/${begun.body.upload}`, { index, data }).catch(() => null);
+        if (!sent || sent.code === 'failed') sent = await send(`/upload/${begun.body.upload}`, { index, data });
+        if (!sent.ok) return sent;
+        onProgress(index + 1, total);
+      }
+      return await send(`/upload/${begun.body.upload}/finish`, {});
+    } catch {
+      return unreachable;
+    }
+  }
 
   /**
    * One streamed turn of draft `id`: POST the turn, then read its NDJSON events until `done`.
@@ -160,9 +225,23 @@ export function plannerClient(fetchFn) {
     exportHref: (id) => `${BASE}${draft(id)}/export`,
     deletion: (id) => get(`${draft(id)}/deletion`),
     remove: (id, confirm) => post(`${draft(id)}/delete`, { confirm }),
+    // Attached files and project records (TASK-NCW-010).
+    context: (id) => get(`${draft(id)}/context`),
+    choices: (id, query) => get(`${draft(id)}/context/choices?${new URLSearchParams(query).toString()}`),
+    attach: (id, reference) => post(`${draft(id)}/context/reference`, reference),
+    upload,
+    detach: (id, attachment) => post(`${draft(id)}/context/${encodeURIComponent(attachment)}/remove`),
+    previewHref: (id, attachment) => `${BASE}${draft(id)}/context/${encodeURIComponent(attachment)}/preview`,
     retention: () => get('/retention'),
     setRetention: (days) => post('/retention', { archived_days: days }),
   };
+}
+
+/** Bytes as base64, in pieces so a large chunk never overflows the argument list. */
+export function base64(bytes) {
+  let text = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return globalThis.btoa(text);
 }
 
 /** The label a device gives itself when it enrols or pairs: the browser's platform, kept short. */

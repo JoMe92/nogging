@@ -632,3 +632,79 @@ test('the attachment contract: the examples and the real answers conform to the 
   assert.equal(deletion.preview.formal_records_kept.length, 1);
   conforms(conversation.$defs.deletion, deletion, conversation.$defs, 'deletion');
 });
+
+// ---- the browser side -------------------------------------------------------------------------
+
+test('the browser refuses an unsupported, empty or oversized file before anything is sent', async () => {
+  const { fileProblem, ATTACH_LIMITS } = await import('../web/planner-client.js');
+  assert.equal(fileProblem({ name: 'notes.MD', size: 10 }), null);
+  assert.equal(fileProblem({ name: 'big.png', size: ATTACH_LIMITS.fileBytes }), null);
+  assert.match(fileProblem({ name: 'big.png', size: ATTACH_LIMITS.fileBytes + 1 }), /at most 5 MiB/);
+  assert.match(fileProblem({ name: 'logo.svg', size: 10 }), /Only text/);
+  assert.match(fileProblem({ name: 'noext', size: 10 }), /Only text/);
+  assert.match(fileProblem({ name: 'e.txt', size: 0 }), /empty/);
+  assert.match(fileProblem({ name: 'a.txt', size: 1 }, 10), /most attachments/);
+});
+
+test('the client uploads in order with one CSRF token, sends a chunk again after a lost answer, then finishes', async () => {
+  const { plannerClient } = await import('../web/planner-client.js');
+  const { sha256Hex } = await import('../web/planner-resume.js');
+  const bytes = new Uint8Array(LIMITS_CTX.chunkBytes * 2 + 5).map((_, i) => i % 251);
+  assert.equal(sha256Hex(bytes), sha(Buffer.from(bytes)), 'the plain-code hash agrees with node:crypto');
+  const calls = [];
+  let lose = true;
+  const reply = (status, body) => ({ status, json: async () => body });
+  const fetchFn = async (url, init = {}) => {
+    calls.push([url.replace(/^\/api\/v1\/planner\/drafts\/[0-9a-f]+/, ''), init.body ? JSON.parse(init.body) : null]);
+    if (url === '/api/v1/csrf') return reply(200, { token: 't' });
+    if (url.endsWith('/context/upload')) return reply(201, { upload: 'f'.repeat(32), next: 0, chunk_bytes: LIMITS_CTX.chunkBytes });
+    if (url.endsWith('/finish')) return reply(201, { attachment: { id: 'a'.repeat(32) } });
+    if (lose && calls.length === 4) { lose = false; throw new TypeError('network'); }
+    return reply(200, { next: 1 });
+  };
+  const progress = [];
+  const r = await plannerClient(fetchFn).upload('c'.repeat(32), { name: 'n.txt', bytes, sha256: sha256Hex(bytes), request: 'upload-req1' }, (sent, total) => progress.push(`${sent}/${total}`));
+  assert.equal(r.ok, true);
+  assert.equal(calls.filter(([url]) => url === '/api/v1/csrf').length, 1);
+  assert.deepEqual(calls.filter(([url]) => /upload\/f+$/.test(url)).map(([, body]) => body.index), [0, 1, 1, 2]);
+  assert.equal(Buffer.from(calls.at(-2)[1].data, 'base64').length, 5);
+  assert.deepEqual(progress, ['1/3', '2/3', '3/3']);
+});
+
+test('the panel shows each attachment with its revision, preview and limits, and offers the chooser', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { attachmentNode, choiceNodes, contextNodes } = await import('../web/views/planner-context-panel.js');
+  const image = { id: 'a'.repeat(32), origin: 'file', kind: 'png', name: 'shot.png', size: 2048, width: 10, height: 5, pages: null, metadata_removed: 300,
+    reference: null, state: 'ready', preview: 'image', limits: ['This planner reads text only: it is told the image\'s name, type and size, not what it shows.'] };
+  const removed = [];
+  const node = attachmentNode(image, { previewHref: (id) => `/p/${id}`, remove: (item) => removed.push(item.id) });
+  assert.equal(find(node, (n) => n.tag === 'img').attrs.src, `/p/${image.id}`);
+  assert.match(textOf(node), /10×5 px/);
+  assert.match(textOf(node), /goes with your next message/);
+  assert.match(textOf(node), /reads text only/);
+  find(node, (n) => n.tag === 'button').listeners.click[0]();
+  assert.deepEqual(removed, [image.id]);
+  const hostile = { ...image, kind: 'source', preview: '<img src=x onerror=alert(1)>', reference: { kind: 'source', id: 'a.md:1-2', revision: 'abc' }, state: 'sent', limits: [] };
+  const sent = attachmentNode(hostile, { previewHref: () => '', remove() {} });
+  assert.equal(findAll(sent, (n) => n.tag === 'img').length, 0, 'text is a text node, never markup');
+  assert.equal(findAll(sent, (n) => n.tag === 'button').length, 0, 'a sent attachment is history');
+  assert.match(textOf(sent), /source at abc/);
+  const picks = [];
+  const on = { open: (path) => picks.push(['open', path]), attach: (ref) => picks.push(['attach', ref]) };
+  const blob = choiceNodes({ choices: { kind: 'blob', path: 'docs/a.md', start: 2, end: 3, total_lines: 4, revision: 'abc', text: '2: b\n3: c' } }, on);
+  findAll({ children: blob }, (n) => n.tag === 'button').find((b) => textOf(b) === 'Attach these lines').listeners.click[0]();
+  assert.deepEqual(picks, [['attach', { kind: 'source', path: 'docs/a.md', start: 2, count: 2 }]]);
+  const records = choiceNodes({ choices: { kind: 'bead', fetched_at: 'now', stale: true, items: [{ id: 'SPEC-ab12', title: 'Import', revision: 'open' }] } }, on);
+  assert.match(textOf(records), /out of date/);
+  const panelNodes = contextNodes({ attachments: [image], limits: { attachments: 10, file_bytes: 5242880, prompt_bytes: 40960 }, kind: 'bead', query: '', choices: null, problem: null, progress: null }, { ...on, file() {}, kind() {}, find() {}, previewHref: () => '', remove() {} });
+  const all = { children: panelNodes.filter(Boolean) };
+  assert.equal(find(all, (n) => n.tag === 'input' && n.attrs.type === 'file').attrs.accept, '.txt,.md,.markdown,.pdf,.png,.jpg,.jpeg');
+  assert.match(textOf(all.children), /Up to 10 attachments, 5\.0 MiB each/);
+  assert.match(textOf(all.children), /never obeys/);
+});
+
+test('a deletion preview names the project records it keeps', async () => {
+  const { previewLines } = await import('../web/views/planner-lifetime.js');
+  const lines = previewLines({ turns: 2, attachments: 3, provider_session: 'pi', forks_kept: [], formal_records_kept: [{ kind: 'bead', id: 'SPEC-ab12', revision: 'open' }, { kind: 'source', id: 'a.md:1-2', revision: 'abc' }] });
+  assert.equal(lines.stays, 'Keeps the 2 project records it refers to (SPEC-ab12, a.md:1-2) and tickets, plans and audit records made from it.');
+});

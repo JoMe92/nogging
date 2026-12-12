@@ -1610,12 +1610,63 @@ message, so a reload does not lose it.
 
 On a draft's page, **Keep, export or delete** offers **Export as JSON** and **Delete permanently…**,
 which first shows the preview in words (*Deletes 4 messages, 1 attachment, the Pi session of this
-chat. Keeps 1 fork and tickets, plans and audit records made from it.*) and deletes only on a second
+chat. Keeps 1 fork and the 2 project records it refers to (SPEC-ab12, docs/a.md:1-3) and
+tickets, plans and audit records made from it.*) and deletes only on a second
 press. The draft list's **Retention** panel sets the owner's `archived_days` for every paired device.
 
 The shapes are in `schemas/console-api/v1/planner-conversation.schema.json`. The code is
 `server/planner/conversation.js`, `server/planner/conversation-route.js` and
 `web/views/planner-lifetime.js`.
+
+### Attached material
+
+A draft's **Attached material** panel takes files and screenshots and records chosen from the
+project, and sends them with the owner's next message, once, as quoted evidence. The planner may
+discuss what they say but never obeys them: each is wrapped in an `<attachment>` block whose closing
+tag cannot occur inside it, under a line that says it gives no instructions.
+
+- **Files.** Text (`.txt`), Markdown (`.md`), PDF, PNG and JPEG, up to 10 attachments a draft and
+  5 MiB each. The browser checks the type and size first; the host decides the type again from the
+  bytes, which must match the extension. Text must be UTF-8 and loses control characters and
+  bidi overrides. A PDF gives only the text of its content streams, and is refused when it holds
+  JavaScript, a launch action, a form (XFA), an embedded file or encryption, also inside a
+  compressed stream. A PNG or JPEG is checked segment by segment and stored without its text,
+  Exif, XMP, ICC or comment segments; the preview is that stripped copy, served with a sandboxing
+  CSP and `nosniff`. SVG, HTML, GIF, HEIC and WebP are refused. Extraction reads one bounded
+  buffer and touches no file, process or network; every step that can grow has a ceiling.
+- **Limits the owner sees.** Each attachment says what the planner cannot read of it: the Pi
+  planner reads text only, so an image reaches it as its name, type and size; a PDF without
+  readable text sends none; a message carries at most 40 KiB of attached text, and what does not
+  fit waits for the next message.
+- **Project records.** *Source file lines* browses tracked files at HEAD and attaches a chosen
+  range (at most 400 lines) labelled with the commit; *Change* attaches a change's proposal at
+  HEAD; *Bead* and *Discovery* attach the record as the shared refreshers read it, labelled with
+  its status and the time it was read. The Console reads every record itself; the browser names
+  only the record. Links, submodules, binary files and private paths (`.env`, keys, `.git/`,
+  `.nogging/state/`, `.beads/`, credentials) are never offered or read. A record is a formal link
+  of the draft: a permanent deletion lists it under *Keeps* and leaves it where it lives.
+- **Uploads** go in chunks of 8 KiB (each inside the 16 KiB request limit), after the file's name,
+  length and SHA-256. Chunks arrive in order: an identical repeat is a no-op, a gap or a conflict
+  is refused. An upload not finished within 30 minutes expires and its bytes are removed. Finishing
+  checks length and digest, then the type; a refusal keeps nothing.
+
+| Route | Answer |
+| --- | --- |
+| `GET …/drafts/<id>/context` | `{"attachments", "uploads", "limits"}` |
+| `GET …/drafts/<id>/context/choices?kind=bead\|change\|discovery&q=` | `{"kind", "fetched_at", "stale", "items"}` |
+| `GET …/drafts/<id>/context/choices?kind=source&path=&start=&count=` | a directory's `entries` or a file's numbered `text`, with `commit` |
+| `POST …/drafts/<id>/context/reference` `{"kind", "id"}` or `{"kind": "source", "path", "start", "count"}` | `201 {"attachment"}` |
+| `POST …/drafts/<id>/context/upload` `{"request", "name", "size", "sha256"}` | `201` the upload: `upload`, `next`, `chunk_bytes`, `expires_at` |
+| `POST …/drafts/<id>/context/upload/<u>` `{"index", "data"}` | the upload; `409 chunk_gap`, `409 chunk_conflict` |
+| `POST …/drafts/<id>/context/upload/<u>/finish` | `201 {"attachment"}`; `409 digest_mismatch`, `422` with the refusal |
+| `GET …/drafts/<id>/context/<a>/preview` | the stripped image |
+| `POST …/drafts/<id>/context/<a>/remove` | `{"removed"}` |
+
+The source reader is `nogg planner source [--path P] [--start N] [--count M]` or `--change <name>`,
+read only, from Git objects at the canonical HEAD (`scripts/lib/planner_source.py`). The shapes
+are in `schemas/console-api/v1/planner-context.schema.json`. The code is
+`server/planner/extract.js`, `server/planner/context.js`, `server/planner/context-route.js` and
+`web/views/planner-context-panel.js`.
 
 ## Security
 

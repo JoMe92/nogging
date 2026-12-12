@@ -20,6 +20,9 @@ export function previewLines(preview) {
   const goes = [plural(preview.turns, 'message', 'messages'), plural(preview.attachments, 'attachment', 'attachments')];
   if (preview.provider_session) goes.push(`the ${preview.provider_session === 'pi' ? 'Pi' : preview.provider_session} session of this chat`);
   const stays = ['tickets, plans and audit records made from it'];
+  // The project records it refers to (TASK-NCW-010) live in Git or Beads and stay.
+  const records = preview.formal_records_kept ?? [];
+  if (records.length) stays.unshift(`the ${plural(records.length, 'project record', 'project records')} it refers to (${records.slice(0, 3).map((r) => r.id).join(', ')}${records.length > 3 ? ', …' : ''})`);
   if (preview.forks_kept.length) stays.unshift(plural(preview.forks_kept.length, 'fork', 'forks'));
   return { goes: `Deletes ${goes.join(', ')}.`, stays: `Keeps ${stays.join(' and ')}.` };
 }
