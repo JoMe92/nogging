@@ -20,6 +20,8 @@
 #              this file is trusted by name even without the key
 #   provider   quoted string -> pi --provider <name>
 #   model      quoted string -> pi --model <pattern>
+#   thinking   one of off, minimal, low, medium, high, xhigh, max ->
+#              pi --thinking <level>; `--tier` and `--effort` take precedence
 #
 authority = "trusted"
 # provider = "anthropic"

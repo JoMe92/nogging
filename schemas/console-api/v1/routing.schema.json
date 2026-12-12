@@ -93,6 +93,12 @@
                     "null"
                   ]
                 },
+                "provider": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "effort": {
                   "type": [
                     "string",
