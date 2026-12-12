@@ -2578,7 +2578,16 @@ def bead_context_facts(bead_id):
         runs = []
     develop = next((ref for ref in ("origin/develop", "develop")
                     if test_git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")), None)
-    return module.Facts(bead_id, ROOT, issue=issue, bd_error=bd_error, change=change, task=task,
+    checks = None
+    try:   # section 9: the summary of `nogg bead checks`, without the network or the token store
+        checks_module = bead_checks_module()
+        report, signed = bead_checks_acceptance(change)
+        checks = checks_module.summary_lines(bead_checks_view(
+            bead_id, issue, runs, sessions, tokens=(None, "not read for the brief"),
+            decision=checks_module.Decision(change=change, report=report, signed=signed, ticket_read=False)))
+    except Exception:   # a broken check view leaves the section's plain run lines; never a failed brief
+        checks = None
+    return module.Facts(bead_id, ROOT, issue=issue, bd_error=bd_error, change=change, task=task, checks=checks,
                         mapping_problem=problem, acceptance=acceptance,
                         branches=bead_context_branches(bead_id, sessions) if issue is None else [],
                         sessions=sessions, runs=runs, develop_ref=develop,
@@ -2596,6 +2605,202 @@ def bead_context_cmd(args):
     print(render(brief, names, args.full))
     if brief.exit_code:
         sys.exit(brief.exit_code)
+
+# `bead checks` (agent-work-context, design Decision 7): what the run records prove on the
+# Bead's current worktree state, the hand-off and the human decision, apart. The derivation lives
+# in scripts/lib/bead_checks.py; this is the wiring. It reads Git, the state files and Beads only.
+BEAD_CHECKS_EMPTY = hashlib.sha256(b"").hexdigest()
+def bead_checks_module():
+    testing_modules()
+    import bead_checks
+    return bead_checks
+
+def bead_checks_git(checkout, *args):
+    """The stdout of a read-only Git call in `checkout`, or None."""
+    try:
+        done = subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True, timeout=10,
+                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+def bead_checks_holders(bead_id, sessions):
+    """The Lead session records of the Bead, newest first."""
+    return sorted((rec for _path, rec in sessions if rec.get("bead_id") == bead_id
+                   and (rec.get("role") or "lead") == "lead"), key=lambda rec: rec.get("started_at") or "", reverse=True)
+
+def bead_checks_place(bead_id, holders):
+    """(checkout or None, branch or None, source): its implementation worktree while that exists,
+    else the newest Lead session's own checkout, else only the branch its allocation named."""
+    branch = None
+    try:
+        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
+                                 / _bead_worktree_record(bead_id)).read_text())
+        if allocation.get("bead_id") == bead_id:
+            branch = allocation.get("branch") if isinstance(allocation.get("branch"), str) else None
+            if Path(allocation["path"]).is_dir():
+                return allocation["path"], branch, "the Bead's implementation worktree"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    for rec in holders:
+        workdir = rec.get("working_dir")
+        if workdir and Path(workdir).is_dir() and Path(workdir).resolve() != ORCHESTRATOR_HOME.resolve():
+            return workdir, None, f"the checkout of session {rec.get('name')}"
+    return None, branch, "no worktree of the Bead exists"
+
+def bead_checks_state(bead_id, holders, bound):
+    """(checkout, branch, state, source) of the Bead's work now. A Bead whose worktree is gone is
+    read at its branch's commit, a clean tree; with no branch either the state is unknown."""
+    state_module = testing_state_module()
+    checkout, branch, source = bead_checks_place(bead_id, holders)
+    if checkout:
+        branch = (bead_checks_git(checkout, "branch", "--show-current") or "").strip() or branch
+        return checkout, branch, state_module.fingerprint(checkout, bound), source
+    for ref in ([branch, f"origin/{branch}"] if branch else []):
+        head = (bead_checks_git(ORCHESTRATOR_HOME, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") or "").strip()
+        if head:
+            state = {"head": head, "diff": BEAD_CHECKS_EMPTY, "untracked": BEAD_CHECKS_EMPTY, "paths": {}}
+            return ORCHESTRATOR_HOME, branch, state, f"branch {ref} (its worktree is gone)"
+    return None, branch, state_module.UNKNOWN, source
+
+def bead_checks_handoff(module, checkout, branch, state, holders, source, pr):
+    head = state.get("head") if isinstance(state, dict) else None
+    committed = (state["diff"] == BEAD_CHECKS_EMPTY and state["untracked"] == BEAD_CHECKS_EMPTY) if head else None
+    pushed = None
+    if head and branch and checkout:
+        remote = (bead_checks_git(checkout, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") or "").strip()
+        pushed = bool(remote) and bead_checks_git(checkout, "merge-base", "--is-ancestor", head, remote) is not None
+    restricted = bool(holders) and holders[0].get("profile") == "restricted"
+    return module.Handoff(branch=branch, head=head, committed=committed, pushed=pushed, pr=pr,
+                          restricted=restricted, source=source)
+
+def bead_checks_task(issue, root):
+    """(change, the task block's text) of the Bead's `openspec:` labels, or (change, None)."""
+    if not isinstance(issue, dict):
+        return None, None
+    classified = classify_mapping(issue)
+    if classified.kind != "mapped":
+        return None, None
+    context = bead_context_module()
+    folder = context.change_dir(Path(root), classified.change)
+    found = context.task_block(context.read(folder / "tasks.md") or "", classified.task) if folder else None
+    return classified.change, "\n".join(found[1]) if found else None
+
+def bead_checks_acceptance(change):
+    """(the newest acceptance report of `change` in the canonical checkout, signed or not)."""
+    import console_api_attention as attention
+    import console_api_release as release
+    reports = sorted(path for path in (ORCHESTRATOR_HOME / "docs/acceptance").glob(f"*-{change}.md")
+                     if (named := attention.ACCEPTANCE_NAME.match(path.name)) and named.group(2) == change) if change else []
+    if not reports:
+        return None, None
+    try:
+        text = reports[-1].read_text(encoding="utf-8", errors="replace")[:1 << 20]
+    except OSError:
+        return str(reports[-1].relative_to(ORCHESTRATOR_HOME)), None
+    return str(reports[-1].relative_to(ORCHESTRATOR_HOME)), release.report_state(text) == "signed"
+
+def bead_checks_ticket(change):
+    """(ticket id, verdict, at) of the human ticket that links `change`, newest verdict; Nones
+    when none links it or Beads does not answer."""
+    import console_api_tickets as tickets
+    try:
+        rows = _ticket_bd_json("list", "--label", f"{tickets.LINK_PREFIX}{change}", "--status", "all", "--limit", "0")
+    except Exception:
+        return None, None, None
+    linked = sorted((row for row in rows if tickets.kind_of(row) == "ticket" and tickets.link_of(row) == change),
+                    key=lambda row: str(row.get("created_at") or ""))
+    if not linked:
+        return None, None, None
+    latest = tickets.latest_review(linked[-1]) or {}
+    return str(issue_id(linked[-1])), latest.get("verdict"), latest.get("at")
+
+def bead_checks_tokens(bead_id):
+    """({total, output}, None) from the token store, or (None, why not)."""
+    try:
+        rep, store = usage_report_module(), collect_store()
+        if not (store.database / ".dolt").exists():
+            return None, "no token store on this host"
+        meta, facts = rep.load_facts(store, timeout=usage_query_timeout())
+        start, end = rep.WHOLE_HISTORY
+        filters = {key: None for key in rep.FILTERS}
+        rows = rep.report(facts, meta, start, end, "bead", {**filters, "bead": bead_id},
+                          dt.datetime.now(dt.timezone.utc))["beads"]
+    except Exception as exc:   # a busy, absent or broken store is a diagnostic, never an error
+        return None, f"the token store did not answer ({exc.__class__.__name__})"
+    rows = [row for row in rows if row.get("bead") == bead_id and row.get("events")]
+    if not rows:
+        return None, "no usage recorded for this Bead"
+    return {"total": sum(row["work"]["tokens"]["total_tokens"] for row in rows),
+            "output": sum(row["work"]["tokens"]["output_tokens"] for row in rows)}, None
+
+def bead_checks_view(bead_id, issue, runs, sessions, *, pr=None, decision=None, tokens=(None, "not read"),
+                     deadline=None):
+    """The check view of one Bead from facts already read; every Git call bounded, by `deadline`
+    (a time.monotonic() value) too when one is given. Past it the state is not read at all."""
+    module, state_module = bead_checks_module(), testing_state_module()
+    holders = bead_checks_holders(bead_id, sessions)
+    left = lambda limit: limit if deadline is None else max(0.0, min(limit, deadline - time.monotonic()))
+    if left(state_module.STATE_BOUND_SECONDS) > 0:
+        checkout, branch, current, source = bead_checks_state(bead_id, holders, left(state_module.STATE_BOUND_SECONDS))
+    else:
+        checkout, branch, current, source = None, None, state_module.UNKNOWN, "not read within this answer's time budget"
+    change, task_text = bead_checks_task(issue, ROOT)
+    def differ(then, now):
+        bound = left(5.0)
+        return state_module.changed_paths(checkout or ROOT, then, now, bound) if bound > 0 else None
+    return module.build(module.Facts(
+        bead_id, runs=runs, current=current, current_source=source, checkout=checkout, differ=differ,
+        task_text=task_text,
+        issue=issue, tokens=tokens[0], tokens_note=tokens[1],
+        handoff=bead_checks_handoff(module, checkout, branch, current, holders, source, pr),
+        decision=decision or module.Decision(change=change)))
+
+def bead_checks_pr(bead_id, issue, holders):
+    """The Bead's pull request as `nogg api` reports it: its number from the newest Lead's `done`
+    signal or the notes, its state and CI from one cached `gh pr view`. None when none is named."""
+    import console_api_evidence as results
+    signal = None
+    if holders:
+        try:
+            signals = signals_module()
+            signal = signals.current_signal(signals.read_events(session_events_path(holders[0]["name"])))
+        except Exception:
+            signal = None
+    number = results.pr_number(signal, (issue or {}).get("notes"))
+    if not number:
+        return None
+    host = results.pr_host(os.environ.get("GH_HOST"))
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    return results.fetch_pr(number, console_gh_pr_view, console_pr_cache(results, now_fn, host), results.GH_BUDGET, host)
+
+def bead_checks_cmd(args):
+    """`nogg bead checks <id> [--json]`: read-only; exit 3 when Beads is unreachable."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.bead_id):
+        raise RuntimeError(f"bead checks: {args.bead_id!r} is not a Bead ID")
+    module = bead_checks_module()
+    issue, bd_error = bead_context_show(args.bead_id)
+    sessions = [(str(path), rec) for path, rec in session_records(orchestrator_sessions_dir())]
+    try:
+        runs = testing_modules()[1].read_records(TEST_STATE)
+    except (OSError, ValueError):
+        runs = []
+    change, _task = bead_checks_task(issue, ROOT)
+    ticket, verdict, verdict_at = bead_checks_ticket(change) if change else (None, None, None)
+    report, signed = bead_checks_acceptance(change)
+    decision = module.Decision(change=change, ticket=ticket, verdict=verdict, verdict_at=verdict_at,
+                               report=report, signed=signed)
+    view = bead_checks_view(args.bead_id, issue, runs, sessions, decision=decision,
+                            pr=bead_checks_pr(args.bead_id, issue, bead_checks_holders(args.bead_id, sessions)),
+                            tokens=bead_checks_tokens(args.bead_id))
+    if bd_error:
+        view["beads_unreachable"] = bd_error
+    if args.json:
+        print(json.dumps(view, indent=2, sort_keys=True))
+    else:
+        print(("Beads unreachable: " + bd_error + "\n\n" if bd_error else "") + module.render_text(view))
+    if bd_error:
+        sys.exit(3)
 
 def fast_kickoff_message(bead_id):
     """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
@@ -6735,27 +6940,62 @@ def console_pr_cache(results, now_fn, host):
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
     return results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
+def console_gh_pr_view(number, timeout):
+    """`gh pr view <n> --json url,state,isDraft,statusCheckRollup`'s document; raises on any failure."""
+    if not tool_on_path("gh"):
+        raise RuntimeError("gh is not installed")
+    done = subprocess.run(["gh", "pr", "view", str(int(number)), "--json", "url,state,isDraft,statusCheckRollup"],
+                          cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, stdin=subprocess.DEVNULL,
+                          env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
+    if done.returncode:
+        raise RuntimeError("gh pr view failed")
+    return json.loads(done.stdout[:1 << 20] or "null")
 def console_ticket_results(now_fn):
     """The `results` reader of `nogg api ticket` (TASK-TKT-006): the evidence store, one
     `gh pr view --json` per PR with a 10 s timeout, and a 120 s cache in `nogg`'s own cache
     directory. A missing or failing `gh` is `unknown`, never an error."""
     import console_api_evidence as results
-    def gh(number, timeout):
-        if not tool_on_path("gh"):
-            raise RuntimeError("gh is not installed")
-        done = subprocess.run(["gh", "pr", "view", str(int(number)), "--json", "url,state,isDraft,statusCheckRollup"],
-                              cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, stdin=subprocess.DEVNULL,
-                              env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-        if done.returncode:
-            raise RuntimeError("gh pr view failed")
-        return json.loads(done.stdout[:1 << 20] or "null")
+    gh = console_gh_pr_view
     host = results.pr_host(os.environ.get("GH_HOST"))
     cache = console_pr_cache(results, now_fn, host)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
-            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host))
+            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host,
+            checks=console_ticket_checks()))
     return build
+CONSOLE_CHECKS_BUDGET = 6   # seconds for every Bead's worktree state of one ticket read
+def console_ticket_checks():
+    """The `checks` of each result entry (agent-work-context Decision 7): `nogg bead checks`'s view
+    from the ticket's own Beads records, its verdict and the PR entry already read. The run and
+    session records and the acceptance report are read once; the token store is not read, and
+    every worktree state shares one deadline, so the ticket stays inside the Console's limit."""
+    try:
+        module = bead_checks_module()
+    except ImportError:
+        return None
+    deadline = time.monotonic() + CONSOLE_CHECKS_BUDGET
+    shared = {}
+    def facts():
+        if not shared:
+            try:
+                shared["runs"] = testing_modules()[1].read_records(TEST_STATE)
+            except (OSError, ValueError):
+                shared["runs"] = []
+            shared["sessions"] = [(str(path), rec) for path, rec in session_records(orchestrator_sessions_dir())]
+        return shared
+    acceptance = {}
+    def checks(item, pr):
+        known = item.get("decision") or {}
+        change = known.get("change")
+        if change not in acceptance:
+            acceptance[change] = bead_checks_acceptance(change)
+        report, signed = acceptance[change]
+        decision = module.Decision(change=change, ticket=known.get("ticket"), verdict=known.get("verdict"),
+                                   verdict_at=known.get("at"), report=report, signed=signed)
+        return bead_checks_view(item["bead_id"], item.get("record"), facts()["runs"], facts()["sessions"], pr=pr,
+                                decision=decision, tokens=(None, "not read for the ticket page"), deadline=deadline)
+    return checks
 def console_evidence_add(args):
     """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets
     Decision 9): the operator, or the Lead whose own record ancestry proves holds that Bead. The
@@ -15268,6 +15508,19 @@ def testing_modules():
     sys.dont_write_bytecode = True
     import testing_runs, testing_slots, testing_stages
     return testing_stages, testing_runs, testing_slots
+def testing_state_module():
+    """scripts/lib/testing_state.py: the worktree state a run tested (agent-work-context Decision 6)."""
+    testing_modules()
+    import testing_state
+    return testing_state
+def test_state_bound():
+    """The fingerprint's bound: 2 s, or less where NOGG_TEST_STATE_SECONDS says so (a test's hook
+    for the timeout); it is never raised past the 2 s the run record promises."""
+    bound = testing_state_module().STATE_BOUND_SECONDS
+    try:
+        return min(bound, max(0.0, float(os.environ.get("NOGG_TEST_STATE_SECONDS", bound))))
+    except ValueError:
+        return bound
 def testing_report_module():
     """scripts/lib/testing_report.py: aggregation, the trend rule, the budget messages."""
     testing_modules()
@@ -15542,7 +15795,8 @@ def test_stage(args):
         refusal = str(exc)
     identity = dict(session=session, role=role, bead=test_bead(args.bead, rec, settings, runs),
                     branch=(test_git("branch", "--show-current") or "").strip() or None,
-                    head=(test_git("rev-parse", "HEAD") or "").strip() or None)
+                    head=(test_git("rev-parse", "HEAD") or "").strip() or None,
+                    state=testing_state_module().fingerprint(ROOT, test_state_bound()))
     if stage in ("commit", "bead") and identity["bead"] and ceremony_mode() != "always-full":
         finding = fast_lane_stage_finding(identity["bead"])
         if finding:
@@ -15865,6 +16119,10 @@ def main():
                       help="print only this section")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
+    bchk = bead_sub.add_parser("checks", help="which stages the run records prove on the Bead's current "
+                               "worktree state, its hand-off and the human decision (read-only)")
+    bchk.add_argument("bead_id")
+    bchk.add_argument("--json", action="store_true", help="the same view as JSON (schema_version 1)")
     evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
     evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
     eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
@@ -16309,7 +16567,7 @@ def main():
         if code:
             sys.exit(code)
     elif args.command == "bead":
-        bead_context_cmd(args)
+        bead_checks_cmd(args) if args.bead_command == "checks" else bead_context_cmd(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:

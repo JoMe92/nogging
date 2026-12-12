@@ -35,7 +35,7 @@ line numbers, or a command.
 | 6 | `discoveries` | the discovery note lines of this Bead and of its open blockers, newest first | `bd show` notes |
 | 7 | `rules` | the `AGENTS.md` hard-rule headings, and each `.claude/rules/*.md` whose `paths:` match a file the task block names | `AGENTS.md` with line numbers, the rule files |
 | 8 | `progress` | the newest `progress:` line and the newest note headed `handoff:` | `bd show` notes |
-| 9 | `checks` | the newest `nogg test` run per stage for this Bead, and whether it ran on the current head | `.nogging/state/testing/runs.jsonl` |
+| 9 | `checks` | the summary of `nogg bead checks` (see [Checks](#checks)): per stage proven, stale, failed, missing or unknown, the hand-off and the acceptance report; neither the network nor the token store is read here | `nogg bead checks`, `.nogging/state/testing/runs.jsonl` |
 | 10 | `next-step` | the hand-off's next step, else the progress line's, else "read the task line" | the hand-off, the progress line |
 
 How the citations are found in a task block: a design Decision by its number (a range such as
@@ -47,6 +47,62 @@ the Lead picks the right ones.
 
 A note in the Bead is never a test run: the `checks` section shows only the run records
 `nogg test` wrote.
+
+## Checks
+
+`nogg bead checks <id>` says which criteria the run records prove on the Bead's **current**
+worktree state, apart from the hand-off and the human decision. It only reads.
+
+```bash
+./scripts/nogg bead checks <id>          # the view as text
+./scripts/nogg bead checks <id> --json   # the same view, schema_version 1
+```
+
+The Bead's work is read where it lives now: its implementation worktree while that exists, else
+the checkout of its newest Lead session, else, once the worktree is gone, its branch's commit as a
+clean tree. Three blocks follow.
+
+**Technical.** For each `nogg test` stage the [test policy](testing-policy.md) has a Lead run
+(`changed` and `commit`, plus `bead` or `full` where the task's `Check:` names them; a stage with
+a run of its own is shown too), the newest passing or failing run for the Bead is compared with
+the current state by content (each run record holds the `state` it tested, see
+[Test control](test-control.md#run-records)):
+
+| Status | Meaning |
+| --- | --- |
+| `proven` | it passed on the current state, or on one that differs only in `docs/` or Markdown files |
+| `stale` | it passed on an earlier state, and a relevant file changed since; the reason names the files |
+| `failed` | the newest run failed; the reason names its failing tests |
+| `missing` | no passing or failing run is recorded for the Bead (a skipped or refused run proves nothing) |
+| `unknown` | the run recorded no state (it predates the field, or the fingerprint ran out of time), or the current state cannot be read or compared |
+
+A pass on a dirty tree still proves its stage once that very edit is committed, because the
+comparison is by content, not by commit. The task's `Tests:` scenario names follow as the
+reviewer's checklist: a passing stage proves that its suites ran, not that each scenario has a
+test. **A note's text never proves a criterion**: a note that says the tests pass leaves a stage
+without a run `missing`.
+
+**Hand-off.** The branch, whether everything is committed, whether the head is on the branch's
+remote-tracking ref (no fetch is made), the pull request (its number from the Lead's `done`
+signal or the notes, its state and CI from the same cached `gh pr view` the Console uses) and
+whether the hand-off is complete: a merged pull request, or an open one with CI passing. A pull
+request counts only for a head that is pushed (or whose push state is unknown): the number may
+come from a note, and an unpushed head is in no pull request. For a restricted session, which
+cannot push, "committed, not pushed" is complete.
+
+**Human decision**, read only: the newest verdict of the ticket that links the Bead's change
+(`nogg ticket accept` or `reject`) and whether the change's newest acceptance report carries a
+`Signed-off-by:` value. Nothing here decides or writes either.
+
+**Diagnostics.** The time since the claim (the Bead's `started_at`), the Bead's tokens from the
+token store when this host has one, and **repeated failure**: a stage whose last three runs all
+failed on the same failing tests, or with the same exit code when they name none. The view names
+the tests; a fourth identical attempt rarely helps.
+
+The brief's section 9 carries the view's short form; `nogg api ticket` adds the same view, with
+the same reasons, to each Bead of a ticket's results, and the Console ticket shows it (see
+[Console](console.md#results)). Unreachable Beads exits 3 and still prints the technical block
+from the run records.
 
 ## What the brief cannot know
 

@@ -210,6 +210,10 @@ results = json.loads(sys.argv[1])["data"]["results"]["beads"]
 entry = next(item for item in results if item["bead_id"] == "SPEC-x1")
 assert entry["pr"] == {"number": 482, "url": "https://github.com/example/project/pull/482", "state": "open", "ci": "passing"}, entry
 assert entry["summary"] == "Filters work.\n" and entry["screenshots"][0]["sha256"] == sys.argv[2], entry
+checks = entry["checks"]   # agent-work-context Decision 7: no run recorded, so nothing is proven
+assert [(s["stage"], s["status"]) for s in checks["technical"]["stages"]] == [("changed", "missing"), ("commit", "missing")], checks
+assert checks["handoff"]["restricted"] is True and checks["decision"]["ticket"] == "SPEC-ab12", checks
+assert checks["diagnostics"]["tokens_note"] == "not read for the ticket page", checks
 PY
   [[ "$(grep -c '^gh pr view 482 --json' "$STUB_LOG")" -eq 1 ]] || { echo "FAIL - gh calls"; exit 1; }
 )

@@ -880,8 +880,12 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
         data["plan"], data["progress"] = plan_and_progress(bead, graph, records, src)
         data["review"] = {"rounds": review_rounds(bead, src)}
         if src.results is not None:
+            latest = latest_review(bead) or {}
+            decision = {"ticket": identifier, "change": link_of(bead), "verdict": latest.get("verdict"),
+                        "at": line(latest.get("at"), src, 50)}
             members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
-                        "signal": entry["signal"]} for entry in data["progress"]["beads"]]
+                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision}
+                       for entry in data["progress"]["beads"]]
             data["results"] = src.results(members, lambda text: head_text(text, src)[0])
     return data
 
