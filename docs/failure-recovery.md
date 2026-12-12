@@ -559,6 +559,17 @@ in the event. `scripts/nogg session resume-when-ready <name>` waits out that
 timestamp (never a tight poll loop) and sends a resume instruction once the
 limit clears — no operator action required.
 
+It sends that instruction once per limit and never before the reset, even if
+the screen leaves `limit` first. It sends nothing to a session it never saw at
+its limit, that works again or started a turn since the limit, or that was
+stopped or signalled `done`; it says why and exits. Before the message goes out
+it writes `<session>.resume.json` beside the session record. The dispatcher
+reads the same marker, so a second run, or a dispatcher pass that already
+resumed the limit, sends nothing (`already resumed`). A send that provably
+typed nothing gives the marker back, so a later run can still resume. A marker
+that cannot be read stops the resume with an error that names it: check the
+session, then remove the marker.
+
 For a Claude Code session the reset time comes from the limit message itself,
 for example `You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)`. The
 message is read from the `StopFailure` hook's `rate_limit` error or, without

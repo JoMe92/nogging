@@ -19,6 +19,8 @@ which no action may depend:
                     rollout or the event; `limit_at` is when the limit error was seen: a
                     Codex error's or a Claude hook event's own time, or a Claude screen's
                     first sighting
+    turn_started    the newest `turn_start` event's timestamp, None when there is none
+    stopped         the record is terminal (stopped, failed or retired)
     silent_seconds  age of the session log
     kicked_off, started_at, exit_reason, superseded, worktree_record
 """
@@ -259,20 +261,47 @@ def _nudge_or_escalate(fact: dict[str, Any], memory: dict[str, Any], budget: str
              "key": dedupe_key(fact["session"], reason, mark, used + 1)}]
 
 
-def _waits_for_reset(fact: dict[str, Any]) -> bool:
-    """A limit whose reset time ends it: from an event, from a Codex rollout, or from a
-    Codex pane, which does not clear on its own. Any other pane limit is resumed once
-    the pane leaves `limit`."""
-    source = fact.get("limit_source")
-    return source in ("event", "rollout") or (source == "pane" and fact.get("agent") == "codex")
+def _waits_for_reset(fact: dict[str, Any], limit: dict[str, Any]) -> bool:
+    """A limit whose reset time ends it: from an event, from a Codex rollout, from a
+    Codex pane, which does not clear on its own, or from a Claude screen with a
+    readable reset, whose limit line stays until a newer turn follows it. Any other
+    pane limit is resumed once the pane leaves `limit`."""
+    source, agent = fact.get("limit_source"), fact.get("agent")
+    return (source in ("event", "rollout") or (source == "pane" and agent == "codex")
+            or (source == "pane" and agent == "claude" and bool(limit.get("until"))))
+
+
+def _finished(fact: dict[str, Any]) -> bool:
+    """A session stopped on purpose or one that signalled `done` is resumed by nobody."""
+    return bool(fact.get("stopped")) or (fact.get("signal") or {}).get("kind") == "done"
+
+
+def went_on(started: Any, limit: dict[str, Any]) -> bool:
+    """A turn started (`started`, the newest `turn_start`) after the limit was first
+    seen (its `at`, else its `since`): the session went on by itself."""
+    moment = _moment(started) if started else None
+    elapsed = seconds_since(limit.get("at") or limit["since"], moment) if moment else None
+    return elapsed is not None and elapsed > 0
+
+
+def _moment(stamp: Any) -> datetime | None:
+    """An ISO stamp as an aware moment (local time without a zone), None when unreadable."""
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        return moment if moment.tzinfo else moment.astimezone()
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> list[dict[str, Any]] | None:
     """Wait out `limit`, then resume once per limit error: None when no limit is in
-    play. Its reset time is what ends it. A newer error (`limit_at`) is a new limit
-    with its own reset time and resume key, so one that outlasts the reported reset
-    cannot loop; with no readable reset time nothing is sent and one `stuck` item
-    stands until the state leaves `limit`."""
+    play. Its reset time is what ends it, never sooner: a screen that leaves `limit`
+    before it still waits. A newer error (`limit_at`) is a new limit with its own reset
+    time and resume key, so one that outlasts the reported reset cannot loop; with no
+    readable reset time nothing is sent and one `stuck` item stands until the state
+    leaves `limit`. A session that works again or started a turn since the limit went
+    on by itself, and a stopped or `done` one is left alone: neither is resumed, and
+    once off its limit screen either gets the usual follow-ups."""
     state, limit = fact["state"], memory.get("limit")
     if state == "limit":
         at = fact.get("limit_at")
@@ -281,7 +310,7 @@ def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> 
         else:
             limit["until"] = limit.get("until") or fact.get("limit_until")
         remaining = seconds_since(limit["until"], now) if limit["until"] else None
-        if not _waits_for_reset(fact):
+        if _finished(fact) or not _waits_for_reset(fact, limit):
             return []
         if remaining is None:
             reason = "usage limit, reset time unknown"
@@ -292,17 +321,21 @@ def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> 
         return [] if remaining < 0 else [_resume(fact, limit)]
     if not limit:
         return None
-    if state == "working":
+    if state == "working" or went_on(fact.get("turn_started"), limit) or _finished(fact):
         memory.pop("limit")
         return None
     if state != "idle" and not (state == "needs_input" and fact.get("switch_prompt")):
         return []
-    return [_resume(fact, limit)]
+    remaining = seconds_since(limit["until"], now) if limit.get("until") else None
+    return [] if remaining is not None and remaining < 0 else [_resume(fact, limit)]
 
 
 def _resume(fact: dict[str, Any], limit: dict[str, Any]) -> dict[str, Any]:
-    return {"type": "resume", "session": fact["session"], "reason": "limit-over",
-            "key": dedupe_key(fact["session"], "resume", limit.get("at") or limit["since"])}
+    """`anchor` is when the limit was first seen: the send checks it against the
+    session's durable resume marker, which every resumer shares."""
+    anchor = limit.get("at") or limit["since"]
+    return {"type": "resume", "session": fact["session"], "reason": "limit-over", "anchor": anchor,
+            "key": dedupe_key(fact["session"], "resume", anchor)}
 
 
 def _stall_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any],

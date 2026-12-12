@@ -285,6 +285,48 @@ def limit_sighting(previous: Any, text: str, moment: datetime, events: list[dict
             "until": reset_instant(text, moment)}
 
 
+def turn_started(events: list[dict[str, Any]]) -> str | None:
+    """The newest `turn_start` event's own timestamp, or None when there is none."""
+    for record in reversed(events):
+        if record.get("event") == "turn_start":
+            return record.get("timestamp")
+    return None
+
+
+def resume_covers(marker: Any, anchor: Any, started: Any, until: Any = None) -> bool:
+    """Whether the resume `marker` records already answered the limit first seen at
+    `anchor` (an aware ISO stamp) with its reset at `until`. It answered the same
+    limit and any one seen before it went out. A limit seen after it is a new one once
+    a turn has started at or after that resume, the resumed turn that hit the limit
+    again, even one whose reset has already passed (a server a little late to reset):
+    the limited turn itself always started before the resume. Without a newer turn it
+    is the old screen seen anew, its sighting re-anchored by a redraw. `started` is the
+    newest `turn_start`, None for a session that records none (Codex, or Claude
+    without hooks); for those a limit seen after the resume is new unless its reset
+    had already passed by then, since a limit that began after a resume resets after
+    it. What cannot be read covers: no resume may depend on it, so a second one never
+    goes out on a guess."""
+    if marker is None:
+        return False
+    if not isinstance(marker, dict):
+        return True
+    sent, seen = _moment(marker.get("sent_at")), _moment(anchor)
+    if sent is None or seen is None or marker.get("anchor") == anchor or seen <= sent:
+        return True
+    if started is not None:
+        turn = _moment(started)
+        return turn is None or turn < sent
+    reset = _moment(until) if until else None
+    return reset is not None and reset <= sent
+
+
+def resume_claim(marker: Any, anchor: Any, started: Any, moment: datetime, until: Any = None) -> dict[str, Any] | None:
+    """The marker a resume of the limit seen at `anchor` writes before it is sent, or
+    None when `marker` shows that limit already resumed (`resume_covers`)."""
+    if resume_covers(marker, anchor, started, until):
+        return None
+    return {"anchor": anchor, "sent_at": moment.astimezone(timezone.utc).replace(microsecond=0).isoformat()}
+
 def read_events(path: str | os.PathLike[str], limit: int = EVENTS_ROTATE_BYTES) -> list[dict[str, Any]]:
     """Parsed events from the end of a per-session file; junk lines are skipped. The
     file is the session's to replace and an operator's `doctor` reads it, so anything

@@ -118,6 +118,14 @@ wake-up hours later sees it has passed. A resume whose turn meets the limit agai
 a new limit, with its own reset time, and is resumed at most once, so a weekly limit
 cannot loop.
 
+A Claude limit screen keeps its limit line after the reset, so its reset time ends it
+too. No resume goes out before that time, even if the screen leaves `limit` first. A
+session that works again, or started a turn since the limit, went on by itself and
+gets nothing; so does a stopped session or one that signalled `done`. Before it types
+anything the resume writes `<session>.resume.json` beside the session record, under a
+lock. That marker is what `session resume-when-ready` checks too, so two passes, or a
+pass and `resume-when-ready`, send one resume per limit.
+
 A new commit restores the nudge budget. The CI budget counts across fixes until CI is
 green, because every fix moves the head.
 

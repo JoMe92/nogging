@@ -429,5 +429,64 @@ class LimitSightingTests(unittest.TestCase):
                                  sig.limit_sighting(junk, CLAUDE_LIMIT, self.FIRST, [])["observed_at"])
 
 
+class ResumeMarkerTests(unittest.TestCase):
+    """SPEC-k3kx: one durable marker per limit episode, shared by every resumer."""
+    SEEN, SENT = "2026-12-12T01:00:30+00:00", at("2026-12-12T02:10:20+00:00")
+    LIMITED_TURN = "2026-12-12T01:00:06+00:00"
+
+    def marker(self):
+        return sig.resume_claim(None, self.SEEN, self.LIMITED_TURN, self.SENT)
+
+    def test_the_newest_turn_start_is_the_turn_that_started_last(self):
+        events = [{"event": "turn_start", "timestamp": "a"}, {"event": "turn_end", "timestamp": "b"},
+                  {"event": "turn_start", "timestamp": "c"}, {"event": "done", "timestamp": "d"}]
+        self.assertEqual("c", sig.turn_started(events))
+        self.assertIsNone(sig.turn_started([{"event": "turn_end", "timestamp": "b"}]))
+
+    def test_the_first_claim_is_written_and_names_its_limit(self):
+        self.assertEqual({"anchor": self.SEEN, "sent_at": "2026-12-12T02:10:20+00:00"}, self.marker())
+
+    def test_the_same_limit_or_one_seen_before_the_resume_is_covered(self):
+        for anchor in (self.SEEN, "2026-12-12T01:00:31+00:00", "2026-12-12T02:10:20+00:00"):
+            with self.subTest(anchor=anchor):
+                self.assertTrue(sig.resume_covers(self.marker(), anchor, self.LIMITED_TURN))
+                self.assertIsNone(sig.resume_claim(self.marker(), anchor, self.LIMITED_TURN, at("2026-12-12T03:00:00+00:00")))
+
+    def test_the_old_screen_seen_anew_without_a_turn_since_the_resume_is_covered(self):
+        self.assertTrue(sig.resume_covers(self.marker(), "2026-12-12T02:15:00+00:00", self.LIMITED_TURN))
+
+    def test_a_screen_seen_anew_whose_reset_had_passed_by_the_resume_is_covered(self):
+        hookless = None   # a screen-only limit records no turn, so its passed reset is what tells
+        self.assertTrue(sig.resume_covers(self.marker(), "2026-12-12T02:20:00+00:00", hookless, "2026-12-12T03:10:00+01:00"))
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:20:00+00:00", hookless, "2026-12-12T07:30:00+01:00"))
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:20:00+00:00", hookless, "2026-12-12T07:30"),
+                         "a reset without a zone tells nothing")
+
+    def test_a_resumed_turn_that_hits_the_old_reset_again_is_a_new_episode(self):
+        # The server was a little late: the resumed turn's error names the reset just gone by.
+        resumed_turn = "2026-12-12T02:10:21+00:00"
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:10:23+00:00", resumed_turn,
+                                           "2026-12-12T03:10:00+01:00"))
+
+    def test_a_resumed_turn_in_the_same_second_as_the_resume_is_newer(self):
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:10:30+00:00", "2026-12-12T02:10:20+00:00",
+                                           "2026-12-15T09:00:00+01:00"))
+
+    def test_a_limit_after_the_resumed_turn_is_a_new_episode(self):
+        resumed_turn = "2026-12-12T02:10:25+00:00"
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:11:00+00:00", resumed_turn))
+        self.assertFalse(sig.resume_covers(self.marker(), "2026-12-12T02:11:00+00:00", None), "no turns recorded")
+        claim = sig.resume_claim(self.marker(), "2026-12-12T02:11:00+00:00", resumed_turn, at("2026-12-12T07:11:00+00:00"))
+        self.assertEqual({"anchor": "2026-12-12T02:11:00+00:00", "sent_at": "2026-12-12T07:11:00+00:00"}, claim)
+
+    def test_what_cannot_be_read_covers(self):
+        for junk in ([], "x", {}, {"sent_at": "soon"}, {"sent_at": "2026-12-12T02:10:20"}):
+            with self.subTest(junk=junk):
+                self.assertTrue(sig.resume_covers(junk, "2026-12-12T09:00:00+00:00", "2026-12-12T08:00:00+00:00"))
+        self.assertTrue(sig.resume_covers(self.marker(), "unreadable", None))
+        self.assertTrue(sig.resume_covers(self.marker(), "2026-12-12T09:00:00+00:00", "soon"))
+        self.assertFalse(sig.resume_covers(None, self.SEEN, None), "no marker covers nothing")
+
+
 if __name__ == "__main__":
     unittest.main()
