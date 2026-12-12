@@ -85,8 +85,10 @@ without a run `missing`.
 **Hand-off.** The branch, whether everything is committed, whether the head is on the branch's
 remote-tracking ref (no fetch is made), the pull request (its number from the Lead's `done`
 signal or the notes, its state and CI from the same cached `gh pr view` the Console uses) and
-whether the hand-off is complete: a merged pull request, or an open one with CI passing. For a
-restricted session, which cannot push, "committed, not pushed" is complete.
+whether the hand-off is complete: a merged pull request, or an open one with CI passing. A pull
+request counts only for a head that is pushed (or whose push state is unknown): the number may
+come from a note, and an unpushed head is in no pull request. For a restricted session, which
+cannot push, "committed, not pushed" is complete.
 
 **Human decision**, read only: the newest verdict of the ticket that links the Bead's change
 (`nogg ticket accept` or `reject`) and whether the change's newest acceptance report carries a

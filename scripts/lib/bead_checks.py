@@ -215,7 +215,7 @@ def handoff_block(h: Handoff) -> dict:
         block["reason"] = f"branch {h.branch}: whether everything is committed is not known ({h.source})"
     elif not h.committed:
         block["reason"] = f"branch {h.branch} has uncommitted changes"
-    elif pr:
+    elif pr and h.pushed is not False:   # an unpushed head is in no pull request, whatever the notes name
         state, number = pr.get("state"), pr["number"]
         if state in PR_DONE:
             block.update(complete=True, reason=f"pull request #{number} merged")
@@ -231,7 +231,7 @@ def handoff_block(h: Handoff) -> dict:
     elif h.pushed is None:
         block["reason"] = "committed; whether it is pushed is not known"
     elif not h.pushed:
-        block["reason"] = "committed, not pushed"
+        block["reason"] = "committed, not pushed" + (f"; pull request #{pr['number']} cannot hold this head" if pr else "")
     else:
         block["reason"] = "committed and pushed, no pull request known"
     return block

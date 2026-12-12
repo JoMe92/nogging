@@ -131,6 +131,14 @@ class HandoffAndDecision(unittest.TestCase):
         self.assertIn("state unknown", self.block(pushed=True, pr={"number": 7, "state": "unknown", "ci": "unknown"})["reason"])
         self.assertEqual(self.block(pushed=True)["reason"], "committed and pushed, no pull request known")
 
+    def test_a_pull_request_never_completes_an_unpushed_head(self):
+        # The PR number may come from a note naming another Bead's PR: an unpushed head is in none.
+        block = self.block(pushed=False, pr={"number": 551, "state": "merged", "ci": "passing"})
+        self.assertEqual((block["complete"], block["reason"]),
+                         (False, "committed, not pushed; pull request #551 cannot hold this head"))
+        self.assertTrue(self.block(pushed=None, pr={"number": 7, "state": "merged", "ci": "passing"})["complete"],
+                        "an unknown push state keeps the pull request's word")
+
     def test_uncommitted_work_or_no_branch_is_incomplete(self):
         dirty = c.handoff_block(c.Handoff(branch="feat/x", committed=False, pushed=True, restricted=True))
         self.assertEqual((dirty["complete"], dirty["reason"]), (False, "branch feat/x has uncommitted changes"))
