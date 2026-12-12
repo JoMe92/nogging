@@ -76,7 +76,7 @@ the network nor Dolt.
 | --- | --- | --- | --- |
 | Claude Code | Hooks in the launch settings, and the pane | Yes | Yes |
 | Codex | The session rollout, and the pane. No hook is needed to see a turn end | Yes, only when idle | Only with the Stop hook from `nogg session-hooks install --agent codex` |
-| Pi | `.pi/extensions/nogging-lifecycle.ts`, and the pane | Yes | Yes |
+| Pi | Events of `.pi/extensions/nogging-lifecycle.ts`, or herdr's status on the herdr backend. The pane is not read | Yes | Yes |
 | Antigravity | What its sessions already produce | No | No |
 
 Antigravity sessions reach the orchestrator as `crashed` and `needs_input` items only.

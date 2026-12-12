@@ -48,9 +48,12 @@ acceptance evidence is linked here.
 | --- | --- | --- |
 | Claude Code | Supported; validated with 2.1.260 | restricted/trusted profiles and hooks are tested; orchestrator is Claude-only |
 | OpenAI Codex CLI | Supported; validated with 0.148.0 | repo rules require workspace trust; prompt discovery needs the documented link helper |
-| Pi coding agent | Supported on Linux; validated with 0.85.0 | requires Node 22.19+ and has no filesystem/network sandbox |
+| Pi coding agent | Supported on Linux; validated with 1.4.0, the minimum `doctor` notes | requires Node 22.19+ and has no filesystem/network sandbox, by decision |
 | Antigravity CLI | Experimental Linux integration; agy 1.3.2 (core) and 1.3.3 (quota) have unsigned live evidence in `docs/acceptance/2026-10-10-antigravity-core.md` | hook guards at both levels; no validated OS sandbox; quota gate reads `/usage` model-group buckets, unknown model mapping is unknown usage |
 | Other agents | Unsupported | they may read `AGENTS.md`, but no adapter or release evidence is supplied |
+
+What each integration enforces, and with which mechanism, is compared in
+[agent capabilities by runtime](agent-capabilities.md).
 
 The word “supported” covers Nogging's integration, not a guarantee about an
 agent vendor's model behavior or service availability. Review the
@@ -76,5 +79,6 @@ Current evidence entry points:
 - [Latest recorded Raspberry Pi acceptance](https://github.com/JoMe92/nogging/blob/main/docs/acceptance/2026-09-14-raspberrypi.md)
 - [Codex integration evidence and limitations](using-with-codex.md)
 - [Pi integration evidence and limitations](using-with-pi.md)
+- [Agent capabilities by runtime](agent-capabilities.md): what each runtime enforces, and how
 - [Antigravity integration evidence and limitations](using-with-antigravity.md)
 - [herdr experimental session backend](using-with-herdr.md)

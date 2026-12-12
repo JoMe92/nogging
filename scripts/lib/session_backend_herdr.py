@@ -42,7 +42,8 @@ def same_namespace(namespace):
 class HerdrBackend:
     name = "herdr"
     # claude, codex and antigravity passed recorder, status and ANSI capture on 0.9.5;
-    # pi passed the offline recorder check (SPEC-g010), live herdr acceptance pending.
+    # pi passed the offline recorder check (SPEC-g010) and a live herdr run on
+    # 2026-10-27: launch, kickoff, a complete Bead with PR, and log capture.
     capabilities = Capabilities(capture_attributes=True, agent_status=True)
     _RECORDER_AGENTS = frozenset({"claude", "codex", "antigravity", "pi"})
     _CONFIG = ("[session]\nresume_agents_on_restore = false\n"

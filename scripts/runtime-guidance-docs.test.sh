@@ -122,6 +122,23 @@ for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchest
         if old in value:
             bad.append(f"{rel}: still says {old!r}")
 
+# One published capability page (pi-harness-parity TASK-PIH-009): a column per runtime, an
+# isolation row that says plainly Pi has none and none is planned, a provider row, linked from
+# the compatibility page, the docs index, the guides and AGENTS.md, and placed in the site's nav.
+require("docs/agent-capabilities.md", "| Capability | Claude Code | Codex | Pi | Antigravity |",
+        "**OS isolation (filesystem, network)**", "None, under every profile, by decision; none is planned",
+        "Codex's `restricted` level", "VM or container", "**Providers a session can reach**")
+for rel in ("docs/compatibility.md", "docs/README.md", "docs/guides.md"):
+    require(rel, "(agent-capabilities.md)")
+require("AGENTS.md", "(docs/agent-capabilities.md)")
+require("docs/_config.yml", 'path: "agent-capabilities.md" values: parent: Guides')
+# The drifted Pi statements stay fixed.
+for rel, old in (("docs/compatibility.md", "validated with 0.85.0"),
+                 ("docs/session-wake.md", "nogging-lifecycle.ts`, and the pane"),
+                 ("AGENTS.md", "floor-only `restricted` level")):
+    if old.casefold() in text(rel).casefold():
+        bad.append(f"{rel}: still says {old!r}")
+
 for line in bad:
     print("FAIL -", line)
 if bad:
