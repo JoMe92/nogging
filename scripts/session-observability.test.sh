@@ -45,6 +45,19 @@ expect waiting_background "the Auto-update failed banner + background shells" \
 expect unknown "the Auto-update failed banner alone" 'Auto-update failed: no write permission to npm prefix\n'
 expect needs_input "a permission prompt" 'Do you want to proceed?\n❯ 1. Yes\n'
 expect limit "the usage-limit banner" 'Claude usage limit reached. Your limit will reset at 3:30pm.\n'
+border='────────────────────────────────────────'
+composer="$border\n❯ \n$border\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+limit_line="  ⎿  You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)\n     /upgrade or /usage-credits to finish what you’re working on.\n"
+expect limit "the 5-hour limit line alone" "You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)\n"
+expect limit "the 5-hour limit line followed by the idle ❯ prompt" \
+  "✻ Brewed for 2m 58s · done 1:44 AM\n\n❯ [nogg wake w-20261212T010004Z items=1 urgent=0]\n  next: ./scripts/nogg worktree rebase\n$limit_line\n$composer"
+expect limit "a limit with an unsent instruction in the composer" "$limit_line\n$border\n❯ continue\n$border\n"
+expect idle "a limit line older than a newer, finished turn" \
+  "$limit_line\n❯ the usage limit has reset, continue\n\n● Continuing with the rebase.\n\n✻ Brewed for 12s · done 3:12 AM\n\n$composer"
+expect working "a limit line older than a newer, running turn" \
+  "$limit_line\n❯ continue\n✶ Drizzling… (esc to interrupt)\n$composer"
+scrolled="$limit_line"; for i in $(seq 1 14); do scrolled+="  newer output line $i\n"; done
+expect idle "a limit line that scrolled past" "$scrolled$composer"
 expect idle "a bare prompt" 'some prior output\n❯ \n'
 expect awaiting_manual_approval "an idle pane in manual mode" 'some prior output\n⏸ manual mode on\n❯ \n'
 

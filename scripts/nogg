@@ -3481,6 +3481,11 @@ class Adapter:
     # (the pane has no scrollback), so `limit` counts only with the idle composer
     # showing and no working marker. Codex-only.
     limit_idle_only: bool = False
+    # A limit line is stale once a newer turn follows it: a line matching
+    # `limit_newer_turn`, or a second `prompt` line (a submitted prompt above the
+    # composer). Claude-only.
+    limit_newer_turn: list = field(default_factory=list)
+    prompt: list = field(default_factory=list)
     idle: list = field(default_factory=list)
     # Checked only when `idle` would otherwise be reported (Claude-only — no
     # equivalent permission-mode status line exists for Codex).
@@ -3498,7 +3503,11 @@ CLAUDE_ADAPTER = Adapter(
     working=_pats(r"esc to interrupt"),
     waiting_bg=_pats(r"\d+ shells?( still running)?", r"\d+ monitors?"),
     needs_input=_pats(r"Do you want to proceed", r"Allow this", r"❯ 1\. Yes"),
-    limit=_pats(r"usage limit reached", r"rate limit", flags=re.I),
+    # `You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)` (Claude Code,
+    # 2026-12-12); the weekly and model limits share the wording.
+    limit=_pats(r"usage limit reached", r"rate limit", r"\bhit your (?:[\w-]+ )*limit\b", flags=re.I),
+    limit_newer_turn=_pats(r"^\s*[●⏺]\s", r"esc to interrupt"),
+    prompt=_pats(r"^\s*❯"),
     idle=_pats(r"❯\s*$"),
     manual_mode=_pats(r"⏸ manual mode on"),
 )
@@ -3541,21 +3550,44 @@ _CLASSIFY_ORDER = (
     ("working", "working"), ("waiting_bg", "waiting_background"),
     ("idle", "idle"),
 )
+def _kept_lines(pane_text, adapter):
+    """The last ~15 lines of a pane (never full scrollback) without benign chrome."""
+    lines = (pane_text or "").splitlines()[-15:]
+    return [ln for ln in lines if not any(p.search(ln) for p in adapter.ignore)]
+def _live_limit_index(kept, adapter):
+    """Index of the limit line that decides `limit`, or None: the last one, and
+    only while no newer turn follows it."""
+    hits = [i for i, ln in enumerate(kept) if any(p.search(ln) for p in adapter.limit)]
+    if not hits:
+        return None
+    after = kept[hits[-1] + 1:]
+    if any(p.search(ln) for ln in after for p in adapter.limit_newer_turn):
+        return None
+    if adapter.prompt and sum(1 for ln in after if any(p.search(ln) for p in adapter.prompt)) > 1:
+        return None
+    return hits[-1]
+def limit_text(pane_text, adapter):
+    """The pane's live limit line and the line after it (a wrapped reset clause),
+    or None when the pane shows no live limit."""
+    kept = _kept_lines(pane_text, adapter)
+    index = _live_limit_index(kept, adapter)
+    return None if index is None else " ".join(ln.strip() for ln in kept[index:index + 2])
 def classify(pane_text, adapter):
     """Classify `pane_text` (a captured tmux pane) under `adapter`.
 
     Reads only the last ~15 lines (never full scrollback), strips lines
     matching `adapter.ignore` first, then checks states in the fixed
-    precedence order above. An `idle` hit is narrowed to
+    precedence order above. A limit line counts only while no newer turn
+    follows it. An `idle` hit is narrowed to
     `awaiting_manual_approval` when `adapter.manual_mode` also matches one of
     the kept lines (Claude-only: `CODEX_ADAPTER.manual_mode` is empty, so
     this never fires for Codex). Returns `unknown` when nothing matches."""
-    lines = (pane_text or "").splitlines()[-15:]
-    kept = [ln for ln in lines
-            if not any(p.search(ln) for p in adapter.ignore)]
+    kept = _kept_lines(pane_text, adapter)
     for attr, state in _CLASSIFY_ORDER:
         patterns = getattr(adapter, attr)
         if patterns and any(p.search(ln) for ln in kept for p in patterns):
+            if state == "limit" and _live_limit_index(kept, adapter) is None:
+                continue
             if state == "limit" and adapter.limit_idle_only and (
                     not any(p.search(ln) for ln in kept for p in adapter.idle)
                     or any(p.search(ln) for ln in kept for p in adapter.working)):

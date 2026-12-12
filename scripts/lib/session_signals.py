@@ -10,7 +10,9 @@ import json
 import os
 import re
 import stat
+from datetime import datetime, timedelta
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 SCHEMA = 2
 STDIN_LIMIT = 64 * 1024
@@ -163,6 +165,56 @@ def event_state(record: dict[str, Any]) -> str | None:
     if kind == "turn_error":
         return "limit" if record.get("error") == "rate_limit" else "idle"
     return STATE_MAP.get(kind, "unknown")
+
+
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+# The reset clause of a limit message, and only it: `resets 3:10am (Europe/Berlin)`,
+# `resets Dec 15, 9am (…)`, `will reset at 3:30pm`. Any other clock time on the
+# screen (`done 1:44 AM`) is not a reset time.
+_RESET_RE = re.compile(
+    r"\breset(?:s)?\b(?:\s+(?:at|on))?\s+"
+    r"(?:(?P<month>" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?)?"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?\s?m\.?)?(?![\w:])"
+    r"(?:\s*\((?P<zone>[^()\s]{1,64})\))?", re.I)
+RESET_SCAN_LIMIT = 4096
+
+
+def reset_instant(text: Any, observed_at: Any) -> str | None:
+    """The absolute instant a limit message's reset clause names, as ISO 8601 with
+    its offset, or None when there is no readable one.
+
+    It is anchored to `observed_at`, the aware moment the error was seen, and read
+    in the zone the message names (the host's zone only when it names none, being
+    the clock the runtime printed it in): the first such wall time at or after that
+    moment's minute. There is no clock here, so a later check computes the same
+    instant from the same error."""
+    if not isinstance(text, str) or not isinstance(observed_at, datetime) or observed_at.tzinfo is None:
+        return None
+    match = _RESET_RE.search(text[:RESET_SCAN_LIMIT])
+    if not match or (match["minute"] is None and match["ampm"] is None):
+        return None
+    hour, minute = int(match["hour"]), int(match["minute"] or 0)
+    if match["ampm"]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if match["ampm"][0].lower() == "p" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    try:
+        zone = ZoneInfo(match["zone"]) if match["zone"] else None
+        start = observed_at.astimezone(zone).replace(second=0, microsecond=0)
+        if match["month"]:
+            month = _MONTHS.index(match["month"].lower()) + 1
+            for year in (start.year, start.year + 1):
+                candidate = start.replace(year=year, month=month, day=int(match["day"]), hour=hour, minute=minute)
+                if candidate >= start:
+                    return candidate.isoformat()
+            return None
+        candidate = start.replace(hour=hour, minute=minute)
+        return (candidate if candidate >= start else candidate + timedelta(days=1)).isoformat()
+    except (ValueError, OSError, OverflowError, KeyError):
+        # An unknown or malformed zone (`ZoneInfoNotFoundError` is a KeyError), or no such date.
+        return None
 
 
 def read_events(path: str | os.PathLike[str], limit: int = EVENTS_ROTATE_BYTES) -> list[dict[str, Any]]:
