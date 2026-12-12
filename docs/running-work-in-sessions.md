@@ -339,8 +339,17 @@ Orchestration Agent launches every sub-session this way. See
 
 ```bash
 ./scripts/nogg session list                       # all sessions + state
+./scripts/nogg session list --running --brief     # only live sessions, one short line each
+./scripts/nogg session log  <name> --summary       # last event and last signal, with age
+./scripts/nogg session log  <name> --tail 40       # the end of the log, redacted
 ./scripts/nogg session log  <name> --follow        # tail its output
 ```
+
+The short forms keep a routine check small; `--bead`, `--role` and `--all` narrow
+or widen the list and `--json` is the complete machine answer. See
+[session list](commands.md#session-list) and [session log](commands.md#session-log).
+To run a long command (a suite, a build) without reading its output, use
+`./scripts/nogg run-quiet -- <command>` ([run-quiet](commands.md#run-quiet)).
 
 `session list` reconciles every record against live backend sessions (tmux or
 herdr); a session whose backend session is gone shows as `failed`. It shows
