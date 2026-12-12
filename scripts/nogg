@@ -5992,6 +5992,21 @@ def unowned_state_note(entries, now):
     return (f"state: {len(unowned)} top-level entr{'y' if len(unowned) == 1 else 'ies'} under .nogging/state/ "
             f"that no Nogging command owns: {', '.join(shown)}{more}; doctor deletes nothing, "
             "the manual cleanup is in docs/nogging/failure-recovery.md")
+def test_storage_notes(environ=None, proc=Path("/proc")):
+    """The doctor NOTE for a likely slow test temporary directory under WSL (GitHub #397), or [].
+    Read-only: kernel strings and the mount table only, never a write benchmark; anything
+    unreadable stays unknown and quiet. The user's path is never changed."""
+    try:
+        stages = testing_modules()[0]
+        raw, source = stages.effective_tmpdir(os.environ if environ is None else environ)
+        tmpdir = os.path.realpath(raw)
+        osrelease = (proc / "sys/kernel/osrelease").read_text()
+        version = (proc / "version").read_text()
+        mountinfo = (proc / "self/mountinfo").read_text()
+        note = stages.tmp_storage_note(tmpdir, source, osrelease, version, mountinfo)
+    except (OSError, ValueError, ImportError):
+        return []
+    return [note] if note else []
 def host_state_notes():
     """Read the canonical checkout's state directory once and apply unowned_state_note."""
     try:
@@ -17779,6 +17794,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     # Sandbox diagnosis (NOTE-only, never raises): offline write-probes always,
     # SSH fetch and scripts/test only with --sandbox; a skip NOTE without codex.
     notes.extend(codex_sandbox_diagnosis(ROOT, with_sandbox=with_sandbox))
+    notes.extend(test_storage_notes())
     agy_present = tool_on_path("agy")
     state_roots = CFG.get("agent_state_roots", {})
     if agy_present and not (isinstance(state_roots, dict) and state_roots.get("antigravity")):

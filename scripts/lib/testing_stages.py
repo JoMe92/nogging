@@ -330,3 +330,79 @@ def full_decision(settings, ci_configured, nightly_recent, *, release=False, nig
     if full_lock_active(mode, ci_configured, nightly_recent):
         return refuse(FULL_REFUSED_LOCK.format(why=_lock_reason(mode, ci_configured)))
     return {"allowed": True, "trigger": "unlocked", "reason": None, "message": None}
+
+
+# --- Advisory: likely slow test temporary storage (GitHub #397) --------------------------
+# Pure: the caller passes the kernel strings and the mount table in. Nothing here writes,
+# benchmarks or reads the clock; an unknown fact stays unknown and yields no note.
+_MOUNT_ESCAPE_RE = re.compile(r"\\([0-7]{3})")
+DEFAULT_TMP = "/tmp"
+
+
+def is_wsl(osrelease, version=""):
+    """Whether the kernel strings (`/proc/sys/kernel/osrelease`, `/proc/version`) name WSL."""
+    text = f"{osrelease or ''} {version or ''}".lower()
+    return "microsoft" in text or "wsl" in text
+
+
+def unescape_mount_field(field):
+    """A mountinfo path with its octal escapes (`\\040` for a space) decoded."""
+    return _MOUNT_ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 8)), field)
+
+
+def parse_mountinfo(text):
+    """[(mount_point, fstype)] from `/proc/self/mountinfo`; a line that does not parse is skipped."""
+    mounts = []
+    for line in (text or "").splitlines():
+        head, sep, tail = line.partition(" - ")
+        fields = head.split()
+        if not sep or len(fields) < 5 or not tail.split():
+            continue
+        mounts.append((unescape_mount_field(fields[4]), tail.split()[0]))
+    return mounts
+
+
+def mount_for(path, mounts):
+    """(mount_point, fstype) of the longest mount that contains `path` on a path-component
+    boundary (`/mnt/c` never matches `/mnt/cache`), or None when nothing matches. A later
+    entry wins a tie, as the kernel lists the topmost mount last."""
+    best = None
+    for point, fstype in mounts:
+        prefix = point.rstrip("/")
+        if path != point and not (path.startswith(prefix + "/")):
+            continue
+        if best is None or len(point) >= len(best[0]):
+            best = (point, fstype)
+    return best
+
+
+def effective_tmpdir(environ, default=DEFAULT_TMP):
+    """(path, source) of the directory a test run's temporary files go to: `$TMPDIR` when it
+    is an absolute path, else the platform default."""
+    value = (environ or {}).get("TMPDIR", "")
+    if value and os.path.isabs(value):
+        return value, "TMPDIR"
+    return default, "the platform default (TMPDIR unset)"
+
+
+def tmp_storage_note(tmpdir, source, osrelease, version, mountinfo):
+    """The doctor NOTE for a test temporary directory on a verified high-risk WSL storage
+    configuration, or None. `tmpdir` is the resolved path; unknown facts and tmpfs are quiet."""
+    if not tmpdir or not is_wsl(osrelease, version):
+        return None
+    found = mount_for(tmpdir, parse_mountinfo(mountinfo))
+    if found is None:
+        return None
+    point, fstype = found
+    if fstype == "tmpfs":
+        return None
+    return (f"test storage: {tmpdir} (from {source}) is on {fstype} at {point} under WSL; many small "
+            "test files can run slowly there. doctor measured nothing and changed nothing. A reversible "
+            "option: export TMPDIR=/dev/shm/nogg-tmp (mkdir it first) in the environment that starts "
+            "the session, then unset it to undo. Weigh that tmpfs counts against memory and is "
+            "emptied at reboot, so keep it well below available RAM and clean it up after a run; "
+            "pytest keeps recent temporary directories, so lower its retention "
+            "(-o tmp_path_retention_policy=failed) to cap use. tmux, herdr and service environments can "
+            "differ from this login shell, and `test` run by the backend or nightly inherits the "
+            "environment that started them. The shared heavy-test slot directory is fixed and does not "
+            "follow TMPDIR")
