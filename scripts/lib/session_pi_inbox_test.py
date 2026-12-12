@@ -105,10 +105,36 @@ class WaitDecisions(unittest.TestCase):
         self.files.withdraw = racing_withdraw
         self.assertEqual(wait(self.files, self.clock), inbox.Outcome("delivered", "started"))
 
-    def test_the_ledger_proves_delivery_before_the_acknowledgement_file(self):
+    def test_the_ledger_counts_only_once_the_bound_runs_out(self):
+        # While waiting only an acknowledgement file settles it, so none is left
+        # over to be reported again; past the bound the ledger still proves delivery.
         self.files.waiting.discard(ID)
         self.files.ledger[ID] = "started"
         self.assertEqual(wait(self.files, self.clock), inbox.Outcome("delivered", "started"))
+        self.assertGreaterEqual(self.clock.now, 15.0)
+
+    def test_an_interrupted_wait_withdraws_the_untaken_message(self):
+        called = []
+        def interrupt(now):
+            raise KeyboardInterrupt
+        self.clock.on_sleep.append(interrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            inbox.await_outcome(self.files, ID, 15, clock=self.clock, sleep=self.clock.sleep, interval=0.5,
+                                on_interrupt_withdrawn=lambda: called.append(True))
+        self.assertEqual(self.files.withdrawn, [ID])
+        self.assertEqual(called, [True])
+
+    def test_an_interrupted_wait_leaves_a_taken_message_alone(self):
+        called = []
+        def take_then_interrupt(now):
+            self.files.take(ID)
+            raise KeyboardInterrupt
+        self.clock.on_sleep.append(take_then_interrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            inbox.await_outcome(self.files, ID, 15, clock=self.clock, sleep=self.clock.sleep, interval=0.5,
+                                on_interrupt_withdrawn=lambda: called.append(True))
+        self.assertEqual(self.files.withdrawn, [])
+        self.assertEqual(called, [], "a taken message is not reported as withdrawn")
 
     def test_a_rejection_reports_its_reason(self):
         self.files.waiting.discard(ID)
@@ -167,9 +193,13 @@ class MarkerJudgement(unittest.TestCase):
         found.update(change)
         return found
 
-    def judge(self, marker, record=None, alive=True, start="777", ns="pid:[1]"):
+    # The launch wrapper 4000 runs the sandbox 4100, which runs Pi 4242.
+    PARENTS = {4242: 4100, 4100: 4000, 4000: 1, 5000: 1}
+
+    def judge(self, marker, record=None, alive=True, start="777", ns="pid:[1]", age=None):
         return inbox.judge_marker(marker, record or self.RECORD, alive=lambda pid: alive,
-                                  start_of=lambda pid: start, pid_ns=ns)
+                                  start_of=lambda pid: start, pid_ns=ns,
+                                  parent_of=self.PARENTS.get, age=age)
 
     def test_a_live_current_marker_counts(self):
         self.assertEqual(self.judge(self.marker()), ("ready", None))
@@ -187,10 +217,30 @@ class MarkerJudgement(unittest.TestCase):
             "this protocol": self.judge(self.marker(protocol=2)),
             "no process start time": self.judge(self.marker(start_time=None)),
             "names no process": self.judge(self.marker(pid="4242")),
+            "names no process ": self.judge(self.marker(pid=2 ** 31)),
+            "not the session's own Pi": self.judge(self.marker(), record={**self.RECORD, "session_pid": 5000}),
+            "not the session's own Pi ": self.judge(
+                self.marker(), record={**self.RECORD, "session_pid": 4000, "session_pid_start": "1"}),
+            "stopped refreshing": self.judge(self.marker(), age=inbox.HEARTBEAT_STALE_SECONDS + 1),
         }
         for words, (state, why) in cases.items():
             self.assertEqual(state, "stale", words)
-            self.assertIn(words, why)
+            self.assertIn(words.strip(), why)
+
+    def test_the_session_s_own_pi_counts_through_its_launch_chain(self):
+        for root in (4000, 4100, 4242):
+            record = {**self.RECORD, "session_pid": root, "session_pid_start": "777"}
+            self.assertEqual(self.judge(self.marker(), record=record, age=1.0), ("ready", None), root)
+
+    def test_the_parent_and_age_are_read_from_the_system(self):
+        self.assertEqual(inbox.process_parent(os.getpid()), os.getppid())
+        self.assertIsNone(inbox.process_parent(2 ** 22 + 1))
+        self.assertTrue(inbox.descends_from(os.getpid(), os.getppid(), inbox.process_parent))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(inbox.marker_age(tmp))
+            (Path(tmp) / "ready.json").write_text("{}")
+            os.utime(Path(tmp) / "ready.json", (100.0, 100.0))
+            self.assertEqual(inbox.marker_age(tmp, now=lambda: 130.0), 30.0)
 
 
 class Files(unittest.TestCase):
@@ -207,6 +257,23 @@ class Files(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(json.loads(path.read_text()), {"id": ID, "text": "Claim Bead SPEC-x", "deliver": "prompt"})
         self.assertEqual(sorted(os.listdir(self.dir)), [path.name], "no temporary file is left")
+
+    def test_a_message_expires_shortly_after_its_sender_stops_waiting(self):
+        path = inbox.write_message(self.dir, ID, "bounded", wait=15, now=lambda: 1000.0)
+        expected = int((1000.0 + 15 + inbox.EXPIRY_MARGIN_SECONDS) * 1000)
+        self.assertEqual(json.loads(path.read_text())["expires_at"], expected)
+
+    def test_non_ascii_text_is_measured_as_written(self):
+        text = "ü" * 30000   # 60,000 bytes as UTF-8; six times that as JSON escapes
+        path = inbox.write_message(self.dir, ID, text)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["text"], text)
+        self.assertLessEqual(path.stat().st_size, inbox.MAX_BYTES)
+
+    def test_a_rejection_reason_cannot_carry_terminal_escapes(self):
+        rejected = self.dir / f"{ID}.rejected.json"
+        rejected.write_text(json.dumps({"id": ID, "reason": "bad\x1b]0;owned\x07 file\n"}))
+        os.chmod(rejected, 0o600)
+        self.assertEqual(inbox.InboxFiles(self.dir).rejected(ID), "bad]0;owned file")
 
     def test_an_oversize_message_writes_nothing(self):
         with self.assertRaisesRegex(RuntimeError, "64 KiB"):

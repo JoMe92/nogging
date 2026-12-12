@@ -6,7 +6,10 @@
 #    reload behaviour, through scripts/pi-inbox.test.mjs with a fake `pi`.
 # 2. Small (Python, pure): the wait, withdraw and taken-without-acknowledgement
 #    decisions, scripts/lib/session_pi_inbox_test.py.
-# 3. Medium (temporary session store, stub tmux backend recording pane input, a
+# 3. Contract (Node and Python, a temporary inbox): nogg's writer and reader
+#    against the real extension's reader, and the marker's process identity
+#    against nogg's own reading of it.
+# 4. Medium (temporary session store, stub tmux backend recording pane input, a
 #    fake extension answering the inbox): `session kickoff`, `send` and `nudge`.
 #
 # Offline: no real Pi, model, network, Dolt, bd, shared tmux or herdr server.
@@ -19,6 +22,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/home" "$work/cache" "$work/pi-agent" "$work/pi-sessions" "$work/tmp"
 fail=0
+node_cmd=()
 
 # --- small (Node): the extension ---------------------------------------------
 extension="$root/.pi/extensions/nogging-lifecycle.ts"
@@ -36,7 +40,7 @@ else
   else strip_flag=(none); fi
   if [[ ${strip_flag[0]:-} == none ]]; then
     node_skip "node cannot strip TypeScript types"
-  elif HOME="$work/home" XDG_CACHE_HOME="$work/cache" PI_CODING_AGENT_DIR="$work/pi-agent" \
+  elif node_cmd=(node ${strip_flag[@]+"${strip_flag[@]}"}) && HOME="$work/home" XDG_CACHE_HOME="$work/cache" PI_CODING_AGENT_DIR="$work/pi-agent" \
       PI_CODING_AGENT_SESSION_DIR="$work/pi-sessions" TMPDIR="$work/tmp" \
       PI_LIFECYCLE_EXTENSION="$extension" NODE_NO_WARNINGS=1 \
       node ${strip_flag[@]+"${strip_flag[@]}"} --test "$root/scripts/pi-inbox.test.mjs" >"$work/node.out" 2>&1; then
@@ -54,12 +58,88 @@ else
   cat "$work/unit.out"; echo "FAIL - Pi inbox decisions"; fail=1
 fi
 
+# --- contract: nogg's writer and reader against the real extension's reader ---
+if [[ ${#node_cmd[@]} -gt 0 ]]; then
+  cat >"$work/contract.mjs" <<'JS'
+// The extension's real reader, with Pi's acceptance simulated: each submitted
+// message reaches the input path and starts a run.
+import path from "node:path";
+const mod = await import(process.env.PI_LIFECYCLE_EXTENSION);
+const dir = process.argv[2];
+const inbox = mod.openInbox({
+  dir,
+  marker: path.join(dir, "ready.json"),
+  submit: (text) => setImmediate(() => {
+    inbox.observeInput(text, "extension", undefined);
+    inbox.observeRunStart(text);
+  }),
+});
+mod.writeReadyMarker(dir, { getSessionId: () => "sid-c", getSessionFile: () => null });
+process.stdout.write("ready\n");
+setTimeout(() => process.exit(0), 30000);
+JS
+  if HOME="$work/home" XDG_CACHE_HOME="$work/cache" TMPDIR="$work/tmp" NODE_NO_WARNINGS=1 \
+      PI_LIFECYCLE_EXTENSION="$extension" python3 - "$root" "$work" "${node_cmd[@]}" <<'PY_CONTRACT'
+import os, subprocess, sys, time
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+root, work, node = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+m = SourceFileLoader("pi_inbox_contract", str(root / "scripts/nogg")).load_module()
+mod = m.pi_inbox_module()
+failures = []
+def check(desc, cond, detail=""):
+    print(("ok   - " if cond else "FAIL - ") + desc + ("" if cond else f": {detail}"))
+    if not cond:
+        failures.append(desc)
+
+(work / "contract").mkdir()
+inbox = mod.ensure_inbox(work / "contract" / "c.pi-inbox")
+record = {"started_at": m.now(), "session_pid": os.getpid(),
+          "session_pid_start": m.process_start(os.getpid()), "pi_session_id": "sid-c"}
+reader = subprocess.Popen([*node, str(work / "contract.mjs"), str(inbox)], stdout=subprocess.PIPE, text=True)
+try:
+    check("the extension's reader starts", reader.stdout.readline().strip() == "ready")
+    marker = mod.read_marker(inbox)
+    check("the marker's start time is nogg's reading of that process",
+          marker.get("pid") == reader.pid and marker.get("start_time") == m.process_start(reader.pid), marker)
+    verdict = mod.judge_marker(marker, record, alive=m.pid_alive, start_of=m.process_start,
+                               pid_ns=m.pid_namespace(), parent_of=mod.process_parent,
+                               age=mod.marker_age(inbox))
+    check("nogg trusts the marker of the session's own reader", verdict == ("ready", None), verdict)
+    files = mod.InboxFiles(inbox)
+    for text in ("first contract message", "second, ünïcödé"):
+        msg_id = mod.new_message_id(time.time)
+        mod.write_message(inbox, msg_id, text, wait=10)
+        outcome = mod.await_outcome(files, msg_id, 10, clock=time.monotonic, sleep=time.sleep, interval=0.05)
+        check(f"a message nogg writes is taken and acknowledged ({text})",
+              outcome == mod.Outcome("delivered", "started"), outcome)
+    expired = mod.new_message_id(time.time)
+    mod.write_message(inbox, expired, "too late", wait=-60)
+    outcome = mod.await_outcome(files, expired, 10, clock=time.monotonic, sleep=time.sleep, interval=0.05)
+    check("an expired message is refused by the extension's reader",
+          outcome.status == "rejected" and outcome.detail.startswith("expired"), outcome)
+    check("nothing is left behind", sorted(os.listdir(inbox)) == ["ledger.json", "ready.json"],
+          sorted(os.listdir(inbox)))
+finally:
+    reader.kill()
+    reader.wait()
+sys.exit(1 if failures else 0)
+PY_CONTRACT
+  then
+    echo "ok   - Pi inbox contract (nogg against the extension)"
+  else
+    echo "FAIL - Pi inbox contract (nogg against the extension)"; fail=1
+  fi
+fi
+
 # --- medium (Python): kickoff, send and nudge against a fake extension --------
 for name in $(compgen -e); do
   case "$name" in TMUX|TMUX_TMPDIR|TMUX_STUB_DIR|TMUX_STATEFUL_STUB|HERDR_*) unset "$name" ;; esac
 done
 if python3 - "$root" "$work" <<'PY_MEDIUM'
-import io, json, os, re, subprocess, sys
+import io, json, os, re, subprocess, sys, time
 from contextlib import redirect_stderr, redirect_stdout
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -99,7 +179,7 @@ def tmux_transport(pane):
         if op == "list-sessions": return SimpleNamespace(returncode=0, stdout="w\n", stderr="")
         if op in ("has-session", "delete-buffer"): return ok
         if op == "capture-pane": return SimpleNamespace(returncode=0, stdout="pi\n", stderr="")
-        if op == "display-message": return SimpleNamespace(returncode=0, stdout="4242\n", stderr="")
+        if op == "display-message": return SimpleNamespace(returncode=0, stdout=f"{os.getpid()}\n", stderr="")
         if op == "load-buffer": buffers[args[2]] = stdin; return ok
         if op == "paste-buffer": pane.typed.append(buffers.pop(args[args.index("-b") + 1])); return ok
         if op == "send-keys": pane.keys.append(names.get(args[-1], args[-1])); return ok
@@ -115,6 +195,7 @@ class FakeExtension:
     def __init__(self, inbox, mode="answer", ready_after=0.0, status="started", marker=None):
         self.inbox, self.mode, self.ready_after, self.status = inbox, mode, ready_after, status
         self.marker, self.ready, self.delivered, self.early = marker, False, [], []
+        self.messages = []   # each message as written, for its fields
     def write(self, name, data):
         path = self.inbox / name
         path.write_text(json.dumps(data))
@@ -125,8 +206,8 @@ class FakeExtension:
         entries = [e for e in entries if e["id"] != msg_id] + [{"id": msg_id, "state": state}]
         self.write("ledger.json", {"version": 1, "entries": entries})
     def ack(self, msg_id, status):
-        self.ledger(msg_id, status)
         self.write(f"{msg_id}.ack.json", {"id": msg_id, "status": status})
+        self.ledger(msg_id, status)
     def step(self, now):
         if not self.ready and now >= self.ready_after:
             self.write("ready.json", self.marker or marker_for())
@@ -142,7 +223,8 @@ class FakeExtension:
             msg_id = found.group(1)
             taken = self.inbox / f"{msg_id}.msg.taken"
             os.rename(self.inbox / name, taken)
-            self.delivered.append(json.loads(taken.read_text())["text"])
+            self.messages.append(json.loads(taken.read_text()))
+            self.delivered.append(self.messages[-1]["text"])
             self.ledger(msg_id, "taken")
             if self.mode == "answer":
                 self.ack(msg_id, self.status)
@@ -158,7 +240,7 @@ def marker_for(**change):
 
 class World:
     count = 0
-    def __init__(self, pi_inbox=True, **extension):
+    def __init__(self, pi_inbox=True, session_pid=None, **extension):
         World.count += 1
         self.dir = work / f"world-{World.count}"
         self.clock, self.pane = Clock(), Pane()
@@ -167,7 +249,10 @@ class World:
         rec = {"name": "w", "agent": "pi", "role": "lead", "bead_id": "SPEC-test", "state": "running",
                "started_at": m.now(), "working_dir": str(self.dir), "backend": "tmux",
                "backend_ref": {"name": "w", "socket": "nogg-pi-inbox-unused"},
-               "session_pid": 4242, "session_pid_start": "1", "session_pid_ns": "pid:[0]",
+               # The launched process: the test process, which the markers name.
+               "session_pid": session_pid or os.getpid(),
+               "session_pid_start": m.process_start(session_pid or os.getpid()),
+               "session_pid_ns": m.pid_namespace(),
                "log_path": str(self.log), "pi_session_id": "sid-1"}
         if pi_inbox:
             rec["pi_inbox"] = 1
@@ -213,6 +298,9 @@ check("kickoff records the acknowledgement, never the text",
       kd.get("status") == "submitted" and kd.get("pi_ack") == "started" and kd.get("pi_message_id")
       and KICKOFF not in w.path.read_text(), kd)
 check("kickoff types nothing into the pane", w.untouched_pane(), (w.pane.typed, w.pane.keys))
+expires = w.ext.messages[0].get("expires_at")
+check("the message expires shortly after the sender's bound",
+      isinstance(expires, int) and time.time() + 1 < expires / 1000 < time.time() + 120, w.ext.messages)
 (r, out, err) = w.run(m.session_kickoff)
 check("a confirmed kickoff is not sent again", r == ("ok", "noop") and len(w.ext.delivered) == 1, (r, w.ext.delivered))
 
@@ -237,6 +325,24 @@ check("a withdrawn kickoff leaves no delivery record", r[0] == "error" and "kick
 w2.ext.mode = "answer"
 (r, out, err) = w2.run(m.session_kickoff)
 check("the next kickoff after a withdrawal is sent fresh", r == ("ok", "delivered") and w2.ext.delivered == [KICKOFF], r)
+
+# An interrupted sender withdraws its message.
+def interrupt_once_written(world):
+    def hook(_now):
+        if world.messages_left():
+            raise KeyboardInterrupt
+    world.clock.hooks.append(hook)
+for command in (m.session_send, m.session_kickoff):
+    w = World(mode="never")
+    interrupt_once_written(w)
+    try:
+        w.run(command, *([SECRET] if command is m.session_send else []))
+        interrupted = False
+    except KeyboardInterrupt:
+        interrupted = True
+    check(f"An interrupted sender withdraws its message ({command.__name__})",
+          interrupted and w.messages_left() == [] and "kickoff_delivery" not in w.record()
+          and w.untouched_pane(), (interrupted, w.messages_left(), w.record().get("kickoff_delivery")))
 
 # A message is never delivered twice.
 w = World(mode="silent")
@@ -289,12 +395,23 @@ stale = {"its process is gone": marker_for(pid=dead.pid),
          "start time differs": marker_for(start_time="1"),
          "another Pi session": marker_for(pi_session_id="sid-2"),
          "predates": marker_for(written_at="2000-01-01T00:00:00.000Z")}
-for words, marker in stale.items():
-    w = World(mode="answer", marker=marker)
+def stopped_refreshing(world):
+    old = time.time() - 60
+    os.utime(world.inbox / "ready.json", (old, old))
+other = subprocess.Popen(["sleep", "30"])   # not an ancestor of the marker's process
+stale = {**{words: dict(marker=marker) for words, marker in stale.items()},
+         "not the session's own Pi": dict(session_pid=other.pid),
+         "stopped refreshing": dict(after=stopped_refreshing)}
+for words, setup in stale.items():
+    after = setup.pop("after", None)
+    w = World(mode="answer", **setup)
+    if after:
+        after(w)
     (r, out, err) = w.run(m.session_send, "after a crash")
     check(f"A stale readiness marker is not trusted ({words})",
           r[0] == "ok" and "stale" in err and words in err and w.ext.delivered == []
           and w.pane.typed == ["after a crash"], (r, err, w.ext.delivered))
+other.kill(); other.wait()
 w = World(mode="answer", marker=marker_for(pid=dead.pid))
 (r, out, err) = w.run(m.session_kickoff)
 check("kickoff never uses a stale marker or the pane", r[0] == "error" and "not ready for input" in r[1]

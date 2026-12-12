@@ -8601,6 +8601,15 @@ def _session_launch(role, bead, cwd, read_only, owner,
             json.loads(rec_path.read_text()).get("state") in SESSION_TERMINAL_STATES)
         if not prior_terminal:
             raise RuntimeError(f"session {name} already exists; refusing to reuse or overwrite it")
+    pi_inbox = None
+    if agent == "pi":
+        # The session's private inbox (pi-harness-parity Decision 7), refused
+        # before the backend is prepared. Only a lifecycle extension that
+        # declares the inbox protocol reads it; the record says so, and an
+        # older payload keeps the pane path.
+        data_dir(sdir)
+        inbox_mod = pi_inbox_module()
+        pi_inbox = inbox_mod.ensure_inbox(inbox_mod.inbox_dir(rec_path, name))
     prepared_ref = (selected_backend.prepare(name, workdir)
                     if hasattr(selected_backend, "prepare") else None)
     data_dir(sdir)
@@ -8663,14 +8672,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
     }
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
-    pi_inbox = None
-    if agent == "pi":
-        # The session's private inbox (pi-harness-parity Decision 7). Only a
-        # lifecycle extension that declares the inbox protocol reads it; the
-        # record says so, and an older payload keeps the pane path.
-        inbox_mod = pi_inbox_module()
-        pi_inbox = inbox_mod.ensure_inbox(inbox_mod.inbox_dir(rec_path, name))
-        protocol = inbox_mod.lifecycle_protocol(workdir)
+    if pi_inbox:
+        protocol = pi_inbox_module().lifecycle_protocol(workdir)
         if protocol:
             record["pi_inbox"] = protocol
     if route:
@@ -10892,7 +10895,8 @@ def _pi_inbox_state(name):
     if marker is None:
         return inbox, rec, "absent", None
     state, why = mod.judge_marker(marker, rec, alive=pid_alive, start_of=process_start,
-                                  pid_ns=pid_namespace())
+                                  pid_ns=pid_namespace(), parent_of=mod.process_parent,
+                                  age=mod.marker_age(inbox))
     return inbox, rec, state, why
 
 class _PiNotDelivered(RuntimeError):
@@ -10939,15 +10943,16 @@ def _pi_inbox_deliver_locked(name, message, timing, attempt=None, required=False
     if attempt:
         attempt.record["pi_message_id"] = msg_id
         attempt.begin()
+    bound = timing["session_delivery_timeout_seconds"]
     try:
-        mod.write_message(inbox, msg_id, message)
+        mod.write_message(inbox, msg_id, message, wait=bound)
     except Exception:
         if attempt:
             attempt.retract()
         raise
-    bound = timing["session_delivery_timeout_seconds"]
     outcome = mod.await_outcome(files, msg_id, bound, clock=time.monotonic, sleep=time.sleep,
-                                interval=PI_INBOX_POLL_SECONDS)
+                                interval=PI_INBOX_POLL_SECONDS,
+                                on_interrupt_withdrawn=attempt.retract if attempt else None)
     return _pi_inbox_outcome(name, msg_id, outcome, bound, attempt)
 
 def _await_pi_ready(name, timing):
@@ -11499,8 +11504,11 @@ def _pi_kickoff_evidence(name, prior, timing):
     msg_id = prior["pi_message_id"]
     outcome = mod.recheck(files, msg_id)
     if outcome is None:
-        outcome = mod.await_outcome(files, msg_id, timing["session_delivery_timeout_seconds"],
-                                    clock=time.monotonic, sleep=time.sleep, interval=PI_INBOX_POLL_SECONDS)
+        outcome = mod.await_outcome(
+            files, msg_id, timing["session_delivery_timeout_seconds"], clock=time.monotonic,
+            sleep=time.sleep, interval=PI_INBOX_POLL_SECONDS,
+            # Withdrawn, it never reached Pi: the next kickoff starts fresh.
+            on_interrupt_withdrawn=lambda: _write_kickoff_delivery(name, None))
     if outcome.status == "delivered":
         return {"pi_ack": outcome.detail}
     if outcome.status in ("withdrawn", "rejected"):

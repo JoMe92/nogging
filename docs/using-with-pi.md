@@ -148,8 +148,8 @@ classified on tmux and herdr alike.
 
 Typing into Pi's pane cannot be verified, because Nogging cannot read Pi's
 composer. So `session kickoff`, `session send` and `session nudge --message`
-hand a message to a supervised Pi through the session's own inbox, and the
-lifecycle extension acknowledges it.
+hand a message to a supervised Pi through the session's own inbox. The
+lifecycle extension acknowledges it once Pi shows that it accepted the message.
 
 **The inbox.**
 
@@ -168,11 +168,18 @@ into the inbox on `session_start`. The marker holds:
 - the time it was written.
 
 The marker is removed when Pi quits. A `/reload` or a session switch rewrites it
-in place. It counts only when all of these hold:
+in place, and the extension's poll refreshes its time every second. It counts
+only when all of these hold:
 
 - its process is alive and has the recorded start time;
-- its session ID is the record's;
-- it was written after the session's last launch.
+- that process is the session's own Pi: it descends from the process the
+  launch recorded. A second Pi started in another window of the session's
+  terminal also inherits the inbox path, but it neither counts nor takes over
+  a live reader's inbox;
+- its session ID is the record's, once the record carries one;
+- it was written after the session's last launch;
+- its reader refreshed it within the last 15 s. A reload that fails to load
+  the extension leaves a marker that stops being refreshed.
 
 Any other marker is reported as stale and ignored.
 
@@ -184,8 +191,18 @@ Any other marker is reported as stale and ignored.
 - It takes only a regular file of its own user that is not group- or
   world-writable, at most 64 KiB, and opens it without following links.
 - It claims each message by renaming it, so two readers cannot both take it.
-- It submits the message as a user message. A message that arrives while a run
-  is active is queued as a follow-up.
+- It submits the message as a user message, one at a time. Pi's own events
+  then decide the acknowledgement:
+  - `queued` when Pi's input path queues the message behind a running turn;
+  - `started` when Pi starts a run for it;
+  - `unknown` when Pi shows neither within 10 s, for instance because it
+    refused the prompt for missing credentials or no selected model.
+- The message reaches Pi as plain text: a slash command in it, such as
+  `/compact`, is not run as a command.
+- Each message carries an expiry shortly after its sender's delivery bound. A
+  message whose sender died without withdrawing it is rejected as expired,
+  never delivered late. An interrupted command (Ctrl-C) withdraws its message
+  itself.
 - A malformed or unsafe file is moved aside with its reason and never
   delivered.
 
@@ -193,10 +210,11 @@ Any other marker is reported as stale and ignored.
 
 | Outcome | Report |
 | --- | --- |
-| The message began a run | `delivered (started)` |
+| Pi started a run for the message | `delivered (started)` |
 | The message waits behind a running turn | `delivered (queued)`: it runs after that turn, and may still run if the turn is aborted |
 | Pi never took the message within the delivery bound (`session_delivery_timeout_seconds`) | The message is withdrawn and the command fails `unverified` |
 | Pi took the message but did not acknowledge it in time | `taken, no acknowledgement`, and the message is never typed or sent again |
+| Pi took the message but showed neither a queued message nor a run | `delivery unknown`, and the message is never sent again |
 | The extension rejected the file | `rejected` with the reason |
 
 `delivered` means Pi accepted the message, never that the work is done.
@@ -213,7 +231,8 @@ Any other marker is reported as stale and ignored.
 **Exactly once.** The extension keeps a ledger of the message IDs it took. If Pi
 crashes after taking a message and before acknowledging it, the restarted
 extension marks that message `delivery unknown` and never submits it again.
-The next delivery report names it.
+The next delivery report names any outcome that arrived after its command
+stopped waiting.
 
 **Without a marker.** An older payload, a missing lifecycle extension or a
 stale marker means the pane path runs as before: the message is typed into the
@@ -227,11 +246,13 @@ still refuses, because Pi has no pending composer text.
 - The extension reads nothing outside its own inbox and follows no links.
 - Pi's RPC mode is never attached to a pane session, so the inbox is the
   session's only reader.
-- Message text goes only into the message file. It never reaches the session
-  log, the events file, the record or an excerpt.
+- Nogging writes message text only into the message file, never into the
+  record, the events file, an error or a report. Pi itself shows the submitted
+  message in its terminal, so the session log, which captures that terminal,
+  holds it as it always did for typed text.
 
-Dispatch, loops and session wake are unchanged: the dispatcher calls `session
-nudge` exactly as before, and no event type was added.
+Dispatch, loops and session wake are unchanged: the dispatcher still delivers
+through the same send path, with verification, and no event type was added.
 
 ## The guard extension — `.pi/extensions/nogging-guard.ts`
 

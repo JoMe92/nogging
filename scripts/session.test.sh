@@ -714,7 +714,9 @@ unset NOGGING_ROOT
 # path; only a lifecycle extension that declares the inbox protocol gets the
 # inbox path for kickoff (TASK-PIH-006)
 # ===========================================================================
-[[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("pi_inbox"))' "$rec")" == "None" ]] \
+# The pi-full launch above ran without a lifecycle extension: an older payload.
+older_rec="$(ls "$work"/pi-full/.nogging/state/sessions/*.json | grep -v '\.settings\.json$')"
+[[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("pi_inbox"))' "$older_rec")" == "None" ]] \
   && echo "ok   - pi-inbox: an older payload (no inbox protocol) records no pi_inbox" \
   || { echo "FAIL - pi-inbox: pi_inbox recorded without a declaring lifecycle extension"; fail=1; }
 root="$work/pi-inbox"; make_root "$root"

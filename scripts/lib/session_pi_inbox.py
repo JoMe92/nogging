@@ -5,8 +5,9 @@ pi-harness-parity design Decisions 7, 14 and 16. The Pi lifecycle extension
 message into the session's owner-only inbox and decides from what the reader
 leaves behind: an acknowledgement (`started`, `queued` or `unknown`), a
 rejection, or its ledger entry. A message that was never taken is withdrawn
-when the bound runs out. One that was taken without an acknowledgement is
-reported as such, and is never written, typed or sent again.
+when the bound runs out or the wait is interrupted, and it carries an expiry
+the reader enforces should its sender die first. One that was taken without an
+acknowledgement is reported as such, and is never written, typed or sent again.
 
 The decisions take an injected clock and an injected view of the inbox, so
 they are tested without a filesystem or a session. Message text goes only into
@@ -20,6 +21,7 @@ import os
 import re
 import secrets
 import stat
+import time
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -35,6 +37,14 @@ PROTOCOL_RE = re.compile(r"^export const INBOX_PROTOCOL = (\d+);$", re.M)
 ID_RE = re.compile(r"^\d{1,20}-[0-9a-f]{8,64}$")
 OUTCOME_FILE_RE = re.compile(r"^(\d{1,20}-[0-9a-f]{8,64})\.(ack|rejected)\.json$")
 DELIVERED = ("started", "queued")
+# A message outlives its sender's wait by this much before the reader refuses
+# it as expired, should the sender die without withdrawing it.
+EXPIRY_MARGIN_SECONDS = 5.0
+# The reader refreshes the marker's time every second; a marker older than this
+# has no reader behind it (for instance a reload that failed to load the extension).
+HEARTBEAT_STALE_SECONDS = 15.0
+MAX_PID = 2 ** 22   # Linux's highest possible process ID
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class Outcome(NamedTuple):
@@ -128,7 +138,9 @@ class InboxFiles:
         if not found or found.get("id") != msg_id:
             return None
         reason = found.get("reason")
-        return reason[:200] if isinstance(reason, str) and reason else "no reason given"
+        # Printed to the operator's terminal: no control characters or escapes.
+        reason = CONTROL_RE.sub("", reason)[:200] if isinstance(reason, str) else ""
+        return reason or "no reason given"
 
     def ledger_state(self, msg_id: str) -> str | None:
         found = read_own_json(self.path / LEDGER_FILE, LEDGER_MAX_BYTES)
@@ -169,8 +181,10 @@ class InboxFiles:
 
 # --- decisions -------------------------------------------------------------------
 
-def settled(files: Any, msg_id: str) -> Outcome | None:
-    """The outcome the reader has recorded for `msg_id`, or None while none has."""
+def settled(files: Any, msg_id: str, *, ledger: bool = True) -> Outcome | None:
+    """The outcome the reader has recorded for `msg_id`, or None while none has.
+    The ledger is consulted only with `ledger`: while waiting, an outcome is
+    settled by its acknowledgement file alone, so no late file is left over."""
     status = files.ack(msg_id)
     if status in DELIVERED:
         return Outcome("delivered", status)
@@ -179,8 +193,10 @@ def settled(files: Any, msg_id: str) -> Outcome | None:
     reason = files.rejected(msg_id)
     if reason:
         return Outcome("rejected", reason)
+    if not ledger:
+        return None
     state = files.ledger_state(msg_id)
-    if state in DELIVERED:   # the ledger is written before the acknowledgement
+    if state in DELIVERED:   # an acknowledgement that could not be written
         return Outcome("delivered", state)
     if state == "unknown":
         return Outcome("unknown")
@@ -188,20 +204,28 @@ def settled(files: Any, msg_id: str) -> Outcome | None:
 
 
 def await_outcome(files: Any, msg_id: str, timeout: float, *, clock: Callable[[], float],
-                  sleep: Callable[[float], None], interval: float) -> Outcome:
+                  sleep: Callable[[float], None], interval: float,
+                  on_interrupt_withdrawn: Callable[[], None] | None = None) -> Outcome:
     """Wait at most `timeout` for the reader's outcome. Past the bound, withdraw
     an untaken message, or report a taken one without an acknowledgement; never
-    write it again. A settled outcome's files are consumed."""
-    deadline = clock() + timeout
-    while True:
-        found = settled(files, msg_id)
-        if found:
-            files.consume(msg_id)
-            return found
-        remaining = deadline - clock()
-        if remaining <= 0:
-            break
-        sleep(max(0.0, min(interval, remaining)))
+    write it again. A settled outcome's files are consumed. An interrupted wait
+    (Ctrl-C, an error) withdraws the untaken message before it propagates and
+    then calls `on_interrupt_withdrawn`, so nothing is delivered behind the sender's back."""
+    try:
+        deadline = clock() + timeout
+        while True:
+            found = settled(files, msg_id, ledger=False)
+            if found:
+                files.consume(msg_id)
+                return found
+            remaining = deadline - clock()
+            if remaining <= 0:
+                break
+            sleep(max(0.0, min(interval, remaining)))
+    except BaseException:
+        if files.withdraw(msg_id) and on_interrupt_withdrawn:
+            on_interrupt_withdrawn()
+        raise
     if files.withdraw(msg_id):
         return Outcome("withdrawn")
     found = settled(files, msg_id)   # it may have landed as the bound ran out
@@ -244,7 +268,8 @@ def describe(outcome: Outcome) -> str:
     if outcome.status == "delivered":
         return "delivered (started)"
     if outcome.status == "unknown":
-        return "delivery unknown: Pi took it and restarted before acknowledging it; it is never resent"
+        return ("delivery unknown: Pi took it but never showed that it queued it or started a run "
+                "(it may have refused it, or restarted); it is never resent")
     if outcome.status == "rejected":
         return f"rejected ({outcome.detail}); it was not delivered"
     if outcome.status == "withdrawn":
@@ -264,15 +289,48 @@ def _instant(value: Any) -> dt.datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
 
 
+def process_parent(pid: int) -> int | None:
+    """The parent process ID of `pid` from /proc, or None."""
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def descends_from(pid: int, ancestor: int, parent_of: Callable[[int], int | None], depth: int = 32) -> bool:
+    """Whether `ancestor` is `pid` or one of its ancestors."""
+    for _ in range(depth):
+        if pid == ancestor:
+            return True
+        parent = parent_of(pid)
+        if not parent or parent == pid:
+            return False
+        pid = parent
+    return False
+
+
+def marker_age(inbox: str | os.PathLike[str], now: Callable[[], float] = time.time) -> float | None:
+    """Seconds since the reader last refreshed the marker, or None without one."""
+    try:
+        return max(0.0, now() - os.lstat(Path(inbox) / READY_MARKER).st_mtime)
+    except OSError:
+        return None
+
+
 def judge_marker(marker: Any, record: dict, *, alive: Callable[[int], bool],
-                 start_of: Callable[[int], str | None], pid_ns: str | None) -> tuple[str, str | None]:
+                 start_of: Callable[[int], str | None], pid_ns: str | None,
+                 parent_of: Callable[[int], int | None] | None = None,
+                 age: float | None = None) -> tuple[str, str | None]:
     """("ready", None) when the marker counts, else ("stale", why). It counts only
-    for a live process with the recorded start time, the record's Pi session ID
-    when the record has one, written after the session's last launch."""
+    for a live process with the recorded start time that is the session's own
+    process (it descends from the recorded session process when `parent_of` is
+    given), the record's Pi session ID when the record has one, written after
+    the session's last launch and refreshed by its reader within the last
+    HEARTBEAT_STALE_SECONDS (when `age` is given)."""
     if not isinstance(marker, dict) or marker.get("protocol") != PROTOCOL:
         return "stale", "it is not a readiness marker of this protocol"
     pid = marker.get("pid")
-    if type(pid) is not int or pid <= 0:
+    if type(pid) is not int or not 0 < pid <= MAX_PID:
         return "stale", "it names no process"
     if not isinstance(marker.get("start_time"), str) or not marker["start_time"]:
         return "stale", "it carries no process start time"
@@ -282,12 +340,21 @@ def judge_marker(marker: Any, record: dict, *, alive: Callable[[int], bool],
         return "stale", "its process is gone"
     if start_of(pid) != marker["start_time"]:
         return "stale", "its process start time differs (the process ID was reused)"
+    root = record.get("session_pid")
+    if parent_of and type(root) is int and 0 < root <= MAX_PID:
+        recorded = record.get("session_pid_start")
+        if (recorded and start_of(root) != recorded) or not descends_from(pid, root, parent_of):
+            return "stale", ("its process is not the session's own Pi (another Pi started in the "
+                             "session's terminal, perhaps)")
     expected = record.get("pi_session_id")
     if expected and marker.get("pi_session_id") != expected:
         return "stale", "it names another Pi session"
     written, launched = _instant(marker.get("written_at")), _instant(record.get("started_at"))
     if not written or (launched and written.replace(microsecond=0) < launched):
         return "stale", "it predates the session's last launch"
+    if age is not None and age > HEARTBEAT_STALE_SECONDS:
+        return "stale", (f"its reader stopped refreshing it {age:.0f}s ago "
+                         "(Pi may have failed to load the lifecycle extension)")
     return "ready", None
 
 
@@ -306,12 +373,18 @@ def new_message_id(clock: Callable[[], float], token: Callable[[int], str] = sec
     return f"{int(clock() * 1000)}-{token(8)}"
 
 
-def write_message(inbox: str | os.PathLike[str], msg_id: str, text: str) -> Path:
+def write_message(inbox: str | os.PathLike[str], msg_id: str, text: str, *,
+                  wait: float | None = None, now: Callable[[], float] = time.time) -> Path:
     """Write one message owner-only: a fresh temporary file, then a rename, so the
-    reader never sees a partial file. Refuses text over the 64 KiB cap."""
+    reader never sees a partial file. Refuses text over the 64 KiB cap. With
+    `wait`, the sender's bound, the message expires shortly after it, so a sender
+    that dies without withdrawing it never has it delivered late."""
     if not ID_RE.fullmatch(msg_id):
         raise ValueError("invalid message ID")
-    body = json.dumps({"id": msg_id, "text": text, "deliver": "prompt"}).encode("utf-8")
+    message: dict[str, Any] = {"id": msg_id, "text": text, "deliver": "prompt"}
+    if wait is not None:
+        message["expires_at"] = int((now() + wait + EXPIRY_MARGIN_SECONDS) * 1000)
+    body = json.dumps(message, ensure_ascii=False).encode("utf-8")
     if len(body) > MAX_BYTES:
         raise RuntimeError("the message is larger than the Pi inbox's 64 KiB limit; nothing was written or typed")
     inbox = Path(inbox)
