@@ -703,6 +703,126 @@ class ExplicitBlockers(unittest.TestCase):
         self.assertEqual(len(self.queue["items"]), 12 - len(shown), "the rest stays pending, once each")
 
 
+class DispositionAudit(unittest.TestCase):
+    """retain-explicit-blockers TASK-REB-002 (design Decision 5): every cleared row says,
+    in fixed words, whether a verified send carried it and why it left the queue."""
+
+    secret = "token=ghp_" + "Zz9" * 12
+
+    def cleared(self, queue, offset, *items, facts=None):
+        _, gone = passes(queue, offset, *items, facts=facts)
+        for row in gone:
+            self.assertNotIn("ghp_", row["audit_reason"])
+            self.assertNotIn(row.get("reason") or "-", row["audit_reason"], "worker text is no cause")
+        return {row["key"]: row["audit_reason"] for row in gone}
+
+    def test_a_pending_item_that_recovers_was_never_delivered(self):
+        entry, queue = item(reason=f"CI is green {self.secret}"), {}
+        passes(queue, 0, entry)
+        self.assertEqual(self.cleared(queue, 60), {entry["key"]: f"{w.UNSENT}: {w.CAUSES['cleared']}"})
+
+    def test_a_verified_delivery_survives_a_restart_and_the_rotation_of_wakes(self):
+        entry, queue = item(reason=self.secret), {}
+        passes(queue, 0, entry)
+        deliver(queue, queue["items"][:], at(400))
+        queue = w.normalized(json.loads(json.dumps(queue)))
+        queue["deliveries"] = []
+        self.assertEqual(self.cleared(queue, 500), {entry["key"]: f"{w.TOLD}: {w.CAUSES['cleared']}"})
+
+    def test_old_delivered_rows_count_only_a_verified_wake_with_their_key(self):
+        rows = {name: item(mark=name) for name in ("carried", "other", "unverified")}
+        delivered = {row["key"]: {**row, "delivered_at": w.iso(T0), "reminded": False} for row in rows.values()}
+        deliveries = [{"id": "w-0", "keys": [rows["carried"]["key"], "s1|elsewhere"]},
+                      {"id": "w-9", "keys": [rows["unverified"]["key"]], "unverified": True}]
+        reasons = self.cleared({"items": [], "delivered": delivered, "deliveries": deliveries}, 60)
+        self.assertEqual({name: reasons[row["key"]].split(":")[0] for name, row in rows.items()},
+                         {"carried": w.TOLD, "other": w.UNPROVEN, "unverified": w.UNPROVEN})
+
+    def test_failed_and_unverified_sends_never_prove_delivery(self):
+        for landed in (False, True):
+            entry, queue = item(), {}
+            passes(queue, 0, entry)
+            w.begin_send(queue, "w-1", queue["items"], at(400))
+            w.mark_failed(queue, "send-keys failed", at(400), landed)
+            self.assertEqual(self.cleared(queue, 460)[entry["key"]].split(":")[0], w.UNSENT, landed)
+
+    def test_unknown_evidence_waits_then_says_it_expired(self):
+        entry, queue = item(), {}
+        passes(queue, 0, entry)
+        unknown = [fact(state="unknown")]
+        self.assertEqual(self.cleared(queue, 60, facts=unknown), {})
+        self.assertEqual(self.cleared(queue, 60 + POLICY["remind_after"], facts=unknown),
+                         {entry["key"]: f"{w.UNSENT}: {w.CAUSES['unreadable']}"})
+
+    def test_an_overflowed_item_is_not_covered_by_the_wake_that_left_it_out(self):
+        entries, queue = [item(mark=str(n), reason="r" * 300) for n in range(12)], {}
+        passes(queue, 0, *entries)
+        _, shown, _ = w.render("w-1", queue["items"], [])
+        self.assertLess(len(shown), len(entries))
+        deliver(queue, shown, at(400))
+        reasons = self.cleared(queue, 460)
+        told = {row["key"] for row in shown}
+        self.assertEqual({key: reason.split(":")[0] for key, reason in reasons.items()},
+                         {row["key"]: w.TOLD if row["key"] in told else w.UNSENT for row in entries})
+
+    def test_a_pending_reminder_keeps_the_delivery_it_repeats(self):
+        entry, queue = item(), {}
+        passes(queue, 0, entry)
+        deliver(queue, queue["items"][:], at(400))
+        passes(queue, 400 + POLICY["remind_after"], entry)
+        self.assertNotIn("verified_delivery", queue["items"][0], "a reminder is not yet sent")
+        self.assertEqual(self.cleared(queue, 500 + POLICY["remind_after"])[entry["key"]].split(":")[0], w.TOLD)
+
+
+class SignalDispositions(unittest.TestCase):
+    """The causes only an explicit Lead signal gives, on facts built from event lines."""
+    setUp, emit, lead, run_pass = (ExplicitBlockers.setUp, ExplicitBlockers.emit, ExplicitBlockers.lead,
+                                   ExplicitBlockers.run_pass)
+
+    def blocked(self, reason="needs a decision ops@example.com"):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT, reason)
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead())
+
+    def reasons(self, offset, *facts, evidence=None):
+        _, (_, gone) = self.run_pass(SIGNAL_AT + timedelta(seconds=offset), *facts, evidence=evidence)
+        for row in gone:
+            self.assertNotIn("@", row["audit_reason"])
+        return [row["audit_reason"] for row in gone]
+
+    def test_a_later_blocker_replaces_the_pending_one(self):
+        self.blocked()
+        self.emit("s1", "blocked", SIGNAL_AT + timedelta(seconds=70), "second reason")
+        self.assertEqual(self.reasons(140, self.lead()), [f"{w.UNSENT}: {w.CAUSES['replaced']}"])
+
+    def test_the_same_session_done_resolves_it_before_or_after_delivery(self):
+        self.blocked()
+        self.emit("s1", "done", SIGNAL_AT + timedelta(seconds=70), "resolved")
+        self.assertEqual(self.reasons(140, self.lead()), [f"{w.UNSENT}: {w.CAUSES['done']}"])
+        self.setUp()
+        self.blocked()
+        deliver(self.queue, self.queue["items"][:], SIGNAL_AT + timedelta(seconds=200))
+        self.queue = w.normalized(json.loads(json.dumps(self.queue)))
+        self.emit("s1", "done", SIGNAL_AT + timedelta(seconds=210), "resolved")
+        self.assertEqual(self.reasons(300, self.lead()), [f"{w.TOLD}: {w.CAUSES['done']}"])
+
+    def test_a_delivered_blocker_of_an_untracked_session_is_told_not_resolved(self):
+        self.blocked()
+        deliver(self.queue, self.queue["items"][:], SIGNAL_AT + timedelta(seconds=200))
+        self.assertEqual(self.reasons(300, self.lead("s2")), [f"{w.TOLD}: {w.CAUSES['untracked']}"])
+
+    def test_an_upgraded_old_row_claims_no_delivery_of_its_new_key(self):
+        old_key = d.dedupe_key("s1", "blocked", f"{d.iso(SIGNAL_AT)}@{'a' * 40}")
+        told = {"key": old_key, "kind": "blocked", "session": "s1", "bead": "B1", "reason": "x",
+                "delivered_at": d.iso(SIGNAL_AT), "reminded": False, "verified_delivery": True}
+        self.queue = {"items": [], "delivered": {old_key: told},
+                      "deliveries": [{"id": "w-0", "keys": [old_key]}]}
+        self.emit("s1", "blocked", SIGNAL_AT)
+        self.run_pass(SIGNAL_AT + timedelta(seconds=100), self.lead())
+        self.emit("s1", "done", SIGNAL_AT + timedelta(seconds=110))
+        self.assertEqual(self.reasons(200, self.lead()), [f"{w.UNPROVEN}: {w.CAUSES['done']}"])
+
+
 class UnknownEvidence(unittest.TestCase):
     def test_an_item_only_unknown_evidence_keeps_does_not_go_out(self):
         queue = {}
