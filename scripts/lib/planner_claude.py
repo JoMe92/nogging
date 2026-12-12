@@ -376,6 +376,7 @@ class Host:
     env: Mapping[str, str]
     spawn: Callable[[list[str], dict[str, str], str], Any]
     ensure_private_dir: Callable[[str], None]
+    projects_dir: str | None = None                 # where Claude keeps transcripts when `claude auth status` does not say
     now: Callable[[], str] = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     scrub: Callable[[str], str] = lambda s: s
     limits: pp.Limits = field(default_factory=pp.Limits)
@@ -508,8 +509,8 @@ def turn(host: Host, grant_id: str | None, stdin_fd: int, emit: Callable[[dict[s
             return
         try:
             _write_private_json(record_path, {"v": 1, "session": session_uuid(request.chat), "model": request.model,
-                                              "billing": host.billing, "projects_dir": auth.get("projects_dir"),
-                                              "started_at": host.now()})
+                                              "billing": host.billing, "projects_dir": auth.get("projects_dir") or host.projects_dir,
+                                              "cwd": cwd, "started_at": host.now()})
         except OSError:
             raise pp.Refused("unavailable", "the chat's session record cannot be written; nothing was answered") from None
     argv = claude_argv(host.claude, request, billing=host.billing, resume=record is not None)

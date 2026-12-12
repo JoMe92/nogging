@@ -1513,13 +1513,23 @@ so and every turn is refused with `unavailable`.
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits` |
-| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking"}` | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
+| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits`, and `clients` (Pi and Claude Code, each with its own fields, `charges` and `modes`) |
+| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking", "runtime"}` (`runtime` `pi`, the default, or `claude`) | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
 | `POST /api/v1/planner/drafts/<id>/turn/cancel` `{"request"}` | `202 {"cancelled": true}`; `404 no_turn` when no turn of this owner with that request runs |
 
 The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
 `server/planner/chat.js` and `chat-route.js`, `web/planner-chat.js`, `web/views/planner-chat-panel.js`,
 and on the host `scripts/lib/planner_pi.py` with its readers `scripts/lib/planner_pi_readers.ts`.
+
+**Claude Code as the client.** When the host sets `console.planner_claude` (`nogg planner`, TASK-NCW-012),
+the chat offers Claude Code as a second client beside Pi. The panel shows each client; an unavailable one
+stays disabled with its reason (signed out, too old, another provider, no model) and Pi keeps working.
+Claude Code planning has no tool at all: it sees only what the owner writes, and the panel names the modes
+it does not offer and why. A chat stays with the client and model it started with; switching is a fork,
+which first answers `409 consent_required` with a preview of the new client and model, how many turns and
+bytes of quoted transcript go to it and what a turn may cost; the fork happens only when the owner repeats
+its `consent` value. A deleted Claude chat removes its session record, its transcript in Claude Code's
+projects directory and its working directory; a link is never followed.
 
 ### Guided questions
 
@@ -1595,7 +1605,7 @@ over) and replaces whole files atomically.
 | `GET …/drafts/<id>/conversation` (`?before=<seq>`) | `{"reset": true, "chat", "turns", "more_before"}` |
 | `GET …/drafts/<id>/conversation?since=<cursor>` | `{"reset": false, "chat", "turns"}` changed since, or a snapshot |
 | `POST …/drafts/<id>/resolve` `{"request", "revision"}` | the snapshot; `409 stale_version`, `409 nothing_unresolved` |
-| `POST …/drafts/<id>/fork` `{"seq", "revision", "request_id", "title"}` | `201 {"draft", "forked_from"}`; a repeat answers `200` |
+| `POST …/drafts/<id>/fork` `{"seq", "revision", "request_id", "title", "client", "consent"}` | `201 {"draft", "forked_from"}`; a repeat answers `200`; a `client` `{"runtime", "provider", "model"}` other than the chat's answers `409 consent_required` with `{"preview": {"from", "to", "transfer", "charges", "notes", "consent"}}` until `consent` repeats it, `409 model_unavailable`, `503 unavailable` |
 | `GET …/drafts/<id>/export` | the chat as an attachment `planner-chat-<id>.json` |
 | `GET …/drafts/<id>/deletion` | `{"preview": {…, "confirm"}}` |
 | `POST …/drafts/<id>/delete` `{"confirm"}` | `{"deleted", "formal_records_kept"}`; `409 preview_stale` |

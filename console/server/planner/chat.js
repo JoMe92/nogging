@@ -23,6 +23,19 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 export const THINKING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+/** The planning clients (TASK-NCW-012): Pi, and Claude Code when the host offers it. */
+export const RUNTIMES = Object.freeze(['pi', 'claude']);
+
+/**
+ * The capabilities of one client from `nogg planner capabilities`: its entry in `clients`, or for
+ * Pi the top-level fields of a nogg that lists no clients. Unknown clients are null.
+ */
+export function clientOf(caps, runtime = 'pi') {
+  if (!RUNTIMES.includes(runtime)) return null;
+  const listed = Array.isArray(caps?.clients) ? caps.clients.find((c) => c?.runtime === runtime) : null;
+  if (listed) return listed;
+  return runtime === 'pi' && caps && !Array.isArray(caps.clients) ? caps : null;
+}
 /** The fields of each event type that reach the browser. */
 export const ALLOWED_FIELDS = Object.freeze({
   started: ['request', 'model', 'thinking'],
@@ -53,7 +66,8 @@ export function browserEvent(event) {
 
 /** The turn fields of a request body, checked; the model must be one the host offers. */
 export function turnFields(body, offered) {
-  const { request, message, provider, model, thinking } = body ?? {};
+  const { request, message, provider, model, thinking, runtime = 'pi' } = body ?? {};
+  if (!RUNTIMES.includes(runtime)) throw new ChatRefused(400, 'bad_request', `a client is one of ${RUNTIMES.join(', ')}`);
   if (typeof request !== 'string' || !REQUEST_ID.test(request)) throw new ChatRefused(400, 'bad_request', 'a request id is 8 to 64 letters, digits, - or _');
   if (typeof message !== 'string' || !message.trim()) throw new ChatRefused(400, 'bad_request', 'a message is non-empty text');
   if (Buffer.byteLength(message, 'utf8') > MESSAGE_MAX_BYTES) throw new ChatRefused(413, 'too_large', `a message is at most ${MESSAGE_MAX_BYTES} bytes`);
@@ -64,7 +78,7 @@ export function turnFields(body, offered) {
   if (!offered.some((row) => row.provider === provider && row.model === model)) {
     throw new ChatRefused(409, 'model_unavailable', 'that model is not offered for planning on this host');
   }
-  return { request, message, provider, model, thinking };
+  return { request, message, provider, model, thinking, runtime };
 }
 
 /**
@@ -96,8 +110,9 @@ export function createChatTurns({ nogg, stateDir, now = Date.now, grants = { wri
     const digest = createHash('sha256').update(fields.message, 'utf8').digest('hex');
     const grant = grants.write(stateDir, {
       action: GRANT_ACTION, ticket: null, actionId: fields.request, sessionHash,
+      // A Pi turn's grant stays as it was; another client is named, and nogg hands the turn to it.
       params: { chat, request: fields.request, provider: fields.provider, model: fields.model,
-        thinking: fields.thinking, message_sha256: digest },
+        thinking: fields.thinking, message_sha256: digest, ...(fields.runtime && fields.runtime !== 'pi' ? { runtime: fields.runtime } : {}) },
     }, { now });
     const turn = { owner, request: fields.request, handle: null, ended: false };
     active.set(chat, turn);

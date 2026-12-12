@@ -9358,6 +9358,7 @@ def console_planner_claude_host(module, pi_host):
         claim=pi_host.claim, root=pi_host.root, state_dir=str(Path(pi_host.sessions_dir).parent / "planner-claude"),
         work_base=os.path.join(os.path.abspath(cache), "nogging-planner-claude", digest), env=dict(os.environ),
         spawn=spawn, ensure_private_dir=pi_host.ensure_private_dir, scrub=pi_host.scrub,
+        projects_dir=os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects"),
         handle_sigterm=True, limits=pi_host.limits)
 def planner_seconds(console, key, default):
     """A planning-turn limit from the `console` block: whole seconds from 1 to 3600, else the default."""
