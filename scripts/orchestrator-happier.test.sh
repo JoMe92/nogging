@@ -250,6 +250,9 @@ root="$(cd "$root" && pwd -P)"
 name="nogg-orchestrator-flow"; unit="$name.service"
 printf '[Service]\nExecStart=%s/scripts/nogg orchestrator run\n' "$root" >"$root/systemd/$unit"
 printf '[projects."%s"]\ntrust_level = "trusted"\n' "$root" >"$CODEX_HOME/config.toml"
+# The operator's prepared user-global files (Codex trust, Happier account); no flow may change them.
+global_hashes() { (cd "$home" && find . -type f -not -path './.codex/sessions/*' -print0 | sort -z | xargs -0 sha256sum); }
+globals_before="$(global_hashes)"
 export NOGGING_ROOT="$root" TMUX_STUB_DIR="$work/tmux" SYSTEMCTL_STATE_DIR="$work/sysd"
 mkdir -p "$TMUX_STUB_DIR" "$SYSTEMCTL_STATE_DIR" "$HAPPIER_STUB_DIR"
 stub="${HAPPIER_STUB_DIR:?}"
@@ -490,5 +493,9 @@ unset TMUX_STUB_STUBBORN
 "$nogg" orchestrator stop >"$out" 2>&1 || { bad "detached: the reconciled stop refused"; cat "$out"; }
 [[ ! -f "$evidence" ]] && ok "detached: once the process is gone the repeat stop is verified" || bad "detached: evidence kept"
 wait_for 10 ended detached || bad "detached: the supervisor never exited"
+
+[[ "$(global_hashes)" == "$globals_before" ]] \
+  && ok "every user-global Codex and Happier file hash is unchanged after the whole flow" \
+  || { bad "user-global files changed"; diff <(echo "$globals_before") <(global_hashes); }
 
 exit "$fail"
