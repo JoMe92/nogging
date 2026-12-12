@@ -80,18 +80,36 @@ if [[ -n "$d" ]]; then
 fi
 [[ "${1:-}" == "--user" ]] && shift || true
 sub="${1:-}"; unit="${2:-}"
+if [[ -n "${SYSTEMCTL_FAIL:-}" && "$sub" == "$SYSTEMCTL_FAIL" ]]; then
+  echo "Job for $unit failed because the control process exited with error code." >&2
+  exit 1
+fi
 case "$sub" in
   is-enabled) cat "${d}/enabled" 2>/dev/null || { echo "not-found"; exit 1; } ;;
   is-active)  cat "${d}/active"  2>/dev/null || { echo "inactive"; exit 3; } ;;
   stop|disable)
     [[ -n "$d" ]] && { echo "disabled" >"${d}/enabled"; echo "inactive" >"${d}/active"; } ;;
+  enable)
+    [[ -n "$d" ]] && echo "enabled" >"${d}/enabled" ;;
   start)
+    if [[ -n "${SYSTEMCTL_HOLD_START:-}" ]]; then   # hold until the test releases it
+      touch "$d/start-entered"
+      for _ in $(seq 1 200); do [[ -f "$d/start-release" ]] && break; sleep 0.05; done
+    fi
     [[ -n "$d" ]] && { echo "enabled" >"${d}/enabled"; echo "active" >"${d}/active"; } ;;
   restart)
     [[ -n "$d" ]] && { echo "enabled" >"${d}/enabled"; echo "active" >"${d}/active"; } ;;
   *) : ;;
 esac
 STUB
+
+# Codex and Happier must never run during a start: their stubs only record a call.
+for runtime in codex happier; do
+  cat >"$work/bin/$runtime" <<STUB
+#!/usr/bin/env bash
+printf '$runtime %s\\n' "\$*" >>"\${RUNTIME_CALLS:?}"
+STUB
+done
 
 cat >"$work/bin/loginctl" <<'STUB'
 #!/usr/bin/env bash
@@ -100,6 +118,7 @@ STUB
 
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
+export RUNTIME_CALLS="$work/runtime-calls.log"
 
 # make_root <dir> — a minimal Nogging checkout with a low poll interval
 make_root() {
@@ -267,6 +286,224 @@ assert stop_pos != -1 and start_pos != -1 and stop_pos < start_pos, f"expected s
 [[ "$(record "$root/.nogging/state/sessions/$name.json" exit_reason)" == "restarted by operator" ]] \
   && echo "ok   - restart: session record exit_reason is 'restarted by operator'" \
   || { echo "FAIL - restart: record exit_reason is $(record "$root/.nogging/state/sessions/$name.json" exit_reason)"; fail=1; }
+unset NOGGING_ROOT
+
+# ===========================================================================
+# start: selection, preflight and service (dual-runtime-orchestrator TASK-DRO-002)
+# A temporary HOME holds every user-global file; its hashes must never change.
+# ===========================================================================
+home="$work/home"; mkdir -p "$home"
+export HOME="$home" CODEX_HOME="$home/.codex"
+unset HAPPIER_HOME_DIR XDG_CONFIG_HOME
+mkdir -p "$CODEX_HOME" "$home/.happier/servers/local"
+: >"$CODEX_HOME/auth.json"
+printf '{"activeServerId": "local"}\n' >"$home/.happier/settings.json"
+printf 'redacted\n' >"$home/.happier/servers/local/access.key"
+global_hashes() { (cd "$home" && find . -type f -print0 | sort -z | xargs -0 sha256sum); }
+# baseline / globals_kept <label>: the hashes after the operator's preparation, then compared
+baseline() { hashes_before="$(global_hashes)"; }
+globals_kept() {
+  if [[ "$(global_hashes)" == "$hashes_before" ]]; then echo "ok   - $1: every user-global file hash is unchanged"
+  else echo "FAIL - $1: user-global files changed"; diff <(echo "$hashes_before") <(global_hashes); fail=1; fi
+}
+# trust_codex <repo> — the operator's own prior preparation, written by the test
+trust_codex() { printf '[projects."%s"]\ntrust_level = "trusted"\n' "$1" >"$CODEX_HOME/config.toml"; }
+state_of() { python3 -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+print(s["version"], (s["selection"] or {}).get("agent"), (s["selection"] or {}).get("control"),
+      ",".join(sorted(s["checkpoints"])))' "$1"; }
+# start_root <name> — a fresh checkout with its rendered unit and empty service state
+start_root() {
+  root="$work/$1"; make_root "$root"; root="$(cd "$root" && pwd -P)"
+  mkdir -p "$root/systemd"
+  printf '[Service]\nExecStart=%s/scripts/nogg orchestrator run\n' "$root" >"$root/systemd/nogg-orchestrator-$1.service"
+  export NOGGING_ROOT="$root"
+  export TMUX_STUB_DIR="$work/$1-tmux"; mkdir -p "$TMUX_STUB_DIR"
+  export SYSTEMCTL_STATE_DIR="$work/$1-sysd"; mkdir -p "$SYSTEMCTL_STATE_DIR"
+  export CLAUDE_LOG="$work/$1-claude.log"; : >"$CLAUDE_LOG"
+  state="$root/.nogging/state/orchestrator.json"
+  unit="nogg-orchestrator-$1.service"
+}
+: >"$RUNTIME_CALLS"
+
+# --- Legacy installation starts Claude --------------------------------------
+start_root legacy; baseline
+"$nogg" orchestrator start >"$out" 2>&1 || { echo "FAIL - legacy start: errored"; cat "$out"; fail=1; }
+check "legacy start: starts Claude/native" "started claude/native ($unit)"
+[[ "$(state_of "$state")" == "1 claude native claude/native,codex/happier,codex/native" ]] \
+  && echo "ok   - legacy start: records version-1 Claude/native with one slot per selection" \
+  || { echo "FAIL - legacy start: state is $(state_of "$state" 2>&1)"; fail=1; }
+grep -qxF -- "--user enable $root/systemd/$unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
+  && grep -qxF -- "--user daemon-reload" "$SYSTEMCTL_STATE_DIR/calls.log" \
+  && grep -qxF -- "--user start $unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
+  && echo "ok   - legacy start: installs the rendered unit, reloads and starts it" \
+  || { echo "FAIL - legacy start: systemctl calls"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+[[ ! -s "$CLAUDE_LOG" ]] && ! grep -q '^new-session' "$TMUX_STUB_DIR/calls.log" 2>/dev/null \
+  && echo "ok   - legacy start: spawns no agent itself (the service runs it)" \
+  || { echo "FAIL - legacy start: an agent or tmux session was started directly"; fail=1; }
+check "legacy start: names lingering without enabling it" "loginctl enable-linger"
+refute "legacy start: never runs loginctl enable-linger" "Linger=yes"
+calls_before="$(wc -l <"$SYSTEMCTL_STATE_DIR/calls.log")"
+"$nogg" orchestrator start --agent claude >"$out" 2>&1 || { echo "FAIL - repeat start errored"; cat "$out"; fail=1; }
+check "repeat start: the same healthy selection is idempotent" "already running"
+! tail -n +"$((calls_before + 1))" "$SYSTEMCTL_STATE_DIR/calls.log" | grep -qE ' (enable|start|daemon-reload)' \
+  && echo "ok   - repeat start: no further enable or start" \
+  || { echo "FAIL - repeat start: changed the service"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+"$nogg" orchestrator status >"$out" 2>&1
+check "status: shows the saved selection" "selection: claude/native"
+globals_kept "legacy start"
+
+# --- Unprepared repository is refused before Happier can auto-trust it ------
+start_root unprepared
+printf '[projects."%s"]\ntrust_level = "trusted"\n' "$(dirname "$root")" >"$CODEX_HOME/config.toml"
+baseline
+for control in happier native; do
+  "$nogg" orchestrator start --agent codex --control "$control" >"$out" 2>&1 \
+    && { echo "FAIL - unprepared $control: start succeeded"; cat "$out"; fail=1; } \
+    || echo "ok   - unprepared $control: start is refused"
+  check "unprepared $control: a trusted parent is not trust" "is ancestor-only"
+  check "unprepared $control: names the operator's own preparation" "run \`codex\` in $root"
+done
+globals_kept "unprepared"
+rm "$CODEX_HOME/config.toml"; baseline
+"$nogg" orchestrator start --agent codex >"$out" 2>&1 && { echo "FAIL - no Codex config: started"; fail=1; }
+globals_kept "no Codex configuration"
+check "unprepared: missing Codex configuration is not trust" "Codex trust for $root is missing"
+[[ ! -s "$RUNTIME_CALLS" ]] \
+  && echo "ok   - unprepared: neither codex nor happier was run" \
+  || { echo "FAIL - unprepared: a runtime ran"; cat "$RUNTIME_CALLS"; fail=1; }
+[[ ! -e "$state" ]] && ! grep -qE ' (enable|daemon-reload|start)( |$)' "$SYSTEMCTL_STATE_DIR/calls.log" 2>/dev/null \
+  && echo "ok   - unprepared: no selection recorded and the service untouched" \
+  || { echo "FAIL - unprepared: state or service changed"; fail=1; }
+
+# --- Unsupported remote control refuses before mutation --------------------
+start_root unsupported
+trust_codex "$root"; baseline
+"$nogg" orchestrator start --agent codex --control native >"$out" 2>&1 \
+  && { echo "FAIL - unsupported: a prepared Codex/native started in this version"; fail=1; }
+check "unsupported: a prepared Codex is refused until its supervisor exists" "cannot launch a codex/native orchestrator yet"
+"$nogg" orchestrator start --agent claude --control happier >"$out" 2>&1 \
+  && { echo "FAIL - unsupported: Claude/happier started"; fail=1; }
+check "unsupported: Claude/happier is refused" "claude/happier is not a supported orchestrator selection"
+# A PATH without any `happier`, the stub's included.
+no_happier_path=""
+IFS=: read -r -a path_dirs <<<"$PATH"
+for dir in "${path_dirs[@]}"; do
+  [[ "$dir" == "$work/bin" || ! -x "$dir/happier" ]] && no_happier_path="${no_happier_path:+$no_happier_path:}$dir"
+done
+mv "$work/bin/happier" "$work/happier.off"
+PATH="$no_happier_path" "$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 \
+  && { echo "FAIL - unsupported: Codex/happier without happier started"; fail=1; }
+check "unsupported: names the missing Happier CLI" "the \`happier\` CLI is not on PATH"
+mv "$work/happier.off" "$work/bin/happier"
+mv "$home/.happier/servers/local/access.key" "$work/access.key.off"
+"$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 \
+  && { echo "FAIL - unsupported: signed-out Happier started"; fail=1; }
+check "unsupported: names the missing Happier sign-in" "happier auth login"
+mv "$work/access.key.off" "$home/.happier/servers/local/access.key"
+[[ ! -e "$state" ]] && ! grep -qE ' (enable|daemon-reload|start)( |$)' "$SYSTEMCTL_STATE_DIR/calls.log" 2>/dev/null \
+  && echo "ok   - unsupported: no selection recorded and the service untouched" \
+  || { echo "FAIL - unsupported: state written"; fail=1; }
+globals_kept "unsupported"
+
+# --- A live Claude orchestrator cannot be replaced implicitly --------------
+start_root live
+trust_codex "$root"; baseline
+"$nogg" orchestrator start >/dev/null 2>&1 || { echo "FAIL - live: Claude start errored"; fail=1; }
+mkdir -p "$root/.nogging/state/sessions"
+touch "$TMUX_STUB_DIR/sess-nogg-orchestrator-live"
+printf '{"name":"nogg-orchestrator-live","role":"orchestrator","agent":"claude","state":"running"}\n' \
+  >"$root/.nogging/state/sessions/nogg-orchestrator-live.json"
+state_bytes="$(sha256sum <"$state")"; record_bytes="$(sha256sum <"$root/.nogging/state/sessions/nogg-orchestrator-live.json")"
+calls_before="$(wc -l <"$SYSTEMCTL_STATE_DIR/calls.log")"
+"$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 \
+  && { echo "FAIL - live: Codex replaced a live Claude"; cat "$out"; fail=1; } \
+  || echo "ok   - live: requesting Codex while Claude is live is refused"
+check "live: names the live runtime" "runs a claude orchestrator"
+check "live: gives stop guidance" "scripts/nogg orchestrator stop"
+[[ "$(sha256sum <"$state")" == "$state_bytes" \
+   && "$(sha256sum <"$root/.nogging/state/sessions/nogg-orchestrator-live.json")" == "$record_bytes" \
+   && -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-live" \
+   && "$(wc -l <"$SYSTEMCTL_STATE_DIR/calls.log")" -le "$((calls_before + 2))" ]] \
+  && ! tail -n +"$((calls_before + 1))" "$SYSTEMCTL_STATE_DIR/calls.log" | grep -qE ' (enable|start|stop|disable|daemon-reload)' \
+  && echo "ok   - live: no selection, checkpoint, record, process or service changed" \
+  || { echo "FAIL - live: something changed"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+globals_kept "live"
+
+# --- Corrupt or unknown-version state is preserved and refused -------------
+start_root corrupt
+mkdir -p "$(dirname "$state")"
+for text in '{"version": 1, "selection": ' '{"version": 9, "selection": null, "checkpoints": {}}'; do
+  printf '%s' "$text" >"$state"
+  "$nogg" orchestrator start >"$out" 2>&1 && { echo "FAIL - corrupt: start succeeded"; fail=1; }
+  check "corrupt: start names the kept state" "left untouched"
+  [[ "$(cat "$state")" == "$text" ]] && echo "ok   - corrupt: the state file is kept byte for byte" \
+    || { echo "FAIL - corrupt: state rewritten"; fail=1; }
+  "$nogg" orchestrator run >"$out" 2>&1 && { echo "FAIL - corrupt: run succeeded"; fail=1; }
+  check "corrupt: run refuses rather than guess Claude" "left untouched"
+done
+check "corrupt: an unknown version points to its Nogging version" "another Nogging version"
+[[ ! -f "$root/.nogging/locks/orchestrator.lock" ]] && ! grep -q '^new-session' "$TMUX_STUB_DIR/calls.log" 2>/dev/null \
+  && echo "ok   - corrupt: run took no lock and created no session" \
+  || { echo "FAIL - corrupt: run had side effects"; fail=1; }
+
+# --- An untrusted Claude workspace refuses run before the lock -------------
+start_root untrusted
+printf '{"projects": {"%s": {"hasTrustDialogAccepted": false}}}\n' "$root" >"$home/.claude.json"
+baseline
+"$nogg" orchestrator run >"$out" 2>&1 && { echo "FAIL - untrusted: run succeeded"; fail=1; }
+check "untrusted: run names the Claude trust dialog" "not a trusted Claude workspace"
+[[ ! -f "$root/.nogging/locks/orchestrator.lock" ]] && ! grep -q '^new-session' "$TMUX_STUB_DIR/calls.log" 2>/dev/null \
+  && echo "ok   - untrusted: refused before any lock or session" \
+  || { echo "FAIL - untrusted: run had side effects"; fail=1; }
+"$nogg" orchestrator start >"$out" 2>&1 && { echo "FAIL - untrusted: start succeeded"; fail=1; }
+[[ ! -e "$state" ]] && echo "ok   - untrusted: start records nothing" || { echo "FAIL - untrusted: state written"; fail=1; }
+globals_kept "untrusted"
+rm "$home/.claude.json"
+
+# --- A failing systemctl fails with a remedy --------------------------------
+start_root failing; baseline
+SYSTEMCTL_FAIL=start "$nogg" orchestrator start >"$out" 2>&1 \
+  && { echo "FAIL - failing systemctl: start succeeded"; fail=1; } \
+  || echo "ok   - failing systemctl: start fails nonzero"
+check "failing systemctl: names the failed step" "\`systemctl --user start $unit\` failed"
+check "failing systemctl: names the remedy" "run \`scripts/nogg orchestrator start\` again"
+[[ ! -s "$CLAUDE_LOG" ]] && echo "ok   - failing systemctl: no agent was started" || { echo "FAIL - failing systemctl: an agent ran"; fail=1; }
+
+# --- Two concurrent starts: one starts, one refuses -------------------------
+start_root concurrent
+( set +e; SYSTEMCTL_HOLD_START=1 "$nogg" orchestrator start >"$work/first.out" 2>&1; echo "$?" >"$work/first.rc" ) &
+for _ in $(seq 1 100); do [[ -f "$SYSTEMCTL_STATE_DIR/start-entered" ]] && break; sleep 0.1; done
+"$nogg" orchestrator start >"$out" 2>&1 \
+  && { echo "FAIL - concurrent: the second start succeeded"; cat "$out"; fail=1; } \
+  || echo "ok   - concurrent: the second start refuses"
+check "concurrent: names the start in progress" "another \`orchestrator start\` is running"
+globals_kept "failing systemctl and concurrent starts"
+touch "$SYSTEMCTL_STATE_DIR/start-release"
+for _ in $(seq 1 100); do [[ -f "$work/first.rc" ]] && break; sleep 0.1; done
+[[ "$(cat "$work/first.rc" 2>/dev/null)" == "0" ]] && grep -qF "started claude/native" "$work/first.out" \
+  && echo "ok   - concurrent: the first start completes" \
+  || { echo "FAIL - concurrent: first start rc $(cat "$work/first.rc" 2>/dev/null)"; cat "$work/first.out"; fail=1; }
+[[ "$(grep -c -- '--user start ' "$SYSTEMCTL_STATE_DIR/calls.log")" == "1" ]] \
+  && echo "ok   - concurrent: the service was started once" \
+  || { echo "FAIL - concurrent: start calls"; cat "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+
+# --- Lifecycle from a linked checkout targets the main checkout -------------
+start_root linkmain
+linked="$work/linkmain-worktree"
+git -C "$root" worktree add -q -b chore/linked "$linked"
+NOGGING_ROOT="$linked" "$nogg" orchestrator start >"$out" 2>&1 \
+  || { echo "FAIL - linked start: errored"; cat "$out"; fail=1; }
+[[ -f "$state" && ! -e "$linked/.nogging/state/orchestrator.json" ]] \
+  && grep -qxF -- "--user start $unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
+  && echo "ok   - linked start: records and starts the main checkout's orchestrator" \
+  || { echo "FAIL - linked start: wrong target"; cat "$out" "$SYSTEMCTL_STATE_DIR/calls.log"; fail=1; }
+NOGGING_ROOT="$linked" "$nogg" orchestrator run >"$out" 2>&1 && { echo "FAIL - linked run: ran"; fail=1; }
+check "linked run: still refused" "main checkout"
+
+[[ ! -s "$RUNTIME_CALLS" ]] && echo "ok   - start: codex and happier were never run" \
+  || { echo "FAIL - start: a runtime ran"; cat "$RUNTIME_CALLS"; fail=1; }
 unset NOGGING_ROOT
 
 if [[ $fail -ne 0 ]]; then echo "orchestrator checks failed" >&2; exit 1; fi

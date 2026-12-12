@@ -1194,6 +1194,30 @@ after you have verified it is stale.
 
 **Used by.** The systemd unit, not you.
 
+### orchestrator start
+
+Record which runtime the service supervises and start it: install or re-enable the
+rendered unit, reload the user units and start it. With no option the saved selection
+is kept, and with none saved it is Claude/native. `--agent codex` without `--control`
+means Happier unless the saved Codex selection is native; changing the agent resolves
+that agent's own control. The selection lives in `.nogging/state/orchestrator.json` of
+the main checkout, also when you run the command from a linked worktree. Repeating a
+start of the running selection changes nothing.
+
+It refuses before anything changes when the runtime, its sign-in or Happier is missing,
+the pair is unsupported (Claude/happier), the exact repository and its hooks are not
+trusted by the runtime you prepared yourself, the state file is corrupt or of another
+version, or another orchestrator may still be live (stop it first). It never logs in,
+trusts a folder, enables lingering or writes a user-global file. This version launches
+Claude/native only; Codex selections are checked and refused until the Codex
+supervisor is installed.
+
+```bash
+./scripts/nogg orchestrator start [--agent claude|codex] [--control native|happier]
+```
+
+**Used by.** The operator.
+
 ### orchestrator status
 
 Show the unit's state, whether user lingering is on, the lock holder and the
