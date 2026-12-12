@@ -158,6 +158,12 @@ cfg["tier_overrides"] = {"routine": {"pi": {"providers": ["openai", "zai"],
 json.dump(cfg, open(sys.argv[1], "w"))' "$r/.nogging/config.json"
 if models "$r" check >"$out" 2>&1; then ok "Any provider can be added by a row: models check accepts it"
 else bad "Any provider can be added by a row: refused by models check"; fi
+# A row the table lacks has no table value to name: its model and effort read `(project)`.
+if models "$r" --agent pi --tier routine >"$out" 2>&1 \
+   && grep -qx "routine   pi           provider=openai model=gpt-6 (project) effort=low (project)" "$out" \
+   && ! grep -q "None" "$out"; then
+  ok "a project row for a provider without a table row shows (project), not table None"
+else bad "a project row for a provider without a table row: display"; cat "$out"; fi
 
 # `nogg models --agent pi` names the order, the rows and the provider a launch would use now.
 mkdir -p "$work/stub"

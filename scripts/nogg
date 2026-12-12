@@ -4940,7 +4940,8 @@ def models_cmd(action, agent, tier, as_json, path=None):
     for e in entries:
         effort = f" effort={e['effort']}" if e["effort"] else ""
         if e["effort_source"] == "project":
-            effort += f" (project; table {e['table_effort']})"
+            # A project row for a provider the table has no row for has no table effort.
+            effort += f" (project; table {e['table_effort']})" if e["table_effort"] else " (project)"
         model = e["model"]
         if e["model_source"] == "project":
             model += f" (project; table {e['table_model']})" if e["table_model"] else " (project)"
