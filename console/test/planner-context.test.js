@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  LIMITS, Unsupported, checkName, cleanText, contentText, extract, pdfText, stripJpeg, stripPng,
+  DICT_WINDOW, LIMITS, Unsupported, checkName, cleanText, contentText, extract, pdfText, stripJpeg, stripPng,
 } from '../server/planner/extract.js';
 import {
   ATTACHMENTS_HEAD, LIMITS as LIMITS_CTX, UPLOAD_TTL_MS, createContext,
@@ -110,6 +110,25 @@ test('a JPEG keeps its frame and scan but loses Exif, comments and other APPn se
   assert.ok(result.stripped > 0);
 });
 
+test('a progressive JPEG loses metadata between its scans too; nothing after EOI is kept', () => {
+  const seg = (marker, data) => Buffer.concat([Buffer.from([0xff, marker, 0, data.length + 2]), data]);
+  const base = jpeg();
+  const firstScanEnd = base.length - 2; // before EOI
+  const progressive = Buffer.concat([
+    base.subarray(0, firstScanEnd),
+    Buffer.from([0x01, 0xff, 0x00, 0xff, 0xd0, 0x02]), // stuffed byte and a restart stay scan data
+    seg(0xe1, Buffer.from('Exif\0\0GPS hidden between scans')), seg(0xfe, Buffer.from('second comment')),
+    seg(0xc4, Buffer.alloc(20, 2)), seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])), Buffer.from([0x77, 0x88]),
+    Buffer.from([0xff, 0xd9]), Buffer.from('trailing Owner Name'),
+  ]);
+  const out = stripJpeg(progressive);
+  const text = out.bytes.toString('latin1');
+  assert.ok(!text.includes('hidden between') && !text.includes('second comment') && !text.includes('Owner Name'));
+  assert.ok(out.bytes.includes(Buffer.from([0x01, 0xff, 0x00, 0xff, 0xd0, 0x02])));
+  assert.deepEqual([...out.bytes.subarray(-4)], [0x77, 0x88, 0xff, 0xd9]);
+  assert.throws(() => stripJpeg(progressive.subarray(0, firstScanEnd + 30)), refusal('image_invalid'));
+});
+
 // ---- small: PDFs are read as inert text -------------------------------------------------------
 
 test('the text of a PDF is read from its content streams, compressed or not', () => {
@@ -136,6 +155,20 @@ test('a PDF that inflates beyond its ceiling is refused', () => {
   const bomb = deflateSync(Buffer.alloc(LIMITS.pdfInflateBytes + 1024, 0x20));
   const doc = Buffer.concat([Buffer.from(`%PDF-1.4\n1 0 obj << /Length ${bomb.length} /Filter /FlateDecode >> stream\n`), bomb, Buffer.from('\nendstream endobj\n')]);
   assert.throws(() => pdfText(doc), refusal('too_large'));
+});
+
+test('a PDF of thousands of streams costs time in its size, not its size times its streams', () => {
+  // The review's case: 4.8 MB of 3,900 empty stream pairs, which once held the event loop for 21.8 s.
+  const parts = ['%PDF-1.4\n'];
+  for (let i = 0; i < 3900; i += 1) parts.push(' '.repeat(1200), 'stream\nendstream\n');
+  const doc = Buffer.from(parts.join(''), 'latin1');
+  const started = process.hrtime.bigint();
+  pdfText(doc);
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(ms < 2000, `took ${ms} ms`);
+  // A dictionary is read from the window before its stream, not from the start of the file.
+  const far = Buffer.from(`%PDF-1.4\n1 0 obj << /Subtype /Image >>${' '.repeat(DICT_WINDOW)}stream\nBT (seen) Tj ET\nendstream\n`, 'latin1');
+  assert.equal(pdfText(far).text, 'seen');
 });
 
 // ---- small: isolation -------------------------------------------------------------------------
@@ -231,6 +264,25 @@ test('a draft holds 10 attachments: the 10th is taken, the 11th refused', () => 
   for (let i = 0; i < 9; i += 1) upload(context, chat, `n${i}.md`, Buffer.from(`note ${i}`));
   assert.ok(upload(context, chat, 'n9.md', Buffer.from('note 9')));
   assert.throws(() => upload(context, chat, 'n10.md', Buffer.from('note 10')), { code: 'attachment_limit' });
+});
+
+test('a sweep removes every owner\'s abandoned uploads without their drafts being opened', async () => {
+  const { sweepUploads } = await import('../server/routes/planner.js');
+  const env = setup();
+  const { context, drafts, chat, clock, dir } = env;
+  const other = drafts.create(OTHER, { title: 'Elsewhere' }).id;
+  for (const [owner, id] of [[OWNER, chat], [OTHER, other]]) {
+    context.start(owner, id, { name: 'n.md', size: 4, sha256: sha(Buffer.from('note')), request: `sweep-${owner.slice(0, 4)}` });
+  }
+  assert.equal(context.sweep(), 0); // not yet expired
+  clock.now += UPLOAD_TTL_MS;
+  assert.equal(sweepUploads({ stateDir: env.stateDir, root: env.root, now: () => clock.now }), 2);
+  assert.deepEqual(readdirSync(join(dir, 'uploads')), []);
+  assert.deepEqual(readdirSync(join(env.stateDir, 'planner', 'owners', OTHER, 'chats', other, 'uploads')), []);
+  // A Console that never used the planner gets no planner state from the sweep.
+  const empty = scratch();
+  assert.equal(sweepUploads({ stateDir: empty, root: empty }), 0);
+  assert.deepEqual(readdirSync(empty), []);
 });
 
 test('an upload expires: its bytes go, and a late chunk is told to start again', () => {

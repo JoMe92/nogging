@@ -25,10 +25,12 @@
 //   …/drafts/<id>/conversation, resolve, fork, export, deletion, delete and …/retention:
 //   the conversation and its lifetime (TASK-NCW-009, planner/conversation-route.js)
 //   …/drafts/<id>/context…: attached files and project references (TASK-NCW-010, planner/context-route.js)
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
 import { secretsFor } from './actions.js';
-import { OPAQUE_ID, PlannerUnavailable, openPlannerState } from '../planner/store.js';
+import { OPAQUE_ID, PLANNER_DIR, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
 import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
@@ -92,6 +94,25 @@ function bodyOf(ctx) {
   }
 }
 
+/** How often expired uploads are looked for across every owner. */
+export const UPLOAD_SWEEP_MS = 5 * 60 * 1000;
+
+/**
+ * Remove every owner's expired uploads. Planner state that does not exist yet is not created;
+ * a failure is left for the next sweep. @returns {number} the uploads removed
+ */
+export function sweepUploads(deps) {
+  if (!existsSync(join(deps.stateDir, PLANNER_DIR))) return 0;
+  try {
+    const ctx = { deps };
+    const state = openPlannerState({ stateDir: deps.stateDir, root: deps.root });
+    const drafts = createDrafts(state, { now: deps.now ?? Date.now });
+    return context.contextFor(ctx, state, conversation.conversationsFor(ctx, state, drafts)).sweep();
+  } catch {
+    return 0;
+  }
+}
+
 function searchOf(req) {
   const at = typeof req.url === 'string' ? req.url.indexOf('?') : -1;
   return new URLSearchParams(at >= 0 ? req.url.slice(at + 1) : '');
@@ -102,6 +123,15 @@ export default {
   auth: true,
   methods: ['GET', 'HEAD', 'POST'],
   match: (pathname) => plannerRoute(pathname),
+  /** Abandoned uploads are removed on a timer, not only when their draft is next opened. */
+  start(deps) {
+    if (typeof deps.stateDir !== 'string' || !deps.stateDir) return () => {};
+    const sweep = () => sweepUploads(deps);
+    sweep();
+    const timer = setInterval(sweep, UPLOAD_SWEEP_MS);
+    timer.unref();
+    return () => clearInterval(timer);
+  },
   /** @param {import('../server.js').RouteContext} ctx */
   handle(ctx) {
     const refuse = (status, code, message, extra = {}, headers = {}) =>

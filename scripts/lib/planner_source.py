@@ -99,7 +99,8 @@ def read_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, raw_
     if first > len(lines):
         raise Refused("bad_range", f"that file has {len(lines)} lines")
     chosen = lines[first - 1:first - 1 + many]
-    numbered = "\n".join(f"{first + i}: {_CONTROL.sub('', line)}" for i, line in enumerate(chosen))
+    # Scrubbed whole, then clipped: a secret cut at the limit is still recognised and removed.
+    numbered = scrub("\n".join(f"{first + i}: {_CONTROL.sub('', line)}" for i, line in enumerate(chosen)))
     clipped = len(numbered) > LIMITS["text_chars"]
     return {"commit": commit, "path": path, "kind": "blob", "start": first, "end": first + len(chosen) - 1,
-            "total_lines": len(lines), "text": scrub(numbered[:LIMITS["text_chars"]]), "clipped": clipped}
+            "total_lines": len(lines), "text": numbered[:LIMITS["text_chars"]], "clipped": clipped}
