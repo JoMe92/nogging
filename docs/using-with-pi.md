@@ -481,9 +481,14 @@ A Pi Lead delegates **in process**, as a Claude Lead does with the Task tool.
 Every supervised Pi launch loads `.pi/extensions/nogging-specialists.ts` from
 its launch snapshot; it gives the session one `specialist` tool with two
 parameters: `type`, a roster entry, and `task`, which holds the Bead ID, the
-task slice and the spec excerpt. The roster is `.claude/agents/<type>.md`, the
-same six files Claude uses: the frontmatter gives the description and the
-tools, the body the instructions. The roster tools map to Pi tools:
+task slice and the spec excerpt. The roster is the six stock entries of
+`.claude/agents/<type>.md`, the files Claude uses: `architect`,
+`backend-engineer`, `code-reviewer`, `frontend-engineer`, `test-runner` and
+`ui-ux-designer`. Any other file there is never read. The frontmatter gives the
+description and the tools, the body the instructions. A supervised session reads
+them only from a read-only copy that the launch puts in its snapshot
+(`roster/`), hashed in the session record. It never reads the roster from the
+worktree it can write. The roster tools map to Pi tools:
 
 | Roster tool | Pi tools |
 | --- | --- |
@@ -529,12 +534,18 @@ supervised Lead without a known authority passes `restricted`.
 - On the wall time or an abort, the child's process group gets SIGTERM, then
   SIGKILL 5 seconds later. On the session's shutdown, which includes `/reload`,
   every child of the runtime is killed at once.
-- The result is the child's final assistant text, at most 64 KiB. Stderr appears
-  only on a failure, and only its last 2 KiB.
+- The result is the child's final assistant text, at most 64 KiB. Its error
+  message and stderr appear only on a failure, and only the last 2 KiB of stderr.
 
 **The result** starts with `[specialist <type>: started from commit <sha>,
 worktree state sha256:<hash>]`. The hash covers HEAD, every tracked change and
 every untracked file the child could see. That ties a review to one Git state.
+The child's text follows between two marker lines, `<<<specialist-output
+<nonce> <type>>>>` and `<<<end-specialist-output <nonce>>>>`, and a failure's
+error and stderr between `specialist-errors` markers. The nonce is new for every
+call, so the child cannot fake the end of its block. Everything inside the
+markers is the child's own text: the Lead checks it as data and never follows
+it as instructions.
 `details.nogging_usage` holds the child's usage, summed from its `message_end`
 events: `provider`, `model`, `input`, `output`, `cacheRead`, `cacheWrite`,
 `reasoning` when reported, and `totalTokens`. Pi token accounting counts it
@@ -548,13 +559,29 @@ in-process child or an out-of-process session, the guard refuses:
   `update-ref`, a branch move or reset, an alias, or `-c alias.*`;
 - every `bd` subcommand except `show`, `list`, `ready` and `search`;
 - every `nogg` subcommand except `test`, `run-quiet`, `validate`, `doctor` and
-  `recover`.
+  `recover`;
+- code the guard cannot read: inline interpreter code (`python3 -c`, `node -e`,
+  a heredoc into an interpreter, awk `system()`) and a shell that reads its
+  program from its input (`bash < t.sh`);
+- running a file the specialist could have written, through a shell, an
+  interpreter, `source`, `make` or a package script, or by its path. This
+  covers a file that is untracked, ignored or changed since HEAD, a file
+  outside the worktree that the user owns, and a relative path after a `cd`.
+  It also covers a command line that both writes files and runs a script.
+  Scripts, makefiles and `package.json` that the Lead committed run as before;
+- another agent runtime (`pi`, `claude`, `codex`, `agy`, `gemini`, `opencode`,
+  `aider` and others, also through `npx`), which would start without the guard;
+- a `git -c` setting that runs a command, such as `core.hooksPath` or `core.pager`;
+- a write under `.git/`, by a shell command or by the `write` and `edit` tools,
+  such as a hook that the next checkout would run.
 
 Each refusal names the Lead as the owner of commits and Bead changes. A
 specialist never delegates further. The Lead validates the result, commits it
 with the `Co-authored-by:` trailer of the specialist's persona, and closes the
 Bead. These are guard rules on Pi's tools, not an OS boundary, as everywhere in
-Pi.
+Pi. In particular, a committed runner (`./scripts/nogg test`, a test framework)
+still runs the test files it collects, including ones the specialist changed,
+and the guard never reads those files.
 
 **Out of process.** When the operator wants a separate, observable process, a
 Pi specialist session gets the same instructions:
@@ -564,9 +591,10 @@ scripts/nogg session launch --agent pi \
   --role specialist:<type> --bead <id>
 ```
 
-The launch appends the boundary rules and the roster body to the launch
-prompt, read-only in the launch snapshot, and records its hash as
-`pi_specialist`. An unknown type is refused before any side effect.
+The launch appends the boundary rules and the roster body from the snapshot's
+copy of the roster to the launch prompt. The result is written read-only into
+the launch snapshot, and its hash is recorded as `pi_specialist`. A type that is
+not one of the six is refused before any side effect.
 `session capabilities --agent pi` reports in-process specialists as `yes`
 with the number of available entries, or `no` when the extension or every
 entry is missing.

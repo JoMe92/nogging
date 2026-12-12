@@ -5175,8 +5175,10 @@ def pi_launch_authority(profile_path, spec):
 PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts", "nogging-specialists.ts")
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
-    new owner-only directory `target`, each file read-only (0400), and return the
-    SHA-256 of each copied file. The directory stays owner-writable so cleanup
+    new owner-only directory `target`, each file read-only (0400), with the six
+    stock roster entries of `.claude/agents` under `roster/` when the specialists
+    extension is among them, and return the SHA-256 of each copied file by its
+    path in `target`. The directory stays owner-writable so cleanup
     and `rm -r` can remove it; same-user files are never a boundary (Decision 13).
     Refuses when the guard is missing or `target` exists; a failed copy leaves
     no directory behind."""
@@ -5202,6 +5204,21 @@ def pi_extension_snapshot(source_root, target):
                 fh.write(data)
             os.chmod(target / name, 0o400)
             hashes[name] = hashlib.sha256(data).hexdigest()
+        # The specialists extension and an out-of-process Pi specialist read the six
+        # roster entries only from this copy, never from a worktree (L1).
+        if "nogging-specialists.ts" in hashes:
+            (target / "roster").mkdir(mode=0o700)
+            os.chmod(target / "roster", 0o700)
+            for kind in PI_ROSTER_TYPES:
+                entry = Path(source_root) / PI_ROSTER_DIR / f"{kind}.md"
+                if not entry.is_file():
+                    continue
+                data = entry.read_bytes()
+                fd = os.open(target / "roster" / f"{kind}.md", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                os.chmod(target / "roster" / f"{kind}.md", 0o400)
+                hashes[f"roster/{kind}.md"] = hashlib.sha256(data).hexdigest()
     except OSError as exc:
         _remove_snapshot_dir(target)
         raise RuntimeError(f"cannot write the Pi extension snapshot {target} ({exc.__class__.__name__}); "
@@ -5257,6 +5274,9 @@ def pi_herdr_extension(backend_name, backend):
 # (pi-harness-parity Decision 8). An entry naming any other tool is unavailable.
 PI_ROSTER_DIR = ".claude/agents"
 PI_ROSTER_TOOLS = ("Read", "Grep", "Glob", "Bash", "Edit", "Write")
+# The six stock specialists, the only roster entries a Pi session is ever given
+# (security review of PR #555, L1); ROSTER_TYPES in the extension is the same list.
+PI_ROSTER_TYPES = ("architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer")
 # The fixed boundary rules before a Pi specialist's roster body. The same text
 # as BOUNDARY_RULES in .pi/extensions/nogging-specialists.ts; scripts/pi-specialists.test.sh
 # keeps the two equal.
@@ -5303,29 +5323,29 @@ def pi_roster_unavailable(kind, text):
     if not body:
         return "it has no instructions"
     return None
-def pi_roster(root):
-    """[(type, unavailable reason or None)] of every `.claude/agents/<type>.md`, in name order."""
+def pi_roster(directory):
+    """[(type, unavailable reason or None)] of the stock entries in the roster
+    directory, in name order; any other file there is never read."""
     out = []
-    for path in sorted((Path(root) / PI_ROSTER_DIR).glob("*.md")):
-        kind = path.stem
-        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", kind):
-            continue
+    for kind in PI_ROSTER_TYPES:
         try:
-            out.append((kind, pi_roster_unavailable(kind, path.read_text(encoding="utf-8"))))
+            out.append((kind, pi_roster_unavailable(kind, (Path(directory) / f"{kind}.md").read_text(encoding="utf-8"))))
         except (OSError, UnicodeDecodeError):
             continue
     return out
-def pi_specialist_roster_text(role_meta, workdir):
+def pi_specialist_roster_text(role_meta, directory):
     """The text an out-of-process Pi specialist's launch prompt gains: the fixed
-    boundary rules and the body of `.claude/agents/<type>.md` from the launch
-    working directory. Refuses an unknown or unreadable type before any side effect."""
+    boundary rules and the body of `<type>.md` in the roster directory: the
+    launching checkout's `.claude/agents` to refuse before any side effect, then
+    the launch snapshot's copy. Refuses a type that is not one of the six stock
+    specialists, or one that is missing or unreadable."""
     kind = role_meta.split(":", 1)[1]
-    root = Path(workdir)
+    root = Path(directory)
     known = ", ".join(k for k, _ in pi_roster(root)) or "none"
-    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", kind):
-        raise RuntimeError(f"--role {role_meta}: not a roster type (a file name in {PI_ROSTER_DIR}); "
+    if kind not in PI_ROSTER_TYPES:
+        raise RuntimeError(f"--role {role_meta}: not one of the six Nogging specialists; "
                            f"known: {known}; launch refused")
-    path = root / PI_ROSTER_DIR / f"{kind}.md"
+    path = root / f"{kind}.md"
     try:
         _, body = pi_roster_entry(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
@@ -8802,7 +8822,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
         CFG.get("pi_extensions"), ROOT if allocate_planning else Path(cwd or ROOT).resolve()) if agent == "pi" else []
     # An out-of-process Pi specialist gets its roster text in its launch prompt;
     # an unknown type refuses here, before any side effect (Decision 8).
-    pi_roster_text = (pi_specialist_roster_text(role_meta, Path(cwd or ROOT).resolve())
+    # Read from the launching checkout, never the worktree the session can write (L1).
+    pi_roster_text = (pi_specialist_roster_text(role_meta, ROOT / PI_ROSTER_DIR)
                       if agent == "pi" and role_meta.startswith("specialist:") else None)
     if routed:
         selected_model, model_source = routed["selection"]["model"], routed["selection"]["model_source"]
@@ -9039,6 +9060,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
     pi_specialist = None
     if pi_roster_text:
         try:
+            # Composed from the snapshot's own copy, the file the record hashes.
+            pi_roster_text = pi_specialist_roster_text(role_meta, sdir / f"{name}.pi-extensions" / "roster")
             prompt_file, prompt_hash = pi_specialist_prompt(sdir / f"{name}.pi-extensions", prompt_path, pi_roster_text)
         except BaseException:
             _remove_snapshot_dir(sdir / f"{name}.pi-extensions")
@@ -9369,7 +9392,7 @@ def _pi_specialists_capability():
     loads and the roster entries it would offer (Decision 8)."""
     if not (ROOT / ".pi/extensions/nogging-specialists.ts").is_file():
         return ("no", "the specialists extension .pi/extensions/nogging-specialists.ts is missing", "launch")
-    roster = pi_roster(ROOT)
+    roster = pi_roster(ROOT / PI_ROSTER_DIR)
     available = [kind for kind, why in roster if why is None]
     withheld = "; ".join(f"{kind} is unavailable: {why}" for kind, why in roster if why is not None)
     if not available:
