@@ -923,5 +923,39 @@ class ExampleTests(unittest.TestCase):
         self.assertFalse(helpers.validate_subset(broken, schema, schema))
 
 
+class QueueFactsTests(unittest.TestCase):
+    """The queue section of the roadmap read (TASK-NCW-026): its facts come from the same snapshot."""
+
+    def test_the_roadmap_carries_the_queue_with_live_owners_and_releases(self):
+        facts = Facts()
+        queue = view.roadmap_data(facts.sources())["queue"]
+        groups = {g["group"]: g["items"] for g in queue["groups"]}
+        self.assertEqual([i["change"] for i in groups["running"]], ["board-filters"])
+        self.assertEqual(groups["running"][0]["why"]["sessions"], ["lead-spec-e002"])
+        waiting = groups["waiting"][0]
+        self.assertEqual((waiting["change"], waiting["ticket"], waiting["why"]["code"]),
+                         ("released-one", "SPEC-ij90", "not_adopted"))
+        self.assertEqual(queue["capacity"], {"live_leads": 1, "max_leads": 5})
+        self.assertNotIn("Some Person", json.dumps(queue))
+
+    def test_a_lead_whose_state_cannot_be_read_still_holds_its_slot(self):
+        facts = Facts()
+        source = facts.sources()
+        def broken(rec):
+            raise RuntimeError("backend down")
+        source.classify = broken
+        queue = view.roadmap_data(source)["queue"]
+        self.assertEqual(queue["capacity"]["live_leads"], 1)
+        self.assertEqual(queue["groups"][0]["items"][0]["change"], "board-filters")
+
+    def test_a_failing_queue_leaves_the_rest_of_the_roadmap(self):
+        facts = Facts()
+        source = facts.sources()
+        source.console_config = lambda: (_ for _ in ()).throw(RuntimeError("no config"))
+        data = view.roadmap_data(source)
+        self.assertIsNone(data["queue"])
+        self.assertTrue(data["changes"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
+import console_queue as queue
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -840,8 +841,60 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
             archived.append({"name": line(match.group(2), src, 120), "date": match.group(1)})
     archived.sort(key=lambda a: (a["date"], a["name"]), reverse=True)
     open_changes = [entry["name"] for entry in entries if entry["state"] == "open"]
+    try:
+        queued = queue.queue_section(queue_facts(src, beads, graph, open_changes))
+    except BeadsUnavailable:
+        raise
+    except Exception:
+        queued = None   # the queue section alone is unavailable; the roadmap still answers
     return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src),
-            "order": _order(beads, open_changes, src)}
+            "order": _order(beads, open_changes, src), "queue": queued}
+
+
+def queue_facts(src: Sources, beads: list, graph: Graph, open_changes: list[str]) -> "queue.QueueFacts":
+    """The facts of the execution queue from one read (console-product-workspace §6): the live Leads
+    and the Beads they hold, each change's open and ready task Beads and its oldest open released
+    ticket. A Lead whose state cannot be read counts as live, so an unknown never frees a slot."""
+    owners: dict[str, str] = {}
+    live = 0
+    for rec in _records(src):
+        if rec.get("role") != "lead":
+            continue
+        try:
+            state = session_state_of(rec, src)
+        except Exception:
+            state = "unknown"
+        if state == "ended":
+            continue
+        live += 1
+        if isinstance(rec.get("bead_id"), str):
+            owners[rec["bead_id"]] = line(rec.get("name"), src, 120) or "a Lead"
+    members, ready, releases = {}, {}, {}
+    for name in open_changes:
+        ids = [i for i in graph.by_change.get(name, []) if graph.status(i) not in (None, "closed")]
+        members[name], ready[name] = ids, [i for i in ids if is_ready(i, graph)]
+        for ticket in graph.linked.get(name, []):
+            bead = graph.beads[ticket]
+            record = release_record(bead, src) if bead.get("status") != "closed" else None
+            if record is None:
+                continue
+            found = queue.Release(ticket=ticket, at=record["at"], plan_commit=record["plan_commit"],
+                                  status=column_of(bead), priority=_priority(bead))
+            if name not in releases or (found.at or "~", ticket) < (releases[name].at or "~", releases[name].ticket):
+                releases[name] = found
+
+    def guarded(read: Callable[[str], Any], fallback: Any) -> Callable[[str], Any]:
+        def call(name: str) -> Any:
+            try:
+                return read(name)
+            except Exception:
+                return fallback
+        return call
+    return queue.QueueFacts(beads=beads, open_changes=open_changes, ready=ready, members=members, owners=owners,
+                            releases=releases, plan_commit=guarded(src.plan_commit, None),
+                            on_develop=guarded(lambda name: bool(src.on_develop(name)), False),
+                            live_leads=live, max_leads=_settings(src.console_config())[0]["max_leads"],
+                            clean=lambda text: line(text, src, 200) or "")
 
 
 def open_change_names(src: Sources, beads: Any) -> list[str]:
