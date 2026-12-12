@@ -183,13 +183,28 @@ const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
  * @template T
  * @param {string} lock
  * @param {() => T | Promise<T>} fn
- * @returns {Promise<T>}
+ * @returns {T | Promise<T>} the uncontended result directly, or a promise when waiting is needed
  */
-export async function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
-  const until = Date.now() + waitMs;
+export function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
   const nonce = randomBytes(16).toString('hex');
-  for (;;) {
-    if (createDoc(lock, { pid: process.pid, at: new Date().toISOString(), nonce })) break;
+  const release = () => {
+    // Removed only while it is still ours: after a takeover the lock belongs to someone else.
+    const current = lockIdentity(lock);
+    if (current?.held?.nonce === nonce) removeDoc(lock);
+  };
+  const run = () => {
+    let result;
+    try { result = fn(); } catch (error) { release(); throw error; }
+    if (result && typeof result.then === 'function') return Promise.resolve(result).finally(release);
+    release();
+    return result;
+  };
+  const claim = () => createDoc(lock, { pid: process.pid, at: new Date().toISOString(), nonce });
+  if (claim()) return run(); // The uncontended path never yields or waits.
+
+  const until = Date.now() + waitMs;
+  return (async () => {
+    for (;;) {
     const judged = lockIdentity(lock);
     if (judged) {
       const { held } = judged;
@@ -199,14 +214,9 @@ export async function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = 
     }
     if (Date.now() >= until) throw new PlannerUnavailable('busy', 'the planner state is being changed elsewhere; try again');
     await pause(5 + Math.floor(Math.random() * 15));
-  }
-  try {
-    return await fn();
-  } finally {
-    // Removed only while it is still ours: after a takeover the lock belongs to someone else.
-    const now = lockIdentity(lock);
-    if (now?.held?.nonce === nonce) removeDoc(lock);
-  }
+      if (claim()) return run();
+    }
+  })();
 }
 
 /** What identifies one lock file: its inode, its mtime and its content (with its nonce); null when gone. */
