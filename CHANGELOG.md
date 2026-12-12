@@ -11,6 +11,13 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
+  extension takes it once and acknowledges it, so `session kickoff`, `send` and `nudge --message`
+  report `delivered (started)` or `delivered (queued)` and never type into Pi's pane on that path.
+  Kickoff first waits until Pi writes its readiness marker. A message Pi never takes is withdrawn
+  and reported `unverified`; one it took without acknowledging is never sent again, even across a
+  crash. Without the marker (an older payload), the pane path runs as before and says
+  `unverified`. See `docs/using-with-pi.md` *Delivery*. (SPEC-i1l2)
 - The Console guide is complete for the Settings area, settings requests and the session page:
   README.md, the docs index and the guides link them, `docs/console.md` links the commands
   reference, Model selection and the Console API, and `docs/console-design-system.md` lists every

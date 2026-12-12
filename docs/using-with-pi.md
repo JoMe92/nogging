@@ -49,7 +49,7 @@ copied verbatim on every `init`/`update`:
 | --- | --- |
 | `.pi/prompts/{plan,discovery-review,sync-now}.md` | The **workflow prompts** — Pi reads `.pi/prompts/*.md` directly from the repository (confirmed from source: `resource-loader.js` resolves `<repo>/.pi/prompts` literally), so — unlike Codex — **no symlink helper is needed**. |
 | `.pi/extensions/nogging-guard.ts` | The **guard extension**: Pi's project-local floor, since Pi ships no native sandbox or execution-policy mechanism of its own. See *The guard extension* below. |
-| `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`. See *The lifecycle extension* below. |
+| `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`, and reads the session's inbox so `kickoff`, `send` and `nudge --message` are acknowledged. See *The lifecycle extension* and *Delivery* below. |
 | `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
 
 A user's own `.pi/settings.json` or other `.pi/*` content is never touched.
@@ -143,6 +143,95 @@ A missing file only warns at launch: observability never blocks a session, and
 `watch` then falls back to herdr's status or the pane (`unknown` when neither
 exists). On herdr, `agent_status` joins the evidence, so a Pi session is
 classified on tmux and herdr alike.
+
+## Delivery: the session's inbox
+
+Typing into Pi's pane cannot be verified, because Nogging cannot read Pi's
+composer. So `session kickoff`, `session send` and `session nudge --message`
+hand a message to a supervised Pi through the session's own inbox, and the
+lifecycle extension acknowledges it.
+
+**The inbox.**
+
+- It is the directory `<name>.pi-inbox/`, beside the session record in the
+  canonical session state, mode 0700.
+- `session launch` creates it and passes its path as `NOGG_PI_INBOX`.
+- It records `pi_inbox` when the lifecycle extension it loads speaks the inbox
+  protocol.
+- `session cleanup` removes it with the retired record.
+
+**Readiness.** In an interactive session, the extension writes `ready.json`
+into the inbox on `session_start`. The marker holds:
+
+- the process ID and its start time;
+- the Pi session ID and the session file;
+- the time it was written.
+
+The marker is removed when Pi quits. A `/reload` or a session switch rewrites it
+in place. It counts only when all of these hold:
+
+- its process is alive and has the recorded start time;
+- its session ID is the record's;
+- it was written after the session's last launch.
+
+Any other marker is reported as stale and ignored.
+
+**Writing and taking a message.**
+
+- `nogg` writes each message as one `<id>.msg.json` file, mode 0600, at most
+  64 KiB: a temporary file, then a rename.
+- The extension watches the inbox, with a 1 s poll as a fallback.
+- It takes only a regular file of its own user that is not group- or
+  world-writable, at most 64 KiB, and opens it without following links.
+- It claims each message by renaming it, so two readers cannot both take it.
+- It submits the message as a user message. A message that arrives while a run
+  is active is queued as a follow-up.
+- A malformed or unsafe file is moved aside with its reason and never
+  delivered.
+
+**What the commands report.**
+
+| Outcome | Report |
+| --- | --- |
+| The message began a run | `delivered (started)` |
+| The message waits behind a running turn | `delivered (queued)`: it runs after that turn, and may still run if the turn is aborted |
+| Pi never took the message within the delivery bound (`session_delivery_timeout_seconds`) | The message is withdrawn and the command fails `unverified` |
+| Pi took the message but did not acknowledge it in time | `taken, no acknowledgement`, and the message is never typed or sent again |
+| The extension rejected the file | `rejected` with the reason |
+
+`delivered` means Pi accepted the message, never that the work is done.
+
+**Kickoff.**
+
+- A kickoff first waits, within `session_startup_timeout_seconds`, for a
+  marker that counts, and then uses only the inbox. A stale marker never makes
+  it type into the pane.
+- A repeated kickoff reads the earlier attempt's acknowledgement or the
+  extension's ledger. A confirmed kickoff is never sent again.
+- A kickoff whose message never reached Pi can be sent again.
+
+**Exactly once.** The extension keeps a ledger of the message IDs it took. If Pi
+crashes after taking a message and before acknowledging it, the restarted
+extension marks that message `delivery unknown` and never submits it again.
+The next delivery report names it.
+
+**Without a marker.** An older payload, a missing lifecycle extension or a
+stale marker means the pane path runs as before: the message is typed into the
+pane and the command says `unverified`. A bare `nudge` with no `--message`
+still refuses, because Pi has no pending composer text.
+
+**Security.**
+
+- The inbox adds no capability. Only the session's own user can write to it,
+  and that user could already type into the pane.
+- The extension reads nothing outside its own inbox and follows no links.
+- Pi's RPC mode is never attached to a pane session, so the inbox is the
+  session's only reader.
+- Message text goes only into the message file. It never reaches the session
+  log, the events file, the record or an excerpt.
+
+Dispatch, loops and session wake are unchanged: the dispatcher calls `session
+nudge` exactly as before, and no event type was added.
 
 ## The guard extension — `.pi/extensions/nogging-guard.ts`
 
