@@ -141,11 +141,64 @@ class Roots(unittest.TestCase):
         with self.assertRaises(ps.PiSessionError):
             self.resolve(record=dict(self.record, pi_session_id="2d9a8b6c-4e3f-4a0b-9c5d-7e8f9a0b1c2d"))
 
+    def test_a_relative_agent_dir_is_relative_to_the_working_directory(self):
+        found = self.default_file(agent=self.work / "agent-home")
+        self.assertEqual(self.resolve({ps.ENV_AGENT_DIR: "agent-home"}), found)
+
     def test_an_invalid_id_refuses(self):
         for bad in ("latest", SID.upper(), SID.replace("-", ""), None, ""):
             with self.assertRaises(ps.PiSessionError):
                 ps.validate_session_id(bad)
         self.assertEqual(ps.validate_session_id(SID), SID)
+
+
+class PiLookup(unittest.TestCase):
+    """What Pi 1.4.0 itself opens for `--session-id <id> --session-dir <dir>`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.work = self.base / "work"
+        self.work.mkdir()
+        self.flat = self.base / "flat"
+        self.default = self.base / "agent" / "sessions" / "--default--"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def lookup(self, directory, file, default=None):
+        ps.check_pi_lookup(directory, SID, str(self.work), file, default or self.default)
+
+    def test_the_verified_file_is_the_one_pi_opens(self):
+        file = write_session(self.flat / f"a_{SID}.jsonl", cwd=str(self.work))
+        write_session(self.flat / f"b_{OTHER}.jsonl", sid=OTHER, cwd=str(self.work))
+        self.lookup(self.flat, file)
+
+    def test_a_linked_cwd_in_a_configured_directory_refuses(self):
+        """Pi compares the cwd as text there and would create a new session."""
+        link = self.base / "link"
+        link.symlink_to(self.work)
+        file = write_session(self.flat / f"a_{SID}.jsonl", cwd=str(link))
+        with self.assertRaisesRegex(ps.PiSessionError, "as text"):
+            self.lookup(self.flat, file)
+
+    def test_a_linked_cwd_in_the_default_directory_is_opened(self):
+        link = self.base / "link"
+        link.symlink_to(self.work)
+        file = write_session(self.default / f"a_{SID}.jsonl", cwd=str(link))
+        self.lookup(self.default, file, self.default)
+
+    def test_another_file_with_the_id_in_its_header_refuses(self):
+        file = write_session(self.flat / f"a_{SID}.jsonl", cwd=str(self.work))
+        write_session(self.flat / "renamed.jsonl", cwd=str(self.work))
+        with self.assertRaisesRegex(ps.PiSessionError, "2 files"):
+            self.lookup(self.flat, file)
+
+    def test_a_file_pi_would_not_find_refuses(self):
+        file = write_session(self.base / "elsewhere" / f"a_{SID}.jsonl", cwd=str(self.work))
+        self.flat.mkdir()
+        with self.assertRaisesRegex(ps.PiSessionError, "would not open"):
+            self.lookup(self.flat, file)
 
 
 class Headers(unittest.TestCase):
@@ -235,7 +288,7 @@ class Owners(unittest.TestCase):
     def test_nobody_holds_it(self):
         records = [{"name": "sf-old", "state": "stopped", "pi_session_id": SID},
                    {"name": "sf-other", "state": "running", "pi_session_id": OTHER}]
-        self.assertIsNone(self.owner(records, [("m", marker(sid=OTHER))], [{"agent_session_id": OTHER}]))
+        self.assertIsNone(self.owner(records, [("m", marker(sid=OTHER))], [{"kind": "id", "value": OTHER}]))
 
     def test_resume_refuses_a_concurrent_owner_record(self):
         found = self.owner([{"name": "sf-live", "state": "running", "pi_session_id": SID}])
@@ -250,13 +303,20 @@ class Owners(unittest.TestCase):
         self.assertIsNone(self.owner(markers=[("m", {"pi_session_id": SID})]))
 
     def test_resume_refuses_a_herdr_agent_state(self):
-        found = self.owner(herdr=[{"pane_id": "w1:p3", "agent_session_id": SID, "herdr_session": "nogging"}])
+        found = self.owner(herdr=[{"pane_id": "w1:p3", "kind": "id", "value": SID, "herdr_session": "nogging"}])
         self.assertIn("herdr pane w1:p3", found)
         path = f"/home/x/.pi/agent/sessions/--w--/2026-12-12T09-00-00-000Z_{SID}.jsonl"
-        self.assertIn("herdr pane w1:p4", self.owner(herdr=[{"pane_id": "w1:p4", "agent_session_path": path}]))
+        self.assertIn("herdr pane w1:p4", self.owner(herdr=[{"pane_id": "w1:p4", "kind": "path", "value": path}]))
+        self.assertIn("herdr pane w1:p5", self.owner(herdr=[{"pane_id": "w1:p5", "kind": "new", "value": path}]))
 
     def test_a_herdr_pane_id_never_stands_in_for_the_session(self):
         self.assertIsNone(self.owner(herdr=[{"pane_id": SID, "label": SID}]))
+        self.assertIsNone(self.owner(herdr=[{"pane_id": "w1:p6", "kind": "id", "value": f"x_{SID}.jsonl"}]))
+
+    def test_a_marker_of_another_pid_namespace_is_no_owner(self):
+        found = ps.concurrent_owner(SID, records=(), markers=[("m", dict(marker(), pid_ns="pid:[1]"))],
+                                    herdr_agents=(), alive=alive, start_of=start_of, pid_ns="pid:[2]")
+        self.assertIsNone(found)
 
 
 class Identity(unittest.TestCase):
@@ -275,6 +335,14 @@ class Identity(unittest.TestCase):
 
     def test_the_recorded_session_matches(self):
         self.assertEqual(self.identity(marker(file="/s/a.jsonl")), ("match", "/s/a.jsonl"))
+
+    def test_a_marker_without_a_session_id_proves_nothing(self):
+        self.assertEqual(self.identity(marker(sid=None))[0], "absent")
+
+    def test_a_marker_of_another_pid_namespace_proves_nothing(self):
+        verdict = ps.marker_identity(dict(marker(), pid_ns="pid:[1]"), self.record, alive=alive,
+                                     start_of=start_of, pid_ns="pid:[2]")[0]
+        self.assertEqual(verdict, "absent")
 
     def test_a_resumed_session_that_opens_another_id(self):
         verdict, detail = self.identity(marker(sid=OTHER))
@@ -333,17 +401,22 @@ class HerdrAgentSessions(unittest.TestCase):
         return "server:\n  status: " + ("running" if running else "not running") + "\n"
 
     def test_reports_only_agents_with_a_session(self):
+        """On the captured herdr 0.9.5 `agent list` shape (nested `agent_session`)."""
+        listing = (MODULE.parent.parent / "fixtures/herdr/spike/json/agent-list-session.json").read_text()
+
         def replies(namespace, command):
             if command == ("status",):
                 return self.status(namespace == "nogging"), 0
-            agents = [{"agent": "pi", "pane_id": "w1:p2", "agent_session_id": SID, "cwd": "/w"},
-                      {"agent": "claude", "pane_id": "w1:p3"}]
-            return json.dumps({"result": {"agents": agents, "type": "agent_list"}}), 0
+            return listing, 0
         backend, calls = self.backend(replies)
-        self.assertEqual(backend.agent_sessions(["other", "nogging"]), [
-            {"herdr_session": "nogging", "pane_id": "w1:p2", "agent": "pi",
-             "agent_session_id": SID, "agent_session_path": None}])
+        found = backend.agent_sessions(["other", "nogging"])
+        self.assertEqual(found[0], {"herdr_session": "nogging", "pane_id": "w1:p9", "agent": "pi",
+                                    "kind": "id", "value": SID})
+        self.assertEqual([a["pane_id"] for a in found], ["w1:p9", "w1:p8"])
         self.assertNotIn(("agent", "list"), [c[3:] for c in calls if c[2] == "other"])
+        owner = ps.concurrent_owner(SID, records=(), markers=(), herdr_agents=found,
+                                    alive=alive, start_of=start_of)
+        self.assertIn("herdr pane w1:p9", owner)
 
     def test_an_unreadable_running_server_raises(self):
         def replies(namespace, command):

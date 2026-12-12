@@ -8075,14 +8075,19 @@ def pi_launch_session(resume, workdir, kickoff):
     holders = [rec for rec in records if rec.get("agent") == "pi" and rec.get("pi_session_id") == resume]
     prior = max(holders, key=lambda rec: rec.get("started_at") or "") if holders else None
     basis = dict(prior or {}, pi_session_id=resume, working_dir=workdir)
+    home = os.path.expanduser("~")
     try:
         path = mod.resolve_session_file(basis)
         mod.check_header(mod.read_header(path), resume, workdir, path)
+        # The resume passes the file's directory as --session-dir: prove that
+        # Pi's own lookup there opens this file and does not start a new one.
+        mod.check_pi_lookup(path.parent, resume, workdir, path,
+                            mod.default_session_dir(workdir, launch_env, home))
         markers = [(str(marker), mod.read_owned_json(marker)) for marker in
                    sorted(store.glob(f"*{mod.INBOX_SUFFIX}/{mod.READY_MARKER}"))] if store.is_dir() else []
         owner = mod.concurrent_owner(resume, records=records, markers=markers,
                                      herdr_agents=pi_herdr_agents(records), alive=pid_alive,
-                                     start_of=process_start, file=str(path))
+                                     start_of=process_start, file=str(path), pid_ns=pid_namespace())
     except mod.PiSessionError as exc:
         raise RuntimeError(str(exc)) from None
     if owner:
@@ -8497,8 +8502,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
     pi_session = pi_launch_session(resume, str(Path(cwd or ROOT).resolve()), kickoff) if agent == "pi" else None
     pi_provider = (pi_spec or {}).get("provider")
     pi_prior = pi_session and pi_session["prior"]
-    if pi_prior and model is None:
-        # An exact resume keeps the recorded selection; an explicit --model still wins.
+    if pi_prior and model is None and not routed:
+        # An exact resume keeps the recorded selection; an explicit --model still
+        # wins, and a routed launch takes its admitted entry's selection.
         selected_model, model_source = pi_prior.get("requested_model"), pi_prior.get("model_source")
         if "requested_provider" in pi_prior:
             pi_provider = pi_prior["requested_provider"]
@@ -8791,6 +8797,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
             "NOGG_OPENSPEC_FENCE": str(int(openspec_readonly)),
             "NOGG_STARTUP_LOG": str(log_path),
             "NOGG_PID_RECEIPT": str(identity_receipt) if backend_name == "tmux" else "",
+            # Pi sees exactly the directory variables the record names (empty
+            # means unset to Pi), never a server-wide value.
+            **({key: pi_session["launch_env"].get(key, "")
+                for key in pi_session_module().LAUNCH_ENV_KEYS} if pi_session else {}),
         }, inner, session_log_capture(log_path))
         write_session(rec_path, record)
         pid = (record["backend_ref"].get("session_pid")
@@ -9283,6 +9293,11 @@ def session_stop(name, reason):
     if (record_backend_name(rec) != "tmux"
             and rec.get("name") in unknown_sessions()):
         raise RuntimeError(f"{name} backend liveness is unknown; stop refused without proof the session can be reached")
+    if (rec.get("agent") == "pi" and rec.get("pi_session_id") and not rec.get("pi_session_file")):
+        try:
+            pi_record_reported_file(name, path, rec)   # while its process still runs
+        except Exception:
+            pass    # never fails a stop; a later resume falls back to the resolver
     grace = float(scfg("session_stop_grace_seconds", 10))
     stop_started = time.monotonic()
     if tmux_has_session(name):
@@ -10979,39 +10994,56 @@ def _session_send_locked(name, message, agent, verify, timing, attempt=None, hol
                          hold_when_working=hold_when_working)
     return "pane"
 
+def pi_record_reported_file(name, path, rec):
+    """Record the session file a Pi session reports in its live readiness
+    marker, once. Returns the marker's verdict for `pi_session_identity`."""
+    mod = pi_session_module()
+    verdict, detail = mod.marker_identity(mod.read_owned_json(mod.marker_path(path, name)), rec,
+                                          alive=pid_alive, start_of=process_start,
+                                          pid_ns=pid_namespace())
+    if verdict == "match" and detail and not rec.get("pi_session_file"):
+        with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
+            fcntl.flock(lifecycle, fcntl.LOCK_EX)
+            latest = load_session(name)[1]
+            latest["pi_session_file"] = detail
+            write_session(path, latest)
+        rec["pi_session_file"] = detail
+    return verdict, detail
+
 def pi_session_identity(name, path, rec, timing):
-    """Before any input to a Pi session (pi-harness-parity Decision 15): record
-    the session file the session reports in its readiness marker, and prove that
-    a resumed session opened exactly its recorded session. A resumed session
-    that opened another one is stopped and reported; one that has not reported
-    within the delivery bound gets nothing. A cold session is never held back."""
+    """Before input reaches a Pi session (pi-harness-parity Decision 15): record
+    the session file it reports, and prove once that a resumed session opened
+    exactly its recorded session. A resumed session that opened another one is
+    stopped and reported; one that has not reported within the delivery bound
+    gets nothing. A cold session, and a resumed one already proven, is never
+    held back: a later /new or /fork in it is the operator's own act."""
     if (rec.get("agent") or "claude") != "pi" or not rec.get("pi_session_id"):
         return
-    mod = pi_session_module()
-    marker = mod.marker_path(path, name)
-    resumed = bool(rec.get("pi_resumed"))
-    deadline = time.monotonic() + (timing["session_delivery_timeout_seconds"] if resumed else 0)
+    gated = bool(rec.get("pi_resumed")) and not rec.get("pi_identity_proven_at")
+    deadline = time.monotonic() + (timing["session_delivery_timeout_seconds"] if gated else 0)
     while True:
-        verdict, detail = mod.marker_identity(mod.read_owned_json(marker), rec,
-                                              alive=pid_alive, start_of=process_start)
+        verdict, detail = pi_record_reported_file(name, path, rec)
         if verdict != "absent" or time.monotonic() >= deadline:
             break
         time.sleep(0.25)
-    if verdict == "match":
-        if detail and not rec.get("pi_session_file"):
-            with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
-                fcntl.flock(lifecycle, fcntl.LOCK_EX)
-                latest = load_session(name)[1]
-                latest["pi_session_file"] = detail
-                write_session(path, latest)
-            rec["pi_session_file"] = detail
+    if not gated:
         return
-    if not resumed:
+    if verdict == "match":
+        with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
+            fcntl.flock(lifecycle, fcntl.LOCK_EX)
+            latest = load_session(name)[1]
+            latest["pi_identity_proven_at"] = now()
+            write_session(path, latest)
+        rec["pi_identity_proven_at"] = latest["pi_identity_proven_at"]
         return
     if verdict == "mismatch":
         reason = (f"the resumed Pi session opened {detail}, not its recorded session "
                   f"{rec['pi_session_id']}")
-        session_stop(name, reason)
+        try:
+            session_stop(name, reason)
+        except Exception as exc:
+            raise RuntimeError(f"{name}: {reason}; nothing was sent, and stopping it failed: {exc}. "
+                               f"Stop it with `nogg session stop {name}`") from None
         raise RuntimeError(f"{name}: {reason}; the session was stopped and nothing was sent")
     raise RuntimeError(f"{name}: the resumed Pi session has not proved it opened its recorded session "
                        f"{rec['pi_session_id']} ({detail}); nothing was sent. Retry once it reports ready")

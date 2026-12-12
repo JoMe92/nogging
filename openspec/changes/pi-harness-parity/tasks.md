@@ -32,7 +32,7 @@
 
 ## 2. Resume, specialists and web (after authority)
 
-- [ ] TASK-PIH-003 [standard] [~650 loc] A supervised Pi session can be resumed exactly: a cold launch records Pi's own session ID, and `--resume` reopens only that recorded session, refusing a missing, ambiguous or never-written one before any side effect.
+- [x] TASK-PIH-003 [standard] [~650 loc] A supervised Pi session can be resumed exactly: a cold launch records Pi's own session ID, and `--resume` reopens only that recorded session, refusing a missing, ambiguous or never-written one before any side effect.
   Per design Decision 4 and the `agent-neutral-launch` requirements on recording the Pi session and on exact Pi resume.
   Cold launch in scripts/nogg: generate a UUID, pass `--session-id` through scripts/session-launch, record `pi_session_id` and the requested provider, and refuse before side effects when `pi --help` lacks `--session-id`.
   Revision (design Decision 15, replacing the resolver of Decision 4): record `pi_session_file` and `pi_session_id` from the readiness marker the lifecycle extension writes (the marker field is added here; TASK-PIH-006 owns the rest of the marker), and use the recorded path. One fallback resolver for records without it follows Pi's precedence: recorded `--session-dir`, the launch environment's `PI_CODING_AGENT_SESSION_DIR`, the project `.pi/settings.json` `sessionDir` resolved from the record's working directory, the global setting, then `<agent dir>/sessions`; lookup by ID, never by recency. It lives where the token adapter of TASK-PIH-005 can import it.

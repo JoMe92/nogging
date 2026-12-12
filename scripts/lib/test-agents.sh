@@ -25,7 +25,9 @@ stub_agent_binaries() {
 # (GitHub runners). Appended, never prepended: a real or fixture-supplied agent
 # earlier on PATH keeps winning. The directory is fixed per user and idempotent.
 use_agent_stubs() {
-  local dir="${TMPDIR:-/tmp}/nogg-agent-stubs-v2-$(id -u)"
+  local dir="${TMPDIR:-/tmp}/nogg-agent-stubs-$(id -u)"
+  # A shared pi stub from before the Pi 1.4.0 check is replaced, not kept.
+  if [[ -f "$dir/pi" ]] && ! grep -q -- '--session-id' "$dir/pi"; then rm -f "$dir/pi"; fi
   stub_agent_binaries "$dir"
   case ":$PATH:" in *":$dir:"*) ;; *) export PATH="$PATH:$dir" ;; esac
 }

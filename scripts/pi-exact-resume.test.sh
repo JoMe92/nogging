@@ -166,10 +166,18 @@ assert rec["requested_provider"] == "zai" and rec["requested_model"] == "glm-tes
 assert rec["pi_session_file"] is None and rec["pi_resumed"] is False, rec
 PY
 then ok "The session ID is recorded (cold argv --session-id, provider and model recorded)"; else bad "cold launch record and argv"; fi
+# Pi sees exactly the directory variables the record names, never a server-wide value.
+if grep -qF -- "-e PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR " "$TMUX_STUB_DIR/calls.log" \
+    && grep -qF -- "-e PI_CODING_AGENT_SESSION_DIR= " "$TMUX_STUB_DIR/calls.log" \
+    && python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["pi_launch_env"] == {"PI_CODING_AGENT_DIR": sys.argv[2]}' "$cold_rec" "$PI_CODING_AGENT_DIR"; then
+  ok "the launch passes Pi exactly the recorded session-directory variables"
+else
+  bad "Pi directory variables"; grep '^new-session' "$TMUX_STUB_DIR/calls.log"
+fi
 
 # --- a session that never wrote a message cannot be resumed --------------------------
 refused "A session that never wrote a message cannot be resumed" "launch it cold" --full-access --resume "$sid"
-refused "Resume never guesses (--continue)" "unrecognized arguments" --full-access --continue
+refused "Resume never guesses (--continue)" "--continue" --full-access --continue
 refused "An invalid Pi session ID is refused" "invalid Pi session ID" --full-access --resume latest
 refused "A resume sends no message (--kickoff refused)" "sends no message" --full-access --resume "$sid" --kickoff
 
@@ -187,7 +195,8 @@ rec = json.load(open(sys.argv[1])); rec["state"] = "stopped"
 json.dump(rec, open(sys.argv[1], "w"))
 PY
 rm -f "$TMUX_STUB_DIR/live-$(basename "$cold_rec" .json)"
-printf '{"result":{"agents":[{"agent":"pi","pane_id":"w1:p9","agent_session_id":"%s"}]}}\n' "$sid" >"$work/agents.json"
+# herdr 0.9.5's own `agent list` shape (scripts/fixtures/herdr/spike/json/agent-list-session.json).
+sed "s/0b7e6f4a-2c1d-4e8f-9a3b-5c6d7e8f9a0b/$sid/" "$here/fixtures/herdr/spike/json/agent-list-session.json" >"$work/agents.json"
 HERDR_AGENTS="$work/agents.json" refused "Resume refuses a herdr pane that reports the session" "herdr pane w1:p9" --full-access --resume "$sid"
 
 # --- a Pi session resumes exactly -------------------------------------------------------
@@ -219,9 +228,19 @@ then ok "A Pi session resumes exactly (same authority argv, recorded ID and file
 [[ $(pasted) == "$pasted_before" ]] \
   && ok "the resume sent no message" || bad "the resume typed a message"
 
+# --- a resumed session that has not reported gets nothing, and is not stopped ------------------
+name=$(basename "$resumed_rec" .json)
+if "$root/scripts/nogg" session send "$name" "too early" >"$work/early.log" 2>&1; then
+  bad "A resumed session without a readiness report received a message"
+else
+  state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$resumed_rec")
+  grep -qF "has not proved" "$work/early.log" && [[ $state == running && $(pasted) == "$pasted_before" ]] \
+    && ok "A resumed session that has not reported gets nothing and keeps running" \
+    || { bad "unreported resumed session (state=$state)"; cat "$work/early.log"; }
+fi
+
 # --- a resumed session that opens another ID is stopped -----------------------------------
 sleep 300 & sleeper=$!
-name=$(basename "$resumed_rec" .json)
 write_marker() {   # <session id> <session file>
   mkdir -p "$sessions/$name.pi-inbox"; chmod 700 "$sessions/$name.pi-inbox"
   python3 - "$sessions/$name.pi-inbox/ready.json" "$sleeper" "$1" "$2" <<'PY'

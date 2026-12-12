@@ -612,11 +612,12 @@ class HerdrBackend:
             return "unknown"
 
     def agent_sessions(self, namespaces=()):
-        """Every herdr agent that reports a runtime session, which herdr's own Pi
-        integration does with `agent_session_id` or `agent_session_path`, across
-        this backend's namespace and `namespaces`. A namespace whose server is not
-        running has none. Read-only; raises BackendError when a running server's
-        agents cannot be read, so a caller can refuse instead of guessing."""
+        """Every herdr agent that reports a runtime session, across this
+        backend's namespace and `namespaces`: herdr 0.9.5 lists it as the
+        agent's `agent_session` object (`kind` such as `id`, and `value`), which
+        its Pi integration reports. A namespace whose server is not running has
+        none. Read-only; raises BackendError when a running server's agents
+        cannot be read, so a caller can refuse instead of guessing."""
         found = []
         for namespace in dict.fromkeys((self.session, *namespaces)):
             ref = {"herdr_session": namespace}
@@ -626,11 +627,11 @@ class HerdrBackend:
             if not isinstance(agents, list):
                 raise BackendError("herdr backend returned malformed agent list")
             for agent in agents:
-                if isinstance(agent, dict) and (agent.get("agent_session_id")
-                                                or agent.get("agent_session_path")):
-                    found.append({"herdr_session": namespace, **{
-                        key: agent.get(key) for key in
-                        ("pane_id", "agent", "agent_session_id", "agent_session_path")}})
+                session = agent.get("agent_session") if isinstance(agent, dict) else None
+                if isinstance(session, dict) and isinstance(session.get("value"), str) and session["value"]:
+                    found.append({"herdr_session": namespace, "pane_id": agent.get("pane_id"),
+                                  "agent": agent.get("agent"), "kind": session.get("kind"),
+                                  "value": session["value"]})
         return found
 
     def idle_shutdown(self):

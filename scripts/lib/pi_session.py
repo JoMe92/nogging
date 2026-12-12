@@ -82,12 +82,25 @@ def _setting(path: Path) -> str | None:
     except (OSError, ValueError):
         return None
     value = data.get("sessionDir") if isinstance(data, dict) else None
-    return value if isinstance(value, str) and value.strip() else None
+    return value if isinstance(value, str) and value else None
 
 
-def agent_dir(env: Mapping[str, str], home: str) -> Path:
+def agent_dir(env: Mapping[str, str], home: str, workdir: str | None = None) -> Path:
+    """Pi's agent directory; a relative `PI_CODING_AGENT_DIR` is relative to the
+    working directory Pi runs in."""
     value = env.get(ENV_AGENT_DIR)
-    return Path(_expand(value, home)) if value else Path(home) / ".pi" / "agent"
+    if not value:
+        return Path(home) / ".pi" / "agent"
+    path = Path(_expand(value, home))
+    return path if path.is_absolute() or not workdir else Path(workdir) / path
+
+
+def default_session_dir(workdir: str, env: Mapping[str, str], home: str) -> Path:
+    """Pi's own directory for a working directory's sessions:
+    `<agent dir>/sessions/--<cwd with / and : as ->--`."""
+    resolved = os.path.abspath(workdir)
+    safe = "--" + resolved.lstrip("/").replace("/", "-").replace(":", "-") + "--"
+    return agent_dir(env, home, workdir) / "sessions" / safe
 
 
 def session_root(record: Mapping[str, Any], env: Mapping[str, str], home: str) -> tuple[Path, str, str]:
@@ -110,7 +123,7 @@ def session_root(record: Mapping[str, Any], env: Mapping[str, str], home: str) -
     project = _setting(Path(workdir) / ".pi" / "settings.json")
     if project:
         return resolve(project), "flat", "the project .pi/settings.json sessionDir"
-    agent = agent_dir(env, home)
+    agent = agent_dir(env, home, workdir)
     configured = _setting(agent / "settings.json")
     if configured:
         return resolve(configured), "flat", f"the sessionDir of {agent / 'settings.json'}"
@@ -184,7 +197,12 @@ def read_header(path: str | os.PathLike[str]) -> dict[str, Any]:
         if info.st_size == 0:
             raise PiSessionError(f"the Pi session file {path} is empty: this session has no "
                                  "recorded messages, launch it cold")
-        data = os.read(fd, HEADER_SCAN_BYTES)
+        data = b""
+        while len(data) < HEADER_SCAN_BYTES and b"\n" not in data.lstrip():
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            data += chunk
     finally:
         os.close(fd)
     for line in data.split(b"\n"):
@@ -198,6 +216,36 @@ def read_header(path: str | os.PathLike[str]) -> dict[str, Any]:
             return header
         break
     raise PiSessionError(f"the Pi session file {path} has no session header; resume refused")
+
+
+def check_pi_lookup(directory: str | os.PathLike[str], session_id: str, workdir: str,
+                    file: str | os.PathLike[str], default_dir: str | os.PathLike[str]) -> None:
+    """Refuse unless Pi 1.4.0, started with `--session-id <id> --session-dir
+    <directory>` in `workdir`, opens exactly `file` (SessionManager.findById):
+    Pi reads the header of every `*.jsonl` in the directory, takes one whose ID
+    matches, and, when the directory is not its default one for the working
+    directory, only one whose `cwd` is the working directory as text. Anything
+    else would make Pi silently start a new, empty session under the same ID."""
+    matches = []
+    for entry in sorted(Path(directory).glob("*.jsonl")):
+        try:
+            header = read_header(entry)
+        except PiSessionError:
+            continue
+        if header.get("id") == session_id:
+            matches.append((entry, header))
+    if len(matches) > 1:
+        raise PiSessionError(f"{len(matches)} files in {directory} carry Pi session {session_id} in their "
+                             f"header ({', '.join(str(entry) for entry, _ in matches)}); resume refused")
+    if not matches or os.path.abspath(matches[0][0]) != os.path.abspath(file):
+        raise PiSessionError(f"Pi would not open {file} for session {session_id} from {directory}; "
+                             "resume refused")
+    if os.path.abspath(directory) != os.path.abspath(default_dir):
+        cwd = matches[0][1].get("cwd")
+        if not isinstance(cwd, str) or os.path.abspath(cwd) != os.path.abspath(workdir):
+            raise PiSessionError(f"Pi session {session_id} names {cwd} as its working directory and Pi "
+                                 f"compares it with {workdir} as text, so it would start a new session; "
+                                 "resume refused")
 
 
 def _real(path: str) -> str:
@@ -265,9 +313,13 @@ def _instant(value: Any) -> dt.datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 
 
-def marker_alive(marker: Any, alive: Callable[[int], bool], start_of: Callable[[int], str | None]) -> bool:
-    """The marker's process still runs with the start time it recorded."""
+def marker_alive(marker: Any, alive: Callable[[int], bool], start_of: Callable[[int], str | None],
+                 pid_ns: str | None = None) -> bool:
+    """The marker's process still runs with the start time it recorded, in this
+    PID namespace (a marker naming another one cannot be checked from here)."""
     if not isinstance(marker, dict):
+        return False
+    if marker.get("pid_ns") and pid_ns and marker["pid_ns"] != pid_ns:
         return False
     pid = marker.get("pid")
     if type(pid) is not int or not 0 < pid <= MAX_PID:
@@ -277,29 +329,35 @@ def marker_alive(marker: Any, alive: Callable[[int], bool], start_of: Callable[[
 
 
 def _owns(agent: Mapping[str, Any], session_id: str, file: str | None) -> bool:
-    if agent.get("agent_session_id") == session_id:
-        return True
-    reported = agent.get("agent_session_path")
-    if not isinstance(reported, str) or not reported:
+    """Whether a herdr agent's reported session (`kind`, `value`) is this one: an
+    `id` equal to it, or a path to its file. Any other kind counts when its value
+    names the ID or its file, so an unknown report never hides an owner."""
+    value = agent.get("value")
+    if not isinstance(value, str) or not value:
         return False
-    return (Path(reported).name.endswith(f"_{session_id}.jsonl")
-            or (file is not None and _real(reported) == _real(file)))
+    if value == session_id:
+        return True
+    if agent.get("kind") == "id":
+        return False
+    return (Path(value).name.endswith(f"_{session_id}.jsonl")
+            or (file is not None and _real(value) == _real(file)))
 
 
 def concurrent_owner(session_id: str, *, records: Iterable[Mapping[str, Any]],
                      markers: Iterable[tuple[str, Any]], herdr_agents: Iterable[Mapping[str, Any]],
                      alive: Callable[[int], bool], start_of: Callable[[int], str | None],
-                     file: str | None = None) -> str | None:
+                     file: str | None = None, pid_ns: str | None = None) -> str | None:
     """Who else holds `session_id`, or None: an active session record with the
     ID, a live readiness marker of another process that reports it, or a herdr
-    pane whose agent state reports it (herdr's own Pi integration). A pane or
-    process ID never stands in for the session ID."""
+    pane whose agent state reports it (herdr's own Pi integration, normalized by
+    `HerdrBackend.agent_sessions`). A pane or process ID never stands in for the
+    session ID."""
     for rec in records:
         if rec.get("pi_session_id") == session_id and rec.get("state") in ACTIVE_STATES:
             return f"session {rec.get('name')} ({rec.get('state')}) already holds Pi session {session_id}"
     for where, marker in markers:
         if (isinstance(marker, dict) and marker.get("pi_session_id") == session_id
-                and marker_alive(marker, alive, start_of)):
+                and marker_alive(marker, alive, start_of, pid_ns)):
             return (f"Pi process {marker['pid']} reports Pi session {session_id} in its readiness "
                     f"marker {where}")
     for agent in herdr_agents:
@@ -312,7 +370,8 @@ def concurrent_owner(session_id: str, *, records: Iterable[Mapping[str, Any]],
 
 
 def marker_identity(marker: Any, record: Mapping[str, Any], *, alive: Callable[[int], bool],
-                    start_of: Callable[[int], str | None]) -> tuple[str, str | None]:
+                    start_of: Callable[[int], str | None],
+                    pid_ns: str | None = None) -> tuple[str, str | None]:
     """What the session's own readiness marker proves about its identity:
     `("match", session_file)`, `("mismatch", what it opened)`, or
     `("absent", why)` when no marker of the current process exists yet. A
@@ -320,13 +379,15 @@ def marker_identity(marker: Any, record: Mapping[str, Any], *, alive: Callable[[
     it was written at or after the session's last launch."""
     if marker is None:
         return "absent", "no readiness marker yet"
-    if not isinstance(marker, dict) or not marker_alive(marker, alive, start_of):
+    if not isinstance(marker, dict) or not marker_alive(marker, alive, start_of, pid_ns):
         return "absent", "its readiness marker names no live process"
     written, launched = _instant(marker.get("written_at")), _instant(record.get("started_at"))
     if not written or (launched and written.replace(microsecond=0) < launched):
         return "absent", "its readiness marker predates the session's last launch"
     expected = record.get("pi_session_id")
     reported = marker.get("pi_session_id")
+    if not isinstance(reported, str) or not reported:
+        return "absent", "its readiness marker names no session yet"
     if reported != expected:
         return "mismatch", f"session {reported!r}"
     file = marker.get("session_file")
