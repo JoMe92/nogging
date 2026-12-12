@@ -71,7 +71,7 @@ test('Reduced motion is respected', () => {
 });
 
 test('Density changes spacing only and the gutter grows with the screen', () => {
-  const compact = blockAfterSelector(':root[data-density="compact"] {');
+  const compact = blockAfterSelector('[data-density="compact"] {');
   assert.deepEqual([...compact.keys()].sort(), ['--row-gap', '--row-pad'], 'compact touches row padding and gap only');
   assert.ok(!compact.has('--target'), 'a target never shrinks with density');
   assert.ok(light.has('--row-pad') && light.has('--row-gap') && light.has('--gutter'), 'comfortable defaults and the gutter exist');

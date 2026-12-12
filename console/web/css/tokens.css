@@ -109,7 +109,7 @@
 
 /* Density: comfortable is the default, compact trims row padding and gaps only. A target stays
    at --target (44 px) in both, so density never makes a control harder to hit. */
-:root[data-density="compact"] {
+[data-density="compact"] {
   --row-pad: var(--space-2);
   --row-gap: var(--space-2);
 }

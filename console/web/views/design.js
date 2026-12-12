@@ -5,8 +5,8 @@
 import { registerView } from '../router.js';
 import { el } from '../dom.js';
 import {
-  badge, button, card, chip, counterText, emptyState, errorState, field, input, loadingState, notice, pageHeading, panel,
-  select, submenu, tab, table, tabs, textarea, time,
+  actionable, badge, button, card, chip, counterText, emptyState, errorState, field, freshness, input, loadingState, nextAction, notice, pageHeading, panel,
+  priority, row, select, submenu, tab, table, tabs, textarea, time,
 } from '../components.js';
 
 const specimen = (label, ...nodes) => el('div', { class: 'ds-specimen' }, el('span', { class: 'ds-specimen-label' }, label), ...nodes);
@@ -49,13 +49,49 @@ function tabStates(nowMs) {
     specimen('time', time('2026-12-11T09:30:00Z', { nowMs, timeZone: 'UTC' }), ' ', time('2026-12-09T09:30:00Z', { nowMs, timeZone: 'UTC' }))];
 }
 
+const NAMES = [['Review the login screen', 'high', '2026-12-11T11:58:00Z'], ['Check the contrast report', 'medium', '2026-12-11T11:20:00Z'], ['Tidy the sample list', 'low', '2026-12-10T08:00:00Z']];
+
+function densities(nowMs) {
+  const list = (density) => el('ul', { class: 'ds-rows', 'data-density': density, 'aria-label': `${density} density example` },
+    NAMES.map(([name, level, at], index) => row({ selected: index === 0 }, el('span', null, name), priority(level), freshness(at, { nowMs }))));
+  return [specimen('comfortable', list('comfortable')), specimen('compact', list('compact')),
+    el('p', { class: 'ds-hint' }, 'Density trims row padding and gaps only. Every control stays 44 pixels high.')];
+}
+
+function actionsExample() {
+  return [nextAction({ title: 'Approve for development', effect: 'Starts the work in this plan. Nothing else changes and you can pause it later.', action: button({ label: 'Approve', variant: 'primary' }) }),
+    specimen('hierarchy', button({ label: 'Approve', variant: 'primary' }), button({ label: 'Refresh', variant: 'secondary' }), button({ label: 'Later', variant: 'quiet' }), button({ label: 'Drop', variant: 'danger' })),
+    el('p', { class: 'ds-hint' }, 'One prominent action per page. Refresh stays secondary. The line above the action says what it changes.')];
+}
+
+function freshnessExample(nowMs) {
+  return [specimen('freshness', freshness('2026-12-11T11:58:00Z', { nowMs }), freshness('2026-12-11T11:20:00Z', { nowMs }), freshness('2026-12-10T08:00:00Z', { nowMs }), freshness(null, { nowMs })),
+    specimen('priority', priority('high'), priority('medium'), priority('low'))];
+}
+
+function focusExample() {
+  return [specimen('focus ring', button({ label: 'Button', variant: 'secondary', class: 'is-focus' }), tab({ label: 'Tab', href: '#/design', class: 'is-focus' }),
+    input({ class: 'is-focus', 'aria-label': 'A focused field', value: 'Focused' })),
+    el('p', { class: 'ds-hint' }, 'Press Tab anywhere: a 3-pixel ring with a 2-pixel gap shows on every control, in both themes.')];
+}
+
+function messagesExample() {
+  return [actionable({ kind: 'danger', title: 'The save did not go through', why: 'The server answered with an error, so nothing changed.', next: 'Check the connection, then run', command: 'invented-command --retry', actions: [button({ label: 'Try again', variant: 'primary' })] }),
+    actionable({ kind: 'warning', title: 'Updates are paused', why: 'You paused live updates. Workers keep running.', next: 'Resume to see new results.', actions: [button({ label: 'Resume updates', variant: 'secondary' })] })];
+}
+
 /** Every section of the reference page, built from invented text and a fixed clock. */
 export function designNodes(nowMs = Date.parse('2026-12-11T12:00:00Z')) {
   return [
     pageHeading('Design system'),
     notice({ kind: 'info', title: 'Reference page' }, 'Every component in every state, with invented text. Switch the theme in the header and narrow the window to 360 pixels to check both.'),
     panel({ title: 'Colour roles', id: 'ds-colours' }, el('ul', { class: 'ds-swatches' },
-      ['surface', 'accent', 'info', 'success', 'warning', 'danger'].map((role) => el('li', { class: `ds-swatch ds-swatch-${role}` }, role)))),
+      ['canvas', 'raised', 'surface', 'selected', 'emphasis', 'accent', 'info', 'success', 'warning', 'danger'].map((role) => el('li', { class: `ds-swatch ds-swatch-${role}` }, role)))),
+    panel({ title: 'Density and rows', id: 'ds-density' }, densities(nowMs)),
+    panel({ title: 'Actions', id: 'ds-actions' }, actionsExample()),
+    panel({ title: 'Freshness and priority', id: 'ds-freshness' }, freshnessExample(nowMs)),
+    panel({ title: 'Keyboard focus', id: 'ds-focus' }, focusExample()),
+    panel({ title: 'Actionable messages', id: 'ds-messages' }, messagesExample()),
     panel({ title: 'Buttons', id: 'ds-buttons' }, buttons()),
     panel({ title: 'Form fields', id: 'ds-fields' }, fields()),
     panel({ title: 'Chips and badges', id: 'ds-chips' }, chips()),
