@@ -29,6 +29,7 @@ module.exports = {
     'scripts/lib/console_api_tickets.py',
     'scripts/lib/console_ticket_grants.py',
     'scripts/lib/console_ticket.py',
+    'scripts/lib/console_ticket_compare.py',
     'scripts/lib/console_ticket_evidence.py',
     'scripts/lib/console_api_evidence.py',
     'scripts/lib/console_api_attention.py',
