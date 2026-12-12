@@ -11,11 +11,14 @@
  *
  * In an interactive supervised session it also owns the session's inbox
  * (pi-harness-parity Decisions 7, 14 and 16): a readiness marker, then each
- * message `scripts/nogg` writes there is checked, taken once, submitted to Pi
- * as a user message and acknowledged as `started` or `queued`. A ledger of the
- * IDs it took keeps that exactly once across a crash: a message taken but not
- * acknowledged is reported as `unknown` after a restart and never submitted
- * again. No RPC reader is ever attached; this is the session's only reader.
+ * message `scripts/nogg` writes there is checked, taken once and submitted to
+ * Pi as a user message. It is acknowledged only on Pi's own evidence: `queued`
+ * when Pi's input path queues it behind a running turn, `started` when Pi
+ * starts a run for it, `unknown` when neither shows within the bound. A
+ * ledger of the IDs it took keeps that exactly once across a crash: a message
+ * taken but not acknowledged is reported as `unknown` after a restart and
+ * never submitted again. No RPC reader is ever attached; this is the
+ * session's only reader.
  *
  * `agent_end` is deliberately not used: a retry, recovery, compaction or
  * queued message can start another run after it. Only `agent_settled` means
@@ -41,9 +44,10 @@ export const READY_MARKER = "ready.json";
 export const LEDGER_FILE = "ledger.json";
 const LEDGER_MAX_BYTES = 256 * 1024;
 const LEDGER_LIMIT = 500;
-// A submitted start that Pi has not yet turned into a run holds later
-// messages back; this bounds the hold if the run never comes.
-const PENDING_START_MS = 30000;
+// How long a submitted message may go without Pi showing that it queued it or
+// started a run for it (Pi reports a refused prompt only to its own error
+// listener). Inside `scripts/nogg`'s default 15 s delivery bound.
+export const ACCEPT_TIMEOUT_MS = 10000;
 const COMPACTING_MAX_MS = 10 * 60 * 1000;
 const MESSAGE_RE = /^(\d{1,20}-[0-9a-f]{8,64})\.msg\.json$/;
 const TAKEN_RE = /^(\d{1,20}-[0-9a-f]{8,64})\.msg\.taken$/;
@@ -221,12 +225,12 @@ function writeLedger(dir: string, entries: Map<string, LedgerState>, now: Clock)
 
 export type InboxOptions = {
 	dir: string;
-	/** Submit `text` to Pi; it is always passed as a follow-up so a racing run queues it. */
+	/** Hand `text` to Pi. Pi's own events then show whether it was queued or started a run. */
 	submit: (text: string) => void;
-	/** "idle": a run may start now; "running": a follow-up queues; "busy": wait (compaction, a pending start). */
-	state: () => "idle" | "running" | "busy";
-	/** Called after a message was submitted to start a run. */
-	onStarted?: () => void;
+	/** "busy" while Pi refuses a prompt (it compacts): nothing is taken or expired then. */
+	state?: () => "ready" | "busy";
+	/** The readiness marker, whose time the poll refreshes as the reader's heartbeat. */
+	marker?: string;
 	uid?: number;
 	now?: Clock;
 	watch?: ((dir: string, listener: () => void) => { close(): void; on?(event: string, fn: () => void): unknown; unref?(): void }) | null;
@@ -236,10 +240,16 @@ export type InboxOptions = {
 };
 
 export type Inbox = {
-	/** Take and submit every ready message once; returns each outcome (never the text). */
+	/** Take and submit the next message, and settle an overdue one; returns each outcome (never the text). */
 	scan(): Array<{ id: string; status: string }>;
+	/** Pi's `input` event: a submitted message reached Pi's input path, queued when `streamingBehavior` is set. */
+	observeInput(text: unknown, source: unknown, streamingBehavior: unknown): void;
+	/** Pi's `before_agent_start` for a user message (`prompt` is its text): the in-flight message starts a run. */
+	observeRunStart(prompt?: unknown): void;
 	stop(): void;
 	readonly active: boolean;
+	/** The ID of the submitted message Pi has not yet accepted, if any. */
+	readonly inflight: string | null;
 };
 
 /**
@@ -268,40 +278,78 @@ export function openInbox(options: InboxOptions): Inbox | null {
 		return { id, status: "rejected" };
 	};
 
+	const ackedStatus = (id: string): LedgerState | null => {
+		const text = readOwnFile(join(dir, `${id}.ack.json`), uid, INBOX_MAX_BYTES);
+		try {
+			const status = text === null ? null : JSON.parse(text)?.status;
+			return LEDGER_STATES.has(status) && status !== "taken" ? status : null;
+		} catch {
+			return null;
+		}
+	};
+
 	// A crash between take and acknowledgement: the outcome is unknown, and the
-	// message is never submitted again.
+	// message is never submitted again. An acknowledgement written just before
+	// the crash still stands.
 	const recover = () => {
 		const ledger = readLedger(dir, uid);
 		let changed = false;
-		for (const [id, state] of ledger) {
-			if (state !== "taken") continue;
-			ledger.set(id, "unknown");
-			ack(id, "unknown");
+		const settleLost = (id: string) => {
+			const found = ackedStatus(id);
+			ledger.set(id, found ?? "unknown");
+			if (!found) ack(id, "unknown");
 			changed = true;
+		};
+		for (const [id, state] of ledger) {
+			if (state === "taken") settleLost(id);
 		}
 		for (const name of fs.readdirSync(dir)) {
 			const id = TAKEN_RE.exec(name)?.[1];
 			if (!id) continue;
-			if (!ledger.has(id) || ledger.get(id) === "taken") {
-				ledger.set(id, "unknown");
-				ack(id, "unknown");
-				changed = true;
-			}
+			if (!ledger.has(id) || ledger.get(id) === "taken") settleLost(id);
 			fs.rmSync(join(dir, name), { force: true });
 		}
 		if (changed) writeLedger(dir, ledger, now);
 	};
 
-	// One run start per scan: a later message waits until Pi reports that run.
-	let startedThisScan = false;
+	// The one submitted message Pi has not yet shown it accepted. Later messages
+	// wait, so each acknowledgement is unambiguous.
+	let inflight: {
+		id: string;
+		text: string;
+		taken: string;
+		since: number;
+		phase: "submitted" | "starting";
+		/** Other input (the operator typing) reached Pi after this message did. */
+		crossed: boolean;
+	} | null = null;
+	const settle = (status: LedgerState) => {
+		if (!inflight) return null;
+		const { id, taken } = inflight;
+		inflight = null;
+		// The acknowledgement first: nogg waits for it, and recovery keeps it.
+		ack(id, status);
+		const ledger = readLedger(dir, uid);
+		ledger.set(id, status);
+		writeLedger(dir, ledger, now);
+		fs.rmSync(taken, { force: true });
+		return { id, status };
+	};
+	const busy = () => {
+		try {
+			return options.state?.() === "busy";
+		} catch {
+			return false;
+		}
+	};
+
 	const takeOne = (name: string, id: string): { id: string; status: string } | null => {
 		const path = join(dir, name);
 		const st = lstatOrNull(path);
 		if (!st) return null; // withdrawn, or another reader took it
 		const problem = entryProblem(st, uid);
 		if (problem) return reject(id, path, problem);
-		const state = options.state();
-		if (state === "busy" || (state === "idle" && startedThisScan)) return null; // next scan
+		if (inflight || busy()) return null; // next scan
 		const taken = join(dir, `${id}.msg.taken`);
 		if (lstatOrNull(taken)) return null; // the same ID is already being handled
 		try {
@@ -324,6 +372,10 @@ export function openInbox(options: InboxOptions): Inbox | null {
 		if (message.deliver !== undefined && message.deliver !== "prompt" && message.deliver !== "followUp") {
 			return reject(id, taken, "unknown delivery mode");
 		}
+		// A sender that stopped waiting has withdrawn it, or would have: never late.
+		if (message.expires_at !== undefined && (typeof message.expires_at !== "number" || now() > message.expires_at)) {
+			return reject(id, taken, "expired: its sender stopped waiting for it");
+		}
 		const ledger = readLedger(dir, uid);
 		if (ledger.has(id)) {
 			fs.rmSync(taken, { force: true });
@@ -331,25 +383,13 @@ export function openInbox(options: InboxOptions): Inbox | null {
 		}
 		ledger.set(id, "taken");
 		writeLedger(dir, ledger, now);
-		const status: LedgerState = state === "idle" ? "started" : "queued";
+		inflight = { id, text: message.text, taken, since: now(), phase: "submitted", crossed: false };
 		try {
 			options.submit(message.text);
 		} catch {
-			ledger.set(id, "unknown");
-			writeLedger(dir, ledger, now);
-			ack(id, "unknown");
-			fs.rmSync(taken, { force: true });
-			return { id, status: "unknown" };
+			return settle("unknown");
 		}
-		if (status === "started") {
-			startedThisScan = true;
-			options.onStarted?.();
-		}
-		ledger.set(id, status);
-		writeLedger(dir, ledger, now);
-		ack(id, status);
-		fs.rmSync(taken, { force: true });
-		return { id, status };
+		return { id, status: "submitted" };
 	};
 
 	let active = true;
@@ -358,8 +398,11 @@ export function openInbox(options: InboxOptions): Inbox | null {
 		const outcomes: Array<{ id: string; status: string }> = [];
 		if (!active || scanning) return outcomes;
 		scanning = true;
-		startedThisScan = false;
 		try {
+			if (inflight && !busy() && now() - inflight.since > ACCEPT_TIMEOUT_MS) {
+				const overdue = settle("unknown");
+				if (overdue) outcomes.push(overdue);
+			}
 			const names = fs.readdirSync(dir).filter((n) => MESSAGE_RE.test(n)).sort((a, b) => {
 				const [sa, sb] = [a, b].map((n) => BigInt(n.slice(0, n.indexOf("-"))));
 				return sa < sb ? -1 : sa > sb ? 1 : a < b ? -1 : 1;
@@ -413,11 +456,52 @@ export function openInbox(options: InboxOptions): Inbox | null {
 		return timer;
 	});
 	const stopTimer = options.clearInterval ?? ((handle: any) => clearInterval(handle));
-	let timer: unknown = startTimer(scan, INBOX_POLL_MS);
+	// The poll also refreshes the marker's time: nogg treats a marker whose
+	// reader stopped polling (a failed reload) as stale.
+	const heartbeat = () => {
+		if (!options.marker) return;
+		try {
+			const at = new Date(now());
+			fs.lutimesSync(options.marker, at, at);
+		} catch {
+			// No marker yet, or it was removed: nothing to refresh.
+		}
+	};
+	let timer: unknown = startTimer(() => {
+		heartbeat();
+		scan();
+	}, INBOX_POLL_MS);
 	schedule();
 
 	return {
 		scan,
+		observeInput(_text, source, streamingBehavior) {
+			if (!inflight) return;
+			if (inflight.phase === "starting") {
+				if (source !== "extension") inflight.crossed = true;
+				return;
+			}
+			// Only one message is in flight and no other Nogging extension submits
+			// user messages, so an extension input now is this one, even when an
+			// earlier input handler rewrote its text.
+			if (source !== "extension") return;
+			if (streamingBehavior === "followUp" || streamingBehavior === "steer") {
+				settle("queued");
+				schedule();
+				return;
+			}
+			inflight.phase = "starting";
+		},
+		observeRunStart(prompt) {
+			if (inflight?.phase !== "starting") return;
+			// When the operator's own prompt crossed it, only a run for this text counts.
+			if (inflight.crossed && prompt !== inflight.text) return;
+			settle("started");
+			schedule();
+		},
+		get inflight() {
+			return inflight?.id ?? null;
+		},
 		stop() {
 			if (!active) return;
 			active = false;
@@ -455,6 +539,40 @@ export function writeReadyMarker(dir: string, sessionManager: any, now: Clock = 
 	}) + "\n");
 }
 
+/** The start time of `pid` as /proc shows it, or null. */
+function startTimeOf(pid: number): string | null {
+	try {
+		const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+		return stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19] ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Whether the inbox's marker names another live reader: the same process ID
+ * with the same start time. A second Pi started in another window of the
+ * session (it inherits the environment) then stays out of the inbox.
+ */
+export function markerOwnedElsewhere(dir: string, uid: number = process.getuid?.() ?? -1): boolean {
+	const text = readOwnFile(join(dir, READY_MARKER), uid, INBOX_MAX_BYTES);
+	let marker: any;
+	try {
+		marker = text === null ? null : JSON.parse(text);
+	} catch {
+		return false;
+	}
+	const pid = marker?.pid;
+	if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+	try {
+		process.kill(pid, 0);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+	}
+	const start = startTimeOf(pid);
+	return start !== null && start === marker.start_time;
+}
+
 /** Remove the readiness marker, but only this process's own. */
 export function removeReadyMarker(dir: string, uid: number = process.getuid?.() ?? -1): void {
 	const path = join(dir, READY_MARKER);
@@ -483,7 +601,6 @@ export default function (pi: any) {
 	let running = false;
 	let errored = false;
 	let compactingSince = 0;
-	let startPendingUntil = 0;
 	let inbox: Inbox | null = null;
 	// In memory on purpose: Pi offers no stop_hook_active, and this bound must not
 	// depend on anything a broken check could lose.
@@ -560,20 +677,9 @@ export default function (pi: any) {
 		});
 	};
 
-	// Pi refuses a prompt while it compacts, so the inbox waits instead; after a
-	// submitted start it also waits until Pi reports that run.
-	const inboxState = (ctx: any): "idle" | "running" | "busy" => {
-		if (compactingSince && Date.now() - compactingSince < COMPACTING_MAX_MS) return "busy";
-		if (running) return "running";
-		if (Date.now() < startPendingUntil) return "busy";
-		let idle = true;
-		try {
-			idle = typeof ctx?.isIdle === "function" ? ctx.isIdle() !== false : true;
-		} catch {
-			idle = true;
-		}
-		return idle ? "idle" : "busy";
-	};
+	// Pi refuses a prompt while it compacts, so the inbox waits instead.
+	const inboxState = (): "ready" | "busy" =>
+		compactingSince && Date.now() - compactingSince < COMPACTING_MAX_MS ? "busy" : "ready";
 
 	const closeInbox = () => {
 		inbox?.stop();
@@ -584,27 +690,30 @@ export default function (pi: any) {
 		closeInbox();
 		if (!inboxDir || !interactive(ctx)) return;
 		const uid = process.getuid?.() ?? -1;
-		if (prepareInbox(inboxDir, uid)) return;
+		if (prepareInbox(inboxDir, uid) || markerOwnedElsewhere(inboxDir, uid)) return;
 		inbox = openInbox({
 			dir: inboxDir,
 			uid,
-			// Always a follow-up: Pi ignores it when idle and queues it behind a racing run.
+			// Always a follow-up: Pi ignores it when idle and queues it behind a running turn.
 			submit: (text) => pi.sendUserMessage(text, { deliverAs: "followUp" }),
-			state: () => inboxState(ctx),
-			onStarted: () => {
-				startPendingUntil = Date.now() + PENDING_START_MS;
-			},
+			state: inboxState,
+			marker: join(inboxDir, READY_MARKER),
 		});
 		if (inbox) writeReadyMarker(inboxDir, ctx?.sessionManager);
 	});
 
-	on("input", () => {
+	on("input", (event) => {
 		guarded = false;
+		inbox?.observeInput(event?.text, event?.source, event?.streamingBehavior);
+	});
+
+	on("before_agent_start", (event) => {
+		if (event?.messageType === "user") inbox?.observeRunStart(event?.prompt);
+		return undefined;
 	});
 
 	on("agent_start", () => {
 		running = true;
-		startPendingUntil = 0;
 		errored = false;
 		emit("turn_start");
 	});
@@ -640,7 +749,6 @@ export default function (pi: any) {
 
 	on("agent_settled", (event, ctx) => {
 		running = false;
-		startPendingUntil = 0;
 		if (errored) {
 			// turn_error already ended the run and keeps a `limit` state a turn_end would erase.
 			errored = false;

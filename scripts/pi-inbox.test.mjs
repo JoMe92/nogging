@@ -1,17 +1,22 @@
 // Small tests of the Pi lifecycle extension's inbox (TASK-PIH-006, design
 // Decisions 7, 14 and 16), run by scripts/pi-inbox.test.sh with Node's type
-// stripping. A fake `pi` records `sendUserMessage`; the inbox is a temporary
-// directory; no real Pi, model or network is involved.
+// stripping. A fake `pi` records `sendUserMessage` and answers it the way Pi's
+// prompt path does (an `input` event, then a run start or a queued follow-up);
+// the inbox is a temporary directory; no real Pi, model or network is involved.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { syncBuiltinESMExports } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 
 const extension = process.env.PI_LIFECYCLE_EXTENSION;
 const mod = await import(extension);
-const { openInbox, prepareInbox, entryProblem, writeReadyMarker, removeReadyMarker, INBOX_MAX_BYTES, INBOX_PROTOCOL } = mod;
+const {
+  openInbox, prepareInbox, entryProblem, writeReadyMarker, removeReadyMarker, markerOwnedElsewhere,
+  INBOX_MAX_BYTES, INBOX_PROTOCOL, ACCEPT_TIMEOUT_MS,
+} = mod;
 const uid = process.getuid();
 let seq = 0;
 const roots = [];
@@ -27,43 +32,52 @@ function tempInbox() {
   return { root, dir };
 }
 
-function put(dir, text, { id, mode = 0o600, body } = {}) {
+function put(dir, text, { id, mode = 0o600, body, expires } = {}) {
   id = id ?? `${++seq}-${String(seq).padStart(8, "0")}abcdef`;
   const file = path.join(dir, `${id}.msg.json`);
-  fs.writeFileSync(file, body ?? JSON.stringify({ id, text, deliver: "prompt" }), { mode });
+  const message = { id, text, deliver: "prompt" };
+  if (expires !== undefined) message.expires_at = expires;
+  fs.writeFileSync(file, body ?? JSON.stringify(message), { mode });
   fs.chmodSync(file, mode);
   return id;
 }
 
-function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, "utf8"));
-}
-
+const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+const ackOf = (dir, id) => {
+  const file = path.join(dir, `${id}.ack.json`);
+  return fs.existsSync(file) ? readJson(file).status : null;
+};
 function ledger(dir) {
   const file = path.join(dir, "ledger.json");
   return fs.existsSync(file) ? Object.fromEntries(readJson(file).entries.map((e) => [e.id, e.state])) : {};
 }
 
-// An inbox the test drives by hand: no watcher, no timer.
-function manual(dir, state = () => "idle", extra = {}) {
+// An inbox the test drives by hand: no watcher, the poll captured, an adjustable clock.
+function manual(dir, extra = {}) {
   const submitted = [];
+  const ticks = [];
+  const clock = { now: 1_800_000_000_000 };
   const inbox = openInbox({
-    dir, uid, state, watch: null, setInterval: () => 1, clearInterval: () => {}, defer: () => {},
+    dir, uid, watch: null, defer: () => {}, now: () => clock.now,
+    setInterval: (fn) => { ticks.push(fn); return 1; }, clearInterval: () => {},
     submit: (text) => submitted.push(text), ...extra,
   });
   assert.ok(inbox, "the inbox opens");
-  return { inbox, submitted };
+  return { inbox, submitted, ticks, clock };
 }
 
-test("a message is delivered once and acknowledged as started", () => {
+test("a message is taken once and acknowledged as started only when Pi starts a run for it", () => {
   const { dir } = tempInbox();
   const { inbox, submitted } = manual(dir);
   const id = put(dir, "Claim Bead SPEC-x");
-  assert.deepEqual(inbox.scan(), [{ id, status: "started" }]);
+  assert.deepEqual(inbox.scan(), [{ id, status: "submitted" }]);
   assert.deepEqual(submitted, ["Claim Bead SPEC-x"]);
-  const ack = readJson(path.join(dir, `${id}.ack.json`));
-  assert.equal(ack.id, id);
-  assert.equal(ack.status, "started");
+  assert.equal(ackOf(dir, id), null, "no acknowledgement before Pi shows it accepted the message");
+  assert.equal(ledger(dir)[id], "taken");
+  inbox.observeInput("Claim Bead SPEC-x", "extension", undefined);
+  assert.equal(ackOf(dir, id), null, "reaching the input path is not yet a run");
+  inbox.observeRunStart("Claim Bead SPEC-x");
+  assert.equal(ackOf(dir, id), "started");
   assert.equal(fs.statSync(path.join(dir, `${id}.ack.json`)).mode & 0o777, 0o600);
   assert.equal(ledger(dir)[id], "started");
   assert.ok(!fs.existsSync(path.join(dir, `${id}.msg.json`)) && !fs.existsSync(path.join(dir, `${id}.msg.taken`)));
@@ -73,36 +87,102 @@ test("a message is delivered once and acknowledged as started", () => {
 
 test("a follow-up while a run is active is acknowledged as queued", () => {
   const { dir } = tempInbox();
-  const { inbox, submitted } = manual(dir, () => "running");
+  const { inbox, submitted } = manual(dir);
   const id = put(dir, "also do this");
-  assert.deepEqual(inbox.scan(), [{ id, status: "queued" }]);
-  assert.equal(readJson(path.join(dir, `${id}.ack.json`)).status, "queued");
+  inbox.scan();
+  inbox.observeInput("also do this", "extension", "followUp");
+  assert.equal(ackOf(dir, id), "queued");
   assert.deepEqual(submitted, ["also do this"]);
 });
 
-test("started versus queued: one start per scan, the next waits for the run", () => {
+test("one message is in flight: the next waits until Pi accepted the first", () => {
   const { dir } = tempInbox();
-  let state = "idle";
-  const { inbox, submitted } = manual(dir, () => state);
+  const { inbox, submitted } = manual(dir);
   const first = put(dir, "first");
   const second = put(dir, "second");
-  assert.deepEqual(inbox.scan(), [{ id: first, status: "started" }]);
-  assert.ok(fs.existsSync(path.join(dir, `${second}.msg.json`)), "the second message is left for the next scan");
-  state = "running";
-  assert.deepEqual(inbox.scan(), [{ id: second, status: "queued" }]);
+  assert.deepEqual(inbox.scan(), [{ id: first, status: "submitted" }]);
+  assert.ok(fs.existsSync(path.join(dir, `${second}.msg.json`)), "the second message is left for later");
+  inbox.observeRunStart("first");
+  assert.equal(ackOf(dir, first), null, "a run start before the input event proves nothing");
+  inbox.observeInput("first", "interactive", undefined);
+  assert.equal(inbox.inflight, first, "the operator's own typing does not settle it");
+  inbox.observeInput("first", "extension", undefined);
+  inbox.observeRunStart("first");
+  assert.equal(ackOf(dir, first), "started");
+  assert.deepEqual(inbox.scan(), [{ id: second, status: "submitted" }]);
+  inbox.observeInput("second", "extension", "followUp");
+  assert.equal(ackOf(dir, second), "queued");
   assert.deepEqual(submitted, ["first", "second"]);
 });
 
-test("nothing is taken while Pi is busy compacting", () => {
+test("a prompt the operator typed at the same moment does not count as this message's run", () => {
+  const { dir } = tempInbox();
+  const { inbox } = manual(dir);
+  const id = put(dir, "from nogg");
+  inbox.scan();
+  inbox.observeInput("from nogg", "extension", undefined);
+  inbox.observeInput("typed by hand", "interactive", undefined);
+  inbox.observeRunStart("typed by hand");
+  assert.equal(ackOf(dir, id), null);
+  inbox.observeRunStart("from nogg");
+  assert.equal(ackOf(dir, id), "started");
+});
+
+test("a message Pi never accepts is acknowledged as unknown and never resubmitted", () => {
+  const { dir } = tempInbox();
+  const { inbox, submitted, clock } = manual(dir);
+  const id = put(dir, "lost?");
+  inbox.scan();
+  // Pi refused the prompt (no model, expired credentials): no run ever starts.
+  inbox.observeInput("lost?", "extension", undefined);
+  clock.now += ACCEPT_TIMEOUT_MS + 1;
+  assert.deepEqual(inbox.scan(), [{ id, status: "unknown" }]);
+  assert.equal(ackOf(dir, id), "unknown");
+  assert.equal(ledger(dir)[id], "unknown");
+  inbox.observeRunStart("lost?");
+  assert.equal(ackOf(dir, id), "unknown", "late evidence changes nothing");
+  assert.deepEqual(submitted, ["lost?"]);
+});
+
+test("a submit a stale Pi runtime refuses at once is acknowledged as unknown", () => {
+  const { dir } = tempInbox();
+  const { inbox } = manual(dir, {
+    submit: () => {
+      throw new Error("This extension ctx is stale after session replacement or reload.");
+    },
+  });
+  const id = put(dir, "to a stale runtime");
+  assert.deepEqual(inbox.scan(), [{ id, status: "unknown" }]);
+  assert.equal(ackOf(dir, id), "unknown");
+  assert.equal(ledger(dir)[id], "unknown");
+  assert.equal(inbox.inflight, null, "the next message is not held back");
+});
+
+test("nothing is taken or expired while Pi is busy compacting", () => {
   const { dir } = tempInbox();
   let state = "busy";
-  const { inbox, submitted } = manual(dir, () => state);
+  const { inbox, submitted, clock } = manual(dir, { state: () => state });
   const id = put(dir, "wait");
   assert.deepEqual(inbox.scan(), []);
   assert.ok(fs.existsSync(path.join(dir, `${id}.msg.json`)));
-  state = "idle";
-  assert.deepEqual(inbox.scan(), [{ id, status: "started" }]);
+  state = "ready";
+  inbox.scan();
+  state = "busy";
+  clock.now += ACCEPT_TIMEOUT_MS + 1;
+  assert.deepEqual(inbox.scan(), [], "an in-flight message is not expired during compaction");
+  assert.equal(inbox.inflight, id);
   assert.deepEqual(submitted, ["wait"]);
+});
+
+test("an expired message is rejected, never delivered late", () => {
+  const { dir } = tempInbox();
+  const { inbox, submitted, clock } = manual(dir);
+  const id = put(dir, "stale", { expires: clock.now - 1 });
+  assert.deepEqual(inbox.scan(), [{ id, status: "rejected" }]);
+  assert.match(readJson(path.join(dir, `${id}.rejected.json`)).reason, /^expired/);
+  assert.deepEqual(submitted, []);
+  const fresh = put(dir, "fresh", { expires: clock.now + 1000 });
+  assert.deepEqual(inbox.scan(), [{ id: fresh, status: "submitted" }]);
 });
 
 test("A planted link is not followed", () => {
@@ -161,15 +241,18 @@ test("a second reader cannot take the same file", () => {
   const { dir } = tempInbox();
   const first = manual(dir);
   // The second reader sees the file, and the first takes it before the second can.
-  const second = manual(dir, () => {
-    first.inbox.scan();
-    return "idle";
+  const second = manual(dir, {
+    state: () => {
+      first.inbox.scan();
+      return "ready";
+    },
   });
   const id = put(dir, "once");
   assert.deepEqual(second.inbox.scan(), []);
   assert.deepEqual(first.submitted, ["once"]);
   assert.deepEqual(second.submitted, []);
-  assert.equal(readJson(path.join(dir, `${id}.ack.json`)).status, "started");
+  assert.equal(first.inbox.inflight, id);
+  assert.equal(second.inbox.inflight, null);
 });
 
 test("A crash between take and acknowledgement is not resent", () => {
@@ -178,14 +261,20 @@ test("A crash between take and acknowledgement is not resent", () => {
   // the claimed file is still there.
   const id = "3-00000000aaaabbbb";
   fs.writeFileSync(path.join(dir, `${id}.msg.taken`), JSON.stringify({ id, text: "maybe ran", deliver: "prompt" }), { mode: 0o600 });
-  fs.writeFileSync(path.join(dir, "ledger.json"), JSON.stringify({ version: 1, entries: [{ id, state: "taken" }] }), { mode: 0o600 });
   // A crash between the claim and the ledger write: no ledger entry at all.
   const early = "4-00000000ccccdddd";
   fs.writeFileSync(path.join(dir, `${early}.msg.taken`), JSON.stringify({ id: early, text: "claimed", deliver: "prompt" }), { mode: 0o600 });
+  // A crash after the acknowledgement and before the ledger update keeps the acknowledgement.
+  const acked = "5-00000000eeeeffff";
+  fs.writeFileSync(path.join(dir, `${acked}.ack.json`), JSON.stringify({ id: acked, status: "started" }), { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, "ledger.json"), JSON.stringify({
+    version: 1, entries: [{ id, state: "taken" }, { id: acked, state: "taken" }],
+  }), { mode: 0o600 });
   const { inbox, submitted } = manual(dir); // the restart
-  assert.equal(readJson(path.join(dir, `${id}.ack.json`)).status, "unknown");
-  assert.equal(readJson(path.join(dir, `${early}.ack.json`)).status, "unknown");
-  assert.equal(ledger(dir)[id], "unknown");
+  assert.equal(ackOf(dir, id), "unknown");
+  assert.equal(ackOf(dir, early), "unknown");
+  assert.equal(ackOf(dir, acked), "started");
+  assert.deepEqual(ledger(dir), { [id]: "unknown", [acked]: "started", [early]: "unknown" });
   assert.ok(!fs.existsSync(path.join(dir, `${id}.msg.taken`)), "the claimed copy is gone");
   // The same message offered again is never submitted.
   put(dir, "maybe ran", { id });
@@ -194,13 +283,15 @@ test("A crash between take and acknowledgement is not resent", () => {
   assert.deepEqual(submitted, []);
 });
 
-test("a submit that throws is acknowledged as unknown, never retried", () => {
+test("the poll refreshes the readiness marker as the reader's heartbeat", () => {
   const { dir } = tempInbox();
-  const { inbox } = manual(dir, () => "idle", { submit: () => { throw new Error("refused"); } });
-  const id = put(dir, "lost?");
-  assert.deepEqual(inbox.scan(), [{ id, status: "unknown" }]);
-  assert.equal(readJson(path.join(dir, `${id}.ack.json`)).status, "unknown");
-  assert.equal(ledger(dir)[id], "unknown");
+  const marker = path.join(dir, "ready.json");
+  fs.writeFileSync(marker, "{}", { mode: 0o600 });
+  fs.utimesSync(marker, new Date(1_000_000_000_000), new Date(1_000_000_000_000));
+  const { ticks, clock } = manual(dir, { marker });
+  assert.equal(ticks.length, 1);
+  ticks[0]();
+  assert.equal(Math.round(fs.statSync(marker).mtimeMs), clock.now);
 });
 
 test("the inbox directory must be this user's own, owner-only directory", () => {
@@ -218,14 +309,14 @@ test("the inbox directory must be this user's own, owner-only directory", () => 
   assert.equal(fs.statSync(fresh).mode & 0o777, 0o700);
 });
 
-test("the readiness marker names this process, its start time and the Pi session", () => {
+test("the readiness marker names this process and the Pi session", () => {
   const { dir } = tempInbox();
   writeReadyMarker(dir, { getSessionId: () => "sid-1", getSessionFile: () => "/s/sid-1.jsonl" });
   const marker = readJson(path.join(dir, "ready.json"));
   assert.equal(marker.protocol, INBOX_PROTOCOL);
   assert.equal(marker.pid, process.pid);
-  const stat = fs.readFileSync("/proc/self/stat", "utf8");
-  assert.equal(marker.start_time, stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19]);
+  // Its value is checked against nogg's own reading by the contract test in pi-inbox.test.sh.
+  assert.match(marker.start_time, /^\d+$/);
   assert.equal(marker.pi_session_id, "sid-1");
   assert.equal(marker.session_file, "/s/sid-1.jsonl");
   assert.ok(Date.parse(marker.written_at) > 0);
@@ -238,29 +329,40 @@ test("the readiness marker names this process, its start time and the Pi session
 
 // --- through the extension's default export ---------------------------------
 
+// A fake Pi: `sendUserMessage` answers like Pi's prompt path, asynchronously.
 function fakePi() {
   const handlers = new Map();
   const sent = [];
-  return {
+  const pi = {
     sent,
     handlers,
+    running: false,
     on(event, fn) {
       if (!handlers.has(event)) handlers.set(event, []);
       handlers.get(event).push(fn);
     },
     sendUserMessage(text, options) {
       sent.push({ text, options });
+      setImmediate(async () => {
+        const streaming = pi.running;
+        await pi.fire("input", { text, source: "extension", streamingBehavior: streaming ? options?.deliverAs : undefined });
+        if (streaming) return;
+        await pi.fire("before_agent_start", { messageType: "user", prompt: text });
+        pi.running = true;
+        await pi.fire("agent_start");
+      });
     },
     async fire(event, payload = {}, ctx = {}) {
       for (const fn of handlers.get(event) ?? []) await fn({ type: event, ...payload }, ctx);
     },
   };
+  return pi;
 }
 
-const TUI = (sid = "sid-1", idle = true) => ({
+const TUI = (sid = "sid-1") => ({
   mode: "tui",
   hasUI: true,
-  isIdle: () => idle,
+  isIdle: () => true,
   sessionManager: { getSessionId: () => sid, getSessionFile: () => `/s/${sid}.jsonl`, getBranch: () => [] },
 });
 
@@ -279,7 +381,7 @@ function withEnv(env, fn) {
   });
 }
 
-async function until(check, ms = 3000) {
+async function until(check, ms = 4000) {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error("timed out waiting");
@@ -287,8 +389,10 @@ async function until(check, ms = 3000) {
   }
 }
 
+const SESSION = (dir) => ({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi", NOGG_PI_INBOX: dir });
+
 test("inert without NOGG_SESSION_NAME", async () => {
-  const { root, dir } = tempInbox();
+  const { dir } = tempInbox();
   fs.rmdirSync(dir);
   await withEnv({ NOGG_PI_INBOX: dir, NOGG_SESSION_AGENT: "pi" }, async () => {
     const pi = fakePi();
@@ -296,12 +400,11 @@ test("inert without NOGG_SESSION_NAME", async () => {
     assert.equal(pi.handlers.size, 0, "no handler is registered");
     assert.ok(!fs.existsSync(dir), "no inbox is created");
   });
-  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("the readiness marker is written on start and removed on quit, kept across a reload", async () => {
   const { dir } = tempInbox();
-  await withEnv({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi", NOGG_PI_INBOX: dir }, async () => {
+  await withEnv(SESSION(dir), async () => {
     const pi = fakePi();
     mod.default(pi);
     await pi.fire("session_start", { reason: "startup" }, { ...TUI(), mode: "print", hasUI: false });
@@ -316,30 +419,54 @@ test("the readiness marker is written on start and removed on quit, kept across 
   });
 });
 
-test("a message reaches Pi through the watched inbox, as a follow-up option", async () => {
+test("a message reaches Pi through the watched inbox; started, then queued behind the run", async () => {
   const { dir } = tempInbox();
-  await withEnv({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi", NOGG_PI_INBOX: dir }, async () => {
+  await withEnv(SESSION(dir), async () => {
     const pi = fakePi();
     mod.default(pi);
     await pi.fire("session_start", { reason: "startup" }, TUI());
     const id = put(dir, "hello pi");
-    await until(() => fs.existsSync(path.join(dir, `${id}.ack.json`)));
+    await until(() => ackOf(dir, id));
     assert.deepEqual(pi.sent, [{ text: "hello pi", options: { deliverAs: "followUp" } }]);
-    assert.equal(readJson(path.join(dir, `${id}.ack.json`)).status, "started");
-    // A run is now pending: the next message waits until Pi reports it, then queues.
+    assert.equal(ackOf(dir, id), "started");
     const next = put(dir, "and then");
-    await new Promise((r) => setTimeout(r, 50));
-    assert.ok(fs.existsSync(path.join(dir, `${next}.msg.json`)));
-    await pi.fire("agent_start");
-    await until(() => fs.existsSync(path.join(dir, `${next}.ack.json`)), 4000);
-    assert.equal(readJson(path.join(dir, `${next}.ack.json`)).status, "queued");
+    await until(() => ackOf(dir, next));
+    assert.equal(ackOf(dir, next), "queued");
     await pi.fire("session_shutdown", { reason: "quit" });
   });
 });
 
+test("a second Pi in another window stays out of a live reader's inbox", async () => {
+  const { dir } = tempInbox();
+  const other = spawn("sleep", ["30"], { stdio: "ignore" });
+  const gone = new Promise((resolve) => other.once("exit", resolve));
+  try {
+    await until(() => fs.existsSync(`/proc/${other.pid}/stat`));
+    const stat = fs.readFileSync(`/proc/${other.pid}/stat`, "utf8");
+    const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    fs.writeFileSync(path.join(dir, "ready.json"), JSON.stringify({ protocol: 1, pid: other.pid, start_time: start }), { mode: 0o600 });
+    assert.equal(markerOwnedElsewhere(dir), true);
+    await withEnv(SESSION(dir), async () => {
+      const pi = fakePi();
+      mod.default(pi);
+      await pi.fire("session_start", { reason: "startup" }, TUI());
+      const id = put(dir, "not for the second Pi");
+      await new Promise((r) => setTimeout(r, 1200));
+      assert.ok(fs.existsSync(path.join(dir, `${id}.msg.json`)), "the second Pi takes nothing");
+      assert.equal(readJson(path.join(dir, "ready.json")).pid, other.pid, "and leaves the marker alone");
+      assert.deepEqual(pi.sent, []);
+      await pi.fire("session_shutdown", { reason: "quit" });
+    });
+  } finally {
+    other.kill();
+  }
+  await gone;
+  assert.equal(markerOwnedElsewhere(dir), false, "a marker whose process is gone is free to take over");
+});
+
 test("After a reload there is one watcher", async () => {
   const { dir } = tempInbox();
-  const realFs = (await import("node:module")).createRequire(import.meta.url)("node:fs");
+  const realFs = createRequire(import.meta.url)("node:fs");
   const realWatch = realFs.watch;
   const realSetInterval = globalThis.setInterval;
   const realClearInterval = globalThis.clearInterval;
@@ -356,7 +483,7 @@ test("After a reload there is one watcher", async () => {
   globalThis.setInterval = (fn, ms) => { const t = realSetInterval(fn, ms); timers.add(t); return t; };
   globalThis.clearInterval = (t) => { timers.delete(t); realClearInterval(t); };
   try {
-    await withEnv({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi", NOGG_PI_INBOX: dir }, async () => {
+    await withEnv(SESSION(dir), async () => {
       const before = fakePi();
       mod.default(before);
       await before.fire("session_start", { reason: "startup" }, TUI());
@@ -375,7 +502,7 @@ test("After a reload there is one watcher", async () => {
       assert.equal(watchers.size, 1);
       assert.equal(timers.size, 1);
       const id = put(dir, "after reload");
-      await until(() => fs.existsSync(path.join(dir, `${id}.ack.json`)));
+      await until(() => ackOf(dir, id));
       assert.equal(after.sent.length, 1);
       assert.equal(before.sent.length, 0, "the old runtime delivers nothing");
       await after.fire("session_shutdown", { reason: "quit" });
