@@ -89,9 +89,9 @@ def launch_refusal(selection: Selection) -> str | None:
     """Why `orchestrator run` cannot launch `selection` in this version, or None."""
     if (selection.agent, selection.control) in LAUNCHABLE:
         return None
-    return (f"this version cannot launch a {selection} orchestrator yet: the Codex host-access "
-            f"profile and its supervisor are not installed (dual-runtime-orchestrator "
-            f"TASK-DRO-003 to TASK-DRO-005). Nothing was changed; use --agent claude")
+    return (f"this version cannot launch a {selection} orchestrator yet: its supervisor is not "
+            f"installed (dual-runtime-orchestrator TASK-DRO-004 and TASK-DRO-005). Nothing was "
+            f"changed; use --agent claude")
 
 
 # --- canonical state ---------------------------------------------------------

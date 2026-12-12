@@ -175,6 +175,14 @@ for _ in $(seq 1 80); do [[ -f "$TMUX_STUB_DIR/sess-$name" ]] && break; sleep 0.
 [[ "$(record "$root/.nogging/state/sessions/$name.json" floor_lifted)" == "True" ]] \
   && echo "ok   - run: the session record is FULL-ACCESS (floor_lifted)" \
   || { echo "FAIL - run: floor_lifted not set"; fail=1; }
+python3 - "$root/.nogging/state/sessions/$name.json" <<'PY' \
+  && echo "ok   - run: the Claude orchestrator alone records FULL-ACCESS with the floor lifted" \
+  || { echo "FAIL - run: the Claude authority block"; fail=1; }
+import json, sys
+auth = json.load(open(sys.argv[1]))["authority"]
+assert (auth["label"], auth["command_floor"], auth["host_access"]) == ("FULL-ACCESS", "lifted", False), auth
+assert auth["provenance"]["path"].endswith("orchestrator.json"), auth
+PY
 budget=$(python3 -c '
 import json, sys
 env = json.load(open(sys.argv[1]))["env"]

@@ -1,10 +1,10 @@
 {
   "//": [
     "Nogging Orchestration Agent launch profile — the unrestricted authority",
-    "level for `session launch --role orchestrator`. Claude Code only: there is",
-    "deliberately no orchestrator.codex.toml / orchestrator.pi.toml sibling in",
-    "this version (Remote Control, the 'reachable from a phone' requirement, is",
-    "Claude-only).",
+    "level for `session launch --role orchestrator` under Claude Code, shown as",
+    "FULL-ACCESS. Its Codex sibling, orchestrator.codex.toml, is host access with",
+    "the command floor retained (HOST-ACCESS), never floor-lifted; there is no",
+    "orchestrator.pi.toml in this version.",
     "",
     "The `nogging_floor` / `nogging_openspec_readonly` keys are honoured ONLY",
     "for `--role orchestrator`. Any other role (`lead`, `specialist:*`) that",
