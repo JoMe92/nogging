@@ -232,6 +232,83 @@ class MarkerJudgement(unittest.TestCase):
             record = {**self.RECORD, "session_pid": root, "session_pid_start": "777"}
             self.assertEqual(self.judge(self.marker(), record=record, age=1.0), ("ready", None), root)
 
+    # SPEC-vomy: an OpenSpec-fenced Pi is PID 3 in the fence's namespace pid:[9];
+    # the host (pid:[1]) sees it as 4242, under the launch wrapper 4000.
+    FENCED = {"started_at": "2026-12-12T10:00:00+00:00", "pi_session_id": "sid-1",
+              "session_pid": 4000, "session_pid_start": "100", "session_pid_ns": "pid:[1]"}
+    STARTS = {4242: "777", 4000: "100"}
+
+    def judge_fenced(self, record=None, running=(4242, 4000), seen=None, starts=None):
+        asked = []
+        def locate(pid, ns):
+            asked.append((pid, ns))
+            return (seen if seen is not None else {(3, "pid:[9]"): 4242}).get((pid, ns))
+        found = starts or self.STARTS
+        verdict = inbox.judge_marker(self.marker(pid=3, pid_ns="pid:[9]"), record or self.FENCED,
+                                     alive=lambda pid: pid in running, start_of=found.get,
+                                     pid_ns="pid:[1]", parent_of=self.PARENTS.get, age=1.0, locate=locate)
+        return verdict, asked
+
+    def test_a_fenced_live_pi_counts_under_its_host_pid(self):
+        verdict, asked = self.judge_fenced()
+        self.assertEqual(verdict, ("ready", None))
+        self.assertEqual(asked, [(3, "pid:[9]")])
+
+    def test_a_fenced_marker_is_checked_like_any_other_once_located(self):
+        cases = {
+            "its process is gone": self.judge_fenced(running=(4000,))[0],
+            "start time differs": self.judge_fenced(starts={4242: "778", 4000: "100"})[0],
+            "not the session's own Pi": self.judge_fenced(seen={(3, "pid:[9]"): 5000},
+                                                          starts={5000: "777", 4000: "100"},
+                                                          running=(5000, 4000))[0],
+        }
+        for words, (state, why) in cases.items():
+            self.assertEqual(state, "stale", words)
+            self.assertIn(words, why)
+
+    def test_a_fenced_dead_pi_is_gone_when_its_session_started_here(self):
+        state, why = self.judge_fenced(seen={})[0]
+        self.assertEqual(state, "stale")
+        self.assertIn("its process is gone", why)
+
+    def test_a_fenced_marker_that_cannot_be_seen_from_here_is_not_trusted(self):
+        elsewhere = {**self.FENCED, "session_pid_ns": "pid:[5]"}
+        for record in (elsewhere, {k: v for k, v in self.FENCED.items() if k != "session_pid_ns"}):
+            state, why = self.judge_fenced(record=record, seen={})[0]
+            self.assertEqual(state, "stale")
+            self.assertIn("cannot be checked from here", why)
+        state, why = inbox.judge_marker(self.marker(pid=3, pid_ns="pid:[9]"), self.FENCED, alive=lambda pid: True,
+                                        start_of=lambda pid: "777", pid_ns="pid:[1]")
+        self.assertIn("cannot be checked from here", why, "without a locator nothing is mapped")
+
+    def test_an_unfenced_marker_is_never_located(self):
+        record = {**self.FENCED, "session_pid": 4000, "session_pid_start": "100"}
+        verdict = inbox.judge_marker(self.marker(pid_ns="pid:[1]"), record, alive=lambda pid: pid in (4242, 4000),
+                                     start_of=self.STARTS.get, pid_ns="pid:[1]", parent_of=self.PARENTS.get,
+                                     locate=lambda pid, ns: self.fail("a marker of this namespace was located"))
+        self.assertEqual(verdict, ("ready", None))
+
+    def test_a_process_is_located_by_its_innermost_pid_in_its_namespace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            def process(pid, ns, nspid):
+                (proc / str(pid) / "ns").mkdir(parents=True)
+                (proc / str(pid) / "ns" / "pid").symlink_to(ns)
+                (proc / str(pid) / "status").write_text(f"Name:\tpi\nNSpid:\t{nspid}\nVmRSS:\t1 kB\n")
+            process(4100, "pid:[9]", "4100\t1")
+            process(4242, "pid:[9]", "4242\t3")
+            process(3, "pid:[1]", "3")            # the host's own PID 3 is another process
+            process(5000, "pid:[8]", "5000\t3")   # PID 3 of another fence
+            (proc / "self").mkdir()
+            (proc / "77").mkdir()                 # gone while scanning: no ns, no status
+            self.assertEqual(inbox.locate_in_namespace(3, "pid:[9]", proc), 4242)
+            self.assertEqual(inbox.locate_in_namespace(1, "pid:[9]", proc), 4100)
+            self.assertIsNone(inbox.locate_in_namespace(2, "pid:[9]", proc))
+            self.assertIsNone(inbox.locate_in_namespace(3, "pid:[7]", proc))
+            self.assertIsNone(inbox.locate_in_namespace(3, "pid:[9]", proc / "missing"))
+        own = inbox.locate_in_namespace(os.getpid(), os.readlink("/proc/self/ns/pid"))
+        self.assertEqual(own, os.getpid(), "a process of this namespace is found under its own PID")
+
     def test_the_parent_and_age_are_read_from_the_system(self):
         self.assertEqual(inbox.process_parent(os.getpid()), os.getppid())
         self.assertIsNone(inbox.process_parent(2 ** 22 + 1))

@@ -181,6 +181,12 @@ and GitHub Releases for that history.
 
 ### Fixed
 
+- A supervised Pi session launched with the `openspec/` fence can be kicked off again.
+  `session kickoff` used to wait 120 s and refuse, because Pi's readiness marker named a process
+  in the fence's own PID namespace, which was judged stale. Nogging now finds that process under
+  its host process ID and checks it like any other. A marker whose process is gone stays stale.
+  The same check now lets a fenced Pi prove which session it opened, and a resume sees a live
+  fenced Pi that already holds the session.
 - The docs no longer name Pi 0.85.0 as the validated version (it is 1.4.0), no longer say a Pi
   session's turn state is read from the pane, and `AGENTS.md` no longer calls Pi's `restricted`
   level floor-only.

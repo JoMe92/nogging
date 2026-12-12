@@ -134,6 +134,81 @@ PY_CONTRACT
   fi
 fi
 
+# --- contract (SPEC-vomy): a Pi inside its own PID namespace, as the OpenSpec
+# fence runs it, is judged from the launching namespace under its host PID ---
+if [[ ${#node_cmd[@]} -gt 0 ]] && ! unshare --user --map-root-user --pid --fork --mount-proc true >/dev/null 2>&1; then
+  echo "SKIP - fenced Pi readiness contract: this host denies Linux user and PID namespaces"
+elif [[ ${#node_cmd[@]} -gt 0 ]]; then
+  cat >"$work/fenced.mjs" <<'JS'
+// The extension's real marker writer, run as PID 1 of a fresh PID namespace.
+const mod = await import(process.env.PI_LIFECYCLE_EXTENSION);
+mod.writeReadyMarker(process.argv[2], { getSessionId: () => "sid-f", getSessionFile: () => "/s/sid-f.jsonl" });
+process.stdout.write(`ready ${process.pid}\n`);
+setTimeout(() => process.exit(0), 30000);
+JS
+  if HOME="$work/home" XDG_CACHE_HOME="$work/cache" TMPDIR="$work/tmp" NODE_NO_WARNINGS=1 \
+      PI_LIFECYCLE_EXTENSION="$extension" python3 - "$root" "$work" "${node_cmd[@]}" <<'PY_FENCED'
+import os, subprocess, sys
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+root, work, node = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+m = SourceFileLoader("pi_inbox_fenced", str(root / "scripts/nogg")).load_module()
+mod = m.pi_inbox_module()
+failures = []
+def check(desc, cond, detail=""):
+    print(("ok   - " if cond else "FAIL - ") + desc + ("" if cond else f": {detail}"))
+    if not cond:
+        failures.append(desc)
+
+name = "sf-lead-fenced"
+store = work / "fenced-store"
+store.mkdir()
+record_path = store / f"{name}.json"
+inbox = mod.ensure_inbox(mod.inbox_dir(record_path, name))
+# This test process stands in for the session's pane: the fence is its child.
+record = {"name": name, "agent": "pi", "started_at": m.now(), "pi_session_id": "sid-f",
+          "session_pid": os.getpid(), "session_pid_start": m.process_start(os.getpid()),
+          "session_pid_ns": m.pid_namespace()}
+fence = subprocess.Popen(["unshare", "--user", "--map-root-user", "--pid", "--fork", "--kill-child=KILL", "--mount-proc",
+                          *node, str(work / "fenced.mjs"), str(inbox)], stdout=subprocess.PIPE, text=True)
+try:
+    with patch.object(m, "load_session", lambda wanted: (record_path, record)):
+        check("the fenced Pi writes its marker", fence.stdout.readline().strip() == "ready 1")
+        marker = mod.read_marker(inbox)
+        check("its marker names its fence's PID namespace, not this one",
+              marker.get("pid") == 1 and marker.get("pid_ns") not in (None, m.pid_namespace()), marker)
+        state, why = m._pi_inbox_state(name)[2:]
+        check("nogg judges the fenced session's own live Pi ready", (state, why) == ("ready", None), why)
+        verdict = m.pi_record_reported_file(name, record_path, record)
+        check("nogg records the session file the fenced Pi reports",
+              verdict == ("match", "/s/sid-f.jsonl") and record.get("pi_session_file") == "/s/sid-f.jsonl",
+              (verdict, record.get("pi_session_file")))
+        host_pid = mod.locate_in_namespace(1, marker["pid_ns"])
+        check("the fenced Pi is found under its host PID", host_pid not in (None, 1), host_pid)
+        # Killed by its host PID, Pi is reaped by its fence, which then exits.
+        os.kill(host_pid, 9)
+        fence.wait(timeout=10)
+        state, why = m._pi_inbox_state(name)[2:]
+        check("once the fence is gone its marker is stale: its process is gone",
+              state == "stale" and "its process is gone" in (why or ""), (state, why))
+        verdict = m.pi_record_reported_file(name, record_path, record)
+        check("nor does it prove the session's identity any longer", verdict[0] == "absent", verdict)
+finally:
+    if fence.poll() is None:
+        fence.kill()
+        fence.wait()
+sys.exit(1 if failures else 0)
+PY_FENCED
+  then
+    echo "ok   - fenced Pi readiness contract (nogg across the fence's PID namespace)"
+  else
+    echo "FAIL - fenced Pi readiness contract (nogg across the fence's PID namespace)"; fail=1
+  fi
+fi
+
 # --- medium (Python): kickoff, send and nudge against a fake extension --------
 for name in $(compgen -e); do
   case "$name" in TMUX|TMUX_TMPDIR|TMUX_STUB_DIR|TMUX_STATEFUL_STUB|HERDR_*) unset "$name" ;; esac
