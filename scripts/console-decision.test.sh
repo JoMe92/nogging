@@ -130,6 +130,29 @@ with patch.object(m, "backend_for_name", lambda name: (SimpleNamespace(capabilit
 assert code == 1 and refused["code"] == "not_eligible", refused
 print("ok   - a Codex target without a verified pane is read-only")
 
+# Herdr can capture a pane but its send-text CLI puts text in argv, so free answers must stop before it.
+from session_backend_herdr import HerdrBackend
+herdr_argv = []
+def herdr_run(*argv, **kwargs):
+    herdr_argv.append(list(argv))
+    return SimpleNamespace(returncode=0, stdout="", stderr="")
+herdr = HerdrBackend({"session_herdr_command": "herdr", "session_repository_root": str(work)}, herdr_run)
+herdr._target = lambda _ref: "pane-1"
+assert herdr.capabilities.capture_attributes and not herdr.capabilities.send_text_from_stdin
+session("codex-herdr", agent="codex", bead="SPEC-herdr", backend="herdr")
+events("codex-herdr", ("blocked", stamp(-3), "Choose?"))
+def herdr_transport(name, message, verify=False, attempt=None, **_kwargs):
+    attempt.begin()
+    herdr.send_text({"herdr_session": "nogging"}, message)
+    return "pane"
+with patch.object(m, "backend_for_name", lambda _name: (herdr, {"herdr_session": "nogging"})):
+    _, herdr_view = question("codex-herdr")
+    assert not herdr_view["answerable"] and herdr_view["reason"] == "unsupported_agent", herdr_view
+    code, herdr_refusal = answer(herdr_view, send=herdr_transport, text="synthetic private answer")
+assert code == 1 and herdr_refusal["code"] == "not_eligible", herdr_refusal
+assert not herdr_argv and all("synthetic private answer" not in arg for argv in herdr_argv for arg in argv), herdr_argv
+print("ok   - herdr refuses free answers before send-text can put text in argv")
+
 # More than the old filename scan limit: the newest attempt wins even when its key sorts last.
 import console_decision as decision
 session("receipt-many", bead="SPEC-receipts")

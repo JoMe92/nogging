@@ -8939,8 +8939,10 @@ def console_question(api, name, signals, *, task=True):
         rec["control"] = rec.get("control") or "pane-unverified"   # no verified transport: read-only
     if (rec.get("agent") or "claude") == "codex" and rec.get("control") != "happier":
         substrate, _ref = backend_for_name(name)
-        if not getattr(substrate.capabilities, "capture_attributes", False):
-            rec["control"] = rec.get("control") or "pane-unverified"   # free answers need a verified pane
+        capabilities = substrate.capabilities
+        if (not getattr(capabilities, "capture_attributes", False)
+                or not getattr(capabilities, "send_text_from_stdin", False)):
+            rec["control"] = rec.get("control") or "pane-unverified"   # free answers need stdin-safe pane input
     live = reconciled_state(rec, tmux_sessions()) == "running"
     events = signals.read_events(session_events_path(name))
     view = cd.question_view(rec, events, live=live, task=_question_task(rec.get("bead_id")) if task else None)

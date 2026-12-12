@@ -104,7 +104,7 @@ def server_namespace(config, socket_dir=None):
 
 class TmuxBackend:
     name = "tmux"
-    capabilities = Capabilities(capture_attributes=True, read_only_attach=True)
+    capabilities = Capabilities(capture_attributes=True, send_text_from_stdin=True, read_only_attach=True)
     _KEYS = {"enter": "Enter", "escape": "Escape", "ctrl+c": "C-c", "ctrl+u": "C-u", "backspace": "BSpace"}
 
     def __init__(self, config, run, *, invoke=None):
