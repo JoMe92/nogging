@@ -172,6 +172,21 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
     assert down_json.returncode == 3 and json.loads(down_json.stdout)["exit_code"] == 3, down_json.stdout
     assert all(json.loads(line)[:1] == ["show"] for line in log.read_text().splitlines())
 
+    # `--section` offers exactly the module's sections.
+    import bead_context
+    bogus = brief("--section", "bogus")
+    offered = bogus.stderr.split("choose from", 1)[1].strip().rstrip(")")
+    assert bogus.returncode == 2 and [name.strip(" '") for name in offered.split(",")] == list(
+        bead_context.SECTION_NAMES), bogus.stderr
+
+    # A checkout with scripts/nogg and no brief module still runs every other command.
+    bare = scratch / "bare"
+    (bare / "scripts").mkdir(parents=True)
+    (bare / "scripts/nogg").write_bytes(pathlib.Path(nogg).read_bytes())
+    sizing = subprocess.run([sys.executable, str(bare / "scripts/nogg"), "task-sizing"], text=True,
+                            capture_output=True, env=dict(os.environ, NOGGING_ROOT=str(main)))
+    assert sizing.returncode == 0 and "commit_lines" in sizing.stdout, sizing.stderr
+
     # A Bead the tracker does not know is an error, not an unreachable tracker.
     missing = brief(mode="missing")
     assert missing.returncode == 1 and "bead context: no such Bead SPEC-ctx" in missing.stderr, missing

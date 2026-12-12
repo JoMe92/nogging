@@ -2495,6 +2495,10 @@ def bead_record(bead_id):
 # task brief. The sections live in scripts/lib/bead_context.py; this is the
 # wiring: one bounded `bd show`, the mapping, the session and run records.
 BEAD_CONTEXT_BD_TIMEOUT = 10
+# The sections `--section` accepts, the module's SECTION_NAMES. A constant here, not
+# an import, so every other command still runs where the module is not installed.
+BEAD_CONTEXT_SECTIONS = ("bead", "task", "requirements", "non-goals", "dependencies",
+                         "discoveries", "rules", "progress", "checks", "next-step")
 def bead_context_module():
     lib = str(Path(__file__).resolve().parent / "lib")
     if lib not in sys.path:
@@ -14944,7 +14948,7 @@ def main():
                                "exit 3 when Beads is unreachable)")
     bctx.add_argument("bead_id")
     bctx.add_argument("--json", action="store_true", help="the same content as JSON (schema_version 1)")
-    bctx.add_argument("--section", choices=bead_context_module().SECTION_NAMES,
+    bctx.add_argument("--section", choices=BEAD_CONTEXT_SECTIONS,
                       help="print only this section")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
