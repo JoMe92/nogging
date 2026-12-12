@@ -1521,7 +1521,7 @@ The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
 `server/planner/chat.js` and `chat-route.js`, `web/planner-chat.js`, `web/views/planner-chat-panel.js`,
 and on the host `scripts/lib/planner_pi.py` with its readers `scripts/lib/planner_pi_readers.ts`.
 
-**Claude Code as the client.** When the host sets `console.planner_claude` (`nogg planner`, TASK-NCW-012),
+**Claude Code as the client.** When the host sets `console.planner_claude` (`nogg planner`),
 the chat offers Claude Code as a second client beside Pi. The panel shows each client; an unavailable one
 stays disabled with its reason (signed out, too old, another provider, no model) and Pi keeps working.
 Claude Code planning has no tool at all: it sees only what the owner writes, and the panel names the modes
