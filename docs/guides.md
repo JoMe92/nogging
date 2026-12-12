@@ -1,5 +1,9 @@
 # Guides
 
+New here? [Your first change](first-change.md) follows one example, an empty
+search result, from request to reviewed result, with the Console actions and their
+terminal equivalents; the guides below go deeper on each part.
+
 Follow practical guides for running Nogging with supported agents and session
 tools. Start with [Using Nogging with Claude Code](using-with-claude-code.md),
 the default agent, or pick the guide for the agent you run. To prefer Pi for Lead and

@@ -5,6 +5,19 @@ procedure in [Failure recovery](failure-recovery.md) and the exact command in
 the [Command reference](commands.md). Start every diagnosis with
 [`doctor`](commands.md#doctor).
 
+## `origin/develop` does not resolve
+
+**Symptom.** Planning or a Lead launch stops with
+`origin/develop does not resolve after fetch` (or `could not update origin/develop`).
+
+**Cause.** The repository has no remote named `origin`, or `origin` has no
+`develop` branch. Worktrees are allocated from a freshly fetched `origin/develop`.
+
+**Fix.** Check with `git remote -v` and `git ls-remote --heads origin develop`.
+Add the remote or push the branch (`git push -u origin develop`), then repeat the
+step. See [Your first change](first-change.md#before-you-begin) and
+[Failure recovery](failure-recovery.md#a-half-applied-worktree-after-a-failed-rebase-or-checkout) if a worktree was left half-made.
+
 ## `doctor` prints a FAIL or WARN line
 
 **Symptom.** `./scripts/nogg doctor` exits non-zero, or prints a `WARN` line
