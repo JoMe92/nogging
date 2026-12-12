@@ -81,13 +81,18 @@ export function createChatTurns({ nogg, stateDir, now = Date.now, grants = { wri
    * The caller has checked that `owner` owns `chat`.
    * @returns {{detach: () => void}} detach is the stream going away: the turn is cancelled
    */
-  function start({ owner, chat, fields, sessionHash }, { onEvent, onEnd }) {
+  /** Refuse what `start` would refuse before anything is recorded (TASK-NCW-009). */
+  function check(owner, chat) {
     if (typeof owner !== 'string' || !owner) throw new ChatRefused(403, 'owner_required', 'only an enrolled device starts a planning turn');
     if (!CHAT_ID.test(chat)) throw new ChatRefused(400, 'bad_request', 'a chat id is 32 lower-case hex characters');
     if (active.has(chat)) throw new ChatRefused(409, 'turn_running', 'this chat has a turn running; stop it or wait');
     if (perOwner(owner) >= MAX_TURNS_PER_OWNER) {
       throw new ChatRefused(429, 'too_many_turns', `at most ${MAX_TURNS_PER_OWNER} planning turns run at once`);
     }
+  }
+
+  function start({ owner, chat, fields, sessionHash }, { onEvent, onEnd }) {
+    check(owner, chat);
     const digest = createHash('sha256').update(fields.message, 'utf8').digest('hex');
     const grant = grants.write(stateDir, {
       action: GRANT_ACTION, ticket: null, actionId: fields.request, sessionHash,
@@ -126,5 +131,11 @@ export function createChatTurns({ nogg, stateDir, now = Date.now, grants = { wri
     return true;
   }
 
-  return { start, cancel, get running() { return active.size; } };
+  /** Whether `request`'s turn of `chat` runs in this server: the conversation's reconciliation asks. */
+  function isLive(chat, request) {
+    const turn = active.get(chat);
+    return Boolean(turn && !turn.ended && turn.request === request);
+  }
+
+  return { start, check, cancel, isLive, get running() { return active.size; } };
 }

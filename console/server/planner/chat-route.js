@@ -12,6 +12,7 @@
 import { responseHeaders } from '../policy.js';
 import { ChatRefused, createChatTurns, turnFields } from './chat.js';
 import { sessionHash } from '../actions.js';
+import { DraftRefused } from './drafts.js';
 
 export const CAPABILITIES_TTL_MS = 30_000;
 export const STREAM_HEARTBEAT_MS = 15_000;
@@ -40,9 +41,12 @@ export async function chatCapabilities(deps) {
 
 /**
  * Start a turn of `chat` for `owner` and stream it. Resolves when the stream ends. A refusal
- * before the stream starts is a JSON error answer from `refuse`.
+ * before the stream starts is a JSON error answer from `refuse`. With a `ledger`
+ * (conversation-route.js turnLedger, TASK-NCW-009) the message is recorded first: a request id
+ * recorded already answers `200 {"repeat": true, "chat", "turns"}` as JSON and starts nothing,
+ * and every event is recorded as it streams.
  */
-export async function streamTurn(ctx, { owner, chat, body, refuse }) {
+export async function streamTurn(ctx, { owner, chat, body, refuse, ledger = null }) {
   let caps;
   try {
     caps = await chatCapabilities(ctx.deps);
@@ -73,19 +77,42 @@ export async function streamTurn(ctx, { owner, chat, body, refuse }) {
       }
       res.write(text);
     };
+    let begun = false;
     try {
       const fields = turnFields(body, caps.models ?? []);
-      ({ detach } = turnsFor(ctx.deps).start({ owner, chat, fields, sessionHash: sessionHash(ctx.session?.id ?? '') }, {
-        onEvent: (event) => write(`${JSON.stringify(event)}\n`),
+      const turns = turnsFor(ctx.deps);
+      let { message } = fields;
+      if (ledger) {
+        // Refused before anything is recorded; a running turn is left to the ledger, which answers
+        // a repeat of that very request with its recorded turns and refuses any other.
+        try { turns.check?.(owner, chat); } catch (error) { if (error?.code !== 'turn_running') throw error; }
+        const recorded = ledger.begin(fields);
+        if (recorded.repeat) {
+          ended = true;
+          ctx.sendJson(200, { repeat: true, chat: recorded.chat, turns: recorded.turns });
+          resolve();
+          return;
+        }
+        begun = true;
+        message = recorded.message;
+      }
+      ({ detach } = turns.start({ owner, chat, fields: { ...fields, message }, sessionHash: sessionHash(ctx.session?.id ?? '') }, {
+        onEvent: (event) => {
+          ledger?.event(event);
+          write(`${JSON.stringify(event)}\n`);
+        },
         onEnd: (error) => {
           if (!started) return; // refused while starting: the catch below answers
+          ledger?.end(error);
           if (error && !ended) write(`${JSON.stringify({ event: 'done', status: 'failed', code: 'interrupted', message: 'the planner stopped before it finished' })}\n`);
           end();
         },
       }));
     } catch (error) {
       ended = true;
+      if (begun) ledger.failed(error instanceof ChatRefused ? error.code : 'unavailable');
       if (error instanceof ChatRefused) refuse(error.status, error.code, error.message);
+      else if (error instanceof DraftRefused) refuse(error.status, error.code, error.message, error.extra ?? {});
       else refuse(503, 'unavailable', 'the planning chat could not be started');
       resolve();
       return;

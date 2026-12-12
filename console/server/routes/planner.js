@@ -22,6 +22,8 @@
 //   GET  /api/v1/planner/chat                     the planning chat's models, efforts and tools (TASK-NCW-008)
 //   POST /api/v1/planner/drafts/<id>/turn         {request, message, provider, model, thinking}  an NDJSON stream
 //   POST /api/v1/planner/drafts/<id>/turn/cancel  {request}      stop that turn (planner/chat-route.js)
+//   …/drafts/<id>/conversation, resolve, fork, export, deletion, delete and …/retention:
+//   the conversation and its lifetime (TASK-NCW-009, planner/conversation-route.js)
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
 import { secretsFor } from './actions.js';
@@ -29,6 +31,8 @@ import { OPAQUE_ID, PlannerUnavailable, openPlannerState } from '../planner/stor
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
 import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
+import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
+import * as conversation from '../planner/conversation-route.js';
 
 export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
@@ -70,11 +74,11 @@ export function plannerRoute(pathname) {
   if (m) return { kind: m[2] ? m[2] : 'draft', id: m[1] };
   m = /^drafts\/([0-9a-f]{32})\/turn(\/cancel)?$/.exec(rest);
   if (m) return { kind: m[2] ? 'cancel' : 'turn', id: m[1] };
-  return null;
+  return conversation.conversationRoute(rest);
 }
 
-const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel']);
-const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat']);
+const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS]);
+const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS]);
 
 function bodyOf(ctx) {
   if (!ctx.body || ctx.body.length === 0) return {};
@@ -165,6 +169,11 @@ export default {
 
       // Everything below belongs to an owner.
       if (!identity) return refuse(403, 'owner_required', 'enrol this device or pair it with a code from an enrolled device first');
+      const chats = conversation.conversationsFor(ctx, state, drafts);
+      conversation.sweepWhenDue(ctx, chats, identity.owner);
+      if (conversation.conversationRoute(ctx.pathname.slice(PREFIX.length))) {
+        return conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats });
+      }
       switch (kind) {
         case 'pair-code': {
           const stop = limited('pairCode', identity.owner, 'too many pairing codes');
@@ -202,7 +211,10 @@ export default {
             () => refuse(503, 'unavailable', 'the planning chat cannot say what it offers right now'));
         case 'turn':
           drafts.get(identity.owner, id); // another owner's draft, or none: unknown_draft
-          return streamTurn(ctx, { owner: identity.owner, chat: id, body, refuse });
+          return streamTurn(ctx, {
+            owner: identity.owner, chat: id, body, refuse,
+            ledger: conversation.turnLedger(chats, identity.owner, id, { now, maxBytes: MESSAGE_MAX_BYTES }),
+          });
         case 'cancel': {
           const stopped = turnsFor(ctx.deps).cancel({ owner: identity.owner, chat: id, request: body.request });
           return stopped ? ctx.sendJson(202, { cancelled: true })

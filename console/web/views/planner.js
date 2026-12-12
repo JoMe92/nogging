@@ -12,6 +12,7 @@ import { deviceLabel, plannerClient } from '../planner-client.js';
 import { readJson } from '../ticket-read.js';
 import { mountChat } from './planner-chat-panel.js';
 import { mountInterview } from './planner-interview-panel.js';
+import { lifetimeNodes, retentionNodes } from './planner-lifetime.js';
 
 const PRIVATE_NOTE = 'Drafts are private to you and your paired devices. They create no ticket and take no planning lock.';
 
@@ -101,7 +102,7 @@ registerView('planner', {
   title: 'Planner',
   render(container, params) {
     const api = plannerClient((url, init) => window.fetch(url, init));
-    const state = { query: '', archived: params.archived === '1', problem: null, pairing: null };
+    const state = { query: '', archived: params.archived === '1', problem: null, pairing: null, preview: null };
     let closed = false;
     const show = (nodes) => {
       if (closed) return;
@@ -130,7 +131,22 @@ registerView('planner', {
       }
       return chat.host;
     };
-    const paintDraft = (draft) => { state.draft = draft; show([...draftNodes({ draft, problem: state.problem }, draftOn), chatFor(draft)]); };
+    const lifetimeOn = {
+      preview: async () => { const r = await api.deletion(params.id); note(r); state.preview = r.ok ? r.body.preview : null; paintDraft(state.draft); },
+      cancel: () => { state.preview = null; paintDraft(state.draft); },
+      remove: async (confirm) => {
+        const r = await api.remove(params.id, confirm);
+        if (r.ok) { window.location.hash = '#/planner'; return; }
+        note(r);
+        state.preview = r.body?.preview ?? null;
+        paintDraft(state.draft);
+      },
+    };
+    const paintDraft = (draft) => {
+      state.draft = draft;
+      show([...draftNodes({ draft, problem: state.problem }, draftOn), chatFor(draft),
+        lifetimeNodes({ draft, exportHref: api.exportHref(draft.id), preview: state.preview }, lifetimeOn)]);
+    };
 
     const listOn = {
       search: (q) => { state.query = q; paintList(); },
@@ -140,6 +156,7 @@ registerView('planner', {
         else { note(r); paintList(); }
       },
       archive: async (draft) => { note(await api.archive(draft.id, !draft.archived, draft.version)); paintList(); },
+      retention: async (days) => { note(await api.setRetention(days)); paintList(); },
       pairCode: async () => { const r = await api.pairCode(); note(r); state.pairing = r.ok ? r.body : null; paintList(); },
       revoke: async (device) => {
         const what = device.current ? 'this device' : `“${device.label}”`;
@@ -149,9 +166,10 @@ registerView('planner', {
       },
     };
     const paintList = async () => {
-      const [list, devices] = await Promise.all([api.list({ q: state.query, archived: state.archived }), api.devices()]);
+      const [list, devices, retention] = await Promise.all([api.list({ q: state.query, archived: state.archived }), api.devices(), api.retention()]);
       if (!list.ok) return list.code === 'owner_required' ? start() : fail(list);
-      show(listNodes({ list: list.body, devices: devices.ok ? devices.body.devices : null, ...state }, listOn));
+      show([...listNodes({ list: list.body, devices: devices.ok ? devices.body.devices : null, ...state }, listOn),
+        retention.ok ? retentionNodes({ retention: retention.body.retention }, listOn) : null]);
     };
 
     const enrolOn = {

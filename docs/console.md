@@ -1507,13 +1507,14 @@ so and every turn is refused with `unavailable`.
   Console writes a single-use grant (action `planner.turn`) holding the chat, request, model, effort
   and the SHA-256 of the message; the message itself travels on the child's standard input, never on
   a command line or in a grant. The turn's Pi session lives under
-  `.nogging/state/console/planner-pi/<chat>/` (`0700`). Keeping the transcript across reloads and
-  resuming it exactly is the next step of the planner, not this one.
+  `.nogging/state/console/planner-pi/<chat>/` (`0700`); its session id is the chat's own id, so a
+  chat only ever continues its own. The transcript is kept and resumed as *The conversation and its
+  lifetime* below describes.
 
 | Route | Answer |
 | --- | --- |
 | `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits` |
-| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking"}` | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `503 unavailable` |
+| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking"}` | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
 | `POST /api/v1/planner/drafts/<id>/turn/cancel` `{"request"}` | `202 {"cancelled": true}`; `404 no_turn` when no turn of this owner with that request runs |
 
 The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
@@ -1543,6 +1544,78 @@ The shapes are in `schemas/console-api/v1/planner-interview.schema.json`; the re
 `server/routes/planner-interview.js` and `web/views/planner-interview-panel.js`. Agents use the same
 guidance through the shared skill `.agents/skills/planning-interview/SKILL.md`, which each
 runtime's `/plan` offers beside `openspec-explore`; it is advice only and grants nothing.
+
+### The conversation and its lifetime
+
+A draft's conversation is kept turn by turn under `owners/<owner>/chats/<id>/`: `head.json` (the
+pinned provider and model, the provider session it continues, the turn and event counters and the
+request ids already used) and `turns/`, one file per turn, a long reply split into parts. Every change
+runs under the chat's lock (`chats/<id>.lock`; a lock of a dead process or older than 30 s is taken
+over) and replaces whole files atomically.
+
+- **Exact resume.** A chat continues only its own recorded provider session; it never opens the
+  latest or another conversation. The provider and model are fixed by the first message; another
+  model is a fork.
+- **One turn per request.** Each message carries the client's request id. Two tabs or a retry
+  after a lost answer that send the same id and the same message get the recorded turn back, and
+  nothing is sent to the provider again; the same id with another message is refused
+  (`409 request_mismatch`). The turn route records the message before it starts Pi; a repeat answers
+  `200 {"repeat": true, "chat", "turns"}` as JSON instead of a stream. The page derives the id from
+  the chat, the number of turns it has seen and the message, so two tabs that resend the same
+  message to the same chat send the same id.
+- **Interrupted replies.** A reply that was running when the Console stopped is shown as
+  *unknown*, with the text it had: whether the provider finished, and charged, is not known. The
+  chat takes no new message (`409 turn_unknown`) until the owner resolves it; resolving keeps the
+  partial text as *abandoned*. A late event of that reply changes nothing.
+- **Cursor.** Each change takes the next event number. A reader that names its cursor gets the turns
+  changed since; one whose cursor is older than the last 200 changes, or ahead, or behind by more
+  turns than a snapshot holds, gets the snapshot
+  (`reset: true`): the newest 60 turns and whether older ones exist (page back with `before`).
+- **Fork.** Copies the turns up to the chosen one into a new draft with a new provider session; its
+  first message replays at most 12 KiB of that transcript (whole turns, each line after a turn's first
+  indented so no reply reads as an owner's line), quoted as data ahead of the owner's
+  message and within its 15 KiB, until a reply completes. The source is not changed.
+- **Export** is the chat as JSON (title, model, turns) without owner, device or provider session; it
+  holds at most 8 MiB of turn text, and `truncated: true` says that later turns were left out.
+- **Delete** is permanent and needs the `confirm` value of its preview, which lists what goes (turns,
+  attachments, the provider session) and what stays (forks, formal records such as tickets,
+  plans and audit lines). It leaves a tombstone, so a stale tab cannot recreate the chat (`410
+  deleted`), until the provider session is forgotten: its directory under `planner-pi/` is removed
+  with the chat (a link there is removed, not followed), and a removal that failed is retried by
+  the sweep.
+- **A reply a crash left running** blocks neither a deletion nor the retention: both reconcile it
+  to *unknown* first; only a reply this Console really runs refuses them (`409 turn_running`).
+- **Retention.** With `archived_days` set, archived drafts unchanged for that long are deleted the
+  same way. The sweep that applies it also removes chat directories without a draft, temporary files
+  older than an hour and locks of dead processes; it runs at most once an hour per owner, on a
+  planner request.
+
+| Route | Answer |
+| --- | --- |
+| `GET …/drafts/<id>/conversation` (`?before=<seq>`) | `{"reset": true, "chat", "turns", "more_before"}` |
+| `GET …/drafts/<id>/conversation?since=<cursor>` | `{"reset": false, "chat", "turns"}` changed since, or a snapshot |
+| `POST …/drafts/<id>/resolve` `{"request", "revision"}` | the snapshot; `409 stale_version`, `409 nothing_unresolved` |
+| `POST …/drafts/<id>/fork` `{"seq", "revision", "request_id", "title"}` | `201 {"draft", "forked_from"}`; a repeat answers `200` |
+| `GET …/drafts/<id>/export` | the chat as an attachment `planner-chat-<id>.json` |
+| `GET …/drafts/<id>/deletion` | `{"preview": {…, "confirm"}}` |
+| `POST …/drafts/<id>/delete` `{"confirm"}` | `{"deleted", "formal_records_kept"}`; `409 preview_stale` |
+| `GET`/`POST /api/v1/planner/retention` `{"archived_days"}` | `{"retention": {"archived_days"}}`, `null` or 1 to 3650 |
+
+The planning chat opens with the recorded turns and reads what changed since its cursor when the
+page becomes visible again or the network returns, and every 2 s while another tab's answer runs.
+An *unknown* answer offers **Resolve**, after which **Retry** sends the message again as a new
+turn; a finished answer offers **Fork from here**, which opens the new draft. The chat keeps the
+model it started with. Unsent text stays in the tab's session storage until the Console has the
+message, so a reload does not lose it.
+
+On a draft's page, **Keep, export or delete** offers **Export as JSON** and **Delete permanently…**,
+which first shows the preview in words (*Deletes 4 messages, 1 attachment, the Pi session of this
+chat. Keeps 1 fork and tickets, plans and audit records made from it.*) and deletes only on a second
+press. The draft list's **Retention** panel sets the owner's `archived_days` for every paired device.
+
+The shapes are in `schemas/console-api/v1/planner-conversation.schema.json`. The code is
+`server/planner/conversation.js`, `server/planner/conversation-route.js` and
+`web/views/planner-lifetime.js`.
 
 ## Security
 

@@ -40,7 +40,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Host a dedicated restricted Pi RPC adapter behind nogg. Register only scoped readers and model completion, no implicit extensions. Show available model, effort, quota and running tool name. Build streaming, cancel and retry with sanitised text and no model control over actions.
   Tests: small (frame decoder, capability refusal and unsafe tool requests). Medium (fake Pi child, split frames, cancel, timeout, browser disconnect and child cleanup). Check: console/test/planner-chat.test.js, scripts/console-planner-pi.test.sh.
 
-- [ ] TASK-NCW-009 [complex] [security] [~690 loc] Resume the exact conversation after interruption and manage its lifetime.
+- [x] TASK-NCW-009 [complex] [security] [~690 loc] Resume the exact conversation after interruption and manage its lifetime.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Persist turn IDs, model identity, cursor and pending acknowledgements. Restore after an offline gap, replay a bounded snapshot and fork from a selected turn. Support export, retention, archive, deletion and orphan cleanup without deleting formal evidence.
   Tests: small (duplicate IDs, cursor gap, stale edit and tombstone). Medium (exact resume, lost acknowledgement, fork and deletion of private attachments). Check: console/test/planner-recovery.test.js, scripts/console-planner-recovery.test.sh.
 
