@@ -431,3 +431,356 @@ def tick_only(diff_text):
             and sorted(removed) == sorted(added) and bool(removed))
 
 
+# ---- Locating the task --------------------------------------------------------------
+
+def change_dir(root, change):
+    """The live change folder, else its archived `YYYY-MM-DD-<change>` folder, or None."""
+    base = Path(root) / "openspec/changes"
+    if not change or "/" in change or change.startswith("."):
+        return None
+    if (base / change).is_dir():
+        return base / change
+    archive = base / "archive"
+    if archive.is_dir():
+        found = sorted(p for p in archive.iterdir()
+                       if p.is_dir() and re.fullmatch(r"\d{4}-\d{2}-\d{2}-" + re.escape(change), p.name))
+        if found:
+            return found[-1]
+    return None
+
+
+def live_tasks_files(root):
+    base = Path(root) / "openspec/changes"
+    return sorted(p / "tasks.md" for p in base.iterdir()
+                  if p.is_dir() and p.name != "archive" and (p / "tasks.md").is_file()) if base.is_dir() else []
+
+
+def locate_task(facts):
+    """(change folder, tasks.md path, first line, block lines, how) or a gap text.
+
+    With Beads reachable the labels decide; without, a task line whose `Branch`
+    field names the Bead's recorded branch is used, and the brief says so."""
+    root = facts.root
+    if facts.issue is not None:
+        if facts.mapping_problem:
+            return f"no task mapping: {facts.mapping_problem}"
+        if not facts.task:
+            return "no task mapping: the Bead carries no openspec:task: label"
+        label = f"openspec:task:{facts.task}"
+        folder = change_dir(root, facts.change)
+        tasks = folder / "tasks.md" if folder else None
+        found = task_block(read(tasks) or "", facts.task) if tasks else None
+        if found:
+            return folder, tasks, found[0], found[1], f"label {label}"
+        elsewhere = [path for path in live_tasks_files(root) if task_block(read(path) or "", facts.task)]
+        if elsewhere:
+            return (f"no task mapping: label {label} names change {facts.change}, but the task is "
+                    f"in {rel(root, elsewhere[0])}")
+        return f"no task mapping: label {label} maps to no line in a tasks.md of change {facts.change}"
+    for branch in facts.branches:
+        for path in live_tasks_files(root):
+            text = read(path) or ""
+            for line in text.splitlines():
+                task = TASK_LINE_RE.match(line)
+                if not task:
+                    continue
+                start, block = task_block(text, task.group(1))
+                if task_branch(block) == branch:
+                    return path.parent, path, start, block, f"branch {branch} named in its Branch field"
+    names = ", ".join(facts.branches) or "none recorded"
+    return ("no task mapping: Beads is unreachable, so the labels cannot be read, and no task line "
+            f"names the Bead's branch ({names})")
+
+
+# ---- The sections ------------------------------------------------------------------
+
+def excerpt(path_text, start, lines, full, bead_id):
+    """One cited excerpt, its heading line naming path and line range; at most
+    EXCERPT_LINES unless `full`."""
+    kept = lines if full else lines[:EXCERPT_LINES]
+    out = [f"{kept[0]} ({path_text}:{span(start, len(lines))})", *kept[1:]]
+    if len(kept) < len(lines):
+        out.append(f"[{len(lines) - len(kept)} more line(s) of this excerpt: "
+                   f"nogg bead context {bead_id} --section requirements --full]")
+    return out
+
+
+def bead_section(facts, holders):
+    issue, bid = facts.issue, facts.bead_id
+    sources = [f"bd show {bid}"]
+    if issue is None:
+        lines = [f"Beads unreachable: {facts.bd_error}",
+                 "The Bead's status, title, labels, notes and dependencies come from Beads and are not shown."]
+    else:
+        lines = [f"{bid} · {issue.get('status') or 'unknown'} · assignee {issue.get('assignee') or 'none'}",
+                 f"Title: {one_line(issue.get('title'))}",
+                 f"Created {issue.get('created_at') or 'unknown'}"
+                 + (f"; claimed {issue['started_at']}" if issue.get("started_at") else "")]
+    if holders:
+        sources.append("session records")
+        for path, record in holders:
+            lines.append(f"Holding session: {record.get('name')} ({record.get('state')}, "
+                         f"{record.get('agent') or 'agent unknown'}, role {record.get('role') or 'unknown'}) "
+                         f"per {path}")
+    else:
+        lines.append("Holding session: none recorded on this host")
+    return Section("bead", "Bead", "; ".join(sources), lines)
+
+
+def task_section(facts, located, plan_gap):
+    bid = facts.bead_id
+    if facts.acceptance is not None:
+        lines = ["Fast-lane Bead (ceremony:fast): it has no OpenSpec change and no tasks.md line.",
+                 "Acceptance criteria:"]
+        lines += [f"- {c}" for c in facts.acceptance] or ["- none recorded; read the Bead"]
+        return Section("task", "Task", f"bd show {bid} (acceptance criteria)", lines)
+    if isinstance(located, str):
+        return Section("task", "Task", f"bd show {bid} (labels)", [located])
+    folder, path, start, block, how = located
+    source = f"{rel(facts.root, path)}:{span(start, len(block))} (found by {how})"
+    lines = list(block)
+    if plan_gap:
+        lines.append(f"Note: {plan_gap}")
+    return Section("task", "Task", source, lines)
+
+
+def requirements_section(facts, located, full):
+    bid = facts.bead_id
+    if isinstance(located, str) or facts.acceptance is not None:
+        return Section("requirements", "Requirements", "the task line",
+                       ["No task line, so no cited Decisions or requirements."])
+    folder, _path, _start, block, _how = located
+    text, lines, sources = "\n".join(block), [], []
+    for change, number in cited_decisions(text):
+        target = change_dir(facts.root, change) if change else folder
+        design = target / "design.md" if target else None
+        found = decisions(read(design) or "").get(number) if design else None
+        if found is None:
+            label = f"`{change}` Decision {number}" if change else f"Decision {number}"
+            lines.append(f"{label}: cited, but no `### Decision {number}:` heading in "
+                         f"{rel(facts.root, design) if design else f'change {change}'}")
+            continue
+        _title, start, body = found
+        path_text = rel(facts.root, design)
+        if path_text not in sources:
+            sources.append(path_text)
+        lines += excerpt(path_text, start, body, full, bid)
+    specs = sorted((folder / "specs").glob("*/spec.md")) if (folder / "specs").is_dir() else []
+    named = set(re.findall(r"`([\w.-]+)`", text)) & {p.parent.name for p in specs}
+    quoted = QUOTED_RE.findall(text)
+    resolved = {}
+    for spec in specs:
+        if named and spec.parent.name not in named:
+            continue
+        for name, start, body, scenarios in requirements(read(spec) or ""):
+            cited = normal(name) in normal(text) or any(
+                matches_name(q, name) or any(matches_name(q, s) for s in scenarios) for q in quoted)
+            if cited:
+                resolved.setdefault(spec, []).append((name, start, body))
+    for spec, found in resolved.items():
+        path_text = rel(facts.root, spec)
+        sources.append(path_text)
+        for name, start, body in found:
+            lines += excerpt(path_text, start, body, full, bid)
+    for capability, described in DESCRIBED_REQUIREMENTS_RE.findall(text):
+        spec = folder / "specs" / capability / "spec.md"
+        if spec in resolved or not spec.is_file():
+            continue
+        names = "; ".join(name for name, *_ in requirements(read(spec) or ""))
+        lines.append(f"The task cites the `{capability}` requirements on {one_line(described)} by "
+                     f"description only, and none matched by name; {rel(facts.root, spec)} holds: {names}")
+    if not lines:
+        lines = ["The task line cites no design Decision and no requirement by name."]
+    return Section("requirements", "Requirements", ", ".join(sources) or "the task line", lines)
+
+
+def non_goals_section(facts, located):
+    folder = located[0] if not isinstance(located, str) else None
+    design = folder / "design.md" if folder else None
+    found = non_goals(read(design) or "") if design else None
+    if not found:
+        where = rel(facts.root, design) if design else "no change"
+        return Section("non-goals", "Non-goals", where, ["No Non-Goals list found."])
+    start, body = found
+    return Section("non-goals", "Non-goals", f"{rel(facts.root, design)}:{span(start, len(body))}", body)
+
+
+def token_commits(facts, bead_id):
+    """(commits on the develop ref, commits on any ref) carrying `[bead_id]`."""
+    def count(*refs):
+        out = facts.git(["log", *refs, "--fixed-strings", f"--grep=[{bead_id}]", "--format=%h"])
+        return None if out is None else [line for line in out.splitlines() if line]
+    on_develop = count(facts.develop_ref) if facts.develop_ref else None
+    return on_develop, count("--all")
+
+
+def dependencies_section(facts):
+    bid = facts.bead_id
+    source = f"bd show {bid} (dependencies); git log --grep [<id>]"
+    if facts.issue is None:
+        return Section("dependencies", "Dependencies", source,
+                       ["Beads unreachable: the dependencies come from Beads."])
+    deps = [d for d in facts.issue.get("dependencies") or [] if isinstance(d, dict)]
+    if not deps:
+        return Section("dependencies", "Dependencies", source, ["None."])
+    lines, ref = [], facts.develop_ref or "develop"
+    for dep in deps:
+        dep_id = dep.get("id") or dep.get("depends_on_id") or "?"
+        kind = dep.get("dependency_type") or dep.get("type") or "blocks"
+        on_develop, anywhere = token_commits(facts, dep_id)
+        if on_develop:
+            commits = f"{len(on_develop)} commit(s) on {ref}, newest {on_develop[0]}"
+        elif on_develop is None and facts.develop_ref is None:
+            commits = "no develop ref to compare with"
+        elif anywhere:
+            commits = f"no commit on {ref}; {len(anywhere)} on other branches"
+        else:
+            commits = "no commit carries its token"
+        lines.append(f"{dep_id} [{dep.get('status') or 'unknown'}] {kind}: "
+                     f"{one_line(dep.get('title'))[:120]} — {commits}")
+    return Section("dependencies", "Dependencies", source, lines)
+
+
+def open_blockers(issue):
+    return [d for d in (issue or {}).get("dependencies") or []
+            if isinstance(d, dict) and d.get("status") != "closed"
+            and (d.get("dependency_type") or d.get("type") or "blocks") == "blocks"]
+
+
+def discoveries_section(facts):
+    bid, issue = facts.bead_id, facts.issue
+    source = f"bd show {bid} (notes; open blockers' notes)"
+    if issue is None:
+        return Section("discoveries", "Discoveries", source, ["Beads unreachable: the notes come from Beads."])
+    lines = [f"{bid}: {line}" for line in discovery_lines(issue)]
+    if not lines and "discovery" in (issue.get("labels") or []):
+        lines.append(f"{bid} carries the discovery label, but no note line says 'Discovery…:'; "
+                     f"read bd show {bid}")
+    for blocker in open_blockers(issue):
+        lines += [f"{blocker.get('id')} (open blocker): {line}" for line in discovery_lines(blocker)]
+    return Section("discoveries", "Discoveries", source, lines or ["None recorded."])
+
+
+def rules_section(facts, located):
+    root, lines = facts.root, []
+    agents = root / "AGENTS.md"
+    rules = hard_rules(read(agents) or "")
+    for number, sentence, at in rules:
+        lines.append(f"Hard rule {number} (AGENTS.md:{at}): {sentence}")
+    if not rules:
+        lines.append("AGENTS.md has no `## Hard rules` list here.")
+    paths = named_paths("\n".join(located[3])) if not isinstance(located, str) else []
+    rule_dir = root / ".claude/rules"
+    for rule in sorted(rule_dir.glob("*.md")) if rule_dir.is_dir() else []:
+        globs = rule_globs(read(rule) or "")
+        hits = [p for p in paths if any(glob_match(g, p) for g in globs)]
+        if not globs:
+            lines.append(f"{rel(root, rule)}: applies everywhere")
+        elif hits:
+            lines.append(f"{rel(root, rule)} (paths {', '.join(globs)}) applies to {', '.join(hits)}")
+    return Section("rules", "Rules", "AGENTS.md hard rules; the .claude/rules/*.md whose paths: match "
+                   "a file the task line names", lines)
+
+
+def progress_section(facts):
+    bid, issue = facts.bead_id, facts.issue
+    source = f"bd show {bid} (notes)"
+    if issue is None:
+        return Section("progress", "Progress", source, ["Beads unreachable: the notes come from Beads."])
+    progress, handoff = newest_progress(issue), newest_handoff(issue)
+    lines = [f"Newest progress: {progress}" if progress else "No progress: line recorded."]
+    lines += (["Newest hand-off:", *handoff] if handoff else ["No hand-off recorded."])
+    return Section("progress", "Progress", source, lines)
+
+
+def checks_section(facts, head):
+    bid = facts.bead_id
+    mine = [r for r in facts.runs if isinstance(r, dict) and r.get("bead") == bid]
+    lines = []
+    for stage in STAGES:
+        runs = [r for r in mine if r.get("stage") == stage]
+        if not runs:
+            continue
+        newest = max(runs, key=lambda r: str(r.get("at") or ""))
+        run_head = str(newest.get("head") or "")
+        where = ("the current head" if head and run_head == head
+                 else f"{run_head[:12] or 'an unknown head'}, not the current head {head[:12] if head else '(unknown)'}")
+        line = f"nogg test {stage}: {newest.get('status')} at {newest.get('at')} on {where}"
+        if newest.get("failed_names"):
+            line += "; failed: " + ", ".join(map(str, newest["failed_names"]))
+        lines.append(line)
+    if not lines:
+        lines.append(f"No nogg test run is recorded for {bid}.")
+    lines.append("A run proves the commit it ran on; a note in the Bead proves nothing.")
+    return Section("checks", "Checks", f"{facts.runs_source} (nogg test run records)", lines)
+
+
+def next_step_section(facts, located):
+    handoff = newest_handoff(facts.issue) if facts.issue else None
+    progress = newest_progress(facts.issue) if facts.issue else None
+    step = next_from(handoff[1:] if handoff else None)
+    if step:
+        return Section("next-step", "Next step", "the newest hand-off", [step])
+    if progress:
+        return Section("next-step", "Next step", "the newest progress: line", [next_from([progress]) or progress])
+    what = "the acceptance criteria" if facts.acceptance is not None else "the task line"
+    return Section("next-step", "Next step", "no hand-off or progress note yet",
+                   [f"Read {what} (section 2) and start with its first unmet part."])
+
+
+def plan_changed(facts, folder):
+    """The gap text when a commit after the Bead's creation changed the change's
+    tasks.md, design.md or specs/ (a pure tick does not count), else None."""
+    if facts.issue is None:
+        return None
+    created = parse_time(facts.issue.get("created_at"))
+    if created is None or folder is None:
+        return None
+    prefix = rel(facts.root, folder)
+    paths = [f"{prefix}/tasks.md", f"{prefix}/design.md", f"{prefix}/specs"]
+    refs = ["HEAD"] + ([facts.develop_ref] if facts.develop_ref else [])
+    log = facts.git(["log", *refs, f"-{PLAN_COMMITS_EXAMINED}",
+                     "--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Nogging-Writer,valueonly,separator=%x2C)%x1e",
+                     "--", *paths])
+    for entry in (log or "").split("\x1e"):
+        fields = entry.strip("\n").split("\x1f")
+        if len(fields) != 4:
+            continue
+        sha, stamp, subject, writer = fields
+        if int(stamp) <= created.timestamp():
+            continue
+        writer = writer.strip()
+        if writer == "sync":
+            continue
+        if writer != "planning" and tick_only(facts.git(["show", "--format=", "-U0", sha, "--", *paths]) or ""):
+            continue
+        when = dt.datetime.fromtimestamp(int(stamp), dt.timezone.utc).isoformat()
+        text = (f"the plan changed after this Bead was created ({facts.issue.get('created_at')}): "
+                f"{sha[:12]} \"{one_line(subject)}\" ({when}) changed {prefix}")
+        if facts.git(["merge-base", "--is-ancestor", sha, "HEAD"]) is None:
+            text += f"; it is on {facts.develop_ref}, not in this checkout yet (nogg worktree rebase)"
+        return text + "; re-read the task line and its Decisions"
+    return None
+
+
+def build(facts, full=False):
+    """The brief: its gaps, its ten sections and its exit code (3 when Beads is unreachable)."""
+    holders = [(path, record) for path, record in facts.sessions
+               if record.get("bead_id") == facts.bead_id and record.get("state") in ACTIVE_STATES]
+    located = locate_task(facts) if facts.acceptance is None else "fast lane"
+    folder = located[0] if not isinstance(located, str) else None
+    head = (facts.git(["rev-parse", "HEAD"]) or "").strip() or None
+    gaps = []
+    if facts.issue is None:
+        gaps.append(f"Beads unreachable: {facts.bd_error}")
+    if isinstance(located, str) and facts.acceptance is None:
+        gaps.append(located)
+    plan_gap = plan_changed(facts, folder)
+    if plan_gap:
+        gaps.append(plan_gap)
+    sections = [bead_section(facts, holders), task_section(facts, located, plan_gap),
+                requirements_section(facts, located, full), non_goals_section(facts, located),
+                dependencies_section(facts), discoveries_section(facts), rules_section(facts, located),
+                progress_section(facts), checks_section(facts, head), next_step_section(facts, located)]
+    return Brief(facts.bead_id, gaps, sections, EXIT_UNREACHABLE if facts.issue is None else 0)
+

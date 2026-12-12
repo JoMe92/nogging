@@ -4,7 +4,12 @@ Small and pure: a fixture Bead record and a temporary change folder; the changed
 plan is shown in a temporary Git repository. Covers the scenarios of the
 agent-work-context requirements on the brief, its sources and its visible gaps.
 """
+import json
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import bead_context as bc
 
@@ -154,6 +159,245 @@ class FixtureParserTest(unittest.TestCase):
         self.assertEqual(bc.next_from(["handoff: to codex", "next step: four"]), "four")
         self.assertEqual(bc.discovery_lines(notes), ["Discovery (blocking): a"])
         self.assertIsNone(bc.newest_handoff({"notes": "progress: x"}))
+
+
+def issue(**fields):
+    record = {"id": "SPEC-demo", "title": "TASK-DEM-001: The demo prints a page count.",
+              "status": "in_progress", "assignee": "Fixture Lead", "created_at": CREATED,
+              "labels": ["openspec:change:demo", "openspec:task:TASK-DEM-001"], "notes": ""}
+    record.update(fields)
+    return record
+
+
+def no_git(_args):
+    return None
+
+
+class Checkout:
+    """A temporary checkout holding the demo change, AGENTS.md and two rules."""
+
+    def __init__(self, tasks=TASKS):
+        self.directory = tempfile.TemporaryDirectory(prefix="bead-context ")
+        self.root = Path(self.directory.name)
+        change = self.root / "openspec/changes/demo"
+        (change / "specs/demo").mkdir(parents=True)
+        (change / "tasks.md").write_text(tasks)
+        (change / "design.md").write_text(DESIGN)
+        (change / "specs/demo/spec.md").write_text(SPEC)
+        (self.root / "AGENTS.md").write_text(AGENTS)
+        (self.root / ".claude/rules").mkdir(parents=True)
+        (self.root / ".claude/rules/tests.md").write_text(RULE)
+        (self.root / ".claude/rules/general.md").write_text(EVERYWHERE)
+
+    def facts(self, git=no_git, **fields):
+        fields.setdefault("issue", issue())
+        if fields["issue"] is not None:
+            fields.setdefault("change", "demo")
+            fields.setdefault("task", "TASK-DEM-001")
+        return bc.Facts("SPEC-demo", self.root, git=git, **fields)
+
+    def close(self):
+        self.directory.cleanup()
+
+
+def section(brief, name):
+    return next(s for s in brief.sections if s.name == name)
+
+
+class BriefTest(unittest.TestCase):
+    def setUp(self):
+        self.checkout = Checkout()
+        self.addCleanup(self.checkout.close)
+
+    def test_a_brief_names_its_sources(self):
+        sessions = [(".nogging/state/sessions/lead.json",
+                     {"name": "lead-demo", "bead_id": "SPEC-demo", "state": "running", "agent": "pi", "role": "lead"}),
+                    (".nogging/state/sessions/old.json", {"name": "old", "bead_id": "SPEC-demo", "state": "stopped"})]
+        brief = bc.build(self.checkout.facts(sessions=sessions))
+        self.assertEqual([s.name for s in brief.sections], list(bc.SECTION_NAMES))
+        self.assertEqual(brief.exit_code, 0)
+        self.assertEqual(brief.gaps, [])
+        for s in brief.sections:
+            self.assertTrue(s.source, s.name)
+        self.assertIn("bd show SPEC-demo", section(brief, "bead").source)
+        self.assertEqual(section(brief, "task").source,
+                         "openspec/changes/demo/tasks.md:3-7 (found by label openspec:task:TASK-DEM-001)")
+        self.assertEqual(section(brief, "task").lines[0][:31], "- [ ] TASK-DEM-001 [standard] [")
+        self.assertIn("  Check: new scripts/demo.test.sh. Branch feat/demo-count.", section(brief, "task").lines)
+        self.assertEqual(section(brief, "non-goals").source, "openspec/changes/demo/design.md:13-14")
+        self.assertEqual(section(brief, "non-goals").lines, ["- Counting words.", "- Printing the book."])
+        bead = section(brief, "bead").lines
+        self.assertIn("Holding session: lead-demo (running, pi, role lead) per .nogging/state/sessions/lead.json", bead)
+        self.assertFalse(any("old.json" in line for line in bead), "a stopped record holds nothing")
+
+    def test_the_cited_decisions_and_requirements_are_excerpted_with_their_lines(self):
+        lines = section(bc.build(self.checkout.facts()), "requirements").lines
+        self.assertIn("### Decision 2: The count (openspec/changes/demo/design.md:22-24)", lines)
+        self.assertIn("### Decision 3: The empty book (openspec/changes/demo/design.md:26-28)", lines)
+        self.assertFalse(any("Decision 1" in line for line in lines), "Decision 1 is not cited")
+        self.assertIn("### Requirement: The page count is printed "
+                      "(openspec/changes/demo/specs/demo/spec.md:3-10)", lines)
+        self.assertFalse(any("Nothing else is printed" in line for line in lines))
+
+    def test_requirements_cited_by_description_only_are_listed_by_name(self):
+        tasks = TASKS.replace('"The count is printed", ', "")
+        checkout = Checkout(tasks)
+        self.addCleanup(checkout.close)
+        lines = section(bc.build(checkout.facts()), "requirements").lines
+        self.assertIn("The task cites the `demo` requirements on the page count by description only, and none "
+                      "matched by name; openspec/changes/demo/specs/demo/spec.md holds: The page count is "
+                      "printed; Nothing else is printed", lines)
+
+    def test_the_rules_are_the_hard_rules_and_the_matching_rule_files(self):
+        lines = section(bc.build(self.checkout.facts()), "rules").lines
+        self.assertEqual(lines[:2], ["Hard rule 1 (AGENTS.md:5): Execution agents must not edit `openspec/`.",
+                                     "Hard rule 2 (AGENTS.md:6): Work only on a claimed Bead."])
+        self.assertIn(".claude/rules/general.md: applies everywhere", lines)
+        self.assertIn(".claude/rules/tests.md (paths scripts/**/*.test.sh) applies to scripts/demo.test.sh", lines)
+        self.assertEqual(len(lines), 4)
+
+    def test_a_missing_task_mapping_is_said(self):
+        brief = bc.build(self.checkout.facts(task="TASK-DEM-404"))
+        gap = "no task mapping: label openspec:task:TASK-DEM-404 maps to no line in a tasks.md of change demo"
+        self.assertEqual(brief.gaps, [gap])
+        self.assertEqual(section(brief, "task").lines, [gap])
+        self.assertEqual(bc.build(self.checkout.facts(task=None, change=None)).gaps,
+                         ["no task mapping: the Bead carries no openspec:task: label"])
+        self.assertEqual(bc.build(self.checkout.facts(task=None, change=None,
+                                                      mapping_problem="SPEC-demo has incomplete OpenSpec labels")).gaps,
+                         ["no task mapping: SPEC-demo has incomplete OpenSpec labels"])
+        self.assertIn("but the task is in openspec/changes/demo/tasks.md",
+                      bc.build(self.checkout.facts(change="other")).gaps[0])
+
+    def test_a_fast_lane_bead_shows_its_acceptance_criteria(self):
+        brief = bc.build(self.checkout.facts(task=None, change=None, acceptance=["The count is printed", "Zero"]))
+        self.assertEqual(brief.gaps, [])
+        task = section(brief, "task")
+        self.assertEqual(task.source, "bd show SPEC-demo (acceptance criteria)")
+        self.assertEqual(task.lines[1:], ["Acceptance criteria:", "- The count is printed", "- Zero"])
+        self.assertEqual(section(brief, "next-step").lines,
+                         ["Read the acceptance criteria (section 2) and start with its first unmet part."])
+
+    def test_unreachable_beads_still_gives_the_plan_side(self):
+        facts = self.checkout.facts(issue=None, bd_error="dial tcp 127.0.0.1:3307: connection refused",
+                                    branches=["feat/demo-count"])
+        brief = bc.build(facts)
+        self.assertEqual(brief.exit_code, bc.EXIT_UNREACHABLE)
+        self.assertEqual(brief.gaps, ["Beads unreachable: dial tcp 127.0.0.1:3307: connection refused"])
+        self.assertEqual(section(brief, "task").source, "openspec/changes/demo/tasks.md:3-7 "
+                         "(found by branch feat/demo-count named in its Branch field)")
+        self.assertIn("### Decision 2: The count (openspec/changes/demo/design.md:22-24)",
+                      section(brief, "requirements").lines)
+        self.assertTrue(section(brief, "rules").lines[0].startswith("Hard rule 1"))
+        self.assertIn("Beads unreachable", section(brief, "dependencies").lines[0])
+        lost = bc.build(self.checkout.facts(issue=None, bd_error="timeout", branches=["feat/unknown"]))
+        self.assertIn("no task line names the Bead's branch (feat/unknown)", lost.gaps[1])
+
+    def test_progress_hand_off_and_next_step(self):
+        notes = ("tier standard\nprogress: parser done; next: the renderer\n"
+                 "Discovery (non-blocking): the old parser drops tabs.\n")
+        brief = bc.build(self.checkout.facts(issue=issue(notes=notes, labels=issue()["labels"] + ["discovery"])))
+        self.assertEqual(section(brief, "progress").lines,
+                         ["Newest progress: parser done; next: the renderer", "No hand-off recorded."])
+        self.assertEqual(section(brief, "next-step").lines, ["the renderer"])
+        self.assertEqual(section(brief, "next-step").source, "the newest progress: line")
+        self.assertEqual(section(brief, "discoveries").lines,
+                         ["SPEC-demo: Discovery (non-blocking): the old parser drops tabs."])
+        handoff = notes + "handoff: from pi to codex\nowner: lead-demo (pi)\nnext step: finish the parser\n"
+        brief = bc.build(self.checkout.facts(issue=issue(notes=handoff)))
+        self.assertEqual(section(brief, "progress").lines[1:],
+                         ["Newest hand-off:", "handoff: from pi to codex", "owner: lead-demo (pi)",
+                          "next step: finish the parser"])
+        self.assertEqual(section(brief, "next-step").lines, ["finish the parser"])
+        self.assertEqual(section(brief, "next-step").source, "the newest hand-off")
+
+    def test_discoveries_of_open_blockers_are_shown_newest_first(self):
+        deps = [{"id": "SPEC-open", "status": "open", "dependency_type": "blocks", "title": "Open",
+                 "notes": "Discovery: first finding.\nprogress: x\nBlocking discovery: second finding."},
+                {"id": "SPEC-done", "status": "closed", "dependency_type": "blocks", "title": "Done",
+                 "notes": "Discovery: closed finding."}]
+        brief = bc.build(self.checkout.facts(issue=issue(dependencies=deps, labels=issue()["labels"] + ["discovery"])))
+        self.assertEqual(section(brief, "discoveries").lines, [
+            "SPEC-demo carries the discovery label, but no note line says 'Discovery…:'; read bd show SPEC-demo",
+            "SPEC-open (open blocker): Blocking discovery: second finding.",
+            "SPEC-open (open blocker): Discovery: first finding."])
+
+    def test_dependencies_say_whether_their_commits_are_on_develop(self):
+        def git(args):
+            if args[:1] == ["log"] and "--grep=[SPEC-open]" in args:
+                return "" if "origin/develop" in args else "abc1234\n"
+            if args[:1] == ["log"] and "--grep=[SPEC-done]" in args:
+                return "def5678\n1234abc\n"
+            return None
+        deps = [{"id": "SPEC-open", "status": "open", "title": "Open one"},
+                {"id": "SPEC-done", "status": "closed", "title": "Done one"}]
+        lines = section(bc.build(self.checkout.facts(git=git, develop_ref="origin/develop",
+                                                     issue=issue(dependencies=deps))), "dependencies").lines
+        self.assertEqual(lines, ["SPEC-open [open] blocks: Open one — no commit on origin/develop; 1 on other branches",
+                                 "SPEC-done [closed] blocks: Done one — 2 commit(s) on origin/develop, newest def5678"])
+
+    def test_checks_show_the_newest_run_per_stage(self):
+        runs = [{"bead": "SPEC-demo", "stage": "commit", "status": "failed", "at": "2026-01-03T00:00:00+00:00",
+                 "head": "a" * 40, "failed_names": ["demo.test.sh"]},
+                {"bead": "SPEC-demo", "stage": "commit", "status": "passed", "at": "2026-01-04T00:00:00+00:00",
+                 "head": "b" * 40},
+                {"bead": "SPEC-other", "stage": "changed", "status": "passed", "at": "2026-01-05T00:00:00+00:00",
+                 "head": "b" * 40}]
+        git = lambda args: "b" * 40 + "\n" if args == ["rev-parse", "HEAD"] else None
+        lines = section(bc.build(self.checkout.facts(git=git, runs=runs)), "checks").lines
+        self.assertEqual(lines[0], "nogg test commit: passed at 2026-01-04T00:00:00+00:00 on the current head")
+        self.assertEqual(len(lines), 2)
+        runs[1]["head"] = "c" * 40
+        lines = section(bc.build(self.checkout.facts(git=git, runs=runs)), "checks").lines
+        self.assertIn(f"on {'c' * 12}, not the current head {'b' * 12}", lines[0])
+        self.assertEqual(section(bc.build(self.checkout.facts()), "checks").lines[0],
+                         "No nogg test run is recorded for SPEC-demo.")
+
+
+def git(root, *args, date=None):
+    env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+    if date:
+        env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+    return subprocess.run(["git", "-C", str(root), *args], env=env, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+class ChangedPlanTest(unittest.TestCase):
+    def setUp(self):
+        self.checkout = Checkout()
+        self.addCleanup(self.checkout.close)
+        self.root = self.checkout.root
+        git(self.root, "init", "-q")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "docs(openspec): plan demo\n\nNogging-Writer: planning",
+            date="2026-01-01T00:00:00Z")
+
+    def brief(self):
+        return bc.build(self.checkout.facts(git=bc.git_runner(self.root)))
+
+    def test_a_plan_older_than_the_bead_is_no_gap(self):
+        self.assertEqual(self.brief().gaps, [])
+
+    def test_a_tick_after_the_bead_is_no_gap(self):
+        tasks = self.root / "openspec/changes/demo/tasks.md"
+        tasks.write_text(tasks.read_text().replace("- [ ] TASK-DEM-002", "- [x] TASK-DEM-002"))
+        git(self.root, "commit", "-qam", "feat: other [SPEC-other]", date="2026-01-03T00:00:00Z")
+        self.assertEqual(self.brief().gaps, [])
+
+    def test_a_changed_plan_is_said(self):
+        design = self.root / "openspec/changes/demo/design.md"
+        design.write_text(design.read_text().replace("counts zero", "counts one"))
+        git(self.root, "commit", "-qam", "docs(openspec): revise demo\n\nNogging-Writer: planning",
+            date="2026-01-03T00:00:00Z")
+        sha = git(self.root, "rev-parse", "HEAD")
+        brief = self.brief()
+        self.assertEqual(len(brief.gaps), 1)
+        gap = brief.gaps[0]
+        self.assertTrue(gap.startswith("the plan changed after this Bead was created (2026-01-02T00:00:00Z): "
+                                       f"{sha[:12]} \"docs(openspec): revise demo\""), gap)
+        self.assertIn("changed openspec/changes/demo", gap)
+        self.assertIn(f"Note: {gap}", section(brief, "task").lines)
 
 
 if __name__ == "__main__":
