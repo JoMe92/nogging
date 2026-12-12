@@ -35,7 +35,7 @@ test('an unknown or unsafe address is not found', () => {
   }
 });
 
-test('the navigation names the seven parent sections, each of which opens a view that exists', () => {
+test('the navigation names every parent section, each of which opens a view that exists', () => {
   assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Settings']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
   assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Home', 'Planner', 'Work', 'More']);
