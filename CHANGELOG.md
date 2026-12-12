@@ -9,6 +9,14 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- A Pi session starts with the same project context as Claude and Codex: the new
+  `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
+  `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
+  prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
+  result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
+
 ## [3.10.1] - 2026-12-12
 
 ### Changed
