@@ -42,6 +42,8 @@ CHANGE_PREFIX = "openspec:change:"
 TASK_PREFIX = "openspec:task:"
 FOLLOWUP = "openspec:followup"
 TASK_LINE = re.compile(r"^- \[(?P<mark>[ xX])\] (?P<id>TASK-[A-Z0-9]+-\d+)\b(?P<rest>.*)$")
+TASK_ID = re.compile(r"^TASK-[A-Z0-9]+-\d+$")
+CANDIDATE_LIMIT = 5
 TAG = re.compile(r"\[([^\]\n]{1,40})\]")
 SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")
 TIERS = frozenset({"fast", "routine", "standard", "complex"})
@@ -248,6 +250,8 @@ class Graph:
     children: dict[str, list[str]] = field(default_factory=dict)
     by_change: dict[str, list[str]] = field(default_factory=dict)
     by_task: dict[str, list[str]] = field(default_factory=dict)
+    by_pair: dict[tuple[str, str], list[str]] = field(default_factory=dict)  # (change, task) -> ids
+    loose: dict[str, list[str]] = field(default_factory=dict)    # task -> ids whose labels name no clean pair
     linked: dict[str, list[str]] = field(default_factory=dict)      # change -> human tickets
 
     def status(self, identifier: str) -> str | None:
@@ -289,14 +293,33 @@ def build_graph(beads: Any, ready: Any) -> Graph:
             task = task_id_of(bead)
             if task:
                 graph.by_task.setdefault(task, []).append(identifier)
+            _index_pair(graph, identifier, bead)
         else:
             link = link_of(bead)
             if link:
                 graph.linked.setdefault(link, []).append(identifier)
-    for table in (graph.by_change, graph.by_task, graph.linked):
+    for table in (graph.by_change, graph.by_task, graph.linked, graph.loose):
         for ids in table.values():
             ids.sort()
+    for ids in graph.by_pair.values():
+        ids.sort()
     return graph
+
+
+def _index_pair(graph: Graph, identifier: str, bead: dict) -> None:
+    """Index an execution Bead by its exact (change, task) pair, the way `materialize` labels it.
+    A Bead whose labels name more than one change or task, or a malformed one, names no clean pair:
+    it is `loose` and never counts for a task row."""
+    labels = _labels(bead)
+    changes = {label[len(CHANGE_PREFIX):] for label in labels if label.startswith(CHANGE_PREFIX)}
+    tasks = {label[len(TASK_PREFIX):] for label in labels if label.startswith(TASK_PREFIX)}
+    if len(changes) == 1 and len(tasks) == 1:
+        change, task = next(iter(changes)), next(iter(tasks))
+        if CHANGE_NAME.fullmatch(change) and TASK_ID.fullmatch(task):
+            graph.by_pair.setdefault((change, task), []).append(identifier)
+            return
+    for task in tasks:
+        graph.loose.setdefault(task, []).append(identifier)
 
 
 def planner_prefix(identifier: str) -> str:
@@ -641,33 +664,91 @@ def parse_tasks(tasks_md: Any) -> list[dict[str, Any]]:
     return tasks
 
 
-def _task_bead(graph: Graph, task_id: str, change: str) -> str | None:
-    candidates = graph.by_task.get(task_id, [])
-    exact = [i for i in candidates if change_of(graph.beads[i]) == change]
-    pick = exact or candidates
-    return pick[0] if pick else None
+# Why a task row has no exact Bead (design Decision 1). Each is a stable code with a sentence.
+UNRESOLVED = {
+    "missing": "No Bead carries this change and task pair.",
+    "foreign": "Only a Bead of another change carries this task id.",
+    "labels": "A Bead names this task but its change or task labels are not one clean pair.",
+    "duplicate": "More than one Bead carries this exact pair; none is picked.",
+    "repeated": "tasks.md lists this task id more than once; none is counted.",
+    "status": "The Bead's status is missing or not one the Console knows.",
+}
+
+
+def resolve_tasks(parsed: list[dict[str, Any]], change: str, graph: Graph) -> list[dict[str, Any]]:
+    """One row per task line of `change`: the exact Bead and its current status, or why there is none.
+
+    The pair (change, task) must name exactly one Bead; a title, an order, a foreign change or the
+    first of several duplicates never matches. The file tick is kept apart as mirror evidence:
+    `closed` is the Bead's status alone, `mirror` says how the tick relates to it. Pure: reads
+    the graph and writes nothing."""
+    seen: dict[str, int] = {}
+    for task in parsed:
+        seen[task["id"]] = seen.get(task["id"], 0) + 1
+    rows = []
+    for task in parsed:
+        row = {"bead": None, "status": None, "reason": None, "candidates": []}
+        pair = graph.by_pair.get((change, task["id"]), [])
+        if seen[task["id"]] > 1:
+            row["reason"], row["candidates"] = "repeated", pair
+        elif len(pair) > 1:
+            row["reason"], row["candidates"] = "duplicate", pair
+        elif pair:
+            status = graph.status(pair[0])
+            if status in STATUSES:
+                row["bead"], row["status"] = pair[0], status
+            else:
+                row["reason"], row["candidates"] = "status", pair
+        else:
+            foreign = [i for i in graph.by_task.get(task["id"], []) if change_of(graph.beads[i]) != change]
+            loose = [i for i in graph.loose.get(task["id"], [])]
+            others = sorted(set(foreign) - set(loose))
+            if loose:
+                row["reason"], row["candidates"] = "labels", sorted(set(loose))
+            elif others:
+                row["reason"], row["candidates"] = "foreign", others
+            else:
+                row["reason"] = "missing"
+        closed = row["status"] == "closed"
+        ticked = task["done"]
+        row["closed"] = closed
+        row["mirror"] = ("unknown" if row["bead"] is None else
+                         "pending" if closed and not ticked else
+                         "reopened" if ticked and not closed else "matches")
+        row["ticked"] = ticked
+        rows.append(row)
+    return rows
 
 
 def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True,
                  frontier: bool = True) -> dict[str, Any]:
     name = item["name"]
-    tasks, mapped = [], []
-    for task in parse_tasks(item.get("tasks")):
-        bead_id = _task_bead(graph, task["id"], name)
-        bead = graph.beads.get(bead_id) if bead_id else None
-        if bead_id:
-            mapped.append(bead_id)
-        tasks.append({"id": task["id"], "done": task["done"] or (bead or {}).get("status") == "closed",
+    parsed = parse_tasks(item.get("tasks"))
+    resolved = resolve_tasks(parsed, name, graph)
+    tasks = []
+    for task, found in zip(parsed, resolved):
+        bead_id = found["bead"]
+        tasks.append({"id": task["id"], "done": found["closed"],
                       "text": line(task["text"], src, TASK_LIMIT), "tier": task["tier"],
                       "security": task["security"], "size": task["size"],
-                      "bead_id": bead_id, "bead_status": (bead or {}).get("status"),
+                      "bead_id": bead_id, "bead_status": found["status"],
+                      "ticked": found["ticked"], "mirror": found["mirror"],
+                      "unresolved": found["reason"],
+                      "unresolved_text": UNRESOLVED.get(found["reason"]) if found["reason"] else None,
+                      "candidates": found["candidates"][:CANDIDATE_LIMIT],
                       **({"ready": bool(bead_id) and is_ready(bead_id, graph),
                           "blockers": open_blockers(bead_id, graph) if bead_id else []} if frontier else {})})
-    done = bool(mapped) and all(graph.status(i) == "closed" for i in mapped)
+    mapped = [t["bead_id"] for t in tasks if t["bead_id"]]
+    closed = sum(1 for t in tasks if t["done"])
+    # A zero-task change, or one with any unresolved or open task, is never complete.
+    done = bool(tasks) and closed == len(tasks)
     counts = frontier_counts(sorted(set(mapped)), graph)
     entry = {"name": line(name, src, 120), "summary": line(proposal_summary(item.get("proposal")), src, SUMMARY_LIMIT) or "",
              "state": "done" if done else "open",
-             "tasks_done": sum(1 for t in tasks if t["done"]), "tasks_total": len(tasks),
+             "tasks_done": closed, "tasks_total": len(tasks),
+             "tasks_unresolved": sum(1 for t in tasks if t["unresolved"]),
+             "tasks_reopened": sum(1 for t in tasks if t["mirror"] == "reopened"),
+             "tasks_mirror_pending": sum(1 for t in tasks if t["mirror"] == "pending"),
              "linked_tickets": [identifier for identifier in graph.linked.get(name, [])
                                 if graph.status(identifier) is not None],
              "planned_at": None, **(counts if frontier else {})}
@@ -824,11 +905,15 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     planners = sorted((rec for rec in records if is_planner_of(rec, identifier)),
                       key=lambda rec: (rec.get("started_at") or "", rec["name"]))
     release = release_record(bead, src)
-    tasks, change_beads = [], []
+    tasks, change_beads, counts = [], [], {}
     if link:
         item = next((c for c in src.changes() if isinstance(c, dict) and c.get("name") == link), None)
         if item is not None:
-            tasks = change_entry(item, graph, src, frontier=False)["tasks"]
+            # The same resolver as the roadmap: one snapshot, one count.
+            entry = change_entry(item, graph, src, frontier=False)
+            tasks = entry["tasks"]
+            counts = {key: entry[key] for key in ("tasks_done", "tasks_total", "tasks_unresolved",
+                                                  "tasks_reopened", "tasks_mirror_pending")}
         change_beads = graph.by_change.get(link, [])
     try:
         developed = bool(link and src.on_develop(link))
@@ -839,7 +924,7 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     except Exception:
         commit = None
     commit = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None
-    plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks,
+    plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks, **counts,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release}
     progress = []
     for bead_id in change_beads:
