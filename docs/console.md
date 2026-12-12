@@ -1520,6 +1520,30 @@ The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
 `server/planner/chat.js` and `chat-route.js`, `web/planner-chat.js`, `web/views/planner-chat-panel.js`,
 and on the host `scripts/lib/planner_pi.py` with its readers `scripts/lib/planner_pi_readers.ts`.
 
+### Guided questions
+
+Beside the chat each draft has optional **Guided questions**: Explore, Design and Prepare are
+reversible views on the same draft, and switching keeps every question and decision. When no
+question is open the panel offers interview prompts in the interview's language (the owner can
+set it); one question is open at a time. A question shows suggested answers with their tradeoffs,
+a field for the owner's own answer and reason, and **Decide later**, which keeps it as an open
+question and records nothing. Decisions can be changed (the earlier answer stays in its history)
+or reopened. An answer that contradicts an earlier decision on the same topic is refused until the
+owner replaces that decision. Nothing is preselected, and a change that says it comes from a
+skill, the planner or a suggestion is refused (`advice_only`): only the owner answers. The free
+chat is never blocked by the interview.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/planner/drafts/<id>/interview` | `{interview}`: `mode`, `language`, `questions`, `current`, `decisions`, `open_questions`, `version` |
+| `POST .../interview/{mode,language,ask,answer,skip,revise}` with `version` | `{interview}`; `409 stale_version`, `409 question_open`, `409 contradiction` (with `conflicts`), `400 no_answer`, `403 advice_only` |
+
+The shapes are in `schemas/console-api/v1/planner-interview.schema.json`; the record is
+`planner/owners/<owner>/interviews/<draft>.json` (`0600`). The code is `server/planner/interview.js`,
+`server/routes/planner-interview.js` and `web/views/planner-interview-panel.js`. Agents use the same
+guidance through the shared skill `.agents/skills/planning-interview/SKILL.md`, which each
+runtime's `/plan` offers beside `openspec-explore`; it is advice only and grants nothing.
+
 ## Security
 
 The Console is built for the day it can start agents, so its rules apply from the first
