@@ -1,0 +1,263 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
+import { fetchPage, nodeTransport, pinnedLookup, REQUEST_HEADERS } from "./fetch.ts";
+import type { Answer, TransportRequest } from "./fetch.ts";
+import { MAX_BYTES } from "./policy.ts";
+
+const PUBLIC = "93.184.216.34";
+
+type Reply = { status?: number; headers?: Record<string, string>; chunks?: (string | Uint8Array)[]; body?: AsyncIterable<Uint8Array> };
+
+/** A fake network: DNS answers per name, replies per URL, and a record of every request. */
+function net(dns: Record<string, string[] | (() => string[])>, replies: Record<string, Reply | ((r: TransportRequest) => Promise<any>)>) {
+  const requests: TransportRequest[] = [];
+  const lookups: string[] = [];
+  const closed: string[] = [];
+  const resolve = async (host: string): Promise<Answer[]> => {
+    lookups.push(host);
+    const entry = dns[host];
+    if (!entry) throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" });
+    const list = typeof entry === "function" ? entry() : entry;
+    return list.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
+  };
+  const transport = async (r: TransportRequest) => {
+    requests.push(r);
+    const reply = replies[r.url.href];
+    if (typeof reply === "function") return reply(r);
+    if (!reply) throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
+    return {
+      status: reply.status ?? 200,
+      headers: reply.headers ?? { "content-type": "text/plain" },
+      body: reply.body ?? (async function* () { for (const c of reply.chunks ?? ["ok"]) yield typeof c === "string" ? Buffer.from(c) : c; })(),
+      close: () => { closed.push(r.url.href); },
+    };
+  };
+  return { requests, lookups, closed, deps: { resolve, transport } };
+}
+
+test("A private address is refused: the tool makes no connection", async () => {
+  const ranges: [string, RegExp][] = [
+    ["10.0.0.5", /10\.0\.0\.5, a private address/],
+    ["127.0.0.1", /loopback/], ["::1", /loopback/], ["169.254.1.1", /link-local/], ["100.64.0.9", /carrier-grade NAT/],
+    ["fd00::5", /unique-local/], ["224.0.0.251", /multicast/], ["0.0.0.0", /unspecified/],
+    ["169.254.169.254", /cloud-metadata/], ["::ffff:192.168.0.1", /private/],
+  ];
+  for (const [address, why] of ranges) {
+    const n = net({ "internal.example": [address] }, {});
+    await assert.rejects(fetchPage("http://internal.example/", {}, n.deps), why, address);
+    assert.equal(n.requests.length, 0, address);
+  }
+});
+
+test("an IP literal is checked without DNS, and a mixed answer is refused", async () => {
+  const literal = net({}, {});
+  await assert.rejects(fetchPage("http://10.0.0.5/", {}, literal.deps), /10\.0\.0\.5 is a private address/);
+  await assert.rejects(fetchPage("http://[::1]:8080/", {}, literal.deps), /::1 is a loopback address/);
+  await assert.rejects(fetchPage("http://2130706433/", {}, literal.deps), /127\.0\.0\.1 is a loopback address/);
+  assert.deepEqual([literal.lookups.length, literal.requests.length], [0, 0]);
+  const mixed = net({ "both.example": [PUBLIC, "192.168.1.1"] }, {});
+  await assert.rejects(fetchPage("http://both.example/", {}, mixed.deps), /resolves to 192\.168\.1\.1, a private/);
+  assert.equal(mixed.requests.length, 0);
+});
+
+test("A redirect to loopback is refused at that hop", async () => {
+  const n = net({ "public.example": [PUBLIC] }, {
+    "https://public.example/start": { status: 302, headers: { location: "http://127.0.0.1/" } },
+  });
+  await assert.rejects(fetchPage("https://public.example/start", {}, n.deps), /http:\/\/127\.0\.0\.1\/ at redirect 1: 127\.0\.0\.1 is a loopback address/);
+  assert.deepEqual(n.requests.map((r) => r.url.href), ["https://public.example/start"]);
+  assert.deepEqual(n.closed, ["https://public.example/start"]);
+});
+
+test("a redirect to a name that resolves privately is refused, and every hop is resolved again", async () => {
+  const n = net({ "public.example": [PUBLIC], "intranet.example": ["172.20.0.1"] }, {
+    "https://public.example/": { status: 301, headers: { location: "https://intranet.example/admin" } },
+  });
+  await assert.rejects(fetchPage("https://public.example/", {}, n.deps), /at redirect 1: intranet\.example resolves to 172\.20\.0\.1, a private address/);
+  assert.deepEqual(n.lookups, ["public.example", "intranet.example"]);
+  assert.equal(n.requests.length, 1);
+});
+
+test("a DNS answer that changes between check and connect cannot reach a refused address", async () => {
+  let calls = 0;
+  const n = net({ "rebind.example": () => (calls++ === 0 ? [PUBLIC] : ["127.0.0.1"]) }, {
+    "http://rebind.example/": { chunks: ["public page"] },
+  });
+  const page = await fetchPage("http://rebind.example/", {}, n.deps);
+  assert.equal(page.text, "public page");
+  assert.equal(calls, 1, "the host is resolved once per hop");
+  assert.equal(n.requests[0].address, PUBLIC, "the transport connects to the checked address");
+});
+
+test("redirects: five are followed, the sixth is refused, relative and unsafe ones are handled", async () => {
+  const hops = (count: number) => {
+    const replies: Record<string, Reply> = {};
+    for (let i = 0; i < count; i++) replies[`https://a.example/${i}`] = { status: 307, headers: { location: `/${i + 1}` } };
+    replies[`https://a.example/${count}`] = { chunks: ["end"] };
+    return net({ "a.example": [PUBLIC] }, replies);
+  };
+  const five = await fetchPage("https://a.example/0", {}, hops(5).deps);
+  assert.deepEqual([five.text, five.redirects, five.url], ["end", 5, "https://a.example/5"]);
+  await assert.rejects(fetchPage("https://a.example/0", {}, hops(6).deps), /more than 5 redirects/);
+  for (const location of ["file:///etc/passwd", "ftp://a.example/x", "https://user:pw@a.example/"]) {
+    const n = net({ "a.example": [PUBLIC] }, { "https://a.example/": { status: 308, headers: { location } } });
+    await assert.rejects(fetchPage("https://a.example/", {}, n.deps), /refused the redirect 1/, location);
+  }
+  const bare = net({ "a.example": [PUBLIC] }, { "https://a.example/": { status: 302 } });
+  await assert.rejects(fetchPage("https://a.example/", {}, bare.deps), /HTTP 302 .* without a Location/);
+});
+
+test("the size limit: reading stops at 2 MiB", async () => {
+  let yielded = 0;
+  const chunk = new Uint8Array(64 * 1024).fill(0x61);
+  const n = net({ "big.example": [PUBLIC] }, {
+    "http://big.example/": { body: (async function* () { for (let i = 0; i < 64; i++) { yielded++; yield chunk; } })() },
+  });
+  const page = await fetchPage("http://big.example/", { maxChars: MAX_BYTES }, n.deps);
+  assert.equal(page.bytes, MAX_BYTES);
+  assert.equal(page.truncatedBytes, true);
+  assert.equal(page.text.length, MAX_BYTES);
+  assert.ok(yielded <= 33, `stopped reading after ${yielded} chunks`);
+  assert.deepEqual(n.closed, ["http://big.example/"]);
+});
+
+test("a compressed body is decoded and capped after decompression", async () => {
+  const small = net({ "z.example": [PUBLIC] }, {
+    "http://z.example/": { headers: { "content-type": "text/plain", "content-encoding": "gzip" }, chunks: [gzipSync("zipped text")] },
+  });
+  assert.equal((await fetchPage("http://z.example/", {}, small.deps)).text, "zipped text");
+  const bomb = net({ "z.example": [PUBLIC] }, {
+    "http://z.example/": { headers: { "content-type": "text/plain", "content-encoding": "gzip" }, chunks: [gzipSync(Buffer.alloc(8 * MAX_BYTES, 0x62))] },
+  });
+  const page = await fetchPage("http://z.example/", {}, bomb.deps);
+  assert.deepEqual([page.bytes, page.truncatedBytes], [MAX_BYTES, true]);
+  const odd = net({ "z.example": [PUBLIC] }, {
+    "http://z.example/": { headers: { "content-type": "text/plain", "content-encoding": "zstd" } },
+  });
+  await assert.rejects(fetchPage("http://z.example/", {}, odd.deps), /content encoding zstd is not supported/);
+  assert.deepEqual(odd.closed, ["http://z.example/"]);
+});
+
+test("the time limit: a call stops after 20 s, waiting for headers or for the body", async () => {
+  for (const stall of ["headers", "body"]) {
+    let fire: () => void = () => {};
+    let delay = 0;
+    const n = net({ "slow.example": [PUBLIC] }, {
+      "http://slow.example/": (r: TransportRequest) => {
+        const hang = new Promise<never>((_, reject) => r.signal.addEventListener("abort", () => reject(r.signal.reason)));
+        if (stall === "headers") return hang;
+        return Promise.resolve({ status: 200, headers: { "content-type": "text/plain" }, body: { [Symbol.asyncIterator]: () => ({ next: () => hang }) }, close() {} });
+      },
+    });
+    const pending = fetchPage("http://slow.example/", {}, {
+      ...n.deps,
+      setTimeout: (fn: () => void, ms: number) => { fire = fn; delay = ms; return 1; },
+      clearTimeout: () => {},
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(delay, 20_000);
+    fire();
+    await assert.rejects(pending, /stopped after 20 s/, stall);
+  }
+});
+
+test("content types: HTML is reduced, text and JSON pass, other types are refused", async () => {
+  const n = net({ "c.example": [PUBLIC] }, {
+    "http://c.example/page": { headers: { "content-type": "text/html; charset=utf-8" }, chunks: ["<p>Hi <script>x()</script><b>there</b> &amp; you</p>"] },
+    "http://c.example/data": { headers: { "content-type": "application/json" }, chunks: ['{"a": "<b>1</b>"}'] },
+    "http://c.example/notes": { headers: { "content-type": "text/plain" }, chunks: ["<b>kept</b>"] },
+    "http://c.example/logo": { headers: { "content-type": "image/png" }, chunks: [new Uint8Array([0x89, 0x50])] },
+    "http://c.example/untyped": { headers: {} },
+    "http://c.example/missing": { status: 404, headers: { "content-type": "text/html" } },
+  });
+  assert.equal((await fetchPage("http://c.example/page", {}, n.deps)).text, "Hi there & you");
+  assert.equal((await fetchPage("http://c.example/data", {}, n.deps)).text, '{"a": "<b>1</b>"}');
+  assert.equal((await fetchPage("http://c.example/notes", {}, n.deps)).text, "<b>kept</b>");
+  await assert.rejects(fetchPage("http://c.example/logo", {}, n.deps), /content type image\/png is not text, HTML or JSON/);
+  await assert.rejects(fetchPage("http://c.example/untyped", {}, n.deps), /no content type/);
+  await assert.rejects(fetchPage("http://c.example/missing", {}, n.deps), /HTTP 404/);
+  assert.ok(n.closed.includes("http://c.example/logo") && n.closed.includes("http://c.example/missing"));
+});
+
+test("no credentials are sent: fixed headers only, user info refused before any lookup", async () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { HTTP_PROXY: "http://user:pw@proxy.example:3128", HTTPS_PROXY: "http://user:pw@proxy.example:3128" });
+  try {
+    const n = net({ "a.example": [PUBLIC] }, { "https://a.example/": { chunks: ["x"] } });
+    await fetchPage("https://a.example/", {}, n.deps);
+    assert.deepEqual(n.requests[0].headers, { ...REQUEST_HEADERS });
+    const names = Object.keys(n.requests[0].headers).map((h) => h.toLowerCase());
+    for (const banned of ["cookie", "authorization", "proxy-authorization"]) assert.ok(!names.includes(banned), banned);
+    await assert.rejects(fetchPage("https://user:secret@a.example/", {}, n.deps), /carries user credentials/);
+    assert.equal(n.lookups.length, 1);
+  } finally {
+    process.env = saved;
+  }
+});
+
+test("schemes other than http and https are refused before any lookup", async () => {
+  const n = net({}, {});
+  for (const raw of ["file:///etc/passwd", "ftp://a.example/", "gopher://a.example/"]) {
+    await assert.rejects(fetchPage(raw, {}, n.deps), /only http and https/, raw);
+  }
+  assert.equal(n.lookups.length, 0);
+});
+
+test("max_chars: default 50 000, a smaller value honoured", async () => {
+  const n = net({ "long.example": [PUBLIC] }, {
+    "http://long.example/": { chunks: ["a".repeat(60_000)] },
+  });
+  const byDefault = await fetchPage("http://long.example/", {}, n.deps);
+  assert.deepEqual([byDefault.text.length, byDefault.truncatedChars], [50_000, true]);
+  const short = await fetchPage("http://long.example/", { maxChars: 10 }, n.deps);
+  assert.deepEqual([short.text, short.truncatedChars], ["aaaaaaaaaa", true]);
+});
+
+test("a cancelled call and an unresolvable host fail with a reason", async () => {
+  const n = net({}, {});
+  await assert.rejects(fetchPage("http://nowhere.example/", {}, n.deps), /could not resolve nowhere\.example/);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(fetchPage("http://nowhere.example/", { signal: controller.signal }, n.deps), /cancelled/);
+});
+
+test("the pinned lookup answers every query form with the checked address", () => {
+  const lookup = pinnedLookup("203.0.113.7", 4);
+  let single: unknown[] = [];
+  let all: unknown[] = [];
+  lookup("anything.example", {}, (...args: unknown[]) => { single = args; });
+  lookup("anything.example", { all: true }, (...args: unknown[]) => { all = args; });
+  assert.deepEqual(single, [null, "203.0.113.7", 4]);
+  assert.deepEqual(all, [null, [{ address: "203.0.113.7", family: 4 }]]);
+});
+
+test("the Node transport connects to the checked address, keeps the name as Host and sends only the fixed headers", async () => {
+  const seen: { host?: string; url?: string; headers?: Record<string, unknown> } = {};
+  const server = createServer((req, res) => {
+    Object.assign(seen, { host: req.headers.host, url: req.url, headers: req.headers });
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("from the pinned address");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  try {
+    // `.invalid` never resolves: only the pinned lookup can reach the server.
+    const res = await nodeTransport({
+      url: new URL(`http://pinned.invalid:${port}/p?q=1#frag`), address: "127.0.0.1", family: 4,
+      headers: { ...REQUEST_HEADERS }, signal: new AbortController().signal,
+    });
+    let text = "";
+    for await (const c of res.body) text += Buffer.from(c).toString();
+    res.close();
+    assert.equal(res.status, 200);
+    assert.equal(text, "from the pinned address");
+    assert.equal(seen.host, `pinned.invalid:${port}`);
+    assert.equal(seen.url, "/p?q=1");
+    for (const banned of ["cookie", "authorization", "proxy-authorization"]) assert.equal(seen.headers?.[banned], undefined, banned);
+  } finally {
+    server.close();
+  }
+});
