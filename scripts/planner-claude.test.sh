@@ -220,6 +220,7 @@ assert usage["tokens"] == {"input": 7, "output": 3, "total": 10} and usage["cost
 assert events[-1]["text"].endswith("yourself, I cannot."), events[-1]
 doc = json.load(open(record))
 assert doc["session"] == "01234567-89ab-cdef-0123-456789abcdef" and doc["model"] == "claude-opus-5-5", doc
+assert doc["projects_dir"].endswith("/bin/projects") and doc["cwd"].endswith("/0123456789abcdef0123456789abcdef"), doc
 assert oct(os.stat(record).st_mode & 0o777) == "0o600", record
 PY
 [[ ! -e "$work/bin/bd.log" ]] || { echo "FAIL - a planning turn called bd"; exit 1; }

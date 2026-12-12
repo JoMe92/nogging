@@ -4,7 +4,10 @@
 //   GET  /api/v1/planner/drafts/<id>/conversation             the bounded snapshot (?before=<seq>)
 //   GET  /api/v1/planner/drafts/<id>/conversation?since=<n>   what changed after cursor n, or a reset
 //   POST /api/v1/planner/drafts/<id>/resolve   {request, revision}         abandon an interrupted reply
-//   POST /api/v1/planner/drafts/<id>/fork      {seq, revision, request_id, title?}
+//   POST /api/v1/planner/drafts/<id>/fork      {seq, revision, request_id, title?, client?, consent?}
+//        `client` {runtime, provider, model} forks into another client or model (TASK-NCW-012): the
+//        first answer is 409 consent_required with a preview of the model, the transferred
+//        transcript and the possible charges; the fork happens when `consent` repeats its digest.
 //   GET  /api/v1/planner/drafts/<id>/export                   the chat as a portable JSON download
 //   GET  /api/v1/planner/drafts/<id>/deletion                 what a permanent deletion removes and keeps
 //   POST /api/v1/planner/drafts/<id>/delete    {confirm}      delete it for good
@@ -17,16 +20,22 @@
 // repeat of the same request id answers the recorded turns and starts nothing; then the reply's
 // progress and its end. The Pi session of a chat lives in this Console's state, under
 // `planner-pi/<chat>`, and is removed with the chat; a removal that fails is retried by the sweep.
-import { lstatSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { OPAQUE_ID } from './store.js';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
+import { OPAQUE_ID, PlannerUnavailable } from './store.js';
+import { DraftRefused } from './drafts.js';
+import { chatCapabilities, turnsFor } from './chat-route.js';
+import { RUNTIMES, clientOf } from './chat.js';
 import { REPLAY_INDENT, createConversations } from './conversation.js';
-import { turnsFor } from './chat-route.js';
 
 export const SWEEP_EVERY_MS = 60 * 60_000;
 /** How often a streaming reply's text is written down at most. */
 export const RECORD_EVERY_MS = 500;
 export const PI_SESSIONS_DIR = 'planner-pi';
+export const CLAUDE_SESSIONS_DIR = 'planner-claude';
+/** What a fork into Pi may cost: Pi names no price of its own. */
+export const PI_CHARGES = 'Billed by the provider of the selected Pi model, at its own rates.';
 const MAX_TOOLS = 32;
 export const GETS = Object.freeze(['conversation', 'export', 'deletion', 'retention']);
 export const POSTS = Object.freeze(['resolve', 'fork', 'delete', 'retention']);
@@ -86,8 +95,109 @@ export function forgetPiSession(stateDir, chat) {
   }
 }
 
+/** A chat id as the UUID its Claude session carries (planner_claude.session_uuid). */
+export const claudeSessionId = (chat) => `${chat.slice(0, 8)}-${chat.slice(8, 12)}-${chat.slice(12, 16)}-${chat.slice(16, 20)}-${chat.slice(20)}`;
+
+const removeReal = (path) => {
+  try {
+    const info = lstatSync(path);
+    if (!info.isFile() && !info.isDirectory()) return false; // a link is never followed
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+  rmSync(path, { recursive: true, force: true });
+  return true;
+};
+
+/**
+ * Remove what a Claude chat left (TASK-NCW-012): its session record in the Console state
+ * `stateDir`, the transcript Claude Code keeps for it (`<uuid>.jsonl` and `<uuid>/` in a project
+ * directory under the recorded `projects_dir`) and its private working directory. Links are removed,
+ * never followed. Without a record nothing was opened.
+ * @returns {boolean} whether nothing of it is left
+ */
+export function forgetClaudeSession(stateDir, chat) {
+  if (typeof chat !== 'string' || !OPAQUE_ID.test(chat)) return false;
+  const base = join(stateDir, CLAUDE_SESSIONS_DIR);
+  try {
+    if (!lstatSync(base).isDirectory()) return false;
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+  const dir = join(base, chat);
+  try {
+    let record = null;
+    try {
+      if (lstatSync(join(dir, 'session.json')).isFile()) record = JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') return false;
+    }
+    if (record) {
+      const session = claudeSessionId(chat);
+      const projects = record.projects_dir;
+      if (record.session !== session || typeof projects !== 'string' || !isAbsolute(projects)) return false;
+      let names = [];
+      try { names = lstatSync(projects).isDirectory() ? readdirSync(projects) : []; } catch (error) { if (error.code !== 'ENOENT') return false; }
+      for (const name of names) {
+        const project = join(projects, name);
+        if (!lstatSync(project).isDirectory()) continue;
+        if (!removeReal(join(project, `${session}.jsonl`)) || !removeReal(join(project, session))) return false;
+      }
+      if (typeof record.cwd === 'string' && isAbsolute(record.cwd) && basename(record.cwd) === chat && !removeReal(record.cwd)) return false;
+    }
+    rmSync(dir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const forgetterOf = (deps) => deps.plannerForget
-  ?? ((owner, session) => Boolean(session?.chat) && forgetPiSession(deps.stateDir, session.chat));
+  ?? ((owner, session) => Boolean(session?.chat)
+    && forgetPiSession(deps.stateDir, session.chat) && forgetClaudeSession(deps.stateDir, session.chat));
+
+/** The client a fork names, checked for shape: `{runtime, provider, model}`, or null for none. */
+function forkClient(client) {
+  if (client === undefined || client === null) return null;
+  const { runtime, provider, model } = client;
+  if (typeof client !== 'object' || Object.keys(client).some((k) => !['runtime', 'provider', 'model'].includes(k))
+      || !RUNTIMES.includes(runtime) || typeof provider !== 'string' || typeof model !== 'string') {
+    throw new DraftRefused(400, 'bad_request', 'a fork client is a runtime, a provider and a model');
+  }
+  return { runtime, provider, model };
+}
+
+/**
+ * A fork into another client or model: offered here, confirmed by the owner. The consent digest
+ * binds the chat, the turn, its revision and everything the preview shows.
+ */
+function forkInto(ctx, chats, owner, id, body, target, caps) {
+  const client = clientOf(caps, target.runtime);
+  if (!client?.available) throw new DraftRefused(503, 'unavailable', client?.reason ?? 'that planning client is not available on this host');
+  const row = (client.models ?? []).find((m) => m.provider === target.provider && m.model === target.model);
+  if (!row) throw new DraftRefused(409, 'model_unavailable', 'that model is not offered for planning on this host');
+  const facts = chats.forkPreview(owner, id, { seq: body.seq, revision: body.revision });
+  const same = facts.from.runtime === target.runtime && facts.from.provider === target.provider && facts.from.model === target.model;
+  if (!same) {
+    const preview = {
+      ...facts, to: target,
+      charges: client.charges ?? (target.runtime === 'pi' ? PI_CHARGES : 'The charges of this client are not known.'),
+      notes: ['The new chat starts a new conversation with the selected client; the source chat stays as it is.',
+        'Its first message carries the transcript above as quoted text to the new provider.'],
+    };
+    const consent = createHash('sha256').update(JSON.stringify([id, body.seq, body.revision, preview])).digest('hex').slice(0, 32);
+    if (body.consent !== consent) {
+      throw new DraftRefused(409, 'consent_required', 'confirm the model, the transferred context and the possible charges first', { preview: { ...preview, consent } });
+    }
+  }
+  return chats.forkAt(owner, id, { seq: body.seq, revision: body.revision, requestId: body.request_id, title: body.title, ...target });
+}
+
+const refusal = (ctx, error) => {
+  if (error instanceof DraftRefused) return ctx.sendJson(error.status, { error: { code: error.code, message: error.message }, ...(error.extra ?? {}) });
+  if (error instanceof PlannerUnavailable) return ctx.sendJson(503, { error: { code: error.code, message: error.message } });
+  return ctx.sendJson(500, { error: { code: 'planner_failed', message: 'the planner state could not be changed' } });
+};
 
 /**
  * The message a turn sends: the owner's own, after the bounded transcript a fork replays once,
@@ -195,8 +305,16 @@ export function handleConversation(ctx, { kind, id, owner, body, search, chats }
     case 'resolve':
       return ctx.sendJson(200, { reset: true, ...chats.resolve(owner, id, { request: body.request, revision: body.revision }) });
     case 'fork': {
-      const made = chats.forkAt(owner, id, { seq: body.seq, revision: body.revision, requestId: body.request_id, title: body.title });
-      return ctx.sendJson(made.repeat ? 200 : 201, { draft: made.draft, forked_from: { chat: id, seq: body.seq } });
+      const target = forkClient(body.client);
+      const answer = (made) => ctx.sendJson(made.repeat ? 200 : 201, { draft: made.draft, forked_from: { chat: id, seq: body.seq } });
+      if (!target) return answer(chats.forkAt(owner, id, { seq: body.seq, revision: body.revision, requestId: body.request_id, title: body.title }));
+      return chatCapabilities(ctx.deps).then((caps) => {
+        try {
+          return answer(forkInto(ctx, chats, owner, id, body, target, caps));
+        } catch (error) {
+          return refusal(ctx, error);
+        }
+      }, () => ctx.sendJson(503, { error: { code: 'unavailable', message: 'the planning chat cannot say what it offers right now' } }));
     }
     case 'export':
       return ctx.sendJson(200, chats.export(owner, id), {
