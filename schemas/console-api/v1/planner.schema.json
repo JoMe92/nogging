@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Console planner routes (/api/v1/planner/)",
-  "description": "The bodies the Console's private planner routes answer (console-product-workspace TASK-NCW-007). They are Console routes, not nogg api verbs, so they carry no api_version envelope. Every answer is one of the $defs below.",
+  "description": "The bodies the Console's private planner routes answer (console-product-workspace TASK-NCW-007). They are Console routes, not nogg api verbs, so they carry no api_version envelope. Every answer is one of the $defs below; each definition carries an example of its own (`examples`), since one example file cannot stand for routes of different shapes.",
   "$defs": {
     "draft": {
       "type": "object",
@@ -107,7 +107,13 @@
           "type": "string",
           "pattern": "^[0-9a-f]{32}$"
         }
-      }
+      },
+      "examples": [
+        {
+          "enrolled": true,
+          "device": "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        }
+      ]
     },
     "devices": {
       "type": "object",
@@ -123,7 +129,29 @@
             "$ref": "#/$defs/device"
           }
         }
-      }
+      },
+      "examples": [
+        {
+          "devices": [
+            {
+              "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+              "label": "Linux browser",
+              "created_at": "2026-12-12T09:00:00.000Z",
+              "revoked_at": null,
+              "paired_by": null,
+              "current": true
+            },
+            {
+              "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+              "label": "iPhone phone",
+              "created_at": "2026-12-12T09:10:00.000Z",
+              "revoked_at": null,
+              "paired_by": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+              "current": false
+            }
+          ]
+        }
+      ]
     },
     "pair_code": {
       "type": "object",
@@ -145,7 +173,14 @@
         "ttl_s": {
           "type": "integer"
         }
-      }
+      },
+      "examples": [
+        {
+          "code": "7K2QD-M9XRB",
+          "expires_at": "2026-12-12T12:05:00.000Z",
+          "ttl_s": 300
+        }
+      ]
     },
     "revoked": {
       "type": "object",
@@ -172,7 +207,15 @@
             }
           }
         }
-      }
+      },
+      "examples": [
+        {
+          "device": {
+            "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+            "revoked_at": "2026-12-12T12:10:00.000Z"
+          }
+        }
+      ]
     },
     "draft_list": {
       "type": "object",
@@ -197,7 +240,23 @@
         "truncated": {
           "type": "boolean"
         }
-      }
+      },
+      "examples": [
+        {
+          "drafts": [
+            {
+              "id": "3f6c0d1e9b2a4c5d8e7f601a2b3c4d5e",
+              "title": "Plan the phone pairing",
+              "version": 3,
+              "archived": false,
+              "created_at": "2026-12-12T10:00:00.000Z",
+              "updated_at": "2026-12-12T11:30:00.000Z"
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        }
+      ]
     },
     "one_draft": {
       "type": "object",
@@ -209,7 +268,19 @@
         "draft": {
           "$ref": "#/$defs/draft"
         }
-      }
+      },
+      "examples": [
+        {
+          "draft": {
+            "id": "3f6c0d1e9b2a4c5d8e7f601a2b3c4d5e",
+            "title": "Plan the phone pairing",
+            "version": 3,
+            "archived": false,
+            "created_at": "2026-12-12T10:00:00.000Z",
+            "updated_at": "2026-12-12T11:30:00.000Z"
+          }
+        }
+      ]
     },
     "error": {
       "type": "object",
@@ -267,7 +338,23 @@
           "$ref": "#/$defs/draft",
           "description": "with stale_version: the draft as it is now"
         }
-      }
+      },
+      "examples": [
+        {
+          "error": {
+            "code": "stale_version",
+            "message": "the draft changed on another device; reload it first"
+          },
+          "draft": {
+            "id": "3f6c0d1e9b2a4c5d8e7f601a2b3c4d5e",
+            "title": "Plan the phone pairing",
+            "version": 3,
+            "archived": false,
+            "created_at": "2026-12-12T10:00:00.000Z",
+            "updated_at": "2026-12-12T11:30:00.000Z"
+          }
+        }
+      ]
     }
   },
   "oneOf": [

@@ -573,13 +573,17 @@ function conforms(schema, value, defs, where = '$') {
   return true;
 }
 
-test('the planner contract: the example and the real answers conform to the schema', async () => {
+test('the planner contract: the examples and the real answers conform to the schema', async () => {
   const schemaDir = new URL('../../schemas/console-api/v1/', import.meta.url);
   const schema = JSON.parse(readFileSync(new URL('planner.schema.json', schemaDir), 'utf8'));
-  const example = JSON.parse(readFileSync(new URL('examples/planner.json', schemaDir), 'utf8'));
-  for (const [name, value] of Object.entries(example)) {
-    conforms(schema.$defs[name], value, schema.$defs, name);
-    conforms(schema, value, schema.$defs, `${name} (oneOf)`);
+  const answers = ['owner', 'devices', 'pair_code', 'revoked', 'draft_list', 'one_draft', 'error'];
+  for (const name of answers) {
+    const examples = schema.$defs[name].examples ?? [];
+    assert.ok(examples.length > 0, `${name} has an example`);
+    for (const value of examples) {
+      conforms(schema.$defs[name], value, schema.$defs, name);
+      conforms(schema, value, schema.$defs, `${name} (oneOf)`);
+    }
   }
   // What the stores give the routes is held to the same contract.
   const { owners, drafts } = stores(project());
