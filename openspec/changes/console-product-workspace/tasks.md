@@ -48,7 +48,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Provide a project chooser for tracked source excerpts, changes, Beads and discoveries with revision labels. Ingest bounded text, Markdown, inert PDF text and validated raster images with previews, removal and visible model limitations. Isolate extraction and reject active or unsupported content.
   Tests: small (type and size validation, symlinks, prompt injection and unsupported media). Medium (upload, strip metadata, choose source range, remove and expire attachments). Check: console/test/planner-context.test.js, scripts/console-planner-context.test.sh.
 
-- [ ] TASK-NCW-011 [standard] [~630 loc] Guide a feature discussion while preserving free chat.
+- [x] TASK-NCW-011 [standard] [~630 loc] Guide a feature discussion while preserving free chat.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Offer optional interview prompts, suggested answers with tradeoffs, custom text, skip and revise. Remember open questions, decisions and reasons in the project language. Ship a shared planning-interview skill and integrate it with existing exploration guidance.
   Tests: small (language, skip, revise, contradictory answers and advice-only skills). Medium (resume an interview and switch between Explore and Design). Check: console/test/planner-interview.test.js, scripts/planner-skills.test.sh.
 
