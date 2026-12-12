@@ -784,7 +784,7 @@ assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" 
       # The Cockpit (TASK-CKP-008): the shell serves every script and stylesheet it names, its router
       # opens `#/` and each Cockpit sub-page and no other, and each Cockpit read needs a login.
       check "the installed Console serves the Cockpit and refuses its data without a login" \
-        node --input-type=module - "$con_url" <<'NODE'
+        node --input-type=module - "$con_url" "file://$packrepo/console/web" <<'NODE'
 const base = process.argv[2];
 const get = (path) => fetch(new URL(path, base));
 const html = await (await get('/')).text();
@@ -794,8 +794,10 @@ for (const asset of assets) {
   const answer = await get(asset);
   if (answer.status !== 200) throw new Error(`GET ${asset} answered ${answer.status}`);
 }
-const router = await (await get('/router.js')).text();
-const { parseRoute } = await import(`data:text/javascript,${encodeURIComponent(router)}`);
+// router.js imports navigation.js, so it is loaded from the packed copy's files, not from a data: URL.
+const answered = await get('/router.js');
+if (answered.status !== 200) throw new Error(`GET /router.js answered ${answered.status}`);
+const { parseRoute } = await import(`${process.argv[3]}/router.js`);
 const pages = { '#/': 'today', '#/cockpit': 'today', '#/cockpit/delivery': 'delivery',
   '#/cockpit/discoveries': 'discoveries', '#/cockpit/usage': 'usage', '#/cockpit/release': 'release' };
 for (const [hash, page] of Object.entries(pages)) {
@@ -813,14 +815,14 @@ NODE
       check "the installed Console serves #/agents and #/graph" \
         node --input-type=module -e "
           const [base, web] = process.argv.slice(1);
-          const { parseRoute, NAV } = await import(web + '/router.js');
+          const { parseRoute, SECTIONS } = await import(web + '/router.js');
           for (const asset of ['/views/agents.js', '/views/graph.js', '/graph-model.js', '/router.js']) {
             const res = await fetch(new URL(asset, base));
             if (res.status !== 200) throw new Error(asset + ' ' + res.status);
           }
           const views = ['#/agents', '#/overview', '#/graph'].map((hash) => parseRoute(hash).view);
           if (views.join() !== 'agents,agents,graph') throw new Error(views.join());
-          if (!['Agents', 'Graph'].every((label) => NAV.some((entry) => entry.label === label))) throw new Error('nav');
+          if (!['Agents', 'Queue and Roadmap'].every((label) => SECTIONS.some((entry) => entry.label === label))) throw new Error('nav');
           const graph = await fetch(new URL('/api/v1/graph', base));
           if (graph.status !== 401) throw new Error('graph ' + graph.status);" \
         "$con_url" "file://$packrepo/console/web"

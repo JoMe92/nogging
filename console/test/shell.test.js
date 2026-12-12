@@ -1,0 +1,391 @@
+// The responsive shell (TASK-NCW-002): the drawer and rail state, the markup the shell builds, what
+// css/shell.css shows at 360, 768 and 1024 CSS pixels, and Back from a detail page through the
+// router with a fake window. No browser is started: a fake document records what dom.js builds,
+// and the stylesheet is read as text.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CONSOLE_DIR } from './helpers/root.js';
+import { findAll, find, hasClass, textOf } from './helpers/fake-dom.js';
+import { el } from '../web/dom.js';
+import { SECTIONS, parseRoute, registerView, startRouter } from '../web/router.js';
+import { buildShell, createNavState, takesText } from '../web/shell.js';
+
+const css = (name) => readFileSync(join(CONSOLE_DIR, 'web', name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+
+// ---- the state of the navigation -------------------------------------------------------------
+
+function navState(isDesktop) {
+  const seen = [];
+  const nav = createNavState({ desktop: () => isDesktop.value, onChange: (state) => seen.push({ ...state }) });
+  return { nav, seen };
+}
+
+test('on a desktop the header button collapses and restores the rail and never opens a drawer', () => {
+  const { nav, seen } = navState({ value: true });
+  assert.equal(nav.expanded(), true);
+  nav.toggle();
+  assert.deepEqual(nav.state, { railCollapsed: true, drawerOpen: false });
+  assert.equal(nav.expanded(), false);
+  nav.openDrawer();
+  assert.equal(nav.state.drawerOpen, false, 'More has nothing to open beside a rail');
+  nav.toggle();
+  assert.deepEqual(nav.state, { railCollapsed: false, drawerOpen: false });
+  assert.equal(seen.length, 2);
+});
+
+test('on a tablet or phone the button opens the drawer, Escape and a route change close it', () => {
+  const width = { value: false };
+  const { nav, seen } = navState(width);
+  assert.equal(nav.expanded(), false);
+  nav.toggle();
+  assert.equal(nav.state.drawerOpen, true);
+  assert.equal(nav.expanded(), true);
+  assert.equal(nav.escape(), true);
+  assert.equal(nav.state.drawerOpen, false);
+  assert.equal(nav.escape(), false, 'Escape with a closed drawer is not consumed, so the page keeps it');
+  nav.openDrawer();
+  nav.routeChanged();
+  assert.equal(nav.state.drawerOpen, false);
+  nav.openDrawer();
+  width.value = true;
+  nav.resized();
+  assert.equal(nav.state.drawerOpen, false, 'growing to a desktop closes the drawer');
+  nav.routeChanged();
+  assert.equal(seen.length, 6, 'a change that changes nothing is not reported');
+});
+
+test('a field that takes text is the sign of the phone keyboard', () => {
+  for (const target of [{ tagName: 'TEXTAREA' }, { tagName: 'SELECT' }, { tagName: 'INPUT', type: 'text' }, { tagName: 'INPUT' }, { tagName: 'INPUT', type: 'search' }, { tagName: 'DIV', isContentEditable: true }]) {
+    assert.equal(takesText(target), true, JSON.stringify(target));
+  }
+  for (const target of [{ tagName: 'BUTTON' }, { tagName: 'A' }, { tagName: 'INPUT', type: 'checkbox' }, { tagName: 'INPUT', type: 'submit' }, null]) {
+    assert.equal(takesText(target), false, JSON.stringify(target));
+  }
+});
+
+// ---- the markup of the shell ------------------------------------------------------------------
+
+function shellOf(width = { value: false }) {
+  const focused = [];
+  const built = buildShell({
+    brand: el('a', { href: '#/', class: 'brand' }, 'Nogging Console'),
+    themeButton: el('button', { type: 'button' }, 'Theme: system'),
+    main: el('main', { id: 'view', tabindex: '-1' }),
+    env: { desktop: () => width.value, focus: (node) => focused.push(node) },
+  });
+  return { ...built, focused, width };
+}
+const fire = (node, type, event = {}) => { for (const listener of node.listeners[type] ?? []) listener({ target: node, ...event }); };
+const attr = (node, name) => node.getAttribute(name);
+
+test('the shell has one main navigation with the six parents, a bottom bar and the page', () => {
+  const { shell, rail, bottom, main } = shellOf();
+  assert.equal(attr(rail, 'aria-label'), 'Main');
+  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), SECTIONS.map((s) => [s.label, s.href]));
+  assert.equal(attr(bottom, 'aria-label'), 'Quick links');
+  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Home', 'Work', 'More']);
+  assert.equal(findAll(shell, (n) => n.tag === 'main').length, 1);
+  assert.equal(find(shell, (n) => n.tag === 'main'), main);
+  assert.equal(attr(shell, 'data-rail'), 'open');
+  assert.equal(attr(shell, 'data-drawer'), 'closed');
+  // Every link a section or the bottom bar offers is a fragment the router knows.
+  for (const link of findAll(shell, (n) => n.tag === 'a' && attr(n, 'href')?.startsWith('#/'))) {
+    assert.notEqual(parseRoute(attr(link, 'href')).view, 'not-found', attr(link, 'href'));
+  }
+});
+
+test('a ticket, a session and a settings page keep their parent selected in the drawer and the bottom bar', () => {
+  const built = shellOf();
+  const current = () => ({
+    sections: built.sectionLinks.filter((n) => attr(n, 'aria-current')).map((n) => `${attr(n, 'data-section')}:${attr(n, 'aria-current')}`),
+    bottom: built.bottomItems.filter((n) => attr(n, 'aria-current')).map((n) => attr(n, 'data-bottom')),
+  });
+  const go = (hash) => built.setCurrent(parseRoute(hash), hash);
+  go('#/board');
+  assert.deepEqual(current(), { sections: ['features:page'], bottom: ['work'] });
+  go('#/ticket/SPEC-ab12');
+  assert.deepEqual(current(), { sections: ['features:true'], bottom: ['work'] });
+  go('#/session/sf-lead-1');
+  assert.deepEqual(current(), { sections: ['agents:true'], bottom: ['work'] });
+  go('#/settings/routing');
+  assert.deepEqual(current(), { sections: ['settings:true'], bottom: ['more'] });
+  go('#/');
+  assert.deepEqual(current(), { sections: ['overview:page'], bottom: ['home'] });
+  go('#/design');
+  assert.deepEqual(current(), { sections: [], bottom: [] });
+});
+
+test('at 768 px the header button opens the drawer, moves the focus in and Escape returns it', () => {
+  const built = shellOf({ value: false });
+  built.setCurrent(parseRoute('#/ticket/SPEC-ab12'), '#/ticket/SPEC-ab12');
+  assert.equal(attr(built.toggle, 'aria-expanded'), 'false');
+  fire(built.toggle, 'click');
+  assert.equal(attr(built.shell, 'data-drawer'), 'open');
+  assert.equal(attr(built.toggle, 'aria-expanded'), 'true');
+  assert.equal(built.focused.at(-1), built.sectionLinks.find((n) => attr(n, 'data-section') === 'features'), 'the focus starts at the current section');
+  fire(built.shell, 'keydown', { key: 'Escape' });
+  assert.equal(attr(built.shell, 'data-drawer'), 'closed');
+  assert.equal(built.focused.at(-1), built.toggle, 'the focus returns to the button that opened it');
+  fire(built.toggle, 'click');
+  fire(find(built.shell, (n) => attr(n, 'data-section') === 'agents'), 'click');
+  assert.equal(attr(built.shell, 'data-drawer'), 'closed', 'choosing a section closes the drawer');
+});
+
+test('at 360 px More opens the same navigation and the focus stays inside it', () => {
+  const built = shellOf({ value: false });
+  const more = built.bottomItems.find((n) => attr(n, 'data-bottom') === 'more');
+  assert.equal(attr(more, 'aria-controls'), 'app-nav');
+  fire(more, 'click');
+  assert.equal(attr(built.shell, 'data-drawer'), 'open');
+  assert.equal(attr(more, 'aria-expanded'), 'true');
+  const last = built.sectionLinks.at(-1);
+  const close = find(built.rail, (n) => hasClass(n, 'nav-close'));
+  let prevented = 0;
+  // Listeners sit on the shell, so the keydown is dispatched there with the link as its target.
+  for (const listener of built.shell.listeners.keydown) listener({ target: last, key: 'Tab', shiftKey: false, preventDefault: () => { prevented += 1; } });
+  assert.equal(built.focused.at(-1), close, 'Tab from the last link wraps to the first control');
+  for (const listener of built.shell.listeners.keydown) listener({ target: close, key: 'Tab', shiftKey: true, preventDefault: () => { prevented += 1; } });
+  assert.equal(built.focused.at(-1), last, 'Shift+Tab from the first control wraps to the last link');
+  assert.ok(prevented >= 2);
+  fire(close, 'click');
+  assert.equal(attr(built.shell, 'data-drawer'), 'closed');
+  assert.equal(built.focused.at(-1), more, 'Close returns the focus to More');
+});
+
+test('the rail collapses on a desktop and leaves the drawer closed', () => {
+  const built = shellOf({ value: true });
+  assert.equal(attr(built.toggle, 'aria-expanded'), 'true');
+  fire(built.toggle, 'click');
+  assert.equal(attr(built.shell, 'data-rail'), 'collapsed');
+  assert.equal(attr(built.shell, 'data-drawer'), 'closed');
+  assert.equal(attr(built.toggle, 'aria-expanded'), 'false');
+  assert.equal(built.focused.at(-1), built.toggle);
+  fire(built.toggle, 'click');
+  assert.equal(attr(built.shell, 'data-rail'), 'open');
+});
+
+test('the bottom bar steps aside while a text field has the focus, so the keyboard cannot cover a control', () => {
+  const { shell } = shellOf();
+  for (const listener of shell.listeners.focusin) listener({ target: { tagName: 'TEXTAREA' } });
+  assert.equal(attr(shell, 'data-keyboard'), 'open');
+  for (const listener of shell.listeners.focusout) listener({});
+  assert.equal(attr(shell, 'data-keyboard'), null);
+  for (const listener of shell.listeners.focusin) listener({ target: { tagName: 'BUTTON' } });
+  assert.equal(attr(shell, 'data-keyboard'), null);
+});
+
+test('the open-work count shows on Overview and Home and nowhere else, and goes at zero', () => {
+  const built = shellOf();
+  const badged = () => findAll(built.shell, (n) => hasClass(n, 'ds-badge')).length;
+  built.setCount(3, { text: '3', label: '3 to act on' });
+  assert.equal(badged(), 2);
+  assert.equal(attr(built.sectionLinks[0], 'aria-label'), 'Overview, 3 to act on');
+  assert.equal(attr(built.bottomItems[0], 'aria-label'), 'Home, 3 to act on');
+  built.setCount(5, { text: '5', label: '5 to act on' });
+  assert.equal(badged(), 2, 'a new count replaces the old badge');
+  built.setCount(0, { text: '', label: '' });
+  assert.equal(badged(), 0);
+  assert.equal(attr(built.sectionLinks[0], 'aria-label'), null);
+});
+
+// ---- what the stylesheet shows at each width -------------------------------------------------
+
+/** The declarations of `shell.css` that apply at `width` CSS pixels, by selector. */
+function rulesAt(width) {
+  const applied = new Map();
+  const text = css('css/shell.css');
+  const blocks = [];
+  let rest = text;
+  while (rest.trim()) {
+    const media = /^\s*@media\s*\(([a-z-]+):\s*(\d+)px\)\s*\{/.exec(rest);
+    if (media) {
+      let depth = 1;
+      let i = media[0].length;
+      while (depth > 0) depth += rest[i] === '{' ? 1 : rest[i] === '}' ? -1 : 0, i += 1;
+      blocks.push({ query: [media[1], Number(media[2])], body: rest.slice(media[0].length, i - 1) });
+      rest = rest.slice(i);
+    } else {
+      const end = rest.indexOf('}') + 1;
+      blocks.push({ query: null, body: rest.slice(0, end) });
+      rest = rest.slice(end);
+    }
+  }
+  for (const block of blocks) {
+    if (block.query) {
+      const [kind, size] = block.query;
+      if (kind === 'min-width' && width < size) continue;
+      if (kind === 'max-width' && width > size) continue;
+    }
+    for (const rule of block.body.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      for (const selector of rule[1].split(',').map((x) => x.trim())) {
+        for (const [, property, value] of rule[2].matchAll(/([a-z-]+)\s*:\s*([^;]+);?/g)) {
+          applied.set(`${selector}|${property}`, value.trim());
+        }
+      }
+    }
+  }
+  return (selector, property) => applied.get(`${selector}|${property}`);
+}
+
+test('at 360 px the bottom bar and the drawer show, the rail and the Menu button do not', () => {
+  const at = rulesAt(360);
+  assert.equal(at('.app-bottom', 'display'), 'flex');
+  assert.equal(at('.nav-toggle', 'display'), 'none', 'More opens the drawer on a phone');
+  assert.equal(at('.app-rail', 'position'), 'fixed');
+  assert.equal(at('.app-rail', 'visibility'), 'hidden');
+  assert.equal(at('.app-shell[data-drawer="open"] .app-rail', 'visibility'), 'visible');
+  assert.equal(at('.app-shell[data-keyboard="open"] .app-bottom', 'display'), 'none');
+  assert.match(at('.app-main', 'padding-bottom'), /--bottom-bar/, 'the page leaves room for the bar');
+  assert.equal(at('.app-main', 'min-width'), '0', 'a wide table cannot widen the page');
+  assert.equal(at('.nav-link', 'overflow-wrap'), 'anywhere', 'a long name wraps');
+  assert.equal(at('.nav-link', 'min-height'), 'var(--target)');
+});
+
+test('at 768 px the bottom bar is gone and the Menu button opens the drawer', () => {
+  const at = rulesAt(768);
+  assert.equal(at('.app-bottom', 'display'), 'none');
+  assert.equal(at('.nav-toggle', 'display'), 'inline-flex');
+  assert.equal(at('.app-rail', 'position'), 'fixed');
+  assert.equal(at('.app-rail', 'visibility'), 'hidden');
+  assert.equal(at('.app-main', 'padding-bottom'), 'var(--gutter)');
+});
+
+test('at 1024 px the rail is a column beside the page, 216 px wide, and it can collapse', () => {
+  const at = rulesAt(1024);
+  assert.equal(at('.app-rail', 'position'), 'sticky');
+  assert.equal(at('.app-rail', 'width'), 'var(--rail-width)');
+  assert.equal(at('.app-rail', 'visibility'), undefined, 'the rail is always visible');
+  assert.equal(at('.app-shell[data-rail="collapsed"] .app-rail', 'display'), 'none');
+  assert.equal(at('.app-bottom', 'display'), 'none');
+  assert.equal(at('.nav-toggle', 'display'), 'inline-flex', 'the button collapses the rail');
+  assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'css', 'tokens.css'), 'utf8'), /--rail-width:\s*216px;/);
+  assert.equal(at('.app-scrim', 'display'), 'none', 'no scrim behind a rail');
+});
+
+test('the shell asks for the whole screen and the keyboard resizes the page, not the layout viewport', () => {
+  const html = readFileSync(join(CONSOLE_DIR, 'web', 'index.html'), 'utf8');
+  assert.match(html, /name="viewport" content="[^"]*viewport-fit=cover/);
+  assert.match(html, /name="viewport" content="[^"]*interactive-widget=resizes-content/);
+  assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'css', 'tokens.css'), 'utf8'), /--safe-bottom:\s*env\(safe-area-inset-bottom/);
+  assert.match(css('css/base.css'), /scroll-padding-bottom:\s*var\(--bottom-bar\)/, 'a focused control is scrolled above the bar');
+});
+
+// ---- Back from a detail page ------------------------------------------------------------------
+
+/** A fake window, history and observer, installed for one router test and removed after. */
+function installBrowser() {
+  const handlers = {};
+  const state = { hash: '', historyState: null, scrollY: 0, scrollHeight: 800, scrolls: [], observers: [], timers: [] };
+  const win = {
+    get location() { return { hash: state.hash }; },
+    history: { get state() { return state.historyState; }, replaceState: (value) => { state.historyState = value; } },
+    get scrollY() { return state.scrollY; },
+    innerHeight: 800,
+    scrollTo: (x, y) => { state.scrollY = y; state.scrolls.push(y); },
+    addEventListener: (type, listener) => { (handlers[type] ??= new Set()).add(listener); },
+    removeEventListener: (type, listener) => { handlers[type]?.delete(listener); },
+    setTimeout: (fn, ms) => { state.timers.push([fn, ms]); return state.timers.length; },
+    clearTimeout: () => {},
+  };
+  const saved = { window: globalThis.window, observer: globalThis.MutationObserver, title: Object.getOwnPropertyDescriptor(globalThis.document, 'title'), root: globalThis.document.documentElement };
+  globalThis.window = win;
+  globalThis.document.documentElement = { get scrollHeight() { return state.scrollHeight; } };
+  globalThis.MutationObserver = class { constructor(callback) { this.callback = callback; this.live = true; state.observers.push(this); } observe() {} disconnect() { this.live = false; } };
+  return {
+    state,
+    go(hash, historyState = null) { state.hash = hash; state.historyState = historyState; for (const listener of [...(handlers.hashchange ?? [])]) listener(); },
+    user(type) { for (const listener of [...(handlers[type] ?? [])]) listener({}); },
+    restore() {
+      globalThis.window = saved.window;
+      globalThis.MutationObserver = saved.observer;
+      globalThis.document.documentElement = saved.root;
+    },
+  };
+}
+
+test('Back from a ticket returns the list, its scroll position and the focus on the card that was opened', () => {
+  const browser = installBrowser();
+  try {
+    const link = { getAttribute: () => '#/ticket/SPEC-ab12', closest: (selector) => (selector === 'a[href]' ? link : null), focus: () => { focusedLink.push('card'); } };
+    const focusedLink = [];
+    const rendered = [];
+    registerView('board', { title: 'Board', render(container) { rendered.push('board'); container.links = [link]; } });
+    registerView('ticket', { title: 'Ticket', render() { rendered.push('ticket'); } });
+    const container = el('main', { id: 'view', tabindex: '-1' });
+    container.querySelectorAll = () => container.links ?? [];
+    container.removeChild = (child) => { container.children.splice(container.children.indexOf(child), 1); container.links = []; return child; };
+    container.focus = () => focusedLink.push('main');
+    const seen = [];
+    browser.state.hash = '#/board';
+    startRouter(container, (route) => seen.push(route.view));
+    const boardEntry = browser.state.historyState.nogg;
+    assert.equal(typeof boardEntry, 'string', 'the first page is stamped');
+    assert.deepEqual(focusedLink, [], 'the first page does not steal the focus');
+
+    // The owner scrolls the list, opens a ticket by its link and lands on the detail page at the top.
+    browser.state.scrollY = 1240;
+    for (const listener of container.listeners.click) listener({ target: link });
+    browser.go('#/ticket/SPEC-ab12');
+    assert.deepEqual(seen, ['board', 'ticket']);
+    assert.equal(browser.state.scrollY, 0, 'a new page starts at the top');
+    assert.deepEqual(focusedLink, ['main'], 'a new page puts the focus on the view');
+    assert.notEqual(browser.state.historyState.nogg, boardEntry);
+    assert.equal(browser.state.observers.filter((o) => o.live).length, 0);
+
+    // Back: the history entry is the stamped one. The list renders empty first, then fills in.
+    browser.go('#/board', { nogg: boardEntry });
+    assert.deepEqual(seen, ['board', 'ticket', 'board']);
+    assert.equal(browser.state.scrollY, 0, 'an empty list cannot hold the position yet');
+    const observer = browser.state.observers.find((o) => o.live);
+    assert.ok(observer, 'the router waits for the view to fill in');
+    container.links = [link];
+    browser.state.scrollHeight = 3000;
+    observer.callback();
+    assert.equal(browser.state.scrollY, 1240, 'the original list position returns');
+    assert.deepEqual(focusedLink.slice(-1), ['card'], 'the focus returns to the card that was opened');
+    assert.equal(observer.live, false, 'restoring is over once both are back');
+
+    // A fresh visit to the same address is a new entry and starts at the top again.
+    browser.go('#/board');
+    assert.equal(browser.state.scrollY, 0);
+  } finally {
+    browser.restore();
+  }
+});
+
+test('the owner scrolling by hand ends the wait to restore, so the page never fights the reader', () => {
+  const browser = installBrowser();
+  try {
+    registerView('agents', { title: 'Agents', render() {} });
+    registerView('session', { title: 'Session', render() {} });
+    const container = el('main', { id: 'view', tabindex: '-1' });
+    container.querySelectorAll = () => [];
+    container.focus = () => {};
+    browser.state.hash = '#/agents';
+    startRouter(container);
+    const agentsEntry = browser.state.historyState.nogg;
+    browser.state.scrollY = 900;
+    browser.go('#/session/sf-lead-1');
+    browser.go('#/agents', { nogg: agentsEntry });
+    const observer = browser.state.observers.find((o) => o.live);
+    assert.ok(observer);
+    browser.user('wheel');
+    assert.equal(observer.live, false);
+    // Leaving again before the page filled in keeps the position that was being restored to ...
+    browser.state.scrollY = 900;
+    browser.go('#/session/sf-lead-1');
+    browser.go('#/agents', { nogg: agentsEntry });
+    browser.go('#/session/sf-lead-1');
+    browser.go('#/agents', { nogg: agentsEntry });
+    const again = browser.state.observers.filter((o) => o.live).at(-1);
+    assert.ok(again, 'the half-restored page did not overwrite the saved position with the clamped one');
+    // ... and a page that never fills in stops being waited for.
+    const [timeout] = browser.state.timers.at(-1);
+    timeout();
+    assert.equal(again.live, false);
+  } finally {
+    browser.restore();
+  }
+});

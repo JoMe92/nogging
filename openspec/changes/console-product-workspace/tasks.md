@@ -10,7 +10,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §1 and the workspace-experience requirement with the same title. Extend token roles, themes and component states. Build reference examples of density, actions, freshness, keyboard focus and actionable messages. Migrate login as the first real screen. Publish a concise UI review skill with examples in docs/console-design-system.md.
   Tests: small (token contrast, focus and busy/error states). Medium (render both themes and login success and refusal). Check: console/test/tokens.test.js, console/test/design.test.js, console/test/login.test.js.
 
-- [ ] TASK-NCW-002 [standard] [~780 loc] Navigate the responsive workspace without losing context.
+- [x] TASK-NCW-002 [standard] [~780 loc] Navigate the responsive workspace without losing context.
   Follow design §1 and the workspace-experience requirement with the same title. Introduce route metadata in router.js and a responsive app.js shell with desktop rail, drawer and bottom navigation. Keep legacy hash links and hidden design route. Restore focus, scroll and filters and distinguish active parent sections.
   Tests: small (route aliases, invalid paths, history and focus). Medium (360 and 768 px navigation, long names and back from detail). Check: console/test/web.test.js, console/test/contract.test.js.
 
