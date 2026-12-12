@@ -1169,7 +1169,7 @@ def pull_request_ci():
         rec["state"] = "ci_pending"
         rec["last_checked_at"] = now(); rec["check_scope"] = scope
         write_worktree_record(path, rec)
-        print(f"CI state: ci_pending ({scope} checks; no runs reported yet)")
+        print(f"CI state: ci_pending ({scope} checks; no checks reported yet, so the presence of CI is unverified, not passing)")
         return
     # `gh pr checks` deliberately exits non-zero for failed/pending checks, so
     # valid JSON output is authoritative. A non-zero exit with no checks is a
@@ -14938,6 +14938,10 @@ def _checks_summary(cache, now_ts=None):
              "acknowledged" if acked else "unchecked"]
     if obs.get("failed"): parts.append("failed=" + ",".join(obs["failed"]))
     if obs.get("pending"): parts.append("pending=" + ",".join(obs["pending"]))
+    if obs.get("total") == 0:
+        # A valid empty rollup: GitHub reported no checks. That is not a running check and
+        # not a pass; it cannot show whether required CI exists, so it never reads as green.
+        parts.append("no checks reported (presence of required CI unverified; re-run `session sweep --checks` later)")
     if obs.get("local_head") and obs.get("local_head") != obs.get("head_sha"):
         parts.append("local-head-differs")
     return "  ".join(parts) + suffix, stale or not acked

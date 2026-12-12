@@ -25,6 +25,6 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §5 and the matching operator-recovery requirement. Add compatible list filters and log summary, tail and since modes. Use the brief forms in operator guidance and document run-quiet. Keep full machine output and existing scripts working. No wake changes.
   Tests: small (filters, age, sanitisation and invalid inputs). Medium (300 records, bounded output, unreadable logs, legacy clients and JSON parity). Check: scripts/session.test.sh, scripts/session-brief.test.sh, scripts/runtime-guidance-docs.test.sh
 
-- [ ] TASK-ORF-006 [standard] [~105 loc: misleading empty-check diagnostic only] Explain a zero-check observation without asserting success (GitHub #405).
+- [x] TASK-ORF-006 [standard] [~105 loc: misleading empty-check diagnostic only] Explain a zero-check observation without asserting success (GitHub #405).
   Follow design §6 and the matching operator-recovery requirement. Correct existing sweep and session diagnostic wording. Document the distinction between absent, late and inaccessible checks. The request for earlier automated readiness remains on hold.
   Tests: small (empty, failed lookup, pending, skipped and real success). Medium (cached sweep followed by late checks and unchanged dispatch decisions). Check: scripts/session-sweep-checks.test.sh, scripts/lib/session_dispatch_test.py

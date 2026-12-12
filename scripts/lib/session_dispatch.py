@@ -217,6 +217,9 @@ def ci_summary(checks: dict[str, Any]) -> str | None:
     total = checks.get("total")
     if not isinstance(total, int):
         return None
+    if total == 0:
+        # A valid empty rollup reports no checks; it is neither running nor passing.
+        return "none reported, unverified"
     passed = total - len(checks.get("failed") or []) - len(checks.get("pending") or [])
     return f"{checks.get('status')} ({passed}/{total})"
 
@@ -398,7 +401,9 @@ def _ci_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any
         waited = seconds_since(ci["pending_since"], now)
         if waited is None or waited < policy["ci_timeout"]:
             return []
-        return [_queue(fact, "ci_timeout", head, f"CI still pending after {int(waited // 60)} minutes",
+        reason = (f"No checks reported after {int(waited // 60)} minutes (presence of required CI unverified)"
+                  if checks.get("total") == 0 else f"CI still pending after {int(waited // 60)} minutes")
+        return [_queue(fact, "ci_timeout", head, reason,
                        f"gh pr checks {checks.get('pr_number')}")]
     ci.pop("pending_head", None)
     ci.pop("pending_since", None)

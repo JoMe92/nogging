@@ -793,6 +793,16 @@ check's name, outcome and run URL, so a new run (including a re-run that fails
 again) gets a new fingerprint. The observation is cached in
 `<session>.checks.json` beside the session record.
 
+Three situations look alike and are not. *Absent*: GitHub answered with a valid empty
+rollup, so `sweep --checks` prints `checks pending … no checks reported (presence of
+required CI unverified …)`. It reports no running check, never a pass, and cannot show
+whether the repository runs CI at all. *Late*: a check that appears after that
+observation shows up as `pending=<name>` or its real outcome at the next `sweep --checks`;
+the earlier empty result is not kept as green. *Inaccessible*: a lookup failure,
+ambiguous PRs or unparseable output is cached as `checks unknown (<reason>)`. Dispatch
+decisions and readiness conditions are unchanged by this wording; an empty rollup is
+never certified as passing CI.
+
 Observing never acknowledges. A fingerprint stays `unchecked` until an operator
 runs `session checks-ack`, which acknowledges exactly the cached observation
 without a remote call (and refuses a `--fingerprint` that no longer matches).

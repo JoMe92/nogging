@@ -265,6 +265,30 @@ class ContinuousIntegration(unittest.TestCase):
         self.assertEqual(kinds(timed_out), ["ci_timeout"])
         self.assertEqual(keys(p.run(fact, advance=61)), keys(timed_out))
 
+    def test_an_empty_rollup_is_no_checks_reported_not_a_pass(self):
+        empty = checks("pending", total=0)
+        self.assertEqual(d.ci_summary(empty), "none reported, unverified")
+        self.assertEqual(d.ci_summary(checks("passing", total=0)), "none reported, unverified")
+        self.assertEqual(d.ci_summary(checks("pending", pending=["t"], total=1)), "pending (0/1)")
+        self.assertEqual(d.ci_summary(checks("passing", total=3)), "passing (3/3)")
+        self.assertEqual(d.ci_summary(checks("unknown", total=None)), None)
+        p = Pass()
+        fact = lead(checks=empty)
+        self.assertEqual(p.settled(fact), [])
+        self.assertEqual(p.run(fact, advance=3000), [])
+        timed_out = p.run(fact, advance=600)
+        self.assertEqual(kinds(timed_out), ["ci_timeout"])
+        self.assertIn("No checks reported", timed_out[0]["item"]["reason"])
+        self.assertNotIn("passing", timed_out[0]["item"]["reason"])
+
+    def test_a_check_arriving_after_an_empty_observation_replaces_it(self):
+        p = Pass()
+        self.assertEqual(p.settled(lead(checks=checks("pending", total=0))), [])
+        late = lead(checks=checks("pending", pending=["test"], total=1, fingerprint="fp2"))
+        self.assertEqual(p.run(late, advance=61), [])
+        self.assertEqual(d.ci_summary(late["checks"]), "pending (0/1)")
+        self.assertEqual(kinds(p.run(lead(checks=checks("passing", fingerprint="fp3")), advance=61)), ["ready_for_review"])
+
     def test_red_ci_names_at_most_five_checks_and_queues_nothing(self):
         failed = [f"check-{n}" for n in range(7)]
         actions = Pass().settled(lead(checks=checks("failing", failed=failed)))
