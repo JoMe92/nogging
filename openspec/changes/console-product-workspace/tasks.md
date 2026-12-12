@@ -14,7 +14,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §1 and the workspace-experience requirement with the same title. Introduce route metadata in router.js and a responsive app.js shell with desktop rail, drawer and bottom navigation. Keep legacy hash links and hidden design route. Restore focus, scroll and filters and distinguish active parent sections.
   Tests: small (route aliases, invalid paths, history and focus). Medium (360 and 768 px navigation, long names and back from detail). Check: console/test/web.test.js, console/test/contract.test.js.
 
-- [ ] TASK-NCW-003 [standard] [~630 loc] See what needs attention and what is in development on Overview.
+- [x] TASK-NCW-003 [standard] [~630 loc] See what needs attention and what is in development on Overview.
   Follow design §1 and the workspace-experience requirement with the same title. Compose shared attention, health and release reads into decisions, current feature progress, next eligible work and recent results. Use the existing refreshers and keep Delivery, Discoveries, Usage and Release deep links. Link each row to a concrete next step.
   Tests: small (grouping, ordering, empty and stale sources). Medium (shared reads across tabs and navigation to a decision). Check: console/test/cockpit.test.js, console/test/cockpit-health.test.js.
 
