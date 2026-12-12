@@ -5,7 +5,7 @@ and focused tests in the same slice. Test paths include new suites to create.
 
 ## 1. Consumer compatibility
 
-- [ ] TASK-CCW-001 [complex] [security] [~450 loc] Protect Bead notes before sync writes tracked evidence (GitHub #382).
+- [x] TASK-CCW-001 [complex] [security] [~450 loc] Protect Bead notes before sync writes tracked evidence (GitHub #382).
   Follow design §1 and the matching consumer-evidence-safety requirement. Follow point 3 of the issue. Apply shared redaction and privacy rules at execution_log_entry before writing. Protect error paths and snapshots, document legacy history limits and keep evidence recoverable privately.
   Tests: small (multiline notes, mixed safe prose, placeholders and failed redaction). Medium (temporary sync, repeat, failure, original note unchanged and generated file privacy checks). Check: scripts/sync-note-privacy.test.sh, scripts/nogg.test.sh, scripts/public-tree.test.sh
 
