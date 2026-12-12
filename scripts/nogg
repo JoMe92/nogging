@@ -15339,9 +15339,12 @@ def orchestrator_claude_verified(rec):
         rec, claude_transcript_path(rec.get("working_dir") or "", sid).is_file())
 def orchestrator_record_conversation(selection, rec):
     """The conversation ID a record names for its runtime; a Codex thread is bound
-    once by the existing receipt lookup and then read from the record."""
+    once by the existing receipt lookup and then read from the record. Only the main
+    checkout binds one: that lookup writes the record store of the running checkout."""
     if selection.agent == "codex":
-        return rec.get("codex_thread_id") or (resolve_codex_thread_id(rec) if rec.get("name") else None)
+        if rec.get("codex_thread_id") or not rec.get("name") or ROOT != ORCHESTRATOR_HOME:
+            return rec.get("codex_thread_id")
+        return resolve_codex_thread_id(rec, merge=True)
     return rec.get("claude_session_id")
 def orchestrator_note_checkpoint(selection, rec):
     """Record `rec`'s conversation in `selection`'s checkpoint, established once the
