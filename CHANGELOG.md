@@ -51,6 +51,13 @@ and GitHub Releases for that history.
   the dialog was read still needs a new confirmation. (SPEC-4bb5, SPEC-ew0d)
 - `nogg doctor` notes a likely slow test temporary directory under WSL, detected from mount
   metadata. (SPEC-h73i)
+- `recover`, `doctor` and `worktree implement` name the slow phase they are in (tracker, Git,
+  session or fetch) on stderr before it blocks, rate limited and silent for pipes and quiet runs.
+  (SPEC-wd1s)
+- Heavy tests read a host-local capacity file, `.nogging/state/testing/host-capacity.json` of the
+  canonical checkout, with `max_parallel_heavy` and `slot_wait_seconds` validated against the
+  tracked bounds; `doctor`, the `nogg test` stages, the nightly run and `run-quiet` use it.
+  (SPEC-jjmn)
 - The Console answers one current worker question from the Inbox: a blocked Lead's report offers its listed options or a free answer, a confirmation names the worker, launch, task, question and quoted answer, and nogg checks them again just before the existing verified send, so a replacement worker or a changed question receives nothing. The receipt shows queued, received, unknown and resolved separately and an unknown answer is never resent. Planners, dialogs and agents without a verified transport stay read-only. New: `nogg api question <session>`, `nogg ticket answer` and the `ticket.answer` action.
 - The Console has an Inbox (`#/inbox`) that groups what waits for the owner by decision, review, operational problem and watch, with age, risk, impact, a recommendation, the work affected and one safe next step. A deferred report only hides in this browser, a report that leaves the list stays in a history as resolved, superseded or later activity, a stale or unreadable source resolves nothing, and `#/inbox/<kind>/<ref>` opens one report on a phone. `nogg api attention` items carry the matching fields.
 - Operators can see and install both orchestrator runtimes: `orchestrator status` (and its new
@@ -211,6 +218,10 @@ and GitHub Releases for that history.
   AGENTS.md, the agent blocks, the operating model and the Pi guidance say so. (SPEC-67nk)
 - Planned, not yet built: the Console Dashboard page replaces `nogg dashboard`; nothing in this
   release runs it.
+- Planned, not yet built: `docs-site-cache-hardening` moves the docs site build's gem and toolchain
+  caches out of fixed `/tmp` paths into the user's cache directory, refuses an unsafe cache
+  directory before any container starts and pins the Ruby image by digest; nothing in this release
+  runs it.
 - A Codex lead, planning or specialist launch under a host-access profile (`sandbox =
   "danger-full-access"`) is now refused before any side effect, and `session capabilities` answers
   `no` for it, enforced by `launch`: only `--role orchestrator` receives Codex host access, through
@@ -269,6 +280,10 @@ and GitHub Releases for that history.
   `docs/failure-recovery.md` covers a failed or interrupted allocation. (SPEC-nr7j)
 - A hostless multi-machine loop rule is validated as a whole before any `loop add` write and can be
   repaired by `loop remove`. (SPEC-a7f0)
+- A dispatch observation that found no checks now says it reported no checks and not a pass.
+  (SPEC-xvob)
+- The package ships the startup progress module, so `doctor` runs in an installed repository.
+  (SPEC-wd1s)
 - A supervised Pi session launched with the `openspec/` fence can be kicked off again.
   `session kickoff` used to wait 120 s and refuse, because Pi's readiness marker named a process
   in the fence's own PID namespace, which was judged stale. Nogging now finds that process under
