@@ -1624,7 +1624,9 @@ roles.
 
 Define a schedule and send or launch action with `--prompt` or `--prompt-file`.
 The command validates the prompt, writes the definition, and approves that exact
-definition on this host.
+definition on this host. With `multi_machine` on, an enabled loop must name `--host`;
+the command checks the whole resulting configuration first and refuses a hostless
+loop before it writes a prompt, a definition or an approval.
 
 ### loop list
 
@@ -1661,7 +1663,11 @@ the definition currently on disk for this host.
 
 ### loop remove
 
-Remove the definition and its prompt while retaining run history.
+Remove the definition and its prompt while retaining run history. It also removes only
+that loop's approval; every other loop keeps its own. With `multi_machine` on, it is the
+repair for a stored enabled loop that has no `host`: removing that one entry succeeds when
+every remaining loop is valid, so no manual edit of `loops.json` is needed. Any other
+invalid entry still makes the command refuse and leaves every file unchanged.
 
 ### loop tick
 

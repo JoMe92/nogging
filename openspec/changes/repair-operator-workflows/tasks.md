@@ -9,7 +9,7 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §1 and the matching operator-recovery requirement. Preserve the pre-add reservation. Check ownership on failure and on explicit cleanup of a pre-existing orphan. Give a writable path hint, cover parallel allocation and document recovery.
   Tests: small (identity, canonical path and transient state). Medium (failed Git add, retry at another path, interrupted reservation, live owner, partial branch and competing process). Check: scripts/worktree-workflow.test.sh, scripts/worktree-cleanup-in-use.test.sh, scripts/worktree-integrity.test.sh
 
-- [ ] TASK-ORF-002 [standard] [~220 loc: bounded validation and recovery bug in existing loop commands] Reject a hostless multi-machine loop before any write (GitHub #407).
+- [x] TASK-ORF-002 [standard] [~220 loc: bounded validation and recovery bug in existing loop commands] Reject a hostless multi-machine loop before any write (GitHub #407).
   Follow design §2 and the matching operator-recovery requirement. Correct add and targeted remove in loop_cli. Reuse the host validator and existing management guard. Preserve first-use behaviour for a single host. Document repair without manual editing.
   Tests: small (candidate and remainder validation). Medium (temporary roots, first and subsequent add, missing host, recovery, unrelated corruption, permission denial and retry). Check: scripts/loop-cli.test.sh, scripts/loop-config.test.sh
 
