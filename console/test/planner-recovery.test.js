@@ -18,6 +18,10 @@ import {
 } from '../server/planner/conversation-route.js';
 import { createDrafts } from '../server/planner/drafts.js';
 import {
+  applyConversation, canFork, composerKeeper, fromRecorded, requestFor, sha256Hex,
+} from '../web/planner-resume.js';
+import { createHash } from 'node:crypto';
+import {
   CONTEXT_BYTES, ConversationRefused, EVENT_WINDOW, PART_BYTES, SNAPSHOT_TURNS, createConversations, splitBytes,
 } from '../server/planner/conversation.js';
 
@@ -606,4 +610,55 @@ test('the lifetime panel names what a deletion removes and keeps before it asks'
   find(form, (n) => n.tag === 'select').value = '';
   form.listeners.submit[0]({ preventDefault() {} });
   assert.deepEqual(seen, ['preview', 'e'.repeat(32), 'cancel', 90, null]);
+});
+
+test('the browser derives one request id per chat state and message, and works without crypto.subtle', () => {
+  for (const text of ['', 'abc', 'ä🙂'.repeat(40), 'x'.repeat(1000)]) {
+    assert.equal(sha256Hex(text), createHash('sha256').update(text, 'utf8').digest('hex'));
+  }
+  const chat = 'c'.repeat(32);
+  const id = requestFor(chat, 4, 'Compare two queues');
+  assert.match(id, /^t[0-9a-f]{32}$/);
+  assert.equal(requestFor(chat, 4, 'Compare two queues'), id); // a second tab, same state: the same id
+  assert.notEqual(requestFor(chat, 6, 'Compare two queues'), id); // sent again later: a new turn
+  assert.notEqual(requestFor('d'.repeat(32), 4, 'Compare two queues'), id);
+});
+
+test('the browser rebuilds the transcript from the record and applies changes by cursor', () => {
+  const { drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, { title: 'Idea' });
+  const ledger = turnLedger(chats, OWNER, id, { maxBytes: 15 * 1024 });
+  ledger.begin({ request: 'req-show0001', message: 'Hi', ...MODEL });
+  ledger.event({ event: 'done', status: 'completed', text: 'Hello.' });
+  let copy = applyConversation(null, { reset: true, ...chats.snapshot(OWNER, id) });
+  let shown = fromRecorded(copy.recorded);
+  assert.deepEqual(shown.map((t) => [t.request, t.message, t.status, t.text, t.seq]), [['req-show0001', 'Hi', 'completed', 'Hello.', 2]]);
+  assert.equal(shown[0].model.id, MODEL.model);
+  assert.equal(canFork(shown[0]), true);
+  turnLedger(chats, OWNER, id, { maxBytes: 15 * 1024 }).begin({ request: 'req-show0002', message: 'More', ...MODEL });
+  copy = applyConversation(copy, chats.since(OWNER, id, copy.chat.cursor));
+  shown = fromRecorded(copy.recorded);
+  assert.deepEqual(shown.map((t) => t.status), ['completed', 'streaming']);
+  assert.equal(canFork(shown[1]), false);
+  const broken = consoleOver(project(), { live: () => false });
+  const other = broken.drafts.create(OWNER, { title: 'Lost' }).id;
+  broken.chats.begin(OWNER, other, { request: 'req-lost0002', message: 'Hi', ...MODEL });
+  const unknown = fromRecorded(applyConversation(null, { reset: true, ...broken.chats.snapshot(OWNER, other) }).recorded);
+  assert.equal(unknown[0].status, 'unknown');
+  assert.match(unknown[0].error, /may have finished/);
+});
+
+test('the unsent composer text is kept per draft in session storage, never required', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const keep = composerKeeper(storage, 'a'.repeat(32));
+  keep.write('half a thought');
+  assert.equal(composerKeeper(storage, 'a'.repeat(32)).read(), 'half a thought');
+  assert.equal(composerKeeper(storage, 'b'.repeat(32)).read(), '');
+  keep.write('');
+  assert.equal(store.size, 0);
+  const blocked = composerKeeper({ getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } }, 'a'.repeat(32));
+  assert.equal(blocked.read(), '');
+  blocked.write('x');
+  assert.equal(composerKeeper(undefined, 'a'.repeat(32)).read(), '');
 });
