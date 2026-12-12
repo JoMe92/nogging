@@ -71,9 +71,9 @@ class CommandTest(unittest.TestCase):
             pp.encode_command({"type": "abort", "message": "x"})
 
     def test_message_bounds(self):
-        pp.encode_command({"type": "prompt", "message": "x" * pp.MESSAGE_MAX_CHARS})
+        pp.encode_command({"type": "prompt", "message": "x" * pp.PROMPT_MAX_CHARS})
         with self.assertRaises(pp.Refused) as caught:
-            pp.encode_command({"type": "prompt", "message": "x" * (pp.MESSAGE_MAX_CHARS + 1)})
+            pp.encode_command({"type": "prompt", "message": "x" * (pp.PROMPT_MAX_CHARS + 1)})
         self.assertEqual(caught.exception.code, "too_large")
         for empty in ("", "   ", None, 3):
             with self.assertRaises(pp.Refused):
