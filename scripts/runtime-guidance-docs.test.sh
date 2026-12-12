@@ -104,7 +104,7 @@ for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-le
             '--append-notes "progress: …"')
 # The security statement of the writes (PR 560 review, L4): raw `bd update` stays allowed and
 # bypasses the checks, which are advisory.
-require("docs/work-context.md", "The checks are advisory.", "stays allowed (design Decision 3) and bypasses every check above")
+require("docs/work-context.md", "The checks are advisory.", "stays allowed by design and bypasses every check above")
 # A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
 # and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
 # guidance still says Pi has no in-process subagent.

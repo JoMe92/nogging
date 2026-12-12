@@ -220,9 +220,9 @@ too); a timeout says the note may or may not have landed, so read the brief befo
 | 1 | `bd` failed; its first line is printed |
 | 2 | a rule refused the write, or a usage error; `bd` was not called |
 
-**The checks are advisory.** Raw `bd update <id> --append-notes …` stays allowed (design
-Decision 3) and bypasses every check above: it is the fallback when a command refuses, and any
-process that may run `bd` may write any note that way. The commands are the preferred form and
+**The checks are advisory.** Raw `bd update <id> --append-notes …` stays allowed by design
+and bypasses every check above: it is the fallback when a command refuses, and any process that
+may run `bd` may write any note that way. The commands are the preferred form and
 keep honest writes well-formed and on the right Bead; nothing that reads the notes, the brief
 included, may treat a note as checked or trusted because these commands exist.
 
