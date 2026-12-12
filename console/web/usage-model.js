@@ -67,7 +67,8 @@ export function harnessViews(data, nowMs) {
     const state = Object.hasOwn(HARNESS_STATE_TEXT, item.state) ? item.state : 'unknown';
     const windows = asArray(item.windows).map((window) => windowView(window, nowMs));
     let summary = null;
-    if (state === 'not_sampled') summary = 'No local reading exists yet. Nothing is sampled from the Console.';
+    if (state === 'unknown') summary = 'Whether this provider is available is not known; each window says why.';
+    else if (state === 'not_sampled') summary = 'No local reading exists yet. Nothing is sampled from the Console.';
     else if (state === 'unavailable') summary = 'The reading could not be taken; the others still answer.';
     else if (state === 'stale') summary = `The last reading is ${agoText(new Date(nowMs - (Number(item.age_seconds) || 0) * 1000).toISOString(), nowMs) || 'old'}.`;
     return {
