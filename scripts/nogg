@@ -18816,6 +18816,13 @@ def test_report(args):
     beads = sorted({r["bead"] for r in report.runs_between(records, start, now + dt.timedelta(seconds=1)) if r.get("bead")})
     found = report.bead_findings(usage_report_module().bead_git_lines(ROOT, beads, timeout=60), task_sizing()[0]["bead_test_lines"]) if beads else []
     doc = report.build_report(records, now, days, found, current=test_current_provenance())
+    if args.candidates:
+        lines = usage_report_module().bead_git_lines(ROOT, beads, timeout=60) if beads else {}
+        doc["candidates"] = report.build_candidates(records, now, days, lines,
+                                                    lambda path: (ROOT / path).is_file(), args.ratio)
+        if not args.json:
+            print("\n".join(report.render_candidates(doc["candidates"])))
+            return
     print(json.dumps(doc, indent=2, sort_keys=True) if args.json else "\n".join(report.render_report(doc)))
 def test_provenance(stage, state, settings=None):
     """The comparison facts of a run of `stage` here: the opaque host discriminator,
@@ -19543,6 +19550,10 @@ def main():
                     "(default: origin/<testing.ci.branch>)")
     te.add_argument("--days", metavar="N", type=int, help="report: the window in days (default 14)")
     te.add_argument("--json", action="store_true", help="report: print the JSON document")
+    te.add_argument("--candidates", action="store_true", help="report: list costly test areas for human "
+                    "review (read-only; never a verdict of redundancy)")
+    te.add_argument("--ratio", metavar="R", type=float, help="report --candidates: an advisory test to "
+                    "production line ratio to mark (opt-in; no default)")
     te.add_argument("--release", action="store_true", help="full: a release run; operator shell or "
                     "Orchestration Agent only")
     te.add_argument("--nightly", action="store_true", help="full: the nightly run; refused in any supervised session")
@@ -19906,6 +19917,12 @@ def main():
             te.error("--base applies only to the bead and integrity commands and takes a ref")
         if (args.days is not None or args.json) and args.stage != "report":
             te.error("--days and --json apply only to the report command")
+        if (args.candidates or args.ratio is not None) and args.stage != "report":
+            te.error("--candidates and --ratio apply only to the report command")
+        if args.ratio is not None and not args.candidates:
+            te.error("--ratio applies only with --candidates")
+        if args.ratio is not None and not args.ratio > 0:
+            te.error("--ratio must be a positive number")
         if args.days is not None and args.days < 1:
             te.error("--days must be a positive number of days")
         if args.stage == "nightly" and args.bead:
