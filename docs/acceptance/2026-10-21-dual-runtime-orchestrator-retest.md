@@ -91,4 +91,30 @@ remote history markers, no inherited contamination, inactive remote state
 and disappearance of captured process identities. Raw logs are not published.
 No OpenSpec task tick or product implementation changed.
 
+## Narrowed compatibility gate review — 2026-12-12
+
+Unsigned review for TASK-DRO-001 / SPEC-8prb against planning commit
+`14cb8112` (Product Owner decision of 2026-12-12, design Decision 1). It
+compares this report and the earlier `2026-10-21-orchestrator-runtime-contract.md`
+row by row with the narrowed contract. No runtime was started for it, and
+every finding above stands as recorded, including its blocked verdict.
+
+The narrowed contract applies on operator-prepared exact trust. *Prerequisites
+and isolation* records that: trust for exactly the fixture repository, added
+on explicit operator approval before the post-setup baseline. That entry
+covered the configuration layers the probes used. The fixture's rule layer
+loaded, because the sentinel was denied, and no trust or hook dialog appeared
+although no bypass flag was set.
+
+| Narrowed row | Verdict | Rows above that satisfy it |
+| --- | --- | --- |
+| Native and wrapped Codex initialize without dialogs or bypass flags | satisfied | *Native trusted cold initialization*; *Wrapped cold initialization and first input*. Neither recorded invocation carries a trust, hook or rule bypass flag. `--permission-mode yolo` is the requested authority: Happier 0.2.16's installed handler maps it to Codex's `danger-full-access`/`never` mode (read on 2026-12-12). |
+| Cold-start turn policy, model and effort are the requested ones | satisfied | *Native authority/model/effort*; *Wrapped authority/model/effort* (cold start), both read from the actual turn context. |
+| Allowed command succeeds, sentinel still denied, backend network reachable | satisfied | *Native allowed command and retained rules*; *Native backend network* (the corrected request only); *Wrapped allowed command, retained rules and network*. |
+| Wrapped first input is only the launch's own, from a contaminated parent | satisfied | *Wrapped cold initialization and first input*. Neither transcript contains the synthetic contamination described under *Prerequisites and isolation*. |
+| Native and remote IDs attributable, never the newest session of a path | satisfied | *Attributable identities and tested interface* (fixture, creation interval, owned ancestry, new registration, unique marker in both histories); *Wrapped remote round trip*. |
+| Native exact resume returns to the recorded thread | satisfied | *Native exact resume*. |
+| Stop leaves no captured identity and the owned remote inactive | satisfied | *Complete stop*: scoped stop `stopped: true`, final remote inactive, every captured PID/start-time identity gone. |
+| Every post-setup global configuration and rule hash unchanged | satisfied | *Policy immutability*: all five post-setup hashes identical. |
+
 Signed-off-by:
