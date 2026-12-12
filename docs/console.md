@@ -1544,6 +1544,54 @@ The shapes are in `schemas/console-api/v1/planner-interview.schema.json`; the re
 guidance through the shared skill `.agents/skills/planning-interview/SKILL.md`, which each
 runtime's `/plan` offers beside `openspec-explore`; it is advice only and grants nothing.
 
+### The conversation and its lifetime
+
+A draft's conversation is kept turn by turn under `owners/<owner>/chats/<id>/`: `head.json` (the
+pinned provider and model, the provider session it continues, the turn and event counters and the
+request ids already used) and `turns/`, one file per turn, a long reply split into parts. Every change
+runs under the chat's lock (`chats/<id>.lock`; a lock of a dead process or older than 30 s is taken
+over) and replaces whole files atomically.
+
+- **Exact resume.** A chat continues only its own recorded provider session; it never opens the
+  latest or another conversation. The provider and model are fixed by the first message; another
+  model is a fork.
+- **One turn per request.** Each message carries the client's request id. Two tabs or a retry
+  after a lost answer that send the same id and the same message get the recorded turn back, and
+  nothing is sent to the provider again; the same id with another message is refused
+  (`409 request_mismatch`).
+- **Interrupted replies.** A reply that was running when the Console stopped is shown as
+  *unknown*, with the text it had: whether the provider finished, and charged, is not known. The
+  chat takes no new message (`409 turn_unknown`) until the owner resolves it; resolving keeps the
+  partial text as *abandoned*. A late event of that reply changes nothing.
+- **Cursor.** Each change takes the next event number. A reader that names its cursor gets the turns
+  changed since; one whose cursor is older than the last 200 changes, or ahead, gets the snapshot
+  (`reset: true`): the newest 60 turns and whether older ones exist (page back with `before`).
+- **Fork.** Copies the turns up to the chosen one into a new draft with a new provider session; its
+  first message replays at most 12 KiB of that transcript, quoted, once. The source is not changed.
+- **Export** is the chat as JSON (title, model, turns) without owner, device or provider session.
+- **Delete** is permanent and needs the `confirm` value of its preview, which lists what goes (turns,
+  attachments, the provider session) and what stays (forks, formal records such as tickets,
+  plans and audit lines). It leaves a tombstone, so a stale tab cannot recreate the chat (`410
+  deleted`), until the runtime has forgotten the provider session.
+- **Retention.** With `archived_days` set, archived drafts unchanged for that long are deleted the
+  same way. The sweep that applies it also removes chat directories without a draft, temporary files
+  older than an hour and locks of dead processes; it runs at most once an hour per owner, on a
+  planner request.
+
+| Route | Answer |
+| --- | --- |
+| `GET …/drafts/<id>/conversation` (`?before=<seq>`) | `{"reset": true, "chat", "turns", "more_before"}` |
+| `GET …/drafts/<id>/conversation?since=<cursor>` | `{"reset": false, "chat", "turns"}` changed since, or a snapshot |
+| `POST …/drafts/<id>/resolve` `{"request", "revision"}` | the snapshot; `409 stale_version`, `409 nothing_unresolved` |
+| `POST …/drafts/<id>/fork` `{"seq", "revision", "request_id", "title"}` | `201 {"draft", "forked_from"}`; a repeat answers `200` |
+| `GET …/drafts/<id>/export` | the chat as an attachment `planner-chat-<id>.json` |
+| `GET …/drafts/<id>/deletion` | `{"preview": {…, "confirm"}}` |
+| `POST …/drafts/<id>/delete` `{"confirm"}` | `{"deleted", "formal_records_kept"}`; `409 preview_stale` |
+| `GET`/`POST /api/v1/planner/retention` `{"archived_days"}` | `{"retention": {"archived_days"}}`, `null` or 1 to 3650 |
+
+The shapes are in `schemas/console-api/v1/planner-conversation.schema.json`. The code is
+`server/planner/conversation.js` and `server/planner/conversation-route.js`.
+
 ## Security
 
 The Console is built for the day it can start agents, so its rules apply from the first

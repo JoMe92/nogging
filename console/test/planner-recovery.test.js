@@ -10,6 +10,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openPlannerState } from '../server/planner/store.js';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import plannerRoute from '../server/routes/planner.js';
+import { conversationRoute } from '../server/planner/conversation-route.js';
 import { createDrafts } from '../server/planner/drafts.js';
 import {
   CONTEXT_BYTES, ConversationRefused, EVENT_WINDOW, PART_BYTES, SNAPSHOT_TURNS, createConversations, splitBytes,
@@ -133,7 +137,7 @@ test('a stale edit is refused with the current chat', () => {
   send(chats, id, 'req-00000001', 'one');
   const { chat } = chats.snapshot(OWNER, id);
   chats.record(OWNER, id, 'req-00000001', { status: 'completed', text: 'two' });
-  assert.throws(() => chats.fork(OWNER, id, { seq: 2, revision: chat.revision, requestId: 'f0000000-0000-4000-8000-000000000001' }),
+  assert.throws(() => chats.forkAt(OWNER, id, { seq: 2, revision: chat.revision, requestId: 'f0000000-0000-4000-8000-000000000001' }),
     (e) => refused('stale_version')(e) && e.extra.chat.revision > chat.revision);
   const preview = chats.deletionPreview(OWNER, id);
   send(chats, id, 'req-00000002', 'more');
@@ -207,10 +211,10 @@ test('fork: copies up to the chosen turn, a new provider session and a bounded r
   }
   const { chat } = chats.snapshot(OWNER, id);
   const requestId = 'f0000000-0000-4000-8000-000000000001';
-  const made = chats.fork(OWNER, id, { seq: 2, revision: chat.revision, requestId });
+  const made = chats.forkAt(OWNER, id, { seq: 2, revision: chat.revision, requestId });
   assert.equal(made.draft.title, 'Queue (fork)');
   assert.deepEqual(made.chat.forked_from, { chat: id, seq: 2 });
-  assert.equal(chats.fork(OWNER, id, { seq: 2, revision: chat.revision, requestId }).repeat, true);
+  assert.equal(chats.forkAt(OWNER, id, { seq: 2, revision: chat.revision, requestId }).repeat, true);
   const copy = chats.snapshot(OWNER, made.draft.id);
   assert.deepEqual(copy.turns.map((t) => t.text.slice(0, 9)), ['Option A?', 'Option A?']);
   assert.equal(chats.snapshot(OWNER, id).turns.length, 4, 'the source is unchanged');
@@ -281,4 +285,100 @@ test('a lock of a dead process is taken over; a live one makes a change wait and
   writeFileSync(lock, JSON.stringify({ v: 1, pid: process.pid, at: new Date(NOW).toISOString() }), { mode: 0o600 });
   assert.throws(() => chats.snapshot(OWNER, id), refused('busy'));
   rmSync(lock);
+});
+
+// --- medium: the conversation routes on a real server -----------------------------------------
+
+const SECRET = Buffer.alloc(32, 7);
+
+async function startServer(where, deps = {}) {
+  const sessionCheck = {
+    check: (req) => (req.headers['x-test-session']
+      ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+      : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
+  };
+  const server = createConsoleServer({
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute],
+    deps: { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, now: () => NOW, ...deps },
+  });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  return port;
+}
+
+function device(port, session) {
+  let cookie = null;
+  const origin = `http://127.0.0.1:${port}`;
+  const call = async (method, path, body) => {
+    const headers = { 'x-test-session': session };
+    if (cookie) headers.cookie = cookie;
+    if (method === 'POST') Object.assign(headers, { origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, session) });
+    const answer = await fetch(`${origin}${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    const set = answer.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return { status: answer.status, headers: answer.headers, body: await answer.json() };
+  };
+  return { get: (path) => call('GET', path), post: (path, body) => call('POST', path, body) };
+}
+
+test('conversation routes parse only their own paths', () => {
+  const id = 'd'.repeat(32);
+  assert.deepEqual(conversationRoute(`drafts/${id}/fork`), { kind: 'fork', id });
+  assert.deepEqual(conversationRoute('retention'), { kind: 'retention' });
+  for (const bad of [`drafts/${id}/fork/x`, `drafts/${id.toUpperCase()}/export`, 'drafts/../x/delete', `drafts/${id}/turns`]) {
+    assert.equal(conversationRoute(bad), null, bad);
+  }
+});
+
+test('routes: resume, cursor, fork, export and deletion for the owner only', async () => {
+  const where = project();
+  const forgotten = [];
+  const port = await startServer(where, { plannerForget: (owner, session) => forgotten.push(session) });
+  const laptop = device(port, 'session-laptop');
+  const stranger = device(port, 'session-stranger');
+  await laptop.post('/api/v1/planner/owner/enrol', { label: 'Laptop' });
+  await stranger.post('/api/v1/planner/owner/enrol', { label: 'Other' });
+  const { body: { draft } } = await laptop.post('/api/v1/planner/drafts', { title: 'Import' });
+  const owner = readdirSync(join(where.stateDir, 'planner', 'owners')).find((o) => readdirSync(join(where.stateDir, 'planner', 'owners', o)).includes('drafts'));
+  // A turn recorded by the chat (the turn route of TASK-NCW-008) on the same files.
+  const { chats } = consoleOver(where, { live: running });
+  chats.begin(owner, draft.id, { request: 'req-00000001', message: 'Plan the import', ...MODEL });
+  chats.record(owner, draft.id, 'req-00000001', { status: 'completed', text: 'Three steps.' });
+  const base = `/api/v1/planner/drafts/${draft.id}`;
+
+  const snap = await laptop.get(`${base}/conversation`);
+  assert.equal(snap.status, 200);
+  assert.equal(snap.body.reset, true);
+  assert.deepEqual(snap.body.turns.map((t) => t.text), ['Plan the import', 'Three steps.']);
+  assert.equal(JSON.stringify(snap.body).includes(owner), false, 'no owner id is served');
+  assert.deepEqual((await laptop.get(`${base}/conversation?since=${snap.body.chat.cursor}`)).body.turns, []);
+  assert.equal((await laptop.get(`${base}/conversation?since=-1`)).body.reset, true);
+  assert.equal((await stranger.get(`${base}/conversation`)).status, 404);
+  assert.equal((await device(port, 'session-new').get(`${base}/conversation`)).status, 403);
+
+  const exported = await laptop.get(`${base}/export`);
+  assert.match(exported.headers.get('content-disposition'), /^attachment; filename="planner-chat-[0-9a-f]{8}\.json"$/);
+  assert.equal(exported.body.format, 'nogging-planner-chat');
+  assert.equal(JSON.stringify(exported.body).includes(owner), false);
+
+  const stale = await laptop.post(`${base}/fork`, { seq: 2, revision: 0, request_id: 'f0000000-0000-4000-8000-00000000000a' });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error.code, 'stale_version');
+  const fork = await laptop.post(`${base}/fork`, { seq: 2, revision: snap.body.chat.revision, request_id: 'f0000000-0000-4000-8000-00000000000a' });
+  assert.equal(fork.status, 201);
+  assert.equal((await laptop.post(`${base}/fork`, { seq: 2, revision: snap.body.chat.revision, request_id: 'f0000000-0000-4000-8000-00000000000a' })).status, 200);
+
+  const preview = await laptop.get(`${base}/deletion`);
+  assert.deepEqual(preview.body.preview.forks_kept, [fork.body.draft.id]);
+  assert.equal((await stranger.post(`${base}/delete`, { confirm: preview.body.preview.confirm })).status, 404);
+  assert.equal((await laptop.post(`${base}/delete`, { confirm: 'x' })).body.error.code, 'preview_stale');
+  const gone = await laptop.post(`${base}/delete`, { confirm: preview.body.preview.confirm });
+  assert.equal(gone.status, 200);
+  assert.equal((await laptop.get(`${base}/conversation`)).status, 410);
+  assert.equal((await laptop.get(`/api/v1/planner/drafts/${fork.body.draft.id}/conversation`)).body.turns.length, 2, 'the fork stays');
+  assert.deepEqual(forgotten, [{ chat: draft.id, runtime: 'pi', ref: draft.id }], 'the provider session is handed to the runtime to forget');
+
+  assert.deepEqual((await laptop.get('/api/v1/planner/retention')).body, { retention: { archived_days: null } });
+  assert.equal((await laptop.post('/api/v1/planner/retention', { archived_days: 'soon' })).status, 400);
+  assert.deepEqual((await laptop.post('/api/v1/planner/retention', { archived_days: 90 })).body, { retention: { archived_days: 90 } });
 });

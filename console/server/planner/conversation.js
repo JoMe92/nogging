@@ -376,7 +376,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
      * A new draft continuing from turn `seq`: its turns are copies, its provider session is new,
      * and its first message replays a bounded transcript. The source stays as it is.
      */
-    fork(owner, chat, { seq, revision, title, requestId, provider, model }) {
+    forkAt(owner, chat, { seq, revision, title, requestId, provider, model }) {
       const draft = check(owner, chat);
       return withLock(owner, chat, () => {
         const head = reconcile(owner, chat, readHead(owner, chat));
