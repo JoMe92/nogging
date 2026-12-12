@@ -1309,7 +1309,33 @@ const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_tem
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const BUILTIN_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", "ls"]);
 
+// Nogging's own Beads tools (nogging-beads.ts, agent-work-context Decision 4) run
+// only `nogg bead context|progress|discovery` with argument arrays, and that command
+// checks the caller's session, role, Bead, directory and prose itself, so they are
+// no way around this guard. The brief never writes: every session may read it, a
+// read-only one too. The writes stay closed to a read-only session, a specialist
+// (it reports to its Lead), a planner and a loop. The tools are admitted by name: a
+// supervised launch loads only Nogging's snapshot, the operator's `pi_extensions` and
+// herdr's integration, and any of those could run commands while it loads anyway.
+const BEADS_WRITE_TOOLS = new Set(["bead_progress", "bead_discovery"]);
+
+export function beadsToolRefusal(toolName: string, env: Env = process.env): string | undefined {
+	if (!BEADS_WRITE_TOOLS.has(toolName)) return undefined;
+	if (readOnlySession(env)) {
+		return `Nogging read-only session refuses the ${toolName} tool; allowed instead: read the brief with bead_context, and report what you found in your reply`;
+	}
+	const role = env.NOGG_SESSION_ROLE ?? "";
+	if (env.NOGG_SPECIALIST_OF || role === "specialist" || role.startsWith("specialist:")) {
+		return `Nogging specialist role refuses the ${toolName} tool: a specialist reports to its Lead; allowed instead: put the progress or the discovery in your result`;
+	}
+	if (role === "planning" || role === "loop") {
+		return `Nogging ${role} session refuses the ${toolName} tool: it writes no execution notes; allowed instead: the Lead of the Bead records them`;
+	}
+	return undefined;
+}
+
 export function toolRefusal(toolName: string, env: Env = process.env): string | undefined {
+	if (toolName === "bead_context" || BEADS_WRITE_TOOLS.has(toolName)) return beadsToolRefusal(toolName, env);
 	const readOnly = readOnlySession(env);
 	// The `specialist` tool runs a child Pi under this guard, with this session's
 	// authority and read-only setting (nogging-specialists.ts), so it is no way

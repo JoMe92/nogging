@@ -52,6 +52,16 @@ and GitHub Releases for that history.
   carries `schema_version: 1`, and it says "no task mapping", "the plan changed after this Bead
   was created" and "Beads unreachable" (exit 3, the OpenSpec sections still printed). See
   `docs/work-context.md`. (SPEC-kkkc)
+- `nogg bead progress <id> "<text>"` and `nogg bead discovery <id> [--blocking] "<prose>"` write a
+  Bead's progress note and discoveries through one validated path: inside a supervised session
+  only its own Bead (the refusal names it), never from a planning, loop, specialist or read-only
+  session, prose only (no JSON, not mostly `key: value` or `key=value` lines), at most 4 KiB, a
+  discovery of at least 40 characters, from the Bead's worktree or the main checkout, and `bd`
+  called with an argument list. A supervised Pi session gets them as tools: the new
+  `.pi/extensions/nogging-beads.ts` offers `bead_context`, `bead_progress` and `bead_discovery`
+  by role (a Lead all three for its Bead, a planner `bead_context` for any Bead, other roles
+  `bead_context` for their own), and the guard lets them run. AGENTS.md hard rules 4 and 5 name
+  the commands as the preferred form; raw `bd update` stays valid. (SPEC-z2ku)
 - A session with a Bead gets its task brief by itself, at start, at resume and after compaction,
   on Claude Code, Codex and Pi alike. Claude's and Codex's `SessionStart` hooks (sources
   `startup`, `resume` and `compact`) run the new `nogg bead context --hook claude|codex`, and Pi's

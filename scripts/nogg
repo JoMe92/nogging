@@ -2650,6 +2650,127 @@ def bead_context_hook(args):
         return
     print(module.hook_output(args.hook, text))
 
+# `bead progress` and `bead discovery` (agent-work-context, design Decision 3): the
+# validated Beads writes. The rules live in scripts/lib/bead_writes.py; this is the
+# wiring: the caller proven by process ancestry, the Bead's places, one `bd` call.
+def bead_writes_module():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import bead_writes
+    return bead_writes
+
+def bead_write_places(bead_id, records):
+    """Where a write for `bead_id` may run from: its implementation worktree, the
+    checkout of each live session holding it, and the main checkout."""
+    places = []
+    try:
+        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
+                                 / _bead_worktree_record(bead_id)).read_text())
+        if allocation.get("bead_id") == bead_id and allocation.get("path"):
+            places.append(("worktree", str(allocation["path"])))
+    except (OSError, ValueError, AttributeError):
+        pass
+    for rec in records:
+        workdir = rec.get("working_dir")
+        if (rec.get("bead_id") == bead_id and rec.get("state") in SESSION_ACTIVE_STATES
+                and isinstance(workdir, str) and workdir and ("worktree", workdir) not in places):
+            places.append(("worktree", workdir))
+    return places + [("main checkout", str(ORCHESTRATOR_HOME))]
+
+def bead_write_raw_form(kind):
+    """The raw `bd` form of a write, which stays valid when the command refuses."""
+    return ('`bd update <id> --append-notes "progress: <text>"`' if kind == "progress"
+            else '`bd update <id> [--status blocked] --add-label discovery --append-notes "<prose>"`')
+
+def bead_write_caller(records, kind):
+    """The session record a write is made for, or None for the operator. Process
+    ancestry proves it. Inside the OpenSpec fence (`NOGG_OPENSPEC_FENCED=1`), whose
+    PID namespace hides the session process, no record can be proven; only then,
+    and only when the one active record the environment names lives in another
+    PID namespace, is that record taken. A process that ancestry places inside
+    another session is never given the named one. Taking it only narrows the
+    write to that record's own Bead and role: the same process may run
+    `bd update` itself, so the rules guard against mistakes, not against a
+    process of the same user."""
+    module = bead_writes_module()
+    try:
+        session = calling_session_record(records, purpose=f"nogg bead {kind}")
+    except RuntimeError as exc:
+        name, here = os.environ.get("NOGG_SESSION_NAME"), pid_namespace()
+        named = [rec for rec in records if rec.get("name") == name]
+        if (os.environ.get("NOGG_OPENSPEC_FENCED") == "1" and not ancestry_proven_records(records)
+                and len(named) == 1 and named[0].get("state") in SESSION_ACTIVE_STATES and here
+                and named[0].get("session_pid_ns") and named[0]["session_pid_ns"] != here):
+            return named[0]
+        raise module.Refused(f"{exc}; record the note with {bead_write_raw_form(kind)} instead") from None
+    if session is not None and len(ancestry_proven_records(records)) > 1:
+        raise module.Refused("this process runs inside more than one supervised session; "
+                             "its own Bead is ambiguous")
+    return session
+
+# Below the Pi Beads tool's own bound (nogging-beads.ts EXEC_TIMEOUT_MS), so the
+# command, not the tool, ends a slow `bd` and says whether the note was written.
+BEAD_WRITE_BD_TIMEOUT = 20
+
+def bead_write_checkout(cwd):
+    """The root of the Git checkout holding `cwd`, or None outside one."""
+    try:
+        done = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, timeout=5, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode:
+        return None
+    return done.stdout.strip() or None
+
+def bead_write_cmd(args):
+    """`nogg bead progress <id> <text>` and `nogg bead discovery <id> [--blocking] <prose>`:
+    exit 0 when the note is written, 2 when a rule refuses it (before `bd` runs), 1 when
+    `bd` fails. Inside a supervised session only its own Bead; never through a shell."""
+    module = bead_writes_module()
+    kind, bead = args.bead_command, args.bead_id
+    blocking = bool(getattr(args, "blocking", False))
+    try:
+        if not module.BEAD_ID_RE.fullmatch(bead):
+            raise module.Refused(f"{bead!r} is not a Bead ID")
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session = bead_write_caller(records, kind)
+        module.check_caller(session, os.environ, bead)
+        cwd = os.getcwd()
+        module.check_directory(cwd, bead_write_places(bead, records), checkout=bead_write_checkout(cwd))
+        note = module.note_text(kind, module.check_text(kind, args.text), blocking)
+    except module.Refused as refused:
+        print(f"nogg: bead {kind} refused: {refused}", file=sys.stderr)
+        sys.exit(2)
+    # `beads_command` is one executable (docs/configuration.md), run with an argument
+    # list in the main checkout: the note is one argument whatever it holds. The shared
+    # Dolt server is host-owned, so the call never starts it. A SIGTERM (the Pi tool's
+    # timeout) ends `bd` too, instead of leaving it to write after the caller gave up.
+    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
+                              cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"bead {kind}: bd gave no answer within {BEAD_WRITE_BD_TIMEOUT} s and was stopped; "
+                           f"the note may or may not be on {bead}: read the brief "
+                           f"(`nogg bead context {bead} --section progress`) before writing it again") from None
+    except OSError as exc:
+        raise RuntimeError(f"bead {kind}: cannot run {CFG['beads_command']}: {exc}") from None
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    if done.returncode:
+        said = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()),
+                    f"bd exited {done.returncode}")
+        raise RuntimeError(f"bead {kind}: bd did not write the note to {bead}: {redact(said)}")
+    what = ("progress note" if kind == "progress"
+            else "blocking discovery (status blocked)" if blocking else "discovery")
+    print(f"bead {kind}: {what} recorded on {bead}")
+
 # `bead checks` (agent-work-context, design Decision 7): what the run records prove on the
 # Bead's current worktree state, the hand-off and the human decision, apart. The derivation lives
 # in scripts/lib/bead_checks.py; this is the wiring. It reads Git, the state files and Beads only.
@@ -5845,9 +5966,10 @@ def _snapshot_layer(source_root, target):
         hashes[f"specialist-layer/{src}"] = hashlib.sha256(data).hexdigest()
     return hashes
 # Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
-# guard is required; a missing lifecycle, context or specialists extension only
-# warns in the wrapper.
-PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts", "nogging-specialists.ts")
+# guard is required; a missing lifecycle, context, Beads tools or specialists
+# extension only warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts",
+                     "nogging-beads.ts", "nogging-specialists.ts")
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
     new owner-only directory `target`, each file read-only (0400), with the six
@@ -16704,6 +16826,17 @@ def main():
                            "(nothing without a Bead; a failure is one line and exits 0)")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
+    bprog = bead_sub.add_parser("progress", help="append `progress: <text>` to a Bead's notes (prose, at "
+                                "most 4 KiB; inside a session only its own Bead)")
+    bprog.add_argument("bead_id")
+    bprog.add_argument("text", help="what is done and what is next, as prose (put `--` before a text "
+                       "that starts with `-`)")
+    bdisc = bead_sub.add_parser("discovery", help="record a discovery on a Bead: the `discovery` label "
+                                "and the prose (40 characters to 4 KiB; inside a session only its own Bead)")
+    bdisc.add_argument("bead_id")
+    bdisc.add_argument("--blocking", action="store_true", help="the task cannot be finished as specified: "
+                       "also set the Bead blocked")
+    bdisc.add_argument("text", metavar="prose", help="what was found, the evidence and the follow-up")
     bchk = bead_sub.add_parser("checks", help="which stages the run records prove on the Bead's current "
                                "worktree state, its hand-off and the human decision (read-only)")
     bchk.add_argument("bead_id")
@@ -17156,7 +17289,8 @@ def main():
         if code:
             sys.exit(code)
     elif args.command == "bead":
-        {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd}.get(args.bead_command, bead_context_cmd)(args)
+        {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd, "progress": bead_write_cmd,
+         "discovery": bead_write_cmd}.get(args.bead_command, bead_context_cmd)(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:

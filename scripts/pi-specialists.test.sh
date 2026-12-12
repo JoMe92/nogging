@@ -337,7 +337,7 @@ assert os.path.dirname(spec["prompt"]) == rec["pi_extension_snapshot"]["path"]
 assert stat.S_IMODE(os.stat(spec["prompt"]).st_mode) == 0o400
 assert hashlib.sha256(open(spec["prompt"], "rb").read()).hexdigest() == spec["sha256"]
 exts = [argv[i + 1] for i, a in enumerate(argv) if a == "--extension"]
-assert exts[3] == rec["pi_extension_snapshot"]["path"] + "/nogging-specialists.ts", exts
+assert exts[4] == rec["pi_extension_snapshot"]["path"] + "/nogging-specialists.ts", exts
 assert "nogging-specialists.ts" in rec["pi_extension_snapshot"]["sha256"]
 # The six roster entries, read-only in the snapshot and hashed in the record.
 snapshot, hashes = rec["pi_extension_snapshot"]["path"], rec["pi_extension_snapshot"]["sha256"]
@@ -393,10 +393,10 @@ fi
 mv "$work/layer-aside" "$co/.pi/nogging/specialist-layer"
 
 if launch lead --read-only; then
-  python3 - "$PI_ARGV" <<'PY' && ok "a read-only Lead keeps the specialist tool: --tools read,grep,find,ls,specialist" || bad "read-only tools: $(cat "$PI_ARGV")"
+  python3 - "$PI_ARGV" <<'PY' && ok "a read-only Lead keeps the specialist tool: --tools read,grep,find,ls,bead_context,specialist" || bad "read-only tools: $(cat "$PI_ARGV")"
 import json, sys
 argv = json.load(open(sys.argv[1]))
-assert argv[argv.index("--tools") + 1] == "read,grep,find,ls,specialist", argv
+assert argv[argv.index("--tools") + 1] == "read,grep,find,ls,bead_context,specialist", argv
 PY
 else
   bad "the read-only launch failed: $(cat "$work/out" "$work/err" 2>/dev/null)"

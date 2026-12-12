@@ -35,31 +35,22 @@ the rest applies to every runtime — Claude Code, Codex, or another.
    discovery as serialized data (no JSON, no key/value block). An execution
    agent can never change `openspec/` itself, so the discovery waits for the
    next planning session, which lists it with `bd list --label discovery`.
+   Prefer the wrapper, which checks the prose and the Bead (Pi:
+   `bead_discovery`); raw `bd update <id> [--status blocked] --add-label
+   discovery --append-notes` stays valid.
 
    - **Non-blocking** — the claimed task still finishes as specified. Record the
      discovery and keep working the task normally:
-
-     ```bash
-     bd update <id> --add-label discovery \
-       --append-notes "Prose summary: what was found, the evidence, and the suggested follow-up."
-     ```
-
-   - **Blocking** — the task cannot be finished sensibly as specified. Record the
-     discovery, mark the Bead blocked, then switch to the next independent
-     ready Bead:
-
-     ```bash
-     bd update <id> --status blocked --add-label discovery \
-       --append-notes "Prose summary: what was found, the evidence, and why it blocks this task."
-     ```
+     `./scripts/nogg bead discovery <id> "<what was found, the evidence, the follow-up>"`.
+   - **Blocking** — the task cannot be finished sensibly as specified. Add
+     `--blocking`, which also marks the Bead blocked, then switch to the next
+     independent ready Bead.
 
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
-   `progress: <next step>` to the Bead note:
-
-   ```bash
-   bd update <id> --append-notes "progress: <what is done, what is next>"
-   ```
+   `progress: <next step>` to the Bead note: `./scripts/nogg bead progress <id>
+   "<what is done, what is next>"` (Pi: `bead_progress`; raw `bd update <id>
+   --append-notes "progress: …"` stays valid).
 
    The agent's working memory does not survive an interruption; on resume — in
    any tool — this note is the primary "where was I" signal, and it costs

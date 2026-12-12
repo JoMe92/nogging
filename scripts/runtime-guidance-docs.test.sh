@@ -95,6 +95,16 @@ for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs
         if old in value:
             bad.append(f"{rel}: still says {old!r}")
 
+# The validated Beads writes (agent-work-context TASK-AWC-002): the instruction files name the
+# wrappers as the preferred form, the Pi tools, and keep the raw `bd` forms valid, a blocking one too.
+for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+    require(rel, "./scripts/nogg bead discovery <id>", "./scripts/nogg bead progress <id>",
+            "`bead_discovery`", "`bead_progress`", "stays valid", "--blocking",
+            "bd update <id> [--status blocked] --add-label discovery --append-notes",
+            '--append-notes "progress: …"')
+# The security statement of the writes (PR 560 review, L4): raw `bd update` stays allowed and
+# bypasses the checks, which are advisory.
+require("docs/work-context.md", "The checks are advisory.", "stays allowed by design and bypasses every check above")
 # A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
 # and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
 # guidance still says Pi has no in-process subagent.
