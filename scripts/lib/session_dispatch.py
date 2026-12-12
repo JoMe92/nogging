@@ -437,6 +437,10 @@ def _worktree_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[st
         record = fact.get("worktree_record") or "<record>"
         return [_queue(fact, "conflict", head, f"PR #{checks.get('pr_number')} conflicts with develop",
                        f"./scripts/nogg worktree rebase {record}")]
+    signal = fact.get("signal") or {}
+    if checks.get("status") == "no-pr" and signal.get("kind") == "done":
+        return [_queue(fact, "done_no_pr", signal.get("at"), signal.get("reason") or "done without a pull request",
+                       f"./scripts/nogg session log {fact['session']}")]
     stuck = lambda reason: _queue(fact, "stuck", head, reason, f"./scripts/nogg session log {fact['session']}")
     unfinished = [GAP_WORDS[gap] for gap in gaps if gap in GAP_WORDS]
     if unfinished:
