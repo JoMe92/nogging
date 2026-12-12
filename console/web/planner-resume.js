@@ -7,9 +7,12 @@
 // state, after a restart or a lost answer, send the same id and the Console records one turn and
 // starts the provider once. A message sent again after the chat moved on is a new turn.
 
-/** SHA-256 of `text`'s UTF-8 bytes as hex; plain code, so it works where crypto.subtle does not (http). */
+/**
+ * SHA-256 of `text`'s UTF-8 bytes (or of a Uint8Array, an attachment's) as hex; plain code, so it
+ * works where crypto.subtle does not (http).
+ */
 export function sha256Hex(text) {
-  const bytes = new TextEncoder().encode(String(text));
+  const bytes = text instanceof Uint8Array ? text : new TextEncoder().encode(String(text));
   const K = [];
   const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
   const primes = [];

@@ -12,6 +12,7 @@ import { deviceLabel, plannerClient } from '../planner-client.js';
 import { readJson } from '../ticket-read.js';
 import { mountChat } from './planner-chat-panel.js';
 import { mountInterview } from './planner-interview-panel.js';
+import { mountContext } from './planner-context-panel.js';
 import { lifetimeNodes, retentionNodes } from './planner-lifetime.js';
 
 const PRIVATE_NOTE = 'Drafts are private to you and your paired devices. They create no ticket and take no planning lock.';
@@ -124,10 +125,12 @@ registerView('planner', {
         chat?.mounted.leave();
         const host = el('div', { class: 'planner-chat' });
         const readUsage = async () => (await readJson('/api/v1/usage')).body?.data ?? null;
-        const mounted = mountChat(host, { api, draftId: draft.id, readUsage });
+        // Attached material sits before the chat: it goes with the next message (TASK-NCW-010).
+        const attached = mountContext(host, { api, draftId: draft.id });
+        const mounted = mountChat(host, { api, draftId: draft.id, readUsage, onTurnEnd: () => attached.refresh() });
         // The guided interview is optional and sits after the chat, never instead of it (TASK-NCW-011).
         const interview = mountInterview(host, { api, draftId: draft.id });
-        chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); } } };
+        chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); attached.leave(); } } };
       }
       return chat.host;
     };
