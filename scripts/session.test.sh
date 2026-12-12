@@ -758,6 +758,37 @@ check "pi-inbox: the session environment carries the inbox path" "NOGG_PI_INBOX=
 unset NOGGING_ROOT
 
 # ===========================================================================
+# Scenario: missing isolation is reported, not enforced — a restricted Pi Lead
+# launches, and its capabilities read isolation `no` enforced by `none`
+# (pi-primary-runtime TASK-PPR-001, design Decision 3)
+# ===========================================================================
+root="$work/pi-noiso"; make_root "$root"
+mkdir -p "$root/.pi/extensions"
+cp "$here/../.pi/extensions/nogging-guard.ts" "$root/.pi/extensions/"
+export NOGGING_ROOT="$root"
+export TMUX_STUB_DIR="$work/pi-noiso-tmux"; mkdir -p "$TMUX_STUB_DIR"
+export BD_KNOWN="SPEC-pid"
+"$nogg" session launch --role lead --bead SPEC-pid --agent pi >"$out" 2>&1 \
+  && echo "ok   - pi-noiso: a restricted Pi Lead launches without OS isolation" \
+  || { echo "FAIL - pi-noiso: the restricted launch was refused"; cat "$out"; fail=1; }
+name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
+[[ -n "$name" && "$(record "$root/.nogging/state/sessions/$name.json" profile)" == "restricted" ]] \
+  && echo "ok   - pi-noiso: the session record is the restricted profile's" \
+  || { echo "FAIL - pi-noiso: no restricted record ($name)"; fail=1; }
+"$nogg" session capabilities --agent pi --json >"$out" 2>&1
+python3 - "$out" <<'PY' && echo "ok   - pi-noiso: its capabilities read isolation no, enforced by none" \
+  || { echo "FAIL - pi-noiso: capabilities"; cat "$out"; fail=1; }
+import json, sys
+doc = json.load(open(sys.argv[1]))
+isolation = doc["capabilities"]["isolation"]
+assert doc["profile"] == "restricted" and doc["schema_version"] == 2, doc
+assert (isolation["answer"], isolation["enforced_by"]) == ("no", "none"), isolation
+PY
+"$nogg" session stop "$name" >/dev/null 2>&1 || true
+"$nogg" session cleanup "$name" >/dev/null 2>&1 || true
+unset NOGGING_ROOT
+
+# ===========================================================================
 # Scenario: the wrapper execs `pi` with the mapped flags, and never a flag
 # that would suppress or bypass the always-on guard extension
 # ===========================================================================
