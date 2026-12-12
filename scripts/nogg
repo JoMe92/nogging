@@ -3567,11 +3567,13 @@ def _live_limit_index(kept, adapter):
         return None
     return hits[-1]
 def limit_text(pane_text, adapter):
-    """The pane's live limit line and the line after it (a wrapped reset clause),
-    or None when the pane shows no live limit."""
+    """`(line, text)` of the pane's live limit, or None when it shows none: the limit
+    line itself, and that line with the next one (a wrapped reset clause)."""
     kept = _kept_lines(pane_text, adapter)
     index = _live_limit_index(kept, adapter)
-    return None if index is None else " ".join(ln.strip() for ln in kept[index:index + 2])
+    if index is None:
+        return None
+    return kept[index].strip(), " ".join(ln.strip() for ln in kept[index:index + 2])
 def classify(pane_text, adapter):
     """Classify `pane_text` (a captured tmux pane) under `adapter`.
 
@@ -11223,13 +11225,41 @@ def _local_moment(stamp):
         return dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone()
     except (ValueError, OverflowError, OSError):
         return None
-def classify_session_detail(rec, live=None):
+def _limit_sighting_path(name): return session_store(name) / f"{name}.limit.json"
+def _claude_limit_reset(name, source, event, pane, events, moment):
+    """(until, at) of a Claude limit: a hook's from its own excerpt (or, without one,
+    the screen's limit line) at its own timestamp, a screen's from its kept first
+    sighting. Never another clock time on the screen, never the host's zone when the
+    message names one."""
+    signals = signals_module()
+    line, text = limit_text(pane, CLAUDE_ADAPTER) or (None, None)
+    if source == "event":
+        observed = _local_moment(event.get("timestamp"))
+        until = signals.reset_instant(event.get("excerpt"), observed) or signals.reset_instant(text, observed)
+        return until, event.get("timestamp")
+    if line is None:
+        return None, None
+    path = _limit_sighting_path(name)
+    try:
+        previous = json.loads(pause_module().read_regular(path, 4096))
+    except (OSError, ValueError, RecursionError):
+        previous = None
+    sighting = signals.limit_sighting(previous, text, moment or dt.datetime.now(dt.timezone.utc), events, key=line)
+    if sighting is not previous:
+        try:
+            atomic_json_state(path, sighting)
+        except OSError:
+            pass   # unkept, the next check anchors anew; the state itself still stands
+    return sighting["until"], sighting["observed_at"]
+def classify_session_detail(rec, live=None, moment=None):
     """One-shot state classification with one evidence order for every agent: a
     fresh structured event, then a Codex rollout turn state, then herdr
     `agent_status`, then the pane adapter keyed off the recorded agent. Returns `{"state", "source", "pane", "excerpt"}`. An
     `idle` or stale `needs_input` yields to live evidence, and `unknown` stays
     `unknown`: no source may infer completion. A `limit` also carries `until`
-    (its reset time, or None) and `at` (the Codex error's own timestamp)."""
+    (its absolute reset time, or None) and `at` (the moment its error was seen: the
+    Codex error's or the Claude hook event's own timestamp, or a Claude screen's first
+    sighting). `moment` is the check's time, injected by tests."""
     name = rec.get("name")
     live = tmux_sessions() if live is None else live
     if name not in live:
@@ -11261,7 +11291,9 @@ def classify_session_detail(rec, live=None):
         until = resolve_clock_time(error["message"], _local_moment(at))
     elif source != "event":
         excerpt = None
-    if state == "limit" and source != "rollout":
+    if state == "limit" and agent == "claude":
+        until, at = _claude_limit_reset(name, source, event, pane, events, moment)
+    elif state == "limit" and source != "rollout":
         until = resolve_clock_time(pane)
     # The time of the event that decided the state, so a signal older than it does not
     # override it. A turn end that only closes the turn which signalled is not newer evidence.

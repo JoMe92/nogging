@@ -6,11 +6,12 @@ Decision 2.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import stat
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -215,6 +216,31 @@ def reset_instant(text: Any, observed_at: Any) -> str | None:
     except (ValueError, OSError, OverflowError, KeyError):
         # An unknown or malformed zone (`ZoneInfoNotFoundError` is a KeyError), or no such date.
         return None
+
+
+def _moment(stamp: Any) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (ValueError, OverflowError):
+        return None
+    return moment if moment.tzinfo else None
+
+
+def limit_sighting(previous: Any, text: str, moment: datetime, events: list[dict[str, Any]],
+                   key: str | None = None) -> dict[str, Any]:
+    """The first sighting of a limit on the screen, which has no error time of its own:
+    `previous` while it is the same limit, else a new one anchored at `moment`, whose
+    reset is read from `text`. It is the same limit while its `key` (the limit line;
+    `text` by default) is unchanged and no turn has started since it was seen. Only a
+    digest of the key is kept, no screen text."""
+    digest = hashlib.sha256((text if key is None else key).encode("utf-8", "replace")).hexdigest()
+    if isinstance(previous, dict) and previous.get("text_sha256") == digest:
+        seen = _moment(previous.get("observed_at"))
+        newer = (_moment(record.get("timestamp")) for record in events if record.get("event") == "turn_start")
+        if seen is not None and seen <= moment and not any(turn and turn > seen for turn in newer):
+            return previous
+    return {"text_sha256": digest, "observed_at": moment.astimezone(timezone.utc).replace(microsecond=0).isoformat(),
+            "until": reset_instant(text, moment)}
 
 
 def read_events(path: str | os.PathLike[str], limit: int = EVENTS_ROTATE_BYTES) -> list[dict[str, Any]]:

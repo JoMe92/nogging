@@ -356,5 +356,46 @@ class LimitResetTests(unittest.TestCase):
         self.assertIsNone(sig.reset_instant(CLAUDE_LIMIT, datetime(2026, 12, 12, 2, 0)), "a naive moment")
 
 
+class LimitSightingTests(unittest.TestCase):
+    """A screen has no error time: its first sighting is the anchor, and it is kept."""
+    FIRST = at("2026-12-12T01:00:30+00:00")   # 02:00:30 Berlin
+
+    def test_the_first_sighting_anchors_the_reset(self):
+        seen = sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, [])
+        self.assertEqual(("2026-12-12T01:00:30+00:00", "2026-12-12T03:10:00+01:00"),
+                         (seen["observed_at"], seen["until"]))
+        self.assertNotIn(CLAUDE_LIMIT, json.dumps(seen), "no screen text is kept")
+
+    def test_later_checks_before_and_after_the_reset_keep_it(self):
+        seen = sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, [])
+        for check in ("2026-12-12T02:05:00+00:00", "2026-12-12T02:11:00+00:00", "2026-12-12T09:00:00+00:00"):
+            with self.subTest(check=check):
+                self.assertEqual(seen, sig.limit_sighting(seen, CLAUDE_LIMIT, at(check), []))
+
+    def test_a_new_limit_or_a_turn_since_the_sighting_starts_a_new_one(self):
+        seen = sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, [])
+        later = at("2026-12-12T03:00:00+00:00")
+        other = "You've hit your 5-hour limit · resets 9am (Europe/Berlin)"
+        self.assertEqual("2026-12-12T09:00:00+01:00", sig.limit_sighting(seen, other, later, [])["until"])
+        turns = [{"event": "turn_start", "timestamp": "2026-12-12T02:10:05+00:00"}]
+        renewed = sig.limit_sighting(seen, CLAUDE_LIMIT, later, turns)
+        self.assertEqual(("2026-12-12T03:00:00+00:00", "2026-12-13T03:10:00+01:00"),
+                         (renewed["observed_at"], renewed["until"]))
+        older = [{"event": "turn_start", "timestamp": "2026-12-12T01:00:06+00:00"}]
+        self.assertEqual(seen, sig.limit_sighting(seen, CLAUDE_LIMIT, later, older), "the limited turn itself")
+
+    def test_the_key_alone_decides_it_is_the_same_limit(self):
+        seen = sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, [], key=CLAUDE_LIMIT)
+        redrawn = sig.limit_sighting(seen, CLAUDE_LIMIT + " ────", at("2026-12-12T02:11:00+00:00"), [], key=CLAUDE_LIMIT)
+        self.assertEqual(seen, redrawn)
+
+    def test_a_junk_or_future_sighting_is_replaced(self):
+        for junk in ({}, {"observed_at": "soon"}, [], "x",
+                     dict(sig.limit_sighting(None, CLAUDE_LIMIT, self.FIRST, []), observed_at="2026-12-13T00:00:00+00:00")):
+            with self.subTest(junk=junk):
+                self.assertEqual("2026-12-12T01:00:30+00:00",
+                                 sig.limit_sighting(junk, CLAUDE_LIMIT, self.FIRST, [])["observed_at"])
+
+
 if __name__ == "__main__":
     unittest.main()

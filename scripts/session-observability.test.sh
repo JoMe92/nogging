@@ -125,6 +125,71 @@ make_obs_root() {
 }
 sess_name() { ls "$1/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//'; }
 
+# ===========================================================================
+# SPEC-niec: a Claude limit's reset instant, from the hook's `rate_limit` turn
+# error and from the screen, anchored to the error and the zone it names. The
+# pane capture (tmux) and the clock are injected; each host zone gets a fresh store.
+# ===========================================================================
+for host_tz in UTC America/New_York; do
+  root="$work/limit-${host_tz//\//-}"; make_obs_root "$root"
+  out=$(NOGGING_ROOT="$root" TZ="$host_tz" python3 - "$nogg" <<'PY' 2>&1
+import datetime as dt, json, os, sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("sf_sob_limit", sys.argv[1]).load_module()
+panes = {}
+m.session_pane_text = lambda name, escapes=False: panes.get(name, "")
+m._herdr_status = lambda rec: None
+LIMIT = "You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)"
+BERLIN_0310 = "2026-12-12T03:10:00+01:00"
+composer = "─" * 40 + "\n❯ \n" + "─" * 40 + "\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+screen = ("✻ Brewed for 2m 58s · done 1:44 AM\n\n❯ [nogg wake w-1]\n  ⎿  " + LIMIT
+          + "\n     /upgrade or /usage-credits to finish what you’re working on.\n\n" + composer)
+failed = []
+def detail(name, check):
+    d = m.classify_session_detail({"name": name, "agent": "claude"}, live={name},
+                                  moment=dt.datetime.fromisoformat(check))
+    return d["state"], d["source"], d["until"], d["at"]
+def expect(desc, want, got):
+    desc = f"TZ={os.environ['TZ']}: {desc}"
+    print(("ok   - " if want == got else "FAIL - ") + desc + ("" if want == got else f": expected {want}, got {got}"))
+    want == got or failed.append(desc)
+
+with m.session_events_path("hook").open("w") as fh:
+    for row in ({"event": "turn_start", "timestamp": "2026-12-12T01:00:06+00:00"},
+                {"event": "turn_error", "error": "rate_limit", "excerpt": LIMIT,
+                 "timestamp": "2026-12-12T01:00:07+00:00"}):
+        fh.write(json.dumps({"schema": 2, "session": "hook", **row}) + "\n")
+panes["hook"] = screen
+for check in ("2026-12-12T01:05:00+00:00", "2026-12-12T02:11:00+00:00"):
+    expect(f"hook rate_limit: a check at {check} keeps the reset at the error's 03:10 Berlin",
+           ("limit", "event", BERLIN_0310, "2026-12-12T01:00:07+00:00"), detail("hook", check))
+
+for name, pane in (("with-prompt", screen), ("alone", "  ⎿  " + LIMIT + "\n")):
+    panes[name] = pane
+    first = detail(name, "2026-12-12T01:00:30+00:00")
+    expect(f"screen {name}: the first sighting anchors 03:10 Berlin",
+           ("limit", "pane", BERLIN_0310, "2026-12-12T01:00:30+00:00"), first)
+    for check in ("2026-12-12T02:05:00+00:00", "2026-12-12T02:11:00+00:00"):
+        expect(f"screen {name}: a check at {check} keeps it", first, detail(name, check))
+panes["alone"] += "\n" + composer
+expect("screen alone: the composer drawn below it later keeps the first sighting",
+       ("limit", "pane", BERLIN_0310, "2026-12-12T01:00:30+00:00"), detail("alone", "2026-12-12T02:12:00+00:00"))
+
+panes["midnight"] = "  ⎿  You've hit your 5-hour limit · resets 12:20am (Europe/Berlin)\n" + composer
+for check in ("2026-12-12T22:50:00+00:00", "2026-12-12T23:25:00+00:00"):
+    expect(f"screen across midnight: a check at {check} keeps 00:20 Berlin the next day",
+           ("limit", "pane", "2026-12-13T00:20:00+01:00", "2026-12-12T22:50:00+00:00"), detail("midnight", check))
+
+panes["stale"] = "  ⎿  " + LIMIT + "\n❯ continue\n\n● Continuing.\n\n✻ Brewed for 12s · done 3:12 AM\n\n" + composer
+expect("a stale limit line older than a newer turn is no limit and has no reset",
+       ("idle", "pane", None, None), detail("stale", "2026-12-12T02:13:00+00:00"))
+sys.exit(1 if failed else 0)
+PY
+  ) && rc=0 || rc=$?
+  printf '%s\n' "$out"
+  [[ $rc -eq 0 ]] || fail=1
+done
+
 root="$work/watch-working"; make_obs_root "$root"
 export NOGGING_ROOT="$root"
 export TMUX_STUB_DIR="$work/watch-working-tmux"; mkdir -p "$TMUX_STUB_DIR"
