@@ -1,0 +1,38 @@
+# Nogging Codex launch spec — the host-access authority level of the Codex
+# Orchestration Agent (`session launch --role orchestrator --agent codex
+# --profile orchestrator`; dual-runtime-orchestrator design Decision 3). The
+# Codex-side sibling of orchestrator.json, with a deliberately narrower claim:
+#
+#   - host execution (`danger-full-access`), no approval prompts (`never`) and
+#     outbound network, so the always-on orchestrator can drive Planning and
+#     Lead sessions through `scripts/nogg`, `bd` and `git` on its host;
+#   - the command floor is RETAINED: Codex loads every execpolicy rule as
+#     usual (the repository's `.codex/rules/nogging.rules` and any user rule).
+#     Nothing passes `--ignore-rules`, masks or renames a rule directory, or
+#     edits a shared or user-global policy, and a denied command is reported to
+#     the operator, never retried another way. The record carries
+#     `floor_lifted: false` and every listing shows
+#     `HOST-ACCESS (command floor retained)`, never FULL-ACCESS. The launch
+#     grants it only after verifying the floor: Codex trusts exactly this
+#     repository (so it loads the repository's rules) and Codex's own matcher
+#     (`codex execpolicy check`) forbids every floor command over the rule files
+#     it loads; otherwise the launch refuses.
+#
+# The `nogging_*` keys are honoured ONLY for `--role orchestrator`. A lead,
+# planning or specialist session that selects this profile is refused before
+# any side effect, and keeps its OpenSpec fence on its own profile.
+#
+# Required keys: see restricted.codex.toml. `nogging_host_access = true` asks
+# for host access and requires exactly the three values below;
+# `nogging_openspec_readonly = false` exempts the orchestrator from the
+# execution OpenSpec fence. There is no `nogging_floor` key for Codex.
+#
+# Model and effort: the Product Owner's Luna policy. `orchestrator start` /
+# `session launch --model` and `--effort` override them, recorded as `launch`.
+sandbox                   = "danger-full-access"
+ask_for_approval          = "never"
+network_access            = true
+nogging_host_access       = true
+nogging_openspec_readonly = false
+model                     = "gpt-6-luna"
+model_reasoning_effort    = "medium"

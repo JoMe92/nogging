@@ -153,7 +153,11 @@ version (`agent`, `profile`, `capabilities` with `answer` and `reason` per answe
   an OS boundary;
 - `effective_authority`: the profile label, `read_only`, `command_floor` (`on`, or `lifted` only
   for the Orchestration Agent), `openspec_fence` (`on` or `off`) and, for Pi, the guard's
-  `authority` (`restricted` or `trusted`).
+  `authority` (`restricted` or `trusted`). For a profile a Lead cannot launch under at all,
+  it adds `launch: refused` and the `refusal`, and every answer is `no`, enforced by `launch`.
+  That is a Codex profile with host access (`sandbox = "danger-full-access"`, or the
+  orchestrator's `orchestrator.codex.toml`): only `--role orchestrator` receives it, and a
+  lead, planning or specialist launch under it is refused before any side effect.
 
 Antigravity's answers are not derived and read `unknown`. The Console's form of the answer is
 described in [console-api](console-api.md#capabilities).

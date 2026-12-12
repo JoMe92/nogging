@@ -23,6 +23,10 @@ source "$here/lib/test-env.sh"
 if [[ -f "$here/lib/orchestrator_selection_test.py" ]]; then
   python3 "$here/lib/orchestrator_selection_test.py"
 fi
+# The pure authority per runtime and role (TASK-DRO-003; source-only likewise).
+if [[ -f "$here/lib/orchestrator_authority_test.py" ]]; then
+  python3 "$here/lib/orchestrator_authority_test.py"
+fi
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)
@@ -171,6 +175,14 @@ for _ in $(seq 1 80); do [[ -f "$TMUX_STUB_DIR/sess-$name" ]] && break; sleep 0.
 [[ "$(record "$root/.nogging/state/sessions/$name.json" floor_lifted)" == "True" ]] \
   && echo "ok   - run: the session record is FULL-ACCESS (floor_lifted)" \
   || { echo "FAIL - run: floor_lifted not set"; fail=1; }
+python3 - "$root/.nogging/state/sessions/$name.json" <<'PY' \
+  && echo "ok   - run: the Claude orchestrator alone records FULL-ACCESS with the floor lifted" \
+  || { echo "FAIL - run: the Claude authority block"; fail=1; }
+import json, sys
+auth = json.load(open(sys.argv[1]))["authority"]
+assert (auth["label"], auth["command_floor"], auth["host_access"]) == ("FULL-ACCESS", "lifted", False), auth
+assert auth["provenance"]["path"].endswith("orchestrator.json"), auth
+PY
 budget=$(python3 -c '
 import json, sys
 env = json.load(open(sys.argv[1]))["env"]
@@ -215,6 +227,26 @@ check "status: names the per-repo unit"      "nogg-orchestrator-status.service"
 [[ -z "$(ls -A "$root/.nogging/state/sessions" 2>/dev/null)" ]] \
   && echo "ok   - status: wrote no session state (read-only)" \
   || { echo "FAIL - status: mutated session state"; fail=1; }
+
+# A live Codex orchestrator shows its host access with the floor retained, never
+# FULL-ACCESS, even when a record claims floor_lifted (TASK-DRO-003).
+mkdir -p "$root/.nogging/state/sessions"
+touch "$TMUX_STUB_DIR/sess-nogg-orchestrator-status"
+cat >"$root/.nogging/state/sessions/nogg-orchestrator-status.json" <<'JSON'
+{"name":"nogg-orchestrator-status","role":"orchestrator","agent":"codex","bead_id":null,"state":"running",
+ "floor_lifted":true,"profile":"orchestrator","backend":"tmux","backend_ref":"nogg-orchestrator-status",
+ "log_path":"/nonexistent/nogg-orchestrator-status.log","requested_model":"gpt-6-luna","model_source":"profile","reasoning_effort":"medium",
+ "reasoning_effort_source":"profile","authority":{"label":"HOST-ACCESS (command floor retained)","host_access":true,
+ "rules":{"loaded":"verified"}}}
+JSON
+"$nogg" orchestrator status >"$out" 2>&1
+check "status: a Codex orchestrator shows HOST-ACCESS with the floor retained" "codex HOST-ACCESS (command floor retained)"
+check "status: the Codex orchestrator's model and effort" "gpt-6-luna effort=medium (profile)"
+refute "status: a Codex orchestrator never shows FULL-ACCESS" "FULL-ACCESS"
+"$nogg" doctor >"$out" 2>&1 || true
+check "doctor: the live Codex orchestrator's label" "a HOST-ACCESS (command floor retained) session is live"
+refute "doctor: a Codex orchestrator never shows FULL-ACCESS" "FULL-ACCESS session is live"
+rm -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-status" "$root/.nogging/state/sessions/nogg-orchestrator-status.json"
 
 "$nogg" orchestrator stop >"$out" 2>&1 \
   || { echo "FAIL - stop: errored"; cat "$out"; fail=1; }

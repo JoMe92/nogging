@@ -148,6 +148,11 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- A Codex lead, planning or specialist launch under a host-access profile (`sandbox =
+  "danger-full-access"`) is now refused before any side effect, and `session capabilities` answers
+  `no` for it, enforced by `launch`: only `--role orchestrator` receives Codex host access, through
+  the new `orchestrator.codex.toml`, with its command floor verified and retained (`HOST-ACCESS
+  (command floor retained)`). Pick `trusted` or `restricted` for an ordinary Codex session.
 - This repository's Pi tiers run OpenAI models through the `openai-codex` sign-in: `routine`
   and `standard` order `openai-codex`, `anthropic`, `zai` with GPT-6.1 Terra (`low`, `medium`),
   and `complex` orders `anthropic`, `openai-codex`, `zai` with GPT-6.2 Sol (`low`) behind Claude.
