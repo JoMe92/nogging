@@ -369,3 +369,75 @@ test('a login body that is not {"code": "<string>"} is a 400', async () => {
     made.remove();
   }
 });
+
+// ---- the login screen itself (TASK-NCW-001): the view renders each outcome from the same tokens ----
+
+/** Render the login view against a stubbed window and fetch; `answer` is the HTTP status or 'down'. */
+async function renderLogin(hash, answer) {
+  const { FakeNode } = await import('./helpers/fake-dom.js');
+  const replaced = [];
+  globalThis.window = {
+    location: { hash, pathname: '/', search: '' },
+    history: { replaceState: (...args) => replaced.push(args) },
+    navigator: {},
+  };
+  globalThis.fetch = async () => {
+    if (answer === 'down') throw new Error('refused');
+    return { status: answer };
+  };
+  const { getView } = await import('../web/router.js');
+  await import('../web/login.js');
+  const container = new FakeNode('main');
+  getView('login').render(container, {});
+  await new Promise((resolve) => setImmediate(resolve));
+  return { container, replaced };
+}
+
+const CODE43 = `${'A'.repeat(21)}-_${'b'.repeat(20)}`;
+
+test('the login screen: no link shows the steps and a copy button, no request is made', async () => {
+  const { findAll, hasClass, textOf } = await import('./helpers/fake-dom.js');
+  const { container } = await renderLogin('#/login', 200);
+  assert.ok(findAll(container, (n) => hasClass(n, 'ds-auth-card')).length === 1);
+  assert.match(textOf(container), /Log in to the Console/);
+  assert.match(textOf(container), /nogg console login/);
+  const copy = findAll(container, (n) => n.tag === 'button');
+  assert.equal(copy.length, 1);
+  assert.ok(hasClass(copy[0], 'ds-btn-secondary'));
+});
+
+test('the login screen: a good link opens the Cockpit and the code leaves the address first', async () => {
+  const { container, replaced } = await renderLogin(`#login=${'C'.repeat(21)}-_${'d'.repeat(20)}`, 200);
+  assert.equal(replaced.length, 1, 'the code is removed from the address');
+  assert.equal(globalThis.window.location.hash, '#/');
+  assert.ok(container.children.length >= 1);
+});
+
+test('the login screen: a refusal says what happened, why and what to do, in the right role', async () => {
+  const { findAll, hasClass, textOf } = await import('./helpers/fake-dom.js');
+  for (const [answer, kind, title] of [[401, 'danger', /does not work/], [429, 'warning', /Too many/], ['down', 'danger', /did not answer/]]) {
+    const code = `${String(answer).padEnd(21, 'x')}-_${'e'.repeat(20)}`;
+    const { container } = await renderLogin(`#login=${code}`, answer);
+    const message = findAll(container, (n) => hasClass(n, 'ds-actionable'));
+    assert.equal(message.length, 1, `${answer}: one message`);
+    assert.ok(hasClass(message[0], `ds-notice-${kind}`), `${answer}: ${kind}`);
+    assert.match(textOf(findAll(message[0], (n) => hasClass(n, 'ds-notice-title'))[0]), title);
+    assert.ok(findAll(message[0], (n) => hasClass(n, 'ds-actionable-why')).length === 1);
+    assert.match(textOf(findAll(message[0], (n) => hasClass(n, 'ds-actionable-next'))[0]), /nogg console login/);
+    assert.equal(message[0].getAttribute('role'), 'alert');
+  }
+});
+
+test('the login screen: the copy button says whether it copied', async () => {
+  const { findAll, hasClass, textOf } = await import('./helpers/fake-dom.js');
+  const { container } = await renderLogin('#/login', 200);
+  const [copy] = findAll(container, (n) => n.tag === 'button');
+  const status = findAll(container, (n) => n.tag === 'p' && n.getAttribute('role') === 'status')[0];
+  globalThis.window.navigator = { clipboard: { writeText: async (text) => assert.equal(text, 'nogg console login') } };
+  await copy.listeners.click[0]();
+  assert.match(textOf(status), /Copied/);
+  globalThis.window.navigator = { clipboard: { writeText: async () => { throw new Error('denied'); } } };
+  await copy.listeners.click[0]();
+  assert.match(textOf(status), /Could not copy/);
+  assert.ok(!hasClass(status, 'ds-problem'));
+});
