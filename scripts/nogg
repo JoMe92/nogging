@@ -2909,12 +2909,15 @@ NOTE_FILTER_MAX_RUN = 256
 _NOTE_LONG_RUN_RE = re.compile(r"[\w.%+\-]{" + str(NOTE_FILTER_MAX_RUN + 1) + "}")
 _NOTE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _NOTE_EMAIL_RE = re.compile(r"[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)*")
-# Not an address: a package version or dist-tag (`nogging@3.7.0`,
-# `pkg@1.2.3-rc.1`, `pkg@latest`). Only these shapes: `jane@163.com` or
-# `alice@1und1.de` is a mail domain that merely starts with a digit.
+# Not an address: a numeric package version (`nogging@3.7.0`, `pkg@1.2.3-rc.1`).
+# Only this shape: `jane@163.com` or `alice@1und1.de` is a mail domain that
+# merely starts with a digit.
 _NOTE_VERSION_RE = re.compile(
-    r"v?\d+\.\d+(?:\.\d+)?(?:-(?:alpha|beta|rc|pre|dev|next|canary)(?:[.-]?\d+)?)?"
-    r"|latest|next|beta|alpha|canary|rc", re.I)
+    r"v?\d+\.\d+(?:\.\d+)?(?:-(?:alpha|beta|rc|pre|dev|next|canary)(?:[.-]?\d+)?)?", re.I)
+# A dist-tag word (`@scope/tool@beta`) is kept only on a scoped package name; a
+# bare `ops@beta` or `jo@rc` is a mail-like address and is replaced.
+_NOTE_DIST_TAG_RE = re.compile(r"latest|next|beta|alpha|canary|rc", re.I)
+_NOTE_SCOPE_BEFORE_RE = re.compile(r"@[\w.\-]+/\Z")
 # `git@<forge>` is the public SSH user of a hosting service; on any other host
 # (`git@gitlab.internal-corp.lan`) it names a private server.
 _NOTE_PUBLIC_FORGES = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org",
@@ -2963,13 +2966,17 @@ def _note_signals():
     sys.dont_write_bytecode = True
     import session_signals
     return session_signals
-def _note_safe_address(address):
+def _note_safe_address(address, scoped=False):
     local, _, domain = address.rpartition("@")
     return (bool(_NOTE_SAFE_DOMAIN_RE.search(domain)) or bool(_NOTE_VERSION_RE.fullmatch(domain))
+            or (scoped and bool(_NOTE_DIST_TAG_RE.fullmatch(domain)))
             or local.lower() in ("noreply", "no-reply")
             or (local.lower() == "git" and domain.lower() in _NOTE_PUBLIC_FORGES))
 def _note_addresses(text):
-    return _NOTE_EMAIL_RE.sub(lambda m: m.group(0) if _note_safe_address(m.group(0)) else NOTE_PRIVATE_ADDRESS, text)
+    def one(m):
+        scoped = bool(_NOTE_SCOPE_BEFORE_RE.search(text[max(0, m.start() - 258):m.start()]))
+        return m.group(0) if _note_safe_address(m.group(0), scoped) else NOTE_PRIVATE_ADDRESS
+    return _NOTE_EMAIL_RE.sub(one, text)
 def _note_pairs(text, signals, kept):
     """Redact the value of each secret-named pair. A placeholder pair is set
     aside in `kept` behind a NUL marker, so the shared scrubber, which knows no
@@ -2981,7 +2988,7 @@ def _note_pairs(text, signals, kept):
         parts, pos = [], 0
         for m in _NOTE_PAIR_RE.finditer(line):
             prefix, name, sep, _spacing, value = m.groups()
-            if not ((sep == "=" and SECRET_NAME_RE.search(name)) or _NOTE_PAIR_NAME_RE.search(name)) \
+            if not ((sep == "=" and secret_assign_name(name)) or _NOTE_PAIR_NAME_RE.search(name)) \
                     or non_secret_name(name):
                 continue
             parts.append(line[pos:m.start()])
@@ -4625,9 +4632,42 @@ def non_secret_name(name):
 # appear inside a `-c key=value` agent config override on the recorded
 # command line. The value (quoted or bare) is scrubbed even when it is a
 # literal that never passed through the environment.
-_SECRET_ASSIGN_RE = re.compile(
-    r"([\w.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH)[\w.-]*\s*=\s*)"
-    r"(\"[^\"]*\"|'[^']*'|\S+)", re.I)
+#
+# The rule is linear in the text (TASK-SRF-002): the name is one whole run of
+# name characters, found where the run starts, and the secret-name test runs on
+# that run in code rather than as a pattern wrapped around it (the old
+# `[\w.-]*(?:TOKEN|...)[\w.-]*` backtracked cubically on `tokentoken...`). A
+# run longer than SECRET_ASSIGN_MAX_NAME is treated as secret whole: nothing that
+# long is a variable name. `scripts/lib/loop_config.py` carries a copy.
+SECRET_ASSIGN_MAX_NAME = 256
+_SECRET_PASS_SEGMENT_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:pass|pwd|passphrase)$", re.I)
+_ASSIGN_HEAD_RE = re.compile(r"(?<![\w.-])([\w.-]+)\s*=\s*")
+_ASSIGN_VALUE_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
+def secret_assign_name(name):
+    """True when `name` (one run of name characters) is a secret name: it holds
+    a SECRET_NAME_RE word, is or ends in a `pass`, `pwd` or `passphrase`
+    segment (`DB_PWD`, not `bypass`), or is over the bound."""
+    return (len(name) > SECRET_ASSIGN_MAX_NAME or bool(SECRET_NAME_RE.search(name))
+            or bool(_SECRET_PASS_SEGMENT_RE.search(name)))
+def redact_assignments(text, marker):
+    """Replace the value of every secret-named `name=value` in `text`. A value
+    that follows a name that is not secret is scanned on, so `a=--token=x` is
+    still caught."""
+    out, pos, scan = [], 0, 0
+    while True:
+        head = _ASSIGN_HEAD_RE.search(text, scan)
+        if not head:
+            break
+        scan = head.end()
+        name = head.group(1)
+        if not secret_assign_name(name) or non_secret_name(name):
+            continue
+        value = _ASSIGN_VALUE_RE.match(text, scan)
+        if value:
+            out += (text[pos:scan], marker)
+            pos = scan = value.end()
+    out.append(text[pos:])
+    return "".join(out)
 
 def scfg(key, default): return CFG.get(key, default)
 def multi_machine_enabled(): return bool(scfg("multi_machine", False))
@@ -5087,12 +5127,9 @@ def session_log_capture(log_path):
 def secret_values():
     return [v for k, v in os.environ.items()
             if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
-def _redact_assignment(m):
-    if non_secret_name(m.group(1).split("=", 1)[0]): return m.group(0)
-    return m.group(1) + "***REDACTED***"
 def redact(text):
     for v in secret_values(): text = text.replace(v, "***REDACTED***")
-    return _SECRET_ASSIGN_RE.sub(_redact_assignment, text)
+    return redact_assignments(text, "***REDACTED***")
 def redact_argv(argv): return [redact(a) for a in argv]
 def owner_identity(explicit=None):
     user = explicit or os.environ.get("SUDO_USER") or getpass.getuser()
