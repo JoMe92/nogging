@@ -1024,6 +1024,72 @@ remote. Configure that remote inside the database with
 `dolt clone <url> .nogging/state/token-usage/database`. The same rule applies:
 use a private remote that only your machines can read.
 
+### Bead notes in tracked evidence
+
+`sync` mirrors each closed, mapped Bead into the change's tracked
+`openspec/changes/<change>/execution-log.md`, which a public repository
+publishes. The Bead's note reaches that file only through the note privacy
+filter in `scripts/nogg` (`filter_note`). It needs no scanner or other tool
+beyond the CLI itself, and it replaces:
+
+- the value of this host's secret-named environment variables, wherever it
+  appears;
+- the value of a secret-named assignment or pair (`TOKEN=…`, `api_key: …`,
+  `password = "…"`), unless the value is a placeholder such as `<your-token>`,
+  `${API_KEY}` or `***REDACTED***`. A quoted value ends at its closing quote;
+  an unquoted value may be several words (`password=correct horse battery`,
+  `token: two words`), so the rest of its line is replaced too;
+- PEM private-key blocks, `Bearer …` values, credentials inside a URL and
+  known token shapes (GitHub, GitLab, npm, PyPI, Hugging Face, OpenAI-style,
+  Stripe, Slack, AWS, Google, JWT, and long mixed-case random strings);
+- mail addresses and `user@host`, written as `<private address>`, except
+  example domains (`example.com`, `.example`, `.invalid`, `.test`,
+  `localhost`), noreply addresses, `git@` on a public forge (GitHub, GitLab,
+  Bitbucket, Codeberg, Azure DevOps, sourcehut), and a package version or
+  dist-tag (`nogging@3.7.0`, `pkg@1.2.3-rc.1`, `pkg@latest`). A domain that
+  only starts with a digit (`163.com`) is still an address;
+- private network addresses, written as `<private address>`: IPv4 in
+  `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` (carrier-grade
+  NAT, Tailscale) and `169.254.0.0/16`, and IPv6 unique-local (`fc00::/7`) and
+  link-local (`fe80::`), also after a colon (`ip:10.0.0.5`,
+  `::ffff:192.168.1.9`). Loopback and public addresses stay;
+- home-directory paths (`/home/<name>`, `/var/home/<name>`, `/Users/<name>`,
+  `/root`, `C:\Users\<name>`), written as `~`. A user name may hold spaces
+  (`C:\Users\Alice Smith`), so the name runs over blanks up to the next
+  separator, colon, punctuation or drive path;
+- raw HTML: every `<` is written as `&lt;`, which the forge renders as `<`.
+  A note therefore holds no `<details>`, `<img>` or comment that hides text,
+  and cannot forge the `<!-- nogg:<id>:<closed_at> -->` event key of another
+  Bead's entry. `sync` also treats a key as present only when it stands on a
+  line of its own, so an older entry that quotes a key does not block that
+  Bead.
+
+Commit SHAs, task and Bead IDs, URLs without credentials and ordinary prose
+stay as they are, and control characters are dropped. When the filter cannot
+run, the note is over 32 KiB or holds an unbroken run of more than 256 word
+characters (a pasted blob), or its output still matches one of these rules,
+`sync` withholds the whole note. The entry then reads
+`Bead note: withheld (<reason>); it stays in Bead <id>`, and stderr names only
+the Bead and the same fixed reason. Nothing unfiltered is written to the log,
+the sync commit, the console or `sync-failure.json`, and there is no raw
+fallback. The task is still ticked and the entry keeps its event key, so a
+second sync adds nothing.
+
+The filter does not change the Bead. The full note stays in Beads, in the
+private Dolt remote described above, and `bd show <id>` reads it there.
+
+Know its limits. The filter recognises patterns, not meaning: a password
+written as ordinary words with no secret-named label, a client's name, a
+public host name or IP address, a path under any other directory, or any
+other free-text detail it has no rule for is published as written. It also
+over-replaces: the rest of a line after `token: …` or `password=…`, and the
+words after a home path up to the next separator, go even when they were
+prose. So the rule above still holds: keep personal and secret data out of
+Bead notes. It only protects entries that
+`sync` writes from now on. Existing execution logs and Git history are not
+rewritten. Before a repository goes public, its owner audits the committed
+`openspec/` history and decides how to handle what it finds.
+
 ## Safe enablement
 
 Before broader authority:

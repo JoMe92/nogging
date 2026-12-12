@@ -13,11 +13,9 @@ fail() {
 # is immutable execution evidence and is reviewed separately by the release
 # audit rather than silently rewritten by an execution task.
 public_surfaces=(README.md AGENTS.md CLAUDE.md package.json bin scripts templates docs)
-private_paths=$(
-  grep -RInE --exclude='public-tree.test.sh' --exclude-dir=source --exclude-dir=acceptance \
-    '/home/jome(/|$)|/Users/[^ /]+/' "${public_surfaces[@]}" 2>/dev/null \
-    || true
-)
+# shellcheck source=scripts/lib/public-tree-gate.sh
+source "$root/scripts/lib/public-tree-gate.sh"
+private_paths=$(public_tree_private_paths "${public_surfaces[@]}")
 test -z "$private_paths" || {
   printf '%s\n' "$private_paths" >&2
   fail "current public surface contains a maintainer-specific path"

@@ -2703,13 +2703,162 @@ def closure_event_key(issue):
     """Stable per-closure marker: `closed_at`, falling back to `updated_at`."""
     stamp = issue.get("closed_at") or issue.get("updated_at") or "closed"
     return f"<!-- nogg:{issue_id(issue)}:{stamp} -->"
+# --- Bead note privacy filter (TASK-CCW-001, GitHub #382 point 3) ----------
+# `sync` copies a closed Bead's note into a tracked execution-log.md, which a
+# public repository publishes. The note goes through this filter first. It is
+# dependency-free: `redact`'s rules (this host's secret values, secret-named
+# `name=value`, here with a bounded name), the shared `session_signals.scrub_secrets` (private
+# keys, secret-named pairs, known token shapes, URL credentials), plus private
+# mail and network addresses and home-directory paths; every `<` is escaped,
+# so a note holds no raw HTML and cannot forge a sync event key. Safe references survive: commit
+# SHAs, task and Bead IDs, example and noreply addresses, and placeholders. It
+# cannot prove the absence of arbitrary sensitive free text; see
+# docs/security-model.md "Bead notes in tracked evidence".
+NOTE_REDACTED = "***REDACTED***"
+NOTE_PRIVATE_ADDRESS = "<private address>"
+# Bounds that keep the patterns linear enough: the secret-name rules cost about
+# (note length x longest unbroken run), so a larger note or a longer run of word
+# characters (a pasted blob, itself suspect) is withheld rather than scanned.
+NOTE_FILTER_MAX_CHARS = 32 * 1024
+NOTE_FILTER_MAX_RUN = 256
+_NOTE_LONG_RUN_RE = re.compile(r"[\w.%+\-]{" + str(NOTE_FILTER_MAX_RUN + 1) + "}")
+_NOTE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_NOTE_EMAIL_RE = re.compile(r"[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)*")
+# Not an address: a package version or dist-tag (`nogging@3.7.0`,
+# `pkg@1.2.3-rc.1`, `pkg@latest`). Only these shapes: `jane@163.com` or
+# `alice@1und1.de` is a mail domain that merely starts with a digit.
+_NOTE_VERSION_RE = re.compile(
+    r"v?\d+\.\d+(?:\.\d+)?(?:-(?:alpha|beta|rc|pre|dev|next|canary)(?:[.-]?\d+)?)?"
+    r"|latest|next|beta|alpha|canary|rc", re.I)
+# `git@<forge>` is the public SSH user of a hosting service; on any other host
+# (`git@gitlab.internal-corp.lan`) it names a private server.
+_NOTE_PUBLIC_FORGES = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org",
+                                 "ssh.dev.azure.com", "vs-ssh.visualstudio.com", "git.sr.ht"})
+# A home directory's user name may hold spaces (`C:\Users\Alice Smith`), so
+# the name runs over blanks to the next separator, colon (never part of a user
+# name on either system), punctuation or drive path. The Windows
+# form goes first, so a Unix path cannot swallow its drive letter.
+_NOTE_HOME_NAME = r"(?!<)[^\s/\\:'\"`<>,;()]+(?:[ \t]+(?![A-Za-z]:[\\/])[^\s/\\:'\"`<>,;()]+)*"
+_NOTE_WINDOWS_HOME_RE = re.compile(r"(?<![\w.~-])(?i:[a-z]:[\\/]{1,2}Users[\\/]{1,2})" + _NOTE_HOME_NAME)
+_NOTE_HOME_RE = re.compile(
+    r"(?<![\w.~-])(?:/(?:var/home|home|Users)/" + _NOTE_HOME_NAME + r"|/root(?![\w.-]))")
+# Private-network addresses: RFC 1918, carrier-grade NAT (Tailscale), IPv4
+# link-local, IPv6 unique-local and link-local, also after a colon (`ip:10.0.0.5`,
+# `::ffff:192.168.1.9`). Loopback stays.
+_NOTE_IP_RE = re.compile(
+    r"(?<![\w.])(?:10(?:\.\d{1,3}){3}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2}"
+    r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2})(?!\w|\.\d)"
+    r"|(?<![\w.])(?:f[cd][0-9a-f]{2}|fe80)(?::[0-9a-f]{0,4}){2,7}(?![\w:])", re.I)
+_NOTE_SAFE_DOMAIN_RE = re.compile(
+    r"(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost)$|(?:^|[.-])no-?reply(?:[.-]|$)", re.I)
+# A `name<sep>value` pair. The name is a whole run of name characters,
+# anchored where the run starts so the match stays linear in the note's
+# length (`redact`'s unbounded `[\w.-]*` backtracks cubically on a run such as
+# `tokentoken...`, which a note may hold and a command line may not). Runs are
+# at most NOTE_FILTER_MAX_RUN long, so every name fits.
+_NOTE_PAIR_RE = re.compile(
+    r"""(?<![\w.-])(["']?([\w.-]{1,""" + str(NOTE_FILTER_MAX_RUN) + r"""})["']?[ \t]*([:=])([ \t]*))"""
+    r"""((?i:basic|bearer|token)[ \t]+\S+|"[^"\n]*"|'[^'\n]*'|\S+)""")
+# Secret names: `redact`'s SECRET_NAME_RE for `name=value`, the shared
+# session_signals pair names for `name: value` as well.
+_NOTE_PAIR_NAME_RE = re.compile(
+    r"token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|authorization", re.I)
+# A value that is only a placeholder (`TOKEN=<your-token>`, `api_key:
+# ${API_KEY}`, `password=***REDACTED***`) is documentation and stays.
+_NOTE_PLACEHOLDER_RE = re.compile(
+    r"""["']?(?:<[a-z][a-z0-9 _.-]{0,40}>|\$\{?[A-Z_][A-Z0-9_]{0,63}\}?|\*{3}REDACTED\*{3}|<private address>"""
+    r"""|\.\.\.|…|x{3,}|X{3,})["']?[,.;)]?""")
+class NotePrivacyError(Exception):
+    """The note filter could not run or could not prove its output clean. The
+    message is a fixed, safe reason: it never carries any note text."""
+def _note_signals():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    import session_signals
+    return session_signals
+def _note_safe_address(address):
+    local, _, domain = address.rpartition("@")
+    return (bool(_NOTE_SAFE_DOMAIN_RE.search(domain)) or bool(_NOTE_VERSION_RE.fullmatch(domain))
+            or local.lower() in ("noreply", "no-reply")
+            or (local.lower() == "git" and domain.lower() in _NOTE_PUBLIC_FORGES))
+def _note_addresses(text):
+    return _NOTE_EMAIL_RE.sub(lambda m: m.group(0) if _note_safe_address(m.group(0)) else NOTE_PRIVATE_ADDRESS, text)
+def _note_pairs(text, signals, kept):
+    """Redact the value of each secret-named pair. A placeholder pair is set
+    aside in `kept` behind a NUL marker, so the shared scrubber, which knows no
+    placeholders, leaves it alone. An unquoted value may be several words
+    (`password=correct horse battery`, `token: a b`), so the rest of its line
+    goes with it; a quoted value ends at its closing quote."""
+    lines = []
+    for line in text.split("\n"):
+        parts, pos = [], 0
+        for m in _NOTE_PAIR_RE.finditer(line):
+            prefix, name, sep, _spacing, value = m.groups()
+            if not ((sep == "=" and SECRET_NAME_RE.search(name)) or _NOTE_PAIR_NAME_RE.search(name)) \
+                    or non_secret_name(name):
+                continue
+            parts.append(line[pos:m.start()])
+            pos = m.end()
+            if _NOTE_PLACEHOLDER_RE.fullmatch(value) and signals.scrub_secrets(value) == value:
+                kept.append(m.group(0))
+                parts.append(f"\x00{len(kept) - 1}\x00")
+                continue
+            parts.append(m.group(0)[:m.start(5) - m.start()] + NOTE_REDACTED)
+            if value[0] not in "\"'":
+                pos = len(line)
+                break
+        parts.append(line[pos:])
+        lines.append("".join(parts))
+    return "\n".join(lines)
+def _note_scrub(text, signals):
+    """One pass of every rule over control-free text."""
+    for value in secret_values():  # `redact`'s first half: this host's values
+        text = text.replace(value, NOTE_REDACTED)
+    kept = []
+    text = signals.scrub_secrets(_note_pairs(text, signals, kept))
+    text = _NOTE_HOME_RE.sub("~", _NOTE_WINDOWS_HOME_RE.sub("~", _note_addresses(text)))
+    text = _NOTE_IP_RE.sub(NOTE_PRIVATE_ADDRESS, text)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
+def filter_note(text):
+    """Return `text` with sensitive values replaced, or raise NotePrivacyError.
+
+    Fails closed: an unavailable scrubber, an oversized note or unbroken run, an
+    internal error or output that still matches a rule withholds the whole note."""
+    if not isinstance(text, str):
+        raise NotePrivacyError("note is not text")
+    if len(text) > NOTE_FILTER_MAX_CHARS:
+        raise NotePrivacyError("note exceeds the filter limit")
+    if _NOTE_LONG_RUN_RE.search(text):
+        raise NotePrivacyError("note has an unbroken run over the filter limit")
+    try:
+        signals = _note_signals()
+        clean = _NOTE_CONTROL_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+        clean = _note_scrub(clean, signals)
+        # Verified when a second pass changes nothing: what is left matches no rule.
+        unsafe = _note_scrub(clean, signals) != clean
+    except NotePrivacyError:
+        raise
+    except Exception:  # never echo the note: the reason stays fixed
+        raise NotePrivacyError("privacy filter unavailable") from None
+    if unsafe:
+        raise NotePrivacyError("redaction could not be verified")
+    # The evidence is Markdown that the forge renders: escape every `<` so a
+    # note holds no raw HTML (`<details>`, `<img>`, a comment that hides text)
+    # and cannot forge another Bead's `<!-- nogg:... -->` event key. It renders
+    # as the same `<`. Escaping after verification adds no value a rule matches.
+    return clean.replace("<", "&lt;")
 def execution_log_entry(issue, task):
     """Render one enriched execution-log entry for a closed mapped Bead.
 
     Carries the Bead ID, the closure timestamp (`closed_at`, falling back to
     `updated_at`), determinable implementation commit references, and the Bead's
-    human-readable note preserved verbatim as an indented block. The entry is
-    written even when no commit reference is found; absence is stated.
+    human-readable note as an indented block, passed through `filter_note`
+    first. The entry is written even when no commit reference is found; absence
+    is stated. A note the filter cannot clear is withheld whole: the entry and a
+    stderr line name only the Bead and a fixed reason, never the note, which
+    stays unchanged in Beads.
     """
     bid = issue_id(issue)
     closed_at = issue.get("closed_at") or issue.get("updated_at") or "unknown"
@@ -2720,8 +2869,15 @@ def execution_log_entry(issue, task):
                  else "  - implementation commits: none found")
     note = (issue.get("notes") or "").strip()
     if note:
-        lines.append("  - Bead note:")
-        lines.extend("    " + ln for ln in note.splitlines())
+        try:
+            safe = filter_note(note)
+        except NotePrivacyError as exc:
+            shown = re.sub(r"[^\w.-]", "", str(bid))
+            print(f"sync: withheld the note of {shown}: {exc}", file=sys.stderr)
+            lines.append(f"  - Bead note: withheld ({exc}); it stays in Bead {shown}")
+        else:
+            lines.append("  - Bead note:")
+            lines.extend("    " + ln for ln in safe.splitlines())
     else:
         lines.append("  - Bead note: (none recorded)")
     return "\n".join(lines) + "\n"
@@ -3887,7 +4043,8 @@ def sync(on_request=False):
             log.parent.mkdir(parents=True, exist_ok=True)
             key = closure_event_key(issue)
             current = log.read_text() if log.exists() else "# Execution log\n"
-            if key not in current:
+            # A whole line, never a substring: older evidence may quote a key.
+            if key not in current.splitlines():
                 log.write_text(current + "\n" + execution_log_entry(issue, task))
                 changed.append(log)
             f = tasks[task]["file"]
