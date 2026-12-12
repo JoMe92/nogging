@@ -5,6 +5,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_watch_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_detail_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_capabilities_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_roadmap_plan_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_evidence_test.py"
@@ -151,6 +152,57 @@ PY
   python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["models"] == {} and d["routing_file"]["status"] == "invalid", d' "$(routing)"
 )
 echo "ok   - nogg api routing: absent, present and invalid routing files, missing model table"
+
+# `nogg api capabilities` in a temporary repository: every agent's version-2 answer under the
+# default profile, valid against its schema; a broken profile is that agent's error, exit 0.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/ccaps.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/.pi/extensions"
+  cp "$here/nogg" "$here/nogg_usage.py" "$here/openspec-sandbox" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  cp -r "$here/../.nogging/launch-profiles" "$here/../.nogging/launch-prompts" "$work/.nogging/"
+  cp "$here/../.pi/extensions/nogging-guard.ts" "$work/.pi/extensions/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work/.nogging/config.json" <<'CFG'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+for key in ("session_launch_profile", "session_launch_prompt", "session_agent"):
+    cfg.pop(key, None)
+json.dump(cfg, open(sys.argv[1], "w"))
+CFG
+  git init -q "$work"
+  printf 'sandbox = "workspace-write"\n' >"$work/.nogging/launch-profiles/restricted.codex.toml"
+  before="$(cd "$work" && git status --porcelain --untracked-files=all | sort)"
+  out="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api capabilities)"
+  python3 - "$out" "$here" <<'CHECK'
+import importlib.util, json, sys
+from pathlib import Path
+here = Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location("helpers", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec); spec.loader.exec_module(helpers)
+doc = json.loads(sys.argv[1])
+schema = json.loads((here.parent / "schemas/console-api/v1/capabilities.schema.json").read_text())
+assert helpers.validate_subset(doc, schema, schema), doc
+agents = {entry["agent"]: entry for entry in doc["data"]["agents"]}
+assert list(agents) == ["claude", "codex", "pi", "antigravity"], list(agents)
+assert doc["data"]["default_agent"] == "claude"
+pi, claude, codex = agents["pi"], agents["claude"], agents["codex"]
+assert pi["profile"] == "restricted" and pi["capabilities"]["push"]["enforced_by"] == "guard", pi
+assert (pi["capabilities"]["isolation"]["answer"], pi["capabilities"]["isolation"]["enforced_by"]) == ("no", "none")
+assert claude["capabilities"]["isolation"]["answer"] == "no" and claude["profile"] == "restricted", claude
+assert codex["capabilities"] is None and "missing key" in codex["error"], codex
+assert "/tmp/ccaps." not in codex["error"] and ".nogging/launch-profiles/restricted.codex.toml" in codex["error"], codex
+CHECK
+  [[ "$(cd "$work" && git status --porcelain --untracked-files=all | sort)" == "$before" ]]
+)
+echo "ok   - nogg api capabilities: every agent, schema, a broken profile is that agent's error, nothing written"
 
 # `nogg api caller` on the real ancestry path: a session record whose PID and start time are
 # this test's own wrapper shell, and `nogg api caller` started as its child. The orchestrator

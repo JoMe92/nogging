@@ -251,6 +251,18 @@ defaults:
       nav_order: 14
       description: The Nogging Console - a read-only Cockpit of what needs you and how the system is doing, every agent in this repository live, and every Bead as a ticket on a Board and Roadmap that hands work to planners and Leads, behind a login, reading Nogging only through nogg api.
   - scope:
+      path: "agent-capabilities.md"
+    values:
+      parent: Guides
+      nav_order: 16
+      description: What a supervised Lead of Claude Code, Codex, Pi or Antigravity may do, which control enforces each answer, and where OS isolation exists - reported, never enforced.
+  - scope:
+      path: "pi-primary.md"
+    values:
+      parent: Guides
+      nav_order: 17
+      description: Make Pi the preferred runtime for Lead and specialist work beside Claude Code and Codex, what differs per runtime, and why Pi runs without OS isolation.
+  - scope:
       path: "pi-extensions.md"
     values:
       parent: Guides

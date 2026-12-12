@@ -279,6 +279,15 @@ The **Loops** group lists the loop definitions (`nogg loop list`) with their sta
 and next run, not sessions; a session a loop started is listed under it like any other. The definitions
 come from `nogg api loops`, which the Console reads at most once a minute for all browsers.
 
+**What each agent may do** closes the page: one card per agent (Claude Code, Codex, Pi, Antigravity)
+for a Lead under the default profile, from `nogg api capabilities` (see
+[console-api](console-api.md#capabilities)), which the Console reads at most once a minute for all
+browsers. A card says the isolation answer in words ("Pi runs without OS isolation; its limits come
+from the guard and the launcher", "Codex runs inside an OS boundary, enforced by the OS sandbox") and
+lists the answers that are not `yes`, each with the control that enforces it ("Push: no, enforced by
+the guard"). An agent whose answer cannot be derived says why. Missing isolation is reported there,
+never enforced: no launch is refused for it.
+
 The state and note are a hint taken from the screen or the session's events, not a promise; act on
 artefacts, not on them.
 
