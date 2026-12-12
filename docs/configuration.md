@@ -48,6 +48,7 @@ behind them.
 | --- | --- | --- | --- |
 | `session_agent` | string | `claude` | Agent a launch uses when you pass no `--agent`. |
 | `pi_extensions` | array of strings | `[]` | Names of the optional Nogging Pi extensions under `.pi/nogging/extensions/` that every `session launch --agent pi` loads, after the guard and in this order, for example `["glm-usage"]`. A name must be kebab-case, unique and have an `index.ts` in the launch working directory; otherwise the launch refuses before any side effect, naming the key and the value, and `validate` and `doctor` report a FAIL. The session record stores the loaded names and the launch output prints `pi-extensions=<names>`. An empty or absent list changes nothing, and other agents ignore the key. `init` scaffolds `[]` and `update` keeps your value. See [Pi extensions](pi-extensions.md) and [Using Nogging with Pi](using-with-pi.md). |
+| `pi_specialists.timeout_seconds` | integer | `1800` | Wall time in seconds of one in-process Pi specialist, a child Pi process the `specialist` tool of `.pi/extensions/nogging-specialists.ts` runs. When it runs out, the child's process group gets SIGTERM, then SIGKILL after 5 seconds, and the tool reports the timeout with the child's usage so far. A whole number from 1 to 86400; any other value, or none, means 1800. The extension reads the key from the configuration of the checkout that launched the session. Other agents ignore it. See [Using Nogging with Pi](using-with-pi.md#specialists). |
 | `session_backend` | string | `tmux` | Terminal backend for launches without `--backend`: `tmux` or `herdr` (experimental). The `--backend` flag wins over this key. See [Using Nogging with herdr](using-with-herdr.md). |
 | `agent_routing_file` | path | `.nogging/agent-routing.json` | Repository-relative location of the agent routing file, resolved against the main checkout so every linked worktree reads the same file. See [the block below](#agent_routing_file). |
 | `session_tmux_command` | string | `tmux` | Executable used for the tmux backend. |
@@ -271,17 +272,35 @@ orchestrator picks up a new value at its next `orchestrator restart`.
 ### `tier_overrides`
 
 Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with tier
-`routine`, `standard` or `complex` and agent `claude` or `codex`. `model`, `effort` or
+`routine`, `standard` or `complex` and agent `claude`, `codex` or `pi`. `model`, `effort` or
 both are accepted, at least one; Antigravity carries its effort in the model name and is
-not overridden. A model is 1 to 120 characters: a letter or digit, then only letters,
+not overridden. A Pi `effort` is one of Pi's thinking levels (`off`, `minimal`, `low`,
+`medium`, `high`, `xhigh`, `max`), and a Pi `model` or `effort` keeps the tier's provider. A model is 1 to 120 characters: a letter or digit, then only letters,
 digits and `. _ : / @ + -`. An override never changes the model-selection table. A malformed block is
 rejected by name.
 
+A Pi entry also takes two provider keys (see [Pi providers](model-selection.md#pi-providers)):
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `providers` | array of Pi provider IDs | The order a `--tier` launch tries: with two or more, the first whose credential `pi auth check` reports ready is used; one is used without a check. Each ID once. |
+| `rows` | object | `rows.<provider>` is `{"model": "<name>", "effort": "<level>"}`, both required: it adds a row for any provider ID Pi knows or replaces the table's row for it. |
+
+Every listed provider needs a row (the table's or `rows`), and a plain Pi `model` is refused beside
+two or more providers; `models check`, `validate` and a tier launch refuse either before any side
+effect. A Pi `effort` applies to whichever row a launch uses.
+
 ```json
-"tier_overrides": {"complex": {"codex": {"model": "gpt-6.1-sol", "effort": "medium"}}}
+"tier_overrides": {"complex": {"codex": {"model": "gpt-6.1-sol", "effort": "medium"},
+                               "pi": {"providers": ["anthropic", "zai"],
+                                      "rows": {"anthropic": {"model": "claude-opus-5-5", "effort": "high"}}}},
+                   "standard": {"pi": {"effort": "high"}}}
 ```
 
-See [Model selection](model-selection.md).
+A launch profile sets a default effort the tier and `--effort` override: `effort` in a
+Claude profile, `model_reasoning_effort` in a `.codex.toml`, `thinking` in a `.pi.toml`.
+Each key belongs to its agent; another agent's profile refuses it. See
+[Model selection](model-selection.md).
 
 ### `multi_machine`
 
@@ -392,6 +411,38 @@ the deny rules of `run-quiet`. Four placeholders expand: `{files}` and
 that key keeps its default; an unknown key is a WARN too. Neither ever fails a
 command. See [Test control](test-control.md).
 
+#### Host-local heavy-test capacity
+
+One host can run fewer or more heavy tests than the tracked `testing` block says, without
+changing a tracked file. Put the two capacity keys in an untracked file in the canonical
+checkout's private state area:
+
+```json
+// <main checkout>/.nogging/state/testing/host-capacity.json
+{"max_parallel_heavy": 1, "slot_wait_seconds": 900}
+```
+
+- **Only those two keys**, with the bounds above (`max_parallel_heavy` at least 1,
+  `slot_wait_seconds` at least 0). A command, stage, path, credential, policy or agent limit is
+  never read from it: that key is ignored and `doctor` names it in a WARN.
+- **Precedence**: a valid key in the file, then `testing` in `.nogging/config.json`, then the
+  built-in default. A key that is out of bounds is ignored alone, so the tracked value stays.
+- **Safety**: the file must be a regular file you own, not writable by group or others, under
+  4 KiB; otherwise it is ignored whole with a WARN (a symbolic link is never followed).
+- **Every checkout shares it**: linked worktrees read the canonical checkout's file, and the
+  slot pool stays the one fixed, host-wide set of slots (`/tmp/nogg-test-slots-<uid>/`). Two
+  repositories on one host share both.
+- **Where it shows**: `doctor` prints `test capacity: max_parallel_heavy=… (host-local file |
+  tracked config | built-in default), …`, and a run that waits for a slot, or gives up,
+  prints the same line. `doctor`, `nogg test`, `nogg test nightly` and `nogg run-quiet` read the
+  file through one function, so they cannot disagree.
+- **Another machine** has its own file; inspect it there with `./scripts/nogg doctor`. Remove
+  the file to return to the tracked values.
+- **Managed services** (the nightly timer, a Console or tmux/herdr session) read the file from
+  disk each run, so they need no environment variable; the state directory resolves from the
+  checkout the service runs in, not from the shell that started it. A change applies to the
+  next run, never to one already holding a slot.
+
 `doctor` reads `ci` to check that CI really runs tests: it looks, through `gh`, for
 a job on `ci.branch` or a pull request whose name matches `ci.job_pattern` within
 `ci.max_age_days`, caches the answer for `ci.cache_seconds`, and prints a WARN when CI
@@ -432,8 +483,8 @@ The file carries `schema_version: 1` and a `roles` object whose keys are
 An entry has a required `agent` (`claude`, `codex`, `pi` or `antigravity`;
 `agy` is an alias) and may have `backend` (`tmux` or `herdr`), `tiers` (a
 non-empty subset of `routine`, `standard`, `complex`), `models` (keyed by
-tier, each `{model, effort}`, with `effort` allowed only for `claude` and
-`codex`), `allow` (a non-empty list of `{model, efforts, note}`), `on_unknown`
+tier, each `{model, effort}`, with `effort` allowed only for `claude`,
+`codex` and `pi`, a Pi effort being a thinking level), `allow` (a non-empty list of `{model, efforts, note}`), `on_unknown`
 (`warn` or `deny`) and `note` (one line of at most 200 characters). Every
 `models` selection must satisfy the entry's own `allow` list. An
 `orchestrator` role, an empty list, two entries of one role with the same

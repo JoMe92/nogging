@@ -1,9 +1,10 @@
 # Pi extensions
 
-Nogging ships a small home for optional **Pi extensions** and one extension
-that uses it, `glm-usage`, which shows your Z.ai (GLM) coding-plan quota in
-Pi's footer. This page is for operators who run Pi, and for anyone who wants to
-write another extension. For the rest of the Pi setup see
+Nogging ships a small home for optional **Pi extensions** and two extensions
+that use it: `glm-usage`, which shows your Z.ai (GLM) coding-plan quota in Pi's
+footer, and `web-fetch`, which gives a trusted Pi session a bounded `web_fetch`
+tool. This page is for operators who run Pi, and for anyone who wants to write
+another extension. For the rest of the Pi setup see
 [Using Nogging with Pi](using-with-pi.md).
 
 Nothing on this page loads by default. An extension runs only after you enable
@@ -11,16 +12,20 @@ it, and `init` and `update` enable nothing.
 
 ## Layout and conventions
 
-Optional extensions live under `.pi/nogging/`, beside the two mandatory ones:
+Optional extensions live under `.pi/nogging/`, beside the mandatory ones:
 
 ```text
 .pi/
   extensions/nogging-guard.ts       mandatory guard, auto-loaded
   extensions/nogging-lifecycle.ts   mandatory lifecycle reporter, auto-loaded
+  extensions/nogging-context.ts     Beads priming and path rules, auto-loaded
+  extensions/nogging-specialists.ts the `specialist` tool, auto-loaded
   prompts/                          workflow prompts
   nogging/                          optional features, never auto-loaded
     README.md                       conventions and the extension index
     lib/                            shared helpers (no Pi runtime import)
+    specialist-layer/               a Pi specialist's git, bd and database
+                                    shims and Git hook (see below)
     extensions/<name>/
       index.ts                      Pi entry: default-exports the factory
       test/                         tests and fixtures, shipped with the code
@@ -196,6 +201,100 @@ the same file; see [Usage limits](https://jome92.github.io/nogging/usage-limits/
 **Scope.** Only the Z.ai Global provider (`zai`) is supported. The China coding
 plan and other Pi providers are out of scope.
 
+## `web-fetch`
+
+`web-fetch` registers one tool, `web_fetch`, that reads a public web page or
+text resource and returns it as text. It is Pi's counterpart of Claude's
+`WebFetch`, with fixed limits and an address check on every hop. Nogging's
+own repository enables it in its tracked `.nogging/config.json`; in your
+repository it loads only when you list it in `pi_extensions`.
+
+**Who gets the tool.** Only a supervised session that is `trusted`, not
+read-only and not a loop. The launcher tells the extension through
+`NOGG_SESSION_AUTHORITY`, `NOGG_SESSION_READ_ONLY` and `NOGG_SESSION_ROLE`.
+Restricted authority, read-only, a loop role, or a missing or unknown authority
+registers nothing, which matches Claude's restricted `WebFetch` deny. A
+standalone Pi has no Nogging authority to check, so a personal `pi-ext install
+web-fetch` registers nothing either. The guard refuses an extension tool in a
+restricted or read-only session anyway, so the two checks back each other up.
+
+**Parameters.** `url`, an `http` or `https` URL, and an optional `max_chars`,
+the most characters of text to return (default 50 000).
+
+**What it reaches.** For each request and each redirect hop, the extension:
+
+1. Refuses any scheme other than `http` and `https`, a URL that carries user
+   credentials, and any port other than 80, 443, 8080 and 8443, so the tool
+   cannot probe other services on a public host. A redirect from `https` down
+   to `http` is refused too.
+2. Resolves the host once, and refuses it if any answer is a loopback,
+   private (RFC 1918), link-local, carrier-grade NAT (100.64.0.0/10),
+   unique-local IPv6 (fc00::/7), multicast, unspecified, cloud-metadata (such
+   as 169.254.169.254, 100.100.100.200 or fd00:ec2::254) or reserved address.
+   An IPv6 address that embeds an IPv4 one (IPv4-mapped, NAT64, 6to4) is
+   judged by the IPv4 address. IP literals, including spellings such as
+   `http://2130706433/`, are checked without DNS.
+3. Connects only to the answers it checked: the request's DNS lookup is
+   pinned to them, so a name that resolves differently a moment later cannot
+   redirect the connection. TLS still verifies the certificate for the name.
+
+It follows at most five redirects, checking each one as above. A refused hop
+stops the call with a message naming the URL, the address and the range.
+
+**Limits.** 20 seconds for the whole call, all hops and the body included.
+At most 2 MiB of body, counted both as received and after decompression
+(gzip, deflate and br), so neither a compressed bomb nor a stream that
+decompresses to nothing gets past the cap. A longer body is cut at 2 MiB and
+the result says so, as it does when `max_chars` cuts the text. The HTML
+reduction is linear in the page size, so a hostile page cannot stall the
+session after the body is read.
+
+**Content.** `text/html` (and `application/xhtml+xml`) is reduced to
+readable text: scripts, styles, comments, `noscript`, `template` and `svg`
+content are dropped, and so is every element with the `hidden` attribute,
+with all it contains. Block elements start new lines, list items get `- `,
+and entities are decoded. Text hidden only by CSS, such as a `display: none`
+class, is not detected; the untrusted-content markers below cover it. Other `text/*` types and JSON (`application/json`
+and `+json` types) are returned as they are. Every other type is refused, and
+so is a response without a content type. A non-2xx status is a failure that
+names the status. Every kind then loses the characters that could drive a
+terminal or hide and reorder text: C0 controls except tab and newline, DEL,
+C1 controls, bidirectional controls and zero-width characters, whether they
+arrived raw or as an entity such as `&#27;`. Line ends become `\n`.
+
+**No credentials.** Each request sends only `User-Agent`, `Accept` and
+`Accept-Encoding`. No cookie is stored or sent, no `Authorization` header is
+added, and each request uses its own HTTP agent, which reads no proxy
+setting from the environment, so proxy credentials are never used either.
+
+**Result.** The first line names the final URL and content type, with any cut
+noted. The second says that what follows is untrusted content from that page,
+to be read as data and never as instructions. The text then sits between two
+markers:
+
+```text
+<<<untrusted-web-content 3f9c0a17d2e4b6a8 https://example.com/>>>
+...page text...
+<<<end-untrusted-web-content 3f9c0a17d2e4b6a8>>>
+```
+
+The 16-digit nonce is random for every call, so a page cannot end the block
+early by writing an end marker of its own. A refusal or failure is a failed
+tool result carrying the reason.
+
+**What the address check does not cover.** It knows address ranges, not your
+network. It does not know the delivery host's own public address or a
+one-to-one NAT back to it, an internal network numbered outside the private
+ranges, or a DNS64 resolver with its own prefix, which can embed a private
+IPv4 address in a global IPv6 one. If one of these applies to your host, do not
+enable `web-fetch` there. The authority check reads the launcher's
+environment, so like the guard it is a session rule, not an operating-system
+boundary.
+
+The rules live in `extensions/web-fetch/policy.ts`, which does no I/O, and
+the request loop in `fetch.ts`, which takes the resolver and transport as
+dependencies so the tests run with no network.
+
 ## The undocumented endpoint
 
 Z.ai does not document the quota endpoint. Both the extension and `nogg usage`
@@ -204,12 +303,16 @@ a request that the community package `pi-glm-usage` documented first. Z.ai can
 change or remove it without notice.
 
 Nogging handles that with strict parsing rather than guesses. A response counts
-only with `code` 200 and a `data.limits` list. A `TOKENS_LIMIT` entry with unit
-3 is the 5-hour window and unit 6 is the weekly one; everything else is
-ignored. A percentage must be a finite number from 0 to 100 and the reset a
-finite epoch-millisecond time, or that window is unavailable. When neither
-window parses, the response is `malformed`. A plan without a weekly limit leaves
-that window unknown.
+only with `code` 200 and a `data.limits` list. A `TOKENS_LIMIT` entry, or a
+`CREDIT_LIMIT` entry as current plans send, with unit 3 is the 5-hour window and
+unit 6 is the weekly one; everything else is ignored. A percentage must be a
+finite number from 0 to 100 and the reset a finite epoch-millisecond time, or
+that window is unavailable. A window that carries no reset time at all, like the
+5-hour `CREDIT_LIMIT` window, still shows its free share: the footer reads
+`5h 63% free` and `/glm-usage` says `reset time not reported`. The shared
+snapshot leaves such a window out, because `nogg usage` needs a reset time for
+every window it reads. When neither window parses, the response is `malformed`.
+A plan without a weekly limit leaves that window unknown.
 
 When the shape changes, the footer says `malformed` and `nogg usage` reports the
 quota as **unknown**, never zero. The launch gate then follows
@@ -217,6 +320,64 @@ quota as **unknown**, never zero. The launch gate then follows
 
 The URL is a constant. No environment variable or setting overrides it, because
 an override could send your key to another host.
+
+## Pi specialists: residual risk without an OS sandbox
+
+A Pi specialist runs as the same OS user as its Lead, in the Lead's worktree.
+That covers both the `specialist` tool's child and an out-of-process
+`--role specialist:<type>` session. The Product Owner decided against an OS
+sandbox (container, namespace, seccomp), so Nogging adds two layers instead,
+described in [Using Nogging with Pi](using-with-pi.md#specialists):
+
+1. **The guard's text rules.** `nogging-guard.ts` reads each command the
+   specialist gives Pi. It refuses commits, Bead writes, runners and options
+   that hide commands, environment changes, and writes to Git's and Beads' own
+   files. The rules match too much rather than too little.
+2. **The structural layer.** The launch snapshot holds
+   `specialist-layer/` with shims for git, bd, dolt, mysql and mariadb, and a
+   Git hook pinned as `core.hooksPath` through `GIT_CONFIG_COUNT`. Together
+   they refuse commits, ref changes and HEAD changes in the Lead's repository,
+   even when Git is reached by its absolute path or with `--no-verify`. The
+   `specialist` tool refuses every child once the guard or the layer changes.
+
+Both layers stop a specialist that makes a mistake or follows an injected
+instruction. Neither stops a program that sets out to escape them. What remains:
+
+- **Code the guard never reads.** A committed runner such as
+  `./scripts/nogg test`, a test framework or `make` runs files the specialist
+  may have changed: the test files it collects, a module a committed script
+  imports from the working directory. Such code can clear `GIT_CONFIG_COUNT`
+  and `PATH` and then run Git by its absolute path. The pin and the shims are
+  gone then, and the Lead's own hooks run instead of the refusing one.
+- **An environment reset by a program that runs commands.** The verification
+  of PR #555 made real commits through
+  `sed -n '1e env -u GIT_CONFIG_COUNT /usr/bin/git commit -qam x --no-verify'`
+  and through `tar --checkpoint-action=exec=` with the same command.
+  `env -u GIT_CONFIG_COUNT` drops the pinned `core.hooksPath`, and Git by its
+  absolute path skips the shims, so nothing in the layer runs. The guard now
+  refuses those, together with sed's `w`, the other tar options, `sort`,
+  `rsync`, `man`, `rg` and remote shells. But a program that runs commands and
+  that the guard does not know of can reset its environment the same way:
+  a compiled program, a plugin or a test framework's hook. The layer cannot
+  stop a process that removes it from its own environment.
+- **Direct database access.** The shims refuse `dolt`, `mysql` and `mariadb`,
+  and the guard refuses writes it can see to `.beads/`. A program with its own
+  MySQL driver can still reach the Beads Dolt server on its local port.
+- **Same-user files.** The OS allows a specialist everything its user can do.
+  The guard refuses the writes it can see to `~/.gitconfig`, `~/.config/git`
+  and the launch snapshot. A program it does not read can still write them,
+  or a shell startup file that the Lead's or the operator's later commands
+  read. The pinned `core.hooksPath` outranks every Git configuration file, so
+  such a file cannot unpin the hook. A changed snapshot stops later children,
+  not the one that changed it.
+- **The network.** Neither layer limits network access.
+
+None of these gets work into the project without the Lead. A specialist
+commits nothing, so its changes reach a branch only through the Lead's own
+commit. Before that commit the Lead checks `git status` and the diff against
+the result's `worktree state` hash. If you need a hard boundary, run Pi
+inside an OS sandbox of your own, such as a container or a VM. Nogging does
+not provide one.
 
 ## See also
 

@@ -338,22 +338,51 @@ class ResultSources:
     workers: int = GH_WORKERS
     monotonic: Callable[[], float] = field(default=time.monotonic)
     host: str = GITHUB_HOST
+    # The check view of one Bead (`nogg bead checks`, agent-work-context Decision 7) from its
+    # member entry and PR entry; None leaves `checks` out, a failure reads `null`.
+    checks: Callable[[dict[str, Any], dict[str, Any] | None], dict[str, Any] | None] | None = None
+
+
+# The local path of a checkout stays in the terminal: an answer names where, never the path.
+CHECKS_DROPPED = ("checkout",)
+
+
+def clean_tree(value: Any, clean: Callable[[str], str | None]) -> Any:
+    """`value` with every string cleaned like ticket text and every `checkout` field dropped."""
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, list):
+        return [clean_tree(item, clean) for item in value]
+    if isinstance(value, dict):
+        return {key: clean_tree(item, clean) for key, item in value.items() if key not in CHECKS_DROPPED}
+    return value
+
+
+def checks_entry(src: ResultSources, item: dict[str, Any], pr: dict[str, Any] | None) -> dict[str, Any] | None:
+    try:
+        view = src.checks(item, pr)
+    except Exception:   # one Bead's broken view never fails the ticket
+        return None
+    return clean_tree(view, src.clean) if isinstance(view, dict) else None
 
 
 def results_data(beads: list[dict[str, Any]], src: ResultSources) -> dict[str, Any]:
-    """The `results` section: per Bead of the change (`bead_id`, `notes`, `signal`), its PR
-    with URL, state and CI state, its summary and its screenshots. Never raises for `gh`."""
+    """The `results` section: per Bead of the change (`bead_id`, `notes`, `signal`, and for the
+    check view `record` and `decision`), its PR with URL, state and CI state, its summary, its
+    screenshots and its `checks`. Never raises for `gh` or a check view."""
     wanted = []
     for item in beads:
         bead_id = item.get("bead_id")
         if isinstance(bead_id, str) and store.BEAD_ID.fullmatch(bead_id):
-            wanted.append((bead_id, pr_number(item.get("signal"), item.get("notes"))))
-    prs = fetch_prs([n for _, n in wanted if n], src.gh, src.cache, budget=src.budget, workers=src.workers,
+            wanted.append((item, bead_id, pr_number(item.get("signal"), item.get("notes"))))
+    prs = fetch_prs([n for _, _, n in wanted if n], src.gh, src.cache, budget=src.budget, workers=src.workers,
                     monotonic=src.monotonic, host=src.host)
     out = []
-    for bead_id, number in wanted:
+    for item, bead_id, number in wanted:
         entry = {"bead_id": bead_id, "pr": prs.get(number) if number else None}
         entry.update(bead_evidence(src.evidence_root, bead_id, src.clean))
+        if src.checks is not None:
+            entry["checks"] = checks_entry(src, item, entry["pr"])
         out.append(entry)
     return {"pr_host": src.host, "beads": out}
 

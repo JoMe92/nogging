@@ -12,11 +12,16 @@ which no action may depend:
     head, gaps      the checkout's HEAD and `completion_gaps`, None when unreadable
     bead_status, sweep                  the Bead and `_sweep_state`
     checks          the `_observe_checks` observation
-    signal          {"kind", "reason", "at"}
+    signal          {"kind", "reason", "at"}, unless a turn has started since
+    explicit        the latest explicit signal whatever followed it: {"kind", "reason", "at", "seq"}
     turn_error      {"at", "error"} when the last turn ended in a non-limit error
     turn, excerpt   the last event's timestamp and its excerpt
-    pane_excerpt, switch_prompt, limit_until, limit_source, limit_at   from the pane or
-                    the rollout; `limit_at` is a Codex limit error's own timestamp
+    pane_excerpt, switch_prompt, limit_until, limit_source, limit_at   from the pane, the
+                    rollout or the event; `limit_at` is when the limit error was seen: a
+                    Codex error's or a Claude hook event's own time, or a Claude screen's
+                    first sighting
+    turn_started    the newest `turn_start` event's timestamp, None when there is none
+    stopped         the record is terminal (stopped, failed or retired)
     silent_seconds  age of the session log
     kicked_off, started_at, exit_reason, superseded, worktree_record
 """
@@ -212,6 +217,9 @@ def ci_summary(checks: dict[str, Any]) -> str | None:
     total = checks.get("total")
     if not isinstance(total, int):
         return None
+    if total == 0:
+        # A valid empty rollup reports no checks; it is neither running nor passing.
+        return "none reported, unverified"
     passed = total - len(checks.get("failed") or []) - len(checks.get("pending") or [])
     return f"{checks.get('status')} ({passed}/{total})"
 
@@ -257,20 +265,47 @@ def _nudge_or_escalate(fact: dict[str, Any], memory: dict[str, Any], budget: str
              "key": dedupe_key(fact["session"], reason, mark, used + 1)}]
 
 
-def _waits_for_reset(fact: dict[str, Any]) -> bool:
-    """A limit whose reset time ends it: from an event, from a Codex rollout, or from a
-    Codex pane, which does not clear on its own. Any other pane limit is resumed once
-    the pane leaves `limit`."""
-    source = fact.get("limit_source")
-    return source in ("event", "rollout") or (source == "pane" and fact.get("agent") == "codex")
+def _waits_for_reset(fact: dict[str, Any], limit: dict[str, Any]) -> bool:
+    """A limit whose reset time ends it: from an event, from a Codex rollout, from a
+    Codex pane, which does not clear on its own, or from a Claude screen with a
+    readable reset, whose limit line stays until a newer turn follows it. Any other
+    pane limit is resumed once the pane leaves `limit`."""
+    source, agent = fact.get("limit_source"), fact.get("agent")
+    return (source in ("event", "rollout") or (source == "pane" and agent == "codex")
+            or (source == "pane" and agent == "claude" and bool(limit.get("until"))))
+
+
+def _finished(fact: dict[str, Any]) -> bool:
+    """A session stopped on purpose or one that signalled `done` is resumed by nobody."""
+    return bool(fact.get("stopped")) or (fact.get("signal") or {}).get("kind") == "done"
+
+
+def went_on(started: Any, limit: dict[str, Any]) -> bool:
+    """A turn started (`started`, the newest `turn_start`) after the limit was first
+    seen (its `at`, else its `since`): the session went on by itself."""
+    moment = _moment(started) if started else None
+    elapsed = seconds_since(limit.get("at") or limit["since"], moment) if moment else None
+    return elapsed is not None and elapsed > 0
+
+
+def _moment(stamp: Any) -> datetime | None:
+    """An ISO stamp as an aware moment (local time without a zone), None when unreadable."""
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        return moment if moment.tzinfo else moment.astimezone()
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> list[dict[str, Any]] | None:
     """Wait out `limit`, then resume once per limit error: None when no limit is in
-    play. Its reset time is what ends it. A newer error (`limit_at`) is a new limit
-    with its own reset time and resume key, so one that outlasts the reported reset
-    cannot loop; with no readable reset time nothing is sent and one `stuck` item
-    stands until the state leaves `limit`."""
+    play. Its reset time is what ends it, never sooner: a screen that leaves `limit`
+    before it still waits. A newer error (`limit_at`) is a new limit with its own reset
+    time and resume key, so one that outlasts the reported reset cannot loop; with no
+    readable reset time nothing is sent and one `stuck` item stands until the state
+    leaves `limit`. A session that works again or started a turn since the limit went
+    on by itself, and a stopped or `done` one is left alone: neither is resumed, and
+    once off its limit screen either gets the usual follow-ups."""
     state, limit = fact["state"], memory.get("limit")
     if state == "limit":
         at = fact.get("limit_at")
@@ -279,7 +314,7 @@ def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> 
         else:
             limit["until"] = limit.get("until") or fact.get("limit_until")
         remaining = seconds_since(limit["until"], now) if limit["until"] else None
-        if not _waits_for_reset(fact):
+        if _finished(fact) or not _waits_for_reset(fact, limit):
             return []
         if remaining is None:
             reason = "usage limit, reset time unknown"
@@ -290,17 +325,21 @@ def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> 
         return [] if remaining < 0 else [_resume(fact, limit)]
     if not limit:
         return None
-    if state == "working":
+    if state == "working" or went_on(fact.get("turn_started"), limit) or _finished(fact):
         memory.pop("limit")
         return None
     if state != "idle" and not (state == "needs_input" and fact.get("switch_prompt")):
         return []
-    return [_resume(fact, limit)]
+    remaining = seconds_since(limit["until"], now) if limit.get("until") else None
+    return [] if remaining is not None and remaining < 0 else [_resume(fact, limit)]
 
 
 def _resume(fact: dict[str, Any], limit: dict[str, Any]) -> dict[str, Any]:
-    return {"type": "resume", "session": fact["session"], "reason": "limit-over",
-            "key": dedupe_key(fact["session"], "resume", limit.get("at") or limit["since"])}
+    """`anchor` is when the limit was first seen: the send checks it against the
+    session's durable resume marker, which every resumer shares."""
+    anchor = limit.get("at") or limit["since"]
+    return {"type": "resume", "session": fact["session"], "reason": "limit-over", "anchor": anchor,
+            "key": dedupe_key(fact["session"], "resume", anchor)}
 
 
 def _stall_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any],
@@ -362,7 +401,9 @@ def _ci_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any
         waited = seconds_since(ci["pending_since"], now)
         if waited is None or waited < policy["ci_timeout"]:
             return []
-        return [_queue(fact, "ci_timeout", head, f"CI still pending after {int(waited // 60)} minutes",
+        reason = (f"No checks reported after {int(waited // 60)} minutes (presence of required CI unverified)"
+                  if checks.get("total") == 0 else f"CI still pending after {int(waited // 60)} minutes")
+        return [_queue(fact, "ci_timeout", head, reason,
                        f"gh pr checks {checks.get('pr_number')}")]
     ci.pop("pending_head", None)
     ci.pop("pending_since", None)
@@ -402,6 +443,9 @@ def _worktree_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[st
         record = fact.get("worktree_record") or "<record>"
         return [_queue(fact, "conflict", head, f"PR #{checks.get('pr_number')} conflicts with develop",
                        f"./scripts/nogg worktree rebase {record}")]
+    report = _report_step(fact, checks)
+    if report:
+        return [report]
     stuck = lambda reason: _queue(fact, "stuck", head, reason, f"./scripts/nogg session log {fact['session']}")
     unfinished = [GAP_WORDS[gap] for gap in gaps if gap in GAP_WORDS]
     if unfinished:
@@ -416,8 +460,88 @@ def _worktree_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[st
     return _ci_step(fact, memory, policy, now) if open_pr else []
 
 
+def explicit_key(session: str, instance: Any, at: Any, seq: Any) -> str:
+    """One explicit blocker's identity: the session instance and the signal occurrence,
+    never the head, so a commit or a rebase is not a new blocker."""
+    return dedupe_key(session, "blocked", instance or "-", f"{at}+{seq if type(seq) is int else 0}")
+
+
+def _explicit(fact: dict[str, Any]) -> dict[str, Any] | None:
+    """The latest explicit signal in append order. A fact gathered without it (an older
+    caller) falls back to the turn-bounded `signal`."""
+    explicit = fact["explicit"] if "explicit" in fact else fact.get("signal")
+    return explicit if isinstance(explicit, dict) and explicit.get("kind") in ("blocked", "done") else None
+
+
+def _report_step(fact: dict[str, Any], checks: dict[str, Any]) -> dict[str, Any] | None:
+    """The final report of a Lead whose latest explicit signal is `done` while its work
+    has no pull request: one non-urgent `done_no_pr` item per signal occurrence, read
+    from the explicit signal so a later turn does not forget it. The queue retains it
+    (`origin: report`) until a later signal of that session, a pull request or verified
+    delivery. Text that is no `session signal` never reaches here."""
+    explicit = _explicit(fact)
+    if checks.get("status") != "no-pr" or not explicit or explicit["kind"] != "done":
+        return None
+    at, seq = explicit.get("at"), explicit.get("seq")
+    mark = f"{at}+{seq}" if type(seq) is int and seq else at
+    action = _queue(fact, "done_no_pr", mark, explicit.get("reason") or "done without a pull request",
+                    f"./scripts/nogg session log {fact['session']}")
+    action["item"].update(origin="report", instance=fact.get("started_at"), signal_at=at,
+                          signal_key=explicit_key(fact["session"], fact.get("started_at"), at, seq))
+    return action
+
+
+def explicit_evidence(fact: dict[str, Any]) -> dict[str, Any] | None:
+    """What a pass knows about a session's explicit decision, for the queue to judge a
+    retained blocker by: None when there is no readable explicit signal."""
+    explicit = fact.get("explicit")
+    if not isinstance(explicit, dict) or explicit.get("kind") not in ("blocked", "done"):
+        return None
+    instance = fact.get("started_at")
+    return {"kind": explicit["kind"], "key": explicit_key(fact["session"], instance, explicit.get("at"), explicit.get("seq")),
+            "instance": instance, "stopped": bool(fact.get("stopped")) or fact.get("state") == "gone"}
+
+
+def _blocker_step(fact: dict[str, Any], memory: dict[str, Any], since: Any,
+                  now: datetime) -> tuple[dict[str, Any] | None, bool]:
+    """(the explicit blocker item, whether it is the session's only report). A blocker
+    stands until the same session signals again: a turn, a new head or a stop does not
+    answer it, so it is reported whatever the state, and only a settled idle Lead has
+    nothing else to report. A fresh one waits out SETTLE_SECONDS like a settled state.
+    One signalled before this rule first ran (`since`) is `legacy`: the queue takes it
+    only where it already holds that blocker, so no history cleared before replays."""
+    explicit = _explicit(fact)
+    if fact.get("role", "lead") != "lead" or not explicit or explicit["kind"] != "blocked":
+        return None, False
+    held = seconds_since(memory.get("since"), now) or 0
+    idle = fact["state"] in ("idle", "waiting_background") and held >= SETTLE_SECONDS
+    age = seconds_since(explicit.get("at"), now)
+    if not idle and age is not None and age < SETTLE_SECONDS:
+        return None, False
+    at, name = explicit.get("at"), fact["session"]
+    action = _queue(fact, "blocked", None, explicit.get("reason") or "blocked", f"./scripts/nogg session log {name}")
+    key = explicit_key(name, fact.get("started_at"), at, explicit.get("seq"))
+    action["key"] = action["item"]["key"] = key
+    action["item"].update(origin="signal", instance=fact.get("started_at"), signal_at=at)
+    signal = fact.get("signal") or {}
+    old_rule = idle and signal.get("kind") == "blocked" and signal.get("at") == at
+    before = seconds_since(at, _moment(since)) if since and _moment(since) else None
+    action["legacy"] = before is not None and before > 0 and not old_rule
+    action["legacy_prefix"] = dedupe_key(name, "blocked", f"{at}@")
+    return action, idle and not action["legacy"]
+
+
 def _decide_session(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any],
                     now: datetime) -> list[dict[str, Any]]:
+    blocker, only = _blocker_step(fact, memory, policy.get("explicit_since"), now)
+    if only:
+        return [blocker]
+    rest = _decide_state(fact, memory, policy, now)
+    return [blocker, *rest] if blocker else rest
+
+
+def _decide_state(fact: dict[str, Any], memory: dict[str, Any], policy: dict[str, Any],
+                  now: datetime) -> list[dict[str, Any]]:
     state, name, agent = fact["state"], fact["session"], fact.get("agent")
     held = seconds_since(memory.get("since"), now) or 0
     if state == "gone":
@@ -446,10 +570,6 @@ def _decide_session(fact: dict[str, Any], memory: dict[str, Any], policy: dict[s
         return _stall_step(fact, memory, policy, now)
     if held < SETTLE_SECONDS or state not in ("idle", "waiting_background"):
         return []
-    signal = fact.get("signal") or {}
-    if signal.get("kind") == "blocked":
-        return [_queue(fact, "blocked", f"{signal.get('at')}@{fact.get('head')}", signal.get("reason") or "blocked",
-                       f"./scripts/nogg session log {name}")]
     sweep = fact.get("sweep") or ""
     if fact.get("bead_status") == "blocked" or sweep.startswith("bead-blocked"):
         return [_queue(fact, "blocked", fact.get("head"), f"Bead {fact.get('bead')} is {sweep or 'blocked'}",
@@ -497,6 +617,9 @@ def decide(facts: list[dict[str, Any]], memory: dict[str, Any], policy: dict[str
     `unknown` keeps what it had."""
     known = memory.get("sessions") if isinstance(memory.get("sessions"), dict) else {}
     next_memory, actions = {**memory, "sessions": {}}, []
+    if not isinstance(next_memory.get("explicit_since"), str) or _moment(next_memory["explicit_since"]) is None:
+        next_memory["explicit_since"] = iso(now)
+    policy = {**policy, "explicit_since": next_memory["explicit_since"]}
     for fact in facts:
         remembered = known.get(fact["session"])
         session = copy.deepcopy(remembered) if isinstance(remembered, dict) else {}
@@ -506,7 +629,7 @@ def decide(facts: list[dict[str, Any]], memory: dict[str, Any], policy: dict[str
         chosen = _decide_remembering(fact, session, policy, now)
         actions.extend(action for action in chosen
                        if (action["type"] == "queue" or action["key"] not in session.get("done", []))
-                       and not (policy.get("hold_sends") and action["type"] in SENDS))
+                       and not ((policy.get("hold_sends") or fact.get("stopped")) and action["type"] in SENDS))
     return actions, next_memory
 
 

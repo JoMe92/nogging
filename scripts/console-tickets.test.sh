@@ -210,6 +210,10 @@ results = json.loads(sys.argv[1])["data"]["results"]["beads"]
 entry = next(item for item in results if item["bead_id"] == "SPEC-x1")
 assert entry["pr"] == {"number": 482, "url": "https://github.com/example/project/pull/482", "state": "open", "ci": "passing"}, entry
 assert entry["summary"] == "Filters work.\n" and entry["screenshots"][0]["sha256"] == sys.argv[2], entry
+checks = entry["checks"]   # agent-work-context Decision 7: no run recorded, so nothing is proven
+assert [(s["stage"], s["status"]) for s in checks["technical"]["stages"]] == [("changed", "missing"), ("commit", "missing")], checks
+assert checks["handoff"]["restricted"] is True and checks["decision"]["ticket"] == "SPEC-ab12", checks
+assert checks["diagnostics"]["tokens_note"] == "not read for the ticket page", checks
 PY
   [[ "$(grep -c '^gh pr view 482 --json' "$STUB_LOG")" -eq 1 ]] || { echo "FAIL - gh calls"; exit 1; }
 )
@@ -330,6 +334,152 @@ PY
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a release grant was not used up"; exit 1; }
 )
 echo "ok   - nogg ticket release launches within the cap, records once and skips held Beads"
+
+# TASK-WDT-002, medium: a temporary Git history behind the real `nogg api ticket` and `nogg ticket
+# release`. After a release, a commit that only ticks a task reads `progress_only`; a release
+# granted for the commit the dialog showed, after one more tick, is refused `plan_changed` with no
+# metadata write and no launch; a criterion change and a file mode change read `changed`; a
+# release record naming a commit the history lacks reads `unavailable`. The comparison never
+# writes: the Git head and the work tree are what they were.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/ccompare.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  change="$work/openspec/changes/board-filters"
+  mkdir -p "$work/scripts" "$work/bin" "$work/.nogging/state/sessions" "$change/specs/board"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$root/.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / ".nogging/config.json"
+config = json.loads(path.read_text())
+config.update({"beads_command": "bd", "session_repository_root": sys.argv[1], "session_tmux_command": "tmux",
+               "session_state_dir": ".nogging/state/sessions", "console": {"max_leads": 2}})
+path.write_text(json.dumps(config))
+PY
+  cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+[[ "$1" == --readonly ]] && shift 2
+member() { printf '{"id":"SPEC-e00%s","status":"open","issue_type":"task","labels":["openspec:change:board-filters","openspec:task:TASK-BF-00%s"]}' "$1" "$1"; }
+meta="$(cat "$STUB_META" 2>/dev/null || printf '{}')"
+ticket="{\"id\":\"SPEC-ab12\",\"title\":\"Board filters\",\"status\":\"open\",\"issue_type\":\"feature\",\"labels\":[\"nogg:change:board-filters\"],\"metadata\":$meta}"
+case "$1" in
+  show) printf '[%s]\n' "$ticket" ;;
+  list) if [[ " $* " == *" --label "* ]]; then printf '[%s,%s]\n' "$(member 1)" "$(member 2)"
+        else printf '[%s,%s,%s]\n' "$ticket" "$(member 1)" "$(member 2)"; fi ;;
+  ready) printf '[%s,%s]\n' "$(member 1)" "$(member 2)" ;;
+  update) if [[ "$3" == --set-metadata ]]; then
+            python3 -c 'import json,sys; k,v=sys.argv[1].split("=",1); print(json.dumps({k: json.loads(v)}))' "$4" >"$STUB_META"
+          fi ;;
+  *) exit 1 ;;
+esac
+STUB
+  cat >"$work/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+for arg in "$@"; do [[ "$arg" == list-sessions ]] && { cat "$STUB_LIVE" 2>/dev/null; exit 0; }; done
+exit 1
+STUB
+  cat >"$work/scripts/nogg" <<'STUB'
+#!/usr/bin/env bash
+printf 'nogg %s\n' "$*" >>"$STUB_LOG"
+case "$1 $2" in
+  "session launch") bead="${6:?}"; name="lead-$(printf '%s' "$bead" | tr 'A-Z' 'a-z')"
+    printf '{"name":"%s","role":"lead","bead_id":"%s","state":"running","backend":"tmux"}\n' "$name" "$bead" \
+      >"$STUB_SESSIONS/$name.json"
+    printf '%s\n' "$name" >>"$STUB_LIVE"
+    printf 'launched %s\n' "$name" ;;
+  "session kickoff") ;;
+  *) exit 3 ;;
+esac
+STUB
+  chmod +x "$work/bin/bd" "$work/bin/tmux" "$work/scripts/nogg"
+  printf -- '- [ ] TASK-BF-001 [standard] One.\n- [ ] TASK-BF-002 [standard] Two. Accept: filters stay.\n' >"$change/tasks.md"
+  printf -- '#### Scenario: Filter\n- **THEN** the board narrows\n' >"$change/specs/board/spec.md"
+  commit() {
+    git -C "$work" add openspec
+    git -C "$work" -c user.name=t -c user.email=t@invalid commit -q -m "$1"
+    git -C "$work" rev-parse HEAD
+  }
+  git -C "$work" init -q -b develop
+  released="$(commit plan)"
+  export STUB_LOG="$work/calls.log" STUB_META="$work/meta.json" STUB_LIVE="$work/live" \
+    STUB_SESSIONS="$work/.nogging/state/sessions" PATH="$work/bin:$PATH"
+  grants="$work/.nogging/state/console/grants"
+  mkdir -p "$grants"
+  chmod 700 "$work/.nogging/state/console" "$grants"
+  release() {   # release <grant> <commit the dialog showed>
+    python3 - "$grants/$1.json" "$2" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps({"action": "ticket.release", "ticket": "SPEC-ab12", "plan_commit": sys.argv[2],
+                         "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=120)).isoformat(),
+                         "action_id": "a" * 32, "session_hash": "b" * 16}).encode())
+os.close(fd)
+PY
+    (cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket release SPEC-ab12 --plan-commit "$2" --grant "$1" </dev/null)
+  }
+  comparison() {
+    (cd "$work" && NOGGING_ROOT="$work" "$here/nogg" api ticket SPEC-ab12 </dev/null) |
+      python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["data"]["plan"]["comparison"]))'
+  }
+  check() {   # check <comparison json> <python condition on c>
+    python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert eval(sys.argv[2]), c' "$1" "$2"
+  }
+  check "$(comparison)" 'c["status"] == "first_release"'
+  release 11111111111111111111111111111111 "$released" >/dev/null
+  check "$(comparison)" "c['status'] == 'identical' and c['released_commit'] == '$released'"
+  sed -i 's/- \[ \] TASK-BF-001/- [x] TASK-BF-001/' "$change/tasks.md"
+  shown="$(commit "tick one")"
+  check "$(comparison)" "c['status'] == 'progress_only' and c['ticked'] == ['TASK-BF-001'] and c['paths'] == ['tasks.md'] and c['released_commit'] == '$released' and c['plan_commit'] == '$shown'"
+  # The dialog showed $shown; one more tick lands before the press.
+  sed -i 's/- \[ \] TASK-BF-002/- [x] TASK-BF-002/' "$change/tasks.md"
+  latest="$(commit "tick two")"
+  : >"$STUB_LOG"
+  set +e
+  out="$(release 22222222222222222222222222222222 "$shown")"
+  set -e
+  python3 - "$out" "$STUB_LOG" "$latest" <<'PY'
+import json, sys
+error = json.loads(sys.argv[1])["error"]
+assert error["code"] == "plan_changed" and error["plan_commit"] == sys.argv[3], error
+assert "a task tick is enough" in error["message"], error
+calls = open(sys.argv[2]).read().splitlines()
+assert not any("--set-metadata" in c or "--append-notes" in c for c in calls), calls
+assert not any(c.startswith("nogg session") for c in calls), calls
+PY
+  [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - the refused release left its grant"; exit 1; }
+  [[ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["nogg_release"]["plan_commit"])' "$STUB_META")" == "$released" ]] \
+    || { echo "FAIL - the refused release changed the release record"; exit 1; }
+  # A changed acceptance criterion, then a permission change, read as changed plan content.
+  sed -i 's/narrows/narrows and keeps its order/' "$change/specs/board/spec.md"
+  commit "criterion" >/dev/null
+  check "$(comparison)" 'c["status"] == "changed" and c["paths"] == ["specs/board/spec.md", "tasks.md"]'
+  head_before="$(git -C "$work" rev-parse HEAD)"
+  python3 - "$STUB_META" "$head_before" <<'PY'
+import json, sys
+json.dump({"nogg_release": {"at": "2026-12-12T09:00:00Z", "plan_commit": sys.argv[2], "by": "console"}}, open(sys.argv[1], "w"))
+PY
+  chmod +x "$change/specs/board/spec.md"
+  commit "mode" >/dev/null
+  check "$(comparison)" 'c["status"] == "changed" and c["paths"] == ["specs/board/spec.md"]'
+  # A release record naming a commit this history does not hold.
+  python3 - "$STUB_META" <<'PY'
+import json, sys
+json.dump({"nogg_release": {"at": "2026-12-12T09:00:00Z", "plan_commit": "f" * 40, "by": "console"}}, open(sys.argv[1], "w"))
+PY
+  head_before="$(git -C "$work" rev-parse HEAD)"
+  check "$(comparison)" 'c["status"] == "unavailable" and c["reason"] == "missing_object"'
+  [[ "$(git -C "$work" rev-parse HEAD)" == "$head_before" && -z "$(git -C "$work" status --porcelain -- openspec)" ]] \
+    || { echo "FAIL - reading the comparison changed the repository"; exit 1; }
+)
+echo "ok   - nogg api ticket explains a progress-only commit; a stale release is still refused plan_changed"
 
 # TASK-BRD-001, medium: `nogg ticket create --grant <g>` in a temporary repository with a stub `bd`
 # that keeps the created rows: the first grant creates one ticket with the grant's text as one

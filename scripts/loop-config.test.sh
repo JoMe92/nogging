@@ -3,13 +3,13 @@
 # Drives scripts/lib/loop_config.py offline: no network, no systemd, no bd.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHONPATH="$ROOT/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" python3 - <<'PY'
+NOGG_BIN="$ROOT/scripts/nogg" PYTHONPATH="$ROOT/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" python3 - <<'PY'
 import os
 import tempfile
 import unittest
 from pathlib import Path
 
-from loop_config import check_prompt, prompt_path
+from loop_config import check_prompt, prompt_path, validate_hosts
 
 class PromptTests(unittest.TestCase):
     def setUp(self):
@@ -45,6 +45,29 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn(value, str(caught.exception))
         self.assertIn("line 1", str(caught.exception))
 
+    def test_session_authority_word_is_no_secret(self):
+        # Regression (SPEC-klaz): inside a Pi session NOGG_SESSION_AUTHORITY is
+        # `restricted`; a prompt that says the word, or names the variable, is fine.
+        os.environ["NOGG_SESSION_AUTHORITY"] = "restricted"
+        os.environ["NOGG_TEST_LOOP_AUTH_TOKEN"] = "zzz-loop-auth-value"
+        try:
+            check_prompt(self.prompt("stay a restricted session\n"
+                                     "NOGG_SESSION_AUTHORITY=restricted is set\n"))
+            with self.assertRaisesRegex(ValueError, "line 1.*environment variable"):
+                check_prompt(self.prompt("use zzz-loop-auth-value"))
+            with self.assertRaisesRegex(ValueError, "line 1.*secret assignment"):
+                check_prompt(self.prompt("NOGG_SESSION_AUTHORITY=restricted auth_token=hunter2"))
+        finally:
+            del os.environ["NOGG_SESSION_AUTHORITY"]
+            del os.environ["NOGG_TEST_LOOP_AUTH_TOKEN"]
+
+    def test_exemptions_match_the_session_redactor(self):
+        # The module ships standalone, so it mirrors scripts/nogg's list.
+        from importlib.machinery import SourceFileLoader
+        import loop_config
+        nogg = SourceFileLoader("nogg_under_test", os.environ["NOGG_BIN"]).load_module()
+        self.assertEqual(loop_config.NON_SECRET_NAMES, nogg.NON_SECRET_NAMES)
+
     def test_token_shapes_are_rejected_without_echoing_them(self):
         tokens = [
             "ghp_" + "A" * 36,
@@ -62,6 +85,15 @@ class PromptTests(unittest.TestCase):
             self.assertRegex(message.lower(), r"token|key")
         with self.assertRaisesRegex(ValueError, "private.key"):
             check_prompt(self.prompt("-----BEGIN " + "RSA PRIVATE" + " KEY-----"))
+
+class HostCandidateTests(unittest.TestCase):
+    def test_a_candidate_is_checked_without_a_file_and_names_the_loop(self):
+        candidate = {"loops": {"a": {"host": "alpha"}, "b": {}, "c": {"enabled": False}}}
+        validate_hosts(candidate, False)
+        with self.assertRaisesRegex(ValueError, "b.*host"):
+            validate_hosts(candidate, True)
+        del candidate["loops"]["b"]
+        validate_hosts(candidate, True)
 
 if __name__ == "__main__":
     unittest.main()

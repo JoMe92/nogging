@@ -13,10 +13,11 @@ show the number of `act` items of the "Needs you" list, and none at zero.
 - **WHEN** a logged-in browser opens the Console at `#/`
 - **THEN** it shows the "Today" page of the Cockpit and the navigation marks Cockpit as current
 
-#### Scenario: The former Overview address opens Agents
+#### Scenario: The Overview keeps its content
 
 - **WHEN** the browser opens `#/overview`
-- **THEN** it shows the Agents page and the navigation marks Agents as current
+- **THEN** it shows the Agents page, with the agents grouped by role exactly as the Overview did,
+  and the navigation marks Agents as current
 
 #### Scenario: The navigation counts what needs the Product Owner
 

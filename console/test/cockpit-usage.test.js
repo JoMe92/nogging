@@ -239,3 +239,21 @@ test('The Usage page has no write', () => {
   assert.doesNotMatch(view, /method:\s*['"](?:POST|PUT|PATCH|DELETE)/);
   assert.ok(hasClass(find(usageNodes(state(example().data), NOW), (n) => hasClass(n, 'ds-panel')), 'ds-panel'));
 });
+
+// ---- TASK-NCW-005: whose limits these are, and what an unavailable provider says ----
+
+test('The page says the limits are the account\'s and an unavailable provider is explained', () => {
+  const data = example().data;
+  const nodes = usageNodes(state(data), NOW);
+  assert.match(textOf(nodes), /Provider limits belong to the account/);
+  const row = find(nodes, (n) => n.getAttribute('role') === 'status');
+  assert.match(textOf(row), /Updated .* ago/);
+  assert.match(textOf(row), /Reads again every 60 s/);
+  for (const [harnessState, words] of [['unavailable', /could not be taken/], ['not_sampled', /No local reading exists yet/], ['unknown', /not known; each window says why/]]) {
+    const views = harnessViews({ quota: { harnesses: [{ harness: 'claude', label: 'Claude', state: harnessState, windows: [] }] } }, NOW);
+    assert.match(views[0].summary, words, harnessState);
+  }
+  const stale = usageNodes({ ...state(data), failure: 'the Console did not answer' }, NOW);
+  assert.match(find(stale, (n) => n.getAttribute('role') === 'status').className, /ds-status-row-stale/);
+  assert.match(textOf(stale), /showing the last good reading/);
+});

@@ -1,0 +1,129 @@
+/* The responsive shell (console/web/shell.js): one navigation, three layouts. Layout only; the
+   colours and sizes are tokens.
+     1024 px and up    a rail of --rail-width beside the page, collapsible with the header button
+     768 to 1023 px    the same navigation as a drawer, opened with the header button
+     below 768 px      a bottom bar (Home, Work, More) over one pane; More opens the drawer
+   The header's Menu button is hidden below 768 px, where More does its job. */
+
+.app-shell { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.app-frame { display: flex; flex: 1 1 auto; align-items: flex-start; min-width: 0; }
+.app-main { flex: 1 1 auto; min-width: 0; padding-bottom: calc(var(--bottom-bar) + var(--gutter)); }
+.app-shell[data-keyboard="open"] .app-main { padding-bottom: var(--gutter); }
+
+/* ---- the navigation list: the rail and the drawer ---- */
+.app-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.nav-link:hover { background: var(--hover); color: var(--text); }
+.nav-link[aria-current] { background: var(--emphasis-bg); border-left-color: var(--selected-border); color: var(--emphasis-text); }
+.nav-link[aria-current="page"] { font-weight: var(--weight-bold); }
+.nav-link .ds-badge { margin-left: var(--space-2); flex: 0 0 auto; }
+.nav-close { display: none; }
+.app-scrim { display: none; }
+
+/* ---- the header's Menu button ---- */
+.nav-toggle {
+  display: none;
+  flex: 0 0 auto;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--weight-medium);
+}
+.nav-toggle:hover { background: var(--hover); }
+
+/* ---- the bottom bar: below 768 px only ---- */
+.app-bottom {
+  display: flex;
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--z-bar);
+  padding-bottom: var(--safe-bottom);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.app-shell[data-keyboard="open"] .app-bottom { display: none; }
+.bottom-link {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 0;
+  border-top: 3px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+.bottom-link { min-height: calc(var(--target) + var(--space-2)); }
+.bottom-link:hover { background: var(--hover); color: var(--text); }
+.bottom-link[aria-current] { border-top-color: var(--selected-border); background: var(--emphasis-bg); color: var(--emphasis-text); font-weight: var(--weight-bold); }
+.bottom-link .ds-badge { margin-left: var(--space-2); }
+
+/* ---- below 1024 px the navigation is a drawer over the page ---- */
+@media (max-width: 1023px) {
+  .app-rail {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-drawer);
+    width: min(20rem, 85vw);
+    overflow-y: auto;
+    padding-bottom: calc(var(--space-3) + var(--safe-bottom));
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition: transform var(--motion-base), visibility 0s linear var(--motion-base);
+  }
+  .app-shell[data-drawer="open"] .app-rail { visibility: visible; transform: none; transition: transform var(--motion-base); }
+  .app-scrim { position: fixed; inset: 0; z-index: var(--z-scrim); background: var(--shadow); }
+  .app-shell[data-drawer="open"] .app-scrim { display: block; }
+  .nav-close { display: flex; align-items: center; justify-content: center; min-height: var(--target); border: 1px solid var(--control-border); border-radius: var(--radius); background: transparent; color: var(--text); font: inherit; }
+  .nav-toggle { display: inline-flex; }
+}
+
+/* ---- 768 px and up: no bottom bar ---- */
+@media (min-width: 768px) {
+  .app-bottom { display: none; }
+  .app-main { padding-bottom: var(--gutter); }
+  html { scroll-padding-bottom: 0; }
+}
+
+/* ---- below 768 px: the drawer is reached through More ---- */
+@media (max-width: 767px) {
+  .nav-toggle { display: none; }
+}
+
+/* ---- 1024 px and up: the rail ---- */
+@media (min-width: 1024px) {
+  .app-rail { position: sticky; top: 0; flex: 0 0 var(--rail-width); width: var(--rail-width); max-height: 100vh; max-height: 100dvh; overflow-y: auto; }
+  .app-shell[data-rail="collapsed"] .app-rail { display: none; }
+  .nav-toggle { display: inline-flex; }
+}

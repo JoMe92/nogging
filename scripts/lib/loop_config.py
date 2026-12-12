@@ -58,11 +58,26 @@ SECRET_NAME_RE = re.compile(
 _SECRET_ASSIGN_RE = re.compile(
     r"([\w.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH)[\w.-]*\s*=\s*)"
     r"(\"[^\"]*\"|'[^']*'|\S+)", re.I)
+# Secret-pattern names that hold no credential (NOGG_SESSION_AUTHORITY is
+# `restricted` or `trusted`); compared whole, case-insensitively, on the last
+# dotted segment of a key.
+NON_SECRET_NAMES = frozenset({"NOGG_SESSION_AUTHORITY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_DATE"})
+
+
+def non_secret_name(name):
+    return name.strip().rsplit(".", 1)[-1].upper() in NON_SECRET_NAMES
 
 
 def secret_values():
     return [v for k, v in os.environ.items()
-            if v and len(v) >= 4 and SECRET_NAME_RE.search(k)]
+            if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
+
+
+def secret_assignment(line):
+    """True when `line` holds a `NAME=value` whose name is secret-named and not
+    one of NON_SECRET_NAMES."""
+    return any(not non_secret_name(m.group(1).split("=", 1)[0])
+               for m in _SECRET_ASSIGN_RE.finditer(line))
 
 
 def _fail(message: str) -> ValueError:
@@ -262,7 +277,7 @@ def check_prompt(path) -> None:
             if secret in line:
                 raise _fail(f"{path}: line {number}: prompt carries a set secret-named "
                             "environment variable's value")
-        if _SECRET_ASSIGN_RE.search(line):
+        if secret_assignment(line):
             raise _fail(f"{path}: line {number}: secret assignment "
                         "(NAME=value with a secret-named key)")
         for rule, pattern in _TOKEN_RULES:

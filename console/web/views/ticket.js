@@ -21,12 +21,14 @@ import { el, clear } from '../dom.js';
 import {
   button, card, chip, emptyState, field, notice, pageHeading, setBusy, setField, textarea,
 } from '../components.js';
-import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
+import { PROGRESS_SCOPE, plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
+import { taskNote } from './roadmap.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
-import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
+import { COMPARISON_LIMIT, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
+import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
@@ -82,7 +84,8 @@ function taskItem(line) {
       el('span', { class: 'task-mark', 'aria-hidden': 'true' }, line.done ? '✓' : '○'),
       el('span', { class: 'task-id' }, plainText(String(line.id), 40)),
       line.beadId ? el('a', { class: 'task-bead', href: ticketHref(line.beadId) }, plainText(line.beadId, 80)) : null),
-    el('p', { class: 'task-text' }, line.text));
+    el('p', { class: 'task-text' }, line.text),
+    taskNote(line));
 }
 
 /**
@@ -121,11 +124,34 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
         el('span', { class: 'detail-none' }, panel.onDevelop ? 'on develop' : 'not on develop yet'))
       : el('p', { class: 'detail-none' }, 'No change is linked yet.'));
   if (panel.change) {
+    if (panel.progress && panel.tasks.length > 0) {
+      section.append(el('p', { class: 'plan-progress' }, `${panel.progress.text} tasks closed`,
+        panel.progress.facts ? ` · ${panel.progress.facts}` : '', '.'),
+      el('p', { class: 'detail-none' }, PROGRESS_SCOPE));
+    }
     section.append(panel.tasks.length === 0
       ? el('p', { class: 'detail-none' }, 'The change has no tasks yet.')
       : el('ul', { class: 'task-list' }, panel.tasks.map(taskItem)));
   }
   return section;
+}
+
+// The checks of one result (agent-work-context Decision 7): proof, hand-off and decision apart,
+// each with `nogg`'s own reason as text.
+function checksBlock(checks) {
+  if (!checks) return null;
+  return el('div', { class: 'result-checks', 'data-checks': '' },
+    el('ul', { class: 'related-list' }, checks.stages.map((stage) => el('li', { class: 'result-check', 'data-stage': stage.stage },
+      el('span', { class: 'plan-session' }, stage.label), ' ',
+      chip({ kind: 'ci', value: stage.tone, text: stage.status }), ' ',
+      el('span', { class: 'result-check-reason' }, stage.reason)))),
+    checks.scenarios.length
+      ? el('details', { class: 'result-scenarios' }, el('summary', null, `Scenarios to review (${checks.scenarios.length})`),
+        el('ul', null, checks.scenarios.map((name) => el('li', null, name))), el('p', { class: 'detail-none' }, checks.note))
+      : el('p', { class: 'detail-none' }, checks.note),
+    el('p', { class: 'result-handoff' }, chip({ kind: 'ci', value: checks.handoff.complete ? 'passing' : 'pending',
+      text: checks.handoff.label }), ' ', checks.handoff.reason),
+    el('p', { class: 'result-decision' }, `Human decision (read only): ${checks.decision}`));
 }
 
 function resultRow(row) {
@@ -144,7 +170,8 @@ function resultRow(row) {
     row.screenshots.length
       ? el('ul', { class: 'result-shots' }, row.screenshots.map((shot) =>
         el('li', null, el('img', { src: shot.src, alt: shot.alt, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }))))
-      : null);
+      : null,
+    checksBlock(row.checks));
 }
 
 /**
@@ -209,6 +236,12 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
   section.append(el('p', { class: 'detail-none' }, release
     ? `Released${release.at ? ` at ${plainText(String(release.at), 40)}` : ''}${release.plan_commit ? ` for plan commit ${plainText(String(release.plan_commit), 64).slice(0, 12)}` : ''}.`
     : 'Not released yet: no Lead starts until the plan is released.'));
+  // Why the plan commit moved since the release (workspace-delivery-trust Decision 2): text only.
+  const comparison = planComparison(ticket);
+  if (comparison) {
+    section.append(el('div', { class: 'plan-comparison', 'data-comparison': comparison.status, role: 'note' },
+      el('p', {}, comparison.headline), el('p', {}, comparison.next), el('p', { class: 'detail-none' }, COMPARISON_LIMIT)));
+  }
   const rows = progressRows(ticket, liveState);
   const rework = reworkIds(ticket);
   section.append(rows.length === 0
@@ -292,12 +325,48 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
   return section;
 }
 
+const MARKS = Object.freeze({ past: '✓', current: '●', later: '○', skipped: '–' });
+const SECTION_OF = Object.freeze({
+  handoff: 'Plan', release: 'Release and progress', accept: 'Review', 'sendback-leads': 'Review',
+});
+
+/**
+ * Where a human ticket stands, for its owner (TASK-NCW-004): the stage in words, the timeline
+ * (a state has a word and a mark, never colour alone), the one primary action and which section
+ * holds its control, and why each other transition is not offered. It holds no control itself:
+ * the sections below keep the buttons, so an action has one place. Null for an execution Bead.
+ */
+export function stageSection(ticket, { liveState = null } = {}) {
+  if (ticket?.kind !== 'ticket') return null;
+  const step = nextStep(ticket, liveState);
+  const steps = stageTimeline(ticket);
+  return el('section', { class: 'detail-section ticket-stage', 'aria-labelledby': 'ticket-stage', 'data-stage': '' },
+    el('h2', { id: 'ticket-stage' }, 'Where this stands'),
+    el('p', { class: 'stage-now' },
+      chip({ kind: 'status', value: ticket.status === 'closed' ? 'closed' : 'open', text: step.stage.label || 'Unknown stage' }),
+      step.routine ? [' ', chip({ text: 'Routine ticket' })] : null),
+    el('ol', { class: 'stage-timeline', 'aria-label': 'Stage timeline' }, steps.map((entry) =>
+      el('li', { class: `stage-step stage-${entry.state}`, ...(entry.state === 'current' ? { 'aria-current': 'step' } : {}) },
+        el('span', { class: 'stage-mark', 'aria-hidden': 'true' }, MARKS[entry.state]), ' ', entry.text))),
+    el('p', { class: 'stage-next' },
+      step.primary
+        ? [el('strong', null, `Next step: ${step.primary.label}`), ` (in the ${SECTION_OF[step.primary.id] ?? 'page'} section below). `]
+        : el('strong', null, 'Next step: none. '),
+      step.summary),
+    step.unavailable.length
+      ? el('details', { class: 'stage-unavailable' }, el('summary', null, `Not available now (${step.unavailable.length})`),
+        el('ul', { class: 'related-list' }, step.unavailable.map((row) =>
+          el('li', { class: 'related' }, el('strong', null, row.label), `: ${row.reason}`))))
+      : null);
+}
+
 /** The detail for one answer of /api/v1/tickets/<id>. */
 export function ticketNodes(ticket, actions = {}) {
   const labels = asArray(ticket.labels).filter((label) => typeof label === 'string');
   return [
     el('p', { class: 'detail-lead' }, chip({ kind: 'status', value: ticket.status, text: statusLabel(ticket.status) }), ' ',
       el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300))),
+    stageSection(ticket, actions),
     el('section', { class: 'detail-section', 'aria-labelledby': 'ticket-fields' },
       el('h2', { id: 'ticket-fields' }, 'Fields'), fieldsList(ticket),
       labels.length ? el('p', { class: 'ticket-labels' }, labels.map((label) => chip({ text: plainText(label, 80) }))) : null),
@@ -476,7 +545,7 @@ registerView('ticket', {
         body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept, onReject: reject,
           onSendBack: sendBack, liveState }));
         follow();
-        status.textContent = `Read at ${new Date().toLocaleTimeString()}. Press Refresh to read again.`;
+        status.textContent = `Read at ${new Date().toLocaleTimeString()}${result.body.stale ? '; the last refresh failed, so this is the last good read' : ''}. Press Refresh to read again.`;
       }
       reading = false;
       setBusy(refresh, false);

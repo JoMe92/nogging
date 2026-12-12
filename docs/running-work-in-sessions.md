@@ -36,6 +36,19 @@ Use one to run a whole OpenSpec change end to end while you watch from another
 shell or from your phone, or to hand a long isolated job to a specialist you
 want to be able to stop independently.
 
+### The task brief at start, resume and compaction
+
+A session launched with `--bead` gets its Bead's task brief by itself, at start,
+at resume and after every compaction, on Claude Code, Codex and Pi alike:
+Claude's and Codex's `SessionStart` hooks run `scripts/nogg bead context --hook
+claude|codex`, and Pi's context extension adds the brief to its `bd prime`
+message. All three get the same text from one generator. A session without a
+Bead gets nothing, and a brief that cannot be built is one line that never holds
+the session up. A Pi Lead's specialist child gets the Bead, its task, its
+requirements and its non-goals at the end of its prompt. On Codex, trust the repository's hooks in a new worktree, or
+the entry does not run. See [`work-context.md`](work-context.md), *The brief
+arrives by itself*.
+
 ## Start a session for a change
 
 ```bash
@@ -145,6 +158,14 @@ playbook) *before* it selects work with `bd ready`. `AGENTS.md` § "Resuming a
 run" is the tool-neutral protocol; a `LIMBO` / `resumable` Bead is verified and
 closed, never re-implemented.
 
+To continue the same **conversation** instead of starting a new one, launch with
+`--resume <id>`: the recorded `claude_session_id` for Claude, `codex_thread_id`
+for Codex, `antigravity_conversation_id` for Antigravity, or `pi_session_id` for
+Pi. A resume never picks the latest conversation of a directory. A Pi resume
+opens only the session file it can prove is that session's own and sends no
+message; see [`using-with-pi.md`](using-with-pi.md) § "Resuming a Pi session
+exactly".
+
 ## Choosing the agent
 
 A session runs **Claude Code** by default. To run **OpenAI Codex** instead:
@@ -194,6 +215,23 @@ starts.
 
 Codex reads any credential it needs from its own `~/.codex/auth.json` — no
 token is ever passed on the command line, exactly as for Claude.
+
+### Switching a Bead to another runtime
+
+A Bead can move between Pi, Codex and Claude Code mid-task. No transcript moves: the old Lead
+writes a hand-off into the Bead, stops, and the new Lead starts from the brief.
+
+```bash
+./scripts/nogg bead handoff SPEC-xxx --next "finish the parser"   # by the old Lead, or you
+./scripts/nogg session stop <old-session-name>
+./scripts/nogg session launch --role lead --agent codex --bead SPEC-xxx
+```
+
+The hand-off note names the owner, the branch and head, the open criteria, the evidence, the
+failed attempts and the next step; the new session's brief shows it in its *Progress* and *Next
+step* sections. A launch while the old session still lives is refused (one writer per Bead), and
+`nogg bead checks SPEC-xxx` flags a commit the old Lead makes on its branch after the hand-off as a
+late commit. Details: [Work context](work-context.md#switching-runtimes).
 
 ## Choosing the model
 
@@ -251,8 +289,9 @@ Nogging strips the `effort` key from Claude's generated per-session settings and
 passes it as Claude's native `--effort <level>` argv (also on exact resumes);
 neither the source profile nor `~/.claude` is written. For Codex, launch
 `--effort` reaches Codex through the wrapper's `--reasoning-effort <level>`
-transport. `--effort` is Claude- and Codex-only: Pi and Antigravity refuse the
-flag before any side effects. A helper without the `claude-effort-forwarding`
+transport. For Pi, `--effort` is one of Pi's thinking levels and reaches Pi as
+`--thinking <level>` (a `.pi.toml` sets it with `thinking`). Antigravity
+refuses the flag before any side effects. A helper without the `claude-effort-forwarding`
 capability refuses a Claude launch with an update remedy rather than dropping the
 effort. If the runtime CLI rejects the level for the chosen model, the session
 fails visibly and is not retried at another effort. Which models accept which
@@ -283,13 +322,15 @@ model whose name carries the thinking level; Claude gets the tier model and the
 tier effort (as its native `--effort`, source `launch`; an explicit `--effort`
 beats the tier, and a helper without `claude-effort-forwarding` refuses rather
 than drop it).
-A project can override a tier's effort for Claude or Codex with a
+A project can override a tier's effort for Claude, Codex or Pi with a
 `tier_overrides` block in `.nogging/config.json`; precedence is explicit
 `--effort` > project override > table, `session list` shows `effort=<level>
 (project)`, and a malformed block refuses `--tier` launches (check with
 `scripts/nogg models check`).
-Pi has no table, so `--tier` with `--agent pi` refuses, as do an unknown tier
-and a missing or invalid table — all before any side effect. The record stores
+A Pi tier launch also forwards the tier's provider; with a project provider order it takes the
+first provider whose credential Pi reports ready and names any it skipped (see
+`model-selection.md` *Pi providers*). An unknown tier, an unknown
+level and a missing or invalid table refuse — all before any side effect. The record stores
 `selection_tier` and `session list` shows `tier=<tier>` in the `MODEL` cell. The
 Orchestration Agent launches every sub-session this way. See
 `model-selection.md` for the table, the precedence rules and the research.
@@ -388,6 +429,14 @@ Delivery is verified by default for Claude, Codex, and Antigravity:
   input remains positively pending in the composer, submit is retried once after
   the submit delay; otherwise, unverified outcomes fail non-zero without false
   success confirmations. `--verify` remains accepted syntax.
+
+How each agent receives the message and how delivery is proved:
+
+| Agent | Delivery | Proof |
+| --- | --- | --- |
+| Claude, Antigravity | typed into the pane's composer, then one Enter | the composer empties, or the backend turns working |
+| Codex | `codex queue` on the session's exact thread, else the pane | a fresh submission receipt in the thread's rollout |
+| Pi | written into the session's private inbox, which the lifecycle extension reads | its acknowledgement: `delivered (started)`, or `delivered (queued)` behind a running turn. Without a readiness marker, Pi uses the pane and reports `unverified`. See [Delivery](using-with-pi.md#delivery-the-sessions-inbox) |
 
 ### Starting execution: `session kickoff`
 
@@ -575,6 +624,12 @@ git worktree add ../nogg-cmd feat/planning-and-discovery-commands
 
 Otherwise: **one session at a time against the repo root.**
 
+Parallel sessions never share a Bead: a second `session launch --role lead --bead <id>` is
+refused while another Lead holds that Bead and its backend session is live, naming the holder and
+`session stop <name>`. A stopped or failed holder does not block. With `multi_machine` on, a Bead
+assigned to a session this host has no record of is refused too. The refusal and its way out are in
+[Failure recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer).
+
 ## The always-on Orchestration Agent
 
 The **Orchestration Agent** is a special supervised session — Bead-less,
@@ -610,8 +665,8 @@ must be run from an external shell. The Orchestration
 Agent is pinned to tmux and always runs on tmux, even if `herdr` is configured as
 the repository's default session backend. It runs under the
 `orchestrator` profile with the command floor and the `openspec/` boundary
-lifted — `session list` and `doctor` show it as `FULL-ACCESS`. It is Claude-only
-and reachable from a phone through Remote Control. See
+lifted — `session list` and `doctor` show it as `FULL-ACCESS`. It runs on Claude or on Codex
+(`orchestrator start --agent claude|codex`); the Claude one is reachable from a phone through Remote Control. See
 `docs/operating-model.md` *Orchestration* for the persona and its
 orchestrate-only-by-default scope.
 
@@ -632,7 +687,7 @@ This table covers the session and orchestrator commands. The [full command refer
 | `session cleanup [<name>] [--reap]` | retire terminal records, archives all rotated logs; refuses a live one; stops shared tmux server only when completely empty |
 | `session herdr-server start` | idempotently verify or start dedicated host-namespace herdr server; host-only |
 | `orchestrator run [--force]` | the always-on supervisor the systemd unit runs; `--force` reclaims a stale lock |
-| `orchestrator status` | unit enabled/active state, linger on/off, the lock holder, the live `FULL-ACCESS` session |
+| `orchestrator status [--json]` | unit enabled/active state, linger on/off, the lock holder, the selection and its exact-trust preflight, the live session with its authority label (`FULL-ACCESS` or `HOST-ACCESS (command floor retained)`) and retained-floor status, its conversation and Happier IDs, readiness, whether exact resume is verified, usage attribution, and model; `--json` prints the versioned document of `schemas/orchestrator-status/v1` |
 | `orchestrator stop` \| `orchestrator restart [--supervisor-only]` | stop-and-disable the unit (idempotent), or restart it (terminating the live session to relaunch Claude with updated prompt/settings while resuming transcript; `--supervisor-only` retains the live session) |
 
 Config keys (`.nogging/config.json`): `session_agent` (`claude` |  `codex`,
@@ -737,6 +792,16 @@ SHA and a check/run fingerprint. The fingerprint covers the head SHA and each
 check's name, outcome and run URL, so a new run (including a re-run that fails
 again) gets a new fingerprint. The observation is cached in
 `<session>.checks.json` beside the session record.
+
+Three situations look alike and are not. *Absent*: GitHub answered with a valid empty
+rollup, so `sweep --checks` prints `checks pending … no checks reported (presence of
+required CI unverified …)`. It reports no running check, never a pass, and cannot show
+whether the repository runs CI at all. *Late*: a check that appears after that
+observation shows up as `pending=<name>` or its real outcome at the next `sweep --checks`;
+the earlier empty result is not kept as green. *Inaccessible*: a lookup failure,
+ambiguous PRs or unparseable output is cached as `checks unknown (<reason>)`. Dispatch
+decisions and readiness conditions are unchanged by this wording; an empty rollup is
+never certified as passing CI.
 
 Observing never acknowledges. A fingerprint stays `unchecked` until an operator
 runs `session checks-ack`, which acknowledges exactly the cached observation

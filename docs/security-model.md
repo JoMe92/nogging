@@ -19,8 +19,10 @@ Existing configuration is merged where documented, but an active
 
 The optional sync timer periodically reads OpenSpec and Beads state and can
 create local Git commits that mirror execution evidence. The optional
-orchestrator service keeps a Claude Code process alive, can resume its previous
-conversation, and may be reachable through Claude Remote Control. Neither
+orchestrator service keeps a Claude Code or Codex process alive (the operator selects which),
+can resume the exact conversation of a verified selection, and a Claude one may be reachable
+through Claude Remote Control. A Codex orchestrator wrapped by Happier is also reachable from
+the Happier app. Neither
 service is required for manual use.
 
 ## Trust boundaries and authority levels
@@ -29,7 +31,7 @@ service is required for manual use.
 | --- | --- | --- |
 | `restricted` | Default supervised Lead/specialist mode. Claude and Codex use approval, filesystem, and network restrictions supplied by those vendors. | Vendor controls and configured allowlists can have gaps. Repository instructions, hooks, and locally available tools still influence the agent. |
 | `trusted` / `--full-access` | Explicit opt-in for one named change. It permits autonomous edits, commits, integration, and network operations such as pushing where the agent adapter supports them. | A mistaken or compromised agent can change code, contact remote services, expose readable data, or push unwanted commits. The command floor is not a general OS sandbox. |
-| `orchestrator` | Always-on Claude-only supervisor with unrestricted repository/host tooling. Its command floor and OpenSpec write boundary are mechanically lifted; discipline comes from its prompt and explicit takeover rules. | This is effectively host-level automation under the user's account. Prompt injection or operator error can affect repositories, credentials, processes, and remotes. |
+| `orchestrator` | Always-on supervisor on Claude or Codex. The Claude one has unrestricted repository/host tooling: its command floor and OpenSpec write boundary are mechanically lifted (`FULL-ACCESS`); discipline comes from its prompt and explicit takeover rules. The Codex one has host execution, no approvals and network but **keeps every loaded execpolicy rule** (`HOST-ACCESS (command floor retained)`); a rule it denies is a refusal, not an obstacle to route around. | This is effectively host-level automation under the user's account. Prompt injection or operator error can affect repositories, credentials, processes, and remotes. |
 
 Full access is not inherited permission to work outside the named change. An
 Orchestration Agent remains orchestrate-only unless the operator explicitly
@@ -73,10 +75,20 @@ sessions cannot mutate loop definitions or host state.
   sandbox runs without a prompt, and one matching an `allow` rule in the user's
   `$CODEX_HOME/rules/` leaves the sandbox without one. A restricted scheduled-loop
   run therefore starts with no command tools and a read-only sandbox.
-- **Pi:** neither restricted nor trusted mode has a filesystem or network
-  sandbox. The project guard extension enforces only the command floor and the
-  OpenSpec boundary. Supervised Pi explicitly loads the extension with run-scoped approval; no standing trust change is required. Treat Pi
-  restricted mode as materially weaker than Claude or Codex restricted mode.
+- **Pi:** Pi runs without OS isolation under every profile. This is a Product
+  Owner decision of 2026-12-11, not a pending item: no filesystem or network
+  sandbox is built or planned. Restricted Pi reaches Claude's restricted level,
+  not Codex's: the guard extension enforces the command floor, the OpenSpec
+  boundary and the Bash denies of the `restricted` profile (`git push`,
+  `git remote`, `git config`, Beads and Dolt remote sync, `gh`, `chmod -R`,
+  `curl`, `wget`) plus a ban on MCP tools. The launch passes `--no-mcp` and
+  `--no-extensions`, and loads the guard from a read-only launch snapshot.
+  These are guard rules on Pi's own tools, not an operating-system boundary: a
+  script the agent writes and runs through another interpreter is not seen.
+  Supervised Pi loads the extension with run-scoped approval; no standing trust
+  change is required. An operator who needs OS isolation uses Codex's
+  `restricted` level, or runs the whole host inside a VM or container of their
+  own.
 
 - **Antigravity (experimental):** the guard keeps the command floor and the
   OpenSpec boundary but there is no validated filesystem or network sandbox.
@@ -87,6 +99,23 @@ Antigravity's guard treats `search_web` as guarded, read-only network access,
 alongside `read_url_content`: trusted permits a non-empty query, while
 restricted requires approval. Malformed queries and unsupported tools are
 denied with sanitized reasons that do not echo argument values.
+
+### OS isolation is reported, never enforced
+
+Claude Code and Pi have **no OS isolation by decision**: both run without a
+filesystem or network sandbox under every profile, and none is planned. Their
+limits are the permission profile (Claude Code) or the guard extension (Pi),
+the fixed command floor, the `openspec/` fence and mount boundary the launch
+wrapper enters, and visibility: every supervised session has a record, a log
+and a place in the Console. Only Codex with its workspace-write or read-only
+sandbox runs inside an OS boundary.
+
+`nogg session capabilities` and the Console's Agents page report this as the
+`isolation` answer (`no`, enforced by `none`, for Claude Code and Pi), so no
+one assumes a boundary that is not there. Nogging has no setting that refuses
+a launch for missing isolation. An operator who needs OS isolation routes the
+role to Codex's `restricted` level, or runs the whole host inside a VM or
+container of their own. See [agent capabilities](agent-capabilities.md).
 
 ### Session backends: tmux and herdr
 
@@ -128,10 +157,11 @@ fence and the hooks are the boundaries.
 | Claude `orchestrator` | The `orchestrator` profile: `bypassPermissions`, an empty deny list, the floor and the OpenSpec boundary lifted. | The orchestrator prompt and the takeover rules only. | The one documented exception. It is host-level automation under the user's account. |
 | Codex `restricted` | `restricted.codex.toml` (workspace-write sandbox, network off, approval `on-request`) and `.codex/rules/nogging.rules`. | The Codex OS sandbox for files and network; the execution-policy rules for the floor. | No rule denies `git push` or `gh`; the network-off sandbox is what makes them fail. The rules load only after Codex trusts the `.codex/` layer, and a user rule under `$CODEX_HOME/rules/` can leave the sandbox without a prompt. |
 | Codex `trusted` | `trusted.codex.toml` (workspace-write, approval `never`, network on) and the same rules file. | The Codex sandbox for files; the rules for the floor. | Network is on, so the floor does not stop an equivalent action through another executable. |
-| Pi `restricted` and `trusted` | `.pi/extensions/nogging-guard.ts` only. | The guard extension's command matchers and OpenSpec boundary. | Pi has no sandbox. Restricted is floor-only and no stronger than trusted for commands: `gh` and `git push` are not denied. |
+| Pi `restricted` | `.pi/extensions/nogging-guard.ts`, loaded from a read-only launch snapshot, with the authority the launch exports (`NOGG_SESSION_AUTHORITY`). It denies the floor, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`), other spellings of the same acts (`git send-pack`, `git subtree push`, `git-push` by path, `nogg pr open`), inline interpreter code (`python3 -c`, `node -e`, stdin programs, awk `system()`), a program name it cannot read, Git subcommands outside its local ones and command-naming `git -c` settings or `GIT_CONFIG_*`, and every tool but Pi's built-ins (MCP tools included), reading redirections, substitutions, wrappers including `nogg run-quiet --` and the text a shell runs; `scripts/floor-parity.test.sh` keeps the list in step with `restricted.json`, and `nogg run-quiet` applies the same denies for a restricted Pi record. A supervised session without an authority value is treated as restricted. | The guard's matchers on Pi's tools, the launch flags (`--no-extensions`, `--no-mcp`; for read-only and loop sessions `--tools read,grep,find,ls`) and the OpenSpec mount fence. | No OS isolation, by decision: no network or filesystem sandbox, so it is weaker than Codex `restricted`. The denies are guard rules, not an operating-system boundary; a command hidden in a script or module the agent writes and runs by name, a Makefile target, an npm script, a Git hook or a program's own code is not seen (those files show in the diff). For OS isolation use Codex `restricted` or a VM or container around the whole host. |
+| Pi `trusted` | The same guard and snapshot with `NOGG_SESSION_AUTHORITY=trusted`. | The guard's floor and OpenSpec boundary; `--no-extensions` with the built-in MCP extension loaded explicitly. | A trusted session can push and open pull requests by design. No OS isolation, by decision. |
 | Antigravity `restricted` and `trusted` | `scripts/hooks/agy-guard`. | The guard hook's matchers; restricted forces an approval prompt for allowed calls. | No validated filesystem or network sandbox. `gh` and a plain `git push` are not denied (only a forced push is). |
 
-The "offline, hands over an unpushed branch" rule is enforced by a `gh`, `git push`, `curl`, `wget` and `WebFetch` deny only for Claude `restricted`. Pi, Antigravity and Codex `restricted` do not deny `gh` or `git push`: Codex relies on its network-off sandbox, and Pi and Antigravity rely on the prompt and on review.
+The "offline, hands over an unpushed branch" rule is enforced by a `gh`, `git push`, `curl`, `wget` and `WebFetch` deny for Claude `restricted`, and by the guard's matching denies for Pi `restricted`. Antigravity and Codex `restricted` do not deny `gh` or `git push`: Codex relies on its network-off sandbox, and Antigravity relies on the prompt and on review.
 
 The command floor is one list for every runtime: `rm -rf`, `rm -fr`,
 `rm -Rf`, `rm -fR`, `rm -r -f`, `rm -f -r`, `rm --recursive --force`, `sudo`,
@@ -219,6 +249,37 @@ fallback in one of three runs. Classifier verdicts are not deterministic, and
 without the rules it allowed both in three runs. The scoped rules make the
 supervised path predictable. Only the prompts and this policy keep direct
 agent invocation out; the classifier is not a guarantee.
+
+## The Codex orchestrator: exact trust and a retained floor
+
+The Codex orchestrator (Codex natively, or wrapped by Happier) is selected explicitly with
+`scripts/nogg orchestrator start --agent codex [--control native|happier]`. Nogging starts it only
+after a read-only preflight, shown by `orchestrator status`, finds **exact** trust: Codex's own
+configuration must trust this repository's exact path and every configuration layer and hook
+handler it loads (`ancestor-only` trust, an untrusted entry or a file Nogging cannot read all
+refuse). **Nogging never creates, widens or repairs trust, logs a runtime in or writes a
+user-global file for you**; the operator prepares it (`using-with-codex.md` *Trust setup*), because
+an unattended session that auto-trusts a scratch project or a parent directory is exactly the
+silent expansion the preflight exists to stop. A Claude orchestrator keeps its own existing rule:
+an exact entry without an accepted dialog refuses.
+
+| | Claude/native | Codex/native | Codex/happier |
+| --- | --- | --- | --- |
+| Label | `FULL-ACCESS` | `HOST-ACCESS (command floor retained)` | `HOST-ACCESS (command floor retained)` |
+| Command floor | lifted (the one documented exception) | retained: every loaded execpolicy rule | retained, same rules |
+| `openspec/` boundary | lifted, discipline in the prompt | lifted, discipline in the prompt | lifted, discipline in the prompt |
+| Exact resume verified | yes | yes | **no** |
+
+The label is read from the live record. `HOST-ACCESS (command floor retained)` appears only when the
+launch verified the floor against Codex's own matcher; otherwise it reads `command floor
+unverified`, and `orchestrator status` / `doctor` / `session list` show `floor unverified`. A Codex
+record is never labelled `FULL-ACCESS`, whatever it carries. When Codex denies an action the
+retained floor forbids, the orchestrator reports it to the operator instead of retrying around the
+rule; widening the floor is a change to `.codex/rules/`, made on purpose by the operator. Happier
+adds a remote: the orchestrator's input, session and lifecycle context is sanitized, a normal
+Happier session never acquires the role from its title or tag, and `stop` reconciles the owned
+process identities with explicit remote evidence. Usage diagnostics carry the source or say
+`unknown`; they never include a prompt or a credential.
 
 ## Interactive Orchestration Agent permission template
 
@@ -381,8 +442,8 @@ that logs in to its own host.
 
 A `restricted` Claude or Codex session cannot write the main checkout's
 `.nogging/state/`, because its sandbox does not reach that path, so it cannot forge a
-consent either. A `restricted` Pi session has no sandbox and relies on the guard
-extension and the rules above.
+consent either. A `restricted` Pi session has no sandbox, by decision, and relies on
+the guard extension and the rules above.
 
 The consented service (`nogg dashboard service enable`, see
 [Dashboard](dashboard.md#service)) serves only what the operator typed at a login
@@ -493,7 +554,10 @@ The service's unit starts `nogg console service run`, which serves only the addr
 `service enable` recorded in `.nogging/state/console/service.json`, a `0600` file in a
 `0700` directory, and refuses inside a supervised session or outside the unit's own
 cgroup. As for the dashboard, a same-user process can still write that file or start the
-unit.
+unit. The operator-only gate is a policy governing Nogging's own command path, not
+an enforcement boundary against agents sharing the operator's user account. File modes,
+record checks and the service cgroup check do not prevent that user from changing the
+record or unit outside the gated command.
 
 **The Orchestration Agent may open the Console (accepted trade-off).** The Product Owner
 decided on 2026-12-10 that the Orchestration Agent may start and configure the Console
@@ -537,7 +601,7 @@ The Console's state-changing requests are named actions (`ticket.plan`, `ticket.
 `ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`, `ticket.settings`, `ticket.roadmap`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap|queue`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
 | Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework`, `ticket settings`, `ticket roadmap` | `ticket link <id>` |

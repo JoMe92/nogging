@@ -25,6 +25,8 @@ test('the unit restarts the Console whenever it ends, from the canonical checkou
   const text = renderUnit({ name: 'nogging', workdir: '/home/op/src/nogging' });
   assert.match(text, /^Restart=always$/m);
   assert.match(text, /^RestartPreventExitStatus=78$/m);
+  assert.match(text, /^NoNewPrivileges=yes$/m);
+  assert.match(text, /^RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6$/m);
   assert.match(text, /^WorkingDirectory=\/home\/op\/src\/nogging$/m);
   assert.match(text, /^ExecStart="\/home\/op\/src\/nogging\/scripts\/nogg" console service run$/m);
   assert.match(text, /^\[Install\]\nWantedBy=default\.target$/m);

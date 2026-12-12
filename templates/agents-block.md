@@ -6,7 +6,8 @@ are confined to *Tool notes* at the end.
 
 ### Hard rules
 
-1. Execution agents (Main Worker and specialists) must not edit `openspec/`.
+1. Execution agents (Main Worker and specialists) must not edit `openspec/`;
+   only rule 3's `task-done` ticks a box.
 2. Work only on a Bead that has been claimed by the Main Worker.
 3. Commit a Bead in several coherent steps, not as one commit at the end. Each
    commit stays within the configured commit range (`task_sizing.commit_lines`
@@ -22,22 +23,27 @@ are confined to *Tool notes* at the end.
    <reason>` commit trailer and a discovery note on the Bead. Run a long command (a suite, a build) as one
    blocking call with a timeout long enough for it to finish —
    `./scripts/nogg run-quiet -- <command>` prints one line on success and
-   only the tail on failure — and never poll a running command (*Tool notes*
-   has the per-runtime detail). Then close the Bead (`bd close <id>`) and
-   immediately run `./scripts/nogg task-done <id>` to tick its mapped
-   `tasks.md` line (it refuses unless the Bead is already closed), bundling
-   that tick into the Bead's last commit, and add a Bead note listing every
-   commit SHA and the evidence.
+   only the tail on failure — never poll a running command. Close the Bead (`bd close <id>`) and
+   run `./scripts/nogg task-done <id>` (refuses unless the Bead is already closed):
+   it ticks and stages the checkbox, the one `openspec/` change your last commit
+   carries; on a refusal follow its reason.
+   Standalone and follow-ups have none. Invalid mappings and oversized fast
+   work fail. Add a note listing every commit SHA and evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note — never as serialized
-   data, and never by editing `openspec/`. A blocking discovery also sets the
-   Bead status to `blocked`; the next planning session lists them with
-   `bd list --label discovery`.
+   data, and never by editing `openspec/`. Prefer
+   `./scripts/nogg bead discovery <id> [--blocking] "<prose>"`, which checks the
+   prose and the Bead (Pi: the `bead_discovery` tool); raw
+   `bd update <id> [--status blocked] --add-label discovery --append-notes "<prose>"`
+   stays valid.
+   A blocking discovery also sets the Bead status to `blocked`; the next
+   planning session lists them with `bd list --label discovery`.
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
-   `progress: <next step>` to the Bead note
-   (`bd update <id> --append-notes "progress: …"`). On resume, in any tool, it
-   is the primary "where was I" signal.
+   `progress: <next step>` to the Bead note, preferably with
+   `./scripts/nogg bead progress <id> "<what is done, what is next>"` (Pi: the
+   `bead_progress` tool; raw `bd update <id> --append-notes "progress: …"`
+   stays valid). On resume, in any tool, it is the primary "where was I" signal.
 6. End every supervised run with a signal: a pushed pull request and
    `./scripts/nogg session signal done "PR #<n> open"`, or
    `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
@@ -98,13 +104,17 @@ session's planning lock.
 A fourth persona above Planning and the Main Worker (**Product Owner →
 Orchestration Agent → {Planning, Lead} → Specialists**), run always-on as the
 single supervised `nogg-orchestrator-<slug>` session by a systemd user service and
-reachable from a phone via Remote Control. **Claude Code only** in this version.
+reachable from a phone via Remote Control when it runs on Claude Code. It runs on **Claude Code**
+or on **Codex** (natively or through Happier), as the operator selects with `scripts/nogg
+orchestrator start --agent {claude|codex}`; `orchestrator status`, `session list`, `doctor` and
+`recover` show the selection, trust preflight, authority and whether exact resume is verified.
 It is **orchestrate-only by default** — reads state and drives Planning and Lead
 sessions through `scripts/nogg`, writing no `openspec/` file and no code
-itself. The command floor and the `openspec/` boundary are lifted for it (the
-one documented exception, keyed to `--role orchestrator`); the discipline lives
-in `.nogging/launch-prompts/orchestrator.md`, and `session list` / `doctor`
-show it as `FULL-ACCESS`. It writes `openspec/` or code only under an explicit
+itself. For Claude the command floor and the `openspec/` boundary are lifted (the
+one documented exception, keyed to `--role orchestrator`; shown as `FULL-ACCESS`);
+Codex keeps every loaded execpolicy rule (`HOST-ACCESS (command floor retained)`) and reports a
+denied action to the operator. The discipline lives in
+`.nogging/launch-prompts/orchestrator.md`. It writes `openspec/` or code only under an explicit
 `/orchestrate takeover {plan|code}` instruction (one task, then back), and it
 never signs an acceptance report. See `docs/nogging/operating-model.md`.
 
@@ -156,10 +166,13 @@ write before either has pulled.
   floor; a second extension (`.pi/extensions/nogging-lifecycle.ts`) reports
   the session's turns to `session watch` and is inert outside a supervised
   session; `restricted` is floor-only (no network or filesystem sandbox at
-  either authority level, unlike Claude Code or Codex). Pi has no in-process
-  subagent mechanism: a specialist run is a separate supervised session,
-  `scripts/nogg session launch --agent pi --role specialist:<type>
-  --bead <id>`, under every specialist boundary rule. Operator entry points:
+  either authority level, unlike Claude Code or Codex). Pi delegates in
+  process, like Claude Code's Task tool: the `specialist` tool of
+  `.pi/extensions/nogging-specialists.ts` runs a `.claude/agents/<type>.md`
+  entry as a bounded child Pi process that the guard keeps out of commits and
+  Beads changes; a separate supervised session, `scripts/nogg session launch
+  --agent pi --role specialist:<type> --bead <id>`, gets that roster text in
+  its launch prompt. Either way every specialist boundary rule holds. Operator entry points:
   `.pi/prompts/{plan,discovery-review,sync-now}.md`. Run a long command in one
   shell call that waits for it, with a timeout that covers the run.
 

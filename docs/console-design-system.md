@@ -14,12 +14,14 @@ Dark choice.
 | Group | Tokens |
 | --- | --- |
 | Colour roles | surface, text, border, link, accent, focus, control border; status and agent colours; `info`, `success`, `warning` and `danger`, each with `-bg`, `-border` and `-text` |
+| Colour roles v2 | `--canvas` (the page), `--raised` (a card or the login card), `--selected-bg` and `--selected-border` (the chosen row), `--emphasis-bg`, `--emphasis-border` and `--emphasis-text` (the one next action), `--priority-high`, `--priority-medium`, `--priority-low`, and `--fresh`, `--stale`, `--old` |
+| Density and layout | `--row-pad` and `--row-gap` (comfortable by default; `data-density="compact"` on any element trims both), `--gutter` (16 px, 24 px from 768 CSS pixels), `--measure` (the width of a one-task screen) |
 | Spacing | `--space-1` to `--space-7` |
 | Type | `--type-1` to `--type-6`, `--leading-tight`, `--leading-body`, `--weight-regular`, `--weight-medium`, `--weight-bold` |
 | Radii | `--radius-1`, `--radius`, `--radius-pill` |
 | Elevation | `--elevation-1`, `--elevation-2` |
 | Focus | `--focus-ring`, `--focus-offset` |
-| Motion | `--motion-fast`, `--motion-base`; both are `0ms` under `prefers-reduced-motion` |
+| Motion | `--motion-fast`, `--motion-base`, `--motion-spin`; all are `0ms` under `prefers-reduced-motion`, so the busy ring stays as a still shape and the label still says what runs |
 | Targets | `--target` (44 px), `--disabled-opacity` |
 
 Text reaches a contrast of 4.5:1 and control borders and the focus ring 3:1, in both themes. A test
@@ -42,13 +44,19 @@ prefix, so a page that has not moved keeps its own look.
 | Notice | `notice` | info, success, warning, danger; warning and danger are announced at once |
 | Page heading | `pageHeading` | with optional actions beside it |
 | Time | `time` | a `<time>` with `datetime` and `title`, text from the time helpers of the session page |
+| Freshness and priority | `freshness`, `freshnessState`, `priority` | a mark and words, never colour alone: "Updated 2 min ago", "Stale, updated …", "Out of date, updated …"; High, Medium or Low priority with a shape. Fresh within 5 minutes, stale within an hour |
+| Row | `row` | a list item with the shared density and a 44 px minimum; `selected` adds the selection role and `aria-current` |
+| Toolbar and status row | `toolbar`, `statusRow` | a labelled row of the controls of one page (`role="toolbar"`) and one row of short facts under it (how fresh, how often it reads, what it covers; `role="status"`, a stale row in the warning colour). The Agents, Session, Usage and Settings pages use them. The words of the activity views (current activity against a historical signal, "Pause live updates" as display-only, Refresh as secondary, what a request limits) come from `console/web/activity-model.js` |
+| Next action | `nextAction` | one framed region per page: a title, a line that says what the action changes and the primary button |
+| Actionable message | `actionable` | a notice that says what happened, why, and what to do next, with an optional command and buttons; warning and danger are announced at once |
 | States | `emptyState`, `loadingState`, `errorState` | a heading, a line of text and an optional command; `dom.js` re-exports `emptyState` |
 
 ## Pages that have moved
 
 | Page | What the shared components replaced |
 | --- | --- |
-| App shell, login, Overview | the header, navigation, theme toggle and banner, the login form, the session cards and groups |
+| Login | the one-task screen (`ds-auth`): a raised card with steps and "Copy command", a busy state with a spinner and words, and a refusal as an actionable message (danger, or warning for "Too many attempts") |
+| App shell, Overview | the header, navigation, theme toggle and banner, the login form, the session cards and groups |
 | Board | the tabs (the strip that picks a column on a phone), the filters (shared fields and a secondary "Clear filters"), the "New ticket" form (shared fields with a counter and a problem per field, a primary "Create" that says "Creating…" while it runs), the card controls (quiet buttons; "Drop" is the danger variant, the running control says what runs and the others wait), the status, priority, type, stage, change and label chips, the cards, and the badge on a column |
 | Roadmap | the change and archived blocks (cards), the task rows, the change state and Bead status chips, the page heading |
 | Ticket page | the heading and "Refresh" (busy while it reads), "Hand to planner", the release control, "Accept", "Reject" and the two send-backs (busy while their action runs), the note field with its problem, the status, CI and live chips, the progress line (a notice), the task and result rows |
@@ -77,4 +85,29 @@ have moved.
 
 `#/design` shows every component in every state with invented text, in the theme the browser uses.
 It reads nothing from `nogg api`, opens no stream and is not in the navigation. Use it to check a
-component in both themes and at 360 CSS pixels.
+component in both themes and at 360 CSS pixels. Besides the components it shows the v2 colour roles,
+density (comfortable and compact side by side), the next action and the button hierarchy, freshness and
+priority, the keyboard focus ring and two actionable messages.
+
+## UI review skill
+
+Use this checklist when you write or review a Console page. Each line has a pass and a fail example.
+
+1. **One next action.** The page has one primary button and a line that says what it changes.
+   Pass: "Approve for development: starts the work in this plan." Fail: three primary buttons, or a
+   primary "Refresh". Refresh and "Pause live updates" stay secondary and never imply they control a worker.
+2. **Words and shape, not colour.** State reads without colour. Pass: "◐ Stale, updated 40 min ago".
+   Fail: a red dot. Use `freshness`, `priority` and the chips.
+3. **44 px and visible focus.** Every control is at least `--target` high, and Tab shows the 3 px
+   ring. Pass: `button`, `input`, `tab`. Fail: a bare `<a>` styled as a button or `outline: none`.
+4. **Tokens only.** A view stylesheet holds layout; a colour, size or radius is a token name. The
+   contract test fails a raw value. Density and the gutter are tokens too, never a page's own padding.
+5. **Busy, disabled and error are different.** Busy says what runs ("Saving…") and disables the
+   button; disabled says why nearby; an error is an `actionable` message. Pass: "The save did not go
+   through. The server answered with an error. Check the connection, then run …" with a retry button.
+   Fail: "Error", or an alert that names no next step.
+6. **No layout jump, no motion under reduced motion.** The busy ring sits in the button's padding,
+   a message replaces a card of the same width, and every duration is a `--motion-*` token.
+7. **Both themes.** Check the page on `#/design` and at 360 CSS pixels in System, Light and Dark.
+   A new colour needs a token in both themes and a contrast pair (4.5:1 text, 3:1 controls) in
+   `console/test/tokens.test.js`.

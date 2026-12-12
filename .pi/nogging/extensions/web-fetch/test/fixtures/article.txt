@@ -1,0 +1,16 @@
+Release notes & changes
+
+Home | Docs
+
+Version 2.0
+
+It is faster and smaller—see below.
+
+- Tags like <div> are shown as text
+- Café ☕ ☃
+
+Name Size
+core 12 KiB
+
+Line one
+Line two

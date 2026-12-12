@@ -2,7 +2,16 @@
 set -euo pipefail
 changed=$(git diff --cached --name-only)
 if [[ "${NOGGING_WRITER:-}" != "planning" && "${NOGGING_WRITER:-}" != "sync" ]] && grep -q '^openspec/' <<<"$changed"; then
+  # The one exception for an execution commit: the checkbox `nogg task-done`
+  # generated, staged and recorded for this checkout. `task-tick-check`
+  # rechecks the staged result against HEAD, the recorded tick and the
+  # tracker, and refuses every other OpenSpec delta (repair-lead-completion).
+  top=$(git rev-parse --show-toplevel)
+  if [[ -x "$top/scripts/nogg" ]] && NOGGING_ROOT="$top" "$top/scripts/nogg" task-tick-check; then
+    exit 0
+  fi
   echo "Nogging: only planning or sync commits may modify openspec/." >&2
+  echo "The one exception is the checkbox \`./scripts/nogg task-done <id>\` staged, committed unchanged." >&2
   echo "Set NOGGING_WRITER=planning only inside an approved planning session." >&2
   exit 1
 fi

@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const manifest = require('./manifest');
-const { GUARD_MARKER } = require('./merge');
+const { GUARD_MARKER, CODEX_HOOKS, namesBriefHook } = require('./merge');
 const { skillFiles } = require('./ceremony');
 const { MANIFEST_REL_PATH } = require('./manifest-store');
 
@@ -54,23 +54,81 @@ function removeMarkerBlock(ctx, rel) {
   ctx.log.add('remove', `${rel} managed block`, ctx.dryRun ? 'dry-run' : undefined);
 }
 
+// Drop from the `hooks.<event>` array `entries` every hook whose command satisfies
+// `test`; an entry left with no hook goes too. Returns the kept entries, or null when
+// nothing matched.
+function dropHooks(entries, test) {
+  let changed = false;
+  const kept = [];
+  for (const entry of entries) {
+    const hooks = entry?.hooks;
+    const left = Array.isArray(hooks)
+      ? hooks.filter((hook) => !(typeof hook?.command === 'string' && test(hook.command)))
+      : hooks;
+    if (!Array.isArray(hooks) || left.length === hooks.length) {
+      kept.push(entry);
+      continue;
+    }
+    changed = true;
+    if (left.length) kept.push({ ...entry, hooks: left });
+  }
+  return changed ? kept : null;
+}
+
+function readJson(full) {
+  if (!fs.existsSync(full)) return null;
+  try { return JSON.parse(fs.readFileSync(full, 'utf8')); } catch (_) { return null; }
+}
+
 function removeClaudeGuard(ctx) {
   const rel = '.claude/settings.json';
   const full = path.join(ctx.targetRoot, rel);
-  if (!fs.existsSync(full)) return;
-  let data;
-  try { data = JSON.parse(fs.readFileSync(full, 'utf8')); } catch (_) { return; }
-  const pre = data?.hooks?.PreToolUse;
-  if (!Array.isArray(pre)) return;
-  const kept = pre.filter((entry) => !(
-    Array.isArray(entry?.hooks) && entry.hooks.some((hook) =>
-      typeof hook?.command === 'string' && hook.command.includes(GUARD_MARKER)
-    )
-  ));
-  if (kept.length === pre.length) return;
-  data.hooks.PreToolUse = kept;
+  const data = readJson(full);
+  if (!data?.hooks || typeof data.hooks !== 'object') return;
+  const removed = [];
+  const pre = data.hooks.PreToolUse;
+  if (Array.isArray(pre)) {
+    const kept = pre.filter((entry) => !(
+      Array.isArray(entry?.hooks) && entry.hooks.some((hook) =>
+        typeof hook?.command === 'string' && hook.command.includes(GUARD_MARKER)
+      )
+    ));
+    if (kept.length !== pre.length) {
+      data.hooks.PreToolUse = kept;
+      removed.push('Nogging Claude guard');
+    }
+  }
+  // The brief hook runs the scripts/nogg this removal deletes, so it goes with it.
+  const start = data.hooks.SessionStart;
+  const kept = Array.isArray(start) ? dropHooks(start, (command) => namesBriefHook(command, 'claude')) : null;
+  if (kept) {
+    data.hooks.SessionStart = kept;
+    removed.push('Nogging Claude brief hook');
+  }
+  if (!removed.length) return;
   if (!ctx.dryRun) fs.writeFileSync(full, JSON.stringify(data, null, 2) + '\n');
-  ctx.log.add('remove', 'Nogging Claude guard', ctx.dryRun ? 'dry-run' : undefined);
+  for (const what of removed) ctx.log.add('remove', what, ctx.dryRun ? 'dry-run' : undefined);
+}
+
+// Drop the CODEX_HOOKS entries from `.codex/hooks.json`, keeping every `bd`-written and
+// user entry.
+function removeCodexHooks(ctx) {
+  const rel = '.codex/hooks.json';
+  const full = path.join(ctx.targetRoot, rel);
+  const data = readJson(full);
+  if (!data?.hooks || typeof data.hooks !== 'object') return;
+  let changed = false;
+  for (const [event, wanted] of Object.entries(CODEX_HOOKS)) {
+    if (!Array.isArray(data.hooks[event])) continue;
+    const kept = dropHooks(data.hooks[event], (command) =>
+      wanted.some(({ runtime }) => namesBriefHook(command, runtime)));
+    if (!kept) continue;
+    data.hooks[event] = kept;
+    changed = true;
+  }
+  if (!changed) return;
+  if (!ctx.dryRun) fs.writeFileSync(full, JSON.stringify(data, null, 2) + '\n');
+  ctx.log.add('remove', 'Nogging Codex brief hook', ctx.dryRun ? 'dry-run' : undefined);
 }
 
 function removeAntigravityHooks(ctx) {
@@ -125,6 +183,7 @@ function removeInstallation(ctx) {
   removeMarkerBlock(ctx, 'CLAUDE.md');
   removeMarkerBlock(ctx, 'AGENTS.md');
   removeClaudeGuard(ctx);
+  removeCodexHooks(ctx);
   removeAntigravityHooks(ctx);
   ctx.notes.push('Target-owned OpenSpec, Beads, .nogging configuration/state, and unrelated settings were preserved.');
 }

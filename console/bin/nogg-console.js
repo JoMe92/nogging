@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createNoggClient, createSystemctl, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
+import { createBuildDiagnosis, stampBuild } from '../server/build-info.js';
 import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { appendAudit, AuditRefused } from '../server/audit.js';
@@ -196,22 +197,32 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
       return 1;
     }
     admitted = permitted.gate;
+    if (!allowed.loopback) {
+      out('WARNING: this is plain HTTP; anyone who can read this network can read the pages. Prefer a Tailscale address.');
+    }
   }
   let auth;
   try {
-    auth = createAuth({ stateDir, now });
+    auth = createAuth({ stateDir, now, logError: err });
   } catch (error) {
     err(`nogg console: cannot prepare the login secret in ${stateDir}: ${error.message}`);
     return 1;
   }
   const sessionsSource = createSessionsSource({ nogg });
   const live = createLive({ nogg, sessionsSource });
+  const assets = loadAssets(WEB_DIR);
+  const identity = stampBuild(assets);
+  const build = createBuildDiagnosis({
+    identity, startedVersion: version?.nogging_version ?? null,
+    readVersion: () => nogg.call('version', [], { anyVersion: true }), readAssets: () => loadAssets(WEB_DIR),
+  });
   const console_ = createConsoleServer({
     address: allowed.address,
     port,
-    assets: loadAssets(WEB_DIR),
+    assets,
     sessionCheck: auth,
-    deps: { nogg, sessionsSource, live, auth, stateDir },
+    // The planner binds its private state to the canonical root `nogg api version` names.
+    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: isAbsolute(version?.root ?? '') ? version.root : root },
   });
   let bound;
   try {

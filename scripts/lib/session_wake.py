@@ -8,7 +8,8 @@ See openspec/changes/session-wake, design Decisions 8 and 12.
     items       pending items, oldest first: a decide() item plus `created_at`, `sticky`
                 for a one-shot report no later pass can derive, `reminder` for a repeat,
                 `unsure_since` while only unreadable evidence keeps it
-    delivered   key -> the item plus `delivered_at` and `reminded`, until it clears
+    delivered   key -> the item plus `delivered_at`, `reminded` and `verified_delivery`
+                (set only by a verified send), until it clears
     retired     sessions retired since the last digest
     deliveries  recent wakes: `id`, `at`, `urgent`, `keys`, `unverified`
     sending     the wake on its way, written before the send
@@ -27,12 +28,12 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from session_dispatch import SETTLE_SECONDS, enqueue, iso, seconds, seconds_since
+from session_dispatch import SETTLE_SECONDS, enqueue, explicit_evidence, iso, seconds, seconds_since
 from session_signals import clean_excerpt
 
 URGENT_KINDS = frozenset({"blocked", "needs_input", "crashed", "stuck"})
 # Told once: its condition has a home of its own, a `doctor` WARN, until it clears.
-NO_REMINDER_KINDS = frozenset({"nightly_failed"})
+NO_REMINDER_KINDS = frozenset({"nightly_failed", "done_no_pr"})
 DIGEST_BYTES = 1536
 FIELD_CHARS = 300
 SHOWN_CHARS = 160
@@ -151,21 +152,147 @@ def _remind(queue: dict[str, Any], present: dict[str, dict[str, Any]], policy: d
         if (current and key not in pending and not entry.get("reminded")
                 and entry.get("kind") not in NO_REMINDER_KINDS
                 and (waited is None or waited >= policy["remind_after"])):
-            item = {name: value for name, value in entry.items() if name not in ("delivered_at", "reminded")}
+            item = {name: value for name, value in entry.items()
+                    if name not in ("delivered_at", "reminded", "verified_delivery")}
             queue["items"].append({**item, **current, "reminder": True})
+
+
+def _from_signal(entry: dict[str, Any]) -> bool:
+    """An explicit Lead blocker, which only that session's next signal resolves."""
+    return entry.get("origin") == "signal"
+
+
+def _retained(entry: dict[str, Any]) -> bool:
+    """An item that outlives the evidence that raised it: an explicit blocker, or the
+    explicit final report of a Lead whose work has no pull request."""
+    return entry.get("origin") in ("signal", "report")
+
+
+def _has_pr(fact: dict[str, Any]) -> bool:
+    """Whether a pass read a pull request for this session's work. What it could not
+    read (no checks, `unknown`) is no pull request and no answer."""
+    checks = fact.get("checks") or {}
+    return checks.get("status") not in (None, "no-pr", "unknown") or checks.get("pr_state") in ("OPEN", "MERGED")
+
+
+def _resolved(entry: dict[str, Any], evidence: dict[str, Any] | None, present: dict[str, Any],
+              has_pr: bool = False) -> bool:
+    """Whether readable evidence answers a retained explicit blocker: a later `done` of
+    the same session instance, or a later blocker of it that this pass reports and that
+    takes its place. Missing evidence answers nothing. A final report without a pull
+    request is answered by any later explicit signal of its session instance, or by a
+    pull request that a pass reads for it."""
+    if entry.get("origin") == "report":
+        if has_pr:
+            return True
+        return bool(evidence) and entry.get("signal_key") not in (None, evidence["key"]) and (
+            not (entry.get("instance") and evidence.get("instance")) or entry["instance"] == evidence["instance"])
+    if not evidence or (entry.get("instance") and evidence.get("instance")
+                        and entry["instance"] != evidence["instance"]):
+        return False
+    return evidence["kind"] == "done" or (evidence["key"] != entry["key"] and evidence["key"] in present)
+
+
+def _upgrade_legacy(queue: dict[str, Any], key: str, item: dict[str, Any], prefix: str) -> str | None:
+    """Carry a blocker an older dispatcher queued (keyed by its head) over to the explicit
+    key, only where its signal matches: pending keeps its age, delivered stays told.
+    Returns `pending` or `delivered`, or None when nothing matched."""
+    def legacy(row: dict[str, Any]) -> bool:
+        return (not _from_signal(row) and row.get("kind") == "blocked" and row["session"] == item["session"]
+                and row["key"].startswith(prefix))
+    old = [row for row in queue["items"] if legacy(row)]
+    if old:
+        queue["items"] = [row for row in queue["items"] if not legacy(row)]
+        queue["items"].append({**old[0], **item, "key": key, "created_at": old[0].get("created_at")})
+        return "pending"
+    told = [name for name, row in queue["delivered"].items() if legacy(row)]
+    if told:
+        entry = queue["delivered"].pop(told[0])
+        # A legacy key's verified delivery is not proof that the new key was sent.
+        entry.pop("verified_delivery", None)
+        for name in told[1:]:
+            queue["delivered"].pop(name)
+        queue["delivered"][key] = {**entry, **item, "key": key}
+        return "delivered"
+    return None
+
+
+# Fixed explanations for the audit (design Decision 5): never worker text.
+TOLD = "cleared after verified delivery"
+UNPROVEN = "cleared after a delivery no retained evidence verifies"
+UNSENT = "removed before verified delivery"
+CAUSES = {"done": "the same session signalled done",
+          "replaced": "a later blocked signal of the same session replaced it",
+          "untracked": "its session is no longer tracked",
+          "unreadable": "its session stayed unreadable past remind_after",
+          "pr": "a pull request now tracks this work",
+          "superseded": "a later signal of the same session replaced it",
+          "cleared": "its condition is no longer reported"}
+
+
+def _verified_keys(queue: dict[str, Any]) -> set[str]:
+    """The exact keys a verified wake carried. A failed or unverified send proves nothing."""
+    return {key for wake in queue.get("deliveries") or [] if isinstance(wake, dict) and wake.get("unverified") is not True
+            and isinstance(wake.get("keys"), list) for key in wake["keys"] if isinstance(key, str)}
+
+
+def _disposition(entry: dict[str, Any], told: dict[str, Any] | None, verified: set[str],
+                 evidence: dict[str, Any] | None, present: dict[str, Any], unsure: set[str], seen: set[str],
+                 with_pr: bool = False) -> str:
+    """Why an item left the queue, from what this pass knows. Delivery counts only on the
+    marker `mark_delivered` sets or a verified wake that carried this very key; a
+    delivered row an older dispatcher left without either is unproven, not unsent."""
+    if told is None:
+        disposition = UNSENT
+    elif told.get("verified_delivery") is True or entry["key"] in verified:
+        disposition = TOLD
+    else:
+        disposition = UNPROVEN
+    if entry.get("origin") == "report" and _resolved(entry, evidence, present, with_pr):
+        cause = "pr" if with_pr else "superseded"
+    elif entry.get("origin") == "report" and entry["session"] not in seen:
+        cause = "untracked"
+    elif _from_signal(entry) and _resolved(entry, evidence, present):
+        cause = "done" if evidence["kind"] == "done" else "replaced"
+    elif _from_signal(entry) and entry["session"] not in seen:
+        cause = "untracked"
+    elif told is None and entry["session"] in unsure:
+        cause = "unreadable"
+    else:
+        cause = "cleared"
+    return f"{disposition}: {CAUSES[cause]}"
 
 
 def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[dict[str, Any]],
               memory: dict[str, Any], policy: dict[str, Any], now: datetime,
-              redact: Callable[[str], str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+              redact: Callable[[str], str] | None = None,
+              evidence: dict[str, dict[str, Any] | None] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Re-evaluate the queue against this pass and return what appeared and what
     cleared. A pending condition decide() no longer reports is gone, unless its session
     could not be read: then it waits, unsent, for `remind_after` at most. One still
     reported keeps its age and takes the latest text. A delivered one stays quiet
-    until its reminder, and only a settled pass can clear it."""
+    until its reminder, and only a settled pass can clear it.
+
+    An explicit Lead blocker (`origin: signal`) is the exception: it stays pending until
+    readable evidence of the same session answers it (`_resolved`), through a turn, a
+    head change, a stop, missing evidence or a restart. A later blocker of that session
+    takes its place with the latest reason and the original age. `evidence` adds what
+    is known of sessions this pass has no fact for, so a retained blocker of a stopped
+    Lead is still checked; such a report is `historical`. Each cleared row carries an
+    `audit_reason` from `_disposition`."""
     present = {action["key"]: clean_item(action["item"], redact) for action in actions if action["type"] == "queue"}
+    legacy = {action["key"]: action for action in actions if action["type"] == "queue" and action.get("legacy_prefix")}
     unsure = {fact["session"] for fact in facts if not conclusive(fact)}
     busy = {fact["session"] for fact in facts if not _settled(fact, memory, now)}
+    known = {fact["session"]: explicit_evidence(fact) for fact in facts if "explicit" in fact}
+    known.update(evidence or {})
+    seen = {fact["session"] for fact in facts}
+    with_pr = {fact["session"] for fact in facts if _has_pr(fact)}
+    current = seen - {fact["session"] for fact in facts if fact.get("stopped") or fact.get("state") == "gone"}
+
+    queue["items"], queue["delivered"] = queue.get("items") or [], queue.get("delivered") or {}
+    upgraded = {key: _upgrade_legacy(queue, key, present[key], action["legacy_prefix"])
+                for key, action in legacy.items()}
 
     def reported(entry: dict[str, Any]) -> bool:
         return bool(entry.get("sticky")) or entry["key"] in present
@@ -174,31 +301,57 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
         waited = seconds_since(item.get("unsure_since"), now)
         return waited is None or waited < policy["remind_after"]
 
-    items, delivered = queue.get("items") or [], queue.get("delivered") or {}
+    def stands(entry: dict[str, Any]) -> bool:
+        return _retained(entry) and not _resolved(entry, known.get(entry["session"]), present,
+                                                  entry["session"] in with_pr)
+
+    items, delivered = queue["items"], queue["delivered"]
     for item in items:
-        if reported(item):
+        if reported(item) or _retained(item):
             item.pop("unsure_since", None)
         elif item["session"] in unsure:
             item.setdefault("unsure_since", iso(now))
-    kept = [item for item in items if reported(item) or (item["session"] in unsure and waits(item))]
+    kept = [item for item in items
+            if stands(item) or (not _retained(item)
+                                and (reported(item) or (item["session"] in unsure and waits(item))))]
     still = {key: entry for key, entry in delivered.items()
-             if reported(entry) or entry["session"] in unsure or entry["session"] in busy}
+             if (stands(entry) and entry["session"] in seen)
+             or (not _retained(entry) and (reported(entry) or entry["session"] in unsure or entry["session"] in busy))}
     gone = {entry["key"]: entry for entry in [*items, *delivered.values()]
             if not any(entry is row for row in [*kept, *still.values()])}
+    verified = _verified_keys(queue)
+    dispositions = [{**entry, "audit_reason": _disposition(entry, delivered.get(key), verified, known.get(entry["session"]),
+                                                           present, unsure, seen, entry["session"] in with_pr)}
+                    for key, entry in gone.items()]
     queue["items"], queue["delivered"] = kept, still
     pending = {item["key"]: item for item in kept}
+    # A blocker that a later one of its session replaced lends that one its age.
+    ages = {}
+    for entry in gone.values():
+        newer = (known.get(entry["session"]) or {}).get("key")
+        if _from_signal(entry) and newer in present and entry["key"] in {row["key"] for row in items}:
+            ages[newer] = min(filter(None, (ages.get(newer), entry.get("created_at"))), default=None)
     added = []
     for key, item in present.items():
         if key in pending:
             pending[key].update(item)
-        elif key not in still:
+        elif key not in still and not (key in legacy and legacy[key].get("legacy") and not upgraded.get(key)
+                                       and key not in ages):
             enqueue(queue, item, now)
+            if ages.get(key):
+                queue["items"][-1]["created_at"] = ages[key]
             added.append(item)
+    for item in queue["items"]:
+        if _retained(item):
+            if item["session"] in current:
+                item.pop("historical", None)
+            else:
+                item["historical"] = True
     _remind(queue, present, policy, now)
     if not queue["items"]:
         for name in ("failures", "failed_at", "last_error"):
             queue.pop(name, None)
-    return added, list(gone.values())
+    return added, dispositions
 
 
 def _is_urgent(item: dict[str, Any]) -> bool:
@@ -278,6 +431,7 @@ def _item_lines(item: dict[str, Any], redact: Callable[[str], str] | None) -> st
     field = lambda name: _shaped(item, name, redact)
     pr, ci, head = item.get("pr"), field("ci"), field("head")
     title = ["!" if _is_urgent(item) else "·", "reminder" if item.get("reminder") else None,
+             "historical" if item.get("historical") is True else None,
              _KIND_LABELS.get(item.get("kind")) or field("kind") or "item", field("bead"), field("session"),
              f"PR #{pr}" if type(pr) is int else None, f"CI {ci}" if ci else None, field("diff"),
              f"head {head}" if head else None]
@@ -357,7 +511,8 @@ def mark_delivered(queue: dict[str, Any], shown: list[dict[str, Any]], told: lis
         if item.get("kind") == "resumed" or (item.get("sticky") and item.get("reminder")):
             delivered.pop(item["key"], None)
         else:
-            delivered[item["key"]] = {**item, "delivered_at": iso(now), "reminded": bool(item.get("reminder"))}
+            delivered[item["key"]] = {**item, "delivered_at": iso(now), "reminded": bool(item.get("reminder")),
+                                      "verified_delivery": True}
     queue["retired"] = (queue.get("retired") or [])[len(told):]
     _note_wake(queue, queue.pop("sending"), now)
     for name in ("failures", "failed_at", "last_error", "hold", "failing_since"):

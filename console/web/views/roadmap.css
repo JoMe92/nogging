@@ -13,6 +13,10 @@
 .task p { margin: 0; overflow-wrap: anywhere; }
 .task-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .task-id { font-weight: var(--weight-bold); }
+.task-note { color: var(--text-2); }
+.task-unresolved { font-weight: var(--weight-medium); }
+.progress-facts, .progress-scope { color: var(--text-2); overflow-wrap: anywhere; }
+.progress-scope { margin: 0 0 var(--space-2); }
 .task-done .task-text { color: var(--text-2); }
 .task-bead { min-height: var(--target); display: inline-flex; align-items: center; }
 .archived-name { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
@@ -62,3 +66,21 @@
 .order-move-summary { min-height: var(--target); display: inline-flex; align-items: center; cursor: pointer; color: var(--link); }
 .order-move-list { margin: var(--space-1) 0 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
 .order-move-reason { margin: 0 0 var(--space-1); font-size: var(--type-2); color: var(--text-2); overflow-wrap: anywhere; }
+
+/* Two views of the same work: the shared selection, the compact change row, the legend, the authority
+   note and the text alternative. A selected change is marked with a border and the word "Selected",
+   never by colour alone. */
+.roadmap-selected, .order-selected { border: 2px solid var(--focus); }
+.roadmap-row-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-2); }
+.roadmap-row-order { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.roadmap-graph-link { min-height: var(--target); display: inline-flex; align-items: center; }
+.roadmap-more { margin: var(--space-2) 0 0; }
+.roadmap-more > summary, .order-legend > summary, .order-text > summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--text-2); }
+.order-authority { margin: 0 0 var(--space-3); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.order-select { margin: var(--space-1) 0 0; }
+.order-legend, .order-text { margin: 0 0 var(--space-3); }
+.order-legend-list { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); font-size: var(--type-2); }
+.order-legend-list dt { font-weight: var(--weight-bold); }
+.order-legend-list dd { margin: 0; overflow-wrap: anywhere; }
+.order-text-steps, .order-text-reasons { margin: 0 0 var(--space-2); padding-left: var(--space-4); overflow-wrap: anywhere; }
+.order-move-forbidden { opacity: var(--disabled-opacity); cursor: not-allowed; }

@@ -10,6 +10,8 @@ session.
 .pi/nogging/
   README.md               this file: conventions and the extension index
   lib/                    shared helpers (no Pi runtime import)
+  specialist-layer/       a Pi specialist's git, bd and database shims and Git hook,
+                          copied read-only into each launch snapshot (not an extension)
   extensions/<name>/
     index.ts              Pi entry: default-exports the extension factory
     test/                 tests and fixtures, shipped with the code
@@ -41,3 +43,4 @@ offline (no Pi, network or build step).
 | Extension | Entry | Purpose |
 | --- | --- | --- |
 | `glm-usage` | `extensions/glm-usage/index.ts` | Z.ai GLM coding-plan quota: footer `nogging-glm-usage`, `/glm-usage`, shared snapshot `pi-zai.json`. The key comes only from `ctx.modelRegistry.getApiKeyForProvider("zai")`. |
+| `web-fetch` | `extensions/web-fetch/index.ts` | The `web_fetch` tool for trusted sessions only: public `http`/`https` addresses, each redirect re-checked, 20 s, 2 MiB, HTML reduced to text. The pure rules are in `policy.ts`. |

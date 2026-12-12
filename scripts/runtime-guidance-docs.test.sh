@@ -58,6 +58,18 @@ require(".claude/commands/orchestrate.md", *console_rules, "never reads the Cons
         "leaves no `nogg console` process running", "./scripts/nogg dashboard pair",
         "dashboard rules above are unchanged")
 
+# The verified task-done tick (repair-lead-completion §1): every Lead instruction
+# set names the one generated checkbox as the only OpenSpec change it commits,
+# and Pi guidance commits it without another runtime or writer.
+for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+    require(rel, "only rule 3's `task-done` ticks a box", "it ticks and stages the checkbox",
+            "the one `openspec/` change your last commit carries", "on a refusal follow its reason")
+require("templates/skills/nogging-lead-workflow/SKILL.md", "stages exactly that checkbox",
+        "Never edit or re-stage the row by hand", "a real mismatch in the plan is a discovery")
+require("docs/using-with-pi.md", "The write and edit tools stay closed under `openspec/` for a Pi Lead",
+        "accepts exactly that staged tick", "No planning lock, writer variable or other runtime is needed")
+require("docs/failure-recovery.md", "task-tick-check: refused:", "Never set `NOGGING_WRITER` or skip the hook")
+
 # Generic routing guidance (configurable-agent-routing Decision 9): the procedure, not a fixed
 # Codex model, and no Product Owner Codex cost policy in any shipped prompt, command or doc.
 routing_phrases = ("--tier <tier>", "no `--agent`", "`routing=`", "--skip-agent <agent>",
@@ -82,6 +94,72 @@ for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchest
     for model in ("gpt-6-luna", "gpt-6.1-sol"):
         if model in value:
             bad.append(f"{rel}: prescribes the fixed Codex model {model!r}")
+
+# Pi discovers the shipped skills (pi-harness-parity TASK-PIH-002): the lean block and the Pi
+# page state the discovery rule, and no longer say that Pi loads none.
+require("templates/agents-block-lean.md", "so does Pi in a trusted project", "`/skill:<name>`")
+require("docs/using-with-pi.md", "Pi discovers the skills the installer ships under `.agents/skills/`",
+        "`/skill:<name>`")
+for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs/using-with-pi.md"):
+    value = text(rel).casefold()
+    for old in ("skills auto-discovery is not verified for pi", "such as pi, reads the file",
+                "pi loads no skills"):
+        if old in value:
+            bad.append(f"{rel}: still says {old!r}")
+
+# The validated Beads writes (agent-work-context TASK-AWC-002): the instruction files name the
+# wrappers as the preferred form, the Pi tools, and keep the raw `bd` forms valid, a blocking one too.
+for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+    require(rel, "./scripts/nogg bead discovery <id>", "./scripts/nogg bead progress <id>",
+            "`bead_discovery`", "`bead_progress`", "stays valid", "--blocking",
+            "bd update <id> [--status blocked] --add-label discovery --append-notes",
+            '--append-notes "progress: …"')
+# The security statement of the writes (PR 560 review, L4): raw `bd update` stays allowed and
+# bypasses the checks, which are advisory.
+require("docs/work-context.md", "The checks are advisory.", "stays allowed by design and bypasses every check above")
+# A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
+# and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
+# guidance still says Pi has no in-process subagent.
+require("AGENTS.md", "in Codex and Antigravity a specialist is a separate session",
+        "Pi delegates in process (the `specialist` tool)")
+require("templates/agents-block.md", "Pi delegates in process", "`.pi/extensions/nogging-specialists.ts`")
+require("docs/using-with-pi.md", "`specialist` tool", "`pi_specialists.timeout_seconds`",
+        "names the Lead as the owner of commits and Bead changes")
+for rel in ("AGENTS.md", "templates/agents-block.md", "docs/using-with-pi.md"):
+    value = text(rel).casefold()
+    for old in ("pi has no in-process subagent", "none has an in-process subagent",
+                "not ported to pi"):
+        if old in value:
+            bad.append(f"{rel}: still says {old!r}")
+
+# The orchestrator classifies Pi like any agent (pi-harness-parity TASK-PIH-004): its prompt
+# passes `--tier` for Pi too, and no guidance still sends Pi out without a tier.
+require(".nogging/launch-prompts/orchestrator.md", "launch with `--tier <tier>` (Pi too) and no `--agent`")
+require("docs/operating-model.md", "Pi is classified and launched with `--tier` like Claude and Codex")
+for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md",
+            "docs/operating-model.md", "docs/model-selection.md", "docs/running-work-in-sessions.md",
+            "docs/using-with-pi.md"):
+    value = text(rel).casefold()
+    for old in ("pi has no table", "launch pi without `--tier`", "pi has no model-selection table"):
+        if old in value:
+            bad.append(f"{rel}: still says {old!r}")
+
+# One published capability page (pi-harness-parity TASK-PIH-009): a column per runtime, an
+# isolation row that says plainly Pi has none and none is planned, a provider row, linked from
+# the compatibility page, the docs index, the guides and AGENTS.md, and placed in the site's nav.
+require("docs/agent-capabilities.md", "| Capability | Claude Code | Codex | Pi | Antigravity |",
+        "**OS isolation (filesystem, network)**", "None, under every profile, by decision; none is planned",
+        "Codex's `restricted` level", "VM or container", "**Providers a session can reach**")
+for rel in ("docs/compatibility.md", "docs/README.md", "docs/guides.md"):
+    require(rel, "(agent-capabilities.md)")
+require("AGENTS.md", "(docs/agent-capabilities.md)")
+require("docs/_config.yml", 'path: "agent-capabilities.md" values: parent: Guides')
+# The drifted Pi statements stay fixed.
+for rel, old in (("docs/compatibility.md", "validated with 0.85.0"),
+                 ("docs/session-wake.md", "nogging-lifecycle.ts`, and the pane"),
+                 ("AGENTS.md", "floor-only `restricted` level")):
+    if old.casefold() in text(rel).casefold():
+        bad.append(f"{rel}: still says {old!r}")
 
 for line in bad:
     print("FAIL -", line)

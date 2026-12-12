@@ -132,14 +132,14 @@ json.dump([{"number": 7, "url": "https://github.invalid/pull/7", "state": state,
             "statusCheckRollup": [check], "mergeable": "MERGEABLE", "additions": 1, "deletions": 0}], open(path, "w"))
 PY
 }
-start() { # start <name> <role> <bead>: a live, kicked-off session with a record and no hook
-  local name=$1 role=$2 bead=$3 tree="$work/$1"
+start() { # start <name> <role> <bead> [agent]: a live, kicked-off session with a record and no hook
+  local name=$1 role=$2 bead=$3 agent=${4:-claude} tree="$work/$1"
   git -C "$root" worktree add -q -b "feat/$name" "$tree" develop
   git -C "$tree" push -q -u origin "feat/$name"
-  python3 - "$sessions/$name.json" "$name" "$role" "$bead" "$root" "$tree" <<'PY'
+  python3 - "$sessions/$name.json" "$name" "$role" "$bead" "$root" "$tree" "$agent" <<'PY'
 import json, sys
-path, name, role, bead, root, tree = sys.argv[1:7]
-record = {"name": name, "role": role, "agent": "claude", "state": "running", "working_dir": root,
+path, name, role, bead, root, tree, agent = sys.argv[1:8]
+record = {"name": name, "role": role, "agent": agent, "state": "running", "working_dir": root,
           "launch_prompt": "autonomous", "kickoff_sent_at": "2026-10-30T00:00:00+00:00",
           "started_at": "2026-10-30T00:00:00+00:00", "log_path": root + "/" + name + ".log"}
 if bead:
@@ -204,6 +204,149 @@ expect "life: a merged, closed and clean Lead is retired" "gone" "$(live lead-1)
 grep -q '"action": "retire"' "$root/.nogging/state/dispatch/dispatch.jsonl" && ok "life: the retirement is audited" || bad "life: no audit row"
 pass 400 >/dev/null
 expect "life: a pass after it changes nothing" "1" "$(wakes)"
+
+# --- explicit blockers through turns, holds, restarts and stops (TASK-REB-001) ---------
+# Every pass is a fresh process: a restart between passes is the normal case here.
+event() { # event <session> <turn_start|turn_end> <source>: one lifecycle line at the injected clock
+  python3 - "$sessions/$1.events.jsonl" "$1" "$2" "$3" "$clock" <<'PY'
+import datetime, json, sys
+path, name, kind, source, offset = sys.argv[1:6]
+moment = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=float(offset))
+with open(path, "a") as stream:
+    stream.write(json.dumps({"schema": 2, "timestamp": moment.replace(microsecond=0).isoformat(), "session": name,
+                             "event": kind, "source": source, "excerpt": "done, handing back"}) + "\n")
+PY
+}
+signal() { NOGG_SESSION_NAME=$1 at session signal "$2" "$3" >/dev/null; }
+blockers() { python3 -c "import json,sys; q=json.load(open(sys.argv[1])); print(','.join(sorted(i['session']+('~h' if i.get('historical') else '') for i in q.get('items') or [] if i.get('kind')=='blocked')))" "$queue_file"; }
+secret="ghp_$(printf 'Zz9%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"
+beads B1:closed B2:in_progress B3:in_progress B4:in_progress
+start lead-c lead B2 claude
+start lead-x lead B3 codex
+start lead-p lead B4 pi
+for pair in lead-c:claude-hook lead-x:codex-hook lead-p:pi-extension; do event "${pair%%:*}" turn_end "${pair#*:}"; done
+pass 90 >/dev/null
+event "$orch" turn_start claude-hook                     # the orchestrator is busy
+signal lead-c blocked "needs a decision on the schema token=$secret"
+signal lead-x blocked "rebase refused on develop"
+signal lead-p blocked "Pi blocker: ops@example.com must approve"
+for pair in lead-c:claude-hook lead-x:codex-hook lead-p:pi-extension; do event "${pair%%:*}" turn_start "${pair#*:}"; done
+sent() { echo $(( $(lines lead-c .) + $(lines lead-x .) + $(lines lead-p .) )); }
+before=$(sent)
+pass 30 >/dev/null
+expect "blockers: a fresh signal waits out the settle" "" "$(blockers)"
+pass 40 >/dev/null
+expect "blockers: a follow-up turn does not lose any runtime's blocker" "lead-c,lead-p,lead-x" "$(blockers)"
+pass 120 >/dev/null; pass 120 >/dev/null
+expect "blockers: a busy orchestrator and two restarts keep them" "lead-c,lead-p,lead-x" "$(blockers)"
+expect "blockers: and wake nobody while it works" "1" "$(wakes)"
+if grep -q "$secret" "$queue_file"; then bad "blockers: the queue holds no secret"; else ok "blockers: the queue holds no secret"; fi
+event "$orch" turn_end claude-hook
+pass 60 >/dev/null
+until_lines "$orch" '^\[nogg wake ' 2
+expect "blockers: one digest carries all three" "2" "$(wakes)"
+has "blockers: with each reason" "rebase refused on develop" "$(cat "$work/$orch.inbox")"
+if grep -q -e "$secret" -e "ops@example.com" "$work/$orch.inbox"; then bad "blockers: the digest is redacted"; else ok "blockers: the digest is redacted"; fi
+expect "blockers: delivered, none is pending" "" "$(blockers)"
+expect "blockers: no working Lead was sent anything" "$before" "$(sent)"
+git -C "$work/lead-c" commit -q --allow-empty -m "new head"; git -C "$work/lead-c" push -q
+pass 400 >/dev/null; pass 400 >/dev/null
+expect "blockers: a new head and later passes repeat nothing" "2|" "$(wakes)|$(blockers)"
+
+event "$orch" turn_start claude-hook
+signal lead-p blocked "Pi blocker: still waiting on the approval"
+pass 90 >/dev/null
+expect "blockers: a new blocker after delivery is a new report" "lead-p" "$(blockers)"
+at session stop lead-p >/dev/null 2>&1 || true
+signal lead-x done "rebase resolved, nothing to merge"
+pass 90 >/dev/null
+expect "blockers: a stop keeps the report, as historical" "lead-p~h" "$(blockers)"
+expect "blockers: the stopped Lead is no target" "gone" "$(live lead-p)"
+event "$orch" turn_end claude-hook
+pass 60 >/dev/null
+until_lines "$orch" '^\[nogg wake ' 3
+has "blockers: the stopped Lead's report goes out, marked historical" "historical blocked B4 lead-p" "$(cat "$work/$orch.inbox")"
+pass 400 >/dev/null
+expect "blockers: and only once" "3|" "$(wakes)|$(blockers)"
+
+# --- why each item left the queue (TASK-REB-002) ----------------------------------------
+audit="$root/.nogging/state/dispatch/dispatch.jsonl"
+cleared() { # cleared <session> <kind>: the reasons of its cleared item rows, in order
+  python3 - "$audit" "$1" "$2" <<'PY'
+import json, sys
+path, session, kind = sys.argv[1:4]
+rows = [json.loads(line) for line in open(path)]
+print("|".join(row["reason"] for row in rows if row.get("action") == "item" and row.get("outcome") == "cleared"
+               and row.get("session") == session and row.get("kind") == kind))
+PY
+}
+expect "audit: a delivered review cleared by the merge" \
+  "cleared after verified delivery: its condition is no longer reported" "$(cleared lead-1 ready_for_review)"
+expect "audit: a delivered blocker the same Lead answered" \
+  "cleared after verified delivery: the same session signalled done" "$(cleared lead-x blocked)"
+expect "audit: a delivered blocker its next one replaced, then the stopped Lead's last one" \
+  "cleared after verified delivery: a later blocked signal of the same session replaced it|cleared after verified delivery: its session is no longer tracked" \
+  "$(cleared lead-p blocked)"
+grep -q '"reason": "a verified send carried these items"' "$audit" && ok "audit: a verified wake says so" \
+  || bad "audit: no reason on the verified wake"
+
+at pause --days 1 >/dev/null
+signal lead-c blocked "schema question again token=$secret"
+pass 90 >/dev/null; pass 60 >/dev/null
+expect "audit: a pause holds a new blocker" "lead-c" "$(blockers)"
+signal lead-c done "schema settled with ops@example.com"
+pass 90 >/dev/null
+expect "audit: the same Lead answers it before any send" "" "$(blockers)"
+expect "audit: which says it was never delivered, after the delivered one it replaced" \
+  "cleared after verified delivery: a later blocked signal of the same session replaced it|removed before verified delivery: the same session signalled done" \
+  "$(cleared lead-c blocked)"
+at resume >/dev/null
+inbox=$(at session inbox --json)
+summary=$(python3 -c "import json,sys; print([i['reason'] for i in json.load(sys.stdin)['pending'] if i['kind']=='resumed'][0])" <<<"$inbox")
+# How many rows the pause saw depends on wall-clock passes; the cleared blocker is one of them.
+if [[ "$summary" =~ [1-9][0-9]*\ item\(s\)\ seen,\ [1-9][0-9]*\ cleared\ on\ their\ own ]]; then
+  ok "audit: the pause summary still counts the cleared rows"
+else
+  bad "audit: the pause summary still counts the cleared rows (got: $summary)"
+fi
+has "audit: the inbox JSON shows the fixed reason" "removed before verified delivery: the same session signalled done" "$inbox"
+if grep -q -e "$secret" -e "ops@example.com" -e "schema question again" -e "needs a decision on the schema" "$audit"; then
+  bad "audit: no worker text reaches the audit"
+else
+  ok "audit: no worker text reaches the audit"
+fi
+
+# --- an explicit final report without a pull request (TASK-REB-004, Decision 7) ------------
+# A Pi-shaped Lead signals `done` with a result, then works again and is stopped before the
+# busy orchestrator is idle. The report survives that, goes out once, and plain text makes none.
+beads B1:closed B2:in_progress B3:in_progress B4:in_progress B5:in_progress
+echo '[]' >"$work/gh.json"                                   # no pull request for any branch
+start lead-d lead B5 pi
+event lead-d turn_end pi-extension
+pass 90 >/dev/null
+event "$orch" turn_start claude-hook
+event lead-d turn_end pi-extension                       # plain lifecycle text that says done: no report
+pass 90 >/dev/null
+expect "report: lifecycle text alone queues nothing" "" "$(items)"
+sent_before=$(wakes)
+signal lead-d done "result: audit written, see log lead-d token=$secret ops@example.com"
+pass 90 >/dev/null
+expect "report: an explicit done without a PR queues one report" "done_no_pr" "$(items)"
+event lead-d turn_start pi-extension
+pass 120 >/dev/null
+expect "report: a later turn keeps it" "done_no_pr" "$(items)"
+at session stop lead-d >/dev/null 2>&1 || true
+pass 400 >/dev/null; pass 400 >/dev/null
+expect "report: a stop and restarts keep it, unsent while the orchestrator works" "done_no_pr|$sent_before" "$(items)|$(wakes)"
+if grep -q -e "$secret" -e "ops@example.com" "$queue_file"; then bad "report: the queue holds no secret"; else ok "report: the queue holds no secret"; fi
+event "$orch" turn_end claude-hook
+pass 60 >/dev/null
+until_lines "$orch" '^\[nogg wake ' $((sent_before + 1))
+expect "report: delivered in one digest to the idle orchestrator" "$((sent_before + 1))|" "$(wakes)|$(items)"
+has "report: with its kind and session" "lead-d" "$(tail -n 20 "$work/$orch.inbox")"
+if grep -q -e "$secret" -e "ops@example.com" "$work/$orch.inbox"; then bad "report: the digest is redacted"; else ok "report: the digest is redacted"; fi
+pass 400 >/dev/null; pass 400 >/dev/null
+expect "report: delivered once, not repeated" "$((sent_before + 1))|" "$(wakes)|$(items)"
 
 [[ $fail -eq 0 ]] || { echo "session-wake-integration: checks failed" >&2; exit 1; }
 echo "session-wake-integration: ok"

@@ -329,6 +329,15 @@ class ConsoleApiTests(unittest.TestCase):
         self.assertEqual(data["generated_at"], "2026-12-08T12:00:00Z")
         self.assertEqual(data["data"]["supported"], [1])
 
+    def test_version_without_a_release_or_git_metadata_stays_plain(self):
+        # A packed install has no .git and records no release: the version is a string, or the
+        # word "unknown", and the Console shows an unknown version as unknown, not as current.
+        data = api.version_data("/repo", "/repo/.nogging/state/console", "unknown")
+        self.assertEqual(data["nogging_version"], "unknown")
+        self.assertEqual(set(data), {"supported", "nogging_version", "root", "console_state_dir"})
+        redacted = api.version_data("/repo", "/repo/s", "3.6.0 /home/someone/x", redact=lambda s: s.replace("/home/someone", "~"))
+        self.assertNotIn("/home/someone", redacted["nogging_version"])
+
     def test_examples_satisfy_their_published_schema_subset(self):
         root = MODULE.parents[2] / "schemas/console-api/v1"
         for path in sorted((root / "examples").glob("*.json")):

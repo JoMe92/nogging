@@ -333,6 +333,32 @@ export function listRows(data, history = historyOf(data), openCluster = null) {
     });
 }
 
+/**
+ * The map as plain sentences for a reader who cannot see or point at it: what the map shows, then one
+ * line per drawn group or Bead, with what it waits for. `view` is mapView() of the same history.
+ * `{summary: string, lines: string[]}`.
+ */
+export function graphText(view) {
+  const items = asArray(view?.items);
+  const labels = new Map(items.map((item) => [item.id, item.label]));
+  const waits = new Map();
+  for (const edge of asArray(view?.edges)) {
+    if (!labels.has(edge.from) || !labels.has(edge.to)) continue;
+    const list = waits.get(edge.to) ?? [];
+    list.push(edge.count > 1 ? `${labels.get(edge.from)} (${edge.count} links)` : labels.get(edge.from));
+    waits.set(edge.to, list);
+  }
+  const group = view?.mode !== 'beads';
+  const lines = items.map((item) => {
+    const needs = waits.get(item.id);
+    const own = group ? `${item.label}: ${item.counts}` : `${item.label}: ${item.title}, ${statusLabel(item.status).toLowerCase()}`;
+    return `${own}${needs ? `; waits on ${needs.join(', ')}` : '; waits on nothing shown'}.`;
+  });
+  const summary = group ? `${items.length} ${items.length === 1 ? 'change' : 'changes'} on the map.`
+    : `${items.length} ${items.length === 1 ? 'Bead' : 'Beads'} of ${text(view?.cluster?.label, 120)}.`;
+  return { summary, lines };
+}
+
 /** The Graph's address of one Bead: its cluster opened and its panel shown. */
 export const graphHref = (id) => `#/graph/${encodeURIComponent(String(id))}`;
 

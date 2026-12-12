@@ -2,28 +2,38 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="referrer" content="no-referrer">
   <title>Nogging Console</title>
   <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/shell.css">
   <link rel="stylesheet" href="/views/agents.css">
   <link rel="stylesheet" href="/views/cockpit.css">
+  <link rel="stylesheet" href="/views/inbox.css">
   <link rel="stylesheet" href="/views/usage.css">
   <link rel="stylesheet" href="/views/settings.css">
   <link rel="stylesheet" href="/views/session.css">
   <link rel="stylesheet" href="/views/board.css">
   <link rel="stylesheet" href="/views/roadmap.css">
+  <link rel="stylesheet" href="/views/queue.css">
   <link rel="stylesheet" href="/views/graph.css">
   <link rel="stylesheet" href="/views/ticket.css">
+  <link rel="stylesheet" href="/views/planner.css">
   <script type="module" src="/dom.js"></script>
   <script type="module" src="/components.js"></script>
+  <script type="module" src="/navigation.js"></script>
   <script type="module" src="/router.js"></script>
+  <script type="module" src="/shell.js"></script>
   <script type="module" src="/format.js"></script>
+  <script type="module" src="/activity-model.js"></script>
+  <script type="module" src="/capabilities-model.js"></script>
   <script type="module" src="/ticket-format.js"></script>
   <script type="module" src="/roadmap-order.js"></script>
+  <script type="module" src="/queue-model.js"></script>
+  <script type="module" src="/workspace-selection.js"></script>
   <script type="module" src="/ticket-read.js"></script>
   <script type="module" src="/ticket-plan.js"></script>
   <script type="module" src="/ticket-results.js"></script>
@@ -31,13 +41,18 @@
   <script type="module" src="/ticket-board.js"></script>
   <script type="module" src="/ticket-review.js"></script>
   <script type="module" src="/ticket-sendback.js"></script>
+  <script type="module" src="/ticket-stage.js"></script>
   <script type="module" src="/ticket-create.js"></script>
   <script type="module" src="/graph-model.js"></script>
   <script type="module" src="/settings-model.js"></script>
   <script type="module" src="/settings-request.js"></script>
+  <script type="module" src="/build-model.js"></script>
   <script type="module" src="/cockpit-model.js"></script>
   <script type="module" src="/health-model.js"></script>
+  <script type="module" src="/overview-model.js"></script>
   <script type="module" src="/attention-feed.js"></script>
+  <script type="module" src="/workspace-inbox.js"></script>
+  <script type="module" src="/workspace-inbox-store.js"></script>
   <script type="module" src="/usage-model.js"></script>
   <script type="module" src="/usage-feed.js"></script>
   <script type="module" src="/discoveries-model.js"></script>
@@ -49,17 +64,24 @@
   <script type="module" src="/live.js"></script>
   <script type="module" src="/login.js"></script>
   <script type="module" src="/actions.js"></script>
+  <script type="module" src="/planner-client.js"></script>
+  <script type="module" src="/worker-answer.js"></script>
   <script type="module" src="/views/agents.js"></script>
   <script type="module" src="/views/cockpit-discoveries.js"></script>
   <script type="module" src="/views/cockpit-release.js"></script>
+  <script type="module" src="/views/cockpit-overview.js"></script>
   <script type="module" src="/views/cockpit.js"></script>
+  <script type="module" src="/views/inbox.js"></script>
+  <script type="module" src="/views/settings-build.js"></script>
   <script type="module" src="/views/settings.js"></script>
   <script type="module" src="/views/session.js"></script>
   <script type="module" src="/views/board.js"></script>
   <script type="module" src="/views/roadmap.js"></script>
+  <script type="module" src="/views/queue.js"></script>
   <script type="module" src="/views/graph.js"></script>
   <script type="module" src="/views/ticket.js"></script>
   <script type="module" src="/views/design.js"></script>
+  <script type="module" src="/views/planner.js"></script>
   <script type="module" src="/app.js"></script>
 </head>
 <body>

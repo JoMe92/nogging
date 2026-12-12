@@ -185,6 +185,12 @@ defaults:
       nav_order: 3
       description: Set up and run Nogging with the Pi coding agent - launch Pi sessions, configure models, and work through planned changes.
   - scope:
+      path: "pi-primary.md"
+    values:
+      parent: Guides
+      nav_order: 3.5
+      description: Prefer Pi for Lead and specialist work with a reversible routing preset.
+  - scope:
       path: "using-with-antigravity.md"
     values:
       parent: Guides
@@ -239,17 +245,41 @@ defaults:
       nav_order: 12
       description: An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests, on a private address, with a token for every network bind.
   - scope:
+      path: "work-context.md"
+    values:
+      parent: Guides
+      nav_order: 15
+      description: The task brief of nogg bead context - one read-only, sourced view of a Bead's task, requirements, dependencies, discoveries, rules, progress and test runs for every runtime, and what it says when it cannot know.
+  - scope:
       path: "console.md"
     values:
       parent: Guides
       nav_order: 14
       description: The Nogging Console - a read-only Cockpit of what needs you and how the system is doing, every agent in this repository live, and every Bead as a ticket on a Board and Roadmap that hands work to planners and Leads, behind a login, reading Nogging only through nogg api.
   - scope:
+      path: "agent-capabilities.md"
+    values:
+      parent: Guides
+      nav_order: 16
+      description: What a supervised Lead of Claude Code, Codex, Pi or Antigravity may do, which control enforces each answer, and where OS isolation exists - reported, never enforced.
+  - scope:
+      path: "pi-primary.md"
+    values:
+      parent: Guides
+      nav_order: 17
+      description: Make Pi the preferred runtime for Lead and specialist work beside Claude Code and Codex, what differs per runtime, and why Pi runs without OS isolation.
+  - scope:
       path: "pi-extensions.md"
     values:
       parent: Guides
       nav_order: 12
       description: Optional Pi extensions for Nogging - the .pi/nogging layout, writing and testing an extension, enabling it, and the glm-usage Z.ai quota footer.
+  - scope:
+      path: "agent-capabilities.md"
+    values:
+      parent: Guides
+      nav_order: 16
+      description: Compare what Claude Code, Codex, Pi and Antigravity enforce in Nogging and with which mechanism - write boundary, command floor, restricted authority, OS isolation, context, supervision, specialists, model providers and web access.
   - scope:
       path: "testing-policy.md"
     values:

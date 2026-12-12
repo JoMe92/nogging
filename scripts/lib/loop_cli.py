@@ -149,7 +149,7 @@ def command(args, *, main_checkout, definitions_path, session_record, multi_mach
     main_checkout = Path(main_checkout)
     raw, first_use = _load(definitions_path)
     config = loop_config.load(definitions_path)
-    if config is not None:
+    if config is not None and action != "remove":
         loop_config.validate_hosts(config, multi_machine)
 
     if action == "add":
@@ -190,6 +190,8 @@ def command(args, *, main_checkout, definitions_path, session_record, multi_mach
         raw = {"schema_version": 1, "timezone": timezone_name,
                "scheduler": raw.get("scheduler", {}),
                "loops": {**raw.get("loops", {}), args.name: loop}}
+        # The host rule is checked on the whole proposed configuration before any write.
+        loop_config.validate_hosts(raw, multi_machine)
         if args.prompt is not None:
             prompt = args.prompt.encode("utf-8")
         else:
@@ -210,7 +212,11 @@ def command(args, *, main_checkout, definitions_path, session_record, multi_mach
         except BaseException:
             prompt_path.unlink(missing_ok=True)
             raise
-        _write_definitions(definitions_path, raw)
+        try:
+            _write_definitions(definitions_path, raw)
+        except BaseException:
+            prompt_path.unlink(missing_ok=True)
+            raise
         config = loop_config.load(definitions_path)
         digest = loop_state.approve(main_checkout, definitions_path, config, args.name)
         if first_use:
@@ -270,6 +276,8 @@ def command(args, *, main_checkout, definitions_path, session_record, multi_mach
         prompt = loop_state.prompt_path(main_checkout, definitions_path, name)
         raw, _ = _load(definitions_path)
         del raw["loops"][name]
+        # Only the selected entry may be the one that lacks a host: the remainder must be valid.
+        loop_config.validate_hosts(raw, multi_machine)
         _write_definitions(definitions_path, raw)
         try:
             prompt.unlink()

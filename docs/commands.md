@@ -147,6 +147,46 @@ Every verb only reads. `roadmap` carries the order of work of the open changes (
 `graph` the whole Beads graph with its layout for the Console's Graph page. The v1 envelope and
 field contract are documented in [Nogging Console API](console-api.md).
 
+## bead
+
+**Purpose.** What a Lead needs about one Bead, the same for every runtime. `bead context` prints
+the Bead's task brief: the Bead, its task line, the requirements and design Decisions it cites,
+the non-goals, the dependencies, the discoveries, the rules, the newest progress and hand-off,
+the test runs and the next step, each with its source. It only reads. `bead progress` and
+`bead discovery` write the Bead's progress note and discoveries after checking them.
+
+**Common forms.**
+
+```bash
+./scripts/nogg bead context <id>
+./scripts/nogg bead context <id> --json
+./scripts/nogg bead context <id> --section <name> [--full]
+./scripts/nogg bead progress <id> "<what is done, what is next>"
+./scripts/nogg bead discovery <id> [--blocking] "<what was found, the evidence, the follow-up>"
+./scripts/nogg bead checks <id> [--json]
+./scripts/nogg bead handoff <id> [--next "<text>"]
+```
+
+Any role or the operator. The text is capped at 16 KiB, and a cut section names the
+`--section <name> --full` command that reloads it; `--json` carries the same content with
+`schema_version: 1`. A missing task mapping and a plan changed after the Bead was created are
+said in the brief; when Beads is unreachable the brief says so, still prints the OpenSpec and
+Git sections, and exits 3. `bead checks` says per `nogg test` stage whether a recorded run proves
+it on the Bead's current worktree state (`proven`, `stale` naming the changed files, `failed`,
+`missing` or `unknown`), and shows the hand-off and the human decision apart; a note never proves
+a stage, and a commit with the Bead's token on an earlier holder's branch after the newest
+hand-off is flagged as a late commit. `bead handoff` appends a prose `handoff:` note (owner, Git
+reference, open criteria, evidence, failed attempts, next step) so another runtime continues from
+the brief; only the holding Lead or the operator writes it. See [Work context](work-context.md).
+
+`progress` appends `progress: <text>`; `discovery` adds the `discovery` label and the prose, and
+`--blocking` also sets the Bead `blocked`. Inside a supervised session only its own Bead, and
+never from a planning, loop, specialist or read-only session; the operator may write any Bead.
+The text must be prose (not JSON, not mostly `key: value` lines), at most 4 KiB, a discovery at
+least 40 characters, and the working directory inside the Bead's worktree or the main checkout.
+A refusal exits 2 before `bd` runs; a `bd` failure exits 1. Raw `bd update` stays valid. See
+[Work context](work-context.md).
+
 ## evidence
 
 **Purpose.** Store a ticket Lead's summary and screenshots for its Bead, shown on the ticket in
@@ -589,6 +629,15 @@ when a decision is needed.
 
 **Used by.** A Lead Agent before `bd ready` when resuming, and the operator
 after a crash or a tool switch.
+
+**Startup progress.** `recover`, `doctor` and `worktree implement` can wait on
+the tracker, Git or a fetch. At a terminal they print one status line on stderr
+before the first slow call, then name any phase that outlasts a second and
+repeat it with the elapsed time every ten seconds (a phase with a known timeout
+says so). stdout, exit codes and what the commands read or write do not change,
+and a piped run prints nothing extra. `NOGG_PROGRESS=1` forces the lines on,
+`NOGG_PROGRESS=0` or `NOGG_QUIET=1` turns them off. Run these commands as one
+blocking call and do not poll them.
 
 **Read more.** [Operating model](operating-model.md#resuming-an-interrupted-run)
 and [Failure recovery](failure-recovery.md).
@@ -1154,13 +1203,44 @@ after you have verified it is stale.
 
 **Used by.** The systemd unit, not you.
 
-### orchestrator status
+### orchestrator start
 
-Show the unit's state, whether user lingering is on, the lock holder and the
-live session.
+Record which runtime the service supervises and start it: install or re-enable the
+rendered unit, reload the user units and start it. With no option the saved selection
+is kept, and with none saved it is Claude/native. `--agent codex` without `--control`
+means Happier unless the saved Codex selection is native; changing the agent resolves
+that agent's own control. The selection lives in `.nogging/state/orchestrator.json` of
+the main checkout, also when you run the command from a linked worktree. Repeating a
+start of the running selection changes nothing.
+
+It refuses before anything changes when the runtime, its sign-in or Happier is missing,
+the pair is unsupported (Claude/happier), the state file is corrupt or of another
+version, another orchestrator may still be live (stop it first), or trust is missing:
+Codex needs your own prior trust of exactly this repository and of every hook handler
+it loads, and Claude refuses a repository whose trust dialog it records as not
+accepted. It never logs in, trusts a folder, enables lingering or writes a user-global
+file. If a `systemctl` step fails after the checks, the selection stays recorded and
+the message names the step; fix it and run the command again. This version launches
+Claude/native only; Codex selections are checked and refused until the Codex
+supervisor is installed.
 
 ```bash
-./scripts/nogg orchestrator status
+./scripts/nogg orchestrator start [--agent claude|codex] [--control native|happier]
+```
+
+**Used by.** The operator.
+
+### orchestrator status
+
+Show the unit's state, whether user lingering is on, the lock holder, the selection and its
+exact-trust preflight, and the live session: its authority label and retained-floor status, the
+conversation and Happier IDs, readiness, the exit reason, whether exact resume is verified for the
+selection, and where its usage is attributed (or `unknown`). `--json` prints the same as one
+versioned document (`schemas/orchestrator-status/v1/status.schema.json`, `schema_version` 1).
+`session list`, `doctor` and `recover` print the same line. Read-only.
+
+```bash
+./scripts/nogg orchestrator status [--json]
 ```
 
 **Used by.** The operator.
@@ -1368,6 +1448,11 @@ Wait out an account-wide usage limit, then send the session its resume message.
 ./scripts/nogg session resume-when-ready <name> [--message "<instruction>"]
 ```
 
+It resumes once per limit, after the reset and never before it. A session that
+is not at its limit, works again, started a turn since, or was stopped or
+signalled `done` gets nothing, and so does a limit the dispatcher already
+resumed.
+
 **Used by.** The operator and the Orchestration Agent. See
 [Usage limits](usage-limits.md).
 
@@ -1398,9 +1483,23 @@ runtime, so a Codex child inside a Claude session cannot speak for it.
 ### session capabilities
 
 Report what a Lead of an agent and authority can do: launch child sessions, reach
-Dolt, push, open a pull request, rebase without an operator, and run in-process
-specialists. Every answer is derived from what `session launch` resolves, and one
-that cannot be established reads `unknown`, which a caller treats as no.
+Dolt, push, open a pull request, rebase without an operator, run in-process
+specialists, and run inside an OS isolation boundary. Every answer is derived from
+what `session launch` resolves, and one that cannot be established reads `unknown`,
+which a caller treats as no. Each answer names the control that enforces it
+(`enforced_by`: `profile`, `sandbox`, `guard`, `launch` or `none`). `isolation`
+reads `yes` only for Codex with a workspace or read-only sandbox; Claude Code and
+Pi read `no`, and the answer's `limited_by` names what limits them instead. A
+missing isolation is reported, never enforced: no launch is refused for it (see
+[agent capabilities](agent-capabilities.md)).
+
+The JSON carries `schema_version: 2`, keeps every version-1 key (`agent`,
+`profile`, `capabilities`, and for Pi `os_isolation`) and adds
+`effective_authority`: the profile label, `read_only`, `command_floor` (`on` or
+`lifted`), `openspec_fence` (`on` or `off`) and, for Pi, the guard's `authority`.
+A profile a Lead cannot launch under (Codex host access, `danger-full-access`) answers
+`no` everywhere, enforced by `launch`, with `launch: refused` and the `refusal`.
+Antigravity's answers are not derived and read `unknown`.
 
 ```bash
 ./scripts/nogg session capabilities --agent codex --profile trusted
@@ -1534,7 +1633,9 @@ roles.
 
 Define a schedule and send or launch action with `--prompt` or `--prompt-file`.
 The command validates the prompt, writes the definition, and approves that exact
-definition on this host.
+definition on this host. With `multi_machine` on, an enabled loop must name `--host`;
+the command checks the whole resulting configuration first and refuses a hostless
+loop before it writes a prompt, a definition or an approval.
 
 ### loop list
 
@@ -1571,7 +1672,11 @@ the definition currently on disk for this host.
 
 ### loop remove
 
-Remove the definition and its prompt while retaining run history.
+Remove the definition and its prompt while retaining run history. It also removes only
+that loop's approval; every other loop keeps its own. With `multi_machine` on, it is the
+repair for a stored enabled loop that has no `host`: removing that one entry succeeds when
+every remaining loop is valid, so no manual edit of `loops.json` is needed. Any other
+invalid entry still makes the command refuse and leaves every file unchanged.
 
 ### loop tick
 

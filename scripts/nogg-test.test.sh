@@ -27,7 +27,7 @@ has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
 count() { if [[ -z "$1" ]]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
 
-for unit in testing_stages_test.py testing_runs_test.py testing_slots_test.py; do
+for unit in testing_stages_test.py testing_runs_test.py testing_slots_test.py testing_state_test.py; do
   if [[ -f "$here/lib/$unit" ]]; then
     python3 "$here/lib/$unit" >"$work/unit.out" 2>&1 && ok "$unit" || { bad "$unit"; cat "$work/unit.out"; }
   fi
@@ -118,6 +118,24 @@ check "and names the rule" has "$out" "Bash(git push:*)"
 rc=0; out=$(NOGG_SESSION_NAME=lead-x NOGGING_ROOT="$repo" "$nogg" test commit 2>&1) || rc=$?
 check "the record names the session, its role and its Bead" \
   test "$(last "$repo" 'r["session"], r["role"], r["bead"]')" = "('lead-x', 'lead', 'SPEC-session')"
+
+# --- the record holds the worktree state it tested (agent-work-context Decision 6) ------
+repo="$work/state"
+make_repo "$repo" '{"stages": {"changed": "true", "commit": "./record"}}'
+run "$repo" changed
+clean=$(last "$repo" 'r["state"]["head"], r["state"]["diff"], r["state"]["untracked"]')
+check "a clean tree's record holds the head" \
+  test "$(last "$repo" 'r["state"]["head"]')" = "$(git -C "$repo" rev-parse HEAD)"
+printf 'edit\n' >>"$repo/.gitignore"; printf 'new\n' >"$repo/untracked.txt"
+run "$repo" changed
+check "a dirty tree is fingerprinted: the same head, another state" \
+  test "$(last "$repo" 'r["state"]["head"]')" = "$(git -C "$repo" rev-parse HEAD)" -a \
+       "$(last "$repo" 'r["state"]["head"], r["state"]["diff"], r["state"]["untracked"]')" != "$clean"
+check "and names the paths that differ from the head" \
+  test "$(last "$repo" 'sorted(r["state"]["paths"])')" = "['.gitignore', 'untracked.txt']"
+rc=0; out=$(RECORD_EXIT=4 NOGG_TEST_STATE_SECONDS=0 NOGGING_ROOT="$repo" "$nogg" test commit 2>&1) || rc=$?
+check "a fingerprint past its bound reads unknown" test "$(last "$repo" 'r["state"]')" = unknown
+check "and the run keeps its exit code" test "$rc" -eq 4 -a "$(last "$repo" 'r["exit"]')" = 4
 
 # --- budgets report and never kill --------------------------------------------------
 repo="$work/budget"

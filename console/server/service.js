@@ -47,6 +47,8 @@ WorkingDirectory={{WORKDIR}}
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 UMask=0077
 LimitCORE=0
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ExecStart="{{WORKDIR}}/scripts/nogg" console service run
 Restart=always
 RestartSec=5

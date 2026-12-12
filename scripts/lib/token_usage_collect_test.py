@@ -68,6 +68,18 @@ def record(name, started, **extra):
     return rec
 
 
+PI_ID = '0b9f6a52-3c1d-4e7a-9f20-6d8e1c2b4a10'
+PI_USAGE = {'input': 100, 'output': 10, 'cacheRead': 1000, 'cacheWrite': 0, 'totalTokens': 1110}
+
+
+def pi_row(kind, entry_id, ts, **extra):
+    return dict({'type': kind, 'id': entry_id, 'parentId': None, 'timestamp': ts}, **extra)
+
+
+def pi_message(**extra):
+    return dict({'role': 'assistant', 'provider': 'zai', 'model': 'glm-5.3', 'usage': PI_USAGE}, **extra)
+
+
 class CollectorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -129,6 +141,70 @@ class CollectorTests(unittest.TestCase):
         self.collect(rec)
         self.assertEqual([(d['event_id'], d['model'], d['effort']) for d in self.store.facts('usage_events')],
                          [('r1', 'gpt-x', 'high'), ('r2', 'gpt-x', 'high')])
+
+    def pi_source(self, rows, session_id=PI_ID):
+        path = self.tmp / f'2026-10-11T10-00-00-000Z_{session_id}.jsonl'
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.source = {'runtime': 'pi', 'id': session_id, 'path': str(path)}
+        return path
+
+    def test_a_resumed_pi_session_splits_by_launch_time_and_counts_once(self):
+        rows = [pi_row('session', None, '2026-10-11T10:00:00.000Z', id=PI_ID, cwd='/work'),
+                pi_row('message', 'p1', '2026-10-11T10:30:00.000Z',
+                       message=pi_message(responseModel='glm-5.3-0701')),
+                pi_row('message', 'p2', '2026-10-11T11:30:00.000Z', message=pi_message()),
+                pi_row('message', 'p3', '2026-10-11T11:40:00.000Z',
+                       message={'role': 'toolResult', 'toolName': 'specialist', 'toolCallId': 'call-1',
+                                'details': {'nogging_usage': dict(PI_USAGE, provider='zai', model='glm-5.3')}})]
+        self.pi_source(rows)
+        first = self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        self.assertEqual(first['sessions']['a']['diagnostics'], {})
+        self.collect(record('b', T1, agent='pi', pi_session_id=PI_ID))
+        self.collect(record('b', T1, agent='pi', pi_session_id=PI_ID))
+        self.assertEqual(self.usage(), [('p1', 'seg-a', 'glm-5.3-0701', 0), ('p2', 'seg-b', 'glm-5.3', 0),
+                                        ('specialist:call-1', 'seg-b', 'glm-5.3', 0)])
+        facts = self.store.facts('usage_events')
+        self.assertEqual({d['source_id'] for d in facts}, {f'pi:{PI_ID}'})
+        self.assertEqual([d['input_tokens'] for d in facts], [1100, 1100, 1100])  # cache read added once
+        # The specialist's usage lies in the parent's segment, so it carries the
+        # parent's Bead through that segment's attribution.
+        boundary = {d['segment_id']: d['bead_id'] for d in self.store.facts('attribution_events')}
+        self.assertEqual(boundary['seg-b'], 'SPEC-x')
+
+    def test_a_followed_pi_clone_counts_only_its_own_entries_under_its_own_id(self):
+        """SPEC-p2qe: after /clone the session works in a new file whose header
+        names the recorded one; its new turns count once, the copied ones never."""
+        clone_id = '2d9a8b6c-4e3f-4a0b-9c5d-7e8f9a0b1c2d'
+        base = self.pi_source([pi_row('session', None, '2026-10-11T10:00:00.000Z', id=PI_ID, cwd='/work'),
+                               pi_row('message', 'p1', '2026-10-11T10:30:00.000Z', message=pi_message())])
+        clone = self.tmp / f'2026-10-11T10-40-00-000Z_{clone_id}.jsonl'
+        clone.write_text(''.join(json.dumps(row) + '\n' for row in [
+            pi_row('session', None, '2026-10-11T10:40:00.000Z', id=clone_id, cwd='/work',
+                   parentSession=str(base)),
+            pi_row('message', 'p1', '2026-10-11T10:30:00.000Z', message=pi_message()),
+            pi_row('message', 'c1', '2026-10-11T11:30:00.000Z', message=pi_message(model='glm-5.3-air'))]))
+        self.source['follows'] = [{'id': clone_id, 'path': str(clone), 'segments': [('seg-a', T0)]}]
+        report = self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        self.assertEqual(report['sessions']['a']['diagnostics'], {})
+        self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        # c1 lies after seg-b's start but the clone's own segments hold only seg-a.
+        self.assertEqual(self.usage(), [('c1', 'seg-a', 'glm-5.3-air', 0), ('p1', 'seg-a', 'glm-5.3', 0)])
+        self.assertEqual(sorted(d['source_id'] for d in self.store.facts('usage_events')),
+                         [f'pi:{PI_ID}', f'pi:{clone_id}'])
+        clone.unlink()
+        report = self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        self.assertEqual(report['sessions']['a']['diagnostics'], {'followed_source_missing': 1})
+
+    def test_a_pi_session_without_a_recorded_id_is_unsupported(self):
+        self.source = {'runtime': 'pi', 'id': None, 'path': str(self.tmp / 'never-read.jsonl')}
+        with mock.patch.object(tc, 'read_pi_session') as reader:
+            report = self.collect(record('a', T0, agent='pi'))
+        reader.assert_not_called()
+        self.assertEqual(report['sessions']['a']['diagnostics'], {'unsupported_source': 1})
+        self.assertEqual(self.store.facts('usage_events'), [])
+        self.source = {'runtime': 'pi', 'id': PI_ID, 'path': None}
+        report = self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        self.assertEqual(report['sessions']['a']['diagnostics'], {'source_missing': 1})
 
     def test_outage_spools_then_imports_exactly_once(self):
         self.write(claude_line('m1', 'claude-a', '2026-10-11T10:30:00.000Z'))
@@ -233,7 +309,7 @@ class CollectorTests(unittest.TestCase):
     def test_missing_and_unsupported_sources_are_diagnosed(self):
         report = self.collector.collect([
             {'record': record('a', T0), 'live': True, 'source': self.source, 'segments': []},
-            {'record': record('p', T0, agent='pi'), 'live': True, 'source': {'runtime': 'pi', 'id': 'x'}},
+            {'record': record('p', T0, agent='other'), 'live': True, 'source': {'runtime': 'other', 'id': 'x'}},
             {'record': record('n', T0), 'live': True, 'source': None}], now=NOW)
         self.assertEqual({k: v['diagnostics'] for k, v in report['sessions'].items()},
                          {'a': {'source_missing': 1}, 'p': {'unsupported_runtime': 1},

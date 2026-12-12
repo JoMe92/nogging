@@ -76,7 +76,7 @@ the network nor Dolt.
 | --- | --- | --- | --- |
 | Claude Code | Hooks in the launch settings, and the pane | Yes | Yes |
 | Codex | The session rollout, and the pane. No hook is needed to see a turn end | Yes, only when idle | Only with the Stop hook from `nogg session-hooks install --agent codex` |
-| Pi | `.pi/extensions/nogging-lifecycle.ts`, and the pane | Yes | Yes |
+| Pi | Events of `.pi/extensions/nogging-lifecycle.ts`, or herdr's status on the herdr backend. The pane is not read | Yes | Yes |
 | Antigravity | What its sessions already produce | No | No |
 
 Antigravity sessions reach the orchestrator as `crashed` and `needs_input` items only.
@@ -96,7 +96,9 @@ Each condition is judged after a settle of 60 seconds.
 | CI failing | Nudges with up to 5 failing check names | `ci_stuck`, once `max_ci_nudges` is spent |
 | Pull request conflicting | Nothing | `conflict`, at once, with the `worktree rebase` command |
 | CI passing | Nothing | `ready_for_review` |
-| `blocked` signal, or the Bead is blocked | Nothing | `blocked`, at once, with the reason |
+| `done` signal, no pull request | Nothing | `done_no_pr`, the sanitized result, until a digest carries it ([below](#a-final-report-without-a-pull-request)) |
+| `blocked` signal | Nothing, whatever the Lead does next | `blocked`, with the reason, until the same session signals `done` or a digest carries it ([below](#an-explicit-blocker-stands-until-it-is-answered)) |
+| The Bead is blocked | Nothing | `blocked`, at once, cleared when the Bead is no longer blocked |
 | A prompt waiting for over 120 seconds | Nothing, and it is never answered | `needs_input`, with a redacted excerpt |
 | A usage limit with a reset time | Waits, then sends one resume per limit error, never a nudge | Only if the resume fails |
 | A usage limit with no readable reset time | Sends nothing | `stuck`, "usage limit, reset time unknown", until the state leaves `limit` |
@@ -118,6 +120,14 @@ wake-up hours later sees it has passed. A resume whose turn meets the limit agai
 a new limit, with its own reset time, and is resumed at most once, so a weekly limit
 cannot loop.
 
+A Claude limit screen keeps its limit line after the reset, so its reset time ends it
+too. No resume goes out before that time, even if the screen leaves `limit` first. A
+session that works again, or started a turn since the limit, went on by itself and
+gets nothing; so does a stopped session or one that signalled `done`. Before it types
+anything the resume writes `<session>.resume.json` beside the session record, under a
+lock. That marker is what `session resume-when-ready` checks too, so two passes, or a
+pass and `resume-when-ready`, send one resume per limit.
+
 A new commit restores the nudge budget. The CI budget counts across fixes until CI is
 green, because every fix moves the head.
 
@@ -127,6 +137,100 @@ start time counts, so a failure that a later re-run superseded is no longer red.
 runs tie, or a run has no readable time, the worse outcome is kept, and a newer run that
 is still going makes the check pending. This also holds when two pull requests share a
 commit. A rollup that cannot be read is `unknown`, never passing.
+
+## Text, a signal and a digest
+
+Three things look alike and are not:
+
+- **Text** is what an agent writes in its turn: a lifecycle excerpt, a pane line, a Pi
+  inbox acknowledgement. It stays local. Text that says "done" or "blocked" is no
+  signal and never makes an item.
+- **A signal** is a line `nogg session signal blocked|done "<why>"` appends to the
+  session's event file (source `session-signal`). It is the Lead's own decision, and
+  the only evidence the dispatcher reads as one.
+- **A digest** is the dispatcher's message to the orchestrator. It carries items, and an
+  explicit blocker reaches the orchestrator only through it.
+
+### An explicit blocker stands until it is answered
+
+The pass reads each Lead's latest explicit signal in append order, however many turns
+followed it. A turn only shows the Lead is working: it does not answer the blocker. So
+a Lead that signals `blocked` and goes on with a follow-up turn, even before the first
+pass sees the signal, still has its blocker queued once the signal is 60 seconds old.
+Nothing is sent to a working Lead for it. Its item is keyed to the session instance
+and the signal occurrence, never to the head, so a commit or rebase is no new blocker.
+
+A queued explicit blocker then stays pending through a turn, a head change, a busy or
+held orchestrator, a restart of the dispatcher, a failed or unverified send, a stopped
+Lead and missing evidence. Only these end it:
+
+- **A verified digest carried it.** It is then delivered, and the existing reminder
+  rule applies: one repeat after `remind_after` while the Lead stays blocked. A failed,
+  held or unverified send counts as nothing.
+- **The same session signalled `done`** after it. A `done` from another session, even a
+  replacement on the same Bead, does not answer it.
+- **The same session signalled `blocked` again.** The newer reason replaces the pending
+  one and keeps the original age, so several reports make one item.
+
+A blocker of a stopped Lead stays in the queue and goes out marked `historical`; judge
+it knowing the session is gone. Signals written in the same second keep their
+append order: a `done` written after a `blocked` in the same second answers it.
+
+Inferred conditions are unchanged. A blocked Bead, a stuck or stalled Lead and the CI,
+conflict and limit rows clear as soon as their condition does.
+
+The guarantee starts with readable evidence or an item already queued. An event file
+deleted before a pass first read the signal cannot be recovered, and a delivered digest
+proves only that the send was verified, not that someone read it.
+
+**Rollout.** The first pass of this version records `explicit_since` in
+`.nogging/state/dispatch/state.json`. A blocker signalled before it is reported only if
+the older rule would have reported it: the Lead is idle with that signal current, or the
+queue already holds it. A blocker that an older dispatcher already cleared is never
+replayed. A queued `blocked` item of the older format moves to the new identity only
+when its signal matches the current evidence, so it keeps its age, or its delivered
+state if it was delivered. Any other `blocked` row is treated as inferred. **Rollback
+risk:** an older binary keys blockers to the head and drops them on a turn, so after a
+rollback a pending explicit blocker can be cleared without delivery again. Check
+`nogg session inbox` before you roll back.
+
+### A final report without a pull request
+
+Work that has nothing to merge (an audit, a report, a restricted Lead that commits and
+cannot push) ends with an explicit signal that carries the result:
+
+```bash
+./scripts/nogg session signal done "result: 3 findings, details in docs/audit.md; log: <session>"
+```
+
+Put the result and a safe evidence reference (a file, a Bead, a log) in the reason. It
+is cut to 300 characters, kept to one line and redacted of secrets and email addresses,
+so never put a secret in it. Only this command makes a report: the word "done" in a
+turn's text, a lifecycle excerpt or a Pi inbox acknowledgement does not. Free-form
+interim reporting stays outside this rule; the worker has no reply channel.
+
+When the Lead is idle and clean, and a pass reads no pull request for its branch, it
+queues one non-urgent `done_no_pr` item per signal occurrence. It follows the normal
+rules: it waits `normal_quiet` and batches with other items, waits for an idle
+orchestrator and obeys usage holds and rate limits. Like an explicit blocker it is
+keyed to the session instance and the signal, never to the head, and it stays pending
+through a later turn, a stop (then `historical`), a restart, missing evidence, a failed
+send and checks that could not be read. It ends when
+
+- a verified digest carried it: it is then not repeated and never reminded;
+- the same session signals again (`blocked` or a newer `done`), which replaces it; or
+- a pass reads a pull request for that work, which then takes over as `ready_for_review`,
+  `ci_stuck` and so on. The audit row names that cause.
+
+A Lead with no signal at all is still nudged to open a pull request or signal.
+
+To verify one by hand, signal in a test session and read the queue and the audit:
+
+```bash
+NOGG_SESSION_NAME=<lead> ./scripts/nogg session signal done "result: audit written; log: <lead>"
+./scripts/nogg session dispatch --once      # a pass; the report waits normal_quiet
+./scripts/nogg session inbox                # pending: done_no_pr <lead> ...; later "delivered"
+```
 
 ## The digest format
 
@@ -342,6 +446,34 @@ the last wakes and the recent actions. To see what a pass would do without doing
 ```
 
 The audit log is `.nogging/state/dispatch/dispatch.jsonl`.
+
+### Why an item left the queue
+
+Every `item` row carries a fixed `reason`. Worker text never goes into it; the digest
+and the inbox already show that text, redacted. A `queued` row says whether the item
+came from an explicit signal or from observed state. A `cleared` row gives two things.
+The first is the disposition:
+
+- `cleared after verified delivery`: a verified wake carried this exact key.
+- `removed before verified delivery`: no verified wake carried it. A held, refused,
+  interrupted or unverified send leaves an item in this state.
+- `cleared after a delivery no retained evidence verifies`: an older dispatcher marked
+  the row delivered, but no verified wake on record carried its key.
+
+The second is the cause: the same session signalled `done`, a later blocked signal of
+the same session replaced it, its session is no longer tracked, its session stayed
+unreadable past `remind_after`, or its condition is no longer reported. Each `wake` row
+gives the `keys` it carried and a reason for its outcome. A redacted example of a
+blocker that the same Lead answered after a verified digest:
+
+```json
+{"action": "item", "kind": "blocked", "key": "lead-x|blocked|…", "outcome": "queued", "reason": "queued from an explicit signal", "session": "lead-x", "time": "…"}
+{"action": "wake", "id": "w-…", "keys": ["lead-x|blocked|…"], "outcome": "delivered", "reason": "a verified send carried these items", "time": "…"}
+{"action": "item", "kind": "blocked", "key": "lead-x|blocked|…", "outcome": "cleared", "reason": "cleared after verified delivery: the same session signalled done", "session": "lead-x", "time": "…"}
+```
+
+The `action` and `outcome` fields are unchanged, so the pause summary still counts a
+`cleared` row as "cleared on their own".
 
 - **`doctor` says there is no orchestrator session.** Items wait in the queue. Start one
   with `nogg orchestrator run`, or leave it if you do not use one.

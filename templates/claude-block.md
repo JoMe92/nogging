@@ -12,19 +12,20 @@ detail specific to Claude Code.
   without it. The close-protocol step `./scripts/nogg task-done <id>`
   (`AGENTS.md` hard rule 3) writes `tasks.md` directly from Bash and is
   unaffected by this hook, exactly like `sync()` already is — no override is
-  needed to run it.
+  needed to run it. It stages the verified checkbox for the last commit.
 - **Claude-only:** specialists (`.claude/agents/*.md`) run in process through
   the Task tool. When a specialist's delegated, incorporated work
   contributes to a commit, per `AGENTS.md`'s *Specialist delegation* section,
   add a `Co-authored-by: <specialist persona name> <specialist persona
   email>` trailer naming it (roster in `.nogging/config.json`'s `personas`
   key).
-- **Claude-only:** the **Orchestration Agent** — the always-on
-  `nogg-orchestrator-<slug>` session above Planning and the Main Worker,
-  orchestrate-only by default, floor- and boundary-lifted for `--role
-  orchestrator`, reachable from a phone via Remote Control. `AGENTS.md` *The
+- **Claude-only entry point:** the **Orchestration Agent** — the always-on
+  `nogg-orchestrator-<slug>` session above Planning and the Main Worker (Claude or Codex, per the
+  operator's selection; Codex's entry point is `.codex/prompts/orchestrate.md`),
+  orchestrate-only by default, floor- and boundary-lifted for a Claude `--role
+  orchestrator` (Codex keeps its floor), reachable from a phone via Remote Control when on Claude. `AGENTS.md` *The
   Orchestration Agent* and `docs/nogging/operating-model.md` have the persona
-  and its scope; `scripts/nogg orchestrator {run,status,stop,restart}` and
+  and its scope; `scripts/nogg orchestrator {start,run,status,stop,restart}` and
   `.claude/commands/orchestrate.md` drive it.
 - **Claude-only:** test with the stages of `AGENTS.md` hard rule 3 and the
   test policy (`docs/nogging/testing-policy.md`) — `nogg test changed`, `commit`, `bead` —

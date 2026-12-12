@@ -4,7 +4,9 @@
 // caller injects the response body and the current time. Errors are reduced to
 // the fixed reasons below, so no response text can reach a footer or report.
 
-export type QuotaWindow = { usedPercent: number; resetsAtMs: number };
+// `resetsAtMs` is absent when the server reports no reset time for a window
+// (the 5-hour CREDIT_LIMIT window of current plans).
+export type QuotaWindow = { usedPercent: number; resetsAtMs?: number };
 export type Quota = { level?: string; short?: QuotaWindow; weekly?: QuotaWindow };
 export type ParseResult = { ok: true; quota: Quota } | { ok: false; reason: string };
 
@@ -34,10 +36,17 @@ function level(v: unknown): string | undefined {
   return typeof v === "string" && v.length <= MAX_LEVEL_LENGTH && /^[A-Za-z0-9 ._-]+$/.test(v) ? v : undefined;
 }
 
+// Token windows arrive as TOKENS_LIMIT or, on current plans, CREDIT_LIMIT
+// entries (the same shape scripts/nogg_usage_zai.py parses).
+const WINDOW_TYPES = new Set(["TOKENS_LIMIT", "CREDIT_LIMIT"]);
+
 function windowOf(entry: Record<string, unknown>): QuotaWindow | undefined {
   const usedPercent = percent(entry.percentage);
+  if (usedPercent === undefined) return undefined;
+  // A missing reset time leaves the window undated; a present invalid one rejects it.
+  if (!("nextResetTime" in entry)) return { usedPercent };
   const resetsAtMs = instant(entry.nextResetTime);
-  return usedPercent === undefined || resetsAtMs === undefined ? undefined : { usedPercent, resetsAtMs };
+  return resetsAtMs === undefined ? undefined : { usedPercent, resetsAtMs };
 }
 
 export function parseQuota(body: unknown): ParseResult {
@@ -49,7 +58,7 @@ export function parseQuota(body: unknown): ParseResult {
   if (!isRecord(data) || !Array.isArray(data.limits)) return { ok: false, reason: "malformed" };
   const quota: Quota = {};
   for (const entry of data.limits) {
-    if (!isRecord(entry) || entry.type !== "TOKENS_LIMIT") continue;
+    if (!isRecord(entry) || typeof entry.type !== "string" || !WINDOW_TYPES.has(entry.type)) continue;
     const key = entry.unit === 3 ? "short" : entry.unit === 6 ? "weekly" : undefined;
     if (key === undefined || quota[key] !== undefined) continue;
     const win = windowOf(entry);
@@ -76,6 +85,7 @@ function free(win: QuotaWindow): number {
 }
 
 function segment(label: string, win: QuotaWindow, nowMs: number): string {
+  if (win.resetsAtMs === undefined) return `${label} ${free(win)}% free`;
   if (win.resetsAtMs <= nowMs) return `${label} reset passed`;
   return `${label} ${free(win)}% free · reset ${formatRelative(win.resetsAtMs - nowMs)}`;
 }
@@ -107,9 +117,11 @@ export function formatReport(state: State, nowMs: number, extras: ReportExtras):
     lines.push(`plan: ${quota.level ?? "unknown"}`);
     for (const [label, win] of [["5h", quota.short], ["week", quota.weekly]] as const) {
       if (!win) continue;
-      const when = win.resetsAtMs <= nowMs
-        ? "reset passed"
-        : `resets ${iso(win.resetsAtMs)} (in ${formatRelative(win.resetsAtMs - nowMs)})`;
+      const when = win.resetsAtMs === undefined
+        ? "reset time not reported"
+        : win.resetsAtMs <= nowMs
+          ? "reset passed"
+          : `resets ${iso(win.resetsAtMs)} (in ${formatRelative(win.resetsAtMs - nowMs)})`;
       lines.push(`${label} window: ${Math.round(win.usedPercent)}% used · ${free(win)}% free · ${when}`);
     }
   }
@@ -136,7 +148,9 @@ export type Snapshot = {
   windows: { short?: { used_percent: number; resets_at: string }; weekly?: { used_percent: number; resets_at: string } };
 };
 
-// The key-free shared snapshot (design Decision 6). Absent windows are omitted.
+// The key-free shared snapshot (design Decision 6). Absent windows are omitted,
+// and so is a window without a reset time: `nogg usage` reads `resets_at` as
+// required, as this extension's parseSnapshot does.
 export function buildSnapshot(quota: Quota, observedAtMs: number): Snapshot {
   const snap: Snapshot = {
     schema_version: 1,
@@ -148,7 +162,9 @@ export function buildSnapshot(quota: Quota, observedAtMs: number): Snapshot {
   };
   for (const key of ["short", "weekly"] as const) {
     const win = quota[key];
-    if (win) snap.windows[key] = { used_percent: win.usedPercent, resets_at: iso(win.resetsAtMs) };
+    if (win?.resetsAtMs !== undefined) {
+      snap.windows[key] = { used_percent: win.usedPercent, resets_at: iso(win.resetsAtMs) };
+    }
   }
   return snap;
 }

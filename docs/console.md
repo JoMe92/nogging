@@ -98,6 +98,16 @@ The session is a cookie named `nogg-console-<port>`, `HttpOnly`, `SameSite=Stric
 secret: every existing cookie is refused at once, and an open event stream ends at its next
 heartbeat. Five failed logins from one address within a minute, or twenty from all
 addresses, make the Console refuse further logins (`429`) until the minute has passed.
+The address is the socket's peer address, not an individual process: on loopback all local
+clients share the same limit, so any local process can temporarily lock out other logins.
+The overall limit also applies across addresses. Wait for the window to expire before
+trying again.
+
+The Console serves HTTP, not HTTPS, and its cookie does not have the `Secure` flag. On a
+network bind, login links and session cookies travel without transport encryption provided
+by the Console itself. Use a trusted encrypted network or tunnel; do not expose the Console
+to an untrusted network. A `Secure` cookie requires HTTPS and cannot protect an HTTP-only
+listener by itself.
 
 Files, all in the Console state directory (`.nogging/state/console/`, mode `0700`):
 
@@ -111,10 +121,41 @@ There is no control socket: `nogg console login` writes the code's hash itself, 
 server deletes it on redemption. Any process running as the operator's user can read these
 files, as for the dashboard; see Security.
 
+## Navigation
+
+The shell has eight parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Planner**
+(`#/planner`, `#/planner/<id>`; see Planner), **Inbox** (`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
+(`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
+**Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
+`#/cockpit/delivery`, `discoveries`, `usage` and `release`) and **Settings** (`#/settings/…`). Every
+address that worked before still works. A detail page keeps its parent selected: a ticket keeps
+Features current, a session keeps Agents current. The parent is `aria-current="page"` on its own
+landing address and `aria-current="true"` anywhere deeper. The login page, the hidden reference page
+(`#/design`) and an unknown address select no section. On a phone the Inbox sits under Home in the
+bottom bar and has its own entry in the drawer.
+
+| Width | Navigation |
+| --- | --- |
+| 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
+| 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
+| Below 768 px | A bottom bar of Home, Planner, Work and More over one pane. Work covers Features, Queue and Roadmap and Agents; More opens the drawer with every section. |
+
+The bottom bar respects the phone's safe area and steps aside while a text field has the focus, so the
+keyboard never covers a control (the page asks for `viewport-fit=cover` and
+`interactive-widget=resizes-content`). The page has no horizontal scroll at 320 px; a long section
+name wraps, and tables, the graph and code scroll inside their own box.
+
+Back returns to where the owner was. Each history entry remembers its scroll position and the link
+that was used to leave it: Back from a ticket or a session restores the list's position and puts the
+focus on the card that was opened, as soon as the list has loaded (scrolling by hand cancels it). A
+new visit starts at the top with the focus on the page. The Board's filters are kept while the owner
+is on a ticket. The code is `web/router.js` (sections), `web/shell.js` (rail and drawer),
+`web/navigation.js` (Back) and `web/css/shell.css`.
+
 ## Cockpit
 
 The Cockpit is the Console's start page: `#/` opens it, and it answers "does anything need me?".
-The navigation is Cockpit, Agents, Board, Roadmap and Settings. The Cockpit has a submenu of its
+The navigation is described under [Navigation](#navigation); the Overview section opens the Cockpit. The Cockpit has a submenu of its
 sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
 has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
 Overview: `#/agents`, with `#/overview` still opening it; a session's "← Agents" link goes there.
@@ -141,7 +182,7 @@ Cockpit), and how long it has been waiting. The kinds are:
 The list is computed on every read and stores nothing: an item disappears when its fact changes,
 and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
 in words. A source that cannot be read is named above the list ("Could not read ...") and only its
-own items are missing. The Cockpit entry of the navigation carries the number of act-now items, and
+own items are missing. The Overview entry of the navigation (and Home on a phone) carries the number of act-now items, and
 no number at zero.
 
 The Cockpit only reads. The page asks the Console every 30 seconds while it is open (the navigation
@@ -151,6 +192,26 @@ A failed read keeps the last good list, marked stale with its age; with no good 
 shows the error and the command to try. Every string is shown as text, and a link is followed only
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
+
+**Today** reads as the Overview: it separates what needs a decision, what is running, what can start
+next and what finished. In order the page shows:
+
+- *Needs you*, the decisions above.
+- *In development*: each open change with a task in progress, its progress ("1 of 3 tasks done") and
+  one link per running task to its ticket. Source: the roadmap read (`nogg api roadmap`, one
+  refresher shared by every browser, read every 60 seconds while the page is open).
+- *Next up*: the tasks that are ready (not done, no open blocker), in roadmap order, at most five, each
+  linking to its ticket. An empty list says why ("3 tasks wait for another task or a decision", "No
+  change is planned"). The links open pages; nothing on the Overview starts work.
+- *Recent results*: the last merged pull requests from the delivery read, with the number of tasks
+  closed in the last 7 days from the roadmap.
+- *Health*, below, and a *More detail* list that keeps the deep links to Delivery, Discoveries, Usage
+  and Release.
+
+Each section has its own read and its own freshness line ("Roadmap read 1 min ago"). When a read
+fails, the section keeps the last good answer, dated and marked "the last refresh failed", and a source
+never read says so in words ("The health is not available", "Results are unknown") rather than showing
+an empty list. One failing source leaves the other sections and every link usable.
 
 Below "Needs you", **Today** has a *Health* panel that answers "is the system healthy?". It has one line
 per part, each with a level in words (OK, Watch, Act now, Unknown) and a sentence:
@@ -239,9 +300,61 @@ It is a part of the Cockpit and has its own entry in the submenu. It shows:
 The page never asks a provider: `nogg api usage` reads the normalized observation of
 `nogg usage --agent <name> --json` from local files only, with no Z.ai request and no `agy` process,
 and reads the token store of `nogg token-usage report`. It shows tokens and the provider's shares,
-never a currency amount. It reads every 60 seconds while open, from one refresher shared by every
+never a currency amount. Provider limits belong to the account and are shared by every project on
+it; the token counts are this project's. A provider whose state is unknown, not sampled or not
+readable says so on its card. A toolbar holds **Refresh now** (secondary: it reads the local files
+again and never asks a provider) and a status row shows the age of the reading. It reads every 60 seconds while open, from one refresher shared by every
 browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
 in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
+
+## Inbox
+
+The Inbox (`#/inbox`) is where the owner triages what waits for them. It reads the same
+`/api/v1/attention` answer as the Cockpit's "Needs you" list, one read per 30 seconds, and groups
+each report by what it asks: **Owner decisions**, **Reviews**, **Operational problems** and **Watch**.
+A report shows its risk (one step higher once it is a day old), its source, its age, the impact if it
+is left, why it is there, a recommendation, the work it affects and the safe next step: a Console page
+(the session, the ticket, Usage for a quota, Discoveries for a blocking discovery, Delivery for a
+failing pull request) or, for an access problem such as a credential, an instruction for the
+operator on the host. No field takes a credential. Reports of one object, worker instance and
+observation appear once; the same object with new evidence is a new report.
+
+**Defer** hides a report for 1 hour, 4 hours or 1 day and **Restore** brings it back. A deferral is a
+note in this browser (`nogging-console-inbox` in local storage): it writes nothing to the Console,
+cannot reach a worker and ends by itself when new evidence arrives. When its time is up the report
+returns with a reminder. A report that leaves the list is never silently dropped: it moves to
+**History** for 14 days (50 entries) as **Resolved** (its source can still be read and no longer
+reports the fact), **Later activity** (a session's question or blocker followed by a new turn: it was
+not answered here and is not called resolved) or **Superseded** (newer evidence replaced it). A source
+that cannot be read, a stale read or a list cut at 100 items resolves nothing: those reports stay,
+marked stale with what is unknown. `#/inbox/<kind>/<ref>` opens one report on a phone, or, when it has
+left the list, its history entry; a report this browser never saw says so.
+
+The code is `web/workspace-inbox.js` (model), `web/workspace-inbox-store.js` (notes) and
+`web/views/inbox.js`; the server fields are in the `attention` section of
+[console-api.md](console-api.md).
+
+### Answering a worker's question
+
+A Lead that signalled **blocked** gets an answer panel inside its report. It quotes the question and
+offers the options the question lists (`1. … 2. …` or `A) … B) …`) and a free answer of at most 4096
+bytes. Deferring stays the report's own control. **Review and send answer** shows the worker and its
+launch, the task and Bead, the question and the quoted answer, and asks before anything is sent. nogg
+then checks every part again just before the existing verified send (Pi's inbox, Codex's queue or the
+verified pane path): a worker whose question changed, a launch that ended, or a replacement session
+that claimed the same Bead is **refused as stale**, and nothing reaches it. Each question takes one
+answer, and the panel shows its receipt in words of its own: **Queued** (Pi runs it after the current
+turn), **Received** (the worker took it and started a turn), **Delivery unknown** (the transport did
+not confirm it; it is never sent again, so read the session's output) and **Resolved** (the worker
+moved on and the question is no longer open). Received is not resolved.
+
+Read-only, with the reason: a planner or specialist, a session that has ended, an Antigravity or
+Happier session, a Pi session without its inbox, and any `needs_input` dialog such as a permission
+prompt (the Console never types into a dialog). **Discuss this in a new private draft** opens a new
+Planner chat; nothing from the question is copied into it. An unsent answer survives the Inbox's
+30-second repaint; a new question clears it, because it needs its own review. The panel is
+`web/worker-answer.js`; the read is `/api/v1/sessions/<name>/question` (`nogg api question`) and the
+write is the `ticket.answer` action (`nogg ticket answer`), both in [console-api.md](console-api.md).
 
 ## Agents
 
@@ -256,7 +369,7 @@ Each page has one job, and no list or count is shown on two pages:
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
 | Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
 
-The navigation is Cockpit, Agents, Board, Roadmap, Graph, Settings.
+The navigation is the six sections of [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
@@ -278,6 +391,15 @@ sessions are counted apart ("43 ended").
 The **Loops** group lists the loop definitions (`nogg loop list`) with their state, schedule, last run
 and next run, not sessions; a session a loop started is listed under it like any other. The definitions
 come from `nogg api loops`, which the Console reads at most once a minute for all browsers.
+
+**What each agent may do** closes the page: one card per agent (Claude Code, Codex, Pi, Antigravity)
+for a Lead under the default profile, from `nogg api capabilities` (see
+[console-api](console-api.md#capabilities)), which the Console reads at most once a minute for all
+browsers. A card says the isolation answer in words ("Pi runs without OS isolation; its limits come
+from the guard and the launcher", "Codex runs inside an OS boundary, enforced by the OS sandbox") and
+lists the answers that are not `yes`, each with the control that enforces it ("Push: no, enforced by
+the guard"). An agent whose answer cannot be derived says why. Missing isolation is reported there,
+never enforced: no launch is refused for it.
 
 The state and note are a hint taken from the screen or the session's events, not a promise; act on
 artefacts, not on them.
@@ -339,9 +461,13 @@ Every time is shown in your browser's local time (`HH:MM:SS`, with the date when
 today) and its age ("5 min ago"); the full value is in the element's `datetime` and `title`.
 
 While the session runs and the tab is visible, the page reads again every 10 seconds, one
-read at a time, through the same routes and limits as before. "Pause" stops that and
-"Resume" restarts it; "Refresh" reads at once. Once the session has ended the page stops
-reading by itself; Refresh reads it again. The page has no input
+read at a time, through the same routes and limits as before. "Pause live updates" stops only
+that display refresh and says the worker continues; "Resume live updates" reads the current
+evidence again and sends nothing to the worker. "Refresh now" is secondary and reads once. Once
+the session has ended the page stops reading by itself; Refresh reads it again. The headline
+chip says "Active now" only while the session runs, and a signal that predates the current state
+is headed "Historical signal". A status row under the controls shows how fresh the reading is.
+The page has no input
 control and the Console has no route that sends text or keys to a session: the
 session routes accept GET and HEAD only. The name in the address must match the
 session-name pattern (letters, digits, `.`, `_`, `-`, at most 128 characters, no
@@ -369,6 +495,31 @@ Each sub-page with nothing to show says in words what is in force and where it i
 - **Defaults** (`#/settings/defaults`): the default harness and backend, the Lead cap
   (`console.max_leads`) and the Lead access (`console.lead_access`), each with where it is set.
 
+Above the sub-page a **Which Console is this** row tells the page, the service and the installed
+files apart, so a stale browser tab or a service that was never restarted after an update is not
+mistaken for a missing feature. It lists:
+
+- **This page**: the build digest (twelve hex characters of a SHA-256 over every shipped file)
+  that the service stamped into the page when it sent it;
+- **Serving build**: the digest of the file set the service read when it started, the version it
+  started on and when;
+- **Installed files**: the digest of the Console files on disk now;
+- **Installed CLI**: the version `nogg api version` reports now;
+- **Latest release**: always "unknown" for now. No release is looked up from here, so an unknown
+  release is never shown as "up to date".
+
+The verdict is one of: *current* (one build everywhere); *stale tab* (the page differs from the
+service: reload is offered as a button you press, and a warning says a reload drops what you typed
+in an open form, since the Console does not reload for you); *stale service* (the installed CLI or
+files differ from what the service runs, including the same version string over different files:
+restart the service, below); *unknown* (a fact could not be read; the row says which and points to
+`nogg api version` and `nogg console service status`); and the explicit notes *the service predates
+diagnostics* (an older service answers 404 for `/api/v1/build`), *sign in again* and *the service
+did not answer*. To diagnose a stale service, restart it as the Service section describes: re-run
+`nogg console service enable` at your terminal on the host. The Console never restarts itself,
+never asks anything outside this host, and puts no path in the answer. A packed install without
+`.git` is identified from its files alone.
+
 The sub-pages ask the Console every 30 seconds while open; the Console reads `nogg api routing` at
 most once every 15 seconds for all browsers together and keeps the last good answer when a read
 fails. Nothing here writes a file: a model or effort change is requested as tracked work (below),
@@ -379,8 +530,8 @@ string is shown as text.
 
 "Models per tier" has a form, **Request a change**, for one harness and tier:
 
-- **Harness**: Claude or Codex. Antigravity carries its effort in its model name and Pi has no
-  table entry, so neither is overridden here.
+- **Harness**: Claude or Codex. Antigravity carries its effort in its model name, so it is not
+  overridden here; a Pi request is not offered yet (set `tier_overrides.<tier>.pi` by hand).
 - **Tier**: `routine`, `standard` or `complex`.
 - **Model**: keep it as it is, one of the models the table names for that harness, **Table
   default** (remove the project's model for that tier, so the table's applies again), or
@@ -389,10 +540,16 @@ string is shown as text.
 - **Effort**: keep it as it is, **Table default**, or one effort of the harness.
 - **Start a Lead now**: also start one Lead on the request, within `console.max_leads`.
 
+A line under the form previews the exact key and value the choices make, or says what is still
+missing; nothing is sent by it. A name in the table is not a check that the provider offers the
+model or has quota left (Usage shows quota, which is the account's, not this project's), and a
+tier the table lists no model for shows "Not listed". The **Refresh now** button in the toolbar
+above reads the settings again; it changes nothing.
+
 **Request change** first asks for confirmation. The dialog names the exact key,
 `tier_overrides.<tier>.<harness>`, and the exact JSON value it will hold (or that the key is
 removed), says that nothing changes now and that the change lands only through a Lead's pull
-request, and, with "Start a Lead now", the Lead cap with the room left. Nothing is sent until you
+request, that it limits only this project and does not check the provider's quota, and, with "Start a Lead now", the Lead cap with the room left. Nothing is sent until you
 confirm. While the request runs the button says "Requesting…" and cannot be pressed again.
 
 The Console then runs the named action `ticket.settings`, which runs `nogg ticket settings
@@ -457,8 +614,8 @@ and the command to try. Every Bead string is shown as text.
 Every Console page is styled from one set of tokens and built from shared components (buttons,
 form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
 and error states). Every page uses them: the app shell, the login, the Cockpit, the Agents page, the
-Board, the Roadmap, the Graph, the ticket page with its forms, the session page (Pause, Refresh and
-"Show all" are the shared buttons, the times the shared time) and the Settings sub-pages (the source
+Board, the Roadmap, the Graph, the ticket page with its forms, the session page (Pause live updates, Refresh now and
+"Show all" are the shared buttons, in a shared toolbar with a status row, the times the shared time) and the Settings sub-pages (the source
 wording is the shared chip, the submenu the shared tabs, the tables the shared table). A view
 stylesheet keeps layout only. Open `#/design` to see every component in every state, in both themes.
 It is not in the navigation and reads nothing. See [Console design system](console-design-system.md).
@@ -467,7 +624,7 @@ It is not in the navigation and reads nothing. See [Console design system](conso
 
 The Roadmap (`#/roadmap`) lists the changes of `openspec/changes/` that `nogg api roadmap`
 reports: the changes with open tasks first, the done ones after them. Each change shows its state,
-its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
+its progress as "2 of 5 tasks closed", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
 with the Bead's status (a link to the ticket detail). The recently archived changes are listed
 last with their date. A flow line on top shows the Beads closed in the last 7 days, the human
@@ -476,6 +633,26 @@ change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" 
 that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
 blocking it. The list only shows; the one control of the page is moving a change in the order of work
 (below). It uses the shared cards, chips and states of the [design system](console-design-system.md).
+
+### What "tasks closed" counts
+
+A task counts as closed only when exactly one Bead carries its change **and** its task label
+(`openspec:change:<change>` and `openspec:task:<task>`) and that Bead is closed. A title, the order
+of the file, a Bead of another change or the first of several duplicates never matches. Any other
+task stays in the total and is shown as unresolved with its reason and, where there are some, the
+Beads to inspect: **missing** (no Bead has the pair), **foreign** (only a Bead of another change
+carries the task id), **labels** (a Bead names the task but its labels are not one clean pair),
+**duplicate** (several Beads carry the pair, none is picked), **repeated** (`tasks.md` lists the id
+twice) or **status** (the Bead's status is unreadable). The tick in `tasks.md` is kept apart as mirror
+evidence: a closed Bead with an empty tick is "closed, tick pending", and a ticked task whose Bead is
+not closed is "reopened" and counts as open. A change with no task is never complete, and a complete
+change reads "All tasks closed", which is not a statement about a pull request, CI, owner acceptance
+or archive: those are separate facts and are not read here. A linked ticket's plan section uses the
+same count from the same read. If the last refresh failed the page says so and shows its last good read.
+
+To diagnose a count, read it without changing anything: `nogg api roadmap` and `nogg api ticket <id>`
+show each task's `unresolved` code and `candidates`, and `bd show <bead>` shows its labels. Fixing a
+mapping is a planning or tracker change that the Console never makes.
 
 ### The order of work
 
@@ -488,7 +665,19 @@ waits on the Bead of B (with their task ids, and the Beads between them when the
 recorded step that a newer dependency contradicts keeps its place and carries a warning ("now waits on
 B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
 is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
-from it. A planner or the operator records a conflict in the terminal (`nogg roadmap conflict`,
+from it. A second line says that ordering a change here never approves, releases or starts it: a
+start needs its own release and the queue's checks. A **Legend** explains a step and each mark in
+words, and **Text alternative of the chart** lists every step and the reason on each change as
+sentences, so the chart needs neither a pointer nor colour perception.
+
+The Roadmap and the Graph are two views of the same work. Each change is a compact row (name, state,
+its step, how many changes it waits on or conflicts with, progress and what is ready now; the summary,
+tickets and tasks fold into **Details**) with a **Select** toggle and **Show in graph**; a chart item
+has the same toggle. The selected change is marked with a border and the word "Selected", in the
+Graph too (its group is named "(selected)" and the page offers "Show <change> on the roadmap"), and
+the page opens on its cluster when no Bead is in the address. The selection is a view preference kept
+in the browser's session; it is never sent and grants nothing. The Graph has its own **Text
+alternative of the map**, one sentence per group or Bead with what it waits on, next to the list view. A planner or the operator records a conflict in the terminal (`nogg roadmap conflict`,
 described under `roadmap` in the command reference); the Console shows conflicts and does not change
 them.
 
@@ -506,7 +695,9 @@ The Product Owner moves a change to another step, or into a new step of its own:
 - **By the "Move" menu.** Every item has a **Move** menu, which needs no drag and works by keyboard
   and on a phone: "New step before step N", "Join step N" for every step, and "New step after step N"
   for the last. A choice that would change nothing is left out; a choice that is not allowed is
-  disabled with its reason under it.
+  marked unavailable with its reason under it. It stays reachable by keyboard: choosing it sends
+  nothing and says which change it would conflict with ("Not moved: c must not run in parallel with
+  a: ...").
 
 A move is not allowed when the change would share a step with a change it depends on, a change that
 depends on it, or a change it has a recorded conflict with (`must_not_run_in_parallel`), or when it
@@ -532,6 +723,46 @@ Bead of a change is written, and no person is stored in the plan.
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
 Repository text is shown as text like every other string.
+
+## Queue
+
+The Queue (`#/queue`, the landing page of Queue and Roadmap) shows what really starts next. It reads
+the `queue` section of `nogg api roadmap`, from the same refresher as the Roadmap, every 60 seconds
+while it is open. On top one **Next step** sentence names the next eligible change and, when an item
+ahead of it cannot start, why: "Next: beta (step 1), because alpha comes earlier but waits on gamma:
+SPEC-xxx (TASK-ID) waits on SPEC-yyy (TASK-ID)". Every open change is in one of four groups:
+
+| Group | Meaning |
+| --- | --- |
+| Running | A live Lead holds a Bead of the change. A Lead whose state cannot be read still counts. |
+| Eligible to start | Released, adopted, on `develop`, no unfinished dependency, no conflict with running work, a ready task. |
+| Waiting | The first check it fails, as **Why** and **Next**: held ticket, not adopted, plan not on `develop`, a dependency, a conflict, no ready task. |
+| Not released | No released ticket, or the plan changed since its release. |
+
+Eligible work is ordered by its adopted step, then the owner's queue position, then priority P0 to
+P4, then the oldest release, then the change name. A waiting item never holds back an independent
+peer, and a full Lead capacity is a launch constraint in the sentence, not a reorder.
+
+**Adopting a revision.** The roadmap's order is intent until the owner adopts it. The revision panel
+lists what adopting the roadmap's latest version changes ("epsilon: step 1 becomes step 2"), and
+**Adopt roadmap version N** asks for confirmation first. Until a revision is adopted nothing is
+eligible; a change that opens later waits as "not in the adopted roadmap revision" until the next
+adoption.
+
+**Ordering eligible work.** Only an eligible change moves, and only among the eligible peers of its
+adopted step: drag its handle (⠿) onto a peer (upper half before it, lower half after it), use its
+**Move** menu, which is the path on a phone, or press Alt+ArrowUp, Alt+ArrowDown or Alt+Home on the
+focused item. A blocked move is explained and never sent. An allowed one is shown applied while it
+runs and the queue is read again when it ends. The panel **What nogg would select now** is a
+read-only preview of that order against the free Lead slots; nothing starts from this page.
+
+The writes are the named action `ticket.queue`, which runs `nogg ticket queue --grant <id>` (the
+operator runs `nogg ticket queue --adopt <V> --version <Q>` or `--move <change> --top|--before
+<peer>|--after <peer> --version <Q>`). nogg decides again under the roadmap write lock, from a fresh
+read, and refuses a stale queue version (`queue_changed`), a changed roadmap (`plan_changed`), work
+that is not eligible (`not_eligible`) and a peer in another step (`different_step`) without writing.
+The queue lives on the roadmap's plan record under its own key `nogg_queue` with its own version: the
+Board's rank stays cosmetic and is never read or written by the queue, and no person is stored.
 
 ## Graph
 
@@ -808,6 +1039,33 @@ At a terminal the operator gives the same fields as flags: `nogg ticket create -
 [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]`; `nogg ticket create
 --help` lists them.
 
+## Following a feature
+
+A card and the ticket page speak in the owner's words, not in Beads vocabulary. The stage
+`nogg api` derives is shown as: *Waiting for a plan* (`none`), *Being planned* (`planning`),
+*Planner ended, no plan yet* (`planner-ended`), *Plan ready for approval* (`plan-review`), *In
+development* (`in-work`), *Result ready to review* (`review`), *Result sent back* (`rejected`) and
+*Done*. The ticket page opens with **Where this stands**: the stage, a timeline of six steps
+(Request, Plan, Approve plan, Development, Accept result, Done) with a word and a mark for each
+state, the one **next step** with the section that holds its control, and a list **Not available
+now** that gives a reason for each transition the stage does not offer. That section holds no
+control: "Hand to planner", "Release plan", "Accept" and the send-backs stay in their own
+sections, so an action has one place. The reasons only explain the rules `nogg` already
+enforces; they widen nothing.
+
+A **routine ticket** (a bug, chore or task with no change and no planner) skips Plan, Approve
+plan, Development and Accept result: the timeline says "not needed", it has no primary step, and
+"Hand to planner" stays a secondary action for the case that it needs a plan after all. Once a
+planner has worked on it or a change is linked, it reads as a planned ticket.
+
+Above the filters, "How the Board works" says what no card does: moving, putting a card first or
+setting it aside changes the Board only and never starts a planner or a Lead; the order in a
+column is your rank, whereas priority (P0 to P4) is the execution priority Beads and the Leads
+use, and neither changes the other. The **Technical tasks** filter (hide, show with requests, only
+technical tasks) is separate from the other filters; it hides the execution Beads by default and
+they have no control. A card shows its owner stage, a *Routine* mark and a line with its next step
+("Next: Hand to planner (on the ticket)"); the step itself is pressed on the ticket page.
+
 ## Moving and ordering
 
 A human ticket's column is its Beads status, and its place in the column is a rank, the integer
@@ -818,7 +1076,8 @@ starts because of it, and you still press "Hand to planner".
 
 Each human ticket card in the Open and Deferred columns carries these controls:
 
-- **Make next** (Open only) places the ticket at the top of its column.
+- **Move to top** (Open only; the named action is still `ticket.order` with the place `top`) places the ticket at
+  the top of its column. It changes the Board order only.
 - **Up** and **Down** place it just before the human ticket shown above it, or just after the
   one shown below it, so the request names the order you saw.
 - **Priority** sets its Beads priority, P0 to P4. The rank orders tickets on the board; the
@@ -848,7 +1107,7 @@ second answers that the other is running. It checks the allow-list against the s
 derives for the ticket and
 writes one status change with its note (a drop: the close reason and the note, each through a
 private `0600` file, never an argument). `nogg ticket order` normally writes one rank: ranks are
-1024 apart from a high first rank, so "Make next" keeps finding room above the top, and a new
+1024 apart from a high first rank, so "Move to top" keeps finding room above the top, and a new
 place takes the middle of its gap. When no gap is left, it renumbers the column's ranked tickets.
 Placing a ticket after an unranked one ranks the unranked ones before it, in the order shown.
 Either way, more than 200 writes answer `too_many`. Those writes are separate Beads writes, not
@@ -1017,8 +1276,9 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
   time). Each Lead got the default Bead
   kickoff plus one sentence naming the ticket and one asking for its evidence before `done` (see
   [Results](#results)); the ticket's own text never reaches a Lead through the kickoff.
-- **Refused**: `plan_changed` (a newer planning commit of the change reached `develop` after the
-  dialog was shown: nothing is recorded or started; read the ticket and confirm again),
+- **Refused**: `plan_changed` (a newer commit of the change reached `develop` after the dialog
+  was shown, and a Lead ticking one task is enough: nothing is recorded or started; the page reads
+  the ticket again, so check the new plan commit and confirm again),
   `lead_cap_reached` (the cap is full, so no Lead started, though a first release is still
   recorded and the message says so: press again once a Lead ends), `not_planned`,
   `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
@@ -1026,13 +1286,54 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
 Only a Bead of a task in the change's `tasks.md` gets a Lead; a Bead that merely carries the
 change's label waits as *not a task of the plan* (see [Security
 model](security-model.md#launching-leads-from-the-console)). A ready Bead whose earlier Lead has
-ended counts as free and gets a new Lead, and the dialog of a later wave says so. The dialog says when a newer plan reached
-`develop` since the last release, because confirming then releases the new plan. The cap
+ended counts as free and gets a new Lead, and the dialog of a later wave says so. The cap
 counts every live Lead session of the checkout, whoever launched it, and a Lead counts as live
 unless its backend proves it gone. A Lead started by hand at a terminal is counted but not held
 back. Pressing again
 never starts a second Lead for a Bead a live Lead holds, and two releases at the same moment
 cannot overrun the cap: the second answers `busy` and starts nothing.
+
+### Why the plan commit moved
+
+Every commit that touches the change directory gives the plan a new commit, and a Lead ticking its
+task in `tasks.md` is one. When the current plan commit differs from the released one, the
+**Release and progress** section and the release dialog say which of these it is, name the
+commit you would confirm and the next step:
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| *Progress update only* | Only the checkbox of task rows in `tasks.md` changed, and the ticked or unticked tasks are named. | Nothing in the plan's meaning changed; confirming records the new commit as the released plan. |
+| *The plan changed* | Anything else changed: task text, an estimate, an acceptance check, dependency text, the order of rows, another checklist, a spec, design or proposal, the execution notes, an added, deleted or renamed file, or a file mode. Up to 20 changed files are listed. | Read the changed plan on `develop` before you confirm; confirming releases the new plan. |
+| *The plan content is the same* | The new commit changed nothing in the change directory's files. | Confirming records the new commit. |
+| *What changed is not known* | The comparison could not be made, with the reason. | Treat it as a changed plan and read it before you confirm. |
+
+The comparison is information only. It covers the plan files and says nothing about the ready
+Beads, their dependencies, the Lead access or the routing: the dialog's other lines show those as
+they are now. The release itself still decides from the exact commit: the dialog sends the commit
+it showed, `nogg ticket release` refuses it with `plan_changed` when `develop` has moved on, even by
+one more tick, and a release records the current exact commit as before.
+
+`nogg api ticket <id>` carries the comparison as `plan.comparison`: its `status`
+(`first_release`, `identical`, `progress_only`, `changed` or `unavailable`), its `reason`, both full
+commits, the changed `paths` and the `ticked` and `unticked` task ids. It compares content, not
+Git object names: a versioned SHA-256 digest over the sorted relative paths, modes and
+length-prefixed contents of the whole change directory, with only the checkbox character of a task
+row that the task parser of the Roadmap reads unambiguously set aside. The reads are bounded (400
+files a side, 1 MiB a file, 8 MiB in all, 10 seconds) and use four Git processes per pair of
+trees, cached for one answer. It answers *unavailable* rather than guess:
+
+- `missing_object`: the released commit, or a file in it, is no longer in this repository's history
+  (for example after a history rewrite, a shallow clone or garbage collection), or the change
+  directory did not exist at that commit. Fetch the history, or read the plan and confirm again;
+  the next release records a commit that exists.
+- `release_commit_unknown`: the release record names no full commit.
+- `plan_commit_unknown`: the change is not on local `develop`.
+- `unsupported_entry`, `bad_path`: the change directory holds a symbolic link, a submodule or a
+  file name that cannot be compared safely.
+- `ambiguous_tasks`: `tasks.md` repeats a task id or is not UTF-8.
+- `limit`, `git_failed`: the change is too large, Git was too slow, or Git did not answer.
+
+An older Console server that sends no comparison reads as unavailable too.
 
 ## Results
 
@@ -1051,6 +1352,15 @@ per Bead of the change:
   ticket text and shown as text with its line breaks.
 - **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
   images.
+- **Checks**: what `nogg bead checks <bead>` says, with the same reasons (see
+  [Work context](work-context.md#checks)). Each `nogg test` stage reads *proven* (a recorded run
+  passed on the Bead's current worktree state, or on one that differs only in docs or Markdown),
+  *stale* (it passed, but a relevant file changed since; the reason names it), *failed*,
+  *missing* (no run) or *unknown*. Below it, the task's test scenarios as a checklist for the
+  reviewer (a passing stage proves its suites ran, not that each scenario has a test), the
+  **hand-off** (complete or not: committed, pushed, pull request, CI) and the **human decision**
+  (this ticket's verdict and the acceptance report's signature), shown apart and only read. A
+  Lead's note that the tests pass proves nothing here.
 
 A Lead launched by a release is asked in its kickoff to run `nogg evidence add --bead <its Bead>
 --summary-file <file>` before it signals `done`, and to add `--screenshot <file>` only when it
@@ -1070,6 +1380,92 @@ nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors
 `Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again. What this guards and what it
 does not is in [Security model](security-model.md#ticket-results-and-evidence).
 
+## Planner
+
+The Planner keeps private planning drafts: chats that are not yet a ticket. A draft creates no
+ticket, no Bead and no planning lock; it is a title, its times, a version and whether it is
+archived (the conversation itself arrives with the planner chat). Drafts belong to an **owner**, not
+to a login: a Console login says only that someone opened a login link, so it shows no draft of
+anyone.
+
+- **Enrol.** On `#/planner`, a device that is not enrolled offers **Enrol this device**. That makes a
+  new owner with an empty history and this device as its first device. It never adopts an existing
+  owner or history, so the first browser to log in cannot claim anybody's chats.
+- **Pair.** An enrolled device offers **Pair another device**: a code such as `7K2QD-M9XRB`, valid
+  once for five minutes. The other device, logged in, types it under **Pair with an enrolled
+  device** and from then on sees the same drafts. A newer code replaces the owner's earlier ones; a
+  used, expired or replaced code is refused, and five wrong codes in a minute from one address (20
+  from all) pause pairing for that minute.
+- **Revoke.** **Your devices** lists the owner's devices; **Revoke** ends one device's access at once
+  (its Console login stays). Revoking the device in hand also forgets its key.
+- **Drafts.** **New chat** starts a draft and opens it at `#/planner/<id>`, where it is renamed or
+  archived. The list searches titles, shows the newest change first and switches to archived drafts
+  (`#/planner?archived=1`), where **Restore** brings one back. Every change names the version it was
+  made on: when another device changed the draft first, the page says so and shows the newer one.
+
+Limits: 16 owners with an active device per project (an owner whose last device was revoked holds
+no slot), 8 active devices per owner, 500 drafts per owner, titles of at most 120 characters. One
+login enrols at most three owners an hour and may fail five pairing codes a minute; one owner makes
+at most ten pairing codes in ten minutes.
+
+### How it is kept
+
+Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
+`SameSite=Strict`, `Path=/api/v1/planner`, 400 days. The key is never shown or logged. It has no
+`Secure` attribute because the Console serves plain HTTP, where a browser would drop such a cookie.
+The key is bound to the project, not to the port: after the Console moves to another port, the
+cookie of the old port still works and is handed back under the new name. A browser that sends the
+keys of two different owners (another page on the same host can set a cookie for this one) is
+refused with `owner_ambiguous` rather than given either owner. The host keeps
+only its lookup name, the SHA-256 of the project id and the key, so a key opens nothing in another
+repository. The state is under `.nogging/state/console/planner/` of the canonical checkout:
+directories `0700`, files `0600`, written atomically and never through a link; a file that is a link,
+readable by others or of another user is refused, never repaired.
+
+| Path | Holds |
+| --- | --- |
+| `project.json` | the project id the state belongs to; state copied under another root is refused (`project_mismatch`) |
+| `owners/<owner>/owner.json` | the owner's devices: id, label, times, revocation |
+| `owners/<owner>/drafts/<id>.json` | one draft |
+| `devices/<lookup>.json` | which owner and device a key stands for |
+| `pairing/<lookup>.json` | an open pairing code: its owner, the device that made it, its expiry |
+| `audit.jsonl` | one line per enrolment, pairing code, pairing, refused code and revocation: the time, the act and short owner and device ids, never a key, a code, a label or a title |
+
+The project id is taken from the canonical root `nogg api version` names. Moving or renaming the
+checkout therefore changes the id: the planner answers `project_mismatch`, every owner key stops
+working and the drafts stay on disk untouched. Moving the checkout back restores access.
+
+Every file carries the state version `v`. A Console that finds a newer version shows
+*The planner state was written by a newer Console* and reads nothing (`state_too_new`), so a
+downgrade never misreads newer data.
+
+### Routes
+
+Every route needs the login. Every `POST` also needs an `Origin` of the Console, a JSON body and the
+session's `X-Nogg-Csrf` token; every route below `owner/devices` and `drafts` also needs the owner
+cookie, and takes the owner only from it. The shapes are in
+`schemas/console-api/v1/planner.schema.json`, with an example in each definition.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/planner/owner` | `{"enrolled": false}` or `{"enrolled": true, "device": "<id>"}` |
+| `POST /api/v1/planner/owner/enrol` `{"label"}` | `201`, sets the owner cookie; `409 already_enrolled` |
+| `POST /api/v1/planner/owner/pair-code` | `201 {"code", "expires_at", "ttl_s"}` |
+| `POST /api/v1/planner/owner/pair` `{"code", "label"}` | `201`, sets the owner cookie; `401 bad_code`, `429 too_many_attempts` |
+| `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
+| `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
+| `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
+| `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |
+| `GET /api/v1/planner/drafts/<id>` | `{"draft"}`; `404 unknown_draft` for another owner's draft |
+| `POST /api/v1/planner/drafts/<id>/rename` `{"title", "version"}` | `{"draft"}`; `409 stale_version` with the current `draft` |
+| `POST /api/v1/planner/drafts/<id>/archive` `{"archived", "version"}` | `{"draft"}`; `409 stale_version` |
+
+Without an owner cookie the owner and draft routes answer `403 owner_required`, with keys of two
+owners `409 owner_ambiguous`; a planner state that
+cannot be read safely answers `503` with `project_mismatch`, `state_too_new`, `state_unsafe` or
+`state_corrupt`. The code is `server/planner/` (`store.js`, `owner.js`, `drafts.js`),
+`server/routes/planner.js`, `web/planner-client.js` and `web/views/planner.js`.
+
 ## Security
 
 The Console is built for the day it can start agents, so its rules apply from the first
@@ -1079,6 +1475,10 @@ version, on loopback too.
   first: a signed cookie from a one-time login link (see Login). Without a valid cookie
   the answer is `401` and holds no session data. A process running as the operator's
   user can still read the secret or write a code file: Nogging uses no second user.
+- **A login is not an owner.** Private planning drafts also need an owner key, which a device gets
+  only by an explicit enrolment or a single-use pairing code from an enrolled device (Planner).
+  Rotating the login secret ends logins, not owner keys; revoking a device ends its owner key, not
+  its login.
 - **Two callers may open it.** A network bind, a login link, a rotation and the service are
   acts of the operator or the Orchestration Agent (Product Owner decision of 2026-12-10),
   decided in `nogg` from the session record proven by process ancestry, never from an
@@ -1106,7 +1506,8 @@ version, on loopback too.
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are
   accepted, plus `POST` on `/api/v1/login` with a JSON body and a matching `Origin`, plus
   `POST` on a named action `/api/v1/actions/<name>` with a JSON body, a matching `Origin`, a
-  logged-in session and the CSRF token (Actions); any other method or path is `405`. Request size, header count, concurrent connections and request
+  logged-in session and the CSRF token (Actions), plus `POST` on a planner route under
+  `/api/v1/planner/` with the same checks (Planner); any other method or path is `405`. Request size, header count, concurrent connections and request
   time are bounded.
 - **Responses carry a strict policy.** Every answer carries
   `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';

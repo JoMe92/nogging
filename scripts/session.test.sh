@@ -31,7 +31,8 @@ trap 'rm -f "$out"; rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
 
 # bd: `show <id> --json` returns a record for any id under $BD_KNOWN (space
-# separated); `dep list <id> --json` returns $BD_DEP_LIST_JSON (default `[]`,
+# separated), with the JSON members in $BD_SHOW_EXTRA (e.g. `,"assignee":"x"`)
+# appended; `dep list <id> --json` returns $BD_DEP_LIST_JSON (default `[]`,
 # i.e. no recorded dependency) for any id; every other call is logged to
 # $BD_MUTATION_LOG and fails.
 cat >"$work/bin/bd" <<'STUB'
@@ -40,7 +41,7 @@ set -euo pipefail
 if [[ "${1:-}" == "show" ]]; then
   id="${2:-}"
   for k in ${BD_KNOWN:-}; do
-    if [[ "$k" == "$id" ]]; then printf '[{"id":"%s","title":"stub bead"}]\n' "$id"; exit 0; fi
+    if [[ "$k" == "$id" ]]; then printf '[{"id":"%s","title":"stub bead"%s}]\n' "$id" "${BD_SHOW_EXTRA:-}"; exit 0; fi
   done
   echo '[]'; exit 1
 fi
@@ -412,6 +413,34 @@ PY
 [[ "$out2" == "claude --key ***REDACTED*** --go" ]] \
   && echo "ok   - secret: redact() replaces a secret-named env value in argv" \
   || { echo "FAIL - secret: redact() did not scrub ($out2)"; fail=1; }
+# Regression (SPEC-klaz): a known non-secret AUTH name, NOGG_SESSION_AUTHORITY,
+# keeps its value, so the word `restricted` survives in an excerpt or a signal,
+# while a real AUTH- or _KEY-named secret is still scrubbed.
+auth_out=$(python3 - "$repo_root/scripts/nogg" <<'PY'
+import os, sys
+from importlib.machinery import SourceFileLoader
+os.environ["NOGG_SESSION_AUTHORITY"] = "restricted"
+os.environ["GH_AUTH_TOKEN"] = "zzz-auth-token-value"
+os.environ["ZZZ_SERVICE_KEY"] = "zzz-service-key-value"
+m = SourceFileLoader("sf_klaz", sys.argv[1]).load_module()
+print(m.redact("signal: a restricted session"))
+print(m.redact("NOGG_SESSION_AUTHORITY=restricted codex -c shell_environment_policy.set.NOGG_SESSION_AUTHORITY=trusted"))
+print(m.redact("use zzz-auth-token-value and zzz-service-key-value"))
+print(m.redact("codex -c model_providers.x.auth_token=sk-abc --cd ."))
+PY
+)
+[[ "$(sed -n 1p <<<"$auth_out")" == "signal: a restricted session" ]] \
+  && echo "ok   - secret: NOGG_SESSION_AUTHORITY's value is not treated as a secret" \
+  || { echo "FAIL - secret: the authority word was redacted ($auth_out)"; fail=1; }
+[[ "$(sed -n 2p <<<"$auth_out")" == "NOGG_SESSION_AUTHORITY=restricted codex -c shell_environment_policy.set.NOGG_SESSION_AUTHORITY=trusted" ]] \
+  && echo "ok   - secret: an exempt NAME=value assignment is left intact" \
+  || { echo "FAIL - secret: an exempt assignment was redacted ($auth_out)"; fail=1; }
+[[ "$(sed -n 3p <<<"$auth_out")" == "use ***REDACTED*** and ***REDACTED***" ]] \
+  && echo "ok   - secret: AUTH- and _KEY-named env values are still scrubbed" \
+  || { echo "FAIL - secret: a real secret survived beside the exemption ($auth_out)"; fail=1; }
+[[ "$(sed -n 4p <<<"$auth_out")" == "codex -c model_providers.x.auth_token=***REDACTED*** --cd ." ]] \
+  && echo "ok   - secret: a secret-named assignment is still scrubbed beside the exemption" \
+  || { echo "FAIL - secret: auth_token assignment survived ($auth_out)"; fail=1; }
 unset NOGGING_ROOT ANTHROPIC_API_KEY GH_TOKEN
 
 # ===========================================================================
@@ -677,6 +706,8 @@ unset NOGGING_ROOT
 # pi stub: PATH-injected, logs its argv, never starts a real process.
 cat >"$work/bin/pi" <<'STUB'
 #!/usr/bin/env bash
+# The launch's Pi 1.4.0 check reads `pi --help` before any side effect.
+[[ "$*" == --help ]] && { echo "  --session-id <id>"; exit 0; }
 { printf 'pi'; for a in "$@"; do printf ' <%s>' "$a"; done; printf '\n'; } \
   >>"${PI_ARGV_LOG:?PI_ARGV_LOG unset}"
 STUB
@@ -686,9 +717,19 @@ root="$work/pi-full"; make_root "$root"
 export NOGGING_ROOT="$root"
 export TMUX_STUB_DIR="$work/pi-full-tmux"; mkdir -p "$TMUX_STUB_DIR"
 export BD_KNOWN="SPEC-pia"
+# Without the guard there is nothing to snapshot: the launch refuses before any
+# record, log or tmux session exists (pi-harness-parity Decision 13).
+if "$nogg" session launch --role lead --bead SPEC-pia --agent pi --full-access >"$out" 2>&1; then
+  echo "FAIL - pi-full: a launch without the guard was accepted"; fail=1
+fi
+check "pi-full: a missing guard refuses the launch, naming the guard extension" ".pi/extensions/nogging-guard.ts"
+[[ -z "$(ls -A "$root/.nogging/state/sessions" 2>/dev/null)" ]] && ! grep -qF "new-session" "$TMUX_STUB_DIR/calls.log" 2>/dev/null \
+  && echo "ok   - pi-full: the refusal leaves no record and no tmux session" \
+  || { echo "FAIL - pi-full: a refused launch left side effects"; fail=1; }
+mkdir -p "$root/.pi/extensions"
+cp "$here/../.pi/extensions/nogging-guard.ts" "$root/.pi/extensions/"
 "$nogg" session launch --role lead --bead SPEC-pia --agent pi --full-access >"$out" 2>&1 \
   || { echo "FAIL - pi-full: launch errored"; cat "$out"; fail=1; }
-check "pi-full: missing-floor warning names the guard extension" ".pi/extensions/nogging-guard.ts"
 name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
 rec="$root/.nogging/state/sessions/$name.json"
 [[ "$(record "$rec" agent)" == "pi" ]] \
@@ -710,6 +751,73 @@ check "pi-full: session list shows pi in the AGENT column" "  pi  "
 unset NOGGING_ROOT
 
 # ===========================================================================
+# Scenario: a Pi launch creates the session's owner-only inbox and passes its
+# path; only a lifecycle extension that declares the inbox protocol gets the
+# inbox path for kickoff (TASK-PIH-006)
+# ===========================================================================
+# The pi-full launch above ran without a lifecycle extension: an older payload.
+older_rec="$(ls "$work"/pi-full/.nogging/state/sessions/*.json | grep -v '\.settings\.json$')"
+[[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("pi_inbox"))' "$older_rec")" == "None" ]] \
+  && echo "ok   - pi-inbox: an older payload (no inbox protocol) records no pi_inbox" \
+  || { echo "FAIL - pi-inbox: pi_inbox recorded without a declaring lifecycle extension"; fail=1; }
+root="$work/pi-inbox"; make_root "$root"
+mkdir -p "$root/.pi/extensions"
+cp "$here/../.pi/extensions/nogging-guard.ts" "$here/../.pi/extensions/nogging-lifecycle.ts" "$root/.pi/extensions/"
+export NOGGING_ROOT="$root"
+export TMUX_STUB_DIR="$work/pi-inbox-tmux"; mkdir -p "$TMUX_STUB_DIR"
+export BD_KNOWN="SPEC-pic"
+"$nogg" session launch --role lead --bead SPEC-pic --agent pi --full-access >"$out" 2>&1 \
+  || { echo "FAIL - pi-inbox: launch errored"; cat "$out"; fail=1; }
+name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
+rec="$root/.nogging/state/sessions/$name.json"
+inbox="$root/.nogging/state/sessions/$name.pi-inbox"
+[[ "$(record "$rec" pi_inbox)" == "1" ]] \
+  && echo "ok   - pi-inbox: the record names the inbox protocol" \
+  || { echo "FAIL - pi-inbox: pi_inbox is $(record "$rec" pi_inbox)"; fail=1; }
+[[ -d $inbox && ! -L $inbox && "$(stat -c %a "$inbox")" == "700" ]] \
+  && echo "ok   - pi-inbox: the inbox exists owner-only beside the record" \
+  || { echo "FAIL - pi-inbox: inbox missing or not 0700"; ls -ld "$inbox"; fail=1; }
+cp "$TMUX_STUB_DIR/calls.log" "$out"
+check "pi-inbox: the session environment carries the inbox path" "NOGG_PI_INBOX=$inbox"
+"$nogg" session stop "$name" >/dev/null 2>&1 || true
+"$nogg" session cleanup "$name" >/dev/null 2>&1 || true
+[[ ! -e $inbox ]] \
+  && echo "ok   - pi-inbox: cleanup removes the retired session's inbox" \
+  || { echo "FAIL - pi-inbox: the inbox survived cleanup"; fail=1; }
+unset NOGGING_ROOT
+
+# ===========================================================================
+# Scenario: missing isolation is reported, not enforced — a restricted Pi Lead
+# launches, and its capabilities read isolation `no` enforced by `none`
+# (pi-primary-runtime TASK-PPR-001, design Decision 3)
+# ===========================================================================
+root="$work/pi-noiso"; make_root "$root"
+mkdir -p "$root/.pi/extensions"
+cp "$here/../.pi/extensions/nogging-guard.ts" "$root/.pi/extensions/"
+export NOGGING_ROOT="$root"
+export TMUX_STUB_DIR="$work/pi-noiso-tmux"; mkdir -p "$TMUX_STUB_DIR"
+export BD_KNOWN="SPEC-pid"
+"$nogg" session launch --role lead --bead SPEC-pid --agent pi >"$out" 2>&1 \
+  && echo "ok   - pi-noiso: a restricted Pi Lead launches without OS isolation" \
+  || { echo "FAIL - pi-noiso: the restricted launch was refused"; cat "$out"; fail=1; }
+name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
+[[ -n "$name" && "$(record "$root/.nogging/state/sessions/$name.json" profile)" == "restricted" ]] \
+  && echo "ok   - pi-noiso: the session record is the restricted profile's" \
+  || { echo "FAIL - pi-noiso: no restricted record ($name)"; fail=1; }
+"$nogg" session capabilities --agent pi --json >"$out" 2>&1
+python3 - "$out" <<'PY' && echo "ok   - pi-noiso: its capabilities read isolation no, enforced by none" \
+  || { echo "FAIL - pi-noiso: capabilities"; cat "$out"; fail=1; }
+import json, sys
+doc = json.load(open(sys.argv[1]))
+isolation = doc["capabilities"]["isolation"]
+assert doc["profile"] == "restricted" and doc["schema_version"] == 2, doc
+assert (isolation["answer"], isolation["enforced_by"]) == ("no", "none"), isolation
+PY
+"$nogg" session stop "$name" >/dev/null 2>&1 || true
+"$nogg" session cleanup "$name" >/dev/null 2>&1 || true
+unset NOGGING_ROOT
+
+# ===========================================================================
 # Scenario: the wrapper execs `pi` with the mapped flags, and never a flag
 # that would suppress or bypass the always-on guard extension
 # ===========================================================================
@@ -728,7 +836,9 @@ check "pi-wrap: forwards --provider"                           "<--provider> <an
 check "pi-wrap: forwards --model"                              "<--model> <claude-x>"
 check "pi-wrap: appends the prompt via --append-system-prompt" "<--append-system-prompt>"
 refute "pi-wrap: never passes --no-approve"     "no-approve"
-refute "pi-wrap: never passes --no-extensions"  "no-extensions"
+# Decision 13: discovered and configured extensions are off, and the guard still
+# loads, because explicit --extension paths load after --no-extensions.
+check "pi-wrap: loads only the listed extensions, the guard first" "<--approve> <--no-extensions> <--extension> <$work/pi-full/.pi/extensions/nogging-guard.ts>"
 
 # A missing lifecycle extension is a warning: observability never blocks a launch.
 : >"$PI_ARGV_LOG"
@@ -910,6 +1020,71 @@ export BD_DEP_LIST_JSON='[{"id":"SPEC-whatever","status":"open"}]'
   || { echo "FAIL - dal-unaffected: orchestrator launch should be unaffected"; cat "$out"; fail=1; }
 check "dal-unaffected: --role orchestrator is unaffected by dependency state" "launched nogg-orchestrator-"
 unset BD_DEP_LIST_JSON NOGGING_ROOT
+
+# ===========================================================================
+# Scenario: one live writer per Bead on a host (agent-work-context Decision 8).
+# A second Lead is refused while the first lives, before any record or backend
+# session; a stopped holder does not block; a whole-change kickoff holds its
+# change's other Beads; with multi_machine on, an assignee shaped like a session
+# name with no record here is refused.
+# ===========================================================================
+lead_records() { ls "$1/.nogging/state/sessions" 2>/dev/null | grep '^sf-lead-.*\.json$' | grep -v '\.settings\.json$' || true; }
+root="$work/one-writer"; make_root "$root"
+export NOGGING_ROOT="$root"
+export TMUX_STUB_DIR="$work/one-writer-tmux"; mkdir -p "$TMUX_STUB_DIR"
+export BD_KNOWN="SPEC-ow1 SPEC-ow2 SPEC-ow3"
+"$nogg" session launch --role lead --bead SPEC-ow1 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: the first Lead should launch"; cat "$out"; fail=1; }
+first="$(lead_records "$root" | sed 's/\.json$//')"
+before_calls="$(grep -c '^new-session ' "$TMUX_STUB_DIR/calls.log")"
+"$nogg" session launch --role lead --bead SPEC-ow1 >"$out" 2>&1 \
+  && { echo "FAIL - one-writer: a second Lead should be refused"; fail=1; } \
+  || echo "ok   - one-writer: a second Lead is refused while the first lives"
+check "one-writer: the refusal names the live holder" "session $first holds it"
+check "one-writer: the refusal names session stop" "scripts/nogg session stop $first"
+[[ "$(lead_records "$root" | wc -l)" -eq 1 ]] \
+  && echo "ok   - one-writer: no second record was created" \
+  || { echo "FAIL - one-writer: a second record exists"; lead_records "$root"; fail=1; }
+[[ "$(grep -c '^new-session ' "$TMUX_STUB_DIR/calls.log")" -eq "$before_calls" ]] \
+  && echo "ok   - one-writer: no backend session was created" \
+  || { echo "FAIL - one-writer: new-session was called"; fail=1; }
+"$nogg" session launch --role specialist:backend-engineer --bead SPEC-ow1 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: a specialist under the live Lead should launch"; cat "$out"; fail=1; }
+check "one-writer: a specialist for the held Bead is not a second Lead" "launched sf-spec-backend-engineer-spec-ow1-"
+"$nogg" session stop "$first" >/dev/null 2>&1 || { echo "FAIL - one-writer: stop failed"; fail=1; }
+"$nogg" session launch --role lead --bead SPEC-ow1 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: a stopped holder should not block"; cat "$out"; fail=1; }
+check "one-writer: a stopped holder does not block" "launched sf-lead-spec-ow1-"
+second="$(grep -o 'launched sf-lead-spec-ow1-[^ ]*' "$out" | head -1 | sed 's/^launched //')"
+python3 -c '
+import json, sys
+path = sys.argv[1]
+record = json.load(open(path))
+record["authorized_change"] = "demo-change"
+json.dump(record, open(path, "w"))
+' "$root/.nogging/state/sessions/$second.json"
+export BD_SHOW_EXTRA=',"labels":["openspec:change:demo-change","openspec:task:TASK-OW-002"]'
+"$nogg" session launch --role lead --bead SPEC-ow2 >"$out" 2>&1 \
+  && { echo "FAIL - one-writer: a Bead of a change held by a whole-change Lead should be refused"; fail=1; } \
+  || echo "ok   - one-writer: a whole-change Lead holds its change's other Beads"
+check "one-writer: the change holder is named" "session $second holds it"
+unset BD_SHOW_EXTRA
+"$nogg" session stop "$second" >/dev/null 2>&1 || true
+python3 -c '
+import json, sys
+cfg = json.load(open(sys.argv[1])); cfg["multi_machine"] = True
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+' "$root/.nogging/config.json"
+export BD_SHOW_EXTRA=',"assignee":"sf-lead-spec-ow3-20261212t010101-abcd"'
+"$nogg" session launch --role lead --bead SPEC-ow3 >"$out" 2>&1 \
+  && { echo "FAIL - one-writer: an assignee session unknown here should be refused under multi_machine"; fail=1; } \
+  || echo "ok   - one-writer: multi_machine refuses a Bead held by a session unknown on this host"
+check "one-writer: the assignee is named" "assigned to session sf-lead-spec-ow3-20261212t010101-abcd"
+export BD_SHOW_EXTRA=',"assignee":"Nogging Lead"'
+"$nogg" session launch --role lead --bead SPEC-ow3 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: a person as assignee should not block"; cat "$out"; fail=1; }
+check "one-writer: an assignee that is no session name does not block" "launched sf-lead-spec-ow3-"
+unset BD_SHOW_EXTRA NOGGING_ROOT
 
 # ===========================================================================
 # Scenario: doctor flags a running Lead session whose Bead became blocked

@@ -9,6 +9,295 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-12
+
+### Added
+
+- The Console is a product workspace with one shell. Its seven parent sections sit in a rail on a
+  wide screen, a drawer on a tablet and a bottom bar on a phone, each page knows its parent
+  section, and Back returns to where you came from. Overview shows the decisions that wait, the
+  running work, the next work and the results; a ticket's page has "Where this stands" with the
+  owner's stage, a timeline, the next step and a reason for every step that is not available, and
+  the Board shows the owner stage, a routine mark and a technical task filter. Agents and Session
+  separate what an agent does from display controls, and Usage and Settings explain why a request
+  is unavailable and preview it first. The Roadmap shares a change selection with the Graph,
+  explains the order of work and opens the Graph on the selected change with a text alternative.
+  `docs/console.md` describes the sections and the responsive navigation, and
+  `docs/console-design-system.md` the v2 roles, density tokens and freshness and priority rows.
+  (SPEC-p8wi, SPEC-g9jc, SPEC-eguz, SPEC-ijik, SPEC-ongl, SPEC-ky40)
+- The Console has a Queue (`#/queue`), and `nogg ticket queue --adopt <version>` and `--move
+  <change> --top|--before|--after` order what runs next. The page shows one next-step sentence, the
+  revision preview with a confirmed adoption, a read-only preview of what nogg would select and the
+  running, eligible, waiting and unreleased groups; eligible work moves among its step's peers by
+  drag, by the Move menu or by Alt and the arrow keys, and waiting work says why. The command runs
+  behind the ticket gate and the roadmap write lock, writes only the plan record's `nogg_queue`
+  (never a ticket rank), and refuses a stale queue version, a changed roadmap and an ineligible
+  change without writing. `nogg api roadmap` carries a `queue` section. (SPEC-a60j)
+- The Console has a Planner with private drafts. An owner is enrolled explicitly, another device
+  joins with a single-use pairing code valid five minutes, a login no longer stands for a person,
+  and a revoked device is refused at once. Drafts are owner-scoped and versioned under the Console
+  state directory (private directories and files, a project binding that refuses state copied
+  under another root), with search, New chat, archive and restore. The routes sit behind the
+  login, CSRF and an HttpOnly owner cookie, and an owner key survives a port move.
+  `docs/console.md` has the Planner section and `schemas/console-api/v1/planner.schema.json` the
+  contract. (SPEC-z4x3)
+- Settings shows which page, service and CLI are running: the Console serves a build digest and a
+  signed-in `/api/v1/build` diagnosis, and `docs/console.md` explains how to recover from a
+  mismatch. (SPEC-n79v)
+- A task's progress counts exact change and task Bead pairs, and the Roadmap and a ticket's plan
+  list unresolved, reopened and pending-tick tasks. `nogg api ticket` carries a `plan.comparison`
+  that compares the released and current plan trees for content, so the release dialog explains a
+  plan commit that moved since the release and shows a progress-only commit as that; a tick after
+  the dialog was read still needs a new confirmation. (SPEC-4bb5, SPEC-ew0d)
+- `nogg doctor` notes a likely slow test temporary directory under WSL, detected from mount
+  metadata. (SPEC-h73i)
+- `recover`, `doctor` and `worktree implement` name the slow phase they are in (tracker, Git,
+  session or fetch) on stderr before it blocks, rate limited and silent for pipes and quiet runs.
+  (SPEC-wd1s)
+- Heavy tests read a host-local capacity file, `.nogging/state/testing/host-capacity.json` of the
+  canonical checkout, with `max_parallel_heavy` and `slot_wait_seconds` validated against the
+  tracked bounds; `doctor`, the `nogg test` stages, the nightly run and `run-quiet` use it.
+  (SPEC-jjmn)
+- The Console answers one current worker question from the Inbox: a blocked Lead's report offers its listed options or a free answer, a confirmation names the worker, launch, task, question and quoted answer, and nogg checks them again just before the existing verified send, so a replacement worker or a changed question receives nothing. The receipt shows queued, received, unknown and resolved separately and an unknown answer is never resent. Planners, dialogs and agents without a verified transport stay read-only. New: `nogg api question <session>`, `nogg ticket answer` and the `ticket.answer` action.
+- The Console has an Inbox (`#/inbox`) that groups what waits for the owner by decision, review, operational problem and watch, with age, risk, impact, a recommendation, the work affected and one safe next step. A deferred report only hides in this browser, a report that leaves the list stays in a history as resolved, superseded or later activity, a stale or unreadable source resolves nothing, and `#/inbox/<kind>/<ref>` opens one report on a phone. `nogg api attention` items carry the matching fields.
+- Operators can see and install both orchestrator runtimes: `orchestrator status` (and its new
+  versioned `--json`, `schemas/orchestrator-status/v1`), `session list`, `doctor` and `recover` show
+  the selection, its exact-trust preflight, the authority and retained floor of the live record, the
+  conversation and Happier IDs, readiness and whether exact resume is verified for that selection
+  (not yet for an established Codex/happier conversation). Usage is source-attributed or reported
+  unknown, never zero. The package ships the Codex entry point `.codex/prompts/orchestrate.md` beside
+  the Codex profile and the shared persona; update and remove keep a saved selection, its checkpoints
+  and a stopped service and start nothing. `docs/using-with-codex.md` covers explicit trust setup,
+  a denied action escalated to the operator, and recovery.
+- A reversible Pi-first routing preset previews conditional or Bead-specific decisions and prefers Pi, then Codex and Claude, for Lead and specialist launches without changing the shipped default.
+- `doctor` checks Pi's prerequisites when `pi` is on `PATH`, as NOTEs that never change its exit
+  status: a Pi older than 1.4.0, a Node that runs `pi` older than 22.19.0, a missing lifecycle,
+  context or specialists extension, a project with no Pi trust decision (naming `/trust` and
+  `--approve`) or one marked untrusted, the personal and project extensions and packages that a
+  supervised session skips, and such an extension that requests automatic continuation beside
+  Nogging's lifecycle extension. It also states that Pi has no OS isolation under any profile.
+- A new docs page, [agent capabilities by runtime](docs/agent-capabilities.md), shows what Claude
+  Code, Codex, Pi and Antigravity each enforce and with which mechanism, including OS isolation
+  and the model providers each can reach. It is linked from the compatibility page, the docs index
+  and the guides.
+- A Pi Lead runs the six specialists in process, like Claude's Task tool: the new
+  `.pi/extensions/nogging-specialists.ts`, loaded by every supervised Pi launch, gives it a
+  `specialist` tool. The tool runs one of the six stock `.claude/agents/<type>.md` entries, read
+  from a read-only copy in the launch snapshot, as a child Pi in JSON print mode. The child has no
+  session, no MCP, only the guard and the entry's mapped tools, and the Lead's provider, model and
+  thinking level. At most two run at once and at most one of them writes; a read-only Lead offers
+  only the reviewers. Each child has a wall time (`pi_specialists.timeout_seconds`, default 1800)
+  and is killed on abort and on shutdown or `/reload`. It returns at most 64 KiB, between nonce
+  markers as untrusted data, with its usage and the commit and worktree state hash it started from.
+  The guard keeps every Pi specialist out of commits and Beads changes. That includes inline code,
+  a script the specialist could have written, another agent runtime, a trap or a program that
+  runs commands out of its sight, an option that runs a command (sed `e`, tar checkpoint actions,
+  `sort --compress-program`, `ssh`, `rsync -e`, `man -P`), environment changes such as `BASH_ENV`,
+  `LD_PRELOAD` or `PATH` (also through `read`, `printf -v` and `mapfile`), `git config` writes,
+  and writes to `.git/`, `.beads/`, the Git configuration or the launch snapshot, links resolved.
+  Below the guard, a read-only layer from the launch snapshot puts git, bd, dolt and mysql shims
+  first on the specialist's `PATH`. It also pins `core.hooksPath` to a hook that refuses commits,
+  ref changes and HEAD changes in the Lead's repository, even with `--no-verify`, and the tool
+  refuses every child once the guard or the layer changes. `docs/pi-extensions.md` lists what
+  remains without an OS sandbox. An
+  out-of-process Pi specialist session gets its roster text in its launch prompt, and `session
+  capabilities --agent pi` reports the specialists. (SPEC-hplr)
+- `nogg bead context <id>` prints a Bead's task brief for any runtime, read-only: the Bead and
+  its holding session, the mapped task line, the design Decisions and requirements it cites as
+  excerpts with path and line range, the non-goals, the dependencies and whether their commits
+  are on `develop`, discoveries, the hard rules and matching `.claude/rules/` files, the newest
+  progress and hand-off, the newest `nogg test` runs and the next step, each section naming its
+  source. It is capped at 16 KiB (`--section <name> --full` reloads a cut section), `--json`
+  carries `schema_version: 1`, and it says "no task mapping", "the plan changed after this Bead
+  was created" and "Beads unreachable" (exit 3, the OpenSpec sections still printed). See
+  `docs/work-context.md`. (SPEC-kkkc)
+- `nogg bead progress <id> "<text>"` and `nogg bead discovery <id> [--blocking] "<prose>"` write a
+  Bead's progress note and discoveries through one validated path: inside a supervised session
+  only its own Bead (the refusal names it), never from a planning, loop, specialist or read-only
+  session, prose only (no JSON, not mostly `key: value` or `key=value` lines), at most 4 KiB, a
+  discovery of at least 40 characters, from the Bead's worktree or the main checkout, and `bd`
+  called with an argument list. A supervised Pi session gets them as tools: the new
+  `.pi/extensions/nogging-beads.ts` offers `bead_context`, `bead_progress` and `bead_discovery`
+  by role (a Lead all three for its Bead, a planner `bead_context` for any Bead, other roles
+  `bead_context` for their own), and the guard lets them run. AGENTS.md hard rules 4 and 5 name
+  the commands as the preferred form; raw `bd update` stays valid. (SPEC-z2ku)
+- A session with a Bead gets its task brief by itself, at start, at resume and after compaction,
+  on Claude Code, Codex and Pi alike. Claude's and Codex's `SessionStart` hooks (sources
+  `startup`, `resume` and `compact`) run the new `nogg bead context --hook claude|codex`, and Pi's
+  context extension adds `--hook pi`'s text to its replaceable `bd prime` message. All three
+  carry the same text, cut at 9 KiB. A session without a Bead gets nothing, and a failure is one
+  line with exit 0. `--section` can now be repeated. A Pi specialist child gets sections 1 to 4
+  of its Lead's brief (the Bead, the task, the requirements and the non-goals) at the end of its
+  appended prompt, from the launching checkout's `nogg`, bounded to 10 s. In a hook brief the
+  lines from Bead notes (discoveries, progress, a next step from a note) arrive quoted as data
+  between markers with a fresh nonce, under a line saying that no orchestrator, Product Owner or
+  operator authority speaks through them. See `docs/work-context.md` *The brief arrives by
+  itself*. (SPEC-40tn)
+- `nogg bead checks <id> [--json]` says which `nogg test` stages a recorded run proves on the
+  Bead's current worktree state: `proven` (also after a docs-only change), `stale` naming the
+  relevant changed files, `failed`, `missing` or `unknown`, with the task's `Tests:` scenarios as
+  a checklist; the hand-off (committed, pushed, pull request, CI; "committed, not pushed" is
+  complete for a restricted session) and the human decision apart and read only; the time since
+  the claim, the Bead's tokens and "repeated failure". A note never proves a stage. Each
+  `nogg test` run record now holds the worktree `state` it tested (head, diff hash, untracked
+  hash; at most 2 s, else `unknown`). The brief's section 9 carries the summary, and `nogg api
+  ticket` and the Console ticket's results show the same view. See `docs/work-context.md`.
+  (SPEC-4aca)
+- A Bead has one live writer per host: `session launch --role lead --bead <id>` refuses, before
+  any record or backend session, while another Lead record holds the Bead (launched for it, or a
+  whole-change kickoff that has not signalled `done`) in an active state and its backend session
+  is live or of unknown liveness, naming the holder and `session stop <name>`. A stopped or failed
+  holder does not block; a specialist for the Bead is not a second Lead. With `multi_machine` on,
+  a Bead assigned to a session name this host has no record of is refused too, naming the
+  assignee. See `docs/failure-recovery.md`. (SPEC-4cjy)
+- `nogg bead handoff <id> [--next "<text>"]` lets a Bead move between runtimes without moving a
+  transcript: the holding Lead (proven by process ancestry) or the operator appends a prose note
+  headed `handoff:` with the owner, the Git reference, the open criteria from the check view, the
+  evidence, the failed attempts and the next step, and the next Lead's brief shows it. `nogg bead
+  checks` flags a commit carrying the Bead's token on another branch after the newest hand-off as
+  a "late commit from an earlier holder". See `docs/work-context.md`. (SPEC-4cjy)
+- A Pi session starts with the same project context as Claude and Codex: the new
+  `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
+  `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
+  prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
+  result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
+- `nogg token-usage` now counts supervised Pi sessions like Claude and Codex, exactly from the
+  session's own file: every billed entry once (assistant messages, `usage` entries such as cache
+  warming, compactions, branch summaries and abandoned branches), a fork without its parent's
+  entries, and a Pi Lead's in-process specialist runs as usage of the Lead's session and Bead. A Pi
+  record without a session ID is reported unsupported, never guessed. See `docs/token-usage.md`
+  *The Pi source*. (SPEC-85g5)
+- A supervised Pi session can be resumed exactly: a cold launch starts Pi with `--session-id`
+  and records `pi_session_id`, and `session launch --agent pi --resume <uuid>` reopens only that
+  session's verified file with the cold launch's authority and recorded model, sending no
+  message. A missing, empty, duplicate, foreign or concurrently owned session, and a Pi older
+  than 1.4.0, are refused before any side effect; a resumed session that opens another session
+  is stopped before input. (SPEC-3u1z)
+- A trusted Pi session can read web pages: the opt-in `.pi/nogging/extensions/web-fetch/`
+  extension registers `web_fetch {url, max_chars?}` only when the session is trusted, writable
+  and not a loop. It fetches `http`/`https` on ports 80, 443, 8080 and 8443 only, never follows a
+  redirect from `https` to `http`, refuses loopback, private, link-local, CGNAT,
+  unique-local, multicast, unspecified and cloud-metadata addresses on every hop (at most five
+  redirects), connects to the address it checked, stops at 20 s or 2 MiB, reduces HTML to text
+  without `hidden` elements,
+  refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
+  without control, bidi or zero-width characters, between untrusted-content markers that carry a
+  random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
+- `nogg session capabilities --json` carries `schema_version: 2`: every answer names the control
+  that enforces it (`enforced_by`: `profile`, `sandbox`, `guard`, `launch` or `none`), a new
+  `isolation` answer reads `yes` only behind Codex's sandbox and `no` for Claude Code and Pi, and
+  `effective_authority` gives the profile, read-only, the command floor and the `openspec/` fence;
+  every earlier key stays. The new `nogg api capabilities` serves the same answer for every agent,
+  and the Console's Agents page ends with "What each agent may do". Missing isolation is reported,
+  never enforced. See `docs/agent-capabilities.md`. (SPEC-yt8v)
+- A Pi session can run Claude and GPT models, or any provider Pi supports: each Pi tier of the
+  model-selection table gains `anthropic` and `openai-codex` rows beside its `zai` default, and
+  `tier_overrides.<tier>.pi.providers` orders them while `.rows.<provider>` adds or replaces a
+  row. With two or more providers a `--tier` launch, or a routed Pi entry, takes the first one
+  `pi auth check` reports ready (10 s, never asking for the credential), records it with its
+  source and every skipped provider with its state, and refuses before any side effect when
+  none is ready; `--model <provider>/<model>` sets both and skips the check. Without an order
+  nothing changes. `nogg models --agent pi` names the provider in effect, the `nogg api` models
+  answer carries the rows and the order, a routed Pi entry may name `provider`, and `doctor`
+  notes a provider whose credential is not ready, never showing it (`PI_NOGG_AUTH_CHECK=0` turns
+  that check off). This repository orders `complex` as Anthropic then Z.ai and `standard` as
+  OpenAI Codex then Z.ai, so it keeps running on Z.ai until a credential is registered.
+  (SPEC-mxjz)
+
+### Changed
+
+- The public guide is routed and drawn again: the README, the docs and the Pages home point at four
+  rebuilt diagrams (quick start, daily workflow, communication model and tool map), owners,
+  operators, newcomers and contributors are sent to one reviewable first change that follows
+  failure recovery and boundaries, and the public guide's release claims are recorded. Release
+  copy, a demo script, an asset list, a rollback checklist and GitHub profile and social card
+  proposals are drafted for the maintainers. (SPEC-dxo4, SPEC-2hhu, SPEC-rse4, SPEC-qvgc)
+- `task-done` binds the tick to the assigned Bead, and a Lead commits the staged tick unchanged
+  with its last work: the tick path runs its Git calls without hooks, fsmonitor or inherited `GIT_*`
+  variables, only the generated checkbox is staged and verified, and a refusal names its reason.
+  AGENTS.md, the agent blocks, the operating model and the Pi guidance say so. (SPEC-67nk)
+- Planned, not yet built: the Console Dashboard page replaces `nogg dashboard`; nothing in this
+  release runs it.
+- Planned, not yet built: `docs-site-cache-hardening` moves the docs site build's gem and toolchain
+  caches out of fixed `/tmp` paths into the user's cache directory, refuses an unsafe cache
+  directory before any container starts and pins the Ruby image by digest; nothing in this release
+  runs it.
+- A Codex lead, planning or specialist launch under a host-access profile (`sandbox =
+  "danger-full-access"`) is now refused before any side effect, and `session capabilities` answers
+  `no` for it, enforced by `launch`: only `--role orchestrator` receives Codex host access, through
+  the new `orchestrator.codex.toml`, with its command floor verified and retained (`HOST-ACCESS
+  (command floor retained)`). Pick `trusted` or `restricted` for an ordinary Codex session.
+- This repository's Pi tiers run OpenAI models through the `openai-codex` sign-in: `routine`
+  and `standard` order `openai-codex`, `anthropic`, `zai` with GPT-6.1 Terra (`low`, `medium`),
+  and `complex` orders `anthropic`, `openai-codex`, `zai` with GPT-6.2 Sol (`low`) behind Claude.
+  The `openai` API provider is in no order. The `anthropic` and `zai` rows keep their values.
+  GPT-6.3 Astra is in no tier and runs only on an explicit `--tier complex --model
+  openai-codex/gpt-6.3-astra` (`docs/model-selection.md`). (SPEC-6kg4)
+- Pi now takes part in tier selection like Claude and Codex, where `--tier` and `--effort`
+  used to refuse it. The model-selection table has a Pi entry per tier (`zai` with GLM 5.3 Flash
+  at `low` and `medium`, GLM 5.3 at `high`; `table_version` 2026-12-12), and `session launch
+  --agent pi --tier <tier>` forwards its provider, model and thinking level. `--effort` on Pi and a `.pi.toml` `thinking` key set Pi's thinking level
+  (`off` to `max`); `tier_overrides`, routing entries, `nogg models --agent pi` and the Console
+  models row accept Pi. An installed table without Pi entries stays valid; merge them from
+  `templates/model-selection.json`. The wrapper's new `pi-thinking` capability is required.
+  (SPEC-ysoa)
+- A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
+  extension takes it once and acknowledges it, so `session kickoff`, `send` and `nudge --message`
+  report `delivered (started)` or `delivered (queued)` and never type into Pi's pane on that path.
+  Kickoff first waits until Pi writes its readiness marker. A message Pi never takes is withdrawn
+  and reported `unverified`; one it took without acknowledging is never sent again, even across a
+  crash. Without the marker (an older payload), the pane path runs as before and says
+  `unverified`. See `docs/using-with-pi.md` *Delivery*. (SPEC-i1l2)
+- A restricted Pi Lead no longer pushes: the Pi guard now denies what Claude's restricted profile
+  denies (`git push`, `gh`, remote Git and Dolt sync, `git config`, `chmod -R`, `curl`, `wget`) and
+  MCP tools, keyed by the authority the launch exports, and a supervised session without one is
+  treated as restricted. A supervised Pi no longer loads personal extensions or packages: it starts
+  with `--no-extensions` and only Nogging's guard, lifecycle and context extensions from a hashed
+  launch snapshot, the enabled `pi_extensions` and, on herdr, herdr's Pi integration. Restricted and
+  read-only sessions get `--no-mcp` (read-only and restricted loop runs also only the read tools),
+  a trusted one keeps MCP, a flag Pi cannot honour refuses the launch, and `session capabilities`
+  and the launch notice follow the authority and state that Pi runs without OS isolation, by
+  decision. (SPEC-6dy1)
+
+### Fixed
+
+- A Lead whose rebased branch was pushed under a second name (`git push -u origin HEAD:<branch>-v2`)
+  is no longer nudged again and again for unpushed work. A configured remote feature branch at
+  exactly HEAD proves the push, and a replacement pull request counts as delivery only when it is
+  the one the latest explicit `done` names, in this repository, based on `develop`, with the full
+  head SHA and this Bead only, open or merged; an acknowledgement covers only its own pull request.
+  `docs/failure-recovery.md` says how to compare HEAD, the stale same-name ref and the upstream.
+  (SPEC-os44)
+- Session wake and dispatch keep what a Lead said: an explicit `done` without a pull request is
+  reported and kept until delivery or an answer, an explicit blocker survives a restarted rule clock
+  until its session answers it, a cleared item is explained from verified delivery evidence, and
+  each fixed reason is audited. (SPEC-zbib, SPEC-has0, SPEC-uax2, SPEC-aptu)
+- A Claude usage-limit screen is resumed once after its reset, never early and never after the
+  session went on: one durable resume marker per limit is shared by dispatch and
+  resume-when-ready, and the reset is anchored to the hook event or the first sighting of the
+  screen. (SPEC-k3kx, SPEC-niec)
+- `worktree implement` retires an abandoned allocation reservation without touching any work, and
+  `docs/failure-recovery.md` covers a failed or interrupted allocation. (SPEC-nr7j)
+- A hostless multi-machine loop rule is validated as a whole before any `loop add` write and can be
+  repaired by `loop remove`. (SPEC-a7f0)
+- A dispatch observation that found no checks now says it reported no checks and not a pass.
+  (SPEC-xvob)
+- The package ships the startup progress module, so `doctor` runs in an installed repository.
+  (SPEC-wd1s)
+- A supervised Pi session launched with the `openspec/` fence can be kicked off again.
+  `session kickoff` used to wait 120 s and refuse, because Pi's readiness marker named a process
+  in the fence's own PID namespace, which was judged stale. Nogging now finds that process under
+  its host process ID and checks it like any other. A marker whose process is gone stays stale.
+  The same check now lets a fenced Pi prove which session it opened, and a resume sees a live
+  fenced Pi that already holds the session.
+- The docs no longer name Pi 0.85.0 as the validated version (it is 1.4.0), no longer say a Pi
+  session's turn state is read from the pane, and `AGENTS.md` no longer calls Pi's `restricted`
+  level floor-only.
+- The Pi `glm-usage` footer shows the real Z.ai quota again: current plans answer with
+  `CREDIT_LIMIT` windows, whose 5-hour window has no reset time, and the footer said
+  `GLM usage unavailable (malformed)`. It now reads both windows (`5h 63% free | week …`); the
+  shared snapshot leaves the undated window out for `nogg usage`. (SPEC-85g5, discovery SPEC-ykda)
+
 ## [3.10.1] - 2026-12-12
 
 ### Changed

@@ -12,7 +12,7 @@
 // and ends the stream when the verdict is no longer `ok`: that is how a rotation closes
 // streams that are already open.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createSecretSource, readOrCreateSecret } from './secret.js';
+import { createSecretSource, readOrCreateSecret, secretPath } from './secret.js';
 import { createFailureLimiter, redeemLoginCode } from './login-codes.js';
 
 export const COOKIE_PREFIX = 'nogg-console-';
@@ -110,8 +110,9 @@ function portOf(req) {
  * @param {string} options.stateDir the `console_state_dir` that `nogg api version` reported
  * @param {() => number} [options.now] milliseconds; tests inject a clock
  * @param {ReturnType<typeof createFailureLimiter>} [options.limiter]
+ * @param {(message: string) => void} [options.logError] operator diagnostic sink
  */
-export function createAuth({ stateDir, now = Date.now, limiter = createFailureLimiter({ now }) }) {
+export function createAuth({ stateDir, now = Date.now, limiter = createFailureLimiter({ now }), logError = console.error }) {
   readOrCreateSecret(stateDir);
   const secrets = createSecretSource(stateDir);
 
@@ -146,7 +147,10 @@ export function createAuth({ stateDir, now = Date.now, limiter = createFailureLi
     const secret = secrets.current();
     const port = portOf(req);
     if (!secret || !port) {
-      return { ok: false, status: 503, code: 'login_unavailable', message: 'the Console secret is missing or unsafe' };
+      logError(!secret
+        ? `nogg console: login unavailable: the Console secret at ${secretPath(stateDir)} is missing or unsafe; check its ownership, permissions and contents`
+        : 'nogg console: login unavailable: the request has no local port');
+      return { ok: false, status: 503, code: 'login_unavailable', message: 'login is temporarily unavailable' };
     }
     if (!redeemLoginCode(stateDir, code, { now })) {
       limiter.fail(who);

@@ -88,6 +88,71 @@ export function releaseOffer(ticket, liveState = null) {
   return null;
 }
 
+// Why the plan comparison is unavailable (workspace-delivery-trust Decision 2), by the stable
+// reason codes of scripts/lib/console_ticket_compare.py, plus `not_reported` for an older server.
+const UNAVAILABLE = Object.freeze({
+  release_commit_unknown: 'the release record names no full commit',
+  plan_commit_unknown: 'the current plan commit on develop is not known',
+  missing_object: 'the released commit, or a file of it, is no longer in this repository\'s history',
+  unsupported_entry: 'the change holds a symbolic link or a submodule, which is not compared',
+  bad_path: 'a file name in the change cannot be compared safely',
+  ambiguous_tasks: 'tasks.md does not parse cleanly (it repeats a task id or is not UTF-8)',
+  limit: 'the change is too large, or Git too slow, to compare within the limits',
+  git_failed: 'Git did not answer as expected',
+  not_reported: 'this Console server sent no comparison (an older version)',
+});
+/** What the comparison never covers: shown with every comparison of a changed commit. */
+export const COMPARISON_LIMIT = 'This compares the plan files only. It does not say whether the ready Beads, their '
+  + 'dependencies, the Lead access or the routing changed: the lines below show those as they are now.';
+const COMMIT = /^[0-9a-f]{7,64}$/;
+const TASK = /^TASK-[A-Z0-9]+-\d+$/;
+const short = (value) => plainText(String(value), 64).slice(0, 12);
+const listed = (items, pattern, limit) => asArray(items).filter((item) => typeof item === 'string' && (!pattern || pattern.test(item)))
+  .slice(0, limit).map((item) => plainText(item, 300));
+
+/**
+ * What changed between the released plan and the current plan commit, in plain words: null when
+ * there was no release yet or both name the same commit. `status` is the answer's status
+ * (`identical`, `progress_only`, `changed` or `unavailable`); an older answer without a
+ * comparison reads as unavailable. `headline` says what changed, `next` what to do; neither
+ * grants anything, and `nogg ticket release` still refuses a stale commit with `plan_changed`.
+ */
+export function planComparison(ticket) {
+  const plan = asObject(ticket?.plan);
+  const current = typeof plan.plan_commit === 'string' && COMMIT.test(plan.plan_commit) ? plan.plan_commit : null;
+  const released = asObject(plan.release).plan_commit;
+  if (plan.release == null || ticket?.stage === RELEASE_STAGE) return null;
+  const known = typeof released === 'string' && COMMIT.test(released);
+  if (known && current !== null && current.startsWith(released)) return null;
+  const raw = asObject(plan.comparison);
+  const status = ['identical', 'progress_only', 'changed', 'unavailable'].includes(raw.status) ? raw.status : 'unavailable';
+  const reason = status === 'unavailable' ? (Object.hasOwn(UNAVAILABLE, raw.reason) ? raw.reason
+    : raw.status === undefined ? 'not_reported' : null) : null;
+  const since = known ? `since it was released at ${short(released)}` : 'since it was released';
+  const now = current ? short(current) : 'the current commit';
+  const paths = listed(raw.paths, null, 20);
+  const more = raw.paths_truncated === true ? ' and more' : '';
+  const ticked = listed(raw.ticked, TASK, 50);
+  const unticked = listed(raw.unticked, TASK, 50);
+  const marks = [ticked.length ? `ticked ${ticked.join(', ')}` : null, unticked.length ? `unticked ${unticked.join(', ')}` : null]
+    .filter(Boolean).join('; ');
+  switch (status) {
+    case 'identical':
+      return { status, headline: `The plan content is the same ${since}: commit ${now} changed nothing in the plan files.`,
+        next: `Confirming records commit ${now} as the released plan.` };
+    case 'progress_only':
+      return { status, headline: `Progress update only: ${since}, commit ${now} changed only task checkboxes in tasks.md${marks ? ` (${marks})` : ''}.`,
+        next: `No task text, acceptance check, dependency or other file changed. Confirming records commit ${now} as the released plan.` };
+    case 'changed':
+      return { status, headline: `The plan changed ${since}${paths.length ? `: ${paths.join(', ')}${more}` : ''}.`,
+        next: `Read the changed plan on develop before you confirm: confirming releases the new plan at ${now}.` };
+    default:
+      return { status, reason: reason ?? 'unknown',
+        headline: `The plan commit changed ${since}, and what changed is not known: ${reason ? UNAVAILABLE[reason] : 'the reason is not known'}.`,
+        next: `Treat it as a changed plan: read the plan on develop before you confirm the new plan at ${now}.` };
+  }
+}
+
 /** The access level line for a Lead, from `console.lead_access`. */
 export function leadAccessLine(settings) {
   return asObject(settings).lead_access === 'full-access'
@@ -119,8 +184,7 @@ export function releaseConfirmation(ticket, board, routing, liveState = null) {
   const starting = Math.min(ready.length, room);
   const waiting = ready.length - starting;
   const first = ticket?.stage === RELEASE_STAGE;
-  const released = asObject(plan.release).plan_commit;
-  const changed = !first && typeof released === 'string' && planCommit !== null && !planCommit.startsWith(released);
+  const comparison = first ? null : planComparison(ticket);
   return {
     title: first ? `Release the plan of ${id}?` : `Start the next ready tasks of ${id}?`,
     planCommit,
@@ -129,7 +193,9 @@ export function releaseConfirmation(ticket, board, routing, liveState = null) {
     lines: [
       change ? `Change: ${change}` : null,
       planCommit ? `Plan commit: ${planCommit.slice(0, 12)}. If the plan changes before this runs, nothing starts.` : 'Plan commit: not known; read the ticket again.',
-      changed ? `The plan changed since it was released at ${plainText(released, 64).slice(0, 12)}: confirming releases the new plan.` : null,
+      comparison ? comparison.headline : null,
+      comparison ? comparison.next : null,
+      comparison ? COMPARISON_LIMIT : null,
       `Ready Beads no Lead holds: ${ready.length}${ready.length ? ` (${ready.join(', ')})` : ''}.`,
       `Lead cap: ${cap}, running now: ${running}, room: ${room}.`,
       `${count(starting, 'Lead', 'Leads')} will start and ${count(waiting, 'Bead', 'Beads')} will wait.`,
@@ -153,6 +219,12 @@ export function releaseProgress(action) {
       // A full cap can still have recorded a first release: nogg's message says so, and the
       // line leads with what did not happen.
       if (a.code === 'lead_cap_reached') return `No Lead started: ${message || 'the Lead cap is full'}.`;
+      // Even a task tick after the dialog opened makes the confirmed commit stale: nothing was
+      // recorded or started, and the page reads the ticket again for a new confirmation.
+      if (a.code === 'plan_changed') {
+        return 'Nothing was released or started: the plan commit changed after this confirmation was read '
+          + '(a task tick is enough). The ticket is read again: check the new plan commit and confirm again.';
+      }
       return `Refused: ${message || a.code || 'nogg refused the action'}.`;
     case 'failed': return `Failed: ${message || a.code || 'the action failed'}.`;
     case 'error': return `Not sent: ${message || a.code || 'the Console refused the action'}.`;

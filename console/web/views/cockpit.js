@@ -12,9 +12,11 @@
 import { registerView, COCKPIT_PAGES } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
-  chip, emptyState, errorState, loadingState, notice, pageHeading, panel, table, tab, tabs, time,
+  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, setBusy, statusRow, table, tab, tabs, time, toolbar,
 } from '../components.js';
-import { attentionFeed, deliveryFeed, healthFeed } from '../attention-feed.js';
+import { REFRESH_LABEL, USAGE_SCOPE_NOTE, refreshNote } from '../activity-model.js';
+import { attentionFeed, deliveryFeed, healthFeed, roadmapFeed } from '../attention-feed.js';
+import { deepLinkNodes, developmentNodes, eligibleNodes, resultNodes } from './cockpit-overview.js';
 import { usageFeed } from '../usage-feed.js';
 import { discoveriesFeed } from '../discoveries-feed.js';
 import { DEFAULT_FILTERS } from '../discoveries-model.js';
@@ -25,7 +27,7 @@ import {
   attentionRows, developCi, mergedRows, pullRows, pullSummary, summaryText, syncSentence, testRows, testSummary,
   unavailableText, unavailableWords,
 } from '../cockpit-model.js';
-import { harnessViews, tokenRows, topBeadRows, tokensUnavailableText } from '../usage-model.js';
+import { USAGE_POLL_MS, harnessViews, tokenRows, topBeadRows, tokensUnavailableText } from '../usage-model.js';
 import { formatAge } from '../format.js';
 import { healthLines, healthSummary } from '../health-model.js';
 
@@ -153,14 +155,18 @@ export function usageNodes(state, nowMs) {
   }
   const data = reply.data;
   const age = formatAge(reply.fetched_at, nowMs);
-  const freshness = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
-  if (reply.stale || state.failure) freshness.push('the last refresh failed; showing the last good reading');
+  const stale = Boolean(reply.stale || state.failure);
   const missing = tokensUnavailableText(data);
   const beads = topBeadRows(data);
   return [
-    el('p', { class: reply.stale || state.failure ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    statusRow([
+      age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet',
+      stale ? 'the last refresh failed; showing the last good reading' : null,
+      `Reads again every ${USAGE_POLL_MS / 1000} s`,
+    ], { stale }),
     panel({ title: 'Quota windows', id: 'usage-quota' },
-      el('p', { class: 'cockpit-summary' }, 'What each provider says is used, read from local files only. The Console never asks a provider; an unknown or stale reading is said so, never shown as zero.'),
+      el('p', { class: 'cockpit-summary' }, 'What each provider says is used, read from local files only. The Console never asks a provider.'),
+      el('p', { class: 'cockpit-summary' }, USAGE_SCOPE_NOTE),
       el('div', { class: 'usage-harnesses' }, ...harnessViews(data, nowMs).map((view) => harnessNode(view, nowMs)))),
     missing
       ? notice({ kind: 'warning' }, missing)
@@ -271,7 +277,18 @@ registerView('cockpit', {
   render(container, params) {
     const page = COCKPIT_PAGES.some((entry) => entry.page === params.page) ? params.page : 'today';
     const body = el('div', { class: 'cockpit' });
-    container.append(pageHeading('Cockpit'), cockpitMenu(page), body);
+    container.append(pageHeading('Cockpit'), cockpitMenu(page));
+    if (page === 'usage') {
+      const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'usage-refresh-note' });
+      refresh.addEventListener('click', async () => {
+        setBusy(refresh, true, 'Refreshing…');
+        await usageFeed.refresh();
+        setBusy(refresh, false);
+      });
+      container.append(toolbar('Usage readings', refresh),
+        el('p', { id: 'usage-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} It reads the local files again; it never asks a provider.`));
+    }
+    container.append(body);
     if (page === 'discoveries') {
       showDiscoveries(body);
       return;
@@ -296,21 +313,32 @@ registerView('cockpit', {
       leaveFeed = () => feed.stop();
       return;
     }
-    // "Today": "Needs you" and the health panel, each painted from its own feed. The shell keeps
-    // the attention feed running for its count; the health feed runs only while "Today" is open.
-    const needs = el('div', { class: 'cockpit-needs' });
-    const health = el('div', { class: 'cockpit-health' });
-    body.append(needs, health);
-    const paintInto = (box, nodes) => (state) => {
+    // "Today" (the Overview): decisions, running work, next eligible work, recent results and
+    // health, each painted from its own shared feed so one failing source leaves the rest usable.
+    // The shell keeps the attention feed running for its count; the others run only while open.
+    const boxes = ['cockpit-needs', 'cockpit-development', 'cockpit-next', 'cockpit-results', 'cockpit-health'].map((name) => el('div', { class: name }));
+    const [needs, development, next, results, health] = boxes;
+    body.append(...boxes, ...deepLinkNodes());
+    const paint = (box, build) => {
       clear(box);
-      box.append(...nodes(state, Date.now()));
+      box.append(...build());
     };
-    const stopNeeds = attentionFeed.subscribe(paintInto(needs, needsYouNodes));
-    const stopHealth = healthFeed.subscribe(paintInto(health, healthNodes));
-    unsubscribe = () => { stopNeeds(); stopHealth(); };
-    attentionFeed.start();
-    healthFeed.start();
-    leaveFeed = () => healthFeed.stop();
+    const paintResults = () => paint(results, () => resultNodes(deliveryFeed.state(), roadmapFeed.state(), Date.now()));
+    const stops = [
+      attentionFeed.subscribe((state) => paint(needs, () => needsYouNodes(state, Date.now()))),
+      roadmapFeed.subscribe((state) => {
+        paint(development, () => developmentNodes(state, Date.now()));
+        paint(next, () => eligibleNodes(state, Date.now()));
+        paintResults();
+      }),
+      deliveryFeed.subscribe(paintResults),
+      healthFeed.subscribe((state) => paint(health, () => healthNodes(state, Date.now()))),
+    ];
+    unsubscribe = () => stops.forEach((stop) => stop());
+    for (const feed of [attentionFeed, roadmapFeed, deliveryFeed, healthFeed]) feed.start();
+    leaveFeed = () => {
+      for (const feed of [roadmapFeed, deliveryFeed, healthFeed]) feed.stop();
+    };
   },
   leave() {
     unsubscribe?.();

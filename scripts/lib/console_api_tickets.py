@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
+import console_queue as queue
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -42,6 +43,8 @@ CHANGE_PREFIX = "openspec:change:"
 TASK_PREFIX = "openspec:task:"
 FOLLOWUP = "openspec:followup"
 TASK_LINE = re.compile(r"^- \[(?P<mark>[ xX])\] (?P<id>TASK-[A-Z0-9]+-\d+)\b(?P<rest>.*)$")
+TASK_ID = re.compile(r"^TASK-[A-Z0-9]+-\d+$")
+CANDIDATE_LIMIT = 5
 TAG = re.compile(r"\[([^\]\n]{1,40})\]")
 SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")
 TIERS = frozenset({"fast", "routine", "standard", "complex"})
@@ -81,6 +84,10 @@ class Sources:
     # Group B3 (TASK-TKT-006): `results(beads, clean)` builds the `results` section from the
     # change's Beads ({bead_id, notes, signal}); None leaves the section out.
     results: Callable[[list, Callable[[str], str | None]], dict] | None = None
+    # workspace-delivery-trust Decision 2: `plan_compare(change, released, current)` answers the
+    # informational comparison of the released and the current plan tree
+    # (console_ticket_compare.Comparer.compare); None leaves `plan.comparison` out.
+    plan_compare: Callable[[str, str | None, str | None], dict] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -248,6 +255,8 @@ class Graph:
     children: dict[str, list[str]] = field(default_factory=dict)
     by_change: dict[str, list[str]] = field(default_factory=dict)
     by_task: dict[str, list[str]] = field(default_factory=dict)
+    by_pair: dict[tuple[str, str], list[str]] = field(default_factory=dict)  # (change, task) -> ids
+    loose: dict[str, list[str]] = field(default_factory=dict)    # task -> ids whose labels name no clean pair
     linked: dict[str, list[str]] = field(default_factory=dict)      # change -> human tickets
 
     def status(self, identifier: str) -> str | None:
@@ -289,14 +298,33 @@ def build_graph(beads: Any, ready: Any) -> Graph:
             task = task_id_of(bead)
             if task:
                 graph.by_task.setdefault(task, []).append(identifier)
+            _index_pair(graph, identifier, bead)
         else:
             link = link_of(bead)
             if link:
                 graph.linked.setdefault(link, []).append(identifier)
-    for table in (graph.by_change, graph.by_task, graph.linked):
+    for table in (graph.by_change, graph.by_task, graph.linked, graph.loose):
         for ids in table.values():
             ids.sort()
+    for ids in graph.by_pair.values():
+        ids.sort()
     return graph
+
+
+def _index_pair(graph: Graph, identifier: str, bead: dict) -> None:
+    """Index an execution Bead by its exact (change, task) pair, the way `materialize` labels it.
+    A Bead whose labels name more than one change or task, or a malformed one, names no clean pair:
+    it is `loose` and never counts for a task row."""
+    labels = _labels(bead)
+    changes = {label[len(CHANGE_PREFIX):] for label in labels if label.startswith(CHANGE_PREFIX)}
+    tasks = {label[len(TASK_PREFIX):] for label in labels if label.startswith(TASK_PREFIX)}
+    if len(changes) == 1 and len(tasks) == 1:
+        change, task = next(iter(changes)), next(iter(tasks))
+        if CHANGE_NAME.fullmatch(change) and TASK_ID.fullmatch(task):
+            graph.by_pair.setdefault((change, task), []).append(identifier)
+            return
+    for task in tasks:
+        graph.loose.setdefault(task, []).append(identifier)
 
 
 def planner_prefix(identifier: str) -> str:
@@ -641,33 +669,91 @@ def parse_tasks(tasks_md: Any) -> list[dict[str, Any]]:
     return tasks
 
 
-def _task_bead(graph: Graph, task_id: str, change: str) -> str | None:
-    candidates = graph.by_task.get(task_id, [])
-    exact = [i for i in candidates if change_of(graph.beads[i]) == change]
-    pick = exact or candidates
-    return pick[0] if pick else None
+# Why a task row has no exact Bead (design Decision 1). Each is a stable code with a sentence.
+UNRESOLVED = {
+    "missing": "No Bead carries this change and task pair.",
+    "foreign": "Only a Bead of another change carries this task id.",
+    "labels": "A Bead names this task but its change or task labels are not one clean pair.",
+    "duplicate": "More than one Bead carries this exact pair; none is picked.",
+    "repeated": "tasks.md lists this task id more than once; none is counted.",
+    "status": "The Bead's status is missing or not one the Console knows.",
+}
+
+
+def resolve_tasks(parsed: list[dict[str, Any]], change: str, graph: Graph) -> list[dict[str, Any]]:
+    """One row per task line of `change`: the exact Bead and its current status, or why there is none.
+
+    The pair (change, task) must name exactly one Bead; a title, an order, a foreign change or the
+    first of several duplicates never matches. The file tick is kept apart as mirror evidence:
+    `closed` is the Bead's status alone, `mirror` says how the tick relates to it. Pure: reads
+    the graph and writes nothing."""
+    seen: dict[str, int] = {}
+    for task in parsed:
+        seen[task["id"]] = seen.get(task["id"], 0) + 1
+    rows = []
+    for task in parsed:
+        row = {"bead": None, "status": None, "reason": None, "candidates": []}
+        pair = graph.by_pair.get((change, task["id"]), [])
+        if seen[task["id"]] > 1:
+            row["reason"], row["candidates"] = "repeated", pair
+        elif len(pair) > 1:
+            row["reason"], row["candidates"] = "duplicate", pair
+        elif pair:
+            status = graph.status(pair[0])
+            if status in STATUSES:
+                row["bead"], row["status"] = pair[0], status
+            else:
+                row["reason"], row["candidates"] = "status", pair
+        else:
+            foreign = [i for i in graph.by_task.get(task["id"], []) if change_of(graph.beads[i]) != change]
+            loose = [i for i in graph.loose.get(task["id"], [])]
+            others = sorted(set(foreign) - set(loose))
+            if loose:
+                row["reason"], row["candidates"] = "labels", sorted(set(loose))
+            elif others:
+                row["reason"], row["candidates"] = "foreign", others
+            else:
+                row["reason"] = "missing"
+        closed = row["status"] == "closed"
+        ticked = task["done"]
+        row["closed"] = closed
+        row["mirror"] = ("unknown" if row["bead"] is None else
+                         "pending" if closed and not ticked else
+                         "reopened" if ticked and not closed else "matches")
+        row["ticked"] = ticked
+        rows.append(row)
+    return rows
 
 
 def change_entry(item: dict, graph: Graph, src: Sources, with_tasks: bool = True,
                  frontier: bool = True) -> dict[str, Any]:
     name = item["name"]
-    tasks, mapped = [], []
-    for task in parse_tasks(item.get("tasks")):
-        bead_id = _task_bead(graph, task["id"], name)
-        bead = graph.beads.get(bead_id) if bead_id else None
-        if bead_id:
-            mapped.append(bead_id)
-        tasks.append({"id": task["id"], "done": task["done"] or (bead or {}).get("status") == "closed",
+    parsed = parse_tasks(item.get("tasks"))
+    resolved = resolve_tasks(parsed, name, graph)
+    tasks = []
+    for task, found in zip(parsed, resolved):
+        bead_id = found["bead"]
+        tasks.append({"id": task["id"], "done": found["closed"],
                       "text": line(task["text"], src, TASK_LIMIT), "tier": task["tier"],
                       "security": task["security"], "size": task["size"],
-                      "bead_id": bead_id, "bead_status": (bead or {}).get("status"),
+                      "bead_id": bead_id, "bead_status": found["status"],
+                      "ticked": found["ticked"], "mirror": found["mirror"],
+                      "unresolved": found["reason"],
+                      "unresolved_text": UNRESOLVED.get(found["reason"]) if found["reason"] else None,
+                      "candidates": found["candidates"][:CANDIDATE_LIMIT],
                       **({"ready": bool(bead_id) and is_ready(bead_id, graph),
                           "blockers": open_blockers(bead_id, graph) if bead_id else []} if frontier else {})})
-    done = bool(mapped) and all(graph.status(i) == "closed" for i in mapped)
+    mapped = [t["bead_id"] for t in tasks if t["bead_id"]]
+    closed = sum(1 for t in tasks if t["done"])
+    # A zero-task change, or one with any unresolved or open task, is never complete.
+    done = bool(tasks) and closed == len(tasks)
     counts = frontier_counts(sorted(set(mapped)), graph)
     entry = {"name": line(name, src, 120), "summary": line(proposal_summary(item.get("proposal")), src, SUMMARY_LIMIT) or "",
              "state": "done" if done else "open",
-             "tasks_done": sum(1 for t in tasks if t["done"]), "tasks_total": len(tasks),
+             "tasks_done": closed, "tasks_total": len(tasks),
+             "tasks_unresolved": sum(1 for t in tasks if t["unresolved"]),
+             "tasks_reopened": sum(1 for t in tasks if t["mirror"] == "reopened"),
+             "tasks_mirror_pending": sum(1 for t in tasks if t["mirror"] == "pending"),
              "linked_tickets": [identifier for identifier in graph.linked.get(name, [])
                                 if graph.status(identifier) is not None],
              "planned_at": None, **(counts if frontier else {})}
@@ -759,8 +845,60 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
             archived.append({"name": line(match.group(2), src, 120), "date": match.group(1)})
     archived.sort(key=lambda a: (a["date"], a["name"]), reverse=True)
     open_changes = [entry["name"] for entry in entries if entry["state"] == "open"]
+    try:
+        queued = queue.queue_section(queue_facts(src, beads, graph, open_changes))
+    except BeadsUnavailable:
+        raise
+    except Exception:
+        queued = None   # the queue section alone is unavailable; the roadmap still answers
     return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src),
-            "order": _order(beads, open_changes, src)}
+            "order": _order(beads, open_changes, src), "queue": queued}
+
+
+def queue_facts(src: Sources, beads: list, graph: Graph, open_changes: list[str]) -> "queue.QueueFacts":
+    """The facts of the execution queue from one read (console-product-workspace §6): the live Leads
+    and the Beads they hold, each change's open and ready task Beads and its oldest open released
+    ticket. A Lead whose state cannot be read counts as live, so an unknown never frees a slot."""
+    owners: dict[str, str] = {}
+    live = 0
+    for rec in _records(src):
+        if rec.get("role") != "lead":
+            continue
+        try:
+            state = session_state_of(rec, src)
+        except Exception:
+            state = "unknown"
+        if state == "ended":
+            continue
+        live += 1
+        if isinstance(rec.get("bead_id"), str):
+            owners[rec["bead_id"]] = line(rec.get("name"), src, 120) or "a Lead"
+    members, ready, releases = {}, {}, {}
+    for name in open_changes:
+        ids = [i for i in graph.by_change.get(name, []) if graph.status(i) not in (None, "closed")]
+        members[name], ready[name] = ids, [i for i in ids if is_ready(i, graph)]
+        for ticket in graph.linked.get(name, []):
+            bead = graph.beads[ticket]
+            record = release_record(bead, src) if bead.get("status") != "closed" else None
+            if record is None:
+                continue
+            found = queue.Release(ticket=ticket, at=record["at"], plan_commit=record["plan_commit"],
+                                  status=column_of(bead), priority=_priority(bead))
+            if name not in releases or (found.at or "~", ticket) < (releases[name].at or "~", releases[name].ticket):
+                releases[name] = found
+
+    def guarded(read: Callable[[str], Any], fallback: Any) -> Callable[[str], Any]:
+        def call(name: str) -> Any:
+            try:
+                return read(name)
+            except Exception:
+                return fallback
+        return call
+    return queue.QueueFacts(beads=beads, open_changes=open_changes, ready=ready, members=members, owners=owners,
+                            releases=releases, plan_commit=guarded(src.plan_commit, None),
+                            on_develop=guarded(lambda name: bool(src.on_develop(name)), False),
+                            live_leads=live, max_leads=_settings(src.console_config())[0]["max_leads"],
+                            clean=lambda text: line(text, src, 200) or "")
 
 
 def open_change_names(src: Sources, beads: Any) -> list[str]:
@@ -824,11 +962,15 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     planners = sorted((rec for rec in records if is_planner_of(rec, identifier)),
                       key=lambda rec: (rec.get("started_at") or "", rec["name"]))
     release = release_record(bead, src)
-    tasks, change_beads = [], []
+    tasks, change_beads, counts = [], [], {}
     if link:
         item = next((c for c in src.changes() if isinstance(c, dict) and c.get("name") == link), None)
         if item is not None:
-            tasks = change_entry(item, graph, src, frontier=False)["tasks"]
+            # The same resolver as the roadmap: one snapshot, one count.
+            entry = change_entry(item, graph, src, frontier=False)
+            tasks = entry["tasks"]
+            counts = {key: entry[key] for key in ("tasks_done", "tasks_total", "tasks_unresolved",
+                                                  "tasks_reopened", "tasks_mirror_pending")}
         change_beads = graph.by_change.get(link, [])
     try:
         developed = bool(link and src.on_develop(link))
@@ -839,8 +981,10 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     except Exception:
         commit = None
     commit = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None
-    plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks,
+    plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks, **counts,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release}
+    if link and src.plan_compare is not None:
+        plan["comparison"] = plan_comparison(link, release, commit, src)
     progress = []
     for bead_id in change_beads:
         member = graph.beads[bead_id]
@@ -853,6 +997,35 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
                          "sessions": [_live_entry(rec, src) for rec in leads],
                          "signal": _signal(leads[-1], src) if leads else None})
     return plan, {"beads": progress}
+
+
+COMPARISON_STATUSES = ("first_release", "identical", "progress_only", "changed", "unavailable")
+
+
+def plan_comparison(change: str, release: dict | None, commit: str | None, src: Sources) -> dict[str, Any]:
+    """Why the plan commit differs from the released one (workspace-delivery-trust Decision 2).
+    Informational only: no release, grant or launch reads it. A release without a readable commit
+    is `unavailable`, never a first release; a failing reader is `unavailable` too."""
+    released = None if release is None else (release.get("plan_commit") or "")
+    try:
+        raw = src.plan_compare(change, released, commit)
+    except Exception:
+        raw = None
+    if not isinstance(raw, dict) or raw.get("status") not in COMPARISON_STATUSES:
+        raw = {"status": "unavailable", "reason": "git_failed"}
+    def commit_of(value: Any) -> str | None:
+        return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value) else None
+    def names(value: Any, pattern: re.Pattern | None, limit: int) -> list[str]:
+        items = value if isinstance(value, list) else []
+        kept = [line(item, src, 300) for item in items if isinstance(item, str) and (pattern is None or pattern.fullmatch(item))]
+        return [item for item in kept if item][:limit]
+    reason = raw.get("reason")
+    return {"version": 1, "status": raw["status"],
+            "reason": line(reason, src, 40) if raw["status"] == "unavailable" and isinstance(reason, str) else None,
+            "released_commit": commit_of(raw.get("released_commit")), "plan_commit": commit_of(raw.get("plan_commit")),
+            "paths": names(raw.get("paths"), None, 20), "paths_truncated": raw.get("paths_truncated") is True,
+            "ticked": names(raw.get("ticked"), TASK_ID, 50), "unticked": names(raw.get("unticked"), TASK_ID, 50),
+            "covers": "plan_files"}
 
 
 def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
@@ -880,8 +1053,12 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
         data["plan"], data["progress"] = plan_and_progress(bead, graph, records, src)
         data["review"] = {"rounds": review_rounds(bead, src)}
         if src.results is not None:
+            latest = latest_review(bead) or {}
+            decision = {"ticket": identifier, "change": link_of(bead), "verdict": latest.get("verdict"),
+                        "at": line(latest.get("at"), src, 50)}
             members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
-                        "signal": entry["signal"]} for entry in data["progress"]["beads"]]
+                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision}
+                       for entry in data["progress"]["beads"]]
             data["results"] = src.results(members, lambda text: head_text(text, src)[0])
     return data
 

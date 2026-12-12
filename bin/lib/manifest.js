@@ -25,9 +25,11 @@ module.exports = {
     'scripts/lib/console_api_watch.py',
     'scripts/lib/console_api_detail.py',
     'scripts/lib/console_api_routing.py',
+    'scripts/lib/console_api_capabilities.py',
     'scripts/lib/console_api_tickets.py',
     'scripts/lib/console_ticket_grants.py',
     'scripts/lib/console_ticket.py',
+    'scripts/lib/console_ticket_compare.py',
     'scripts/lib/console_ticket_evidence.py',
     'scripts/lib/console_api_evidence.py',
     'scripts/lib/console_api_attention.py',
@@ -38,11 +40,18 @@ module.exports = {
     'scripts/lib/console_api_release.py',
     'scripts/lib/console_api_usage.py',
     'scripts/lib/console_roadmap_plan.py',
+    'scripts/lib/console_queue.py',
+    'scripts/lib/console_decision.py',
+    'scripts/lib/console_receipts.py',
     'scripts/lib/console_ticket_board.py',
     'scripts/lib/console_ticket_review.py',
     'scripts/lib/console_ticket_settings.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
+    'scripts/lib/bead_context.py',
+    'scripts/lib/bead_writes.py',
+    'scripts/lib/bead_checks.py',
+    'scripts/lib/bead_handoff.py',
     'scripts/lib/dashboard_cache.py',
     'scripts/lib/dashboard_graph.py',
     'scripts/lib/dashboard_metrics.py',
@@ -59,18 +68,27 @@ module.exports = {
     'scripts/lib/loop_cli.py',
     'scripts/lib/session_backend_tmux.py',
     'scripts/lib/session_backend_herdr.py',
+    'scripts/lib/pi_session.py',
     'scripts/lib/session_codex_delivery.py',
+    'scripts/lib/session_pi_inbox.py',
     'scripts/lib/session_composer.py',
     'scripts/lib/session_signals.py',
     'scripts/lib/session_hooks.py',
     'scripts/lib/session_dispatch.py',
+    'scripts/lib/orchestrator_selection.py',
+    'scripts/lib/orchestrator_authority.py',
+    'scripts/lib/orchestrator_recovery.py',
+    'scripts/lib/orchestrator_happier.py',
+    'scripts/lib/orchestrator_status.py',
     'scripts/lib/session_pause.py',
     'scripts/lib/session_wake.py',
     'scripts/lib/session_warm.py',
+    'scripts/lib/startup_progress.py',
     'scripts/lib/testing_ci.py',
     'scripts/lib/testing_nightly.py',
     'scripts/lib/testing_report.py',
     'scripts/lib/testing_runs.py',
+    'scripts/lib/testing_state.py',
     'scripts/lib/testing_slots.py',
     'scripts/lib/testing_stages.py',
     'scripts/lib/testing_tasks.py',
@@ -106,6 +124,7 @@ module.exports = {
     'scripts/pre-rebase-guard.test.sh',
     'scripts/hooks/branch-name.test.sh',
     'scripts/hooks/session-start-cloud-bootstrap.test.sh',
+    'templates/agent-routing.pi-first.json',
     'templates/claude/orchestrator-permissions.example.json',
     // The lite spec template `nogg lite` renders (adaptive-ceremony): read from
     // templates/lite/ beside scripts/, in this repository and in a target alike.
@@ -128,10 +147,11 @@ module.exports = {
     // mergeCodex() preserves a `bd`-written .codex/hooks.json separately.
     { from: '.codex/rules', to: '.codex/rules' },
     { from: '.codex/prompts', to: '.codex/prompts' },
-    // The Pi payload: the workflow prompts (.pi/prompts/) and the guard
-    // extension (.pi/extensions/), Pi's project-local floor since it has no
-    // native sandbox or execution-policy mechanism. Both ride the package
-    // "files" list.
+    // The Pi payload: the workflow prompts (.pi/prompts/) and Nogging's own
+    // extensions (.pi/extensions/): the guard, Pi's project-local floor since
+    // it has no native sandbox or execution-policy mechanism, and the lifecycle,
+    // context and Beads tools (nogging-beads.ts) extensions every supervised Pi
+    // launch loads. Both ride the package "files" list.
     { from: '.pi/prompts', to: '.pi/prompts' },
     { from: '.pi/extensions', to: '.pi/extensions' },
     // The Nogging Pi extension home (.pi/nogging/): opt-in extensions such as
@@ -160,7 +180,10 @@ module.exports = {
     { from: 'docs/failure-recovery.md', to: 'docs/nogging/failure-recovery.md' },
     { from: 'docs/using-with-codex.md', to: 'docs/nogging/using-with-codex.md' },
     { from: 'docs/using-with-pi.md', to: 'docs/nogging/using-with-pi.md' },
+    { from: 'docs/agent-capabilities.md', to: 'docs/nogging/agent-capabilities.md' },
     { from: 'docs/pi-extensions.md', to: 'docs/nogging/pi-extensions.md' },
+    { from: 'docs/pi-primary.md', to: 'docs/nogging/pi-primary.md' },
+    { from: 'docs/agent-capabilities.md', to: 'docs/nogging/agent-capabilities.md' },
     { from: 'docs/using-with-antigravity.md', to: 'docs/nogging/using-with-antigravity.md' },
     { from: 'docs/using-with-herdr.md', to: 'docs/nogging/using-with-herdr.md' },
     { from: 'docs/security-model.md', to: 'docs/nogging/security-model.md' },
@@ -174,6 +197,7 @@ module.exports = {
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },
     { from: 'docs/test-control.md', to: 'docs/nogging/test-control.md' },
+    { from: 'docs/work-context.md', to: 'docs/nogging/work-context.md' },
     { from: 'docs/testing-policy.md', to: 'docs/nogging/testing-policy.md' },
   ],
 

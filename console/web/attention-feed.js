@@ -6,6 +6,7 @@
 import { readJson } from './ticket-read.js';
 import { COUNT_POLL_MS, DELIVERY_POLL_MS } from './cockpit-model.js';
 import { HEALTH_POLL_MS } from './health-model.js';
+import { ROADMAP_POLL_MS } from './overview-model.js';
 
 /**
  * @typedef {object} FeedState
@@ -104,3 +105,6 @@ export const deliveryFeed = createFeed({ read: () => readJson('/api/v1/delivery'
 
 /** The health panel's feed on "Today" (Decision 4): started with the page, stopped when it is left. */
 export const healthFeed = createFeed({ read: () => readJson('/api/v1/health'), intervalMs: HEALTH_POLL_MS });
+
+/** The Overview's roadmap read (running and eligible work): the server answers from one refresher. */
+export const roadmapFeed = createFeed({ read: () => readJson('/api/v1/roadmap'), intervalMs: ROADMAP_POLL_MS });

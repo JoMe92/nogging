@@ -72,6 +72,24 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'checks pending' in m.session_sweep_checks(rec)
         remote['rows'] = pr(dict(context='legacy', state='ERROR'))
         assert 'checks failing' in m.session_sweep_checks(rec)
+        # TASK-ORF-006: a valid empty rollup says no checks were reported, never a pass or a running check;
+        # a check that appears later replaces it, and a skipped check is not a failure.
+        remote['rows'] = pr()
+        line = m.session_sweep_checks(rec)
+        assert 'no checks reported' in line and 'unverified' in line and 'passing' not in line, line
+        assert m._load_checks_cache('sf-lead-x')['observation']['status'] == 'pending'
+        remote['rows'] = pr(run_check('test', None, 6, status='QUEUED'))
+        line = m.session_sweep_checks(rec)
+        assert 'pending=test' in line and 'no checks reported' not in line, line
+        remote['rows'] = pr(run_check('test', 'SKIPPED', 7))
+        line = m.session_sweep_checks(rec)
+        assert 'checks passing' in line and 'no checks reported' not in line, line
+        remote['rows'] = pr()
+        m.session_sweep_checks(rec)
+        remote['fail'] = True
+        line = m.session_sweep_checks(rec)
+        assert line.startswith('checks unknown') and 'no checks reported' not in line, line
+        remote['fail'] = False
         # Network errors and undecodable output never imply success.
         remote['fail'] = True
         line = m.session_sweep_checks(rec)
@@ -140,4 +158,193 @@ for name, expected in [('superseded-failure', 'MERGED'), ('newer-failure', 'CHEC
                        ('shared-commit', 'MERGED'), ('malformed', None)]:
     assert pr_state(name) == expected, (name, pr_state(name))
 print('Sweep checks fingerprint, acknowledgement, unknown and doctor cache regressions passed')
+PY
+# TASK-LCF-002 (SPEC-p8wi): a verified replacement pull request on the rebased head, with a
+# temporary origin, a stale same-name ref and a stub provider.
+python3 - "$root" <<'PY'
+import contextlib, io, json, os, pathlib, subprocess, sys, tempfile
+from datetime import datetime, timedelta, timezone
+from importlib.machinery import SourceFileLoader
+from types import SimpleNamespace
+from unittest.mock import patch
+m = SourceFileLoader('lcf_replacement', str(pathlib.Path(sys.argv[1])/'scripts/nogg')).load_module()
+d = m.dispatch_module()
+env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+env.update(GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.invalid', GIT_COMMITTER_NAME='t',
+           GIT_COMMITTER_EMAIL='t@example.invalid')
+def git(*args, cwd):
+    return subprocess.run(['git', '-C', str(cwd), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+def commit(cwd, text):
+    (cwd/'nav.txt').write_text(text); git('add', 'nav.txt', cwd=cwd)
+    git('commit', '-qm', f'feat: {text} [SPEC-p8wi]', cwd=cwd)
+    return git('rev-parse', 'HEAD', cwd=cwd)
+remote, calls = {}, []
+real_run = m.run
+def fake_run(*args, **kwargs):
+    if args[0] != 'gh':
+        return real_run(*args, **kwargs)
+    calls.append(args)
+    if remote.get('fail'):
+        return SimpleNamespace(returncode=1, stdout='')
+    key = ('view', args[3]) if args[2] == 'view' else ('list', args[args.index('--head') + 1])
+    return SimpleNamespace(returncode=0, stdout=json.dumps(remote.get(key, [] if key[0] == 'list' else None)))
+def pr(number, head, branch, state='OPEN', conclusion='SUCCESS', **fields):
+    row = dict(number=number, url=f'https://github.com/o/r/pull/{number}', state=state, headRefOid=head,
+               headRefName=branch, baseRefName='develop', isCrossRepository=False, mergeable='MERGEABLE',
+               title='feat(console): navigation [SPEC-p8wi]', additions=5, deletions=1,
+               statusCheckRollup=[dict(name='test', workflowName='CI', conclusion=conclusion,
+                                       status='COMPLETED' if conclusion else 'IN_PROGRESS',
+                                       detailsUrl=f'https://github.com/o/r/runs/{number}')])
+    row.update(fields)
+    return row
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = pathlib.Path(tmp)
+    origin, main, wt, sdir = tmp/'origin.git', tmp/'main', tmp/'wt', tmp/'sessions'
+    sdir.mkdir()
+    subprocess.run(['git', 'init', '-q', '--bare', '-b', 'develop', str(origin)], check=True, env=env)
+    subprocess.run(['git', 'init', '-q', '-b', 'develop', str(main)], check=True, env=env)
+    (main/'README').write_text('x'); git('add', 'README', cwd=main); git('commit', '-qm', 'init', cwd=main)
+    git('remote', 'add', 'origin', str(origin), cwd=main); git('push', '-q', '-u', 'origin', 'develop', cwd=main)
+    git('worktree', 'add', '-q', '--track', '-b', 'feat/nav', str(wt), 'origin/develop', cwd=main)
+    old = commit(wt, 'one'); git('push', '-q', 'origin', 'feat/nav', cwd=wt)
+    git('reset', '-q', '--hard', 'origin/develop', cwd=wt)
+    head = commit(wt, 'two'); git('push', '-q', 'origin', 'HEAD:feat/nav-v2', cwd=wt)
+    rec = dict(name='sf-lead-p8wi', bead_id='SPEC-p8wi', role='lead', agent='claude', state='running',
+               launch_prompt='autonomous', kickoff_sent_at='2026-12-12T15:00:00Z',
+               started_at='2026-12-12T15:00:00Z', working_dir=str(wt))
+    (sdir/'sf-lead-p8wi.json').write_text(json.dumps(rec))
+    events = sdir/'sf-lead-p8wi.events.jsonl'
+    def signal(kind, reason):
+        with events.open('a') as fh:
+            fh.write(json.dumps(dict(schema=2, timestamp=datetime.now(timezone.utc).isoformat(), session=rec['name'],
+                                     event=kind, source='session-signal', excerpt=reason)) + '\n')
+    signal('done', 'PR #600 open')
+    signal('done', 'PR #602 open, CI green (supersedes #600)')
+    signal('done', 'PR #602 open, CI green (supersedes #600)')
+    detail = dict(state='idle', excerpt=None, pane='', until=None, source=None, at=None)
+    patches = [patch.object(m, 'sessions_dir', return_value=sdir), patch.object(m, 'run', side_effect=fake_run),
+               patch.object(m, 'session_events_path', return_value=events),
+               patch.object(m, '_session_checkout', return_value=str(wt)),
+               patch.object(m, 'classify_session_detail', return_value=detail)]
+    def cache(): return m._load_checks_cache(rec['name'])
+    def age(seconds):
+        stored = cache()
+        stored['observation']['observed_at'] = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+        m._write_checks_cache(rec['name'], stored)
+    def gather(dry_run=False):
+        calls.clear()
+        return m._dispatch_evidence(rec, {rec['name']}, None, set(), dry_run)
+    def passes(fact, count=3):
+        memory, moment, seen = {}, datetime(2026, 12, 12, 17, 0, tzinfo=timezone.utc), []
+        policy = d.policy_from({'enabled': True})
+        fact = dict(fact, session=rec['name'], role='lead', agent='claude', bead='SPEC-p8wi', nudgeable=True)
+        for _ in range(count):
+            actions, memory = d.decide([fact], memory, policy, moment)
+            for action in actions: d.record(memory, action, moment)
+            seen += actions; moment += timedelta(seconds=d.SETTLE_SECONDS + 1)
+        return seen
+    def nudges(actions): return [a['text'] for a in actions if a['type'] == 'nudge']
+    def lookups(): return [c[1:4] for c in calls]
+    with contextlib.ExitStack() as stack:
+        for p in patches: stack.enter_context(p)
+        # The stale same-name ref is the closed original's; the old lookup searched it.
+        remote[('list', 'feat/nav')] = [pr(600, old, 'feat/nav', state='CLOSED')]
+        remote[('view', '602')] = pr(602, head, 'feat/nav-v2')
+        assert git('rev-parse', 'origin/feat/nav', cwd=wt) == old
+        fact = gather()
+        assert lookups() == [('pr', 'view', '602')], calls
+        checks = fact['checks']
+        assert (checks['pr_number'], checks['status'], checks['delivery']) == (602, 'passing', {'pr': 602, 'head': head})
+        assert fact['gaps'] == [], fact['gaps']
+        actions = passes(fact)
+        assert not nudges(actions), nudges(actions)
+        assert {a['item']['kind'] for a in actions if a['type'] == 'queue'} == {'ready_for_review'}, actions
+        assert all(a['item']['pr'] == 602 and 'gh pr view 602' in a['item']['next'] for a in actions if a['type'] == 'queue')
+        # Repeated passes within the interval spend no provider call and stay clean.
+        fact = gather()
+        assert not calls and fact['gaps'] == [] and fact['checks']['pr_number'] == 602, calls
+        # Dry run: no call and no write, even when due.
+        age(600); before = m._checks_cache_path(rec['name']).read_text()
+        gather(dry_run=True)
+        assert not calls and m._checks_cache_path(rec['name']).read_text() == before
+        # Red: the CI nudge names the replacement, never unpushed work.
+        remote[('view', '602')] = pr(602, head, 'feat/nav-v2', conclusion='FAILURE')
+        fact = gather()
+        assert fact['checks']['status'] == 'failing' and fact['gaps'] == []
+        texts = nudges(passes(fact))
+        assert texts and all('PR #602' in t and 'unpushed' not in t for t in texts), texts
+        # Pending: no nudge.
+        age(600); remote[('view', '602')] = pr(602, head, 'feat/nav-v2', conclusion=None)
+        fact = gather()
+        assert fact['checks']['status'] == 'pending' and not nudges(passes(fact))
+        # Unavailable: uncertainty, and the proven local gap stays.
+        age(600); remote['fail'] = True
+        fact = gather()
+        assert fact['checks']['status'] == 'unknown' and fact['gaps'] == ['unpushed'], fact
+        remote['fail'] = False
+        # Untrustworthy candidates are refused and keep the gap.
+        for row, words in ((pr(602, head, 'feat/nav-v2', baseRefName='main'), 'target develop'),
+                           (pr(602, head, 'feat/nav-v2', isCrossRepository=True), 'fork'),
+                           (pr(602, old, 'feat/nav'), 'current head'),
+                           (pr(602, head, 'feat/nav-v2', title='fix: other [SPEC-zzzz]'), 'other work'),
+                           (pr(602, head, 'feat/nav-v2', state='CLOSED'), 'closed')):
+            age(600); remote[('view', '602')] = row
+            fact = gather()
+            assert fact['checks']['status'] == 'unknown' and words in fact['checks']['error'], (words, fact['checks'])
+            assert fact['gaps'] == ['unpushed'], fact['gaps']
+            assert any('unpushed commits' in t for t in nudges(passes(fact))), words
+        # An acknowledgement of the old pull request never covers the replacement.
+        age(600); remote[('view', '602')] = pr(602, head, 'feat/nav-v2')
+        gather()
+        stored = cache(); fp = stored['observation']['fingerprint']
+        for ack in (dict(fingerprint=fp), dict(fingerprint=fp, pr_number=600)):
+            stored['ack'] = ack; m._write_checks_cache(rec['name'], stored)
+            assert 'unchecked' in m._checks_summary(cache())[0], ack
+        with contextlib.redirect_stdout(io.StringIO()):
+            m.session_checks_ack(rec['name'], fingerprint=fp)
+        assert cache()['ack']['pr_number'] == 602 and 'acknowledged' in m._checks_summary(cache())[0]
+        # `session sweep --checks` and the sweep read the same delivery.
+        calls.clear()
+        assert 'pr=#602' in m.session_sweep_checks(rec) and lookups() == [('pr', 'view', '602')]
+        assert m._session_pr_state(rec) == 'OPEN'
+        # Merged: final for this candidate and head, with no further call; the sweep sees it.
+        age(600); remote[('view', '602')] = pr(602, head, 'feat/nav-v2', state='MERGED')
+        fact = gather()
+        assert fact['checks']['pr_state'] == 'MERGED' and fact['gaps'] == []
+        age(99999)
+        fact = gather()
+        assert not calls and fact['checks']['pr_state'] == 'MERGED' and fact['gaps'] == []
+        assert m._session_pr_state(rec) == 'MERGED'
+        # A closed old pull request at the same head is no final answer for the replacement.
+        stored = cache()
+        stored['observation'] = dict(stored['observation'], pr_number=600, pr_state='CLOSED', candidate=None,
+                                     branch='feat/nav')
+        stored['observation'].pop('delivery'); m._write_checks_cache(rec['name'], stored)
+        remote[('view', '602')] = pr(602, head, 'feat/nav-v2')
+        fact = gather()
+        assert lookups() == [('pr', 'view', '602')] and fact['checks']['pr_number'] == 602
+        # A later blocker drops the hint and keeps the gap.
+        signal('blocked', 'review needs a decision')
+        fact = gather()
+        assert fact['gaps'] == ['unpushed'] and not calls, (fact['gaps'], calls)
+        signal('done', 'PR #602 open')
+        # Later local work: the old CI result cannot certify the new head.
+        newer = commit(wt, 'three')
+        age(600); fact = gather()
+        assert fact['head'] == newer and fact['gaps'] == ['unpushed'], fact['gaps']
+        assert fact['checks']['status'] == 'unknown' and 'current head' in fact['checks']['error']
+        git('reset', '-q', '--hard', head, cwd=wt)
+        (wt/'dirt.txt').write_text('x')
+        fact = gather()
+        assert fact['gaps'] == ['dirty', 'unpushed'] and not calls, fact
+        (wt/'dirt.txt').unlink()
+        # The configured feature branch (`push -u`, the live cases): the normal path searches it.
+        git('branch', '-q', '-u', 'origin/feat/nav-v2', cwd=wt)
+        remote[('list', 'feat/nav-v2')] = [pr(602, head, 'feat/nav-v2')]
+        age(600); fact = gather()
+        assert [c[1:5] for c in calls] == [('pr', 'list', '--head', 'feat/nav-v2')], calls
+        assert fact['gaps'] == [] and fact['checks']['pr_number'] == 602 and 'delivery' not in fact['checks']
+        assert fact['checks']['local_head'] == head
+        assert m._session_pr_state(rec) == 'OPEN'
+print('Replacement pull request delivery regressions passed')
 PY

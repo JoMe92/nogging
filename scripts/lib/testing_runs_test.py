@@ -141,7 +141,7 @@ class Records(Base):
         self.assertEqual(set(line), {
             "schema", "id", "at", "stage", "trigger", "reason", "status", "exit", "seconds", "wait_seconds",
             "budget_seconds", "over_budget", "bead", "session", "role", "branch", "head", "tests", "failed_tests",
-            "skipped_tests", "slowest", "failed_names"})
+            "skipped_tests", "slowest", "failed_names", "state"})
         self.assertEqual((line["schema"], line["seconds"], line["tests"]), (1, 1.235, 3))
 
     def test_a_reason_is_one_bounded_line(self):
@@ -205,6 +205,18 @@ class Records(Base):
 
     def test_no_record_yet(self):
         self.assertEqual(r.read_records(self.dir / "absent"), [])
+
+    def test_the_worktree_state_is_kept_and_an_old_record_reads_unknown(self):
+        state = {"head": "a" * 40, "diff": "b" * 64, "untracked": "c" * 64, "paths": {"x.py": "d" * 40}}
+        r.append_record(self.dir, record(state=state))
+        old = {key: value for key, value in record().items() if key != "state"}
+        broken = {**record(), "state": {"head": "x"}}
+        with open(self.dir / "runs.jsonl", "a") as handle:
+            handle.write(json.dumps(old) + "\n" + json.dumps(broken) + "\n")
+        read = r.read_records(self.dir)
+        self.assertEqual([rec["state"] for rec in read], [state, "unknown", "unknown"],
+                         "no state and a malformed state both read unknown; the run itself stays")
+        self.assertEqual(record()["state"], "unknown", "a run that computed none")
 
 
 class Bead(unittest.TestCase):

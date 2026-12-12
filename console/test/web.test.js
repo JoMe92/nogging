@@ -1,8 +1,10 @@
 // Small tests of the browser app's pure modules: the routing table, the theme cycle and the login view.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NAV, isCurrentNav, parseRoute } from '../web/router.js';
+import { BOTTOM_BAR, SECTIONS, isCurrentNav, navCurrent, parseRoute, sectionById } from '../web/router.js';
+import { bottomCurrent } from '../web/shell.js';
 import { THEMES, knownTheme, nextTheme } from '../web/theme.js';
+import { createMemory, invokerKey, newEntryId, restoreAttempt } from '../web/navigation.js';
 
 test('the routing table', () => {
   assert.deepEqual(parseRoute(''), { view: 'cockpit', params: { page: 'today' } });
@@ -33,18 +35,107 @@ test('an unknown or unsafe address is not found', () => {
   }
 });
 
-test('the navigation names Cockpit, Agents, Board, Roadmap, Graph and Settings', () => {
-  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'agents', 'board', 'roadmap', 'graph', 'settings']);
-  for (const entry of NAV) assert.equal(parseRoute(entry.href).view, entry.view);
+test('the navigation names every parent section, each of which opens a view that exists', () => {
+  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Settings']);
+  for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
+  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Home', 'Planner', 'Work', 'More']);
+  for (const item of BOTTOM_BAR.filter((entry) => entry.href)) assert.notEqual(parseRoute(item.href).view, 'not-found', item.id);
+  // Every section group is covered by exactly one bottom-bar entry, so no section is out of reach on a phone.
+  for (const section of SECTIONS) assert.equal(BOTTOM_BAR.filter((item) => item.groups.includes(section.group)).length, 1, section.id);
 });
 
-test('the navigation marks Settings current on every Settings route', () => {
-  const settings = NAV.find((entry) => entry.view === 'settings');
-  for (const hash of ['#/settings', '#/settings/models', '#/settings/routing', '#/settings/defaults']) {
-    assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute(hash))), [settings], hash);
-  }
-  assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/board'))).map((entry) => entry.view), ['board']);
-  assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/graph/SPEC-ab12'))).map((entry) => entry.view), ['graph']);
+test('every legacy address selects its parent section, and a detail keeps its parent selected', () => {
+  const parent = (hash) => SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id);
+  const expected = {
+    '#/': ['overview'], '#/cockpit': ['overview'], '#/cockpit/delivery': ['delivery'], '#/cockpit/discoveries': ['delivery'],
+    '#/cockpit/usage': ['delivery'], '#/cockpit/release': ['delivery'],
+    '#/inbox': ['inbox'], '#/inbox/ci-failing/pr-12': ['inbox'],
+    '#/board': ['features'], '#/ticket/SPEC-ab12': ['features'], '#/roadmap': ['queue'], '#/graph': ['queue'], '#/graph/SPEC-ab12': ['queue'],
+    '#/agents': ['agents'], '#/overview': ['agents'], '#/session/sf-lead-spec-8s54-20261208t1': ['agents'],
+    '#/settings': ['settings'], '#/settings/models': ['settings'], '#/settings/routing': ['settings'], '#/settings/defaults': ['settings'],
+  };
+  for (const [hash, ids] of Object.entries(expected)) assert.deepEqual(parent(hash), ids, hash);
+  // The login page, the hidden reference page and an unknown address select no section at all.
+  for (const hash of ['#/login', '#login=abc', '#/design', '#/nope', '#/cockpit/nope']) assert.deepEqual(parent(hash), [], hash);
+});
+
+test('a section is the page itself on its landing address and the parent anywhere deeper', () => {
+  const current = (id, hash) => navCurrent(sectionById(id), parseRoute(hash), hash);
+  assert.equal(current('features', '#/board'), 'page');
+  assert.equal(current('features', '#/ticket/SPEC-ab12'), 'true');
+  assert.equal(current('agents', '#/agents'), 'page');
+  assert.equal(current('agents', '#/overview'), 'true');
+  assert.equal(current('agents', '#/session/sf-lead-1'), 'true');
+  assert.equal(current('overview', '#/'), 'page');
+  assert.equal(current('overview', '#/cockpit?x=1'), 'page');
+  assert.equal(current('settings', '#/settings/routing'), 'true');
+  assert.equal(current('features', '#/agents'), null);
+});
+
+test('the bottom bar files every route under Home, Work or More', () => {
+  const bottom = (hash) => bottomCurrent(parseRoute(hash));
+  assert.equal(bottom('#/'), 'home');
+  assert.equal(bottom('#/board'), 'work');
+  assert.equal(bottom('#/ticket/SPEC-ab12'), 'work');
+  assert.equal(bottom('#/graph/SPEC-ab12'), 'work');
+  assert.equal(bottom('#/session/sf-lead-1'), 'work');
+  assert.equal(bottom('#/settings/models'), 'more');
+  assert.equal(bottom('#/cockpit/usage'), 'more');
+  assert.equal(bottom('#/design'), null);
+  assert.equal(bottom('#/nope'), null);
+});
+
+test('a history entry remembers its scroll position and invoking link, and the memory is bounded', () => {
+  const memory = createMemory(3);
+  memory.save('a', { scroll: 640.5, invoker: '#/ticket/SPEC-a' });
+  assert.deepEqual(memory.recall('a'), { scroll: 640.5, invoker: '#/ticket/SPEC-a' });
+  assert.equal(memory.recall('nope'), null);
+  memory.save('b', { scroll: -4, invoker: 42 });
+  assert.deepEqual(memory.recall('b'), { scroll: 0, invoker: null }, 'a bad record is made safe');
+  for (const bad of ['', null, undefined, 7]) memory.save(bad, { scroll: 1 });
+  assert.equal(memory.size, 2, 'an entry without an id is not kept');
+  memory.save('c', { scroll: 1 });
+  memory.save('d', { scroll: 2 });
+  assert.equal(memory.recall('a'), null, 'the oldest entry goes first');
+  assert.equal(memory.size, 3);
+  assert.notEqual(newEntryId(), newEntryId());
+});
+
+test('only a link into the Console is an invoker', () => {
+  const link = (href) => ({ closest: (selector) => (selector === 'a[href]' ? { getAttribute: () => href } : null) });
+  assert.equal(invokerKey(link('#/ticket/SPEC-a')), '#/ticket/SPEC-a');
+  for (const href of ['https://example.org/', '/api/v1/x', 'javascript:0', null]) assert.equal(invokerKey(link(href)), null, String(href));
+  assert.equal(invokerKey({ closest: () => null }), null);
+  assert.equal(invokerKey({}), null);
+  assert.equal(invokerKey(null), null);
+});
+
+test('Back restores the focus and the scroll position as soon as the page can hold them', () => {
+  const calls = [];
+  let height = 0;
+  let at = 0;
+  let linkThere = false;
+  const env = {
+    findInvoker: (href) => (linkThere && href === '#/ticket/SPEC-a' ? 'link' : null),
+    focus: (node) => calls.push(['focus', node]),
+    scrollTo: (y) => { at = y; calls.push(['scroll', y]); },
+    scrollY: () => at,
+    maxScroll: () => height,
+  };
+  const record = { scroll: 900, invoker: '#/ticket/SPEC-a' };
+  assert.deepEqual(restoreAttempt(record, env), { done: false, focused: false, scrolled: false }, 'an empty page cannot hold either');
+  height = 400;
+  linkThere = true;
+  assert.deepEqual(restoreAttempt(record, env), { done: false, focused: true, scrolled: false }, 'a short page scrolls as far as it goes and tries again');
+  assert.equal(at, 400);
+  height = 1500;
+  assert.deepEqual(restoreAttempt(record, env), { done: true, focused: true, scrolled: true });
+  assert.equal(at, 900);
+  // A page left at the top with no invoker is done at once and does not scroll.
+  calls.length = 0;
+  at = 0;
+  assert.equal(restoreAttempt({ scroll: 0, invoker: null }, env).done, true);
+  assert.deepEqual(calls, []);
 });
 
 test('the theme cycles System, Light, Dark', () => {

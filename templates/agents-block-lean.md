@@ -9,7 +9,8 @@ end, read when the situation calls for one. The block is tool-neutral;
 
 ### Hard rules
 
-1. Execution agents (Main Worker and specialists) must not edit `openspec/`.
+1. Execution agents (Main Worker and specialists) must not edit `openspec/`;
+   only rule 3's `task-done` ticks a box.
 2. Work only on a Bead that has been claimed by the Main Worker.
 3. Commit a Bead in several coherent steps, not as one commit at the end. Each
    commit stays within the configured commit range (`task_sizing.commit_lines`
@@ -27,21 +28,24 @@ end, read when the situation calls for one. The block is tool-neutral;
    for it to finish — `./scripts/nogg run-quiet -- <command>` prints one line
    on success and only the tail on failure — and never poll a running command.
    Then close the Bead (`bd close <id>`) and immediately run
-   `./scripts/nogg task-done <id>` to tick its mapped `tasks.md` line (it
-   refuses unless the Bead is already closed), bundling that tick into the
-   Bead's last commit, and add a Bead note listing every commit SHA and the
+   `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one
+   `openspec/` change your last commit carries; on a refusal follow its reason.
+   Then add a Bead note listing every commit SHA and the
    evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note — never as serialized
    data, and never by editing `openspec/`
-   (`bd update <id> --add-label discovery --append-notes "<prose>"`). A
-   blocking discovery also sets the Bead status to `blocked`; the next
-   planning session lists them with `bd list --label discovery`.
+   (`./scripts/nogg bead discovery <id> [--blocking] "<prose>"`, which checks
+   the prose and the Bead; Pi: `bead_discovery`; raw `bd update <id>
+   [--status blocked] --add-label discovery --append-notes "<prose>"` stays
+   valid). A blocking discovery also sets the Bead status to `blocked`; the
+   next planning session lists them with `bd list --label discovery`.
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
    `progress: <next step>` to the Bead note
-   (`bd update <id> --append-notes "progress: …"`). On resume, in any tool, it
-   is the primary "where was I" signal.
+   (`./scripts/nogg bead progress <id> "<text>"`; Pi: `bead_progress`; raw
+   `bd update <id> --append-notes "progress: …"` stays valid). On resume, in
+   any tool, it is the primary "where was I" signal.
 6. End every supervised run with a signal: a pushed pull request and
    `./scripts/nogg session signal done "PR #<n> open"`, or
    `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
@@ -67,7 +71,8 @@ never makes `openspec/` writable for an execution role. The lock toggles a
 
 - **Product Owner** — the human: decides intent, approves plans and signs
   acceptance reports.
-- **Orchestration Agent** — always-on and orchestrate-only by default: drives
+- **Orchestration Agent** — always-on (Claude or Codex, per the operator's selection) and
+  orchestrate-only by default: drives
   Planning and Lead sessions through `scripts/nogg`, writes no `openspec/`
   file and no code outside an explicit `/orchestrate takeover`.
 - **Planning Agent** — writes `openspec/` and materializes Beads, only in its
@@ -81,9 +86,10 @@ never makes `openspec/` writable for an execution role. The lock toggles a
 
 Each skill is one file, installed twice with the same content: under
 `.claude/skills/` (Claude Code loads it by itself) and under `.agents/skills/`
-(Codex and other runtimes that load skills from there). An agent that does not
-load skills by itself, such as Pi, reads the file by the path below when the
-situation in the right column arises.
+(Codex loads it from there, and so does Pi in a trusted project, which a
+supervised launch is; `/skill:<name>` loads one on demand). An agent that does
+not load skills by itself reads the file by the path below when the situation in
+the right column arises.
 
 | Skill | Path | Read it when |
 | --- | --- | --- |

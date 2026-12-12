@@ -3,11 +3,12 @@
 Read `README.md`, `docs/operating-model.md`, and the active Bead before work.
 This file is the single canonical instruction file for every agent tool.
 Anything tool-specific is confined to the **Tool notes** section at the end;
-the rest applies to every runtime — Claude Code, Codex, or another.
+the rest applies to every runtime.
 
 ## Hard rules
 
-1. Execution agents (Main Worker and specialists) must not edit `openspec/`.
+1. Execution agents (Main Worker and specialists) must not edit `openspec/`;
+   only rule 3's `task-done` ticks a box.
 2. Work only on a Bead that has been claimed by the Main Worker.
 3. Commit a Bead in several coherent steps, not as one commit at the end. Each
    commit stays within the configured commit range (`task_sizing.commit_lines`
@@ -17,49 +18,38 @@ the rest applies to every runtime — Claude Code, Codex, or another.
    [test policy](docs/testing-policy.md): locally a Lead runs only
    `./scripts/nogg test changed` while working and `./scripts/nogg test commit`
    before each commit; `./scripts/nogg test bead` is left to CI unless a
-   reason is noted. The full suite is CI's job:
-   `./scripts/nogg test full` is only for a release, the
+   reason is noted. `./scripts/nogg test full` is only for a release, the
    nightly run or an explicit recorded reason. Weakening a test — deleting
    it, adding a skip, dropping assertions — takes a `Test-Integrity:
    <reason>` commit trailer and a discovery note on the Bead. Run a long command (a suite, a build) as one
-   blocking call with a timeout long enough for it to finish —
+   blocking call with a timeout that covers it —
    `./scripts/nogg run-quiet -- <command>` prints one line on success and
-   only the tail on failure — and never poll a running command (*Tool notes*
-   has the per-runtime detail). Then close the Bead (`bd close <id>`) and
-   immediately run `./scripts/nogg task-done <id>` to tick its mapped
-   `tasks.md` line (it refuses unless the Bead is already closed), bundling
-   that tick into the Bead's last commit, and add a Bead note listing every
-   commit SHA and the evidence.
+   only the tail on failure — never poll a running command. Close the Bead (`bd close <id>`) and
+   run `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one
+   `openspec/` change your last commit carries; on a refusal follow its reason.
+   Standalone and follow-ups have none. Invalid mappings and oversized fast
+   work fail. Add a note listing every commit SHA and evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note. Never encode the
    discovery as serialized data (no JSON, no key/value block). An execution
    agent can never change `openspec/` itself, so the discovery waits for the
    next planning session, which lists it with `bd list --label discovery`.
+   Prefer the wrapper, which checks the prose and the Bead (Pi:
+   `bead_discovery`); raw `bd update <id> [--status blocked] --add-label
+   discovery --append-notes` stays valid.
 
    - **Non-blocking** — the claimed task still finishes as specified. Record the
      discovery and keep working the task normally:
-
-     ```bash
-     bd update <id> --add-label discovery \
-       --append-notes "Prose summary: what was found, the evidence, and the suggested follow-up."
-     ```
-
-   - **Blocking** — the task cannot be finished sensibly as specified. Record the
-     discovery, mark the Bead blocked, then switch to the next independent
-     ready Bead:
-
-     ```bash
-     bd update <id> --status blocked --add-label discovery \
-       --append-notes "Prose summary: what was found, the evidence, and why it blocks this task."
-     ```
+     `./scripts/nogg bead discovery <id> "<what was found, the evidence, the follow-up>"`.
+   - **Blocking** — the task cannot be finished sensibly as specified. Add
+     `--blocking`, which also marks the Bead blocked, then switch to the next
+     independent ready Bead.
 
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
-   `progress: <next step>` to the Bead note:
-
-   ```bash
-   bd update <id> --append-notes "progress: <what is done, what is next>"
-   ```
+   `progress: <next step>` to the Bead note: `./scripts/nogg bead progress <id>
+   "<what is done, what is next>"` (Pi: `bead_progress`; raw `bd update <id>
+   --append-notes "progress: …"` stays valid).
 
    The agent's working memory does not survive an interruption; on resume — in
    any tool — this note is the primary "where was I" signal, and it costs
@@ -91,8 +81,7 @@ OpenSpec owns approved product intent, Beads owns executable work, Git owns the 
 `openspec/` is **read-only** for every execution agent and is writable only during a planning
 session that holds the canonical `.nogging/locks/planning.lock` in the main checkout
 (`./scripts/nogg plan-begin` … `plan-end`). The lock toggles a `.nogging/locks/openspec.readonly`
-sentinel; the write guard consults it. Each tool also enforces this in its own way — see *Tool
-notes*.
+sentinel; the write guard consults it. Each tool enforces this in its own way (*Tool notes*).
 
 ## Resuming a run
 
@@ -148,13 +137,13 @@ Agent (below).
 ## The Orchestration Agent
 
 The **Orchestration Agent** (**Product Owner → Orchestration Agent → {Planning, Lead} →
-Specialists**) runs always-on as the one supervised `nogg-orchestrator-<slug>` session and is
-**Claude Code only**. It is **orchestrate-only by default**: it drives Planning and Lead sessions
-through `scripts/nogg`, `bd` and read-only `git`, writes **no** file under `openspec/` and edits
-**no** implementation code. Its command floor and `openspec/` boundary are lifted (the one
-documented exception, keyed to `--role orchestrator`; `FULL-ACCESS` in `session list` / `doctor`),
-so its discipline lives in `.nogging/launch-prompts/orchestrator.md`. It acts directly only on an
-explicit `/orchestrate takeover {plan|code} <description>`, for that one task, and never completes
+Specialists**) runs always-on as the one supervised `nogg-orchestrator-<slug>` session on **Claude Code** or
+**Codex**, as the operator selects with `orchestrator start --agent`. It is **orchestrate-only by
+default**: it drives Planning and Lead sessions through `scripts/nogg`, `bd` and read-only `git`,
+writes **no** `openspec/` file and **no** code. Claude's command floor and
+`openspec/` boundary are lifted (the one documented exception, keyed to `--role orchestrator`;
+`FULL-ACCESS`); Codex keeps its execpolicy floor (`HOST-ACCESS`). Discipline: `.nogging/launch-prompts/orchestrator.md`. It acts directly only on an explicit
+`/orchestrate takeover {plan|code} <description>`, for that one task, and never completes
 an acceptance report's `Signed-off-by:` line. Detail: `docs/operating-model.md` *Orchestration*.
 
 ## Multi-machine mode
@@ -206,11 +195,11 @@ Everything above is tool-neutral; read only the subsection for your runtime.
 
 ### Codex, Pi and Antigravity
 
-None has an in-process subagent: a specialist is a separate supervised session (`scripts/nogg
-session launch --agent {codex|pi|agy} --role specialist:<type> --bead <id>`) under every rule above.
-Write boundary, command floor, entry points and long-command notes are under *Agent notes* in
-[`docs/using-with-codex.md`](docs/using-with-codex.md) (floor `.codex/rules/nogging.rules`),
-[`docs/using-with-pi.md`](docs/using-with-pi.md) (guard `.pi/extensions/nogging-guard.ts`;
-floor-only `restricted` level) and
-[`docs/using-with-antigravity.md`](docs/using-with-antigravity.md) (guard
-`scripts/hooks/agy-guard`).
+Pi delegates in process (the `specialist` tool); in Codex and Antigravity a specialist is a separate
+session (`scripts/nogg session launch --agent {codex|agy|pi} --role specialist:<type> --bead <id>`,
+Pi's with roster text). Write boundary (Pi: the guard extension), floor, entry points (Pi:
+`.pi/prompts/`) and long commands: see each guide's *Agent notes*,
+[Codex](docs/using-with-codex.md), [Pi](docs/using-with-pi.md),
+[Antigravity](docs/using-with-antigravity.md). Pi reaches Claude's restricted level, priming,
+delivery, resume and tiers, without OS isolation, by decision
+([capabilities](docs/agent-capabilities.md)).

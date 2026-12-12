@@ -273,7 +273,7 @@ try {
     const s = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
     assert.deepStrictEqual(s.hooks.PreToolUse, [GUARD_ENTRY]);
     assert.strictEqual(s.model, 'sonnet');
-    assert.strictEqual(s.hooks.SessionStart.length, 1);
+    assert.deepStrictEqual(s.hooks.SessionStart, [{ matcher: '', hooks: [] }, merge.CLAUDE_BRIEF_ENTRY]);
     assert.ok(!(HOOK in store.readManifest(dir).files));
     assert.strictEqual(ctx.log.entries.find(e => e.path === HOOK).action, 'remove');
   });

@@ -46,7 +46,12 @@ const required = [
   'package.json', 'LICENSE', 'README.md', 'SECURITY.md',
   'THIRD_PARTY_NOTICES.md', 'AGENTS.md', 'bin/cli.js',
   'docs/installation.md', 'docs/security-model.md', 'docs/using-with-pi.md',
-  'openspec/config.yaml',
+  'openspec/config.yaml', '.pi/extensions/nogging-beads.ts',
+  // The Pi extensions every supervised Pi launch loads (session-launch).
+  '.pi/extensions/nogging-guard.ts', '.pi/extensions/nogging-lifecycle.ts',
+  '.pi/extensions/nogging-context.ts', '.pi/extensions/nogging-specialists.ts',
+  '.pi/nogging/specialist-layer/hook', '.pi/nogging/specialist-layer/bin/git', '.pi/nogging/specialist-layer/bin/bd',
+  '.pi/nogging/specialist-layer/bin/refuse',
   ...manifest.verbatim,
   ...manifest.scaffold.map(item => item.from),
   ...manifest.docs.map(item => item.from),

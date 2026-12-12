@@ -84,8 +84,12 @@ The next planning session lists them with `bd list --label discovery`.
 2. `bd close <id>`.
 3. Immediately `./scripts/nogg task-done <id>` to tick the Bead's mapped
    `tasks.md` line. It refuses unless the Bead is already closed. It writes
-   `tasks.md` directly and needs no override of the write boundary. Bundle
-   that tick into the Bead's last commit.
+   `tasks.md` directly, stages exactly that checkbox and records it for this
+   checkout, so it needs no override of the write boundary. Commit the staged
+   tick unchanged with the Bead's last work: the commit hook accepts that one
+   `openspec/` change and refuses any other. Never edit or re-stage the row by
+   hand. If `task-done` or the hook refuses, follow its reason (run `task-done`
+   again after HEAD moved); a real mismatch in the plan is a discovery.
 4. The evidence note, listing every commit SHA:
    `bd update <id> --append-notes "commits <sha>, <sha>; <evidence>"`.
 5. When a specialist's delegated work is in a commit, that commit carries the

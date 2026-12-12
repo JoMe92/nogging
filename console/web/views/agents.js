@@ -3,17 +3,24 @@
 // without a reload; while the stream is not flowing it reads /api/v1/sessions every 15 seconds
 // instead. The server answers from its own single refresher or its single watcher, so a
 // browser never causes a process. Every agent string goes in as text (dom.js), never as markup.
+// Below the groups, "What each agent may do" shows /api/v1/capabilities (TASK-PPR-001): per agent
+// the isolation answer in words and the answers that are not `yes` with their enforcing control.
 import { registerView } from '../router.js';
 import { createLiveClient } from '../live.js';
 import { el, clear } from '../dom.js';
-import { badge, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading, table } from '../components.js';
+import {
+  badge, button, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading, setBusy, statusRow, table, toolbar,
+} from '../components.js';
+import { REFRESH_LABEL, refreshNote } from '../activity-model.js';
 import {
   countText, formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, loopRows, modelText, sessionHref, sessionState,
   stateColour, stateText, workId,
 } from '../format.js';
+import { capabilityLines, gapText } from '../capabilities-model.js';
 
 export const POLL_MS = 15_000;
 export const LOOPS_POLL_MS = 60_000;
+export const CAPABILITIES_POLL_MS = 60_000;
 
 /** The state of a card: a chip with the state word, then the note ("idle · needs input"). */
 function statusLine(session, nowMs) {
@@ -79,7 +86,7 @@ function group(entry, nowMs, loops) {
       : el('div', { class: 'cards' }, entry.active.map((item) => activeCard(item, nowMs))),
     entry.ended.length > 0
       ? el('details', { class: 'ended' },
-        el('summary', null, `Ended in the last 24 hours (${entry.ended.length})`),
+        el('summary', null, `History: ended in the last 24 hours (${entry.ended.length}), not current activity`),
         el('div', { class: 'cards' }, entry.ended.map((session) => card(session, nowMs))))
       : null);
 }
@@ -100,6 +107,35 @@ function unmanaged(list) {
     })));
 }
 
+function capabilityCard(line) {
+  const harness = harnessBadge(line.agent);
+  return cardBox({ class: 'session-card capability-card' },
+    el('div', { class: 'card-head' },
+      chip({ kind: 'agent', value: harness.key, text: line.label }),
+      line.profile ? el('span', { class: 'card-facts' }, `${line.profile} profile`) : null),
+    line.error ? el('p', { class: 'card-facts' }, `The answer could not be derived: ${line.error}`) : null,
+    line.isolation ? el('p', { class: 'capability-isolation' }, line.isolation) : null,
+    line.gaps.length
+      ? el('ul', { class: 'capability-gaps', 'aria-label': `What ${line.label} may not do, or what is not known` },
+        line.gaps.map((gap) => el('li', { title: gap.reason }, gapText(gap))))
+      : (line.error ? null : el('p', { class: 'card-facts' }, 'Every other answer is yes.')));
+}
+
+/**
+ * "What each agent may do": one card per agent of /api/v1/capabilities. `capabilities` is the
+ * answer's data, null while it could not be read, and undefined before the first read.
+ */
+export function capabilitiesSection(capabilities) {
+  if (capabilities === undefined) return null;
+  const lines = capabilities === null ? [] : capabilityLines(capabilities);
+  return el('section', { class: 'group', 'aria-labelledby': 'group-capabilities' },
+    el('h2', { id: 'group-capabilities', class: 'group-title' }, 'What each agent may do'),
+    el('p', { class: 'group-empty' }, 'For a Lead under the default profile. Missing OS isolation is reported here, never enforced.'),
+    lines.length
+      ? el('div', { class: 'cards' }, lines.map(capabilityCard))
+      : el('p', { class: 'group-empty' }, 'The agent capabilities are not available.'));
+}
+
 /** The freshness line: when the data was read or confirmed, and whether the last refresh failed. */
 export function freshness(answer, nowMs) {
   const age = formatAge(answer.fetched_at, nowMs);
@@ -116,19 +152,23 @@ export function agentsNodes(answer, nowMs) {
       title: 'The session list is not available',
       text: `${answer.error.message}. The Console tries again every 15 seconds.`,
       hint: 'nogg api sessions',
-    })];
+    }), capabilitiesSection(answer.capabilities)].filter(Boolean);
   }
-  const nodes = [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status', 'data-freshness': '' },
-    freshness(answer, nowMs))];
+  const nodes = [statusRow([
+    el('span', { 'data-freshness': '' }, freshness(answer, nowMs)),
+    answer.live ? 'Following the live stream' : `Reading the list every ${POLL_MS / 1000} s`,
+    'Running sessions are active now; idle ones wait; ended ones are history',
+  ], { stale: Boolean(answer.stale) })];
   if (isEmpty(answer.data) && !(answer.loops?.loops?.length > 0)) {
     nodes.push(emptyState({
       title: 'No agent is running',
       text: 'Nothing is listed yet. Start an agent with',
       hint: 'nogg session launch',
     }));
-    return nodes;
+    return [...nodes, capabilitiesSection(answer.capabilities)].filter(Boolean);
   }
-  nodes.push(...groupSessions(answer.data).map((entry) => group(entry, nowMs, answer.loops ?? null)), unmanaged(answer.data?.unmanaged));
+  nodes.push(...groupSessions(answer.data).map((entry) => group(entry, nowMs, answer.loops ?? null)), unmanaged(answer.data?.unmanaged),
+    capabilitiesSection(answer.capabilities));
   return nodes.filter(Boolean);
 }
 
@@ -140,13 +180,17 @@ registerView('agents', {
     const body = el('div', { class: 'agents' });
     const banner = notice({ kind: 'warning', class: 'live-banner', hidden: '' },
       el('p', null, 'Live updates have stopped arriving. This list may be out of date; the Console is reconnecting.'));
-    container.append(pageHeading('Agents'), banner, body);
+    const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'agents-refresh-note' });
+    container.append(pageHeading('Agents'), toolbar('Agent list', refresh),
+      el('p', { id: 'agents-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} The list follows the live stream on its own; there is nothing to pause here.`),
+      banner, body);
     let answer = null;
     let timer = null;
     let closed = false;
     let flowing = false;
     let shown = { groups: null, unmanaged: null }; // what the page last drew from the stream
     let loops = null; // the data of /api/v1/loops, kept apart from the session answer
+    let capabilities; // the data of /api/v1/capabilities; undefined before the first read
 
     const paint = () => {
       if (closed) return;
@@ -155,10 +199,10 @@ registerView('agents', {
         body.appendChild(loadingState({ title: 'Loading…', text: 'Reading the session list.' }));
         return;
       }
-      body.append(...agentsNodes({ ...answer, loops }, Date.now()));
+      body.append(...agentsNodes({ ...answer, loops, capabilities }, Date.now()));
     };
-    const load = async () => {
-      if (closed || document.hidden || flowing) return;
+    const load = async ({ force = false } = {}) => {
+      if (closed || (!force && (document.hidden || flowing))) return;
       try {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         if (response.status === 401) {
@@ -186,6 +230,17 @@ registerView('agents', {
       }
       paint();
     };
+    const loadCapabilities = async () => {
+      if (closed || document.hidden) return;
+      try {
+        const response = await fetch('/api/v1/capabilities', { headers: { Accept: 'application/json' } });
+        const reply = response.ok ? await response.json() : null;
+        capabilities = reply?.data ?? capabilities ?? null; // a failed read keeps the last good answer
+      } catch {
+        capabilities = capabilities ?? null;
+      }
+      paint();
+    };
     const live = createLiveClient({
       onUpdate(update) {
         if (closed) return;
@@ -209,16 +264,24 @@ registerView('agents', {
         }
       },
     });
+    refresh.addEventListener('click', async () => {
+      setBusy(refresh, true, 'Refreshing…');
+      await Promise.all([load({ force: true }), loadLoops(), loadCapabilities()]);
+      setBusy(refresh, false);
+    });
     paint();
     load();
     loadLoops();
+    loadCapabilities();
     live.start();
     timer = setInterval(() => (document.hidden ? null : load()), POLL_MS);
     const loopsTimer = setInterval(loadLoops, LOOPS_POLL_MS);
+    const capabilitiesTimer = setInterval(loadCapabilities, CAPABILITIES_POLL_MS);
     stopPolling = () => {
       closed = true;
       clearInterval(timer);
       clearInterval(loopsTimer);
+      clearInterval(capabilitiesTimer);
       live.stop();
     };
   },

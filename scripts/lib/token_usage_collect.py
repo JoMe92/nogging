@@ -23,7 +23,7 @@ import time
 import uuid
 
 from token_usage_store import Store, StoreError, StoreTimeout, StoreUnavailable, fact  # noqa: F401 (Store re-exported)
-from token_usage_adapters import ClaudeAdapter, CodexAdapter
+from token_usage_adapters import ClaudeAdapter, CodexAdapter, read_pi_session
 import token_usage_antigravity as agy
 
 VOCABULARY_VERSION = '1'
@@ -112,6 +112,7 @@ def complete_lines(path):
 def source_facts(source, segments):
     """(facts, diagnostics) for one exact runtime source."""
     runtime, diagnostics = source['runtime'], {}
+    followed = []
     if runtime == 'antigravity':
         result = agy.read_conversation(source['id'], root=source.get('root'))
         facts, diagnostics = list(result.records), dict(result.diagnostics)
@@ -129,14 +130,31 @@ def source_facts(source, segments):
         for item in adapter.diagnostics:
             kind = item.get('type', 'adapter') if isinstance(item, dict) else 'adapter'
             diagnostics[kind] = diagnostics.get(kind, 0) + 1
+    elif runtime == 'pi':
+        # Only the file of the recorded Pi session ID; without an ID nothing is read.
+        if not source.get('id'):
+            return [], {'unsupported_source': 1}
+        path = source.get('path')
+        if not path:
+            return [], {'source_missing': 1}
+        facts, diagnostics = read_pi_session(path, source['id'])
+        # A /fork or /clone the session reported (SPEC-p2qe): each file under
+        # its own session ID, counting only the entries its parent lacks, and
+        # assigned to the segments of every record that holds that ID.
+        for follow in source.get('follows') or ():
+            more, seen = read_pi_session(follow['path'], follow['id'])
+            followed.append((more, follow.get('segments', segments)))
+            for kind, count in seen.items():
+                diagnostics[f'followed_{kind}'] = diagnostics.get(f'followed_{kind}', 0) + count
     else:
         return [], {'unsupported_runtime': 1}
     out = []
-    for table, values in facts:
-        values = dict(values, segment_id=assign_segment(values.get('source_timestamp'), segments))
-        if values['segment_id'] is None:
-            diagnostics['segment_unattributed'] = diagnostics.get('segment_unattributed', 0) + 1
-        out.append((table, values))
+    for group, owners in [(facts, segments)] + followed:
+        for table, values in group:
+            values = dict(values, segment_id=assign_segment(values.get('source_timestamp'), owners))
+            if values['segment_id'] is None:
+                diagnostics['segment_unattributed'] = diagnostics.get('segment_unattributed', 0) + 1
+            out.append((table, values))
     return out, diagnostics
 
 

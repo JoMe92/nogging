@@ -35,3 +35,7 @@ a.card-name { display: inline-block; min-height: var(--target); line-height: var
 @media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } }
 
 .group-ended-count { color: var(--text-2); font-size: var(--type-2); font-weight: var(--weight-regular, 400); }
+
+.capability-isolation { font-weight: var(--weight-medium); }
+.capability-gaps { margin: var(--space-1) 0 0; padding-left: var(--space-4); color: var(--text-2); font-size: var(--type-2); }
+.capability-gaps li { overflow-wrap: anywhere; }

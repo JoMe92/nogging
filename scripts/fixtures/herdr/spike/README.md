@@ -14,6 +14,7 @@ facts the later tasks code against.
 | `read/{claude,codex,agy}/` | agent screens read under the real wrapper: idle, working, blocked; `.ansi` files are the attribute (SGR) variant |
 | `api/schema-excerpt.json` | the socket method list and the request schemas the backend uses (from `herdr api schema --json`) |
 | `exit-codes.tsv` | exit status of each captured call |
+| `json/agent-list-session.json` | `agent list` with the nested `agent_session` object herdr 0.9.5 reports for an integrated agent, captured 2026-12-12 from a Claude pane; the first entry carries Pi values (agent, source, a fixed ID), the third has no session (TASK-PIH-003) |
 
 Sanitization: home and scratch paths, user and host names, and session UUIDs
 are replaced by neutral values. Agent screens contain only synthetic probe

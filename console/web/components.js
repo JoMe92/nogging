@@ -218,3 +218,82 @@ export const loadingState = ({ title = 'Loading…', text = 'Waiting for the fir
   stateBlock('loading', { title, text, hint }, { role: 'status', 'aria-busy': 'true' });
 /** A read that failed; announced at once. */
 export const errorState = (state) => stateBlock('error', state, { role: 'alert' });
+
+export const FRESHNESS_STATES = Object.freeze(['fresh', 'stale', 'old', 'unknown']);
+export const PRIORITIES = Object.freeze(['high', 'medium', 'low']);
+
+/** How fresh a reading is: `fresh` within `staleMs`, `stale` within `oldMs`, else `old`; `unknown` if unreadable. */
+export function freshnessState(iso, nowMs, { staleMs = 5 * 60 * 1000, oldMs = 60 * 60 * 1000 } = {}) {
+  const at = Date.parse(iso ?? '');
+  if (Number.isNaN(at)) return 'unknown';
+  const age = nowMs - at;
+  return age <= staleMs ? 'fresh' : age <= oldMs ? 'stale' : 'old';
+}
+
+/**
+ * A freshness line: a shape (a filled, half or empty mark) and words, never colour alone. The
+ * words say how old the reading is ("Updated 2m ago"), and a stale or old one says so.
+ * @param {string | null | undefined} iso when the facts were read
+ * @param {{nowMs?: number, staleMs?: number, oldMs?: number}} [options]
+ */
+export function freshness(iso, { nowMs = Date.now(), ...limits } = {}) {
+  const state = freshnessState(iso, nowMs, limits);
+  const described = describeTime(iso, nowMs);
+  const age = described?.age || 'just now';
+  const words = { fresh: `Updated ${age}`, stale: `Stale, updated ${age}`, old: `Out of date, updated ${age}`, unknown: 'Not updated yet' }[state];
+  const mark = { fresh: '●', stale: '◐', old: '○', unknown: '–' }[state];
+  return el('span', { class: join('ds-fresh', `ds-fresh-${state}`) },
+    el('span', { class: 'ds-fresh-mark', 'aria-hidden': 'true' }, mark), words);
+}
+
+/** A priority marker: a shape and the word, `high`, `medium` or `low`. */
+export function priority(level) {
+  const known = PRIORITIES.includes(level) ? level : 'low';
+  const mark = { high: '▲', medium: '■', low: '▼' }[known];
+  return el('span', { class: join('ds-priority', `ds-priority-${known}`) },
+    el('span', { class: 'ds-priority-mark', 'aria-hidden': 'true' }, mark), `${known[0].toUpperCase()}${known.slice(1)} priority`);
+}
+
+/**
+ * A message the owner can act on: what happened, why it matters or what caused it, and what to do
+ * next, with the next step as a button or a command. `actions` are nodes (buttons or links).
+ * @param {{kind?: string, title: string, why?: string, next?: string, command?: string, actions?: Node[], class?: string}} options
+ */
+export function actionable({ kind = 'danger', title, why, next, command, actions = [], ...attrs }) {
+  return notice({ kind, ...attrs, class: join('ds-actionable', attrs.class) },
+    el('p', { class: 'ds-notice-title' }, title),
+    why ? el('p', { class: 'ds-actionable-why' }, why) : null,
+    next ? el('p', { class: 'ds-actionable-next' }, next, command ? [' ', el('code', null, command)] : null) : null,
+    actions.length ? el('div', { class: 'ds-actions' }, actions) : null);
+}
+
+/** A row that is a list item with the shared density: `selected` marks the chosen one in words and shape. */
+export function row({ selected = false, ...attrs } = {}, ...children) {
+  return el('li', { ...attrs, class: join('ds-row', selected && 'ds-row-selected', attrs.class), 'aria-current': selected ? 'true' : null }, ...children);
+}
+
+/** The one prominent next action of a page: a framed region that holds a primary button and its effect line. */
+export function nextAction({ title, effect, action }) {
+  return el('section', { class: 'ds-next', 'aria-label': title },
+    el('h2', { class: 'ds-next-title' }, title), effect ? el('p', { class: 'ds-next-effect' }, effect) : null, action);
+}
+
+/**
+ * A toolbar: the controls of one page or panel in one labelled row, so a reader and a screen
+ * reader find them together. `label` names what the controls act on ("Live updates").
+ */
+export function toolbar(label, ...nodes) {
+  return el('div', { class: 'ds-toolbar', role: 'toolbar', 'aria-label': label }, ...nodes);
+}
+
+/**
+ * A status row: short facts side by side (how fresh the reading is, what it covers, whether it is
+ * live or paused), announced politely. Each item is text or a node; `stale` marks the row as
+ * out of date in words the items already carry, and in the warning role.
+ * @param {(string | Node | null | undefined)[]} items
+ * @param {{stale?: boolean, class?: string}} [options]
+ */
+export function statusRow(items, { stale = false, ...attrs } = {}) {
+  return el('p', { role: 'status', ...attrs, class: join('ds-status-row', stale && 'ds-status-row-stale', attrs.class) },
+    items.filter((item) => item !== null && item !== undefined && item !== '').map((item) => el('span', { class: 'ds-status-item' }, item)));
+}

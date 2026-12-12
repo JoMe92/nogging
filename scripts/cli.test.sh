@@ -213,12 +213,25 @@ pre_tool_use_count=$(node -e "
 ")
 check "exactly one PreToolUse entry after a second run" [ "$pre_tool_use_count" = "1" ]
 
+# How many hooks of <event> in the JSON file <file> run a command containing <text>.
+hook_count() { # <file> <event> <text>
+  node -e "
+    const s = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
+    let n = 0;
+    for (const e of (s.hooks && s.hooks[process.argv[2]]) || []) for (const h of (e.hooks||[])) if ((h.command||'').includes(process.argv[3])) n++;
+    process.stdout.write(String(n));
+  " "$@"
+}
 sess_kept=$(node -e "
   const s = require('$merged/.claude/settings.json');
   const ss = (s.hooks && s.hooks.SessionStart) || [];
   process.stdout.write(String(ss.length));
 ")
-check "existing SessionStart hook preserved" [ "$sess_kept" = "1" ]
+check "existing SessionStart hook preserved, brief hook added beside it" [ "$sess_kept" = "2" ]
+check "the bd prime SessionStart hook is kept exactly once" \
+  [ "$(hook_count "$merged/.claude/settings.json" SessionStart 'bd prime --hook-json')" = "1" ]
+check "the Claude brief hook is added exactly once" \
+  [ "$(hook_count "$merged/.claude/settings.json" SessionStart 'bead context --hook claude')" = "1" ]
 check "unrelated setting preserved" node -e "process.exit(require('$merged/.claude/settings.json').model === 'sonnet' ? 0 : 1)"
 
 check "gitignore keeps original line" grep -qx 'node_modules/' "$merged/.gitignore"
@@ -244,10 +257,10 @@ cat > "$codexrepo/.codex/hooks.json" <<'JSON'
 }
 JSON
 printf '[features]\nhooks = true\n' > "$codexrepo/.codex/config.toml"
-hooks_before=$(md5sum < "$codexrepo/.codex/hooks.json")
 toml_before=$(md5sum < "$codexrepo/.codex/config.toml")
 
 ( cd "$codexrepo" && node "$cli" init --no-beads --no-systemd >/dev/null )
+hooks_before=$(md5sum < "$codexrepo/.codex/hooks.json")
 ( cd "$codexrepo" && node "$cli" init --no-beads --no-systemd >/dev/null )
 
 bd_entries=$(node -e "
@@ -258,7 +271,12 @@ bd_entries=$(node -e "
   process.stdout.write(String(n));
 ")
 check "mergeCodex keeps the bd SessionStart entry exactly once" [ "$bd_entries" = "1" ]
-check "mergeCodex does not rewrite a valid .codex/hooks.json" \
+check "mergeCodex keeps the bd entry first and its matcher as written" \
+  node -e "const e = require('$codexrepo/.codex/hooks.json').hooks.SessionStart[0];
+    process.exit(e.matcher === 'startup|resume|clear' && e.hooks[0].command === 'bd codex-hook SessionStart' ? 0 : 1)"
+check "mergeCodex adds the Codex brief hook exactly once" \
+  [ "$(hook_count "$codexrepo/.codex/hooks.json" SessionStart 'bead context --hook codex')" = "1" ]
+check "mergeCodex does not rewrite .codex/hooks.json a second time" \
   [ "$hooks_before" = "$(md5sum < "$codexrepo/.codex/hooks.json")" ]
 check "mergeCodex never touches .codex/config.toml" \
   [ "$toml_before" = "$(md5sum < "$codexrepo/.codex/config.toml")" ]
@@ -435,6 +453,37 @@ if command -v npm >/dev/null 2>&1; then
     tgz=$(find "$pack" -name '*.tgz' | head -1)
     tar -xzf "$tgz" -C "$pack"
     pkg="$pack/package"
+    # One packed install on a PATH without Pi; personal runtime state is never touched.
+    np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
+    git -C "$np/repo" init -q
+    for runtime in pi codex claude; do printf 'personal %s\n' "$runtime" >"$np/home/.$runtime/nested/settings"; done
+    personal_hash() { ( cd "$np/home" && find .pi .codex .claude -type f -print0 | sort -z | xargs -0 sha256sum ); }
+    personal_before=$(personal_hash)
+    ln -s "$(command -v node)" "$np/bin/node"
+    for tool in bd dolt; do printf '#!/usr/bin/env bash\nexit 0\n' >"$np/bin/$tool"; chmod +x "$np/bin/$tool"; done
+    np_path="$np/bin:/usr/bin:/bin"
+    check "packed no-Pi PATH really lacks pi" env PATH="$np_path" bash -c '! command -v pi >/dev/null'
+    rc=0; ( cd "$np/repo" && HOME="$np/home" PATH="$np_path" node "$pkg/bin/cli.js" init --no-beads --no-systemd >"$np/init.out" 2>&1 ) || rc=$?
+    check "packed no-Pi init succeeds" [ "$rc" -eq 0 ]
+    check "packed no-Pi init leaves routing absent" test ! -e "$np/repo/.nogging/agent-routing.json"
+    check "packed no-Pi init leaves personal config unchanged" [ "$personal_before" = "$(personal_hash)" ]
+    # TASK-DRO-006: an init without systemd stays inert, and the Claude/native orchestrator reads
+    # its status with no `happier` (and no systemd) on PATH.
+    check "packed no-systemd init writes no unit and no orchestrator state" \
+      bash -c '[ -z "$(find "$1" -name "*.service" -not -path "*/.git/*" -not -path "*/node_modules/*" | head -1)" ] && [ ! -e "$1/.nogging/state/orchestrator.json" ]' _ "$np/repo"
+    check "packed Claude/native status runs without happier on PATH" \
+      env HOME="$np/home" PATH="$np_path" bash -c '! command -v happier >/dev/null && cd "$1" && ./scripts/nogg orchestrator status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"selection\"][\"control\"] == \"native\" and d[\"selection\"][\"agent\"] == \"claude\" and d[\"schema_version\"] == 1, d"' _ "$np/repo"
+    rc=0; ( cd "$np/repo" && HOME="$np/home" PATH="$np_path" node "$pkg/bin/cli.js" update --no-beads --no-systemd >"$np/update.out" 2>&1 ) || rc=$?
+    check "packed no-Pi update succeeds" [ "$rc" -eq 0 ]
+    check "packed no-Pi update leaves routing absent" test ! -e "$np/repo/.nogging/agent-routing.json"
+    check "packed no-Pi update leaves personal config unchanged" [ "$personal_before" = "$(personal_hash)" ]
+    rc=0; ( cd "$np/repo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED HOME="$np/home" PATH="$np_path" ./scripts/nogg doctor >"$np/doctor.out" 2>&1 ) || rc=$?
+    check "packed no-Pi doctor passes" [ "$rc" -eq 0 ]
+    if [ "$rc" -ne 0 ]; then tail -40 "$np/doctor.out"; fi
+    rc=0; ( cd "$np/repo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED HOME="$np/home" PATH="$np_path" ./scripts/nogg route preset pi-first --write >"$np/preset.out" 2>&1 ) || rc=$?
+    check "packed preset installs" [ "$rc" -eq 0 ]
+    check "packed preset leaves personal config unchanged" [ "$personal_before" = "$(personal_hash)" ]
+
     packrepo="$work/packinstall"; mkdir -p "$packrepo"; git -C "$packrepo" init -q
     mkdir -p "$packrepo/.claude" "$packrepo/.agents/skills/user-skill" "$packrepo/scripts/hooks"
     cat > "$packrepo/.claude/settings.json" <<'JSON'
@@ -466,6 +515,22 @@ PY
     check "packed install succeeds"                 [ "$rc" -eq 0 ]
     check "packed install keeps user hooks and skills" \
       user_content_kept "user-first nogging-guard user-last nogging-observability"
+    # SPEC-f8nu: the Bead brief reaches a packed install's Claude Code and Codex sessions,
+    # through this repository's own SessionStart entries, which bead-context-hooks.test.sh runs.
+    brief_entries_installed() { # <expected count of each brief hook>
+      python3 - "$packrepo" "$root" "$1" <<'PY'
+import json, pathlib, sys
+target, source, want = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), int(sys.argv[3])
+for rel, runtime in ((".claude/settings.json", "claude"), (".codex/hooks.json", "codex")):
+    marker = f"bead context --hook {runtime}"
+    own = [e for e in json.loads((source / rel).read_text())["hooks"]["SessionStart"]
+           if any(marker in h["command"] for h in e["hooks"])]
+    got = [e for e in json.loads((target / rel).read_text())["hooks"].get("SessionStart", [])
+           if any(marker in h.get("command", "") for h in e.get("hooks", []))]
+    assert len(own) == 1 and got == own * want, (rel, got)
+PY
+    }
+    check "packed install wires the Claude and Codex brief hooks once each" brief_entries_installed 1
 
     # --- configurable agent routing in the packed install (TASK-RTG-006) ----
     # Design Decision 11: init scaffolds `agent_routing_file` and writes no routing file,
@@ -500,7 +565,9 @@ case "$cmd" in
 esac
 exit 0
 STUB
-      for stub in claude codex agy pi; do printf '#!/usr/bin/env bash\nexit 0\n' > "$rt/bin/$stub"; done
+      for stub in claude codex agy; do printf '#!/usr/bin/env bash\nexit 0\n' > "$rt/bin/$stub"; done
+      # Pi 1.4.0 or newer lists --session-id, which every supervised Pi launch needs.
+      printf '#!/usr/bin/env bash\n[ "${1:-}" = --help ] && echo "  --session-id <id>"\nexit 0\n' > "$rt/bin/pi"
       chmod +x "$rt"/bin/*
       rt_nogg() { # <args...>: the installed CLI with stubbed bd, tmux and agent binaries
         ( cd "$packrepo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED -u TMUX -u TMUX_PANE \
@@ -567,6 +634,79 @@ JSON
       check "packed routing file is left unchanged by routing" \
         [ "$routing_before" = "$(sha256sum < "$packrepo/$routing_rel")" ]
       rm -rf "$packrepo/.nogging/state/sessions"
+
+      # --- the Claude/native orchestrator, start to stop, with no `happier` (TASK-DRO-007) ---
+      # One packed install of its own: with the workspace trusted by the operator, `start` records the
+      # selection and starts the unit, the supervisor launches the owned session, `status` reads it and
+      # `stop` ends it, all on a PATH without `happier` and without touching user-global files. Only an
+      # execution role of the same install is fenced; the orchestrator carries the exception it always had.
+      orc="$work/orc-packed"; mkdir -p "$orc/repo" "$orc/bin" "$orc/sysd" "$orc/tmux" "$orc/home"
+      git -C "$orc/repo" init -q
+      cp "$rt/bin/bd" "$rt/bin/claude" "$rt/bin/codex" "$orc/bin/"
+      ln -s "$(command -v node)" "$orc/bin/node"   # node may live outside the restricted PATH
+      cat > "$orc/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+d="${SYSTEMCTL_STATE_DIR:?}"; printf '%s\n' "$*" >>"$d/calls.log"; [ "${1:-}" = --user ] && shift
+case "${1:-}" in
+  is-enabled) cat "$d/enabled" 2>/dev/null || { echo not-found; exit 1; } ;;
+  is-active) cat "$d/active" 2>/dev/null || { echo inactive; exit 3; } ;;
+  stop|disable) echo disabled >"$d/enabled"; echo inactive >"$d/active" ;;
+  enable) echo enabled >"$d/enabled" ;;
+  start|restart) echo enabled >"$d/enabled"; echo active >"$d/active" ;;
+esac
+STUB
+      printf '#!/usr/bin/env bash\necho Linger=no\n' > "$orc/bin/loginctl"
+      # A live session ends when it is killed or interrupted, as a real pane does.
+      cat > "$orc/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == "-L" ]] && shift 2
+cmd="${1:-}"; shift || true
+printf '%s %s\n' "$cmd" "$*" >>"${TMUX_STUB_DIR:?}/calls.log"
+name=""; a=("$@"); for i in "${!a[@]}"; do [[ "${a[i]}" == -s || "${a[i]}" == -t ]] && name="${a[i+1]}"; done
+case "$cmd" in
+  new-session) : >"$TMUX_STUB_DIR/live-$name" ;;
+  list-sessions) for f in "$TMUX_STUB_DIR"/live-*; do [[ -e "$f" ]] && echo "${f##*/live-}"; done ;;
+  has-session) [[ -e "$TMUX_STUB_DIR/live-$name" ]] || { echo "can't find session: $name" >&2; exit 1; } ;;
+  kill-session|send-keys) rm -f "$TMUX_STUB_DIR/live-$name" ;;
+esac
+exit 0
+STUB
+      chmod +x "$orc/bin/"*
+      orc_path="$orc/bin:$(dirname "$(command -v python3)"):/usr/bin:/bin"
+      check "packed orchestrator flow runs on a PATH without happier" env PATH="$orc_path" bash -c '! command -v happier >/dev/null'
+      rc=0; ( cd "$orc/repo" && HOME="$orc/home" PATH="$orc_path" node "$pkg/bin/cli.js" init --no-beads --no-systemd >"$orc/init.out" 2>&1 ) || rc=$?
+      check "packed orchestrator install succeeds" [ "$rc" -eq 0 ]
+      orc_root=$(cd "$orc/repo" && pwd -P)
+      printf '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' "$orc_root" > "$orc/home/.claude.json"
+      mkdir -p "$orc/repo/systemd"
+      printf '[Service]\nExecStart=%s/scripts/nogg orchestrator run\n' "$orc_root" > "$orc/repo/systemd/nogg-orchestrator-repo.service"
+      orc_nogg() { ( cd "$orc/repo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED -u TMUX -u TMUX_PANE \
+          HOME="$orc/home" PATH="$orc_path" NOGGING_ROOT="$orc_root" BD_STUB_LOG="$orc/bd.log" TMUX_STUB_DIR="$orc/tmux" \
+          SYSTEMCTL_STATE_DIR="$orc/sysd" NOGG_LAUNCH_SETTLE_SECONDS=0 XDG_CACHE_HOME="$orc/cache" ./scripts/nogg "$@" ); }
+      orc_user_files() { ( cd "$orc/home" && find . -type f -print0 | sort -z | xargs -0 sha256sum ); }
+      orc_field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
+          "$orc/repo/.nogging/state/sessions/$1.json" "$2"; }
+      orc_user_before=$(orc_user_files)
+      rc=0; orc_nogg orchestrator start >"$orc/start.out" 2>&1 || rc=$?
+      check "packed Claude/native start records the selection and starts the unit" \
+        bash -c '[ "$1" -eq 0 ] && grep -qF "started claude/native" "$2" && grep -qx -- "--user start nogg-orchestrator-repo.service" "$3/calls.log"' _ "$rc" "$orc/start.out" "$orc/sysd"
+      ( orc_nogg orchestrator run >"$orc/run.out" 2>&1 & echo $! >"$orc/run.pid" )
+      for _ in $(seq 1 100); do [ -e "$orc/tmux/live-nogg-orchestrator-repo" ] && break; sleep 0.1; done
+      check "packed supervisor launches the owned tmux session" test -e "$orc/tmux/live-nogg-orchestrator-repo"
+      orc_status=$(orc_nogg orchestrator status 2>&1 || true)
+      check "packed Claude/native status shows the live selection, its trust and its authority" \
+        bash -c 'grep -qF "selection: claude/native" <<<"$0" && grep -qF "trusted (" <<<"$0" && grep -qF "authority: FULL-ACCESS, floor lifted" <<<"$0"' "$orc_status"
+      check "packed orchestrator record is unfenced" \
+        [ "$(orc_field nogg-orchestrator-repo openspec_readonly)" = False -a "$(orc_field nogg-orchestrator-repo role)" = orchestrator ]
+      rc=0; orc_nogg orchestrator stop >"$orc/stop.out" 2>&1 || rc=$?
+      check "packed Claude/native stop ends the session and the unit" \
+        bash -c '[ "$1" -eq 0 ] && [ ! -e "$2/live-nogg-orchestrator-repo" ] && grep -qx -- "--user stop nogg-orchestrator-repo.service" "$3/calls.log"' _ "$rc" "$orc/tmux" "$orc/sysd"
+      for _ in $(seq 1 50); do kill -0 "$(cat "$orc/run.pid")" 2>/dev/null || break; sleep 0.1; done
+      rc=0; orc_nogg session launch --role lead --bead SPEC-route --cwd "$orc_root" --agent claude --full-access >"$orc/lead.out" 2>&1 || rc=$?
+      lead_rec=$(sed -n 's/^.*\(sf-lead-[A-Za-z0-9-]*\).*$/\1/p' "$orc/lead.out" | head -1)
+      check "packed execution role of the same install is fenced" \
+        bash -c '[ "$1" -eq 0 ] && [ -n "$2" ] && [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"openspec_readonly\"])" "$3/$2.json")" = True ]' _ "$rc" "$lead_rec" "$orc/repo/.nogging/state/sessions"
+      check "packed orchestrator flow leaves user-global files unchanged" [ "$orc_user_before" = "$(orc_user_files)" ]
     fi
 
     # Every executable in the package installs executable (#263).
@@ -723,7 +863,7 @@ assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" 
       # The Cockpit (TASK-CKP-008): the shell serves every script and stylesheet it names, its router
       # opens `#/` and each Cockpit sub-page and no other, and each Cockpit read needs a login.
       check "the installed Console serves the Cockpit and refuses its data without a login" \
-        node --input-type=module - "$con_url" <<'NODE'
+        node --input-type=module - "$con_url" "file://$packrepo/console/web" <<'NODE'
 const base = process.argv[2];
 const get = (path) => fetch(new URL(path, base));
 const html = await (await get('/')).text();
@@ -733,8 +873,10 @@ for (const asset of assets) {
   const answer = await get(asset);
   if (answer.status !== 200) throw new Error(`GET ${asset} answered ${answer.status}`);
 }
-const router = await (await get('/router.js')).text();
-const { parseRoute } = await import(`data:text/javascript,${encodeURIComponent(router)}`);
+// router.js imports navigation.js, so it is loaded from the packed copy's files, not from a data: URL.
+const answered = await get('/router.js');
+if (answered.status !== 200) throw new Error(`GET /router.js answered ${answered.status}`);
+const { parseRoute } = await import(`${process.argv[3]}/router.js`);
 const pages = { '#/': 'today', '#/cockpit': 'today', '#/cockpit/delivery': 'delivery',
   '#/cockpit/discoveries': 'discoveries', '#/cockpit/usage': 'usage', '#/cockpit/release': 'release' };
 for (const [hash, page] of Object.entries(pages)) {
@@ -752,14 +894,14 @@ NODE
       check "the installed Console serves #/agents and #/graph" \
         node --input-type=module -e "
           const [base, web] = process.argv.slice(1);
-          const { parseRoute, NAV } = await import(web + '/router.js');
+          const { parseRoute, SECTIONS } = await import(web + '/router.js');
           for (const asset of ['/views/agents.js', '/views/graph.js', '/graph-model.js', '/router.js']) {
             const res = await fetch(new URL(asset, base));
             if (res.status !== 200) throw new Error(asset + ' ' + res.status);
           }
           const views = ['#/agents', '#/overview', '#/graph'].map((hash) => parseRoute(hash).view);
           if (views.join() !== 'agents,agents,graph') throw new Error(views.join());
-          if (!['Agents', 'Graph'].every((label) => NAV.some((entry) => entry.label === label))) throw new Error('nav');
+          if (!['Agents', 'Queue and Roadmap'].every((label) => SECTIONS.some((entry) => entry.label === label))) throw new Error('nav');
           const graph = await fetch(new URL('/api/v1/graph', base));
           if (graph.status !== 401) throw new Error('graph ' + graph.status);" \
         "$con_url" "file://$packrepo/console/web"
@@ -816,6 +958,42 @@ PY
     check "packed update with no changes leaves the manifest identical" [ "$manifest_before" = "$(cat "$manifest")" ]
     check "packed update with no changes writes no .nogging-new" \
       [ -z "$(find "$packrepo" -name '*.nogging-new' -not -path '*/.git/*' | head -1)" ]
+    check "packed update keeps the brief hooks at one each" brief_entries_installed 1
+
+    # TASK-DRO-006, "Upgrade preserves a stopped Codex selection": the package ships the Codex
+    # orchestrator payload, and update and remove keep a saved Codex/happier selection, its
+    # checkpoint and a stopped record byte for byte and start nothing.
+    for shipped in .codex/prompts/orchestrate.md .nogging/launch-profiles/orchestrator.codex.toml \
+                   .nogging/launch-prompts/orchestrator.md scripts/lib/orchestrator_status.py \
+                   schemas/orchestrator-status/v1/status.schema.json; do
+      check "packed install ships $shipped" test -f "$packrepo/$shipped"
+    done
+    python3 - "$packrepo" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "scripts/lib"))
+import orchestrator_recovery as r, orchestrator_selection as s
+sel = s.Selection("codex", "happier")
+state = s.with_selection(None, sel, "2026-12-12T10:00:00Z", "operator")
+cp = r.make_checkpoint(sel, "00000000-0000-4000-8000-0000000000e1", True, "nogg-orchestrator-x",
+                       str(root), "2026-12-12T10:00:01Z", remote_session_id="remote-e1")
+s.write_state(root / ".nogging/state/orchestrator.json", r.with_checkpoint(state, sel, cp))
+PY
+    mkdir -p "$packrepo/.nogging/state/sessions"
+    printf '%s\n' '{"name":"nogg-orchestrator-x","role":"orchestrator","agent":"codex","control":"happier","state":"stopped","exit_reason":"stopped by operator","codex_thread_id":"00000000-0000-4000-8000-0000000000e1"}' \
+      >"$packrepo/.nogging/state/sessions/nogg-orchestrator-x.json"
+    selection_hash() { ( cd "$packrepo/.nogging/state" && sha256sum orchestrator.json sessions/nogg-orchestrator-x.json ); }
+    selection_before=$(selection_hash)
+    # Nothing the update runs may start a service or a runtime: stubs on PATH record every call.
+    # Reading state (`is-enabled`, `list-sessions`, `show-user`) and Codex's own bounded trust and
+    # sandbox probes are not starts; any other call is.
+    started() { grep -vE '^(systemctl --user (is-enabled|is-active)|loginctl show-user|tmux( -L [A-Za-z0-9_-]+| -N)* (list-sessions|has-session)|codex (app-server|sandbox --help))' "$stubs/calls.log" || true; }
+    stubs="$work/dro-stubs"; mkdir -p "$stubs"; : >"$stubs/calls.log"
+    for tool in systemctl loginctl tmux claude codex happier; do
+      printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls.log"\nexit 1\n' "$tool" "$stubs" >"$stubs/$tool"
+      chmod +x "$stubs/$tool"
+    done
 
     # A "next release": same package with changed upstream content.
     pkg2="$pack/package-next"; cp -r "$pkg" "$pkg2"
@@ -831,8 +1009,15 @@ PY
     config_before=$(sha256sum < "$packrepo/.nogging/config.json")
     printf '\n# upstream next release\n' >> "$pkg2/scripts/lib/agent_routing.py"
     rc=0
-    upd_out=$( cd "$packrepo" && node "$pkg2/bin/cli.js" update --no-systemd 2>&1 ) || rc=$?
+    printf '\n# local customisation\n' >> "$packrepo/.codex/prompts/orchestrate.md"
+    printf '\n# upstream next release\n' >> "$pkg2/.codex/prompts/orchestrate.md"
+    upd_out=$( cd "$packrepo" && PATH="$stubs:$PATH" node "$pkg2/bin/cli.js" update --no-systemd 2>&1 ) || rc=$?
     check "packed update over a modified file exits 0" [ "$rc" -eq 0 ]
+    check "a stopped Codex selection, its checkpoint and its record survive the update" \
+      [ "$selection_before" = "$(selection_hash)" ]
+    check "the update started no service and no runtime" test -z "$(started)"
+    check "a locally modified Codex entry point is kept, upstream beside it" \
+      bash -c 'grep -qF "local customisation" "$1/.codex/prompts/orchestrate.md" && [ -f "$1/.codex/prompts/orchestrate.md.nogging-new" ]' _ "$packrepo"
     check "packed update keeps a config without agent_routing_file unchanged" \
       [ "$config_before" = "$(sha256sum < "$packrepo/.nogging/config.json")" ]
     check "packed update leaves the routing file unchanged" \
@@ -879,8 +1064,12 @@ PY
     rc=0
     ( cd "$packrepo" && node "$pkg2/bin/cli.js" remove >/dev/null 2>&1 ) || rc=$?
     check "packed remove exits 0" [ "$rc" -eq 0 ]
+    check "remove keeps the selection, the checkpoint and the stopped record" \
+      [ "$selection_before" = "$(selection_hash)" ]
+    check "remove started no service and no runtime" test -z "$(started)"
     check "remove deletes the installed manifest" test ! -e "$manifest"
     check "remove keeps user hooks and skills" user_content_kept "user-first user-last"
+    check "remove takes the brief hooks away" brief_entries_installed 0
     check "remove deletes the installed nogging skills" test ! -e "$packrepo/.agents/skills/nogging-plan/SKILL.md"
     # remove deletes files, as for every verbatim tree; empty directories may remain.
     check "remove deletes the Pi extension home" \

@@ -583,6 +583,55 @@ class TicketTests(unittest.TestCase):
         source.plan_commit = lambda name: "not a sha"
         self.assertIsNone(view.ticket_data(source, "SPEC-ef56")["plan"]["plan_commit"])
 
+    def test_the_plan_comparison_is_passed_through_and_cleaned(self):
+        """workspace-delivery-trust TASK-WDT-002: the comparison is informational and bounded."""
+        source = self.facts.sources()
+        current = "c" * 40
+        source.plan_commit = lambda name: current
+        self.assertNotIn("comparison", view.ticket_data(source, "SPEC-ij90")["plan"])  # no reader: older shape
+        seen = []
+        def compare(change, released, now):
+            seen.append((change, released, now))
+            return {"status": "progress_only", "reason": None, "released_commit": "a" * 40, "plan_commit": current,
+                    "paths": ["tasks.md", 7, "mail someone@example.org"] + [f"p{i}" for i in range(30)],
+                    "paths_truncated": False, "ticked": ["TASK-RL-001", "not a task", "TASK-RL-002 x"],
+                    "unticked": [], "covers": "everything", "extra": "dropped"}
+        source.plan_compare = compare
+        doc = view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
+        self.assertEqual(seen, [("released-one", "abc1234", current)])
+        self.assertEqual((doc["status"], doc["reason"], doc["released_commit"], doc["plan_commit"], doc["covers"]),
+                         ("progress_only", None, "a" * 40, current, "plan_files"))
+        self.assertEqual(doc["paths"][:2], ["tasks.md", "mail <address>"])
+        self.assertEqual((len(doc["paths"]), doc["ticked"]), (20, ["TASK-RL-001"]))
+        self.assertNotIn("extra", doc)
+
+    def test_the_plan_comparison_fails_closed(self):
+        source = self.facts.sources()
+        source.plan_commit = lambda name: "c" * 40
+        calls = []
+        source.plan_compare = lambda change, released, now: calls.append(released) or {"status": "unavailable", "reason": "missing_object"}
+        # Not released yet: the reader is asked with no release commit.
+        self.assertEqual(view.ticket_data(source, "SPEC-ab12")["plan"]["comparison"]["reason"], "missing_object")
+        self.assertEqual(calls, [None])
+        # A release record without a commit is never a first release.
+        self.facts.beads.append(bead("SPEC-nc01", labels=["nogg:change:released-one"],
+                                     metadata={"nogg_release": {"at": "2026-12-09T10:00:00Z"}}))
+        view.ticket_data(source, "SPEC-nc01")
+        self.assertEqual(calls[-1], "")
+        for answer in (RuntimeError("git"), None, {"status": "permitted"}, ["progress_only"]):
+            with self.subTest(answer=answer):
+                def compare(change, released, now, answer=answer):
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+                source.plan_compare = compare
+                doc = view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
+                self.assertEqual((doc["status"], doc["reason"]), ("unavailable", "git_failed"))
+        source.plan_compare = lambda change, released, now: {"status": "changed", "reason": "ignored"}
+        self.assertIsNone(view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]["reason"])
+        # A ticket without a linked change carries no comparison.
+        self.assertNotIn("comparison", view.ticket_data(source, "SPEC-cd34")["plan"])
+
     def test_the_release_record_names_no_actor(self):
         release = self.ticket("SPEC-ij90")["plan"]["release"]
         self.assertEqual(release, {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"})
@@ -776,6 +825,123 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(sorted(shown), ["board-filters", "released-one"])
 
 
+class ProgressTests(unittest.TestCase):
+    """Task progress counts exact (change, task) pairs only (workspace-delivery-trust, TASK-WDT-001)."""
+
+    PARTIAL = ("- [x] TASK-PT-001 [standard] Exact and closed.\n- [x] TASK-PT-002 [standard] Foreign match.\n"
+               "- [ ] TASK-PT-003 [standard] Duplicate match.\n")
+
+    def setUp(self):
+        self.facts = Facts()
+        self.facts.beads += [
+            bead("SPEC-pt01", labels=task("TASK-PT-001", "partial"), status="closed"),
+            bead("SPEC-pt02", labels=task("TASK-PT-002", "elsewhere"), status="closed"),
+            bead("SPEC-pt03", labels=task("TASK-PT-003", "partial")),
+            bead("SPEC-pt04", labels=task("TASK-PT-003", "partial"), status="closed"),
+            bead("SPEC-pt90", labels=["nogg:change:partial"]),
+        ]
+        self.facts.changes.append({"name": "partial", "proposal": "## Why\n\nPartial.\n", "tasks": self.PARTIAL})
+
+    def change(self, name="partial", tasks=None):
+        if tasks is not None:
+            for item in self.facts.changes:
+                if item["name"] == name:
+                    item["tasks"] = tasks
+        return next(c for c in view.roadmap_data(self.facts.sources())["changes"] if c["name"] == name)
+
+    def rows(self, name="partial", tasks=None):
+        return {t["id"]: t for t in self.change(name, tasks)["tasks"]}
+
+    def test_one_exact_closed_one_foreign_and_one_duplicate_show_one_of_three(self):
+        change = self.change()
+        self.assertEqual((change["tasks_done"], change["tasks_total"], change["tasks_unresolved"]), (1, 3, 2))
+        self.assertEqual(change["state"], "open", "a ticked file and a foreign closed Bead never complete a change")
+        rows = self.rows()
+        self.assertEqual((rows["TASK-PT-001"]["bead_id"], rows["TASK-PT-001"]["done"]), ("SPEC-pt01", True))
+        self.assertEqual((rows["TASK-PT-002"]["unresolved"], rows["TASK-PT-002"]["bead_id"], rows["TASK-PT-002"]["done"]),
+                         ("foreign", None, False))
+        self.assertEqual(rows["TASK-PT-002"]["candidates"], ["SPEC-pt02"])
+        self.assertTrue(rows["TASK-PT-002"]["ticked"], "the tick is kept apart as mirror evidence")
+        dup = rows["TASK-PT-003"]
+        self.assertEqual((dup["unresolved"], dup["bead_id"], dup["done"], dup["candidates"]),
+                         ("duplicate", None, False, ["SPEC-pt03", "SPEC-pt04"]))
+        self.assertIn("none is picked", dup["unresolved_text"])
+
+    def test_a_reopened_checked_task_counts_as_open(self):
+        rows = self.rows("released-one", "- [x] TASK-RL-001 [standard] Ticked.\n- [x] TASK-RL-002 [standard] Ticked, Bead open.\n")
+        self.assertEqual(rows["TASK-RL-002"]["done"], False)
+        self.assertEqual(rows["TASK-RL-002"]["mirror"], "reopened")
+        change = self.change("released-one")
+        self.assertEqual((change["tasks_done"], change["tasks_reopened"], change["state"]), (1, 1, "open"))
+
+    def test_a_closed_bead_with_an_empty_tick_is_closed_with_a_pending_mirror(self):
+        change = self.change("released-one", "- [ ] TASK-RL-001 [standard] Closed, not ticked.\n")
+        self.assertEqual((change["tasks_done"], change["tasks_mirror_pending"], change["state"]), (1, 1, "done"))
+        self.assertEqual(change["tasks"][0]["mirror"], "pending")
+
+    def test_a_change_without_tasks_is_never_complete(self):
+        change = self.change("released-one", "No task lines here.\n")
+        self.assertEqual((change["tasks_done"], change["tasks_total"], change["state"]), (0, 0, "open"))
+
+    def test_a_task_without_a_bead_is_unresolved_and_counted(self):
+        change = self.change("released-two", "- [x] TASK-RT-001 [standard] Done.\n- [x] TASK-RT-002 [standard] No Bead.\n")
+        self.assertEqual((change["tasks_done"], change["tasks_total"], change["tasks_unresolved"], change["state"]),
+                         (1, 2, 1, "open"))
+        self.assertEqual(change["tasks"][1]["unresolved"], "missing")
+
+    def test_wrong_labels_never_match(self):
+        self.facts.beads += [
+            bead("SPEC-wl01", labels=["openspec:task:TASK-WL-001"], status="closed"),
+            bead("SPEC-wl02", labels=task("TASK-WL-002", "partial", "openspec:change:other"), status="closed"),
+            bead("SPEC-wl03", labels=["openspec:change:partial", "openspec:task:lower-case"], status="closed"),
+            bead("SPEC-wl04", labels=task("TASK-WL-004", "partial"), status="bogus"),
+        ]
+        rows = self.rows("partial", "".join(f"- [ ] TASK-WL-00{n} [standard] x\n" for n in (1, 2, 4)))
+        self.assertEqual([rows[f"TASK-WL-00{n}"]["unresolved"] for n in (1, 2, 4)], ["labels", "labels", "status"])
+        self.assertTrue(all(r["bead_id"] is None and not r["done"] for r in rows.values()))
+
+    def test_a_task_listed_twice_flags_every_row_and_picks_nothing(self):
+        rows = view.resolve_tasks(view.parse_tasks("- [ ] TASK-PT-001 [fast] a\n- [ ] TASK-PT-001 [fast] b\n"),
+                                  "partial", view.build_graph(self.facts.beads, []))
+        self.assertEqual([r["reason"] for r in rows], ["repeated", "repeated"])
+        self.assertEqual([r["bead"] for r in rows], [None, None])
+
+    def test_the_title_and_the_order_never_match(self):
+        self.facts.beads.append(bead("SPEC-ti01", status="closed", title="TASK-TI-001"))
+        rows = self.rows("partial", "- [x] TASK-TI-001 [fast] Titled.\n")
+        self.assertEqual(rows["TASK-TI-001"]["unresolved"], "missing")
+
+    def test_candidates_are_bounded(self):
+        self.facts.beads += [bead(f"SPEC-dd{n:02d}", labels=task("TASK-DD-001", "partial")) for n in range(9)]
+        row = self.rows("partial", "- [ ] TASK-DD-001 [fast] x\n")["TASK-DD-001"]
+        self.assertEqual((row["unresolved"], len(row["candidates"])), ("duplicate", view.CANDIDATE_LIMIT))
+
+    def test_the_roadmap_and_the_linked_ticket_share_one_snapshot(self):
+        self.facts.beads.append(bead("SPEC-lk01", labels=["nogg:change:partial"]))
+        detail = view.ticket_data(self.facts.sources(), "SPEC-lk01")["plan"]
+        change = self.change()
+        self.assertEqual(detail["tasks"], [{k: v for k, v in t.items() if k not in ("ready", "blockers")}
+                                           for t in change["tasks"]])
+        self.assertEqual({k: detail[k] for k in ("tasks_done", "tasks_total", "tasks_unresolved")},
+                         {k: change[k] for k in ("tasks_done", "tasks_total", "tasks_unresolved")})
+
+    def test_an_unavailable_tracker_is_unavailable_not_zero(self):
+        source = self.facts.sources()
+        source.beads = lambda: (_ for _ in ()).throw(view.BeadsUnavailable("down"))
+        with self.assertRaises(view.BeadsUnavailable):
+            view.roadmap_data(source)
+
+    def test_reading_writes_nothing_and_leaves_the_beads_as_they_were(self):
+        before = json.dumps(self.facts.beads, sort_keys=True)
+        self.change()
+        view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        self.assertEqual(json.dumps(self.facts.beads, sort_keys=True), before)
+
+    def test_a_task_still_reads_when_a_bead_has_no_labels_list(self):
+        self.facts.beads.append({"id": "SPEC-nl01", "status": "closed", "labels": "not-a-list"})
+        self.assertEqual(self.change()["tasks_done"], 1)
+
+
 class ExampleTests(unittest.TestCase):
     """The three examples satisfy their schemas, and a fixture-built answer does too."""
 
@@ -794,6 +960,16 @@ class ExampleTests(unittest.TestCase):
         self.check("roadmap", api.envelope(view.roadmap_data(source), now=lambda: NOW))
         for identifier in ("SPEC-ab12", "SPEC-e002", "SPEC-ij90"):
             self.check("ticket", api.envelope(view.ticket_data(source, identifier), now=lambda: NOW))
+        source.plan_commit = lambda name: "c" * 40
+        for status in ("first_release", "identical", "progress_only", "changed", "unavailable"):
+            source.plan_compare = lambda change, released, now, status=status: {
+                "status": status, "reason": "limit", "released_commit": "a" * 40, "plan_commit": "c" * 40,
+                "paths": ["tasks.md"], "ticked": ["TASK-RL-001"]}
+            self.check("ticket", api.envelope(view.ticket_data(source, "SPEC-ij90"), now=lambda: NOW))
+        broken = api.envelope(view.ticket_data(source, "SPEC-ij90"), now=lambda: NOW)
+        broken["data"]["plan"]["comparison"]["status"] = "permitted"
+        schema = json.loads((SCHEMAS / "ticket.schema.json").read_text())
+        self.assertFalse(helpers.validate_subset(broken, schema, schema))
         reviewed(facts, "SPEC-kl12", rejection(ago(0.5), rework=["SPEC-rw01"]))
         self.assertEqual(entries(facts)["SPEC-kl12"]["stage"], "rejected")
         self.check("tickets", api.envelope(view.tickets_data(source), now=lambda: NOW))
@@ -804,6 +980,40 @@ class ExampleTests(unittest.TestCase):
         broken = api.envelope(view.tickets_data(Facts().sources()), now=lambda: NOW)
         broken["data"]["tickets"][0]["status"] = "weird"
         self.assertFalse(helpers.validate_subset(broken, schema, schema))
+
+
+class QueueFactsTests(unittest.TestCase):
+    """The queue section of the roadmap read (TASK-NCW-026): its facts come from the same snapshot."""
+
+    def test_the_roadmap_carries_the_queue_with_live_owners_and_releases(self):
+        facts = Facts()
+        queue = view.roadmap_data(facts.sources())["queue"]
+        groups = {g["group"]: g["items"] for g in queue["groups"]}
+        self.assertEqual([i["change"] for i in groups["running"]], ["board-filters"])
+        self.assertEqual(groups["running"][0]["why"]["sessions"], ["lead-spec-e002"])
+        waiting = groups["waiting"][0]
+        self.assertEqual((waiting["change"], waiting["ticket"], waiting["why"]["code"]),
+                         ("released-one", "SPEC-ij90", "not_adopted"))
+        self.assertEqual(queue["capacity"], {"live_leads": 1, "max_leads": 5})
+        self.assertNotIn("Some Person", json.dumps(queue))
+
+    def test_a_lead_whose_state_cannot_be_read_still_holds_its_slot(self):
+        facts = Facts()
+        source = facts.sources()
+        def broken(rec):
+            raise RuntimeError("backend down")
+        source.classify = broken
+        queue = view.roadmap_data(source)["queue"]
+        self.assertEqual(queue["capacity"]["live_leads"], 1)
+        self.assertEqual(queue["groups"][0]["items"][0]["change"], "board-filters")
+
+    def test_a_failing_queue_leaves_the_rest_of_the_roadmap(self):
+        facts = Facts()
+        source = facts.sources()
+        source.console_config = lambda: (_ for _ in ()).throw(RuntimeError("no config"))
+        data = view.roadmap_data(source)
+        self.assertIsNone(data["queue"])
+        self.assertTrue(data["changes"])
 
 
 if __name__ == "__main__":

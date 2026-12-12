@@ -229,7 +229,10 @@ product decision.
   sync, no destructive shell, no extra directories. The wrapper sets no shell
   trace and takes no token as an argument; the recorded `command` and the log
   are run through a redactor that removes the values of secret-bearing
-  environment variables.
+  environment variables. A name counts as secret-bearing when it contains a
+  token, secret, password, key, credential or auth word. The exceptions are
+  `NOGG_SESSION_AUTHORITY`, `GIT_AUTHOR_NAME` and `GIT_AUTHOR_DATE`, which
+  hold no credential, so a word such as `restricted` stays readable.
 - **No autonomous claiming.** `session launch` issues no `bd` mutation (its
   only `bd` call is a read-only `bd show` to confirm the Bead exists). The
   appended system prompt (`.nogging/launch-prompts/no-autonomous-claim.md`) states that
@@ -285,6 +288,18 @@ long-lived agent process the operator wants to observe or stop
 independently; it still obeys every specialist boundary rule.
 
 ### The Orchestration Agent and the command floor
+
+The orchestrator is one role on two runtimes. The operator's selection (`agent` and `control`) is
+saved in `.nogging/state/orchestrator.json` together with one exact-conversation checkpoint per
+supported pair (`claude/native`, `codex/native`, `codex/happier`); `scripts/lib/orchestrator_selection.py`
+decides selection and exact trust, `orchestrator_authority.py` the per-runtime authority and its
+label, `orchestrator_recovery.py` resume and adoption, and `orchestrator_happier.py` the Happier
+adapter. `scripts/lib/orchestrator_status.py` is the diagnostic side, a pure function from the
+observed facts to one versioned document (`schemas/orchestrator-status/v1`) rendered as the text of
+`orchestrator status`, its `--json`, and the one line `session list`, `doctor` and `recover` print,
+so every surface reports the same selection, trust preflight, authority, retained floor, IDs,
+readiness and exact-resume state. `scripts/nogg` only observes (configuration, the record, the
+process) and passes the facts in. Package update and removal leave the state file untouched.
 
 The **Orchestration Agent** is a third supervised session persona, above
 Planning and the Lead Agent (see `docs/operating-model.md`). Mechanically it is

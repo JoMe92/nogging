@@ -16,6 +16,7 @@ export const USAGE_MS = 60_000;
 export const HEALTH_MS = 15_000;
 export const GRAPH_MS = 60_000;
 export const RELEASE_MS = 120_000;
+export const CAPABILITIES_MS = 60_000;
 export const IDLE_MS = 5 * 60_000;
 
 /**
@@ -137,6 +138,8 @@ export const createReleaseSource = (options) => createRefresher({ ...options, ve
 
 /** The loop definitions of the Agents page's Loops group: one read every 60 s. */
 export const createLoopsSource = (options) => createRefresher({ ...options, verb: 'loops', intervalMs: options.intervalMs ?? LOOPS_MS });
+/** The capability answer of every agent for the Agents page (pi-primary-runtime Decision 2): one read every 60 s. */
+export const createCapabilitiesSource = (options) => createRefresher({ ...options, verb: 'capabilities', intervalMs: options.intervalMs ?? CAPABILITIES_MS });
 /**
  * The client the "Needs you" refresher reads through. `ci-failing` is read from the delivery
  * verb's cache and never calls `gh` itself (Decision 7), so before each attention read the shared
@@ -162,19 +165,21 @@ const created = new WeakMap();
  *            attention: ReturnType<typeof createRefresher> | null, discoveries: ReturnType<typeof createRefresher> | null,
  *            delivery: ReturnType<typeof createRefresher> | null, usage: ReturnType<typeof createRefresher> | null,
  *            loops: ReturnType<typeof createRefresher> | null, release: ReturnType<typeof createRefresher> | null,
- *            graph: ReturnType<typeof createRefresher> | null, health: ReturnType<typeof createRefresher> | null}}
+ *            graph: ReturnType<typeof createRefresher> | null, health: ReturnType<typeof createRefresher> | null,
+ *            capabilities: ReturnType<typeof createRefresher> | null}}
  */
 export function sourcesOf(deps) {
   if (deps.ticketsSource || deps.roadmapSource || deps.attentionSource || deps.deliverySource || deps.discoveriesSource || deps.usageSource
-    || deps.loopsSource || deps.releaseSource || deps.graphSource || deps.healthSource) {
+    || deps.loopsSource || deps.releaseSource || deps.graphSource || deps.healthSource || deps.capabilitiesSource) {
     return {
       tickets: deps.ticketsSource ?? null, roadmap: deps.roadmapSource ?? null,
       attention: deps.attentionSource ?? null, delivery: deps.deliverySource ?? null,
       discoveries: deps.discoveriesSource ?? null, usage: deps.usageSource ?? null, loops: deps.loopsSource ?? null,
       release: deps.releaseSource ?? null, graph: deps.graphSource ?? null, health: deps.healthSource ?? null,
+      capabilities: deps.capabilitiesSource ?? null,
     };
   }
-  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null, discoveries: null, usage: null, loops: null, release: null, graph: null, health: null };
+  if (!deps.nogg) return { tickets: null, roadmap: null, attention: null, delivery: null, discoveries: null, usage: null, loops: null, release: null, graph: null, health: null, capabilities: null };
   let set = created.get(deps.nogg);
   if (!set) {
     const delivery = createDeliverySource({ nogg: deps.nogg });
@@ -189,6 +194,7 @@ export function sourcesOf(deps) {
       graph: createGraphSource({ nogg: deps.nogg }),
       loops: createLoopsSource({ nogg: deps.nogg }),
       release: createReleaseSource({ nogg: deps.nogg }),
+      capabilities: createCapabilitiesSource({ nogg: deps.nogg }),
     };
     created.set(deps.nogg, set);
   }

@@ -24,6 +24,10 @@ from console_ticket_board import check_key
 from console_ticket_grants import BEAD_ID, GateRefused
 import tier_overrides as rules
 
+# The agents a settings request may name. `tier_overrides` also accepts Pi (pi-harness-parity
+# Decision 5), but a Pi settings request is a follow-up, so the Console refuses it by name.
+REQUEST_AGENTS = ("claude", "codex")
+
 SETTINGS_LABEL = "nogg:settings"
 SETTINGS_KEY = "nogg_settings"
 # A value of `table` removes that key from the project's override: the table's value is used again.
@@ -92,8 +96,10 @@ def check_request(fields: Mapping[str, Any], tiers: Iterable[str],
         raise _bad("tier", f"tier must be one of {', '.join(tiers)}")
     if agent == "antigravity" or agent == "agy":
         raise _bad("agent", "Antigravity carries its effort in its model name and is not overridden")
-    if not isinstance(agent, str) or agent not in rules.OVERRIDE_AGENTS:
-        raise _bad("agent", f"agent must be one of {', '.join(rules.OVERRIDE_AGENTS)}")
+    if agent == "pi":
+        raise _bad("agent", "Pi settings requests are not supported yet; set tier_overrides by hand")
+    if not isinstance(agent, str) or agent not in REQUEST_AGENTS:
+        raise _bad("agent", f"agent must be one of {', '.join(REQUEST_AGENTS)}")
     model, effort = fields.get("model"), fields.get("effort")
     if model is None and effort is None:
         raise _bad("model", "a request names a model, an effort or both")

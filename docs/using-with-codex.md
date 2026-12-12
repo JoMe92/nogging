@@ -32,7 +32,7 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 
 | Path | Behaviour |
 | --- | --- |
-| `.codex/hooks.json` | **Preserved, never clobbered.** If `bd init` wrote it (the `SessionStart` / `UserPromptSubmit` / `PreCompact` / `PostCompact` → `bd codex-hook` entries), those entries are kept exactly. Nogging adds no hook of its own; `mergeCodex` is an append-only merge seam for a future need. |
+| `.codex/hooks.json` | **Preserved, never clobbered.** If `bd init` wrote it (the `SessionStart` / `UserPromptSubmit` / `PreCompact` / `PostCompact` → `bd codex-hook` entries), those entries are kept exactly. Nogging appends one `SessionStart` entry of its own, once: `./scripts/nogg bead context --hook codex`, which hands a supervised session its Bead brief at start, resume and compaction ([the work context](work-context.md#the-brief-arrives-by-itself)). Without a `bd`-written file it creates one holding only that entry, and a later `bd setup codex` keeps it. Codex runs the file only with `[features] hooks = true` in `.codex/config.toml`, which `bd init` writes. `remove` takes the Nogging entry away again. |
 | `.codex/rules/nogging.rules` | The **execpolicy command floor** (shipped verbatim, refreshed on every `init`/`update`). |
 | `.codex/prompts/{plan,discovery-review,sync-now}.md` | The **workflow prompts** — Codex-format equivalents of the Claude `.claude/commands/` files. |
 
@@ -436,6 +436,60 @@ Claude Code reads — so **nothing extra is installed for Codex and no
 `openspec-archive-change`, `openspec-sync-specs`, `openspec-update-change`) and
 the `beads` skill are available in a Codex session exactly as in Claude Code,
 discovered automatically or invoked by name (`$openspec-propose`).
+
+## The Codex orchestrator
+
+The always-on Orchestration Agent can run on Codex instead of Claude, natively or wrapped by
+Happier so you can open it from the Happier app. It reads the same persona
+(`.nogging/launch-prompts/orchestrator.md`) and the Codex entry point
+`.codex/prompts/orchestrate.md`, and starts from the profile `.nogging/launch-profiles/orchestrator.codex.toml`.
+Nothing here is automatic: a package install or update never selects it and starts no service.
+
+```bash
+scripts/nogg orchestrator start --agent codex --control native    # or --control happier
+scripts/nogg orchestrator status                                  # selection, trust, authority, IDs, readiness, resume
+scripts/nogg orchestrator status --json                           # the same, versioned (schemas/orchestrator-status/v1)
+scripts/nogg orchestrator stop                                    # keeps every checkpoint
+```
+
+### Trust setup
+
+Codex starts unattended only when it already trusts this repository **exactly**. `orchestrator
+status` prints the preflight result (`trusted`, `untrusted`, `ancestor-only`, `missing` or
+`unknown`) and `orchestrator start` refuses anything but `trusted`. Prepare it yourself, once, in
+the same Codex configuration the service will read (`$CODEX_HOME/config.toml`, `~/.codex` by
+default):
+
+1. Open Codex interactively in the repository root and accept its trust prompt, or add a
+   `[projects."<absolute repository path>"]` table with `trust_level = "trusted"` for exactly that
+   path. A trusted parent directory is not enough (`ancestor-only`), and Nogging never writes the
+   entry for you.
+2. Review the hook handlers the repository loads (`.codex/hooks.json`, and `$CODEX_HOME/hooks.json`
+   if any) and trust each, because a handler Codex has not trusted refuses the start too.
+3. Sign Codex in (`codex login`); for `--control happier` also install Happier and sign it in.
+   Nogging never logs in for you and never reads a token.
+4. Run `scripts/nogg orchestrator status` and confirm `trust: trusted` and `prerequisites: met`.
+
+### Authority and a denied action
+
+The Codex orchestrator has host execution, no approvals and network, and keeps **every loaded
+execpolicy rule**: it is labelled `HOST-ACCESS (command floor retained)` in `session list`,
+`doctor` and `status`, only when its launch verified the rules, and never `FULL-ACCESS`. When the
+floor denies an action, the orchestrator does not look for another way around it: it reports the
+denied command to the operator and waits. Widening the floor is your decision, made by editing
+`.codex/rules/`, not the agent's.
+
+### Recovery
+
+`status` says whether **exact resume is verified** for the selection. It is for Codex/native: after
+a crash, restart or reboot the service resumes the exact thread its checkpoint names, never the
+newest rollout of the directory. For **Codex/happier it is not yet**: an established
+Codex/happier conversation cannot be resumed, and the service refuses to start over it rather than
+guess. What to do instead: `scripts/nogg orchestrator stop` (it confirms the owned process and the
+owned remote session are gone), then either select a verified runtime (`orchestrator start --agent
+claude`, or `--agent codex --control native`) or deliberately start Codex/happier afresh. The old
+conversation remains in Codex's own store and in Happier. See
+[failure-recovery.md](failure-recovery.md) *Orchestrator runtime recovery*.
 
 ## Known limitations
 

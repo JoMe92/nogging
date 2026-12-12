@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api capabilities",
+  "description": "The version-2 capability answer of every agent under the configured default profile, as `nogg session capabilities --json` derives it for a Lead (pi-primary-runtime design Decision 2).",
+  "type": "object",
+  "required": ["api_version", "generated_at"],
+  "properties": {
+    "api_version": {"const": 1},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_agent", "agents"],
+      "properties": {
+        "default_agent": {
+          "enum": [
+            "claude",
+            "codex",
+            "pi",
+            "antigravity"
+          ]
+        },
+        "agents": {"type": "array", "items": {"$ref": "#/$defs/agent"}}
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}}
+    }
+  },
+  "$defs": {
+    "control": {"enum": ["profile", "sandbox", "guard", "launch", "none"]},
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer", "reason", "enforced_by"],
+      "properties": {
+        "answer": {"enum": ["yes", "no", "unknown"]},
+        "reason": {"type": "string"},
+        "enforced_by": {"$ref": "#/$defs/control"},
+        "limited_by": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "profile",
+              "sandbox",
+              "guard",
+              "launch"
+            ]
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "launch_child_sessions",
+        "reach_dolt",
+        "push",
+        "open_pull_request",
+        "rebase_without_operator",
+        "in_process_specialists",
+        "isolation"
+      ],
+      "properties": {
+        "launch_child_sessions": {"$ref": "#/$defs/answer"},
+        "reach_dolt": {"$ref": "#/$defs/answer"},
+        "push": {"$ref": "#/$defs/answer"},
+        "open_pull_request": {"$ref": "#/$defs/answer"},
+        "rebase_without_operator": {"$ref": "#/$defs/answer"},
+        "in_process_specialists": {"$ref": "#/$defs/answer"},
+        "isolation": {"$ref": "#/$defs/answer"}
+      }
+    },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "read_only", "command_floor", "openspec_fence"],
+      "properties": {
+        "profile": {"type": ["string", "null"]},
+        "read_only": {"type": "boolean"},
+        "command_floor": {"enum": ["on", "lifted"]},
+        "openspec_fence": {"enum": ["on", "off"]},
+        "authority": {"enum": ["restricted", "trusted", null]}
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent",
+        "schema_version",
+        "profile",
+        "capabilities",
+        "effective_authority",
+        "error"
+      ],
+      "properties": {
+        "agent": {"enum": ["claude", "codex", "pi", "antigravity"]},
+        "schema_version": {"const": 2},
+        "profile": {"type": ["string", "null"]},
+        "capabilities": {
+          "oneOf": [
+            {"$ref": "#/$defs/capabilities"},
+            {"type": "null"}
+          ]
+        },
+        "effective_authority": {
+          "oneOf": [
+            {"$ref": "#/$defs/authority"},
+            {"type": "null"}
+          ]
+        },
+        "os_isolation": {"type": "string"},
+        "error": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

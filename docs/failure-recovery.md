@@ -272,6 +272,25 @@ acts on one, record it with `./scripts/nogg discoveries --ack <id>...` so
 it stops resurfacing. The ledger
 (`.nogging/state/acknowledged-discoveries.json`) is local and safe to delete.
 
+## A failed or interrupted implementation allocation
+
+`worktree implement` writes an `allocating` record before Git creates the checkout, so two
+allocators cannot race. If `git worktree add` fails and Git created no checkout, branch or
+registration, the command retires its own unchanged record, prints the Git error and tells you to
+retry the same Bead with `--path <writable directory>`. It also refuses early, naming `--path`, when
+the destination or Git's worktree metadata is not writable (a sandbox with a pre-created destination
+is the usual cause). It never removes a directory you supplied, even an empty one.
+
+If the record survives (a crash, a kill, or a failure that left a branch or directory), `recover`
+lists it as a missing recorded worktree. When no worktree, branch, session or file exists, retire it
+with `./scripts/nogg worktree cleanup implementation--<bead>.json` from the main checkout. The
+command re-reads the record under its lock and refuses, preserving everything, for a surviving
+branch, a registered worktree, a live owner, another claimant, a symlink, a nonempty path, an
+unknown Git answer or a competing process. The refusal names the inspection to run next
+(`git worktree list`, `git branch --list <branch>`, `ls -A <path>`). A failure after a successful
+add (for example the identity step) keeps the record: run `recover` and never delete the checkout
+blindly.
+
 ## A planning worktree whose cleanup is refused
 
 `plan-end` always precedes worktree retirement, so a planner that has run
@@ -356,6 +375,36 @@ the reap and the cleanup in one step.
   with `tmux -L nogging attach -t <name>` and killed with `tmux -L nogging
   kill-session -t <name>`.
 
+## A Lead launch refused: the Bead already has a writer
+
+A Bead has one live writer per host. `session launch --role lead --bead <id>` refuses before it
+writes a record or starts a backend session when another Lead record holds that Bead in an active
+state (`starting`, `running`, `idle`) and its backend session is live:
+
+```text
+Bead SPEC-abc already has a live writer: session sf-lead-spec-abc-… holds it; stop it first with `scripts/nogg session stop sf-lead-spec-abc-…`; launch refused
+```
+
+A record holds a Bead when it was launched for it, or when `session kickoff --change` authorized
+its whole change and it has not yet signalled `done`; then it holds that change's other open Beads
+too. A specialist launched for the Bead is not a second Lead and is not refused.
+
+- **The holder is still working.** Leave it, or steer it with `session send`. To move the Bead to
+  another runtime, let the holder finish its step, then `session stop <name>` and launch the new
+  Lead; the new Lead starts from the brief (`nogg bead context <id>`).
+- **The holder is gone but its record says running.** The backend session vanished without a final
+  state. A record whose liveness cannot be read refuses too, naming `session reap`: run
+  `scripts/nogg session reap` (it marks a vanished record `failed`), then launch again. A stopped
+  or failed record never blocks.
+- **`multi_machine` is on and the Bead is assigned to a session this host has no record of.** That
+  session may be live on another machine, so the launch is refused naming the assignee. Stop it
+  there; if it has already ended, clear or change the Bead's assignee (`bd update <id> --assignee
+  <name>`) before launching here. An assignee that is not shaped like a session name (`sf-…`,
+  `nogg-…`) is a person and does not block.
+
+The refusal reads only the session records and the Bead; Beads stays the store of ownership. The
+dispatcher does not call `session launch`, so it is not affected.
+
 ## Tmux server born in a sandbox
 
 If a shared tmux server was started inside an OpenSpec execution sandbox (for
@@ -412,6 +461,28 @@ If the dedicated herdr server stops, crashes, or is killed:
      config or mismatched socket identity), `session herdr-server start` refuses and names
      the failed check. Stop the unowned server manually with `herdr --session <ns> server stop`;
      Nogging never stops or kills an unowned herdr server itself.
+
+## Orchestrator runtime recovery
+
+`./scripts/nogg orchestrator status` (and `--json`), `session list`, `doctor` and `recover` print
+the same line for the orchestrator: selection (`claude/native`, `codex/native` or `codex/happier`),
+the exact-trust preflight, the authority and its retained floor, the conversation and Happier IDs,
+readiness and **whether exact resume is verified**. Read it before acting.
+
+| It says | Meaning and action |
+| --- | --- |
+| `exact resume verified` | Claude/native and Codex/native: after a crash, restart, reboot or switch back the service resumes the **exact** conversation named by that selection's checkpoint. It never picks the newest conversation of the directory. |
+| `exact resume not verified for codex/happier` | An established Codex/happier conversation **cannot yet be resumed**. The service refuses to start over it instead of guessing. Run `scripts/nogg orchestrator stop` (it verifies the owned process and remote session are gone), then either `orchestrator start --agent claude` or `--agent codex --control native` to continue on a verified runtime, or start Codex/happier afresh on purpose. The old conversation stays in Codex's own store and in Happier; nothing deletes it. |
+| `trust missing` / `untrusted` / `ancestor-only` / `unknown` | The preflight would refuse. Prepare exact trust yourself (`using-with-codex.md` *Trust setup*); Nogging never does. |
+| `floor unverified` | A Codex host-access record whose launch did not verify the execpolicy rules. Stop it, fix `.codex/rules/` or trust, and start again. |
+| `stop: unverified` | The last stop could not confirm the process or the remote session is gone. A start refuses; run `orchestrator stop` again once Happier answers. |
+| `selection unknown` in `session list` | A record without an agent field and without verified Claude identity is not read as Claude. Keep it as evidence; start a selection explicitly. |
+| `usage unknown` | No attributable usage source: not zero, and not another session's totals. |
+
+**Rollback.** To return to an older Nogging version, run `orchestrator stop`, verify with `status`
+that nothing is live, copy `.nogging/state/orchestrator.json` aside as a backup, select Claude/native
+with `orchestrator start --agent claude`, and only then run the older package's `update`. Never edit
+the state file while a supervisor is live.
 
 ## Orchestrator lock states and holder liveness
 
@@ -474,6 +545,21 @@ host-side broker predates checkout-aware requests:
   then re-run `task-done <bead-id>`. Alternatively, the tick will be mirrored
   automatically by the sync timer or an unsandboxed sync run once the Bead is closed.
 
+## The commit hook refuses the task-done tick
+
+- **Symptom:** the last commit fails with `task-tick-check: refused: <reason>`
+  followed by `Nogging: only planning or sync commits may modify openspec/.`
+- **Cause:** the staged `openspec/` change is not exactly the checkbox
+  `task-done` recorded for this checkout, Bead and HEAD: another plan file is
+  staged, the row or mode was edited, HEAD moved, the Bead was reopened, or
+  the session broker predates verified ticks.
+- **Recovery:** nothing was committed and the index is untouched. Unstage any
+  other `openspec/` path (`git restore --staged <path>`), then run
+  `./scripts/nogg task-done <bead-id>` again: it re-verifies an unchanged
+  pending tick against the new HEAD. If the plan text itself is wrong, record
+  a discovery and leave the plan to a planning session. Never set
+  `NOGGING_WRITER` or skip the hook.
+
 ## A scheduled loop stopped running
 
 Start with `./scripts/nogg doctor` and `./scripts/nogg loop log <name>`.
@@ -521,6 +607,39 @@ Session dispatch is on by default, and a missing orchestrator or timer is no fai
 To stop it, pause with `nogg pause` or set `session_dispatch.enabled: false`. See
 [Session wake](session-wake.md).
 
+## A Lead nudged for unpushed commits that a replacement pull request carries
+
+When a rebase means a push would need force, the Lead pushes the rebased head under a
+second name (`<branch>-v2`), opens a pull request from it and closes the original. The
+same-name ref `origin/<branch>` then still points at the old tip.
+
+**Diagnose.** In the Lead's worktree compare the three refs:
+
+```bash
+git rev-parse HEAD origin/<branch> @{upstream}
+nogg session completion-check --json      # as the Lead; names the gaps
+```
+
+- `@{upstream}` is `origin/<branch>-v2` and equals `HEAD`: this counts as delivered
+  (`git push -u origin HEAD:<branch>-v2`). The check, dispatch, CI and sweep all
+  follow the `-v2` branch.
+- `@{upstream}` is still `origin/develop`: local Git proves nothing. The dispatcher
+  then checks the pull request that the Lead's latest `session signal done "PR #<n> …"`
+  names. It accepts that PR only from this repository, with base `develop`, with
+  exactly the current full `HEAD` as its head, open or merged, and with no other Bead
+  in its title. The stop guard reuses that verification for 30 minutes
+  (`session_checks_stale_seconds`) and never asks GitHub.
+- The gap stays when the claim cannot be proved: a dirty tree, a commit made after
+  the push, a later `blocked` signal, a fork, the wrong base, a closed pull request,
+  two different `PR #<n>` in the signal, or GitHub not answering.
+  `nogg session sweep --checks` prints the reason as `checks unknown (…)`.
+
+**Recover.** Let the Lead set the upstream it really pushed to,
+`git branch -u origin/<branch>-v2`, or push a real gap and signal again with the one
+replacement PR. Never force-push the old branch to silence the nudge. An
+acknowledgement (`session checks-ack`) covers only the pull request it was given for,
+so acknowledge the replacement again.
+
 ## A session hit its usage limit
 
 `scripts/nogg session watch` classifies a session that has hit an account-wide
@@ -528,6 +647,32 @@ usage limit as `limit`, carrying the resolved reset time as `until=<ISO8601>`
 in the event. `scripts/nogg session resume-when-ready <name>` waits out that
 timestamp (never a tight poll loop) and sends a resume instruction once the
 limit clears — no operator action required.
+
+It sends that instruction once per limit and never before the reset, even if
+the screen leaves `limit` first. It sends nothing to a session it never saw at
+its limit, that works again or started a turn since the limit, or that was
+stopped or signalled `done`; it says why and exits. Before the message goes out
+it writes `<session>.resume.json` beside the session record. The dispatcher
+reads the same marker, so a second run, or a dispatcher pass that already
+resumed the limit, sends nothing (`already resumed`). A send that provably
+typed nothing gives the marker back, so a later run can still resume. A marker
+that cannot be read stops the resume with an error that names it: check the
+session, then remove the marker.
+
+For a Claude Code session the reset time comes from the limit message itself,
+for example `You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)`. The
+message is read from the `StopFailure` hook's `rate_limit` error or, without
+one, from the screen. Only the `resets …` clause counts, so another clock time
+on the screen (`done 1:44 AM`) is ignored. The reset is read in the zone the
+message names, never in the host's zone. It is anchored to the moment the error
+was seen: the hook event's own time, or the first dispatcher or `watch` check
+that saw the screen at its limit. That first sighting is kept in
+`<session>.limit.json` beside the session record and dropped once a screen shows
+no live limit. A check after the reset therefore does not push the instant to the
+next day, and a reset after midnight lands on the next day. A 5-hour limit resets
+at most five hours after its error, so a reset already past when it is first seen
+stays in the past. A limit line with a newer turn below it, or one scrolled off
+the screen, does not count as a limit.
 
 **Switching models does not clear this.** A usage limit observed in
 production is account-wide, not per-model: picking a cheaper or faster model

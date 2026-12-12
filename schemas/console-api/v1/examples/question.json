@@ -1,0 +1,34 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-12T12:00:00Z",
+  "data": {
+    "session": "sf-lead-spec-ab12-20261212t100000-1a2b",
+    "instance": "3f9c0a1b2c3d4e5f",
+    "role": "lead",
+    "agent": "claude",
+    "bead": "SPEC-ab12",
+    "task": "TASK-NCW-024",
+    "question": {
+      "observation": "0a1b2c3d4e5f60718293a4b5",
+      "kind": "blocked",
+      "notification": null,
+      "asked_at": "2026-12-12T11:55:00+00:00",
+      "text": "Which store should the receipts use? 1. SQLite 2. JSON files",
+      "options": [
+        "SQLite",
+        "JSON files"
+      ]
+    },
+    "answerable": true,
+    "reason": null,
+    "receipt": null,
+    "limits": {
+      "answer_bytes": 4096,
+      "options": 4
+    },
+    "discussion": {
+      "href": "#/planner",
+      "label": "Discuss this in a new private draft"
+    }
+  }
+}

@@ -24,7 +24,7 @@ globalThis.document = {
   createTextNode: (text) => new FakeNode('#text', text),
 };
 
-const { ticketNodes } = await import('../web/views/ticket.js');
+const { ticketNodes, stageSection } = await import('../web/views/ticket.js');
 const { card } = await import('../web/views/board.js');
 const { roadmapNodes } = await import('../web/views/roadmap.js');
 
@@ -141,4 +141,73 @@ test('a feature ticket, or a routine one a planner worked on, still waits for a 
   assert.match(sectionText(handed, 'data-plan'), /sf-planning-ticket-spec-ab12-tmux/);
   assert.ok(!texts(handed).join('').includes('No change needed'));
   assert.match(buttonsOf(handed)[0].attrs.class, /\bds-btn-primary\b/);
+});
+
+// TASK-WDT-001: the linked ticket's plan counts tasks from the same resolver as the Roadmap.
+test('A linked ticket shows closed tasks of the total with the unresolved ones and why', () => {
+  const unresolved = { id: 'TASK-P-002', done: false, text: 'Foreign', bead_id: null, bead_status: null, mirror: 'unknown', unresolved: 'foreign',
+    unresolved_text: 'Only a Bead of another change carries this task id.', candidates: ['SPEC-x9'] };
+  const exact = { id: 'TASK-P-001', done: true, text: 'Exact', bead_id: 'SPEC-p1', bead_status: 'closed', mirror: 'matches', unresolved: null, candidates: [] };
+  const linked = unplanned('feature', { stage: 'in-work' }, { change: 'partial', on_develop: true, tasks: [exact, unresolved],
+    tasks_done: 1, tasks_total: 2, tasks_unresolved: 1, tasks_reopened: 0, tasks_mirror_pending: 0 });
+  const text = sectionText(ticketNodes(linked), 'data-plan');
+  assert.match(text, /1 of 2 tasks closed · 1 unresolved\./);
+  assert.match(text, /Only a Bead of another change carries this task id\. Inspect: SPEC-x9/);
+  assert.match(text, /Pull request, CI, owner acceptance and archive are separate facts/);
+});
+
+test('A linked ticket from an older answer shows its tasks without counters', () => {
+  const linked = unplanned('feature', { stage: 'in-work' }, { change: 'partial', on_develop: true,
+    tasks: [{ id: 'TASK-P-001', done: true, text: 'Exact', bead_id: 'SPEC-p1', bead_status: 'closed' }] });
+  const text = sectionText(ticketNodes(linked), 'data-plan');
+  assert.doesNotMatch(text, /tasks closed/);
+  assert.match(text, /TASK-P-001/);
+});
+
+// TASK-NCW-004: the stage section says where the ticket stands, which step applies and why a
+// transition is not offered; it holds no control, so an action keeps its one place.
+const stageText = (node) => texts([node]).join('');
+const attrsOf = (node) => {
+  const found = [];
+  walk(node, (n) => found.push(n.attrs));
+  return found;
+};
+
+test('a planned feature shows its timeline, one next step and the transitions it cannot make', () => {
+  const planned = unplanned('feature', { stage: 'plan-review', plan: { change: 'a-change', on_develop: true, tasks: [], planners: [], release: null } });
+  const section = stageSection(planned);
+  const shown = stageText(section);
+  assert.match(shown, /Plan ready for approval/);
+  for (const step of ['Request: done', 'Plan: done', 'Approve plan: now', 'Development: to come', 'Accept result: to come', 'Done: to come']) {
+    assert.ok(shown.includes(step), step);
+  }
+  assert.equal(attrsOf(section).filter((a) => a['aria-current'] === 'step').length, 1, 'one current step');
+  assert.match(shown, /Next step: Release plan \(in the Release and progress section below\)/);
+  assert.match(shown, /Only a release starts the Leads/);
+  assert.match(shown, /Hand to planner: A plan exists/);
+  assert.match(shown, /Accept: Nothing to accept until the work reaches review/);
+  assert.equal(buttonsOf([section]).length, 0, 'the section holds no control: the buttons stay in their sections');
+});
+
+test('a routine ticket shows which steps do not apply and offers no primary step', () => {
+  const nodes = ticketNodes(unplanned('chore'), { onHandToPlanner: () => {} });
+  const section = nodes.find((node) => 'data-stage' in node.attrs);
+  const shown = stageText(section);
+  assert.match(shown, /Worked directly/);
+  assert.match(shown, /Routine ticket/);
+  for (const step of ['Plan: not needed', 'Approve plan: not needed', 'Development: not needed', 'Accept result: not needed']) {
+    assert.ok(shown.includes(step), step);
+  }
+  assert.match(shown, /Next step: none/);
+  assert.match(shown, /Nothing to approve/);
+  assert.match(shown, /Release plan: A routine ticket has no plan to release/);
+  assert.equal(buttonsOf(nodes).length, 1, 'still exactly one control: "Hand to planner", secondary');
+});
+
+test('the stage section is left out for an execution Bead and a closed ticket has nothing next', () => {
+  assert.equal(stageSection({ ...unplanned('task'), kind: 'execution' }), null);
+  const closed = stageText(stageSection(unplanned('feature', { status: 'closed', stage: 'done' })));
+  assert.match(closed, /Next step: none/);
+  assert.match(closed, /the ticket is closed/);
+  assert.match(closed, /Done: now/);
 });

@@ -54,6 +54,19 @@
   --danger-btn: #A40E26;
   --danger-btn-hover: #85091D;
   --shadow: rgba(34, 48, 31, 0.18);
+  --canvas: #F6F6F4;
+  --raised: #FFFFFF;
+  --selected-bg: #DCE8D6;
+  --selected-border: #3D5C3A;
+  --emphasis-bg: #E4EEDF;
+  --emphasis-border: #3D5C3A;
+  --emphasis-text: #22301F;
+  --priority-high: #A40E26;
+  --priority-medium: #8C5A00;
+  --priority-low: #4A5B4C;
+  --fresh: #2A5226;
+  --stale: #8C5A00;
+  --old: #A40E26;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -87,6 +100,28 @@
   --motion-fast: 120ms;
   --motion-base: 200ms;
   --disabled-opacity: 0.6;
+  --motion-spin: 900ms;
+  --gutter: var(--space-4);
+  --row-pad: var(--space-3);
+  --row-gap: var(--space-3);
+  --measure: 40rem;
+  --rail-width: 216px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --bottom-bar: calc(var(--target) + var(--space-2) + var(--safe-bottom));
+  --z-bar: 20;
+  --z-scrim: 30;
+  --z-drawer: 40;
+}
+
+/* Density: comfortable is the default, compact trims row padding and gaps only. A target stays
+   at --target (44 px) in both, so density never makes a control harder to hit. */
+[data-density="compact"] {
+  --row-pad: var(--space-2);
+  --row-gap: var(--space-2);
+}
+
+@media (min-width: 768px) {
+  :root { --gutter: var(--space-5); }
 }
 
 /* Reduced motion: every duration token is zero, so no component moves. */
@@ -94,6 +129,7 @@
   :root {
     --motion-fast: 0ms;
     --motion-base: 0ms;
+    --motion-spin: 0ms;
   }
 }
 
@@ -147,6 +183,19 @@
   --danger-btn: #B3243A;
   --danger-btn-hover: #C93A50;
   --shadow: rgba(0, 0, 0, 0.5);
+  --canvas: #141B13;
+  --raised: #222D21;
+  --selected-bg: #2C412B;
+  --selected-border: #97B190;
+  --emphasis-bg: #243824;
+  --emphasis-border: #97B190;
+  --emphasis-text: #E6EBE3;
+  --priority-high: #FFA198;
+  --priority-medium: #E8B45A;
+  --priority-low: #B8C9B3;
+  --fresh: #A9D7A0;
+  --stale: #E8B45A;
+  --old: #FFA198;
   }
 }
 
@@ -199,6 +248,19 @@
   --danger-btn: #B3243A;
   --danger-btn-hover: #C93A50;
   --shadow: rgba(0, 0, 0, 0.5);
+  --canvas: #141B13;
+  --raised: #222D21;
+  --selected-bg: #2C412B;
+  --selected-border: #97B190;
+  --emphasis-bg: #243824;
+  --emphasis-border: #97B190;
+  --emphasis-text: #E6EBE3;
+  --priority-high: #FFA198;
+  --priority-medium: #E8B45A;
+  --priority-low: #B8C9B3;
+  --fresh: #A9D7A0;
+  --stale: #E8B45A;
+  --old: #FFA198;
 }
 
 :root[data-theme="light"] {

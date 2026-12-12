@@ -1,4 +1,4 @@
-/* The Console's base layout: the header, the view container and the page title. The navigation,
+/* The Console's base layout: the header, the view container and the page title. The navigation is css/shell.css,
    the theme button and the states are shared components (css/components.css).
    Phone first (one column from 360 CSS pixels); wider screens get more room, never a
    horizontal scroll. Fonts are local copies; nothing loads from another origin. */
@@ -20,7 +20,7 @@
 
 html, body {
   margin: 0;
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font-family: var(--font-body);
   font-size: var(--type-3);
@@ -38,12 +38,13 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
 h1, h2, h3 { font-family: var(--font-head); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
 code { font-family: var(--font-mono); font-size: var(--type-code); }
 
+html { scroll-padding-bottom: var(--bottom-bar); }
+
 .app-header {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--gutter);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -58,7 +59,11 @@ code { font-family: var(--font-mono); font-size: var(--type-code); }
   font-family: var(--font-head);
   font-weight: var(--weight-bold);
   font-size: var(--type-4);
+  min-width: 0;
+  flex: 1 1 auto;
 }
+.brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-header .ds-btn { flex: 0 0 auto; }
 .brand-dark { display: none; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .brand-light { display: none; }
@@ -68,16 +73,11 @@ code { font-family: var(--font-mono); font-size: var(--type-code); }
 :root[data-theme="dark"] .brand-dark { display: inline; }
 
 .app-main {
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
-  padding: var(--space-4);
+  padding: var(--gutter);
 }
 .app-main:focus { outline: none; }
-.app-header .ds-tabs { flex: 1 1 auto; }
 
 .view-title { margin: var(--space-2) 0 var(--space-4); font-size: var(--type-5); overflow-wrap: anywhere; }
-
-@media (min-width: 768px) {
-  .app-header { padding: var(--space-3) var(--space-5); }
-  .app-main { padding: var(--space-5); }
-}

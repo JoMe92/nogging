@@ -3,13 +3,30 @@
 Use this index to browse Nogging's documentation on GitHub. The published
 documentation site is available at <https://jome92.github.io/nogging/>.
 
+## Start here
+
+Every route below uses the same example, a sample app that shows nothing for an
+empty search, followed from request to reviewed result in
+[Your first change](first-change.md).
+
+| I am... | Read first | Then |
+| --- | --- | --- |
+| New to Nogging | [Installation](installation.md), then [Your first change](first-change.md) | [Compatibility](compatibility.md), [FAQ](faq.md) |
+| A product owner | [Plan a change](first-change.md#2-plan-a-change) and [review the result](first-change.md#6-review-the-pull-request) | [Operating model](operating-model.md), [Console](console.md) |
+| An operator | [Using Nogging with Claude Code](using-with-claude-code.md) or your agent's guide, then [Running work in sessions](running-work-in-sessions.md) | [Security and threat model](security-model.md), [Failure recovery](failure-recovery.md) |
+| A contributor | [Contributing](../CONTRIBUTING.md) | [Testing policy](testing-policy.md), [Worktree workflow](worktree-workflow.md) |
+
+**I am stuck:** run `./scripts/nogg doctor`, then see
+[If a step fails](first-change.md#if-a-step-fails), [Troubleshooting](troubleshooting.md) and
+[Failure recovery](failure-recovery.md). Terms are defined in the [Glossary](glossary.md).
+
 ## Getting started
 
 | Guide | Covers |
 | --- | --- |
 | [Installation](installation.md) | Install Nogging into another repository and understand what it changes |
 | [Compatibility](compatibility.md) | Supported operating systems, tools, versions, and agent integrations |
-| [Your first change](https://jome92.github.io/nogging/first-change/) | Follow a first change from plan to review |
+| [Your first change](https://jome92.github.io/nogging/first-change/) | Follow one example change from plan to review, with expected output, a failure and its recovery, Console actions and permissions |
 | [FAQ](faq.md) | Short answers to common questions about Nogging |
 
 ## Concepts
@@ -29,7 +46,10 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Using Nogging with Claude Code](https://jome92.github.io/nogging/using-with-claude-code/) | Run Nogging workflows from Claude Code |
 | [Using Nogging with Codex](using-with-codex.md) | Run Nogging workflows from OpenAI Codex |
 | [Using Nogging with Pi](using-with-pi.md) | Run Nogging workflows from Pi |
+| [Pi as the primary runtime](pi-primary.md) | Preview, enable and remove the reversible Pi-first routing preset |
 | [Pi extensions](pi-extensions.md) | Optional Pi extensions, including the `glm-usage` Z.ai quota footer |
+| [Pi as the primary runtime](pi-primary.md) | Prefer Pi for Lead and specialist work, and what that means for isolation |
+| [Agent capabilities by runtime](agent-capabilities.md) | What Claude Code, Codex, Pi and Antigravity each enforce, and with which mechanism, OS isolation and model providers included |
 | [Using Nogging with Antigravity](using-with-antigravity.md) | Experimental Antigravity integration |
 | [Running work in sessions](running-work-in-sessions.md) | Start, monitor, and steer supervised agent sessions |
 | [Using Nogging with herdr](using-with-herdr.md) | Experimental herdr session backend |
@@ -37,6 +57,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Testing policy](testing-policy.md) | What to test, at which level, and what not to test |
 | [Scheduled loops](scheduled-loops.md) | Recurring work as approved loop definitions |
 | [Test control](test-control.md) | One command per testing moment, with budgets, a full-suite lock and heavy slots |
+| [Work context](work-context.md) | `nogg bead context`: one sourced, read-only task brief of a Bead for every runtime |
 | [Dashboard](dashboard.md) | An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests |
 | [Console](console.md) | A browser view of every agent in this repository, behind a login, reading Nogging only through `nogg api` |
 | [Console Cockpit](console.md#cockpit) | The Console's read-only start page: what needs you, the system's health, delivery, discoveries, [usage](console.md#usage) and release readiness |

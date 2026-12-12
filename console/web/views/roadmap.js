@@ -12,11 +12,12 @@ import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import { badge, button, card, chip, emptyState, notice, pageHeading } from '../components.js';
 import { browserDeps, runAction } from '../actions.js';
-import { blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
+import { PROGRESS_SCOPE, blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import {
-  ORDER_NOTE, createMover, moveChoices, moveContext, orderModel, targetCheck, targetLabel,
+  AUTHORITY_NOTE, ORDER_LEGEND, ORDER_NOTE, createMover, moveChoices, moveContext, orderModel, orderText, rowFacts, targetCheck, targetLabel,
 } from '../roadmap-order.js';
+import { onSelectionChange, selectChange, selectedChange } from '../workspace-selection.js';
 
 export const POLL_MS = 60_000;
 
@@ -52,6 +53,15 @@ function frontierBlock(change) {
       : null);
 }
 
+/** Why a task is not plainly closed or open: one line of text with the candidate Beads to inspect as links. */
+export function taskNote(line) {
+  if (!line.note) return null;
+  return el('p', { class: line.unresolved ? 'task-note task-unresolved' : 'task-note' }, line.note,
+    line.candidates.length
+      ? [' Inspect: ', ...line.candidates.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(id, 80))])]
+      : null);
+}
+
 function taskRow(task) {
   const line = taskLine(task);
   return card({ tag: 'li', nested: true, class: line.done ? 'task task-done' : 'task' },
@@ -62,31 +72,70 @@ function taskRow(task) {
       line.beadId ? el('a', { class: 'task-bead', href: ticketHref(line.beadId) }, plainText(line.beadId, 80)) : null),
     el('p', { class: 'task-text' }, line.text),
     line.facts ? el('p', { class: 'ticket-counts' }, line.facts) : null,
+    taskNote(line),
     !line.done && blockersOf(task).length ? el('p', { class: 'ticket-counts' }, 'Waits for ', linkList(blockersOf(task))) : null);
 }
 
-/** One change: name, state, progress, summary, linked tickets and the expandable task list. */
-export function changeSection(change, index) {
+/** The words of a row's order facts: "Step 2 · waits on 1 · conflicts with 1". */
+export function rowFactsText(facts) {
+  if (!facts) return '';
+  return [`Step ${facts.step}`, facts.suggested ? 'suggested' : null,
+    facts.waits ? `waits on ${facts.waits}` : null, facts.conflicts ? `conflicts with ${facts.conflicts}` : null,
+    facts.warnings ? `${facts.warnings} warning${facts.warnings === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
+}
+
+/**
+ * The selection control shared by a roadmap row and a chart item: a toggle button that says what it
+ * does, and `aria-pressed` for what is chosen now. Selecting only changes what both views highlight.
+ */
+function selectButton(name, selection) {
+  if (!selection) return null;
+  const on = selection.selected === name;
+  return button({ label: on ? 'Selected' : 'Select', variant: 'quiet', class: 'select-change', 'aria-pressed': on ? 'true' : 'false',
+    'aria-label': `${on ? 'Deselect' : 'Select'} ${name}`, 'data-change': name, on: { click: () => selection.onSelect(on ? null : name) } });
+}
+
+/**
+ * One change as a compact row: name, state, its step and order facts, the select toggle, progress and
+ * frontier; the summary, tickets and task list fold into "Details". With `selection` the row marks
+ * whether it is the change both views have selected, and links to it in the graph.
+ * @param {{selected: string | null, onSelect: Function, facts?: Function} | null} [selection]
+ */
+export function changeSection(change, index, selection = null) {
   const progress = progressOf(change);
   const tasks = asArray(change.tasks);
   const linked = asArray(change.linked_tickets);
   const heading = `change-${index}`;
-  return card({ tag: 'section', class: 'roadmap-change', 'aria-labelledby': heading, 'data-change': plainText(String(change.name ?? ''), 120) },
-    el('h2', { id: heading, class: 'group-title' }, plainText(String(change.name ?? ''), 120),
-      chip({ kind: 'status', value: change.state === 'done' ? 'closed' : 'open', text: changeState(change) })),
-    el('p', { class: 'roadmap-progress' },
-      el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': `${progress.text} tasks done` }),
-      el('span', { class: 'progress-text' }, progress.text, ' tasks done')),
-    frontierBlock(change),
+  const name = plainText(String(change.name ?? ''), 120);
+  const picked = Boolean(selection) && selection.selected === name;
+  const facts = selection?.facts ? rowFactsText(selection.facts(name)) : '';
+  const more = [
     change.summary ? el('p', { class: 'roadmap-summary' }, plainText(change.summary, 400)) : null,
     linked.length
       ? el('p', { class: 'ticket-counts' }, 'Tickets: ', linked.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(String(id), 80))]))
       : null,
     tasks.length
       ? el('details', { class: 'roadmap-tasks' },
-        el('summary', null, `Tasks (${progress.text})`),
+        el('summary', null, `Tasks (${progress.text} closed)`),
         el('ul', { class: 'task-list' }, tasks.map(taskRow)))
-      : el('p', { class: 'group-empty' }, 'No task is listed.'));
+      : el('p', { class: 'group-empty' }, 'No task is listed.'),
+  ];
+  return card({ tag: 'section', class: picked ? 'roadmap-change roadmap-selected' : 'roadmap-change', 'aria-labelledby': heading,
+    'aria-current': picked ? 'true' : null, 'data-change': name },
+    el('h2', { id: heading, class: 'group-title' }, name,
+      chip({ kind: 'status', value: change.state === 'done' ? 'closed' : 'open', text: changeState(change) }),
+      picked ? chip({ kind: 'neutral', text: 'Selected' }) : null),
+    facts || selection ? el('p', { class: 'roadmap-row-facts' }, facts ? el('span', { class: 'roadmap-row-order' }, facts) : null,
+      selectButton(name, selection),
+      selection ? el('a', { class: 'roadmap-graph-link', href: '#/graph', 'data-change': name, 'aria-label': `Show ${name} in the graph`,
+        on: { click: () => selection.onSelect(name) } }, 'Show in graph') : null) : null,
+    el('p', { class: 'roadmap-progress' },
+      el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': `${progress.text} tasks closed` }),
+      el('span', { class: 'progress-text' }, progress.text, ' tasks closed'),
+      progress.facts ? el('span', { class: 'progress-facts' }, progress.facts) : null),
+    el('p', { class: 'progress-scope' }, PROGRESS_SCOPE),
+    frontierBlock(change),
+    el('details', { class: 'roadmap-more', open: picked }, el('summary', null, 'Details'), more));
 }
 
 function archivedSection(archived) {
@@ -120,7 +169,10 @@ export function moveMenu(item, controls) {
     el('ul', { class: 'order-move-list', 'aria-label': `Move ${item.name} to` }, choices.map((choice) => {
       const reasonId = `order-reason-${item.name}-${choice.placement}-${choice.step}`;
       return el('li', { class: 'order-move-choice' },
-        button({ label: choice.label, variant: 'quiet', class: 'order-move-button', disabled: !choice.allowed,
+        // A forbidden choice stays focusable (aria-disabled, not disabled) so a keyboard user can try it and
+        // hear the reason; the mover checks it again and says why, and nothing is sent.
+        button({ label: choice.label, variant: 'quiet', class: choice.allowed ? 'order-move-button' : 'order-move-button order-move-forbidden',
+          'aria-disabled': choice.allowed ? null : 'true',
           'data-placement': choice.placement, 'data-step': choice.step, 'aria-describedby': choice.allowed ? null : reasonId,
           on: { click: () => controls.onMove(item.name, choice.placement, choice.step) } }),
         choice.allowed ? null : el('p', { class: 'order-move-reason', id: reasonId }, `Not allowed: ${choice.reason}`));
@@ -128,9 +180,11 @@ export function moveMenu(item, controls) {
 }
 
 /** One change in the chart: its name and its marks as text, never by colour alone; with controls, its drag handle and "Move" menu. */
-function orderItem(item, controls) {
+function orderItem(item, controls, selection) {
   const marks = item.marks.filter((mark) => mark.kind !== 'suggested');
-  return card({ tag: 'li', nested: true, class: 'order-item', 'data-change': item.name },
+  const picked = Boolean(selection) && selection.selected === item.name;
+  return card({ tag: 'li', nested: true, class: picked ? 'order-item order-selected' : 'order-item', 'aria-current': picked ? 'true' : null,
+    'data-change': item.name },
     el('p', { class: 'order-name' },
       controls && !controls.busy && controls.context?.steps?.has(item.name)
         ? el('span', { class: 'order-handle', 'data-change': item.name, 'aria-hidden': 'true', title: `Drag ${item.name} onto a step or between two steps` }, '⠿')
@@ -140,7 +194,25 @@ function orderItem(item, controls) {
     marks.length
       ? el('ul', { class: 'order-marks' }, marks.map((mark) => el('li', { class: `order-mark order-mark-${mark.kind}` }, mark.text)))
       : null,
+    selection ? el('p', { class: 'order-select' }, selectButton(item.name, selection)) : null,
     controls ? moveMenu(item, controls) : null);
+}
+
+/** The legend of the chart: each term of the marks in words. */
+function legendNode() {
+  return el('details', { class: 'order-legend' },
+    el('summary', null, 'Legend'),
+    el('dl', { class: 'order-legend-list' }, ORDER_LEGEND.flatMap((entry) => [el('dt', null, entry.term), el('dd', null, entry.text)])));
+}
+
+/** The chart in sentences, for a reader who cannot see or point at it. */
+function textAlternative(model) {
+  const text = orderText(model);
+  if (!text || text.steps.length === 0) return null;
+  return el('details', { class: 'order-text' },
+    el('summary', null, 'Text alternative of the chart'),
+    el('ol', { class: 'order-text-steps' }, text.steps.map((line) => el('li', null, line))),
+    text.reasons.length ? el('ul', { class: 'order-text-reasons' }, text.reasons.map((line) => el('li', null, line))) : null);
 }
 
 /** A drop target's place for its reason, shown only while it is marked. */
@@ -160,8 +232,9 @@ function gapTarget(placement, step) {
  * and its "Move" menu, and the outcome of the last move is a notice above the steps.
  * @param {any} order
  * @param {{context: object, onMove: Function, busy?: object | null, note?: {kind: string, text: string} | null} | null} [controls]
+ * @param {{selected: string | null, onSelect: Function} | null} [selection] the change both views have selected
  */
-export function orderSection(order, controls = null) {
+export function orderSection(order, controls = null, selection = null) {
   const model = orderModel(order);
   if (!model) return null;
   const steps = model.steps.filter((step) => step.items.length);
@@ -171,18 +244,21 @@ export function orderSection(order, controls = null) {
     if (controls) rows.push(gapTarget('before', step.number));
     rows.push(el('li', { class: 'order-step', 'data-step': step.number, 'data-drop': controls ? 'join' : null },
       el('h3', { class: 'order-step-title' }, `Step ${step.number}`),
-      el('ul', { class: 'order-items' }, step.items.map((item) => orderItem(item, controls))),
+      el('ul', { class: 'order-items' }, step.items.map((item) => orderItem(item, controls, selection))),
       controls ? targetReason() : null));
   }
   if (controls && steps.length) rows.push(gapTarget('after', steps[steps.length - 1].number));
   return card({ tag: 'section', class: 'roadmap-order', 'aria-labelledby': 'roadmap-order' },
     el('h2', { id: 'roadmap-order', class: 'group-title' }, 'Order of work'),
     el('p', { class: 'order-note' }, ORDER_NOTE),
+    el('p', { class: 'order-authority' }, AUTHORITY_NOTE),
+    legendNode(),
     controls?.note ? notice({ kind: controls.note.kind, class: 'order-outcome' }, el('p', null, controls.note.text)) : null,
     controls ? el('p', { class: 'order-drag-status', role: 'status', 'aria-live': 'polite' }) : null,
     model.empty
       ? el('p', { class: 'group-empty' }, 'No change is open.')
-      : el('ol', { class: 'order-steps' }, rows));
+      : el('ol', { class: 'order-steps' }, rows),
+    model.empty ? null : textAlternative(model));
 }
 
 const hasClassName = (node, name) => (node.getAttribute('class') ?? '').split(/\s+/).includes(name);
@@ -281,13 +357,15 @@ export function beginDrag(chart, context, change, onMove) {
 }
 
 /** The whole page for one answer of /api/v1/roadmap; `controls` makes the chart movable. */
-export function roadmapNodes(data, controls = null) {
+export function roadmapNodes(data, controls = null, selection = null) {
   const changes = asArray(data?.changes);
   if (changes.length === 0 && asArray(data?.archived).length === 0) {
     return [emptyState({ title: 'The roadmap is empty', text: 'No change is planned yet.', hint: 'nogg api roadmap' })];
   }
-  const list = [...changes.map(changeSection), archivedSection(data?.archived)].filter(Boolean);
-  const chart = orderSection(data?.order, controls);
+  const model = orderModel(data?.order);
+  const picker = selection ? { ...selection, facts: (name) => rowFacts(model, name) } : null;
+  const list = [...changes.map((change, index) => changeSection(change, index, picker)), archivedSection(data?.archived)].filter(Boolean);
+  const chart = orderSection(data?.order, controls, selection);
   // Without an `order` (an older server) the page is the list alone, as before.
   return [flowSection(data?.flow),
     chart ? el('div', { class: 'roadmap-layout' }, chart, el('div', { class: 'roadmap-list' }, list)) : null,
@@ -317,12 +395,17 @@ registerView('roadmap', {
       pending = false;
       context = moveContext(good.data.order);
       // Keep the expanded task lists open across a refresh: note them by change name, then restore.
-      const open = new Set([...body.querySelectorAll('.roadmap-change')].filter((n) => n.querySelector('details[open]'))
+      const openOf = (selector) => new Set([...body.querySelectorAll('.roadmap-change')].filter((n) => n.querySelector(selector))
         .map((n) => n.getAttribute('data-change')));
+      const more = openOf('.roadmap-more[open]');
+      const tasks = openOf('.roadmap-tasks[open]');
       clear(body);
-      body.append(...roadmapNodes(good.data, context ? { context, onMove: mover.move, busy: mover.state.moving, note: mover.state.note } : null));
+      body.append(...roadmapNodes(good.data, context ? { context, onMove: mover.move, busy: mover.state.moving, note: mover.state.note } : null,
+        { selected: selectedChange(), onSelect: selectChange }));
       for (const section of body.querySelectorAll('.roadmap-change')) {
-        if (open.has(section.getAttribute('data-change'))) section.querySelector('details')?.setAttribute('open', '');
+        const change = section.getAttribute('data-change');
+        if (more.has(change)) section.querySelector('.roadmap-more')?.setAttribute('open', '');
+        if (tasks.has(change)) section.querySelector('.roadmap-tasks')?.setAttribute('open', '');
       }
     };
 
@@ -396,11 +479,15 @@ registerView('roadmap', {
     };
     document.addEventListener('keydown', onKey);
 
+    // The graph shares the selection: choosing a change there marks it here, and the other way round.
+    const unlisten = onSelectionChange(() => paint());
+
     load();
     const timer = setInterval(load, POLL_MS);
     stopPolling = () => {
       closed = true;
       drag = null;
+      unlisten();
       clearInterval(timer);
       document.removeEventListener('keydown', onKey);
     };

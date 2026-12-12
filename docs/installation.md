@@ -12,7 +12,7 @@ branch and an `origin` remote: worktrees are allocated from a freshly fetched
 
 ```bash
 cd /path/to/your-repo
-npx github:JoMe92/nogging#v3.10.1 init --no-systemd
+npx github:JoMe92/nogging#v3.11.0 init --no-systemd
 ```
 
 `--no-systemd` skips the systemd units; leave it off only after reviewing the
@@ -28,7 +28,7 @@ provisions the whole stack — pinned to the versions in the
 [compatibility matrix](compatibility.md) — and then runs `init` for you:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.1/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.11.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`, for the same
@@ -44,7 +44,7 @@ Download the script first, then run it, to get a guided, Nogging-styled
 terminal wizard instead:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.1/scripts/bootstrap -o bootstrap
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.11.0/scripts/bootstrap -o bootstrap
 bash bootstrap
 ```
 
@@ -128,9 +128,9 @@ command above.
 | Tool files | `scripts/nogg`, `scripts/session-launch`, `scripts/session-log-writer`, `scripts/install-hooks`, `scripts/test`, shipped `scripts/*.test.sh`, `scripts/hooks/*`, `.agents/skills/**` (Beads and OpenSpec skills) | copied verbatim; tracked in `.nogging/installed-manifest.json`; unmodified files update cleanly, locally modified files preserved as `<file>.nogging-new` (or overwritten to `<file>.orig` with `--force`); runtime helpers installed executable |
 | Reference docs | `docs/nogging/{operating-model,architecture,compatibility,failure-recovery,security-model,using-with-codex,using-with-pi,using-with-antigravity,using-with-herdr,worktree-workflow,model-selection,token-usage}.md` (twelve pages) | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` |
 | Scaffold | `openspec/config.yaml`, `openspec/project.md`, `.nogging/config.json` | written **only when absent** — never overwritten |
-| Merged | `.claude/settings.json`, `.gitignore`, `CLAUDE.md`, `AGENTS.md`, `.codex/hooks.json` | edited idempotently; your other content is preserved (a `bd`-written `.codex/hooks.json` is never clobbered) |
-| Codex payload | `.codex/rules/nogging.rules`, `.codex/prompts/{plan,discovery-review,sync-now}.md` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Codex — see [`docs/using-with-codex.md`](using-with-codex.md) |
-| Pi payload | `.pi/prompts/{plan,discovery-review,sync-now}.md`, `.pi/extensions/nogging-guard.ts`, `.pi/extensions/nogging-lifecycle.ts` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Pi — see [`docs/using-with-pi.md`](using-with-pi.md) |
+| Merged | `.claude/settings.json`, `.gitignore`, `CLAUDE.md`, `AGENTS.md`, `.codex/hooks.json` | edited idempotently; your other content is preserved (a `bd`-written `.codex/hooks.json` is never clobbered). `.claude/settings.json` gets the `PreToolUse` OpenSpec guard and the `SessionStart` entry that runs `nogg bead context --hook claude`; `.codex/hooks.json` gets the `SessionStart` entry that runs `nogg bead context --hook codex`, and is created when `bd init` did not write it. Each entry is added once, and one you already have is kept as it is (see [the work context](work-context.md#the-brief-arrives-by-itself)) |
+| Codex payload | `.codex/rules/nogging.rules`, `.codex/prompts/{plan,discovery-review,sync-now,orchestrate}.md`, and for the Codex orchestrator `.nogging/launch-profiles/orchestrator.codex.toml` with the shared persona `.nogging/launch-prompts/orchestrator.md` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Codex — see [`docs/using-with-codex.md`](using-with-codex.md) |
+| Pi payload | `.pi/prompts/{plan,discovery-review,sync-now}.md`, `.pi/extensions/nogging-guard.ts`, `.pi/extensions/nogging-lifecycle.ts`, `.pi/extensions/nogging-context.ts` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Pi — see [`docs/using-with-pi.md`](using-with-pi.md) |
 | Antigravity payload (experimental) | `.agents/skills/nogging-{plan,discovery-review,sync-now}/`, the `nogging-guard` and `nogging-observability` groups in `.agents/hooks.json`, `scripts/hooks/agy-guard` | skills and guard copied verbatim and tracked in manifest; `.agents/hooks.json` is merged by named group, so your other hooks are kept; only relevant if you run the loop from Antigravity — see [`docs/using-with-antigravity.md`](using-with-antigravity.md) |
 | Rendered | `systemd/nogg-sync-<slug>.service` and `.timer`, `systemd/nogg-orchestrator-<slug>.service`, `systemd/nogg-loops-<slug>.service` and `.timer`, `systemd/nogg-nightly-<slug>.service` and `.timer` | generated with this repo's absolute path; `<slug>` is the sanitized repo directory name |
 
@@ -257,6 +257,9 @@ subcommand.
 
 ### Without systemd
 
+An install without systemd is inert: it renders no unit and starts nothing, and the Claude/native
+orchestrator, which needs neither `happier` nor Codex, still reports `orchestrator status`.
+
 Install with `--no-systemd` and run `./scripts/nogg sync --now` when you want
 an immediate reconciliation. A scheduler other than systemd may invoke
 `./scripts/nogg sync`, but it must use the repository root as its working
@@ -321,6 +324,16 @@ Claude, Codex, and Pi settings. Do not use an unpinned branch for either step.
 Run the pinned package's `--version` first and record both the version being
 left and the version selected for update or rollback.
 
+Update never starts, stops or reselects the orchestrator. A saved runtime selection (Claude or
+Codex), every exact-conversation checkpoint and a stopped service are kept as they are, and a
+locally modified managed file (for example `.codex/prompts/orchestrate.md`) stays with the
+upstream copy beside it as `<file>.nogging-new`. Before rolling back across a release that added a
+runtime, run `scripts/nogg orchestrator stop`, check `orchestrator status`, back up
+`.nogging/state/orchestrator.json` and select Claude/native
+(`orchestrator start --agent claude`); see `failure-recovery.md` *Orchestrator runtime recovery*.
+Installing the Codex orchestrator's trust is your step, not the installer's
+(`using-with-codex.md` *Trust setup*).
+
 ### Repairing session helpers
 
 `scripts/nogg`, `scripts/session-launch`, and `scripts/session-log-writer`
@@ -355,8 +368,11 @@ npx github:JoMe92/nogging#<tag> remove
 
 `remove` deletes exact manifest-owned tool, prompt, agent, reference-document,
 and generated-unit files. It also removes the managed blocks from `AGENTS.md`
-and `CLAUDE.md` and the matching Claude guard entry. It preserves OpenSpec,
-Beads, `.nogging/` configuration/state/reports, and unrelated settings.
+and `CLAUDE.md`, the matching Claude guard entry and the brief hook entries of
+`.claude/settings.json` and `.codex/hooks.json`. It preserves OpenSpec,
+Beads, `.nogging/` configuration/state/reports (including the saved orchestrator selection and
+its checkpoints), provider transcripts, and unrelated settings. Removal never deletes a Codex or
+Claude conversation.
 Shared `.gitignore` entries and Git hooks are left for manual review because
 the installer cannot prove whether another tool now owns them.
 

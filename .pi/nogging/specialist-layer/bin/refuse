@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Nogging specialist database shim (pi-harness-parity Decision 8; security
+# verification of PR #555). A launch copies it, read-only, as `dolt`, `mysql`
+# and `mariadb` first on a Pi specialist's PATH: a client that writes the
+# Beads database without bd never runs for a specialist.
+echo "Nogging specialist: \"${0##*/}\" is refused: it reaches the Beads database without bd, and the Lead" \
+  "owns commits and Bead changes; read with bd show, list, ready or search" >&2
+exit 1

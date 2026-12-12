@@ -11,16 +11,19 @@ import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
   button, card, chip, emptyState, errorState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
-  submenu as submenuNav, tab, table as dsTable,
+  statusRow, submenu as submenuNav, tab, table as dsTable, toolbar,
 } from '../components.js';
+import { PROVIDER_NOTE, REFRESH_LABEL, REQUEST_NOTE, modelAvailability, refreshNote } from '../activity-model.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
 import { readJson } from '../ticket-read.js';
 import { ticketHref } from '../ticket-format.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
+import { diagnose, pageBuildId, readOf } from '../build-model.js';
+import { buildNodes } from './settings-build.js';
 import {
   KEEP, OTHER, REQUEST_HARNESSES, REQUEST_TIERS, effortChoices, modelChoices, pendingRows, requestConfirmation, requestFields,
-  requestOutcome,
+  requestOutcome, requestPreview,
 } from '../settings-request.js';
 import {
   SETTINGS_PAGES, defaultsRows, fileSummary, modelTable, overrideSummary, roleRows,
@@ -101,7 +104,8 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
     hint: 'As the harness names it: no spaces, at most 120 characters.' });
   otherField.hidden = true;
   const effortField = field({ id: 'settings-effort', label: 'Effort', control: effort, live: true });
-  const status = notice({ kind: 'info', 'aria-live': 'polite' }, 'A request becomes one settings Bead; the change lands through a Lead\'s pull request.');
+  const status = notice({ kind: 'info', 'aria-live': 'polite' }, REQUEST_NOTE);
+  const preview = el('p', { class: 'ds-hint settings-preview', id: 'settings-preview', 'aria-live': 'polite' });
   const submit = button({ label: 'Request change', type: 'submit', variant: 'primary' });
   let running = false;
   const keys = createKeys(() => globalThis.crypto.randomUUID());
@@ -112,23 +116,29 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
     status.setAttribute('role', kind === 'danger' || kind === 'warning' ? 'alert' : 'status');
     status.textContent = text;
   };
+  const paintPreview = () => { preview.textContent = requestPreview(values(), models()).text; };
   const refresh = () => {
     setOptions(model, modelChoices(models(), harness.value));
     setOptions(effort, effortChoices(harness.value));
     otherField.hidden = model.value !== OTHER;
+    paintPreview();
   };
   harness.addEventListener('change', refresh);
-  model.addEventListener('change', () => { otherField.hidden = model.value !== OTHER; });
+  model.addEventListener('change', () => { otherField.hidden = model.value !== OTHER; paintPreview(); });
+  for (const node of [tier, effort, other, startLead]) node.addEventListener(node === other ? 'input' : 'change', paintPreview);
   const form = card({ tag: 'form', class: 'settings-request', 'aria-label': 'Request a settings change' },
-    el('h3', { class: 'ds-panel-title' }, 'Request a change'),
+    el('h3', { class: 'ds-panel-title' }, 'Request a change (tracked work)'),
+    el('p', { class: 'ds-hint' }, PROVIDER_NOTE),
     field({ id: 'settings-harness', label: 'Harness', control: harness, hint: 'Antigravity and Pi are not overridden here.' }),
     field({ id: 'settings-tier', label: 'Tier', control: tier }),
     modelField, otherField, effortField,
     el('fieldset', { class: 'ds-field ds-choices' },
       el('legend', { class: 'ds-label' }, 'Lead'),
       el('label', { class: 'ds-choice' }, startLead, ' Start a Lead now (within the Lead cap)')),
-    el('p', { class: 'ds-actions' }, submit),
+    preview,
+    toolbar('Request a settings change', submit),
     status);
+  paintPreview();
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (running) return;
@@ -160,13 +170,14 @@ function modelsPage(data) {
   const { tiers, rows } = modelTable(data.models);
   return section('settings-models', 'Model and effort per tier',
     el('p', { class: 'card-facts' }, overrideSummary(data.models)),
+    el('p', { class: 'card-facts' }, PROVIDER_NOTE),
     rows.length === 0
       ? emptyState({ title: 'No model table', text: 'The model table is not available here. It is read from nogg models; the Console shows nothing it cannot read.' })
       : table('Model and effort by harness and tier', ['Harness', ...tiers],
         rows.map((row) => [
           badge(row.harness),
           ...row.cells.map((cell) => (cell === null
-            ? '—'
+            ? el('span', { class: 'cell-none', title: modelAvailability(null).text }, 'Not listed')
             : [
               el('span', { class: 'cell-model' }, cell.model ?? '—'),
               cell.effort ? el('span', { class: 'cell-effort' }, ` · ${cell.effort}`) : null,
@@ -221,10 +232,12 @@ export function settingsNodes(page, answer, nowMs, board = null) {
     })];
   }
   const age = formatAge(answer.fetched_at, nowMs);
-  const fresh = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
-  if (answer.stale) fresh.push('the last refresh failed; showing the last good view');
   const body = page === 'routing' ? routingPage(answer.data) : page === 'defaults' ? defaultsPage(answer.data, board) : modelsPage(answer.data);
-  return [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, fresh.join(' · ')), ...[body].flat()];
+  return [statusRow([
+    age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet',
+    answer.stale ? 'the last refresh failed; showing the last good view' : null,
+    `Reads again every ${POLL_MS / 1000} s`,
+  ], { stale: Boolean(answer.stale) }), ...[body].flat()];
 }
 
 let stopPolling = null;
@@ -234,7 +247,24 @@ registerView('settings', {
   render(container, params) {
     const page = SETTINGS_PAGES.some((entry) => entry.page === params.page) ? params.page : 'models';
     const body = el('div', { class: 'settings' });
-    container.append(pageHeading('Settings'), submenu(page), body);
+    const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'settings-refresh-note' });
+    // The diagnostics row has its own slot, repainted only when the verdict changes, so a refresh
+    // never takes the focus from its button.
+    const buildSlot = el('div', { class: 'settings-build-slot' });
+    container.append(pageHeading('Settings'), submenu(page), buildSlot, toolbar('Settings readings', refresh),
+      el('p', { id: 'settings-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} Changing a setting is a request, made on Models per tier.`), body);
+    const loadedBuild = pageBuildId(document);
+    let buildRead = null;
+    let buildKey = null;
+    const paintBuild = () => {
+      if (closed || buildRead === null) return;
+      const verdict = diagnose({ pageId: loadedBuild, read: buildRead });
+      const key = JSON.stringify(verdict);
+      if (key === buildKey) return;
+      buildKey = key;
+      clear(buildSlot);
+      buildSlot.appendChild(buildNodes(verdict));
+    };
     let answer = null;
     let board = null;
     let closed = false;
@@ -257,7 +287,11 @@ registerView('settings', {
     };
     const load = async () => {
       if (closed || document.hidden) return;
-      const [routing, tickets] = await Promise.all([readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null]);
+      const [routing, tickets, build] = await Promise.all([
+        readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null, readJson('/api/v1/build'),
+      ]);
+      buildRead = readOf(build, buildRead);
+      paintBuild();
       if (routing.failure) {
         answer = answer
           ? { ...answer, stale: true }
@@ -268,6 +302,11 @@ registerView('settings', {
       if (tickets && !tickets.failure) board = tickets.body.data ?? null;
       paint();
     };
+    refresh.addEventListener('click', async () => {
+      setBusy(refresh, true, 'Refreshing…');
+      await load();
+      setBusy(refresh, false);
+    });
     paint();
     load();
     const timer = setInterval(load, POLL_MS);

@@ -143,6 +143,40 @@ text is another agent's and can still contain absolute paths and other
 host-specific text** that no pattern recognises; the Console shows it only to a
 logged-in operator.
 
+## question
+
+`nogg api question <name>` returns one session's current
+question and whether a reviewed answer from the Console can reach it. `data.question` is the newest
+`blocked` signal or `needs_input` event of the session's current launch that no later turn has
+cleared, or `null`: its `observation` (an opaque id of that event in that launch), `kind`,
+`asked_at` (`null` unless it is a valid time), `text` (cleaned like every other text, at most 300
+characters) and up to four `options`
+the text itself lists as `1. … 2. …` or `A) … B) …`. `data.instance` is an opaque id of the launch:
+a replacement session that claims the same Bead has another one. `data.answerable` is `true` only for
+a live Lead (`role` lead) that holds a Bead, runs Claude, Codex or Pi with its inbox, and asked with
+a `blocked` signal; otherwise `data.reason` is the first of `ended`, `not_lead`, `no_bead`,
+`unsupported_agent`, `no_question` or `dialog_question` (a `needs_input` is a dialog of the runtime,
+such as a permission prompt, and is answered at the terminal: the Console never types into one).
+`data.task` is the Bead's OpenSpec task, or `null` when Beads cannot say.
+
+`data.receipt` is the newest answer to this launch, or `null`: `state` is `queued` (Pi accepted it
+and runs it after its current turn), `started` (the transport confirmed the worker took it), `unknown`
+(the transport did not confirm it; it is never sent again) or `resolved` (the transport confirmed it,
+the worker started a turn after it and the answered question is no longer its current one). `resolved` is derived on
+each read and needs that new evidence; a receipt never holds the answer's text. An unknown name is
+`unknown_session`.
+
+The one write is `nogg ticket answer`, the named action `ticket.answer`: the operator, or a
+single-use Console grant that names the whole target (`session`, `instance`, `bead`, `observation`,
+`kind`) and the answer (`option` or `text`, at most 4096 bytes). nogg checks the target, then checks
+it again under the session's delivery lock just before the first effect of the existing verified
+send (Pi inbox, Codex queue or the verified pane path); a changed question or launch is `stale` and
+nothing is sent. One answer per question: the same answer again returns the recorded outcome (an
+unknown one changes only on the transport's own evidence of it, Pi's acknowledgement or Codex's
+receipt, never on some later turn and never by sending again), a
+different one is `already_answered`. Receipts are private files under
+`.nogging/state/console/responses/` (0600 in a 0700 directory).
+
 ## loops
 
 `nogg api loops` lists the loop definitions that `nogg loop list` shows, as `data.loops`: `name`, `state`
@@ -151,6 +185,36 @@ logged-in operator.
 last evaluated; null when never), `last_outcome` and `next_at` (the next slot, UTC; null when unreadable).
 It reads, never writes; a prompt, a host and every person stay out. A missing definitions file is an empty
 list. See `schemas/console-api/v1/loops.schema.json`.
+
+## capabilities
+
+`nogg api capabilities` prints what a Lead of each agent may do under the configured default
+profile (`session_launch_profile`, else `restricted`): the same version-2 answer that `nogg session
+capabilities --agent <agent> --json` derives from what `session launch` resolves, so the CLI, the
+orchestrator and the Console read one answer. It reads, never writes, and exits 0 even when an
+agent's answer cannot be derived.
+
+- `default_agent`: the `session_agent` configuration, with the historical `claude` default.
+- `agents`: one entry per agent, always in the order `claude`, `codex`, `pi`, `antigravity`, each
+  with `agent`, `schema_version` (2), `profile`, `capabilities`, `effective_authority` and `error`.
+  An agent whose profile is missing or broken has `capabilities` and `effective_authority` null and
+  an `error` that names the file relative to the checkout. Pi's entry also carries `os_isolation`,
+  the version-1 sentence.
+- `capabilities`: `launch_child_sessions`, `reach_dolt`, `push`, `open_pull_request`,
+  `rebase_without_operator`, `in_process_specialists` and `isolation`. Each has `answer` (`yes`,
+  `no` or `unknown`; a caller treats `unknown` as no), `reason`, and `enforced_by`, the control
+  that enforces it: `profile` (a runtime permission file), `sandbox` (an OS boundary the runtime
+  applies), `guard` (a same-user extension or hook), `launch` (a flag or refusal of the launcher) or
+  `none`. `isolation` is `yes` only behind Codex's workspace or read-only sandbox; for Claude Code
+  and Pi it is `no`, enforced by `none`, and its `limited_by` lists what limits the session
+  instead. Missing isolation is reported here, never enforced.
+- `effective_authority`: `profile`, `read_only`, `command_floor` (`on` or `lifted`),
+  `openspec_fence` (`on` or `off`) and, for Pi, the guard's `authority`.
+- Antigravity's answers are not derived and read `unknown`.
+
+Every string is redacted, scrubbed and stripped of control characters; a value outside the
+contract reads `unknown` or `none`. See `schemas/console-api/v1/capabilities.schema.json` and the
+example beside it.
 
 ## routing
 
@@ -164,13 +228,18 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
   configuration, with the historical `claude` and `tmux` defaults.
 - `roles`: per role (`lead`, `specialist`, `planning`) the ordered entries of the routing file as
   written: `agent` (`agy` shown as `antigravity`), `backend` (null for the default), `tiers`,
-  `models` (tier to `model` and `effort`), `allow`, `on_unknown` and `note`. Empty when the file
-  is absent or invalid.
+  `models` (tier to `model` and `effort`, and for Pi `provider` when the entry names one),
+  `allow`, `on_unknown` and `note`. Empty when the file is absent or invalid.
 - `models`: harness to tier to `model`, `model_source`, `effort`, `effort_source` and
   `table_effort`. The values come from the model-selection table; a source is `project` when a
   `tier_overrides` entry in `.nogging/config.json` changed the table's value, else `table`. A cell
   whose model is overridden also carries `table_model`, the table's model; `table_effort` is the
-  table's effort. Empty when the table is missing or invalid; the rest of the document is unaffected.
+  table's effort. A Pi cell also carries `provider`, the Pi provider ID of its model, and its
+  effort is a Pi thinking level. It is the first row of the tier's provider `order` (with
+  `order_source`, `project` when `tier_overrides` orders the providers), and `rows` holds every
+  row keyed by provider ID, each with `model`, `effort` and `source`. Which provider is ready is
+  not probed: a launch takes the first ready one, and `nogg models --agent pi` shows it. Empty
+  when the table is missing or invalid; the rest of the document is unaffected.
 - No session is listed here: the `sessions` part is gone (a minor change of the schema, version 1).
   What a session uses is on its entry of `nogg api sessions` and `nogg api session`.
 - `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but
@@ -251,10 +320,19 @@ within that skew can leave the ticket at `rejected`, where it can still be accep
 `nogg api roadmap` prints the changes under `openspec/changes/` of the canonical checkout, without
 `archive/`. Each change has `name`, a `summary` (the first sentence of the proposal's `## Why`, at most
 300 characters), `tasks` (`id`, `done`, `text` (first sentence, at most 200 characters), `tier`,
-`security`, `size`, and the mapped `bead_id` with its `bead_status`), `tasks_done` and `tasks_total`,
-`state` (`open`, or `done` when every mapped Bead is closed), `planned_at` (its newest planning
+`security`, `size`, and the exact `bead_id` with its `bead_status`; both are `null` when no single Bead
+carries the change and task pair), `tasks_done` (tasks whose exact Bead is closed) and `tasks_total`,
+`state` (`open`, or `done` when the change has tasks and every one has an exact closed Bead), `planned_at` (its newest planning
 commit) and the `linked_tickets`. Changes with open tasks come first, newest planning commit first;
 done changes come last. `archived` lists the ten most recent archived changes by `name` and `date`.
+
+Each task also has `ticked` (the tick in `tasks.md`, kept apart), `mirror` (`matches`, `pending` for a
+closed Bead with an empty tick, `reopened` for a tick over a Bead that is not closed, or `unknown`),
+`unresolved` (`null`, or `missing`, `foreign`, `labels`, `duplicate`, `repeated` or `status`),
+`unresolved_text` and up to five `candidates`, the ids to inspect. Each change has the counters
+`tasks_unresolved`, `tasks_reopened` and `tasks_mirror_pending`; a ticket's `plan` carries the same
+five counters from the same read. These fields are optional: an older answer without them is shown as
+plain counts. Reading never writes to the tracker.
 
 The roadmap also reports the ready frontier and the flow (read-only, from the Beads read it already
 makes and the `bd ready` list). Each change has the counts `ready` (open and listed by `bd ready`),
@@ -299,7 +377,17 @@ the navigation shows. An item has:
 - `ref`: what it is about (a session name, a Bead id, a report file, `develop`);
 - `since`: when its fact began, or `null` when that is unknown (those sort last);
 - `title` and `detail`: plain text, `detail` or `null`;
-- `target`: `{"kind": "console", "href": "#/..."}`, a Console address.
+- `target`: `{"kind": "console", "href": "#/..."}`, a Console address;
+- for the Inbox, derived from the kind and never stored:
+  `group` (`decision`, `review`, `problem` or `watch`), `source` (the section it came from), `risk`
+  (`high`, `medium` or `low`), `impact`, `explanation` and `recommendation` (plain text),
+  `affected` (`[{"label", "href"}]`: the ticket or Bead the report is about), `resolution`
+  (`{"label", "target", "instruction"}`: a Console page, or, where only the operator can fix it, an
+  instruction such as `./scripts/nogg doctor` with a `null` target), `instance` (the worker's start time,
+  or `null`) and `observation` (the evidence the report rests on). One report is kept per `kind`,
+  `ref`, `instance` and `observation`; a later observation of the same object is a report of its own. A
+  blocked session whose reason names a credential, token or login is a `problem`, never a decision, and
+  its resolution is an instruction: no credential is typed into the Console.
 
 `sections` has one entry per source (`sessions`, `tickets`, `beads`, `acceptance`, `sync`, `ci`), either
 `{"state": "ok"}` or `{"state": "unavailable", "error": "<code>"}` with `beads_unavailable`,
@@ -524,7 +612,24 @@ linked change, each with
   never an error;
 - `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
   stored;
-- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name).
+- `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name);
+- `checks`: the view of `nogg bead checks <id> --json` (see [Work context](work-context.md#checks)),
+  with the same reason strings, or `null` when it could not be built. `technical` holds `current`
+  (where the Bead's work was read, its head and how many paths differ from it) and per stage
+  (`changed` and `commit`, plus `bead` or `full` where the task's `Check:` names them or a run
+  exists) its `status`: `proven` (passed on the current worktree state, or on one that differs
+  only in `docs/` or Markdown), `stale` (passed on an earlier state; `changed_files` names the
+  relevant files changed since), `failed`, `missing` (no passing or failing run) or `unknown` (a
+  run without a recorded state, or a state that cannot be read or compared), the `reason`, the
+  newest `run` and `repeated_failure`; `scenarios` is the task's `Tests:` checklist, which a
+  passing stage does not prove one by one. `handoff` holds the branch, `committed`, `pushed`, the
+  `pull_request` and `ci` from the `pr` entry above, `restricted`, `complete` and its `reason`;
+  for a restricted Lead "committed, not pushed" is complete. `decision` is the ticket's newest
+  verdict and the change's acceptance report, read only. `diagnostics` gives the claim time and
+  `repeated_failures`; the ticket page does not read the token store, so `tokens` is `null`. Only a
+  run record proves a stage: a note never does. The checkout's local path is left out, and every
+  string is cleaned like ticket text. Every Bead's worktree state of one read shares a 6-second
+  budget; a Bead past it reads `unknown` with that reason.
 
 A time in the manifest that is not a plain UTC timestamp reads as `null`; no other manifest field
 reaches an answer.

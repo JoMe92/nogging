@@ -1,0 +1,81 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-12T09:00:00Z",
+  "data": {
+    "default_agent": "claude",
+    "agents": [
+      {
+        "agent": "claude",
+        "schema_version": 2,
+        "profile": "restricted",
+        "error": null,
+        "effective_authority": {"profile": "restricted", "read_only": false, "command_floor": "on", "openspec_fence": "on"},
+        "capabilities": {
+          "launch_child_sessions": {"answer": "yes", "reason": "every launch state path is writable", "enforced_by": "none"},
+          "reach_dolt": {"answer": "unknown", "reason": "no rule in the profile decides it; it may need approval", "enforced_by": "profile"},
+          "push": {"answer": "no", "reason": "the profile denies it", "enforced_by": "profile"},
+          "open_pull_request": {"answer": "no", "reason": "the profile denies it", "enforced_by": "profile"},
+          "rebase_without_operator": {"answer": "unknown", "reason": "no rule in the profile decides it; it may need approval", "enforced_by": "profile"},
+          "in_process_specialists": {"answer": "yes", "reason": "6 agents in .claude/agents", "enforced_by": "none"},
+          "isolation": {
+            "answer": "no",
+            "reason": "Claude Code runs without OS isolation under every profile, by decision; its limits are the permission profile with the command floor, and the launch's openspec/ fence",
+            "enforced_by": "none",
+            "limited_by": ["profile", "launch"]
+          }
+        }
+      },
+      {
+        "agent": "codex",
+        "schema_version": 2,
+        "profile": "restricted",
+        "error": null,
+        "effective_authority": {"profile": "restricted", "read_only": false, "command_floor": "on", "openspec_fence": "on"},
+        "capabilities": {
+          "launch_child_sessions": {"answer": "no", "reason": "the usage ledger is outside the sandbox's writable roots", "enforced_by": "sandbox"},
+          "reach_dolt": {"answer": "no", "reason": "the sandbox has no network", "enforced_by": "sandbox"},
+          "push": {"answer": "no", "reason": "the sandbox has no network", "enforced_by": "sandbox"},
+          "open_pull_request": {"answer": "no", "reason": "the sandbox has no network", "enforced_by": "sandbox"},
+          "rebase_without_operator": {"answer": "unknown", "reason": "the broker socket from inside Codex's sandbox is not established", "enforced_by": "sandbox"},
+          "in_process_specialists": {"answer": "unknown", "reason": "Nogging dispatches no Codex subagent; `multi_agent` is untested here", "enforced_by": "none"},
+          "isolation": {
+            "answer": "yes",
+            "reason": "Codex's workspace-write sandbox is an OS boundary around every command Codex runs",
+            "enforced_by": "sandbox",
+            "limited_by": ["sandbox", "launch"]
+          }
+        }
+      },
+      {
+        "agent": "pi",
+        "schema_version": 2,
+        "profile": "restricted",
+        "error": null,
+        "effective_authority": {"profile": "restricted", "read_only": false, "command_floor": "on", "openspec_fence": "on", "authority": "restricted"},
+        "os_isolation": "none: Pi runs without OS isolation under every profile, by decision (no network or filesystem sandbox); for OS isolation use Codex's restricted level or a VM or container around the whole host",
+        "capabilities": {
+          "launch_child_sessions": {"answer": "yes", "reason": "every launch state path is writable", "enforced_by": "none"},
+          "reach_dolt": {"answer": "yes", "reason": "the local server through bd; the guard denies remote sync (bd sync, bd dolt push/pull/clone, dolt push/pull/remote)", "enforced_by": "guard"},
+          "push": {"answer": "no", "reason": "the guard denies git push under restricted authority", "enforced_by": "guard"},
+          "open_pull_request": {"answer": "no", "reason": "the guard denies gh under restricted authority", "enforced_by": "guard"},
+          "rebase_without_operator": {"answer": "yes", "reason": "the sandbox broker rebases a clean worktree", "enforced_by": "launch"},
+          "in_process_specialists": {"answer": "unknown", "reason": "Nogging dispatches no Pi subagent", "enforced_by": "none"},
+          "isolation": {
+            "answer": "no",
+            "reason": "Pi runs without OS isolation under every profile, by decision; its limits come from the guard extension with the command floor, and the launch's openspec/ fence",
+            "enforced_by": "none",
+            "limited_by": ["guard", "launch"]
+          }
+        }
+      },
+      {
+        "agent": "antigravity",
+        "schema_version": 2,
+        "profile": null,
+        "capabilities": null,
+        "effective_authority": null,
+        "error": "Antigravity launch spec .nogging/launch-profiles/restricted.agy.toml is not readable"
+      }
+    ]
+  }
+}

@@ -34,6 +34,17 @@
           }
         ],
         "matcher": "startup|resume|clear"
+      },
+      {
+        "hooks": [
+          {
+            "command": "./scripts/nogg bead context --hook codex",
+            "statusMessage": "Loading the task brief",
+            "timeout": 30,
+            "type": "command"
+          }
+        ],
+        "matcher": "startup|resume|compact"
       }
     ],
     "UserPromptSubmit": [

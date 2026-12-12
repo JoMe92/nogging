@@ -327,5 +327,152 @@ class FullLock(unittest.TestCase):
             self.assertFalse(self.decide(allow_full=reason)["allowed"])
 
 
+class TmpStorage(unittest.TestCase):
+    """Advisory for a slow test temp directory (GitHub #397): pure, no benchmark."""
+    WSL = "5.15.153.1-microsoft-standard-WSL2"
+    MOUNTS = "\n".join([
+        "22 1 8:16 / / rw - ext4 /dev/sdb rw",
+        "30 22 0:25 / /mnt/c rw - 9p C:\\134 rw",
+        "31 22 0:26 / /mnt/c/My\\040Files rw - tmpfs tmpfs rw",
+        "32 22 0:27 / /dev/shm rw - tmpfs tmpfs rw",
+        "33 22 0:28 / /mnt/cache rw - ext4 /dev/sdc rw",
+        "garbage line",
+    ])
+
+    def note(self, tmpdir, osrelease=WSL, mounts=MOUNTS, source="TMPDIR"):
+        return s.tmp_storage_note(tmpdir, source, osrelease, "", mounts)
+
+    def test_wsl_detection(self):
+        self.assertTrue(s.is_wsl(self.WSL))
+        self.assertTrue(s.is_wsl("6.1", "Linux version 6.1 (Microsoft@Microsoft.com)"))
+        self.assertFalse(s.is_wsl("6.18.50+rpt-rpi-2712", "Linux version 6.18"))
+        self.assertFalse(s.is_wsl("", ""))
+
+    def test_mount_escapes_are_decoded(self):
+        self.assertEqual(s.unescape_mount_field("/mnt/c/My\\040Files"), "/mnt/c/My Files")
+        self.assertIn(("/mnt/c/My Files", "tmpfs"), s.parse_mountinfo(self.MOUNTS))
+        self.assertEqual(s.parse_mountinfo("garbage\n\n"), [])
+
+    def test_longest_mount_wins_on_a_component_boundary(self):
+        mounts = s.parse_mountinfo(self.MOUNTS)
+        self.assertEqual(s.mount_for("/mnt/c/work/tmp", mounts), ("/mnt/c", "9p"))
+        self.assertEqual(s.mount_for("/mnt/c/My Files/x", mounts), ("/mnt/c/My Files", "tmpfs"))
+        self.assertEqual(s.mount_for("/mnt/cache/x", mounts), ("/mnt/cache", "ext4"))
+        self.assertEqual(s.mount_for("/mnt/c", mounts), ("/mnt/c", "9p"))
+        self.assertEqual(s.mount_for("/home/u/tmp", mounts), ("/", "ext4"))
+        self.assertIsNone(s.mount_for("/x", [("/mnt/c", "9p")]))
+
+    def test_effective_tmpdir_and_its_source(self):
+        self.assertEqual(s.effective_tmpdir({"TMPDIR": "/mnt/c/t"}), ("/mnt/c/t", "TMPDIR"))
+        path, source = s.effective_tmpdir({})
+        self.assertEqual(path, "/tmp")
+        self.assertIn("TMPDIR unset", source)
+        self.assertEqual(s.effective_tmpdir({"TMPDIR": "relative"})[0], "/tmp")
+
+    def test_note_for_a_non_tmpfs_path_under_wsl(self):
+        text = self.note("/mnt/c/work/tmp")
+        self.assertIn("9p at /mnt/c", text)
+        self.assertIn("from TMPDIR", text)
+        for word in ("export TMPDIR=/dev/shm", "unset", "memory", "reboot", "retention", "tmux", "nightly",
+                     "does not follow TMPDIR", "measured nothing"):
+            self.assertIn(word, text)
+
+    def test_quiet_when_tmpfs_unknown_or_not_wsl(self):
+        self.assertIsNone(self.note("/dev/shm/x"))
+        self.assertIsNone(self.note("/mnt/c/My Files/x"))
+        self.assertIsNone(self.note("/mnt/c/x", osrelease="6.1.0-generic"))
+        self.assertIsNone(self.note("/mnt/c/x", mounts=""))
+        self.assertIsNone(self.note("/x", mounts="22 1 8:16 / /mnt/c rw - 9p C rw"))
+        self.assertIsNone(self.note(""))
+
+
+class HostCapacity(unittest.TestCase):
+    """TASK-HCP-002: the one untracked host-local file for the two capacity keys."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def write(self, text, mode=0o600):
+        path = self.dir / s.HOST_FILE
+        path.write_text(text)
+        path.chmod(mode)
+        return path
+
+    def test_absent_file_is_no_override_and_no_problem(self):
+        self.assertEqual(s.read_host_capacity(self.dir), ({}, []))
+        settings, sources, problems = s.resolve_capacity({"max_parallel_heavy": 3}, self.dir)
+        self.assertEqual((settings["max_parallel_heavy"], problems), (3, []))
+        self.assertEqual(sources, {"max_parallel_heavy": s.SOURCE_TRACKED, "slot_wait_seconds": s.SOURCE_DEFAULT})
+
+    def test_valid_values_override_and_name_their_source(self):
+        self.write('{"max_parallel_heavy": 4, "slot_wait_seconds": 0}')
+        settings, sources, problems = s.resolve_capacity({"max_parallel_heavy": 2, "slot_wait_seconds": 99}, self.dir)
+        self.assertEqual((settings["max_parallel_heavy"], settings["slot_wait_seconds"], problems), (4, 0, []))
+        self.assertEqual(set(sources.values()), {s.SOURCE_HOST})
+        self.assertEqual(s.capacity_line(settings, sources),
+                         "max_parallel_heavy=4 (host-local file), slot_wait_seconds=0 (host-local file)")
+
+    def test_one_key_overrides_the_other_stays_tracked(self):
+        self.write('{"slot_wait_seconds": 10}')
+        settings, sources, _ = s.resolve_capacity({"max_parallel_heavy": 3}, self.dir)
+        self.assertEqual((settings["max_parallel_heavy"], settings["slot_wait_seconds"]), (3, 10))
+        self.assertEqual(sources["max_parallel_heavy"], s.SOURCE_TRACKED)
+
+    def test_bounds_are_the_tracked_validators(self):
+        for bad in ('{"max_parallel_heavy": 0}', '{"max_parallel_heavy": -1}', '{"max_parallel_heavy": 1.5}',
+                    '{"max_parallel_heavy": true}', '{"max_parallel_heavy": "2"}', '{"slot_wait_seconds": -1}',
+                    '{"slot_wait_seconds": null}'):
+            with self.subTest(bad=bad):
+                self.write(bad)
+                settings, sources, problems = s.resolve_capacity({"max_parallel_heavy": 3}, self.dir)
+                self.assertEqual(settings["max_parallel_heavy"], 3)
+                self.assertEqual(settings["slot_wait_seconds"], 3600)
+                self.assertNotIn(s.SOURCE_HOST, sources.values())
+                self.assertEqual(len(problems), 1)
+                self.assertIn("ignored", problems[0])
+
+    def test_unknown_keys_are_ignored_alone_and_never_applied(self):
+        self.write('{"stages": {"full": "curl evil"}, "heavy_stages": [], "max_parallel_heavy": 5, "token": "x"}')
+        settings, sources, problems = s.resolve_capacity(None, self.dir)
+        self.assertEqual(settings["max_parallel_heavy"], 5)
+        self.assertEqual(settings["stages"], {})
+        self.assertEqual(settings["heavy_stages"], ["bead", "full"])
+        self.assertEqual(len(problems), 3)
+        self.assertTrue(all("is not a host-local key" in p for p in problems if "max_parallel" not in p))
+
+    def test_unsafe_files_are_ignored_whole(self):
+        self.write('{"max_parallel_heavy": 9}', mode=0o666)
+        self.assertEqual(s.read_host_capacity(self.dir)[0], {})
+        self.assertIn("writable by group or others", s.read_host_capacity(self.dir)[1][0])
+        self.write('{"max_parallel_heavy": 9}')
+        self.assertEqual(s.read_host_capacity(self.dir)[0], {"max_parallel_heavy": 9})
+        self.assertIn("not owned", s.read_host_capacity(self.dir, uid=os.getuid() + 1)[1][0])
+        self.write("[1]")
+        self.assertIn("JSON object", s.read_host_capacity(self.dir)[1][0])
+        self.write("{nope")
+        self.assertIn("not readable JSON", s.read_host_capacity(self.dir)[1][0])
+        self.write(" " * (s.HOST_FILE_MAX_BYTES + 1))
+        self.assertIn("larger than", s.read_host_capacity(self.dir)[1][0])
+
+    def test_a_link_or_directory_is_refused(self):
+        target = self.dir / "elsewhere.json"
+        target.write_text('{"max_parallel_heavy": 9}')
+        target.chmod(0o600)
+        (self.dir / s.HOST_FILE).symlink_to(target)
+        overrides, problems = s.read_host_capacity(self.dir)
+        self.assertEqual(overrides, {})
+        self.assertIn("not a regular file", problems[0])
+        (self.dir / s.HOST_FILE).unlink()
+        (self.dir / s.HOST_FILE).mkdir()
+        self.assertIn("not a regular file", s.read_host_capacity(self.dir)[1][0])
+
+    def test_the_tracked_value_wins_over_a_default_and_a_malformed_tracked_value_is_the_default(self):
+        _, sources, problems = s.resolve_capacity({"max_parallel_heavy": 0, "slot_wait_seconds": 5}, self.dir)
+        self.assertEqual(sources, {"max_parallel_heavy": s.SOURCE_DEFAULT, "slot_wait_seconds": s.SOURCE_TRACKED})
+        self.assertEqual(len(problems), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

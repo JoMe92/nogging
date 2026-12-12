@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { NAV, getView, parseRoute } from '../web/router.js';
+import { SECTIONS, getView, parseRoute, sectionOf } from '../web/router.js';
 
 globalThis.fetch = () => { throw new Error('the reference page must not read anything'); };
 globalThis.EventSource = class { constructor() { throw new Error('the reference page must not open a stream'); } };
@@ -22,6 +22,9 @@ test('The reference page shows every component', () => {
     'ds-chip-ci-passing', 'ds-chip-ci-failing', 'ds-chip-ci-pending', 'ds-chip-live-live', 'ds-badge',
     'ds-card', 'ds-card-nested', 'ds-panel', 'ds-table-scroll', 'ds-table', 'ds-tabs', 'ds-tab', 'ds-time',
     'ds-state-empty', 'ds-state-loading', 'ds-state-error',
+    // TASK-NCW-001: density, the next action, freshness, priority and an actionable message.
+    'ds-rows', 'ds-row', 'ds-row-selected', 'ds-next', 'ds-fresh-fresh', 'ds-fresh-stale', 'ds-fresh-old', 'ds-fresh-unknown',
+    'ds-priority-high', 'ds-priority-medium', 'ds-priority-low', 'ds-actionable', 'ds-actionable-why', 'ds-actionable-next',
   ];
   for (const name of wanted) assert.ok(classes.has(name), `the page shows ${name}`);
   assert.ok(findAll(nodes, (n) => n.tag === 'textarea').length > 0, 'a text area');
@@ -39,7 +42,8 @@ test('Every button variant appears disabled and busy', () => {
 
 test('The reference page is a route that is not in the navigation and makes no read', () => {
   assert.deepEqual(parseRoute('#/design'), { view: 'design', params: {} });
-  assert.ok(!NAV.some((entry) => entry.view === 'design' || entry.href.includes('design')));
+  assert.ok(!SECTIONS.some((entry) => entry.view === 'design' || entry.href.includes('design')));
+  assert.equal(sectionOf(parseRoute('#/design')), null, 'the reference page selects no section');
   assert.equal(parseRoute('#/design/x').view, 'not-found');
   const view = getView('design');
   assert.equal(view.title, 'Design system');
@@ -51,4 +55,49 @@ test('The reference page is a route that is not in the navigation and makes no r
 test('The reference page uses invented text only', () => {
   const text = textOf(designNodes());
   assert.doesNotMatch(text, /SPEC-|@|https?:/);
+});
+
+test('The page shows density, actions, freshness, keyboard focus and actionable messages', () => {
+  const nodes = designNodes();
+  const densities = findAll(nodes, (n) => n.tag === 'ul' && n.getAttribute('data-density') !== null).map((n) => n.getAttribute('data-density'));
+  assert.deepEqual(densities.sort(), ['comfortable', 'compact']);
+  assert.equal(findAll(nodes, (n) => hasClass(n, 'ds-next')).length, 1, 'one prominent next action');
+  const text = textOf(nodes);
+  assert.match(text, /Updated 2 min ago/);
+  assert.match(text, /Stale, updated/);
+  assert.match(text, /Out of date, updated/);
+  assert.match(text, /Not updated yet/);
+  assert.ok(findAll(nodes, (n) => n.tag === 'input' && hasClass(n, 'is-focus')).length > 0, 'a focused field');
+  for (const message of findAll(nodes, (n) => hasClass(n, 'ds-actionable'))) {
+    assert.ok(findAll(message, (n) => hasClass(n, 'ds-notice-title')).length === 1, 'says what happened');
+    assert.ok(findAll(message, (n) => hasClass(n, 'ds-actionable-why')).length === 1, 'says why');
+    assert.ok(findAll(message, (n) => hasClass(n, 'ds-actionable-next')).length === 1, 'says what to do');
+    assert.ok(findAll(message, (n) => n.tag === 'button').length >= 1, 'offers an action');
+  }
+});
+
+test('Freshness and priority carry words and a shape, never colour alone', async () => {
+  const { freshness, freshnessState, priority } = await import('../web/components.js');
+  const now = Date.parse('2026-12-11T12:00:00Z');
+  assert.equal(freshnessState('2026-12-11T11:58:00Z', now), 'fresh');
+  assert.equal(freshnessState('2026-12-11T11:30:00Z', now), 'stale');
+  assert.equal(freshnessState('2026-12-11T09:00:00Z', now), 'old');
+  assert.equal(freshnessState('not a time', now), 'unknown');
+  for (const iso of ['2026-12-11T11:58:00Z', '2026-12-11T11:30:00Z', '2026-12-11T09:00:00Z', null]) {
+    const node = freshness(iso, { nowMs: now });
+    assert.ok(findAll(node, (n) => hasClass(n, 'ds-fresh-mark') && n.getAttribute('aria-hidden') === 'true').length === 1);
+    assert.ok(textOf(node).length > 3);
+  }
+  assert.match(textOf(priority('high')), /High priority/);
+  assert.match(textOf(priority('nonsense')), /Low priority/);
+});
+
+test('Both themes and reduced motion reach every reference stylesheet rule', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { CONSOLE_DIR } = await import('./helpers/root.js');
+  const css = readFileSync(join(CONSOLE_DIR, 'web', 'css', 'components.css'), 'utf8');
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, 'a component holds no raw colour, so both themes apply');
+  assert.match(css, /animation: ds-spin var\(--motion-spin\)/, 'the spinner reads the motion token, which is 0ms under reduced motion');
+  assert.doesNotMatch(css, /animation:[^;]*\d+m?s/, 'no animation has a fixed duration');
 });

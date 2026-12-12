@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "preset": "pi-first",
+  "roles": {
+    "lead": [
+      {"agent": "pi"},
+      {"agent": "codex"},
+      {"agent": "claude"}
+    ],
+    "specialist": [
+      {"agent": "pi"},
+      {"agent": "codex"},
+      {"agent": "claude"}
+    ]
+  }
+}

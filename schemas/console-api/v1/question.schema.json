@@ -1,0 +1,265 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "session",
+        "instance",
+        "role",
+        "agent",
+        "bead",
+        "task",
+        "question",
+        "answerable",
+        "reason",
+        "receipt",
+        "limits",
+        "discussion"
+      ],
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "instance": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "role": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "bead": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "observation",
+            "kind",
+            "notification",
+            "asked_at",
+            "text",
+            "options"
+          ],
+          "properties": {
+            "observation": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "kind": {
+              "enum": [
+                "blocked",
+                "needs_input"
+              ]
+            },
+            "notification": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "asked_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "answerable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "ended",
+            "not_lead",
+            "no_bead",
+            "unsupported_agent",
+            "no_question",
+            "dialog_question",
+            null
+          ]
+        },
+        "receipt": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "state",
+            "kind",
+            "attempted_at",
+            "updated_at",
+            "route",
+            "observation",
+            "digest"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "queued",
+                "started",
+                "unknown",
+                "resolved"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "option",
+                "free",
+                null
+              ]
+            },
+            "attempted_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "updated_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "route": {
+              "enum": [
+                "pi inbox",
+                "codex queue",
+                "pane",
+                "pane unverified",
+                null
+              ]
+            },
+            "observation": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "digest": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unreadable": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "limits": {
+          "type": "object",
+          "required": [
+            "answer_bytes",
+            "options"
+          ],
+          "properties": {
+            "answer_bytes": {
+              "type": "integer"
+            },
+            "options": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "discussion": {
+          "type": "object",
+          "required": [
+            "href",
+            "label"
+          ],
+          "properties": {
+            "href": {
+              "const": "#/planner"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "data"
+      ],
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    {
+      "required": [
+        "error"
+      ],
+      "not": {
+        "required": [
+          "data"
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false
+}

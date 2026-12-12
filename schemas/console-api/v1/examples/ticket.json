@@ -132,7 +132,92 @@
               "size": 48213,
               "at": "2026-12-09T15:00:00Z"
             }
-          ]
+          ],
+          "checks": {
+            "schema_version": 1,
+            "bead_id": "SPEC-e001",
+            "technical": {
+              "current": {
+                "source": "branch feat/board-filters (its worktree is gone)",
+                "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                "paths_changed": 0
+              },
+              "stages": [
+                {
+                  "stage": "changed",
+                  "required": true,
+                  "status": "proven",
+                  "reason": "passed at 2026-12-09T14:10:00+00:00 on the current state",
+                  "run": {
+                    "id": "5d1f0c2a9b7e4c3d8a6f1e2b3c4d5e6f",
+                    "at": "2026-12-09T14:10:00+00:00",
+                    "status": "passed",
+                    "exit": 0,
+                    "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                    "branch": "feat/board-filters",
+                    "session": "lead-spec-e001"
+                  },
+                  "changed_files": [],
+                  "repeated_failure": null
+                },
+                {
+                  "stage": "commit",
+                  "required": true,
+                  "status": "proven",
+                  "reason": "passed at 2026-12-09T14:20:00+00:00; since then only docs or Markdown changed (docs/board.md)",
+                  "run": {
+                    "id": "5d1f0c2a9b7e4c3d8a6f1e2b3c4d5e6f",
+                    "at": "2026-12-09T14:20:00+00:00",
+                    "status": "passed",
+                    "exit": 0,
+                    "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                    "branch": "feat/board-filters",
+                    "session": "lead-spec-e001"
+                  },
+                  "changed_files": [],
+                  "repeated_failure": null
+                }
+              ],
+              "scenarios": [
+                "Filters narrow the board",
+                "A cleared filter shows every ticket"
+              ],
+              "note": "A passing stage proves that its suites ran, not that each scenario below has a test; a note in the Bead never proves a criterion."
+            },
+            "handoff": {
+              "branch": "feat/board-filters",
+              "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+              "committed": true,
+              "pushed": true,
+              "pull_request": {
+                "number": 482,
+                "state": "merged"
+              },
+              "ci": "passing",
+              "restricted": false,
+              "source": "branch feat/board-filters (its worktree is gone)",
+              "complete": true,
+              "reason": "pull request #482 merged"
+            },
+            "decision": {
+              "change": "board-filters",
+              "ticket": "SPEC-ab12",
+              "verdict": null,
+              "verdict_at": null,
+              "acceptance_report": null,
+              "acceptance_signed": null,
+              "reason": "ticket SPEC-ab12: no verdict yet; no acceptance report for change board-filters",
+              "read_only": true
+            },
+            "diagnostics": {
+              "claimed_at": "2026-12-09T09:00:00Z",
+              "since_claim_seconds": 21600,
+              "since_claim": "6 h 0 min",
+              "tokens": null,
+              "tokens_note": "not read for the ticket page",
+              "repeated_failures": []
+            }
+          }
         },
         {
           "bead_id": "SPEC-e002",
@@ -144,14 +229,164 @@
           },
           "summary": null,
           "summary_at": null,
-          "screenshots": []
+          "screenshots": [],
+          "checks": {
+            "schema_version": 1,
+            "bead_id": "SPEC-e002",
+            "technical": {
+              "current": {
+                "source": "the Bead's implementation worktree",
+                "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                "paths_changed": 1
+              },
+              "stages": [
+                {
+                  "stage": "changed",
+                  "required": true,
+                  "status": "proven",
+                  "reason": "passed at 2026-12-09T15:30:00+00:00 on the current state",
+                  "run": {
+                    "id": "5d1f0c2a9b7e4c3d8a6f1e2b3c4d5e6f",
+                    "at": "2026-12-09T15:30:00+00:00",
+                    "status": "passed",
+                    "exit": 0,
+                    "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                    "branch": "feat/board-filters",
+                    "session": "lead-spec-e001"
+                  },
+                  "changed_files": [],
+                  "repeated_failure": null
+                },
+                {
+                  "stage": "commit",
+                  "required": true,
+                  "status": "stale",
+                  "reason": "passed at 2026-12-09T15:40:00+00:00, then 1 relevant file(s) changed: console/web/board.js",
+                  "run": {
+                    "id": "5d1f0c2a9b7e4c3d8a6f1e2b3c4d5e6f",
+                    "at": "2026-12-09T15:40:00+00:00",
+                    "status": "passed",
+                    "exit": 0,
+                    "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                    "branch": "feat/board-filters",
+                    "session": "lead-spec-e001"
+                  },
+                  "changed_files": [
+                    "console/web/board.js"
+                  ],
+                  "repeated_failure": null
+                }
+              ],
+              "scenarios": [
+                "Filters narrow the board",
+                "A cleared filter shows every ticket"
+              ],
+              "note": "A passing stage proves that its suites ran, not that each scenario below has a test; a note in the Bead never proves a criterion."
+            },
+            "handoff": {
+              "branch": "feat/board-filter-labels",
+              "head": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+              "committed": false,
+              "pushed": false,
+              "pull_request": null,
+              "ci": null,
+              "restricted": false,
+              "source": "the Bead's implementation worktree",
+              "complete": false,
+              "reason": "branch feat/board-filter-labels has uncommitted changes"
+            },
+            "decision": {
+              "change": "board-filters",
+              "ticket": "SPEC-ab12",
+              "verdict": null,
+              "verdict_at": null,
+              "acceptance_report": null,
+              "acceptance_signed": null,
+              "reason": "ticket SPEC-ab12: no verdict yet; no acceptance report for change board-filters",
+              "read_only": true
+            },
+            "diagnostics": {
+              "claimed_at": "2026-12-09T09:00:00Z",
+              "since_claim_seconds": 21600,
+              "since_claim": "6 h 0 min",
+              "tokens": null,
+              "tokens_note": "not read for the ticket page",
+              "repeated_failures": []
+            }
+          }
         },
         {
           "bead_id": "SPEC-e003",
           "pr": null,
           "summary": null,
           "summary_at": null,
-          "screenshots": []
+          "screenshots": [],
+          "checks": {
+            "schema_version": 1,
+            "bead_id": "SPEC-e003",
+            "technical": {
+              "current": {
+                "source": "no worktree of the Bead exists",
+                "head": null,
+                "paths_changed": null
+              },
+              "stages": [
+                {
+                  "stage": "changed",
+                  "required": true,
+                  "status": "missing",
+                  "reason": "no passing or failing nogg test changed run is recorded for SPEC-e003",
+                  "run": null,
+                  "changed_files": [],
+                  "repeated_failure": null
+                },
+                {
+                  "stage": "commit",
+                  "required": true,
+                  "status": "missing",
+                  "reason": "no passing or failing nogg test commit run is recorded for SPEC-e003",
+                  "run": null,
+                  "changed_files": [],
+                  "repeated_failure": null
+                }
+              ],
+              "scenarios": [
+                "Filters narrow the board",
+                "A cleared filter shows every ticket"
+              ],
+              "note": "A passing stage proves that its suites ran, not that each scenario below has a test; a note in the Bead never proves a criterion."
+            },
+            "handoff": {
+              "branch": null,
+              "head": null,
+              "committed": null,
+              "pushed": null,
+              "pull_request": null,
+              "ci": null,
+              "restricted": false,
+              "source": "no worktree of the Bead exists",
+              "complete": false,
+              "reason": "no branch is known for the Bead (no worktree of the Bead exists)"
+            },
+            "decision": {
+              "change": "board-filters",
+              "ticket": "SPEC-ab12",
+              "verdict": null,
+              "verdict_at": null,
+              "acceptance_report": null,
+              "acceptance_signed": null,
+              "reason": "ticket SPEC-ab12: no verdict yet; no acceptance report for change board-filters",
+              "read_only": true
+            },
+            "diagnostics": {
+              "claimed_at": "2026-12-09T09:00:00Z",
+              "since_claim_seconds": 21600,
+              "since_claim": "6 h 0 min",
+              "tokens": null,
+              "tokens_note": "not read for the ticket page",
+              "repeated_failures": []
+            }
+          }
         }
       ]
     }

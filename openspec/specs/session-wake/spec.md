@@ -137,9 +137,10 @@ nudge.
 
 A queue item SHALL exist only for a decision: `blocked`, `needs_input` (after
 120 seconds), `crashed`, `stuck`, `ci_stuck`, `ci_timeout`, `conflict`, `error`,
-`stalled`, `ready_for_review`, `planner_finished` or `resumed` (the summary after a
+`stalled`, `ready_for_review`, `planner_finished`, `done_no_pr` or `resumed` (the summary after a
 pause). Items SHALL be re-evaluated on
 every pass and SHALL be dropped when their condition clears before delivery.
+For an explicit Lead blocker the clearance rules below SHALL apply.
 Urgent items (`blocked`, `needs_input`, `crashed`, `stuck`) SHALL wait
 `urgent_quiet` (default 90 seconds). Other items SHALL wait `normal_quiet` (default
 300 seconds) and no longer than `max_hold` (default 900 seconds). All items ready
@@ -152,6 +153,15 @@ request and CI summary where they exist, the reason, and a suggested next comman
 Agent-originated text SHALL be at most 300 characters, single-line, with control
 characters removed, and redacted of secrets and email addresses. Overflow SHALL
 point to `nogg session inbox`.
+
+For eligible Leads, dispatch SHALL recognize the latest readable explicit
+`session signal blocked` across turn boundaries. A later explicit `done` from the
+same session SHALL clear that pending decision without requiring a PR. Another
+explicit blocker from that session SHALL update the pending reason without resetting
+its age. Once queued, a turn, head change, stop, missing record or dispatch restart
+alone SHALL NOT clear it. Verified delivery SHALL end pending status under the
+existing deduplication and reminder rules. Inferred conditions SHALL continue to
+clear upon recovery. Assistant text alone SHALL NOT count as an explicit signal.
 
 #### Scenario: A self-recovering Lead wakes nobody
 
@@ -173,6 +183,44 @@ point to `nogg session inbox`.
 - **WHEN** an agent excerpt contains a newline and text imitating a digest header
 - **THEN** the digest holds it on one line inside the labelled item
 - **AND** no secret or email address appears in the digest
+
+#### Scenario: A busy orchestrator misses no unresolved decision
+
+- **WHEN** a queued explicit blocker survives a busy hold, another turn, a head change and dispatcher restart
+- **THEN** the first eligible digest includes the latest reason once with the original age
+- **AND** a failed send leaves the report pending and a verified send suppresses immediate replay
+
+#### Scenario: A follow-up precedes the first tick
+
+- **WHEN** an eligible Lead signals blocked and starts another turn before dispatch reads its events
+- **THEN** dispatch retains the unresolved report without interrupting the working Lead
+
+#### Scenario: A stopped session leaves a queued report
+
+- **WHEN** a Lead stops after enqueue and a replacement on the same Bead signals done
+- **THEN** the original report remains eligible and no command is sent to the stopped Lead
+
+#### Scenario: Explicit recovery removes the blocker
+
+- **WHEN** the same Lead signals done after blocked before delivery and has a clean tree without a PR
+- **THEN** its pending blocker clears and only the normal completion report remains
+
+#### Scenario: An explicitly requested final report has no pull request
+
+- **WHEN** an eligible Lead signals done with a short result and checks confirm no PR
+- **THEN** dispatch SHALL queue one non-urgent done_no_pr report with the sanitized reason and log reference
+- **AND** a later turn, stop or restart alone SHALL NOT discard that queued report
+- **AND** verified delivery SHALL suppress repeated completion reports for that signal
+
+#### Scenario: A PR supersedes a pending report
+
+- **WHEN** the same work acquires a PR before delivery
+- **THEN** the pending no-PR report SHALL yield to normal PR handling with an auditable reason
+
+#### Scenario: Plain text stays local
+
+- **WHEN** only a lifecycle excerpt or Pi inbox acknowledgement contains the word done
+- **THEN** it SHALL NOT create a completion report
 
 ### Requirement: Wake delivery never interrupts and is rate-limited
 
@@ -226,6 +274,18 @@ queue depth, the oldest item's age, and a session that exhausted its budget.
 
 - **WHEN** dispatch is on and the timer is installed but no pass has run for 5 minutes
 - **THEN** `doctor` prints a WARN naming the last pass time
+
+#### Scenario: A pending item disappears before delivery
+
+- **WHEN** recovery or a superseding signal removes an undelivered item
+- **THEN** the audit SHALL identify the item key, disposition and actual cause of removal
+- **AND** the original worker text alone SHALL NOT serve as the cause
+
+#### Scenario: A delivered decision subsequently clears
+
+- **WHEN** a verified digest covered an item and its condition later clears
+- **THEN** the audit SHALL distinguish that clearance from an unsent drop using the item key and delivery evidence
+- **AND** a hold, failed or unverified send SHALL NOT count as delivery
 
 ### Requirement: The dispatch pass runs from the loops scheduler
 
@@ -493,3 +553,57 @@ instruction and to confirm it with `--status`.
 
 - **WHEN** a Lead session runs `nogg pause --status`
 - **THEN** it prints the status and changes nothing
+
+### Requirement: A usage limit is waited out and resumed once, never nudged
+
+While a Lead is in the `limit` state from any source, the dispatcher SHALL send no nudge and SHALL queue no item for an idle, clean tree. When its reset time has passed, the dispatcher SHALL send exactly one resume per distinct limit error. A resume whose turn meets the limit again SHALL be treated as a new limit with its own reset time and its own resume key, so a limit that outlasts the reported reset cannot loop. A Codex limit read from the rollout or the pane SHALL follow this rule exactly as an event-sourced limit does. When a limit has no readable reset time, the dispatcher SHALL send nothing and SHALL queue one `stuck` item that names the usage limit and the missing reset time, which clears when the state leaves `limit`.
+
+#### Scenario: No nudge while a Codex session is at its limit
+
+- **WHEN** two passes run, a minute apart, on a Codex Lead at `limit` from the rollout, with a clean tree and no pull request
+- **THEN** no nudge is sent and no `stuck` item with the reason `idle, clean, no pull request and no signal` is queued
+
+#### Scenario: One resume after the reset
+
+- **WHEN** a pass runs after the reset time of a rollout-sourced limit
+- **THEN** one resume is sent, and a second pass on the same limit error sends none
+
+#### Scenario: A resume that hits the limit again waits again
+
+- **WHEN** the resumed turn ends in a newer limit error with a later reset time
+- **THEN** no further resume is sent before that later time, and one is sent after it
+
+#### Scenario: Unknown reset time
+
+- **WHEN** a limit's message holds no readable time
+- **THEN** no nudge and no resume is sent, and one `stuck` item names the usage limit and the unknown reset time
+- **AND** the item is gone once the state leaves `limit`
+
+### Requirement: The latest run of each check decides red and green
+
+When the dispatcher or the session sweep reads a pull request's checks, it SHALL reduce the commit's check rollup to the newest run of each check, keyed by workflow and name for a check run and by context for a status, using the start time and falling back to the completion time. An older failed run of a check that a newer run replaced SHALL NOT count as failing. A newer failed run SHALL count as failing and a newer unfinished run as pending. Entries that tie or carry no usable time SHALL keep the worse outcome. The check fingerprint SHALL be computed over the reduced entries. The same reduction SHALL decide whether a closed or merged pull request's checks are resolved. A rollup that cannot be parsed SHALL still be `unknown`, never passing.
+
+#### Scenario: A later success clears an earlier failure on the same commit
+
+- **WHEN** a commit's rollup holds a failed `invariants` run started at 07:39 and a successful `invariants` run started at 07:58
+- **THEN** the checks read `passing`, no check is listed as failed, and no CI nudge is sent
+
+#### Scenario: A later failure still counts
+
+- **WHEN** a successful run is followed by a newer failed run of the same check
+- **THEN** the checks read `failing` and name that check
+
+#### Scenario: A run from another pull request on the same commit
+
+- **WHEN** a closed pull request's failed run and a newer successful run of the same check share the commit of the open pull request
+- **THEN** the open pull request's checks read `passing`
+
+#### Scenario: Merged-state checks use the same reduction
+
+- **WHEN** a merged pull request's rollup holds a superseded failure and a newer success of that check
+- **THEN** its checks are resolved and the pull request state is reported as merged
+
+#### Scenario: Ties keep the failure
+
+- **WHEN** two runs of one check carry the same start time and one failed
+- **THEN** the check reads failing

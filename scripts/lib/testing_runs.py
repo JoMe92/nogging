@@ -4,7 +4,8 @@ test detail read from JUnit XML or a `<seconds>\\t<name>` timings file.
 A record is append-only JSON in the main checkout, so every worktree feeds one
 trend. A restricted Lead can write the file, so it is no trust boundary: readers
 go through `read_records`, which validates every field. A record never holds the
-command line, because a command may hold a secret.
+command line, because a command may hold a secret. Its `state` is the worktree state the run
+tested (scripts/lib/testing_state.py); a record without one reads as `unknown`.
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ import re
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import testing_state
 
 SCHEMA = 1
 RECORD_FILE = "runs.jsonl"
@@ -159,7 +162,7 @@ def new_id():
 
 def build_record(*, stage, trigger, status, exit_code, seconds=0.0, wait_seconds=0.0, budget_seconds=None,
                  over_budget=False, reason=None, bead=None, session=None, role=None, branch=None, head=None,
-                 detail=None, at=None, run_id=None):
+                 detail=None, at=None, run_id=None, state=testing_state.UNKNOWN):
     """One schema-1 record. There is deliberately no `command` argument."""
     detail = detail or _empty_detail()
     return {
@@ -185,6 +188,7 @@ def build_record(*, stage, trigger, status, exit_code, seconds=0.0, wait_seconds
         "skipped_tests": detail.get("skipped_tests"),
         "slowest": detail.get("slowest") or [],
         "failed_names": detail.get("failed_names") or [],
+        "state": testing_state.valid_state(state),
     }
 
 
@@ -264,6 +268,7 @@ def valid_record(value):
         return None
     record["failed_names"] = [clean_text(name) or "unnamed" for name in names[:FAILED_NAMES_KEPT]]
     record["slowest"] = _valid_slowest(value.get("slowest", []))
+    record["state"] = testing_state.valid_state(value.get("state"))
     return record if record["slowest"] is not None else None
 
 

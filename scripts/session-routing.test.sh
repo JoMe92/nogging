@@ -179,6 +179,69 @@ THREE='{"schema_version": 1, "roles": {"lead": [
 TWO='{"schema_version": 1, "roles": {"lead": [
   {"agent": "codex", "backend": "tmux"}, {"agent": "claude", "backend": "tmux"}]}}'
 
+# Pi-first command: preview, exclusive install, safe removal and fallback.
+only_agents codex claude
+new_root
+"$nogg" route preset pi-first >"$out" 2>&1 && ok "preset: preview succeeds" || bad "preset: preview succeeds"
+for role in lead specialist; do
+  for tier in routine standard complex; do
+    said "preset: conditional $role/$tier" "$role/$tier: conditional"
+  done
+done
+said "preset: known missing Pi" "#1 pi: model="
+said "preset: missing CLI skip" "known skip: binary-missing"
+said "preset: checks" "authority, backend, model and provider readiness, and usage admission"
+grep -q 'chosen:' "$out" && bad "preset: no chosen runtime" || ok "preset: no chosen runtime"
+said "preset: planning unrouted" "planning: unrouted"
+said "preset: orchestrator unrouted" "orchestrator: unrouted"
+[[ ! -e "$root/.nogging/agent-routing.json" ]] && ok "preset: preview does not write" || bad "preset: preview does not write"
+# Compare the exact read-only decision against the ordinary route over the same file.
+only_agents pi codex claude
+python3 - "$XDG_CACHE_HOME/nogging/usage/pi-zai.json" <<'PY'
+import datetime as dt, json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True)
+now = dt.datetime.now(dt.timezone.utc)
+window = {'used_percent': 100, 'resets_at': (now + dt.timedelta(hours=2)).isoformat()}
+p.write_text(json.dumps({'schema_version': 1, 'provider': 'zai', 'source': 'pi-extension',
+                         'observed_at': now.isoformat(), 'plan_level': 'pro',
+                         'windows': {'short': window, 'weekly': window}}))
+PY
+"$nogg" route preset pi-first --bead SPEC-route --tier standard >"$out" 2>&1 && ok "preset: exact preview" || bad "preset: exact preview"
+cp "$out" "$work/preset-preview"
+said "preset: Pi usage denied" "pi/tmux: usage-denied"
+[[ ! -e "$root/.nogging/agent-routing.json" ]] && ok "preset: exact preview does not write" || bad "preset: exact preview does not write"
+nothing_started "preset exact preview"
+cp "$repo_root/templates/agent-routing.pi-first.json" "$root/.nogging/agent-routing.json"
+"$nogg" route --role lead --bead SPEC-route --tier standard >"$work/route-preview" 2>&1
+python3 - "$work/preset-preview" "$work/route-preview" <<'PY' && ok "preset: exact decision matches route" || bad "preset: exact decision matches route"
+import sys
+preset, route = (open(p).read() for p in sys.argv[1:])
+lines = [line for line in route.splitlines() if line.startswith(('  chosen:', '  skipped:'))]
+assert any(line.startswith('  chosen:') for line in lines), route
+assert any('usage-denied' in line for line in lines), route
+for line in lines:
+    assert line in preset, line
+PY
+rm "$root/.nogging/agent-routing.json"
+only_agents codex claude
+"$nogg" route preset pi-first --write --bead SPEC-route --tier standard >"$out" 2>&1 && ok "preset: install" || bad "preset: install"
+said "preset: install includes exact preview" "lead/standard:"
+"$nogg" route preset remove >"$out" 2>&1 && [[ ! -e "$root/.nogging/agent-routing.json" ]] && ok "preset: unchanged preset removed" || bad "preset: unchanged preset removed"
+"$nogg" route preset pi-first --write >"$out" 2>&1 && ok "preset: reinstall" || bad "preset: reinstall"
+"$nogg" route check >"$out" 2>&1 && ok "preset: route check" || bad "preset: route check"
+launched "preset fallback" --full-access
+expect "preset fallback: Codex chosen" routing.chosen.agent '"codex"'
+expect "preset fallback: Pi missing" routing.skipped.0.reason '"binary-missing"'
+expect "preset fallback: Pi skipped" routing.skipped.0.agent '"pi"'
+printf '\n ' >>"$root/.nogging/agent-routing.json"
+before=$(sha256sum <"$root/.nogging/agent-routing.json")
+rc=0; "$nogg" route preset pi-first --write >"$out" 2>&1 || rc=$?
+[[ $rc -ne 0 && "$before" == "$(sha256sum <"$root/.nogging/agent-routing.json")" ]] && ok "preset: existing file preserved" || bad "preset: existing file preserved"
+said "preset: refusal shows diff" "+++ pi-first preset"
+rc=0; "$nogg" route preset remove >"$out" 2>&1 || rc=$?
+[[ $rc -ne 0 && "$before" == "$(sha256sum <"$root/.nogging/agent-routing.json")" ]] && ok "preset: edited file kept" || bad "preset: edited file kept"
+said "preset: names edited file" "$root/.nogging/agent-routing.json"
+
 # --- routed launch: reasons in check order -----------------------------------
 only_agents codex claude
 new_root "$THREE"
@@ -244,6 +307,55 @@ expect "explicit model: requested model" requested_model '"claude-haiku-5-5"'
 new_root
 launched model-table --agent claude --tier standard --full-access
 expect "no override: tier model source is the table" selection_tier_model_source '"table"'
+
+# --- a routed Pi lead takes Pi's tier entry (pi-harness-parity TASK-PIH-004) ---
+# No Z.ai usage probe: a stale snapshot stays unknown and is admitted with a warning.
+export PI_NOGG_USAGE_PROBE=0
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux"}]}}'
+launched routed-pi --tier standard
+has "routed Pi: the tier provider reaches Pi" "--provider zai"
+has "routed Pi: the tier model reaches Pi" "--model glm-5.3-flash"
+has "routed Pi: the tier thinking level reaches Pi" "--thinking medium"
+expect "routed Pi: tier effort source" selection_tier_effort_source '"table"'
+expect "routed Pi: requested provider" requested_provider '"zai"'
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux",
+  "models": {"standard": {"model": "glm-5.3-highspeed", "effort": "low"}}}]}}'
+launched routed-pi-model --tier standard
+has "routed Pi model: the entry's model reaches Pi" "--model glm-5.3-highspeed"
+has "routed Pi model: the entry's level reaches Pi" "--thinking low"
+expect "routed Pi model: tier effort source" selection_tier_effort_source '"route"'
+expect "routed Pi model: the profile's provider (none) is kept" requested_provider 'null'
+# A routed Pi entry may name its model's provider (pi-harness-parity TASK-PIH-011).
+cat >"$work/agents/pi" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == --help ]] && { echo "  --session-id <id>"; exit 0; }
+if [[ "${1:-} ${2:-}" == "auth check" ]]; then
+  printf '%s\n' "$*" >>"${PI_AUTH_LOG:?}"
+  for pair in ${PI_AUTH_STATES:-}; do [[ "${pair%%=*}" == "$4" ]] && { echo "${pair#*=}"; exit 0; }; done
+  echo not_ready; exit 1
+fi
+exit 0
+STUB
+export PI_AUTH_LOG="$work/pi-auth.log"
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux",
+  "models": {"complex": {"model": "claude-opus-5-5", "provider": "anthropic"}}}]}}'
+patch_config 'cfg["tier_overrides"] = {"complex": {"pi": {"providers": ["openai-codex", "zai"]}}}'
+: >"$PI_AUTH_LOG"
+launched routed-pi-provider --tier complex
+has "routed Pi provider: the entry's provider reaches Pi" "--provider anthropic"
+has "routed Pi provider: the entry's model reaches Pi" "--model claude-opus-5-5"
+expect "routed Pi provider: its source is routing" requested_provider_source '"routing"'
+[[ ! -s "$PI_AUTH_LOG" ]] && ok "routed Pi provider: no credential walk" || bad "routed Pi provider walked: $(cat "$PI_AUTH_LOG")"
+# A routed Pi entry without its own model walks the tier's provider order.
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux"}]}}'
+patch_config 'cfg["tier_overrides"] = {"standard": {"pi": {"providers": ["openai-codex", "zai"]}}}'
+: >"$PI_AUTH_LOG"
+PI_AUTH_STATES="openai-codex=not_ready zai=ready" launched routed-pi-walk --tier standard
+has "routed Pi walk: the first ready provider reaches Pi" "--provider zai"
+expect "routed Pi walk: the skipped provider is recorded" skipped_providers.0.provider '"openai-codex"'
+expect "routed Pi walk: its state is recorded" skipped_providers.0.state '"not_ready"'
+expect "routed Pi walk: the order's source" requested_provider_source '"project"'
+unset PI_NOGG_USAGE_PROBE PI_AUTH_LOG
 
 # --- unrouted ----------------------------------------------------------------
 new_root

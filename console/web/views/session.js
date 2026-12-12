@@ -1,12 +1,18 @@
 // A session's detail view at #/session/<name>: the state and its note first, the latest signal, the
 // recent output in a pane that scrolls on its own, then the fields and the compact lifecycle,
 // from /api/v1/sessions/<name> and /output. While the session runs and the page is visible the
-// view reads again every 10 s (one read at a time); Pause stops that, Refresh reads now, and it
-// stops by itself once the session has ended. It has no input control: the Console has no route
-// that sends anything to a session. Every string goes in as text (dom.js), never as markup.
+// view reads again every 10 s (one read at a time). "Pause live updates" stops only that display
+// refresh and says the worker continues; resuming reads the current evidence and sends nothing to the
+// worker. Refresh is secondary and reads once, now; reading stops by itself once the session has
+// ended. The signal is labelled historical when it predates the current state. It has no input
+// control: the Console has no route that sends anything to a session. Every string goes in as
+// text (dom.js), never as markup.
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
-import { button, card, chip, errorState, notice, pageHeading, setBusy, time } from '../components.js';
+import {
+  button, card, chip, errorState, freshness as freshnessNode, notice, pageHeading, setBusy, statusRow, time, toolbar,
+} from '../components.js';
+import { PAUSE_LABEL, REFRESH_LABEL, activityLine, displayControl, refreshNote, signalHeading } from '../activity-model.js';
 import {
   REFRESH_MS, atBottom, collapseLifecycle, createRefresher, describeTime, harnessBadge, isActive, modelText,
   nextScrollTop, signalSummary, stateColour, stateText, statusText, workId,
@@ -98,12 +104,14 @@ registerView('session', {
   title: 'Session',
   render(container, params) {
     const name = params.name;
-    const refresh = button({ label: 'Refresh' });
-    const pause = button({ label: 'Pause' });
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'session-display-note' });
+    const pause = button({ label: PAUSE_LABEL, variant: 'quiet', 'aria-describedby': 'session-display-note' });
+    const displayNote = el('p', { id: 'session-display-note', class: 'ds-hint display-note' });
+    const status = el('div', { class: 'detail-status' }, statusRow(['Loading…']));
     const headline = el('div', { class: 'detail-headline' });
-    const signalBox = notice({ kind: 'info', role: null, class: 'detail-section', 'aria-labelledby': 'detail-signal-title' },
-      el('h2', { id: 'detail-signal-title', class: 'ds-notice-title' }, 'Latest signal'), el('div', { class: 'detail-signal-body' }));
+    const signalTitle = el('h2', { id: 'detail-signal-title', class: 'ds-notice-title' }, 'Latest signal');
+    const signalBody = el('div', { class: 'detail-signal-body' });
+    const signalBox = notice({ kind: 'info', role: null, class: 'detail-section', 'aria-labelledby': 'detail-signal-title' }, signalTitle, signalBody);
     const output = el('pre', { class: 'detail-output', tabindex: '0', 'aria-label': 'Recent output' });
     const outputNote = el('p', { class: 'detail-none' });
     const outputBox = el('section', { class: 'detail-section', 'aria-labelledby': 'detail-output-title' },
@@ -112,8 +120,9 @@ registerView('session', {
     const body = el('div', { class: 'detail-body' }, headline, signalBox, outputBox, detailBox);
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/agents' }, '← Agents')),
-      pageHeading(name, { actions: [pause, refresh] }),
-      status, body);
+      pageHeading(name),
+      toolbar('Display of this session', pause, refresh),
+      displayNote, status, body);
 
     let closed = false;
     let firstRead = true;
@@ -156,13 +165,17 @@ registerView('session', {
       const latestSignal = detail.data.signal_is_current ? detail.data.latest_signal : null;
       const signalAt = latestSignal?.timestamp ?? null;
       clear(headline);
+      const activity = activityLine(session);
       headline.append(el('p', { class: 'detail-lead' },
         chip({ kind: 'agent', value: badge.key, text: badge.label }), ' ',
+        chip({ kind: 'live', value: activity.current ? 'live' : 'ended', text: activity.word }), ' ',
         chip({ kind: 'status', value: stateColour(session), text: stateText(session, { nowMs, signalAt }) })));
       signalBox.hidden = false;
-      const signalBody = signalBox.querySelector('.detail-signal-body');
+      const summary = signalSummary(detail.data, nowMs);
+      const heading = signalHeading(summary);
+      signalTitle.textContent = heading.title;
       clear(signalBody);
-      signalBody.appendChild(signalBlock(signalSummary(detail.data, nowMs), nowMs));
+      signalBody.append(signalBlock(summary, nowMs), el('p', { class: 'ds-hint' }, heading.note));
       clear(detailBox);
       detailBox.append(
         el('section', { class: 'detail-section', 'aria-labelledby': 'detail-history-title' },
@@ -177,17 +190,31 @@ registerView('session', {
       if (pane) pane.scrollTop = pane.scrollHeight;
     };
 
+    const paintDisplay = () => {
+      const control = displayControl({ paused: refresher.isPaused(), active });
+      pause.textContent = control.label;
+      if (control.disabled) pause.setAttribute('disabled', '');
+      else pause.removeAttribute('disabled');
+      displayNote.textContent = `${control.note} ${refreshNote}`;
+    };
+
+    const setStatus = (items, stale = false) => {
+      clear(status);
+      status.appendChild(statusRow(items, { stale }));
+    };
+
     const note = () => {
-      const at = new Date().toLocaleTimeString();
-      if (refresher.isPaused()) return `Read at ${at}. Paused: press Refresh to read again.`;
-      if (!active) return `Read at ${at}. The session has ended: press Refresh to read again.`;
-      return `Read at ${at}. Reads again every ${REFRESH_MS / 1000} s while the session runs.`;
+      paintDisplay();
+      const mode = refresher.isPaused() ? 'Display paused; the worker continues'
+        : !active ? 'The session has ended'
+          : `Reads again every ${REFRESH_MS / 1000} s while the session runs`;
+      return [freshnessNode(last?.at ?? new Date().toISOString()), mode];
     };
 
     const read = async () => {
       if (closed) return;
       setBusy(refresh, true, 'Refreshing…');
-      status.textContent = 'Reading…';
+      setStatus(['Reading…']);
       try {
         const [detail, text] = await Promise.all([
           fetchJson(`/api/v1/sessions/${encodeURIComponent(name)}`),
@@ -202,9 +229,9 @@ registerView('session', {
           paintDetail(detail);
           paintOutput(text);
         }
-        status.textContent = note();
+        setStatus(note());
       } catch {
-        if (!closed) status.textContent = 'The Console did not answer. Press Refresh to try again.';
+        if (!closed) setStatus(['The Console did not answer. Press Refresh now to try again.'], true);
       } finally {
         setBusy(refresh, false);
       }
@@ -217,8 +244,8 @@ registerView('session', {
     pause.addEventListener('click', () => {
       if (refresher.isPaused()) refresher.resume();
       else refresher.pause();
-      pause.textContent = refresher.isPaused() ? 'Resume' : 'Pause';
-      if (!closed && last) status.textContent = note();
+      if (!closed) setStatus(last ? note() : ['Waiting for the first reading']);
+      paintDisplay();
       if (!refresher.isPaused()) refresher.tick();
     });
     const onVisible = () => {
@@ -230,6 +257,7 @@ registerView('session', {
       refresher.stop();
       document.removeEventListener('visibilitychange', onVisible);
     };
+    paintDisplay();
     refresher.refresh();
   },
   leave() {

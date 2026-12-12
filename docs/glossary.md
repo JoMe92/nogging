@@ -10,7 +10,7 @@ command and want the short answer first. Terms are in the order you meet them.
 - **Planning Agent**: the agent that writes and validates an OpenSpec change in a planning session and is the only one allowed to edit `openspec/`; see [Operating model](operating-model.md).
 - **Lead Agent** and **Main Worker**: the agent that claims a Bead, implements it in its own worktree and closes it; the two names mean the same role; see [Operating model](operating-model.md#delegation-model-and-the-lead-agent-knowledge-path).
 - **specialist**: a narrow subagent (architect, UI/UX designer, backend or frontend engineer, code reviewer, test runner) that a Lead Agent delegates one isolated slice to; see [Operating model](operating-model.md#delegation-model-and-the-lead-agent-knowledge-path).
-- **Orchestration Agent**: the always-on, Claude-only session that drives Planning and Lead sessions through `nogg` and never signs acceptance; see [Operating model](operating-model.md#orchestration).
+- **Orchestration Agent**: the always-on session, on Claude or on Codex, that drives Planning and Lead sessions through `nogg` and never signs acceptance; see [Operating model](operating-model.md#orchestration).
 
 ## Work
 
@@ -19,6 +19,12 @@ command and want the short answer first. Terms are in the order you meet them.
 - **task sizing**: the configured line ranges for one task (and so one Bead) and for one commit; a task is a vertical slice delivering one testable capability, tagged with its production-line estimate `[~N loc]` and a test budget (`bead_test_lines`); see [`task_sizing`](configuration.md#task_sizing).
 - **test policy**: the short, framework-neutral rules for what to test, at which level and what not to test, shipped as [`testing-policy.md`](testing-policy.md); each task names its tests and their size (`small`, `medium`, `large`) in a `Tests:` field.
 - **Bead**: one tracked unit of work in the Beads issue tracker, normally one task of a change; see [Concepts](concepts.md).
+- **human ticket**: a request you create on the Console Board or with `nogg ticket create`; it is a Bead with no change behind it until a planner links one; see [Console](console.md#creating-a-ticket).
+- **session**: one supervised agent run, with a name, a record and a log, started by `nogg session launch`; a Bead, a change and a pull request are not sessions; see [Running work in sessions](running-work-in-sessions.md).
+- **pull request**: the GitHub review of a Lead's branch against `develop`; a restricted Lead does not open one, a trusted Lead does and never merges it; see [Your first change](first-change.md#6-review-the-pull-request).
+- **merge**: integrating a reviewed branch into `develop`, done by a human or by an explicitly full-access session for its one change; see [Worktree workflow](worktree-workflow.md).
+- **accepting a result**: closing a ticket after you reviewed its result; it signs nothing and is not the change's acceptance report; see [Console](console.md#accepting-a-result).
+- **release (of a plan)**: handing an approved plan's tasks to Leads from a ticket, with `nogg ticket release`; unrelated to a published Nogging release; see [Console](console.md#releasing-a-plan).
 - **claim**: taking a Bead for yourself with `bd update <id> --claim` before you start; see [Your first change](first-change.md).
 - **discovery**: a finding that matters to the plan, recorded on the Bead with the `discovery` label and a prose note; see [Operating model](operating-model.md#discoveries).
 - **evidence note**: the Bead note that lists every commit SHA of the Bead and the validation output before the Bead is closed; see [Operating model](operating-model.md).

@@ -45,7 +45,21 @@
 .ds-btn:disabled:hover { background: transparent; }
 .ds-btn-primary:disabled:hover { background: var(--btn); }
 .ds-btn-danger:disabled:hover { background: var(--danger-btn); }
-.ds-btn[aria-busy="true"] { cursor: progress; }
+.ds-btn[aria-busy="true"] { position: relative; padding-left: calc(var(--space-4) + var(--space-5)); cursor: progress; }
+/* the busy spinner sits in the left padding, so the label does not move; under reduced motion
+   --motion-spin is 0ms, the ring stays as a still shape and the label still says what runs */
+.ds-btn[aria-busy="true"]::before {
+  content: "";
+  position: absolute;
+  left: var(--space-4);
+  width: var(--space-4);
+  height: var(--space-4);
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--radius-pill);
+  animation: ds-spin var(--motion-spin) linear infinite;
+}
+@keyframes ds-spin { to { transform: rotate(360deg); } }
 
 /* ---- form field, input, select, text area ---- */
 .ds-field { display: grid; gap: var(--space-1); min-width: 0; }
@@ -205,7 +219,11 @@ time.ds-time { text-decoration: underline dotted; text-underline-offset: var(--s
 /* ---- the reference page (#/design): swatches and one row of states per component ---- */
 .ds-swatches { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-4); padding: 0; list-style: none; }
 .ds-swatch { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-1); font-size: var(--type-1); }
+.ds-swatch-canvas { background: var(--canvas); color: var(--text); }
+.ds-swatch-raised { background: var(--raised); color: var(--text); }
 .ds-swatch-surface { background: var(--surface); color: var(--text); }
+.ds-swatch-selected { background: var(--selected-bg); color: var(--text); }
+.ds-swatch-emphasis { background: var(--emphasis-bg); color: var(--emphasis-text); }
 .ds-swatch-accent { background: var(--btn); color: var(--on-btn); }
 .ds-swatch-info { background: var(--info-bg); color: var(--info-text); }
 .ds-swatch-success { background: var(--success-bg); color: var(--success-text); }
@@ -227,3 +245,71 @@ time.ds-time { text-decoration: underline dotted; text-underline-offset: var(--s
 .status-limit { color: var(--warning-text); }
 .status-blocked, .status-failed { color: var(--status-blocked); }
 .status-needs_input { color: var(--status-deferred); }
+
+/* ---- v2 roles: freshness, priority, a row with density, the next action, an actionable message ---- */
+.ds-fresh, .ds-priority { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--type-2); font-weight: var(--weight-medium); }
+.ds-fresh-fresh { color: var(--fresh); }
+.ds-fresh-stale { color: var(--stale); }
+.ds-fresh-old { color: var(--old); }
+.ds-fresh-unknown { color: var(--text-2); }
+.ds-priority-high { color: var(--priority-high); }
+.ds-priority-medium { color: var(--priority-medium); }
+.ds-priority-low { color: var(--priority-low); }
+.ds-fresh-mark, .ds-priority-mark { min-width: 1em; text-align: center; }
+
+.ds-rows { margin: 0 0 var(--space-4); padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); }
+.ds-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--row-gap);
+  min-height: var(--target);
+  padding: var(--row-pad) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+.ds-row:last-child { border-bottom: 0; }
+.ds-row-selected { background: var(--selected-bg); border-left-color: var(--selected-border); font-weight: var(--weight-medium); }
+
+.ds-next {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4);
+  border: 1px solid var(--emphasis-border);
+  border-left-width: 4px;
+  border-radius: var(--radius);
+  background: var(--emphasis-bg);
+  color: var(--emphasis-text);
+}
+.ds-next-title { margin: 0; font-size: var(--type-4); }
+.ds-next-effect { margin: 0; }
+
+.ds-actionable { display: grid; gap: var(--space-2); }
+.ds-actionable > p { margin: 0; }
+.ds-actionable code { padding: var(--space-1) var(--space-2); border-radius: var(--radius-1); background: var(--raised); color: var(--text); overflow-wrap: anywhere; }
+
+/* ---- a centred, narrow screen for one task (login) ---- */
+.ds-auth { display: grid; gap: var(--space-4); width: 100%; max-width: var(--measure); margin: var(--space-6) auto; }
+.ds-auth-card { display: grid; gap: var(--space-3); padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); box-shadow: var(--elevation-1); }
+.ds-auth-card > * { margin: 0; }
+.ds-auth-title { font-size: var(--type-5); }
+.ds-auth-steps { padding-left: var(--space-5); color: var(--text-2); }
+.ds-auth-busy { display: flex; align-items: center; gap: var(--space-3); color: var(--text-2); }
+.ds-spinner { width: var(--space-5); height: var(--space-5); border: 3px solid var(--border); border-top-color: var(--accent); border-radius: var(--radius-pill); animation: ds-spin var(--motion-spin) linear infinite; }
+.ds-specimen > .ds-rows { flex: 1 1 20rem; margin: 0; }
+
+/* ---- toolbar and status row: the controls and the freshness of one page, in two rows ---- */
+.ds-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.ds-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-4);
+  color: var(--text-2);
+  font-size: var(--type-2);
+}
+.ds-status-item { min-width: 0; overflow-wrap: anywhere; }
+.ds-status-row-stale { color: var(--warning-text); }
+.display-note { margin: 0 0 var(--space-2); }

@@ -91,6 +91,18 @@
               "closed": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "tasks_unresolved": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tasks_reopened": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tasks_mirror_pending": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "additionalProperties": false
@@ -368,6 +380,297 @@
             }
           },
           "additionalProperties": false
+        },
+        "queue": {
+          "description": "The execution queue (console-product-workspace §6): null when it alone could not be read.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "version",
+            "revision",
+            "groups",
+            "next",
+            "capacity",
+            "explanation"
+          ],
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "revision": {
+              "type": "object",
+              "required": [
+                "adopted",
+                "roadmap_version",
+                "current",
+                "diff"
+              ],
+              "properties": {
+                "adopted": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "roadmap_version",
+                    "at"
+                  ],
+                  "properties": {
+                    "roadmap_version": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "roadmap_version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "current": {
+                  "type": "boolean"
+                },
+                "diff": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "change",
+                      "adopted",
+                      "proposed"
+                    ],
+                    "properties": {
+                      "change": {
+                        "type": "string"
+                      },
+                      "adopted": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "proposed": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "groups": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "group",
+                  "items"
+                ],
+                "properties": {
+                  "group": {
+                    "enum": [
+                      "running",
+                      "eligible",
+                      "waiting",
+                      "unreleased"
+                    ]
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "change",
+                        "group",
+                        "step",
+                        "position",
+                        "priority",
+                        "ticket",
+                        "released_at",
+                        "ready",
+                        "why"
+                      ],
+                      "properties": {
+                        "change": {
+                          "type": "string"
+                        },
+                        "group": {
+                          "enum": [
+                            "running",
+                            "eligible",
+                            "waiting",
+                            "unreleased"
+                          ]
+                        },
+                        "step": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "position": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "priority": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "ticket": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "released_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "ready": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "why": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "required": [
+                            "code",
+                            "reason",
+                            "action"
+                          ],
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "running",
+                                "unreleased",
+                                "stale_release",
+                                "held",
+                                "not_adopted",
+                                "not_on_develop",
+                                "dependency",
+                                "conflict",
+                                "no_ready_task"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "action": {
+                              "type": "string"
+                            },
+                            "sessions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "ticket": {
+                              "type": "string"
+                            },
+                            "depends_on": {
+                              "type": "string"
+                            },
+                            "evidence": {
+                              "type": "object",
+                              "required": [
+                                "bead",
+                                "task",
+                                "waits_on",
+                                "waits_on_task",
+                                "via"
+                              ],
+                              "properties": {
+                                "bead": {
+                                  "type": "string"
+                                },
+                                "task": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "waits_on": {
+                                  "type": "string"
+                                },
+                                "waits_on_task": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "via": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "conflicts_with": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "capacity": {
+              "type": "object",
+              "required": [
+                "live_leads",
+                "max_leads"
+              ],
+              "properties": {
+                "live_leads": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "max_leads": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "explanation": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -464,6 +767,47 @@
           "items": {
             "type": "string"
           }
+        },
+        "ticked": {
+          "type": "boolean"
+        },
+        "mirror": {
+          "enum": [
+            "matches",
+            "pending",
+            "reopened",
+            "unknown"
+          ]
+        },
+        "unresolved": {
+          "oneOf": [
+            {
+              "enum": [
+                "missing",
+                "foreign",
+                "labels",
+                "duplicate",
+                "repeated",
+                "status"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unresolved_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5
         }
       },
       "additionalProperties": false

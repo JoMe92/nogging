@@ -32,7 +32,10 @@
 #                  [--model <name>] [--reasoning-effort <level>] [--read-only] \
 #                  [--instructions-only] [--no-commands]
 #   session-launch --agent pi --provider <name> --model <pattern> \
-#                  --prompt <prompt.md> --cwd <dir> --bead <id> \
+#                  [--thinking <level>] --prompt <prompt.md> --cwd <dir> --bead <id> \
+#                  [--session-id <uuid> | --resume <uuid> [--session-dir <dir>]] \
+#                  [--authority restricted|trusted] [--pi-snapshot <dir>] \
+#                  [--pi-herdr-integration <path>] [--read-only] \
 #                  [--pi-extension <name>]...
 set -eu
 
@@ -41,7 +44,7 @@ set -eu
 if [ "${1:-}" = "--contract" ]; then
   [ "$#" -eq 1 ] || exit 2
   cat <<'CONTRACT'
-{"version":1,"features":["startup-stderr","model-forwarding","claude-effort-forwarding","codex-resume","pi-extensions"],"agents":["claude","codex","pi","antigravity","agy"],"options":{"--writable-roots":1,"--agent":1,"--settings":1,"--prompt":1,"--cwd":1,"--bead":1,"--sandbox":1,"--approval":1,"--network":1,"--readonly-root":1,"--provider":1,"--model":1,"--mode":1,"--read-only":0,"--instructions-only":0,"--no-commands":0,"--continue":0,"--session-id":1,"--resume":1,"--remote-control":1,"--reasoning-effort":1,"--effort":1,"--pi-extension":1}}
+{"version":1,"features":["startup-stderr","model-forwarding","claude-effort-forwarding","codex-resume","pi-extensions","pi-authority","pi-thinking","pi-session-id","happier-control"],"agents":["claude","codex","pi","antigravity","agy"],"options":{"--writable-roots":1,"--agent":1,"--settings":1,"--prompt":1,"--cwd":1,"--bead":1,"--sandbox":1,"--approval":1,"--network":1,"--readonly-root":1,"--provider":1,"--model":1,"--mode":1,"--read-only":0,"--instructions-only":0,"--no-commands":0,"--continue":0,"--session-id":1,"--resume":1,"--remote-control":1,"--reasoning-effort":1,"--effort":1,"--pi-extension":1,"--authority":1,"--pi-snapshot":1,"--pi-herdr-integration":1,"--thinking":1,"--session-dir":1,"--control":1}}
 CONTRACT
   exit 0
 fi
@@ -133,15 +136,25 @@ model=""
 reasoning_effort=""
 effort=""
 effort_requested=0
+thinking=""
+thinking_requested=0
 mode="accept-edits"
 resume=0
 session_id=""
 resume_id=""
 resume_requested=0
 remote_control_name=""
+control="native"
 pi_extensions=""
+session_dir=""
+authority=""
+pi_snapshot=""
+pi_herdr_integration=""
+# Every option given, so the Pi branch refuses one it cannot honour.
+given=" "
 
 while [ $# -gt 0 ]; do
+  case "$1" in --?*) given="$given$1 " ;; esac
   case "$1" in
     --agent)     agent=$2; shift 2 ;;
     --settings)  settings=$2; shift 2 ;;
@@ -159,6 +172,9 @@ while [ $# -gt 0 ]; do
       [ "$#" -ge 2 ] || { echo "session-launch: --effort requires a value" >&2; exit 2; }
       effort=$2; effort_requested=1; shift 2 ;;
     --reasoning-effort) reasoning_effort=$2; shift 2 ;;
+    --thinking)
+      [ "$#" -ge 2 ] || { echo "session-launch: --thinking requires a value" >&2; exit 2; }
+      thinking=$2; thinking_requested=1; shift 2 ;;
     --mode)      mode=$2; shift 2 ;;
     --read-only) read_only=1; shift ;;
     --instructions-only) instructions_only=1; shift ;;
@@ -167,9 +183,21 @@ while [ $# -gt 0 ]; do
     --session-id) session_id=$2; shift 2 ;;
     --resume)    resume_id=$2; resume_requested=1; shift 2 ;;
     --remote-control) remote_control_name=$2; shift 2 ;;
+    --control)
+      [ "$#" -ge 2 ] || { echo "session-launch: --control requires a value" >&2; exit 2; }
+      control=$2; shift 2 ;;
+    --session-dir) session_dir=$2; shift 2 ;;
     --pi-extension)
       [ "$#" -ge 2 ] || { echo "session-launch: --pi-extension requires a value" >&2; exit 2; }
       pi_extensions="$pi_extensions $2"; shift 2 ;;
+    --authority|--pi-snapshot|--pi-herdr-integration)
+      [ "$#" -ge 2 ] || { echo "session-launch: $1 requires a value" >&2; exit 2; }
+      case "$1" in
+        --authority) authority=$2 ;;
+        --pi-snapshot) pi_snapshot=$2 ;;
+        *) pi_herdr_integration=$2 ;;
+      esac
+      shift 2 ;;
     --)          shift; break ;;
     *) echo "session-launch: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -203,10 +231,35 @@ if [ "$effort_requested" -eq 1 ]; then
   esac
 fi
 
+# Pi's effort is its thinking level (pi-harness-parity Decision 5).
+if [ "$thinking_requested" -eq 1 ]; then
+  [ "$agent" = pi ] || { echo "session-launch: --thinking is Pi-only" >&2; exit 2; }
+  case "$thinking" in
+    off|minimal|low|medium|high|xhigh|max) ;;
+    *) echo "session-launch: unsupported --thinking" >&2; exit 2 ;;
+  esac
+fi
+
+# Happier is a remote-control adapter around Codex inside this tmux session
+# (dual-runtime-orchestrator Decision 5); no other agent has one.
+case "$control" in
+  native) ;;
+  happier) [ "$agent" = codex ] || { echo "session-launch: --control happier is Codex-only" >&2; exit 2; } ;;
+  *) echo "session-launch: unsupported --control value (expected native or happier)" >&2; exit 2 ;;
+esac
+
 if [ -n "$pi_extensions" ] && [ "$agent" != pi ]; then
   echo "session-launch: --pi-extension is Pi-only" >&2
   exit 2
 fi
+if [ -n "$session_dir" ] && [ "$agent" != pi ]; then
+  echo "session-launch: --session-dir is Pi-only" >&2
+  exit 2
+fi
+case "$given" in
+  *" --authority "*|*" --pi-snapshot "*|*" --pi-herdr-integration "*)
+    [ "$agent" = pi ] || { echo "session-launch: --authority, --pi-snapshot and --pi-herdr-integration are Pi-only" >&2; exit 2; } ;;
+esac
 
 if [ "$instructions_only" -eq 1 ] || [ "$no_commands" -eq 1 ]; then
   [ "$agent" = codex ] || { echo "session-launch: --instructions-only and --no-commands are Codex-only" >&2; exit 2; }
@@ -272,6 +325,23 @@ CODEX_ID
       on-request|never) ;;
       *) echo "session-launch: unsupported Codex --approval value: $approval (expected on-request or never)" >&2; exit 2 ;;
     esac
+    if [ "$control" = happier ]; then
+      # The cold start the TASK-DRO-001 retest verified, from an allowlisted
+      # environment seeded only with this launch's own first input. No resume:
+      # Happier's resume flags need an attach secret, which Nogging never
+      # passes, extracts or copies, and its exact resume is not verified
+      # (TASK-DRO-009). No native fallback on any failure.
+      [ "$resume_requested" -eq 0 ] || {
+        echo "session-launch: exact resume is not verified for Codex/happier; resume refused, nothing was started" >&2; exit 2; }
+      [ "$instructions_only" -eq 0 ] && [ "$no_commands" -eq 0 ] && [ -z "$readonly_root" ] || {
+        echo "session-launch: --control happier takes no --instructions-only, --no-commands or --readonly-root" >&2; exit 2; }
+      set -- exec --cwd "$(pwd)" --sandbox "$sandbox" --approval "$approval" --network "$network"
+      [ -n "$model" ] && set -- "$@" --model "$model"
+      [ -n "$reasoning_effort" ] && set -- "$@" --effort "$reasoning_effort"
+      [ -n "$prompt" ] && [ -f "$prompt" ] && set -- "$@" --prompt "$prompt"
+      echo "nogg: starting Codex through Happier in $(pwd) (sandbox=${sandbox} approval=${approval} network=${network})"
+      exec python3 -I "$repo_root/scripts/lib/orchestrator_happier.py" "$@"
+    fi
     if [ -n "$resume_id" ]; then
       help=$(codex resume --help 2>/dev/null) || {
         echo "session-launch: cannot inspect codex resume options; resume refused" >&2
@@ -434,22 +504,101 @@ $(cat "$prompt")"
     exec agy "$@"
     ;;
   pi)
-    guard="$(pwd)/.pi/extensions/nogging-guard.ts"
+    # Refuse what Pi cannot honour instead of dropping it (pi-harness-parity
+    # Decision 2): Pi has no settings file, sandbox, approval, network or mode
+    # switch, no resume by guesswork (--continue) and no Remote Control. An exact
+    # --session-id / --resume is honoured below.
+    for opt in --settings --sandbox --approval --network --writable-roots --readonly-root \
+               --mode --remote-control; do
+      case "$given" in *" $opt "*)
+        echo "session-launch: Pi cannot honour $opt; launch refused" >&2
+        exit 2
+      esac
+    done
+    # The guard reads the authority; an absent value fails closed to restricted.
+    : "${authority:=restricted}"
+    case "$authority" in
+      restricted|trusted) ;;
+      *) echo "session-launch: invalid --authority for Pi (expected restricted or trusted)" >&2; exit 2 ;;
+    esac
+    export NOGG_SESSION_AUTHORITY="$authority"
+    if [ "$read_only" -eq 1 ]; then export NOGG_SESSION_READ_ONLY=1; else unset NOGG_SESSION_READ_ONLY; fi
+    # Nogging's own extensions come from the launch snapshot `nogg session
+    # launch` wrote (Decision 13). A supervised session never falls back to the
+    # editable worktree copy; only a direct, unsupervised call uses it.
+    if [ -z "$pi_snapshot" ] && [ -n "${NOGG_SESSION_NAME:-}" ]; then
+      echo "session-launch: a supervised Pi session needs --pi-snapshot; launch refused (run Nogging update)" >&2
+      exit 2
+    fi
+    ext_dir="${pi_snapshot:-$(pwd)/.pi/extensions}"
+    guard="$ext_dir/nogging-guard.ts"
     if [ ! -f "$guard" ]; then
       echo "session-launch: Pi guard is missing: $guard; restore the installed payload" >&2
       exit 2
     fi
-    # Explicit loading works even in a fresh worktree. Approval applies only
-    # to this process; never modify Pi's standing trust store.
-    set -- --approve --extension "$guard"
+    # Only the listed extensions load: no user-level or project extension, no
+    # package, no built-in one unless named. Approval applies only to this
+    # process; never modify Pi's standing trust store.
+    set -- --approve --no-extensions --extension "$guard"
     # Observability never blocks a launch: without the lifecycle extension the
     # session still runs, and watch falls back to herdr status or the pane.
-    lifecycle="$(pwd)/.pi/extensions/nogging-lifecycle.ts"
+    lifecycle="$ext_dir/nogging-lifecycle.ts"
     if [ -f "$lifecycle" ]; then
       set -- "$@" --extension "$lifecycle"
     else
       echo "session-launch: warning: Pi lifecycle extension is missing: $lifecycle; watch cannot see this session's turns" >&2
     fi
+    # Project context (Beads priming, path rules) never blocks a launch either:
+    # without it the session runs unprimed, as a failing `bd prime` would leave it.
+    context="$ext_dir/nogging-context.ts"
+    if [ -f "$context" ]; then
+      set -- "$@" --extension "$context"
+    else
+      echo "session-launch: warning: Pi context extension is missing: $context; the session starts without Beads priming or path rules" >&2
+    fi
+
+    # The Beads tools (bead_context, bead_progress, bead_discovery by role) never
+    # block a launch either: without them the session runs `nogg bead` in its shell.
+    beads="$ext_dir/nogging-beads.ts"
+    read_only_tools=read,grep,find,ls
+    if [ -f "$beads" ]; then
+      set -- "$@" --extension "$beads"
+      # A read-only session keeps the brief: `nogg bead context` never writes.
+      read_only_tools=$read_only_tools,bead_context
+    else
+      echo "session-launch: warning: Pi Beads tools extension is missing: $beads; the session has no bead_context, bead_progress or bead_discovery tool" >&2
+    fi
+    # In-process specialists (the `specialist` tool) never block a launch: without
+    # the extension a Lead delegates through out-of-process sessions only.
+    specialists="$ext_dir/nogging-specialists.ts"
+    if [ -f "$specialists" ]; then
+      set -- "$@" --extension "$specialists"
+      # The tool's child runs under the guard with this session's read-only setting.
+      read_only_tools=$read_only_tools,specialist
+    else
+      echo "session-launch: warning: Pi specialists extension is missing: $specialists; the session has no specialist tool" >&2
+    fi
+    # An out-of-process specialist runs with the same structural layer as the
+    # specialist tool's child: the snapshot's shims first on PATH, Git's hooks
+    # pinned read-only, and its own repository named as the Lead's.
+    case "${NOGG_SESSION_ROLE:-}" in
+      specialist:*)
+        layer="$ext_dir/specialist-layer"
+        if [ ! -x "$layer/bin/git" ] || [ ! -x "$layer/hooks/reference-transaction" ]; then
+          echo "session-launch: the Pi specialist layer is missing: $layer; launch refused (run Nogging update)" >&2
+          exit 2
+        fi
+        git_count=${GIT_CONFIG_COUNT:-0}
+        case "$git_count" in ''|*[!0-9]*) git_count=0 ;; esac
+        export "GIT_CONFIG_KEY_$git_count=core.hooksPath" "GIT_CONFIG_VALUE_$git_count=$layer/hooks"
+        export "GIT_CONFIG_KEY_$((git_count + 1))=core.fsmonitor" "GIT_CONFIG_VALUE_$((git_count + 1))=false"
+        export GIT_CONFIG_COUNT=$((git_count + 2)) PATH="$layer/bin:$PATH"
+        NOGG_SPECIALIST_GIT_COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+          && NOGG_SPECIALIST_GIT_COMMON_DIR=$(cd "$NOGG_SPECIALIST_GIT_COMMON_DIR" && pwd -P) \
+          || NOGG_SPECIALIST_GIT_COMMON_DIR=none
+        export NOGG_SPECIALIST_GIT_COMMON_DIR
+        ;;
+    esac
     # Enabled project extensions load after the guard, in config order, resolved
     # from the working directory like the guard. A missing one refuses startup.
     for ext_name in $pi_extensions; do
@@ -463,12 +612,67 @@ $(cat "$prompt")"
       fi
       set -- "$@" --extension "$ext_path"
     done
+    # Exact sessions only (pi-harness-parity Decision 4): a cold launch names
+    # its new session with --session-id, and --resume <uuid> reopens that same
+    # session through --session-id, from the --session-dir it was verified in.
+    # Never --continue, which would pick the most recent session by guesswork.
+    if [ "$resume" -eq 1 ]; then
+      echo "session-launch: Pi resumes only an exact --resume <uuid>, never the latest session" >&2
+      exit 2
+    fi
+    if [ -n "$session_id" ] && [ "$resume_requested" -eq 1 ]; then
+      echo "session-launch: Pi takes --session-id for a cold launch or --resume, not both" >&2
+      exit 2
+    fi
+    if [ -n "$session_dir" ] && [ "$resume_requested" -eq 0 ]; then
+      echo "session-launch: --session-dir names where a resumed Pi session was verified; it needs --resume" >&2
+      exit 2
+    fi
+    pi_session=${resume_id:-$session_id}
+    if [ "$resume_requested" -eq 1 ] || [ -n "$pi_session" ]; then
+      python3 - "$pi_session" <<'PI_ID'
+import sys, uuid
+try:
+    if str(uuid.UUID(sys.argv[1])) != sys.argv[1]:
+        raise ValueError()
+except ValueError:
+    sys.exit("session-launch: invalid Pi session ID")
+PI_ID
+      set -- "$@" --session-id "$pi_session"
+    fi
+    case "$session_dir" in
+      ""|/*) ;;
+      *) echo "session-launch: --session-dir must be an absolute path" >&2; exit 2 ;;
+    esac
+    [ -n "$session_dir" ] && set -- "$@" --session-dir "$session_dir"
+    # herdr's own Pi integration, only on the herdr backend when herdr reports
+    # it installed; like the lifecycle extension it is observability.
+    if [ -n "$pi_herdr_integration" ]; then
+      if [ -f "$pi_herdr_integration" ]; then
+        set -- "$@" --extension "$pi_herdr_integration"
+      else
+        echo "session-launch: warning: herdr's Pi integration is missing: $pi_herdr_integration" >&2
+      fi
+    fi
+    # MCP: read-only and restricted sessions have none; a trusted one keeps the
+    # operator's servers through the built-in MCP extension, as Claude does.
+    if [ "$read_only" -eq 1 ]; then
+      set -- "$@" --tools "$read_only_tools" --no-mcp
+      mcp=off
+    elif [ "$authority" = restricted ]; then
+      set -- "$@" --no-mcp
+      mcp=off
+    else
+      set -- "$@" --extension builtin:mcp
+      mcp=on
+    fi
     [ -n "$provider" ] && set -- "$@" --provider "$provider"
     [ -n "$model" ]    && set -- "$@" --model "$model"
+    [ "$thinking_requested" -eq 1 ] && set -- "$@" --thinking "$thinking"
     if [ -n "$prompt" ] && [ -f "$prompt" ]; then
       set -- "$@" --append-system-prompt "$(cat "$prompt")"
     fi
-    echo "nogg: starting Pi for ${bead:-<no bead>} in $(pwd)"
+    echo "nogg: starting Pi for ${bead:-<no bead>} in $(pwd) (authority=${authority} read-only=${read_only} mcp=${mcp} session_id=${session_id:-} resume_id=${resume_id:-})"
     exec pi "$@"
     ;;
   *)

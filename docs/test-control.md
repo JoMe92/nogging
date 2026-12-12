@@ -114,6 +114,12 @@ gated. To share a small delivery host among several Leads, list every stage:
 `"heavy_stages": ["changed", "commit", "bead", "full"]`, as the Nogging repository
 does.
 
+A host can set its own `max_parallel_heavy` and `slot_wait_seconds` in an untracked
+`.nogging/state/testing/host-capacity.json` of the canonical checkout; the waiting line,
+the give-up line and `doctor` show the effective value and whether it came from that file,
+the tracked config or the default. See
+[Host-local heavy-test capacity](https://jome92.github.io/nogging/configuration/#host-local-heavy-test-capacity).
+
 The slots are `flock` files under `/tmp/nogg-test-slots-<uid>/`. The kernel frees one
 when its holder exits, however it exits, so nothing goes stale and nothing needs
 cleaning. If that directory cannot be used, the run goes ahead without a slot and
@@ -178,6 +184,22 @@ checkout, so all worktrees feed one history. The file rotates to `runs.jsonl.1` 
 5 MiB. A record holds the stage, trigger and reason, status, exit code, seconds, wait,
 budget, Bead, session, role, branch, head, test counts and the ten slowest tests. It
 never holds the command line, because a command may hold a secret.
+
+A record also holds `state`, the worktree state the run tested, taken as the run starts:
+
+- `head`: the commit checked out;
+- `diff`: the SHA-256 of `git diff --binary HEAD` (no renames, no external diff or text
+  conversion), so any uncommitted change to a tracked file changes it;
+- `untracked`: the SHA-256 of the sorted untracked paths, each with its content digest;
+- `paths`: the content digest of every path that differs from the head, when there are at most
+  100 of them. A digest is the file's Git blob id, `size:<bytes>` for a file over 1 MiB (counted
+  by size only), or `deleted`.
+
+Computing it takes at most 2 s. Past that, or when Git cannot answer, `state` reads `unknown` and
+the run keeps its result and exit code. A record written before this field existed has no `state`
+and counts as unknown. `nogg bead checks` compares a run's `state` with the Bead's current
+worktree by content, so a pass on a dirty tree still proves its stage once the same edit is
+committed unchanged (see [Work context](work-context.md)).
 
 Test detail comes from `{junit}` if the command uses it, else from `{timings}`. A
 malformed result file, one above 32 MiB, or a record that cannot be written changes
