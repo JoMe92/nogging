@@ -297,7 +297,11 @@ def recorded_worktree_lines():
             lines.append(f"{path.name}: incomplete worktree record")
             attention.append("incomplete worktree record")
         elif location not in known:
-            lines.append(f"{path.name}: recorded {branch} at {location} is missing")
+            hint = ""
+            if record.get("state") == "allocating" and record.get("kind") == "implementation":
+                hint = (f"; interrupted allocation: if no worktree, branch or session exists, retire the "
+                        f"reservation with './scripts/nogg worktree cleanup {path.name}' (it refuses otherwise)")
+            lines.append(f"{path.name}: recorded {branch} at {location} is missing{hint}")
             attention.append("missing recorded worktree")
     return lines, attention
 def worktree_integrity_diagnostics():
@@ -511,6 +515,83 @@ def implementation_worktree_path(bead_id):
         raise RuntimeError(f"implementation worktree path refused: {path} is a symlink or leaves {ROOT.parent}; "
                            "remove the link yourself, or signal blocked naming it")
     return path
+RESERVATION_LOCK_WAIT = 60
+def reservation_lock(record_path, wait=True):
+    """Hold the per-record critical section for an implementation reservation.
+
+    The allocator holds it from the existence check to the end of `git worktree
+    add`, so a second allocator waits and then sees the first one's record, and
+    cleanup never retires a reservation a live allocator is still using.
+    Returns the open lock file; closing it releases the lock."""
+    data_dir(record_path.parent)
+    handle = record_path.with_suffix(".lock").open("a")
+    deadline = time.monotonic() + (RESERVATION_LOCK_WAIT if wait else 0)
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK) or time.monotonic() >= deadline:
+                handle.close()
+                raise RuntimeError(f"another process holds the reservation {record_path.name}; nothing was "
+                                   "changed; wait for it to finish, then run './scripts/nogg recover'") from exc
+            time.sleep(0.05)
+def nearest_existing(path):
+    path = Path(path)
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+def require_writable_allocation(location):
+    """Refuse early, with a --path hint, when Git could not create the checkout or its metadata."""
+    common = run("git", "rev-parse", "--git-common-dir", check=False).stdout.strip()
+    targets = [("the worktree path", nearest_existing(location))]
+    if common:
+        targets.append(("Git's worktree metadata", nearest_existing(ROOT / common / "worktrees")))
+    for label, target in targets:
+        if not os.access(target, os.W_OK | os.X_OK):
+            raise RuntimeError(f"implementation worktree refused: {label} ({target}) is not writable here, so Git "
+                               "could not create the checkout; nothing was reserved. Retry with "
+                               "'--path <writable directory>', ask the operator to grant the path, or "
+                               "signal blocked naming it")
+def reservation_blockers(record_path, record, location, branch, check_owner=True):
+    """Why an allocation reservation may NOT be retired; empty only when every
+    check proves it holds no checkout, ref, owner or other claimant. An unknown
+    answer counts as a blocker."""
+    blockers = []
+    try:
+        if str(location) in git_worktree_paths():
+            blockers.append(f"{location} is registered as a Git worktree")
+    except RuntimeError as exc:
+        blockers.append(str(exc))
+    ref = run("git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
+    if ref.returncode == 0:
+        blockers.append(f"branch {branch} exists")
+    elif ref.returncode != 1:
+        blockers.append(f"Git could not say whether branch {branch} exists")
+    try:
+        if location.is_symlink():
+            blockers.append(f"{location} is a symlink")
+        elif location.exists():
+            if not location.is_dir(): blockers.append(f"{location} is not a directory")
+            elif any(location.iterdir()): blockers.append(f"{location} is not empty")
+    except OSError as exc:
+        blockers.append(f"{location} cannot be inspected: {exc}")
+    for other_path, other in worktree_records():
+        if other_path == record_path or not isinstance(other, dict): continue
+        if other.get("path") == str(location) or other.get("branch") == branch \
+                or (other.get("kind") == "implementation" and other.get("bead_id") == record.get("bead_id")):
+            blockers.append(f"record {other_path.name} also claims it")
+    if check_owner:
+        try:
+            owner = bead_owners(strict=True).get(record.get("bead_id"))
+        except (OSError, RuntimeError, ValueError) as exc:
+            blockers.append(f"session owners cannot be read: {exc}")
+        else:
+            if owner: blockers.append(owner[0])
+    return blockers
+def reservation_inspection(location, branch):
+    return (f"inspect with 'git worktree list', 'git branch --list {shlex.quote(branch)}' and "
+            f"'ls -A {shlex.quote(str(location))}'; nothing was removed")
 def implementation_worktree(bead_id, branch, location=None):
     """Allocate a per-Bead implementation checkout without touching develop."""
     if not IMPLEMENT_BRANCH_RE.fullmatch(branch or ""):
@@ -524,30 +605,77 @@ def implementation_worktree(bead_id, branch, location=None):
     safe_id = re.sub(r"[^a-z0-9-]", "-", bead_id.lower())
     location = Path(location).expanduser().resolve() if location else implementation_worktree_path(bead_id)
     record_path = WORKTREE_STATE / f"implementation--{safe_id}.json"
-    if record_path.exists():
-        raise RuntimeError(f"implementation allocation record already exists: {record_path.relative_to(ROOT)}")
-    # A sandboxed Codex launch grants the predictable path and creates it empty;
-    # `git worktree add` accepts an empty directory, so only a populated path is refused.
-    if (location.exists() and (not location.is_dir() or any(location.iterdir()))) \
-            or str(location) in git_worktree_paths():
-        raise RuntimeError(f"implementation worktree path already exists: {location}")
-    if branch_exists(branch):
-        raise RuntimeError(f"implementation branch already exists: {branch}")
-    fetched = run("git", "fetch", "origin", "develop", check=False)
-    if fetched.returncode:
-        raise RuntimeError("could not update origin/develop before allocating an implementation worktree")
-    base = resolve_ref("origin/develop")
-    if base is None: raise RuntimeError("origin/develop does not resolve after fetch")
-    record = {"bead_id": bead_id, "branch": branch, "created_at": now(),
-              "kind": "implementation", "path": str(location), "state": "allocating", "base_ref": base}
-    write_worktree_record(record_path, record)
-    run("git", "worktree", "add", "-b", branch, str(location), base)
-    set_persona_identity(location, "lead")
-    record["state"], record["allocated_at"] = "allocated", now()
-    write_worktree_record(record_path, record)
+    require_writable_allocation(location)
+    with reservation_lock(record_path):
+        if record_path.exists():
+            raise RuntimeError(f"implementation allocation record already exists: {record_path.relative_to(ROOT)}")
+        # A sandboxed Codex launch grants the predictable path and creates it empty;
+        # `git worktree add` accepts an empty directory, so only a populated path is refused.
+        if (location.exists() and (not location.is_dir() or any(location.iterdir()))) \
+                or str(location) in git_worktree_paths():
+            raise RuntimeError(f"implementation worktree path already exists: {location}")
+        if branch_exists(branch):
+            raise RuntimeError(f"implementation branch already exists: {branch}")
+        fetched = run("git", "fetch", "origin", "develop", check=False)
+        if fetched.returncode:
+            raise RuntimeError("could not update origin/develop before allocating an implementation worktree")
+        base = resolve_ref("origin/develop")
+        if base is None: raise RuntimeError("origin/develop does not resolve after fetch")
+        preexisting = location.exists()
+        record = {"attempt": uuid.uuid4().hex, "bead_id": bead_id, "branch": branch, "created_at": now(),
+                  "kind": "implementation", "path": str(location), "state": "allocating", "base_ref": base}
+        write_worktree_record(record_path, record)
+        added = run("git", "worktree", "add", "-b", branch, str(location), base, check=False)
+        if added.returncode:
+            detail = added.stderr.strip() or added.stdout.strip() or f"exit {added.returncode}"
+            # Undo only this attempt's own, unchanged reservation, and only when Git left nothing.
+            try: current = json.loads(record_path.read_text())
+            except (ValueError, OSError): current = None
+            blockers = reservation_blockers(record_path, record, location, branch, check_owner=False)
+            if not preexisting and location.exists(): blockers.append(f"{location} was created by the failed add")
+            if current != record: blockers.append("the reservation record changed during the attempt")
+            if blockers:
+                raise RuntimeError(f"git worktree add failed ({detail}); the reservation {record_path.name} "
+                                   f"was kept because {'; '.join(blockers)}; {reservation_inspection(location, branch)}; "
+                                   f"then run './scripts/nogg worktree cleanup {record_path.name}' or signal blocked")
+            record_path.unlink()
+            raise RuntimeError(f"git worktree add failed ({detail}); it created no checkout, branch or "
+                               "registration, so the reservation was retired; retry the same Bead with "
+                               "'--path <writable directory>'")
+        try:
+            set_persona_identity(location, "lead")
+        except (RuntimeError, OSError) as exc:
+            raise RuntimeError(f"the worktree was created at {location} but its identity could not be set ({exc}); "
+                               f"the reservation {record_path.name} is kept; run './scripts/nogg recover', "
+                               "never delete the worktree blindly") from exc
+        record["state"], record["allocated_at"] = "allocated", now()
+        write_worktree_record(record_path, record)
     print(f"implementation worktree allocated: {location}")
     print(f"branch: {branch} (from {base}; Bead {bead_id})")
     print(f"record: {record_path.relative_to(ROOT)}")
+def retire_orphan_reservation(path, record):
+    """Retire an interrupted `allocating` implementation record that provably holds nothing."""
+    location, branch, bead_id = record.get("path"), record.get("branch"), record.get("bead_id")
+    safe_id = re.sub(r"[^a-z0-9-]", "-", bead_id.lower()) if isinstance(bead_id, str) else None
+    if not safe_id or path.name != f"implementation--{safe_id}.json" or not IMPLEMENT_BRANCH_RE.fullmatch(branch):
+        raise RuntimeError(f"refusing to retire {path.name}: its identity does not match its record name; "
+                           "preserved for manual inspection")
+    target = Path(location)
+    if not target.is_absolute() or target.resolve() != target or path_is_within(ROOT, target) \
+            or path_is_within(canonical_repository_state(ROOT)["main_checkout"], target):
+        raise RuntimeError(f"refusing to retire {path.name}: {location} is not a plain absolute path outside "
+                           "this checkout; preserved for manual inspection")
+    with reservation_lock(path, wait=False):
+        try: fresh = json.loads(path.read_text())
+        except (ValueError, OSError): fresh = None
+        if fresh != record or fresh.get("state") != "allocating":
+            raise RuntimeError(f"refusing to retire {path.name}: it changed while being checked; re-run recover")
+        blockers = reservation_blockers(path, record, target, branch)
+        if blockers:
+            raise RuntimeError(f"refusing to retire {path.name}: {'; '.join(blockers)}; "
+                               f"{reservation_inspection(target, branch)}")
+        path.unlink()
+    print(f"reservation retired: {path.name} (no checkout, branch or owner; {target} left untouched)")
 WORKTREE_KIND_PERSONA = {"planning": "planner", "implementation": "lead"}
 def persona_mismatch_notes():
     """A NOTE (never a FAIL) for each recorded, still-registered worktree
@@ -631,6 +759,8 @@ def cleanup_worktree(record_name):
     if not isinstance(location, str) or not isinstance(branch, str):
         raise RuntimeError(f"incomplete worktree record: {path.name}")
     target = Path(location)
+    if record.get("kind") == "implementation" and record.get("state") == "allocating":
+        return retire_orphan_reservation(path, record)
     if str(target) not in git_worktree_paths() or not target.is_dir():
         raise RuntimeError(f"recorded worktree is not available for safe cleanup: {target}")
     if run("git", "-C", str(target), "status", "--porcelain", check=False).stdout.strip():
