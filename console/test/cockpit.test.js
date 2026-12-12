@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { NAV, COCKPIT_PAGES, getView, isCurrentNav, parseRoute } from '../web/router.js';
+import { SECTIONS, COCKPIT_PAGES, getView, isCurrentNav, parseRoute } from '../web/router.js';
 import { actCount, attentionRows, countLabel, countText, safeHref, summaryText, unavailableText } from '../web/cockpit-model.js';
 import { createAttentionFeed } from '../web/attention-feed.js';
 import { manualClock } from './helpers/clock.js';
@@ -26,16 +26,16 @@ const state = (data, extra = {}) => ({ reply: { fetched_at: '2026-12-11T11:59:30
 
 test('The start page is the Cockpit', () => {
   for (const hash of ['', '#', '#/', '#/cockpit']) assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
-  const marked = NAV.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
-  assert.deepEqual(marked.map((entry) => entry.view), ['cockpit']);
-  assert.deepEqual(NAV.map((entry) => entry.view), ['cockpit', 'agents', 'board', 'roadmap', 'graph', 'settings']);
+  const marked = SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
+  assert.deepEqual(marked.map((entry) => entry.id), ['overview']);
+  assert.deepEqual(SECTIONS.map((entry) => entry.id), ['overview', 'features', 'queue', 'agents', 'delivery', 'settings']);
   assert.ok(getView('cockpit'), 'the Cockpit view is registered');
 });
 
 test('Both addresses open Agents', () => {
   for (const hash of ['#/overview', '#/agents']) {
     assert.deepEqual(parseRoute(hash), { view: 'agents', params: {} }, hash);
-    assert.deepEqual(NAV.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.view), ['agents'], hash);
+    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['agents'], hash);
   }
   const agents = getView('agents');
   assert.equal(agents.title, 'Agents');

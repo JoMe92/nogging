@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { NAV, getView, parseRoute } from '../web/router.js';
+import { SECTIONS, getView, parseRoute, sectionOf } from '../web/router.js';
 
 globalThis.fetch = () => { throw new Error('the reference page must not read anything'); };
 globalThis.EventSource = class { constructor() { throw new Error('the reference page must not open a stream'); } };
@@ -42,7 +42,8 @@ test('Every button variant appears disabled and busy', () => {
 
 test('The reference page is a route that is not in the navigation and makes no read', () => {
   assert.deepEqual(parseRoute('#/design'), { view: 'design', params: {} });
-  assert.ok(!NAV.some((entry) => entry.view === 'design' || entry.href.includes('design')));
+  assert.ok(!SECTIONS.some((entry) => entry.view === 'design' || entry.href.includes('design')));
+  assert.equal(sectionOf(parseRoute('#/design')), null, 'the reference page selects no section');
   assert.equal(parseRoute('#/design/x').view, 'not-found');
   const view = getView('design');
   assert.equal(view.title, 'Design system');

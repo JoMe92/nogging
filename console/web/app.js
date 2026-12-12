@@ -1,9 +1,11 @@
-// The shell: header with the brand and navigation, the theme switch, and the view container.
+// The shell: header with the brand and the theme switch, the responsive navigation (rail, drawer and
+// bottom bar; shell.js) and the view container.
 // Views and live updates register themselves from their own files (index.html loads every
 // script); this file only builds the frame and starts the router, so it is loaded last.
 import { el, clear } from './dom.js';
-import { badge, button, emptyState, tab, tabs } from './components.js';
-import { NAV, isCurrentNav, startRouter, registerView } from './router.js';
+import { button, emptyState } from './components.js';
+import { startRouter, registerView } from './router.js';
+import { DESKTOP_MIN_WIDTH, buildShell } from './shell.js';
 import { applyTheme, nextTheme, setTheme, storedTheme } from './theme.js';
 import { attentionFeed } from './attention-feed.js';
 import { actCount, countLabel, countText } from './cockpit-model.js';
@@ -19,45 +21,35 @@ registerView('not-found', {
   },
 });
 
-/** Show the number of act-now items on the Cockpit entry, and nothing at zero. */
-function showCount(link, count) {
-  for (const old of link.querySelectorAll('.ds-badge')) link.removeChild(old);
-  if (count > 0) {
-    link.appendChild(badge(countText(count)));
-    link.setAttribute('aria-label', `Cockpit, ${countLabel(count)}`);
-  } else {
-    link.removeAttribute('aria-label');
-  }
-}
-
 function boot() {
   applyTheme(storedTheme());
-  const links = NAV.map((entry) => tab({ label: entry.label, href: entry.href, 'data-view': entry.view }));
   const themeButton = button({ label: THEME_LABELS[storedTheme()] });
   themeButton.addEventListener('click', () => {
     const choice = setTheme(nextTheme(storedTheme()));
     themeButton.textContent = THEME_LABELS[choice];
   });
-  const header = el('header', { class: 'app-header' },
-    el('a', { href: '#/', class: 'brand' },
-      el('img', { src: '/images/nogging-mark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-light' }),
-      el('img', { src: '/images/nogging-mark-dark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-dark' }),
-      el('span', { class: 'brand-name' }, 'Nogging Console')),
-    tabs('Main', links, { bar: true }),
-    themeButton);
+  const brand = el('a', { href: '#/', class: 'brand' },
+    el('img', { src: '/images/nogging-mark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-light' }),
+    el('img', { src: '/images/nogging-mark-dark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-dark' }),
+    el('span', { class: 'brand-name' }, 'Nogging Console'));
   const main = el('main', { id: 'view', class: 'app-main', tabindex: '-1' });
+  const desktop = window.matchMedia(`(min-width: ${DESKTOP_MIN_WIDTH}px)`);
+  const shell = buildShell({
+    brand, themeButton, main,
+    env: { desktop: () => desktop.matches, focus: (node) => node.focus({ preventScroll: true }) },
+  });
+  desktop.addEventListener('change', () => shell.resized());
   const root = document.getElementById('app');
   clear(root);
-  root.append(header, main);
-  const cockpitLink = links.find((link) => link.getAttribute('data-view') === 'cockpit');
-  attentionFeed.subscribe((state) => showCount(cockpitLink, actCount(state.reply)));
+  root.append(shell.shell);
+  attentionFeed.subscribe((state) => {
+    const count = actCount(state.reply);
+    shell.setCount(count, { text: countText(count), label: countLabel(count) });
+  });
   startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.
     if (route.view !== 'login') attentionFeed.start();
-    for (const link of links) {
-      if (isCurrentNav({ view: link.getAttribute('data-view') }, route)) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
-    }
+    shell.setCurrent(route, window.location.hash);
   });
 }
 
