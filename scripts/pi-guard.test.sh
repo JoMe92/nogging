@@ -314,6 +314,11 @@ const STANDALONE = {};
   check("M2: a missing authority refuses it too", typeof toolRefusal("run_command", UNSET) === "string");
   check("M2: trusted keeps an extension's tool", toolRefusal("herdr_report", TRUSTED) === undefined);
   check("M2: standalone keeps an extension's tool", toolRefusal("herdr_report", STANDALONE) === undefined);
+  // PIH-008: the web-fetch extension's tool runs only in a trusted, writable session.
+  check("trusted keeps web_fetch", toolRefusal("web_fetch", TRUSTED) === undefined);
+  check("restricted refuses web_fetch", toolRefusal("web_fetch", RESTRICTED)?.includes("refuses the web_fetch tool"));
+  check("read-only refuses web_fetch", toolRefusal("web_fetch", READ_ONLY)?.includes("refuses the web_fetch tool"));
+  check("a missing authority refuses web_fetch", typeof toolRefusal("web_fetch", UNSET) === "string");
   check("M2: restricted refuses a tool that only differs in case from a built-in", typeof toolRefusal("Bash", RESTRICTED) === "string");
   for (const tool of ["read", "bash", "edit", "write", "grep", "find", "ls"]) {
     check(`M2: restricted keeps the built-in ${tool}`, toolRefusal(tool, RESTRICTED) === undefined);

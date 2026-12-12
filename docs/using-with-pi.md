@@ -51,7 +51,7 @@ copied verbatim on every `init`/`update`:
 | `.pi/extensions/nogging-guard.ts` | The **guard extension**: Pi's project-local floor, since Pi ships no native sandbox or execution-policy mechanism of its own. See *The guard extension* below. |
 | `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`, and reads the session's inbox so `kickoff`, `send` and `nudge --message` are acknowledged. See *The lifecycle extension* and *Delivery* below. |
 | `.pi/extensions/nogging-context.ts` | The **context extension**: primes the session with `bd prime` and gives it the `.claude/rules/` path rules, as Claude's SessionStart hook and rules do. See *Session context* below. |
-| `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
+| `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage` and `web-fetch`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
 
 A user's own `.pi/settings.json` or other `.pi/*` content is never touched.
 
@@ -92,9 +92,10 @@ in the record as `pi_extension_snapshot`); the extensions enabled in
 when `herdr integration status` reports it installed. Personal and project
 extensions, packages and replacement MCP extensions do not load, so editing
 `.pi/extensions/` in a worktree changes nothing for the session running
-there. A flag Pi cannot honour (`--continue`, `--session-id`, `--resume`,
-`--sandbox`, `--settings` and the like) refuses the launch instead of being
-dropped.
+there. A flag Pi cannot honour (`--continue`, `--sandbox`, `--settings` and
+the like) refuses the launch instead of being dropped; an exact `--session-id`
+or `--resume` is honoured. A resumed session gets its own launch snapshot and
+inbox, like a cold one.
 
 **Tiers under routing.** Pi has no model-selection table entries, so
 `--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
@@ -423,6 +424,46 @@ retirement: run it from the planning worktree, then retire the worktree with
 `worktree cleanup <record>` from the surviving canonical checkout. If cleanup
 refuses, hand off with `./scripts/nogg session stop <name>`, then `./scripts/nogg worktree cleanup <record>` from the canonical checkout.
 
+## Resuming a Pi session exactly
+
+Every supervised Pi session runs under a session ID Nogging chose, so it can be
+reopened later and only that one:
+
+- **Cold launch.** `session launch --agent pi` generates a UUID, starts Pi with
+  `--session-id <uuid>` and records it as `pi_session_id`, with the requested
+  provider and model. It needs Pi 1.4.0 or newer: when `pi --help` does not list
+  `--session-id`, the launch is refused before anything exists. Once the session
+  reports ready, its readiness marker names the session file, recorded as
+  `pi_session_file` before the first input reaches it.
+- **Resume.** `session launch --agent pi --resume <uuid>` reopens that session
+  in a new supervised session:
+
+  ```bash
+  scripts/nogg session launch --role lead --bead <id> --agent pi --full-access \
+    --resume <pi_session_id>
+  ```
+
+  It starts Pi with the same authority, extensions and appended prompt as a cold
+  launch, restores the recorded provider and model (`--model` still wins), and
+  sends no message; kick the session off afterwards. `--kickoff` and
+  `--continue` are refused: nothing is ever chosen by recency.
+- **What a resume proves first.** The file is the recorded `pi_session_file`,
+  else the one file named for the ID under Pi's own session root: the recorded
+  `--session-dir`, `PI_CODING_AGENT_SESSION_DIR`, the project
+  `.pi/settings.json` `sessionDir` (relative to the working directory), the
+  global one, then `~/.pi/agent/sessions/--<cwd>--/`. Its header must name this
+  ID and this working directory. A resume is refused, before any record,
+  worktree or backend session exists, when there is no file or an empty one
+  (Pi writes the file only after the first message: launch such a session
+  cold), two files, another working directory or worktree, a fork Nogging did
+  not launch, or another owner: an active session record with the ID, a live
+  readiness marker of another Pi process, or a herdr pane whose agent state
+  reports it. Stop the owner first.
+- **After the resume.** Before any kickoff, send or nudge, the new session's
+  readiness marker must name the recorded session (and file). A resumed session
+  that opened another one is stopped and reported; one that has not reported yet
+  gets nothing until it does.
+
 ## Resuming a run after a tool switch
 
 Switching to or from Pi mid-run is a supported interruption, exactly like
@@ -572,7 +613,8 @@ The per-runtime notes that `AGENTS.md` points here for.
   --bead <id>`, gets the same roster text in its launch prompt. See
   [Specialists](#specialists).
 - **Optional extensions.** Opt-in features such as the `glm-usage` quota footer
-  live under `.pi/nogging/`; see [Pi extensions](pi-extensions.md).
+  and the trusted-only `web_fetch` tool (`web-fetch`) live under `.pi/nogging/`;
+  see [Pi extensions](pi-extensions.md).
 - **Operator entry points.** `.pi/prompts/{plan,discovery-review,sync-now}.md`
   (same persona and steps as the Claude commands and Codex prompts). Pi reads
   `.pi/prompts/` directly from the repository — no symlink helper is needed
@@ -584,7 +626,7 @@ The per-runtime notes that `AGENTS.md` points here for.
 
 ## See also
 
-- [Pi extensions](pi-extensions.md) — the optional extensions home and the `glm-usage` quota footer.
+- [Pi extensions](pi-extensions.md) — the optional extensions home, the `glm-usage` quota footer and the `web-fetch` tool.
 - `AGENTS.md` — the canonical, tool-neutral instruction file (its *Tool notes*
   section has the Claude-vs-Codex-vs-Pi summary).
 - [Operating model](operating-model.md) — roles, the delegation model, session supervision.

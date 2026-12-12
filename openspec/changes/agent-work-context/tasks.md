@@ -1,6 +1,6 @@
 ## 1. The brief and the writes
 
-- [ ] TASK-AWC-001 [standard] [~750 loc] `nogg bead context <id>` gives any runtime a sourced, read-only task brief, and says plainly when the task mapping is missing, the plan changed after the Bead was created, or Beads cannot be reached.
+- [x] TASK-AWC-001 [standard] [~750 loc] `nogg bead context <id>` gives any runtime a sourced, read-only task brief, and says plainly when the task mapping is missing, the plan changed after the Bead was created, or Beads cannot be reached.
   Per design Decision 2 and the `agent-work-context` requirements on the brief, its sources and its visible gaps.
   A brief module under scripts/lib/ builds the ten sections from `bd show`, the mapped `tasks.md` line, the cited design Decisions and requirements, the change's non-goals, the explicit dependencies and whether their commits are on `develop`, discovery notes, AGENTS.md hard-rule headings and matching `.claude/rules/` files, the newest `progress:` line and the newest `nogg test` runs for the Bead; each section names its source. `nogg bead context <id> [--json] [--section <name>] [--full]` in scripts/nogg prints it, capped at 16 KiB, with `schema_version: 1` in JSON; it never writes Beads or Git.
   Docs: a new docs/work-context.md (the brief and its sections), the command in docs/commands.md, a CHANGELOG.md line.
