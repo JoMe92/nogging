@@ -120,4 +120,34 @@ rc=0; out=$(BD_LABELS='["discovery"]' NOGGING_ROOT="$repo" "$nogg" test integrit
 check "a trailer with the note passes" test "$rc" -eq 0
 check "and prints the finding as justified" has "$out" "justified"
 
+# --- nogg test report: the comparable full-run baseline on two hosts (#399) ----------
+repo="$work/baseline"
+make_repo "$repo" "$(config null)"
+hostrun() { # <host dir> <dir> <nogg test args...>: like run, as another host
+  local host="$1" dir="$2"; shift 2
+  rc=0
+  out=$(XDG_STATE_HOME="$host" NOGGING_ROOT="$dir" "$nogg" test "$@" 2>&1) || rc=$?
+}
+hostrun "$work/host-a" "$repo" report --json
+check "no full run: the baseline is unavailable" has "$out" "no successful full run recorded"
+hostrun "$work/host-a" "$repo" full --allow-full "baseline fixture"
+check "host A ran the full stage" test "$rc" -eq 0
+check "its record carries clean provenance" test "$(last "$repo" 'r["provenance"]["clean"]')" = True
+check "and no command" lacks "$(tail -n1 "$repo/.nogging/state/testing/runs.jsonl")" "scripts/test"
+records=$(wc -l <"$repo/.nogging/state/testing/runs.jsonl")
+hostrun "$work/host-a" "$repo" report
+check "host A finds its own run comparable" has "$out" "available: run"
+check "the report states the exception route" has "$out" "--allow-full"
+hostrun "$work/host-b" "$repo" report
+check "host B sees it only as historical" has "$out" "historical: run"
+check "naming the differing host" has "$out" "host differs"
+check "the report ran no test and wrote no record" test "$(wc -l <"$repo/.nogging/state/testing/runs.jsonl")" -eq "$records"
+echo dirty >>"$repo/calc_test.py"
+hostrun "$work/host-a" "$repo" report
+check "a dirty checkout keeps the checks due" has "$out" "this checkout has uncommitted changes"
+git -C "$repo" checkout -q calc_test.py
+git -C "$repo" commit -q --allow-empty -m "chore: next"
+hostrun "$work/host-a" "$repo" report --json
+check "another commit is no baseline" has "$out" '"commit differs"'
+
 [[ $fail -eq 0 ]] && echo "nogg-test-report: all checks passed" || { echo "nogg-test-report: FAILED"; exit 1; }

@@ -197,5 +197,67 @@ class BeadChanges(unittest.TestCase):
         self.assertIsNone(t.bead_test_changes(self.repo / "missing", ["B-1"]))
 
 
+HOST = "0123456789abcdef"
+FACTS = {"host": HOST, "commit": "a" * 40, "clean": True, "config": "c" * 64}
+
+
+def full(days_ago=0.0, seconds=600.0, status="passed", facts=FACTS, **fields):
+    return rec(days_ago, "full", seconds, status, trigger=fields.pop("trigger", "allow-full"),
+               provenance=facts, **fields)
+
+
+class Baseline(unittest.TestCase):
+    def test_the_newest_match_is_available_with_source_age_duration_scope(self):
+        older, newer = full(3, 500), full(1, 700, detail={"tests": 42})
+        found = t.comparable_full([older, newer, full(0.5, 1, status="failed")], FACTS, NOW)
+        self.assertEqual((found["status"], found["source"], found["seconds"]), ("available", newer["id"], 700.0))
+        self.assertEqual(found["age_seconds"], 86460)
+        self.assertEqual(found["scope"], {"stage": "full", "trigger": "allow-full", "tests": 42})
+        self.assertEqual(found["reasons"], [])
+
+    def test_each_differing_fact_makes_it_historical(self):
+        for fact, value, reason in (("host", "f" * 16, "host differs"), ("commit", "b" * 40, "commit differs"),
+                                    ("config", "d" * 64, "config differs"), ("clean", False, "dirty tree")):
+            found = t.comparable_full([full(facts=dict(FACTS, **{fact: value}))], FACTS, NOW)
+            self.assertEqual(found["status"], "historical", fact)
+            self.assertIn(reason, found["reasons"])
+
+    def test_a_legacy_record_without_provenance_is_historical(self):
+        legacy = rec(0, "full", 600, trigger="release")
+        found = t.comparable_full([legacy], FACTS, NOW)
+        self.assertEqual((found["status"], found["reasons"]), ("historical", ["provenance incomplete"]))
+
+    def test_a_stale_run_is_historical(self):
+        found = t.comparable_full([full(8)], FACTS, NOW)
+        self.assertEqual((found["status"], found["reasons"]), ("historical", ["older than 7 days"]))
+
+    def test_failed_and_partial_runs_never_count(self):
+        records = [full(status="failed"), full(status="refused"), full(status="skipped"), full(detail={"failed_tests": 1})]
+        found = t.comparable_full(records, FACTS, NOW)
+        self.assertEqual((found["status"], found["source"]), ("unavailable", None))
+
+    def test_a_run_from_the_future_is_skew(self):
+        found = t.comparable_full([full(-1)], FACTS, NOW)
+        self.assertEqual((found["status"], found["reasons"]), ("unavailable", ["clock skew: recorded in the future"]))
+
+    def test_unknown_or_dirty_current_facts_never_match(self):
+        self.assertEqual(t.comparable_full([full()], None, NOW)["status"], "historical")
+        dirty = t.comparable_full([full()], dict(FACTS, clean=False), NOW)
+        self.assertEqual(dirty["reasons"], ["this checkout has uncommitted changes"])
+
+    def test_a_match_on_another_lineage_is_skipped_for_an_older_one(self):
+        other, match = full(0, facts=dict(FACTS, commit="b" * 40)), full(2)
+        self.assertEqual(t.comparable_full([match, other], FACTS, NOW)["source"], match["id"])
+
+    def test_the_report_carries_and_renders_it_as_advice(self):
+        doc = t.build_report([full(1)], NOW, 14, current=FACTS)
+        text = "\n".join(t.render_report(doc))
+        self.assertEqual(doc["baseline"]["status"], "available")
+        self.assertIn("available: run", text)
+        self.assertIn("--allow-full", text)
+        doc = t.build_report([full(1, facts=None)], NOW, 14, current=FACTS)
+        self.assertIn("required checks remain due", "\n".join(t.render_report(doc)))
+
+
 if __name__ == "__main__":
     unittest.main()
