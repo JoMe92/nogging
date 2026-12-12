@@ -279,7 +279,10 @@ It is a part of the Cockpit and has its own entry in the submenu. It shows:
 The page never asks a provider: `nogg api usage` reads the normalized observation of
 `nogg usage --agent <name> --json` from local files only, with no Z.ai request and no `agy` process,
 and reads the token store of `nogg token-usage report`. It shows tokens and the provider's shares,
-never a currency amount. It reads every 60 seconds while open, from one refresher shared by every
+never a currency amount. Provider limits belong to the account and are shared by every project on
+it; the token counts are this project's. A provider whose state is unknown, not sampled or not
+readable says so on its card. A toolbar holds **Refresh now** (secondary: it reads the local files
+again and never asks a provider) and a status row shows the age of the reading. It reads every 60 seconds while open, from one refresher shared by every
 browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
 in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
 
@@ -388,9 +391,13 @@ Every time is shown in your browser's local time (`HH:MM:SS`, with the date when
 today) and its age ("5 min ago"); the full value is in the element's `datetime` and `title`.
 
 While the session runs and the tab is visible, the page reads again every 10 seconds, one
-read at a time, through the same routes and limits as before. "Pause" stops that and
-"Resume" restarts it; "Refresh" reads at once. Once the session has ended the page stops
-reading by itself; Refresh reads it again. The page has no input
+read at a time, through the same routes and limits as before. "Pause live updates" stops only
+that display refresh and says the worker continues; "Resume live updates" reads the current
+evidence again and sends nothing to the worker. "Refresh now" is secondary and reads once. Once
+the session has ended the page stops reading by itself; Refresh reads it again. The headline
+chip says "Active now" only while the session runs, and a signal that predates the current state
+is headed "Historical signal". A status row under the controls shows how fresh the reading is.
+The page has no input
 control and the Console has no route that sends text or keys to a session: the
 session routes accept GET and HEAD only. The name in the address must match the
 session-name pattern (letters, digits, `.`, `_`, `-`, at most 128 characters, no
@@ -438,10 +445,16 @@ string is shown as text.
 - **Effort**: keep it as it is, **Table default**, or one effort of the harness.
 - **Start a Lead now**: also start one Lead on the request, within `console.max_leads`.
 
+A line under the form previews the exact key and value the choices make, or says what is still
+missing; nothing is sent by it. A name in the table is not a check that the provider offers the
+model or has quota left (Usage shows quota, which is the account's, not this project's), and a
+tier the table lists no model for shows "Not listed". The **Refresh now** button in the toolbar
+above reads the settings again; it changes nothing.
+
 **Request change** first asks for confirmation. The dialog names the exact key,
 `tier_overrides.<tier>.<harness>`, and the exact JSON value it will hold (or that the key is
 removed), says that nothing changes now and that the change lands only through a Lead's pull
-request, and, with "Start a Lead now", the Lead cap with the room left. Nothing is sent until you
+request, that it limits only this project and does not check the provider's quota, and, with "Start a Lead now", the Lead cap with the room left. Nothing is sent until you
 confirm. While the request runs the button says "Requesting…" and cannot be pressed again.
 
 The Console then runs the named action `ticket.settings`, which runs `nogg ticket settings
@@ -506,8 +519,8 @@ and the command to try. Every Bead string is shown as text.
 Every Console page is styled from one set of tokens and built from shared components (buttons,
 form fields, chips, cards, tables, tabs, notices, the page heading, times and the empty, loading
 and error states). Every page uses them: the app shell, the login, the Cockpit, the Agents page, the
-Board, the Roadmap, the Graph, the ticket page with its forms, the session page (Pause, Refresh and
-"Show all" are the shared buttons, the times the shared time) and the Settings sub-pages (the source
+Board, the Roadmap, the Graph, the ticket page with its forms, the session page (Pause live updates, Refresh now and
+"Show all" are the shared buttons, in a shared toolbar with a status row, the times the shared time) and the Settings sub-pages (the source
 wording is the shared chip, the submenu the shared tabs, the tables the shared table). A view
 stylesheet keeps layout only. Open `#/design` to see every component in every state, in both themes.
 It is not in the navigation and reads nothing. See [Console design system](console-design-system.md).
