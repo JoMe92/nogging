@@ -553,6 +553,7 @@ def allocate(bead, own="sf-outsider", records=(("p", WIDE),), listing=None):
          patch.object(m.signals_module(), "current_signal", return_value=None), \
          patch.object(m, "session_records", return_value=list(records)), \
          patch.object(m, "branch_exists", return_value=True), patch.object(m, "worktree_record_path", create=True), \
+         patch.object(m, "require_writable_allocation"), patch.object(m, "reservation_lock"), \
          patch.object(m, "write_worktree_record") as wrote, patch.dict(os.environ, env):
         try:
             m.implementation_worktree(bead, "fix/adopted", "/nonexistent/spec-eeuv-probe")

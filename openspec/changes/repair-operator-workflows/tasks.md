@@ -5,7 +5,7 @@ and focused tests in the same slice. Test paths include new suites to create.
 
 ## 1. Repair operator workflows
 
-- [ ] TASK-ORF-001 [standard] [~350 loc: isolated correction to an existing allocation state machine] Retire an abandoned implementation reservation without touching work (GitHub #402).
+- [x] TASK-ORF-001 [standard] [~350 loc: isolated correction to an existing allocation state machine] Retire an abandoned implementation reservation without touching work (GitHub #402).
   Follow design §1 and the matching operator-recovery requirement. Preserve the pre-add reservation. Check ownership on failure and on explicit cleanup of a pre-existing orphan. Give a writable path hint, cover parallel allocation and document recovery.
   Tests: small (identity, canonical path and transient state). Medium (failed Git add, retry at another path, interrupted reservation, live owner, partial branch and competing process). Check: scripts/worktree-workflow.test.sh, scripts/worktree-cleanup-in-use.test.sh, scripts/worktree-integrity.test.sh
 
