@@ -17,7 +17,7 @@
 // owner answers it. An answer that contradicts an earlier decision on the same topic is refused
 // (`contradiction`, with that decision) until the owner says it supersedes it. Every change names
 // the version it was made against, so two devices never overwrite each other silently.
-import { OPAQUE_ID, newId, readDoc, writeDoc } from './store.js';
+import { OPAQUE_ID, STATE_VERSION, newId, readDoc, writeDoc } from './store.js';
 
 export const MODES = Object.freeze(['explore', 'design', 'prepare']);
 export const DEFAULT_LANGUAGE = 'en';
@@ -25,6 +25,11 @@ export const MAX_QUESTIONS = 100;
 export const MAX_SUGGESTIONS = 4;
 export const TEXT_MAX = 2000;
 export const SHORT_MAX = 200;
+/** Asking and revising stop once the record would pass this; the rest of the 64 KiB file limit
+ * (store.js MAX_FILE_BYTES) is headroom for mode, language, skip and reopen (design Decision 5). */
+export const GROWTH_LIMIT_BYTES = 48 * 1024;
+/** Each question keeps only its latest few earlier answers. */
+export const MAX_HISTORY = 5;
 /** A BCP 47 language tag as far as the interview needs it: a language and optional subtags. */
 const LANGUAGE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/;
 const TOPIC = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -103,7 +108,9 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
     return { id, owner, version: 0, mode: 'explore', language: LANGUAGE.test(language) ? language : DEFAULT_LANGUAGE, questions: [] };
   }
 
-  function change(owner, id, body, apply) {
+  const sizeOf = (doc) => Buffer.byteLength(JSON.stringify({ v: STATE_VERSION, ...doc }), 'utf8');
+
+  function change(owner, id, body, apply, { grows = false } = {}) {
     const doc = load(owner, id);
     if (ADVISORS.has(body?.source)) {
       throw new InterviewRefused(403, 'advice_only', 'a suggestion, skill or planner output is advice; only the owner changes the interview');
@@ -114,6 +121,9 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
     }
     apply(doc);
     doc.version += 1;
+    if (grows && sizeOf(doc) > GROWTH_LIMIT_BYTES) {
+      throw new InterviewRefused(409, 'interview_full', 'the interview record is full: switch the mode, leave a question for later or reopen one, but ask or revise no more');
+    }
     state.ensure('owners', owner, 'interviews');
     writeDoc(docPath(owner, id), doc);
     return interviewView(doc);
@@ -139,6 +149,12 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
     return { kind: 'custom', choice: null, text, reason, at: stamp() };
   }
 
+  /** Keep `earlier` in the question's history, dropping all but the latest MAX_HISTORY. */
+  function keep(q, earlier) {
+    q.history.push(earlier);
+    if (q.history.length > MAX_HISTORY) q.history.splice(0, q.history.length - MAX_HISTORY);
+  }
+
   /** Record `answer` on `q`, refusing a contradiction with another decision unless it supersedes it. */
   function decide(doc, q, answer, supersede) {
     const clash = doc.questions.filter((o) => o !== q && o.status === 'answered' && o.topic === q.topic
@@ -148,7 +164,7 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
         { conflicts: clash.map((o) => ({ question: o.id, text: o.text, answer: o.answer.text })) });
     }
     for (const o of clash) o.status = 'superseded';
-    if (q.answer) q.history.push(q.answer);
+    if (q.answer) keep(q, q.answer);
     q.answer = answer;
     q.status = 'answered';
   }
@@ -180,7 +196,7 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
         suggestions: suggestionsOf(body.suggestions),
         status: 'open', answer: null, history: [], asked_at: stamp(),
       });
-    }),
+    }, { grows: true }),
 
     /** The owner answers a question, open or deferred. */
     answer: (owner, id, body) => change(owner, id, body, (doc) => {
@@ -202,12 +218,12 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
       if (q.status !== 'answered' && q.status !== 'superseded') throw new InterviewRefused(409, 'not_answered', 'only an answered question is revised');
       if (body.reopen === true) {
         if (doc.questions.some((o) => o.status === 'open')) throw new InterviewRefused(409, 'question_open', 'one question at a time: answer the open one or choose Decide later');
-        q.history.push(q.answer);
+        keep(q, q.answer);
         q.answer = null;
         q.status = 'open';
         return;
       }
       decide(doc, q, answerOf(q, body), body.supersede);
-    }),
+    }, { grows: body?.reopen !== true }),
   };
 }
