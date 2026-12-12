@@ -50,7 +50,7 @@ class ResolveTest(unittest.TestCase):
     def test_both_native_selections_are_launchable_in_this_version(self):
         self.assertIsNone(o.launch_refusal(CLAUDE))
         self.assertIsNone(o.launch_refusal(CODEX_NATIVE))
-        self.assertIn("Happier adapter", o.launch_refusal(CODEX_HAPPIER))
+        self.assertIsNone(o.launch_refusal(CODEX_HAPPIER))
 
 
 class StateTest(unittest.TestCase):

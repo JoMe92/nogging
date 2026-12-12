@@ -15235,6 +15235,181 @@ def orchestrator_unit_install_step():
                 f"(an installation without --no-systemd), then retry")
         return ["enable", str(rendered)]
     return ["enable", unit]
+# --- the Happier adapter of the Codex orchestrator --------------------------
+# dual-runtime-orchestrator design Decision 5. The pure decisions live in
+# scripts/lib/orchestrator_happier.py; this side asks the Happier CLI through
+# its documented `session ... --json` interface (never its private state), reads
+# /proc for the owned process tree and writes only the orchestrator's own record,
+# its stop evidence and its checkpoint. It never logs in, never passes or reads an
+# attach secret, never sends to an inactive remote session and never falls back
+# to native Codex.
+def orchestrator_happier_module():
+    orchestrator_selection_module()    # puts scripts/lib on sys.path
+    import orchestrator_happier
+    return orchestrator_happier
+def happier_call(*args, kind, timeout=None):
+    """One `happier <args> --json` call, bounded, under the allowlisted environment."""
+    module = orchestrator_happier_module()
+    env, _removed = module.child_environment(dict(os.environ))
+    env.pop(module.BACKEND_MODE[0], None)
+    limit = float(timeout or scfg("orchestrator_happier_timeout_seconds", 15))
+    try:
+        res = subprocess.run(["happier", *args, "--json"], capture_output=True, text=True,
+                             timeout=limit, env=env, cwd=str(ORCHESTRATOR_HOME))
+    except subprocess.TimeoutExpired:
+        return module.read_answer(None, kind, timed_out=True)
+    except OSError:
+        return module.Answer("unreadable", code="happier-not-runnable")
+    return module.read_answer(res.stdout, kind)
+def process_descendants(pid):
+    """`pid` and every process below it, read from /proc."""
+    children = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            children.setdefault(int(stat.read_text().rsplit(")", 1)[1].split()[1]), []).append(
+                int(stat.parent.name))
+        except (OSError, ValueError, IndexError):
+            continue
+    found, todo = [], [pid]
+    while todo:
+        current = todo.pop()
+        if current not in found:
+            found.append(current)
+            todo.extend(children.get(current, []))
+    return found
+def happier_owned_identities(rec):
+    """`[(pid, start)]` of the owned tmux session's process tree, starting at the
+    record's verified pane process, plus every identity captured earlier."""
+    identities = []
+    pid, start = (rec or {}).get("session_pid"), (rec or {}).get("session_pid_start")
+    if type(pid) is int and start and process_start(pid) == start:
+        identities = [(child, process_start(child)) for child in process_descendants(pid)]
+    for item in (rec or {}).get("happier_process_identities") or []:
+        if isinstance(item, dict) and type(item.get("pid")) is int and (item["pid"], item.get("start")) not in identities:
+            identities.append((item["pid"], item.get("start")))
+    return identities
+def happier_remotes():
+    """`(remotes, answer)`: the active remote sessions, each with its own metadata."""
+    module = orchestrator_happier_module()
+    answer = happier_call("session", "list", "--active", kind="session_list")
+    if not answer.ok:
+        return None, answer
+    remotes = []
+    for item in answer.data.get("sessions") or []:
+        remote = module.remote_of(item)
+        if remote is None:
+            continue
+        if remote.host_pid is None:     # a summary row: read the session itself
+            status = happier_call("session", "status", remote.id, kind="session_status")
+            remote = (module.remote_of(status.data.get("session")) if status.ok else None) or remote
+        remotes.append(remote)
+    return remotes, answer
+def _merge_record_fields(rec_path, fields):
+    """Write `fields` into the latest record under its lifecycle lock."""
+    path = Path(rec_path)
+    with path.with_suffix(".lifecycle.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        latest = json.loads(path.read_text()) if path.exists() else {}
+        latest.update(fields)
+        write_session(path, latest)
+    return latest
+def happier_attribute(rec):
+    """Bind the record to the remote session its own process tree registered and to
+    the Codex conversation that session names: from attributable evidence (the
+    session's host process is a process of the owned tmux session, in this directory,
+    on this host, started from the terminal), never the newest session of the path.
+    Returns the record, with the IDs once they are known."""
+    if rec.get("happier_session_id") or ROOT != ORCHESTRATOR_HOME or not rec.get("name"):
+        return rec
+    module = orchestrator_happier_module()
+    remotes, answer = happier_remotes()
+    if remotes is None:
+        print(f"WARN: {module.failure_text(answer, 'the remote session lookup')}", file=sys.stderr)
+        return rec
+    owned = happier_owned_identities(rec)
+    found = module.attribute(remotes, {pid for pid, _start in owned}, rec.get("working_dir") or "",
+                             socket.gethostname())
+    if found.status == "ambiguous":
+        print("WARN: the owned Happier session cannot be told apart: " + "; ".join(found.reasons)
+              + "; no remote ID was recorded", file=sys.stderr)
+    if found.status != "owned":
+        return rec
+    thread = found.remote.thread
+    try:
+        thread = thread if str(uuid.UUID(thread)) == thread else None
+    except (TypeError, ValueError):
+        thread = None
+    fields = {"happier_session_id": found.remote.id, "happier_host_pid": found.remote.host_pid,
+              "happier_link": found.remote.link, "happier_attributed_at": now(),
+              "happier_process_identities": [{"pid": pid, "start": start} for pid, start in owned if start]}
+    if thread:
+        fields["codex_thread_id"] = thread
+    rec_path = orchestrator_sessions_dir() / f"{rec['name']}.json"
+    return _merge_record_fields(rec_path, fields) if rec_path.exists() else {**rec, **fields}
+def happier_version_problem():
+    """Why the installed Happier is not the one this adapter is verified for, or None."""
+    module = orchestrator_happier_module()
+    env, _removed = module.child_environment(dict(os.environ))
+    try:
+        res = subprocess.run(["happier", "--version"], capture_output=True, text=True, env=env,
+                             timeout=float(scfg("orchestrator_happier_timeout_seconds", 15)))
+        text = res.stdout if res.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        text = ""
+    return module.version_problem(text)
+def orchestrator_happier_checkpoint_ids():
+    """`(remote session ID, Codex thread)` the Codex/happier checkpoint names."""
+    selection_mod, module = orchestrator_selection_module(), orchestrator_recovery_module()
+    state, _problem = selection_mod.read_state(orchestrator_state_path())
+    checkpoint = module.checkpoint_of(state, selection_mod.Selection("codex", "happier"))
+    if not isinstance(checkpoint, dict):
+        return None, None
+    return checkpoint.get("remote_session_id"), checkpoint.get("conversation_id")
+def orchestrator_happier_preflight(live_rec=None):
+    """Before a Codex/happier start or cold run: the verified Happier version, its
+    sign-in as the server answers it, and no runtime of this orchestrator running
+    outside the owned tmux session. Any failure refuses; none falls back to native."""
+    module = orchestrator_happier_module()
+    version = happier_version_problem()
+    if version:
+        raise RuntimeError(f"refusing the codex/happier orchestrator; nothing was started: the installed "
+                           f"Happier is not usable here: {version}. Install a verified Happier yourself, or choose "
+                           f"`--agent codex --control native` explicitly; Nogging never falls back to it")
+    remotes, answer = happier_remotes()
+    if remotes is None:
+        raise RuntimeError(f"refusing the codex/happier orchestrator; nothing was started: "
+                           f"{module.failure_text(answer, 'the session list')}")
+    remote_id, thread = orchestrator_happier_checkpoint_ids()
+    owned = {pid for pid, _start in happier_owned_identities(live_rec)} if live_rec else set()
+    found = module.unowned_runtimes(remotes, owned, str(ORCHESTRATOR_HOME), remote_id, thread)
+    if found:
+        raise RuntimeError(module.unowned_refusal(found, scfg("session_tmux_socket", "nogging")))
+def happier_readiness(rec):
+    """Process liveness, backend readiness and remote reachability, each on its own."""
+    module = orchestrator_happier_module()
+    pid, start = rec.get("session_pid"), rec.get("session_pid_start")
+    process = ("unknown" if type(pid) is not int or not start else
+               "alive" if process_start(pid) == start else "gone")
+    thread = rec.get("codex_thread_id")
+    backend = ("ready" if thread and orchestrator_conversation(
+        "codex", thread, rec.get("working_dir") or str(ORCHESTRATOR_HOME)).status == "present" else "starting")
+    remote_id = rec.get("happier_session_id")
+    remote = (module.remote_state(happier_call("session", "status", remote_id, kind="session_status"))
+              if remote_id else "not-registered")
+    return module.readiness(process, backend, remote)
+def happier_status_lines(rec):
+    """The Happier part of `orchestrator status` for a live Codex/happier record."""
+    rec = happier_attribute(rec)
+    facts = happier_readiness(rec)
+    remote_id = rec.get("happier_session_id")
+    lines = [f"  remote:  {remote_id} (open exactly this session in Happier)" if remote_id
+             else "  remote:  no Happier session registered yet"]
+    if rec.get("happier_link"):
+        lines.append(f"  link:    {rec['happier_link']}")
+    lines.append(f"  codex conversation: {rec.get('codex_thread_id') or 'not recorded yet'}")
+    lines.append(f"  readiness: process {facts['process']}, backend {facts['backend']}, "
+                 f"remote {facts['remote']}" + (" (ready)" if facts["ready"] else " (not ready)"))
+    return lines
 def orchestrator_start(agent=None, control=None):
     """Record the operator's runtime selection in the canonical state and start the
     service that supervises it (design Decision 2). Every refusal comes before the
@@ -15249,6 +15424,11 @@ def orchestrator_start(agent=None, control=None):
     except module.Refused as exc:
         raise RuntimeError(str(exc)) from None
     orchestrator_preflight(selection)
+    if not orchestrator_recovery_module().exact_resume_verified(selection):
+        # Refused here, before the selection changes, not only by the supervisor.
+        decision = orchestrator_resume_decision(selection)
+        if decision.action == "refuse":
+            raise RuntimeError(f"refusing to start {selection}: {decision.reason}")
     orchestrator_unit_install_step()   # refuses an unusable unit before the lock
     unit, name = orchestrator_unit(), orchestrator_session_name()
     with _orchestrator_start_lock():
@@ -15276,6 +15456,10 @@ def orchestrator_start(agent=None, control=None):
         refusal = module.launch_refusal(selection)
         if refusal:
             raise RuntimeError(refusal)
+        if selection.control == "happier":
+            # Nothing may be live here, so no runtime is owned: any active remote
+            # session of this orchestrator is unknown ownership.
+            orchestrator_happier_preflight()
         path = orchestrator_state_path()
         module.write_state(path, module.with_selection(state, selection, now(), "operator"))
         for step in ([install] if install else []) + [["daemon-reload"], ["start", unit]]:
@@ -15348,6 +15532,9 @@ def orchestrator_record_conversation(selection, rec):
     """The conversation ID a record names for its runtime; a Codex thread is bound
     once by the existing receipt lookup and then read from the record. Only the main
     checkout binds one: that lookup writes the record store of the running checkout."""
+    if selection.agent == "codex" and selection.control == "happier":
+        # The thread the owned remote session names, never a same-directory rollout.
+        return happier_attribute(rec).get("codex_thread_id")
     if selection.agent == "codex":
         if rec.get("codex_thread_id") or not rec.get("name") or ROOT != ORCHESTRATOR_HOME:
             return rec.get("codex_thread_id")
@@ -15366,6 +15553,11 @@ def orchestrator_note_checkpoint(selection, rec):
     previous = module.checkpoint_of(state, selection)
     usable = previous if not module.checkpoint_problem(previous, selection) else None
     conversation = orchestrator_record_conversation(selection, rec)
+    if selection.control == "happier" and rec.get("name"):
+        try:                           # the attribution may just have written the remote ID
+            rec = json.loads((orchestrator_sessions_dir() / f"{rec['name']}.json").read_text())
+        except (OSError, ValueError):
+            pass
     if not conversation and usable and usable.get("conversation_id"):
         return previous               # nothing new: a resume keeps its recorded ID
     workdir = rec.get("working_dir") or str(ORCHESTRATOR_HOME)
@@ -15460,6 +15652,8 @@ def orchestrator_run(force=False):
         decision = orchestrator_resume_decision(selection)
         if decision.action == "refuse":
             raise RuntimeError(f"orchestrator run: {decision.reason}")
+        if selection.control == "happier":
+            orchestrator_happier_preflight()
     def _term(_signum, _frame): raise SystemExit(1)
     signal.signal(signal.SIGTERM, _term)
     workdir = str(ROOT)
@@ -15553,6 +15747,10 @@ def orchestrator_status():
         else:
             print(f"  lock:    held by {info.get('host', '?')} pid {info.get('pid', '?')} "
                   f"(created {info.get('created_at', '?')})")
+    shown = saved or module.LEGACY
+    if not orchestrator_recovery_module().exact_resume_verified(shown):
+        print(f"  exact resume: not verified for {shown} (TASK-DRO-009): an established conversation "
+              f"is not resumed after a crash, restart, reboot or switch back")
     live = orchestrator_live_session()
     if not live:
         print("  session: no live orchestrator session"); return
@@ -15561,6 +15759,9 @@ def orchestrator_status():
     print(f"  session: {rec.get('name')} {_agent_display(rec)} {label} "
           f"{reconciled_state(rec, tmux_sessions())} (started {rec.get('started_at')})")
     print(f"  model:   {_model_display(rec)}")
+    if rec.get("control") == "happier":
+        for line in happier_status_lines(rec):
+            print(line)
     lp = Path(rec.get("log_path") or "")
     if lp.exists():
         print("  last log lines:")
@@ -15586,7 +15787,9 @@ def terminate_orchestrator_session(exit_reason="stopped by operator"):
                 print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
     substrate = session_backend("tmux")
     ref = record_backend_ref(rec) if isinstance(rec, dict) else name
-    if substrate.exists(ref):
+    def terminate_local():
+        if not substrate.exists(ref):
+            return
         substrate.send_keys(ref, "ctrl+c", check=False)
         deadline = time.monotonic() + float(scfg("session_stop_grace_seconds", 10))
         while time.monotonic() < deadline and substrate.exists(ref):
@@ -15600,6 +15803,7 @@ def terminate_orchestrator_session(exit_reason="stopped by operator"):
                                f"partial stop. Its record and lock were kept; end it yourself "
                                f"(`tmux -L {scfg('session_tmux_socket', 'nogging')} kill-session -t "
                                f"{name}`), then run `scripts/nogg orchestrator stop` again")
+    terminate_local()
     if rec_path.exists():
         rec = json.loads(rec_path.read_text())
         if rec.get("state") in SESSION_ACTIVE_STATES:
