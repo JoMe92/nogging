@@ -56,9 +56,12 @@ GRANT_PARAMS = {
     # A move on the Roadmap's order of work (console-flow-and-graph Decision 6): the change, the
     # placement (`join`, `before`, `after`), the step it names and the plan version it was made on.
     "ticket.roadmap": ("change", "placement", "step", "version"),
+    # A planning-chat turn (console-product-workspace TASK-NCW-008): the chat, the client's request
+    # id, the model and effort, and the SHA-256 of the message, which itself arrives on stdin.
+    "planner.turn": ("chat", "request", "provider", "model", "thinking", "message_sha256"),
 }
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
-GRANT_PARAMS_REQUIRED = ("ticket.roadmap",)
+GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "planner.turn")
 
 
 class GateRefused(Exception):

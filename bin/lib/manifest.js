@@ -38,6 +38,8 @@ module.exports = {
     'scripts/lib/console_api_health.py',
     'scripts/lib/console_api_release.py',
     'scripts/lib/console_api_usage.py',
+    'scripts/lib/planner_pi.py',
+    'scripts/lib/planner_pi_readers.ts',
     'scripts/lib/console_roadmap_plan.py',
     'scripts/lib/console_ticket_board.py',
     'scripts/lib/console_ticket_review.py',
