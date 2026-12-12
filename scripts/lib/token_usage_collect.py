@@ -23,7 +23,7 @@ import time
 import uuid
 
 from token_usage_store import Store, StoreError, StoreTimeout, StoreUnavailable, fact  # noqa: F401 (Store re-exported)
-from token_usage_adapters import ClaudeAdapter, CodexAdapter
+from token_usage_adapters import ClaudeAdapter, CodexAdapter, read_pi_session
 import token_usage_antigravity as agy
 
 VOCABULARY_VERSION = '1'
@@ -129,6 +129,14 @@ def source_facts(source, segments):
         for item in adapter.diagnostics:
             kind = item.get('type', 'adapter') if isinstance(item, dict) else 'adapter'
             diagnostics[kind] = diagnostics.get(kind, 0) + 1
+    elif runtime == 'pi':
+        # Only the file of the recorded Pi session ID; without an ID nothing is read.
+        if not source.get('id'):
+            return [], {'unsupported_source': 1}
+        path = source.get('path')
+        if not path:
+            return [], {'source_missing': 1}
+        facts, diagnostics = read_pi_session(path, source['id'])
     else:
         return [], {'unsupported_runtime': 1}
     out = []

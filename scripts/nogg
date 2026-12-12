@@ -5696,6 +5696,14 @@ def usage_source(rec):
         return None
     if agent == "antigravity" and rec.get("antigravity_conversation_id"):
         return {"runtime": "antigravity", "id": rec["antigravity_conversation_id"]}
+    if agent == "pi":
+        # The recorded session file, else the one the resolver finds by the
+        # recorded ID; a record without an ID stays unsupported and reads nothing.
+        usage_collection_module()
+        import token_usage_adapters
+        path, _ = token_usage_adapters.resolve_pi_session_file(rec)
+        key = usage_source_key(rec)
+        return {"runtime": "pi", "id": key[1] if key else None, "path": path}
     return None
 def collect_session_usage(recs, final=False, budget=None, lock_timeout=None, quiet=False):
     """Host collection for supervised records. Usage failures never fail the
@@ -7652,11 +7660,19 @@ def launch_attribution(record, bead_recs, complexity, complexity_source, tier_se
             "requested_model": record.get("requested_model"), "model_source": record.get("model_source"),
             "configured_effort": record.get("reasoning_effort"),
             "selection_version": version, "selection_hash": digest}
+def attributed_tier_selection(agent, tier_selection):
+    """The tier selection whose table version a launch attributes. A table-less
+    agent's tier (a routed Pi entry) is recorded without any table lookup to
+    attribute; a Pi tier resolved from table entries attributes its table like
+    Claude's and Codex's."""
+    if agent in MODEL_SELECTION_AGENTS or (tier_selection or {}).get("model_tier_source"):
+        return tier_selection
+    return None
 def usage_source_key(rec):
     """(runtime, conversation) without discovery side effects."""
     agent = rec.get("agent") or "claude"
     key = {"claude": "claude_session_id", "codex": "codex_thread_id",
-           "antigravity": "antigravity_conversation_id"}.get(agent)
+           "antigravity": "antigravity_conversation_id", "pi": "pi_session_id"}.get(agent)
     return (agent, rec.get(key)) if key and rec.get(key) else None
 def refresh_session_usage(recs):
     """Bounded refresh for live supervision passes: at most once per
@@ -9032,10 +9048,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
             record["pi_inbox"] = protocol
     if route:
         record["routing"] = route["block"]
-    # A table-less agent's tier is recorded without any table lookup to attribute.
     record["usage_attribution"] = [launch_attribution(
-        record, records, complexity, complexity_source,
-        tier_selection if agent in MODEL_SELECTION_AGENTS else None, resume)]
+        record, records, complexity, complexity_source, attributed_tier_selection(agent, tier_selection), resume)]
     identity_receipt = sdir / f".{name}.pid-receipt"
     identity_receipt.unlink(missing_ok=True)
     write_session(rec_path, record)                       # metadata before exec

@@ -25,6 +25,12 @@ and GitHub Releases for that history.
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
   prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
   result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
+- `nogg token-usage` now counts supervised Pi sessions like Claude and Codex, exactly from the
+  session's own file: every billed entry once (assistant messages, `usage` entries such as cache
+  warming, compactions, branch summaries and abandoned branches), a fork without its parent's
+  entries, and a Pi Lead's in-process specialist runs as usage of the Lead's session and Bead. A Pi
+  record without a session ID is reported unsupported, never guessed. See `docs/token-usage.md`
+  *The Pi source*. (SPEC-85g5)
 - A supervised Pi session can be resumed exactly: a cold launch starts Pi with `--session-id`
   and records `pi_session_id`, and `session launch --agent pi --resume <uuid>` reopens only that
   session's verified file with the cold launch's authority and recorded model, sending no
@@ -61,6 +67,13 @@ and GitHub Releases for that history.
   a trusted one keeps MCP, a flag Pi cannot honour refuses the launch, and `session capabilities`
   and the launch notice follow the authority and state that Pi runs without OS isolation, by
   decision. (SPEC-6dy1)
+
+### Fixed
+
+- The Pi `glm-usage` footer shows the real Z.ai quota again: current plans answer with
+  `CREDIT_LIMIT` windows, whose 5-hour window has no reset time, and the footer said
+  `GLM usage unavailable (malformed)`. It now reads both windows (`5h 63% free | week …`); the
+  shared snapshot leaves the undated window out for `nogg usage`. (SPEC-85g5, discovery SPEC-ykda)
 
 ## [3.10.1] - 2026-12-12
 
