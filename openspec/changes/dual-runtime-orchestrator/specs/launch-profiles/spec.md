@@ -42,7 +42,7 @@
 
 ### Requirement: Orchestrator profiles expose verified runtime-specific authority
 
-The profile directory SHALL ship Claude `orchestrator.json` and Codex `orchestrator.codex.toml`. Claude SHALL preserve its current bypassPermissions, disclaimer prerequisites and role-only floor/fence exception. Codex SHALL use verified host execution, no interactive approvals and enabled network while retaining loaded execpolicy. Only the explicit orchestrator role/profile SHALL receive that host policy and exemption from the execution OpenSpec fence. Runtime-specific effective policy, floor status and provenance SHALL be recorded without changing source profiles or user-global configuration. Codex SHALL NOT claim FULL-ACCESS. Both personas SHALL retain orchestrate-only default scope, one-task explicit takeover, canonical planning lock for planning, claimed-Bead execution and human-only sign-off. Codex takeovers SHALL remain subject to execpolicy. Pi and other runtime variants remain unsupported.
+The profile directory SHALL ship Claude `orchestrator.json` and Codex `orchestrator.codex.toml`. Claude SHALL keep bypassPermissions, its disclaimer prerequisites and its role-only floor and fence exception. Codex SHALL use verified host execution, no interactive approvals and enabled network, retain loaded execpolicy and SHALL NOT claim FULL-ACCESS. Only the explicit orchestrator role and profile SHALL get that host policy and fence exemption. Pi and other runtime variants remain unsupported.
 
 #### Scenario: Codex host access is accurately represented
 
@@ -54,6 +54,10 @@ The profile directory SHALL ship Claude `orchestrator.json` and Codex `orchestra
 
 - **WHEN** an ordinary session launches without explicit authority
 - **THEN** its existing restricted defaults and full floor remain effective
+
+### Requirement: Both orchestrator personas keep orchestrate-only scope
+
+The runtime-specific effective policy, floor status and provenance SHALL be recorded without changing source profiles or user-global configuration. Both personas SHALL keep orchestrate-only default scope, one-task explicit takeover, the canonical planning lock for planning, claimed-Bead execution and human-only sign-off. Codex takeovers SHALL remain subject to execpolicy.
 
 #### Scenario: Denied takeover action is reported
 

@@ -85,6 +85,9 @@ proven live).
   004 waits for TASK-DRO-007, then 005 and 006 run in parallel (separate files), 007 follows 005
   (both change the orchestrator start path), and 008 follows 005, 006, 007 and TASK-DRO-008. The
   Pi orchestrator does not wait for the comparison (003), and the comparison does not wait for it.
+  Neither edge waits on exact Happier resume: since the revision of 2026-12-12 it is
+  TASK-DRO-009, after TASK-DRO-008, and no task of this change depends on it. TASK-PPR-008 and
+  the live run of TASK-DRO-009 do not use the host at the same time (scheduling, not an edge).
 - **Archive order and reconciliation.** Archive this change after `dual-runtime-orchestrator`
   and `nogging-console`. Its orchestrator, launch-profile and Console requirements are ADDED
   ones, because the requirements they extend live in those two open changes. Whoever archives

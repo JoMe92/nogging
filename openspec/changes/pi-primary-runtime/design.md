@@ -181,7 +181,10 @@ and Codex.
   integrated and its suites are green before Pi touches the same code. The Pi live acceptance,
   TASK-PPR-008, also depends on TASK-DRO-008: the two live runs never share the host at once, and
   the Pi run reuses its trusted-fixture preparation. The Pi implementation does not wait for the
-  Happier live matrix, because Pi uses nothing of Happier.
+  Happier live matrix, because Pi uses nothing of Happier. Neither edge waits on exact Happier
+  resume either: the Product Owner decision of 2026-12-12 moved it out of TASK-DRO-001 into the
+  later TASK-DRO-009, which follows TASK-DRO-008 and on which no Pi task depends. TASK-PPR-008 and
+  the live run of TASK-DRO-009 do not use the host at the same time.
 - **Unchanged.** The same orchestrate-only persona, explicit takeover and human sign-off. Claude
   keeps Remote Control and its floor-lifted exception, Codex keeps HOST-ACCESS with execpolicy.
   Pi receives none of Claude's exceptions.
