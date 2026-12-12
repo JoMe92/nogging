@@ -6953,12 +6953,63 @@ def usage_source(rec):
     if agent == "pi":
         # The recorded session file, else the one the resolver finds by the
         # recorded ID; a record without an ID stays unsupported and reads nothing.
-        usage_collection_module()
-        import token_usage_adapters
-        path, _ = token_usage_adapters.resolve_pi_session_file(rec)
+        # Each fork or clone it reported is read beside it (SPEC-p2qe).
+        path, follows = pi_usage_files(rec)
         key = usage_source_key(rec)
-        return {"runtime": "pi", "id": key[1] if key else None, "path": path}
+        return {"runtime": "pi", "id": key[1] if key else None, "path": path,
+                "follows": [{"id": f["id"], "path": f["file"]} for f in follows]}
     return None
+def pi_usage_files(rec):
+    """`(session file, followed forks)` of a Pi record for token accounting."""
+    usage_collection_module()
+    import token_usage_adapters
+    path, _ = token_usage_adapters.resolve_pi_session_file(rec)
+    try:
+        follows = pi_followed_sessions(rec, path)
+    except (OSError, RuntimeError, ValueError):
+        follows = pi_recorded_follows(rec)   # a later pass records what this one could not
+    return path, follows
+def pi_recorded_follows(rec):
+    return [f for f in rec.get("pi_followed_sessions") or []
+            if isinstance(f, dict) and isinstance(f.get("id"), str) and isinstance(f.get("file"), str)]
+def pi_followed_sessions(rec, base):
+    """The forks and clones (`/fork`, `/clone`) of a Pi record's session file
+    `base` that the session's own readiness marker reports, nearest first.
+    Each is recorded once in `pi_followed_sessions`, so a stop or cleanup after
+    the marker is gone still counts its tokens. Reads headers only."""
+    known, name = pi_recorded_follows(rec), rec.get("name")
+    if not base or not name or rec.get("agent") != "pi":
+        return known
+    path = session_store(name) / f"{name}.json"
+    if not path.is_file():
+        return known
+    mod = pi_session_module()
+    marker = mod.read_owned_json(mod.marker_path(path, name))
+    found = mod.reported_forks(marker, rec, base, [f["file"] for f in known])
+    if not found:
+        return known
+    with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
+        fcntl.flock(lifecycle, fcntl.LOCK_EX)
+        latest = load_session(name)[1]
+        merged = pi_recorded_follows(latest)
+        held = {os.path.realpath(f["file"]) for f in merged}
+        merged += [{"id": sid, "file": file} for sid, file in found if os.path.realpath(file) not in held]
+        latest["pi_followed_sessions"] = merged
+        write_session(path, latest)
+    rec["pi_followed_sessions"] = merged
+    return merged
+def usage_source_ids(rec):
+    """Every runtime source ID a record holds: its own, and for Pi each fork it followed."""
+    key = usage_source_key(rec)
+    ids = {key[1]} if key else set()
+    if key and key[0] == "pi":
+        ids.update(f["id"] for f in pi_recorded_follows(rec))
+    return ids
+def usage_segments(collect, all_recs, runtime, source_id):
+    """The segments of every record holding `source_id`, so a fact gets the
+    same segment whichever record's pass reads it."""
+    return [(collect.segment_id(r), collect.segment_start(r)) for r in all_recs
+            if (r.get("agent") or "claude") == runtime and source_id in usage_source_ids(r)]
 def collect_session_usage(recs, final=False, budget=None, lock_timeout=None, quiet=False):
     """Host collection for supervised records. Usage failures never fail the
     caller's session operation; with `final`, failure to make evidence durable
@@ -6981,8 +7032,9 @@ def collect_session_usage(recs, final=False, budget=None, lock_timeout=None, qui
         for rec, source in zip(recs, sources):
             segments = []
             if source:
-                segments = [(collect.segment_id(r), collect.segment_start(r)) for r in all_recs
-                            if usage_source_key(r) == (source["runtime"], source["id"])]
+                segments = usage_segments(collect, all_recs, source["runtime"], source["id"])
+                for follow in source.get("follows") or ():
+                    follow["segments"] = usage_segments(collect, all_recs, "pi", follow["id"])
             targets.append({"record": rec, "source": source, "segments": segments,
                             "live": rec.get("state") in SESSION_ACTIVE_STATES and rec.get("name") in live})
         if budget is None:
@@ -11107,6 +11159,11 @@ def session_stop(name, reason):
             pi_record_reported_file(name, path, rec)   # while its process still runs
         except Exception:
             pass    # never fails a stop; a later resume falls back to the resolver
+    if rec.get("agent") == "pi" and rec.get("pi_session_id"):
+        try:
+            pi_usage_files(rec)    # Pi removes its marker on quit: record a fork or clone first
+        except Exception:
+            pass    # never fails a stop
     grace = float(scfg("session_stop_grace_seconds", 10))
     stop_started = time.monotonic()
     if tmux_has_session(name):

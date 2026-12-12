@@ -384,6 +384,85 @@ class Identity(unittest.TestCase):
         self.assertIn("/t/b_", detail)
 
 
+CLONE = "2d9a8b6c-4e3f-4a0b-9c5d-7e8f9a0b1c2d"
+CLONE2 = "3e0b9c7d-5f4a-4b1c-8d6e-8f9a0b1c2d3e"
+
+
+class Forks(unittest.TestCase):
+    """The forks and clones a session's own readiness marker reports (SPEC-p2qe)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "sessions"
+        self.work = Path(self.tmp.name) / "work"
+        self.work.mkdir(parents=True)
+        self.base = write_session(self.dir / f"2026-12-12T09-00-00-000Z_{SID}.jsonl", cwd=str(self.work))
+        self.record = {"pi_session_id": SID, "working_dir": str(self.work),
+                       "started_at": "2026-12-12T09:00:00+00:00"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fork(self, sid, parent, directory=None, **extra):
+        path = (directory or self.dir) / f"2026-12-12T09-30-00-000Z_{sid}.jsonl"
+        extra.setdefault("cwd", str(self.work))
+        return write_session(path, sid=sid, parentSession=str(parent), **extra)
+
+    def forks(self, file, sid, known=(), **fields):
+        value = dict(marker(sid=sid, file=str(file)), **fields)
+        return ps.reported_forks(value, self.record, self.base, known)
+
+    def test_a_clone_of_the_recorded_file_is_followed(self):
+        clone = self.fork(CLONE, self.base)
+        self.assertEqual(self.forks(clone, CLONE), [(CLONE, str(clone))])
+
+    def test_the_recorded_file_itself_or_one_followed_before_adds_nothing(self):
+        clone = self.fork(CLONE, self.base)
+        self.assertEqual(self.forks(self.base, SID), [])
+        self.assertEqual(self.forks(clone, CLONE, known=[str(clone)]), [])
+
+    def test_a_clone_of_a_clone_brings_the_file_between(self):
+        clone = self.fork(CLONE, self.base)
+        again = self.fork(CLONE2, clone)
+        self.assertEqual(self.forks(again, CLONE2), [(CLONE, str(clone)), (CLONE2, str(again))])
+        self.assertEqual(self.forks(again, CLONE2, known=[str(clone)]), [(CLONE2, str(again))])
+
+    def test_a_marker_of_a_dead_process_still_counts_once_written_after_the_launch(self):
+        clone = self.fork(CLONE, self.base)
+        self.assertEqual(self.forks(clone, CLONE, pid=999), [(CLONE, str(clone))])
+        self.assertEqual(self.forks(clone, CLONE, written_at="2026-12-12T08:59:00+00:00"), [])
+        self.assertEqual(ps.reported_forks(None, self.record, self.base), [])
+
+    def test_a_new_session_or_a_fork_of_another_file_is_not_followed(self):
+        fresh = write_session(self.dir / f"2026-12-12T09-30-00-000Z_{CLONE}.jsonl", sid=CLONE,
+                              cwd=str(self.work))
+        self.assertEqual(self.forks(fresh, CLONE), [])
+        stranger = write_session(self.dir / f"2026-12-12T08-00-00-000Z_{OTHER}.jsonl", sid=OTHER,
+                                 cwd=str(self.work))
+        self.assertEqual(self.forks(self.fork(CLONE2, stranger), CLONE2), [])
+
+    def test_a_file_that_does_not_prove_it_is_this_sessions_fork_is_refused(self):
+        clone = self.fork(CLONE, self.base)
+        self.assertEqual(self.forks(clone, CLONE2), [], "the marker's ID is not the file's")
+        elsewhere = self.fork(CLONE, self.base, directory=Path(self.tmp.name) / "other")
+        self.assertEqual(self.forks(elsewhere, CLONE), [], "not beside the recorded file")
+        moved = self.fork(CLONE2, self.base, cwd=str(Path(self.tmp.name)))
+        self.assertEqual(self.forks(moved, CLONE2), [], "another working directory")
+        wrong = self.dir / f"2026-12-12T09-40-00-000Z_{CLONE2}.jsonl"
+        write_session(wrong, sid=OTHER, cwd=str(self.work), parentSession=str(self.base))
+        self.assertEqual(self.forks(wrong, CLONE2), [], "the header names another session")
+        link = self.dir / f"2026-12-12T09-50-00-000Z_{CLONE2}.jsonl"
+        link.symlink_to(clone)
+        self.assertEqual(self.forks(link, CLONE2), [], "a link is never read")
+        self.assertEqual(self.forks(f"x_{CLONE}.jsonl", CLONE), [], "a relative path")
+
+    def test_a_parent_loop_ends(self):
+        first = self.dir / f"2026-12-12T09-30-00-000Z_{CLONE}.jsonl"
+        second = self.fork(CLONE2, first)
+        write_session(first, sid=CLONE, cwd=str(self.work), parentSession=str(second))
+        self.assertEqual(self.forks(second, CLONE2), [])
+
+
 class OwnedJson(unittest.TestCase):
     def test_only_a_private_regular_file_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:

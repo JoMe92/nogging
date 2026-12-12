@@ -171,6 +171,30 @@ class CollectorTests(unittest.TestCase):
         boundary = {d['segment_id']: d['bead_id'] for d in self.store.facts('attribution_events')}
         self.assertEqual(boundary['seg-b'], 'SPEC-x')
 
+    def test_a_followed_pi_clone_counts_only_its_own_entries_under_its_own_id(self):
+        """SPEC-p2qe: after /clone the session works in a new file whose header
+        names the recorded one; its new turns count once, the copied ones never."""
+        clone_id = '2d9a8b6c-4e3f-4a0b-9c5d-7e8f9a0b1c2d'
+        base = self.pi_source([pi_row('session', None, '2026-10-11T10:00:00.000Z', id=PI_ID, cwd='/work'),
+                               pi_row('message', 'p1', '2026-10-11T10:30:00.000Z', message=pi_message())])
+        clone = self.tmp / f'2026-10-11T10-40-00-000Z_{clone_id}.jsonl'
+        clone.write_text(''.join(json.dumps(row) + '\n' for row in [
+            pi_row('session', None, '2026-10-11T10:40:00.000Z', id=clone_id, cwd='/work',
+                   parentSession=str(base)),
+            pi_row('message', 'p1', '2026-10-11T10:30:00.000Z', message=pi_message()),
+            pi_row('message', 'c1', '2026-10-11T11:30:00.000Z', message=pi_message(model='glm-5.3-air'))]))
+        self.source['follows'] = [{'id': clone_id, 'path': str(clone), 'segments': [('seg-a', T0)]}]
+        report = self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        self.assertEqual(report['sessions']['a']['diagnostics'], {})
+        self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        # c1 lies after seg-b's start but the clone's own segments hold only seg-a.
+        self.assertEqual(self.usage(), [('c1', 'seg-a', 'glm-5.3-air', 0), ('p1', 'seg-a', 'glm-5.3', 0)])
+        self.assertEqual(sorted(d['source_id'] for d in self.store.facts('usage_events')),
+                         [f'pi:{PI_ID}', f'pi:{clone_id}'])
+        clone.unlink()
+        report = self.collect(record('a', T0, agent='pi', pi_session_id=PI_ID))
+        self.assertEqual(report['sessions']['a']['diagnostics'], {'followed_source_missing': 1})
+
     def test_a_pi_session_without_a_recorded_id_is_unsupported(self):
         self.source = {'runtime': 'pi', 'id': None, 'path': str(self.tmp / 'never-read.jsonl')}
         with mock.patch.object(tc, 'read_pi_session') as reader:

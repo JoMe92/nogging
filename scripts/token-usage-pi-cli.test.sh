@@ -96,4 +96,32 @@ expect "another session's file in the same directory is not counted" "$(j 'sum(r
   --json >"$out" 2>"$err" && expect "the provider is recorded" "$(j 'sum(r["events"] for r in d["rows"])')" "6" \
   || bad "provider report"
 
+# SPEC-p2qe: /clone moves the session into a new file whose header names the
+# recorded one, and the readiness marker reports it. Its new turn counts once,
+# its copied entries never, also after the marker is gone (Pi removes it on quit).
+clone_id=2d9a8b6c-4e3f-4a0b-9c5d-7e8f9a0b1c2d
+clone="$sessions/2026-12-12T10-20-00-000Z_$clone_id.jsonl"
+{
+  printf '{"type":"session","version":3,"id":"%s","timestamp":"2026-12-12T10:20:00.000Z","cwd":"/work/repo","parentSession":"%s"}\n' \
+    "$clone_id" "$file"
+  tail -n +2 "$file"
+  printf '%s\n' '{"type":"message","id":"c0000001","parentId":"a000000e","timestamp":"2026-12-12T10:21:00.000Z","message":{"role":"assistant","content":[],"provider":"zai","model":"glm-5.3","usage":{"input":2431,"output":5,"cacheRead":10624,"cacheWrite":0,"totalTokens":13060}}}'
+} >"$clone"
+inbox="$root/.nogging/state/sessions/pi-lead.pi-inbox"
+mkdir -p "$inbox"
+(umask 077; printf '{"protocol":1,"pid":999999,"start_time":"1","pi_session_id":"%s","session_file":"%s","written_at":"2026-12-12T10:20:01.000Z"}\n' \
+  "$clone_id" "$clone" >"$inbox/ready.json")
+"$nogg" token-usage collect --json >"$out" 2>"$err" && expect "the clone's new turn is collected" "$(j 'd["spooled"]')" "1" \
+  || bad "clone collect"
+expect "the record keeps the clone it followed" \
+  "$(python3 -c 'import json,sys; print([f["id"] for f in json.load(open(sys.argv[1]))["pi_followed_sessions"]])' \
+       "$root/.nogging/state/sessions/pi-lead.json")" "['$clone_id']"
+rm "$inbox/ready.json"
+"$nogg" token-usage collect --json >"$out" 2>"$err" && expect "without the marker nothing is added or lost" "$(j 'd["spooled"]')" "0" \
+  || bad "collect without the marker"
+"$nogg" token-usage report --from 2026-12-12 --to 2026-12-13 --group-by session --json >"$out" 2>"$err" \
+  || bad "clone report"
+expect "the session counts its own file and its clone's turn once" \
+  "$(j '[r["events"] for r in d["rows"] if r.get("session") == "pi-lead"]')" "[9]"
+
 exit "$fail"

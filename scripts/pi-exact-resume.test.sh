@@ -40,7 +40,9 @@ if cmd == "new-session":
     with open(os.path.join(d, "wrapper.json"), "w") as f: json.dump(args[args.index("--") + 1:], f)
 if cmd == "load-buffer":
     with open(os.path.join(d, "pasted.txt"), "a") as f: f.write(sys.stdin.read())
-if cmd == "send-keys" and "C-c" in args: os.unlink(live(target("-t")))
+if cmd == "send-keys" and "C-c" in args:
+    os.unlink(live(target("-t")))
+    if os.environ.get("PI_QUIT_MARKER"): os.unlink(os.environ["PI_QUIT_MARKER"])   # Pi quits
 if cmd == "kill-session" and os.path.exists(live(target("-t"))): os.unlink(live(target("-t")))
 sys.exit(0)
 STUB
@@ -309,6 +311,30 @@ if "$root/scripts/nogg" session send "$name" "hello" >"$work/send2.log" 2>&1 \
   ok "The session file the session reports is recorded before input reaches it"
 else
   bad "the reported session file was not recorded"; cat "$work/send2.log"
+fi
+
+# --- a clone it reports is recorded before the stop removes the marker (SPEC-p2qe) ------
+cold2_file="$(dirname "$session_file")/2026-12-12T10-00-00-000Z_$sid2.jsonl"
+printf '{"type":"session","version":3,"id":"%s","timestamp":"2026-12-12T10:00:00.000Z","cwd":"%s"}\n' \
+  "$sid2" "$root" >"$cold2_file"
+clone=$(python3 -c 'import uuid; print(uuid.uuid4())')
+clone_file="$(dirname "$session_file")/2026-12-12T10-30-00-000Z_$clone.jsonl"
+printf '{"type":"session","version":3,"id":"%s","timestamp":"2026-12-12T10:30:00.000Z","cwd":"%s","parentSession":"%s"}\n' \
+  "$clone" "$root" "$cold2_file" >"$clone_file"
+write_marker "$clone" "$clone_file" fresh
+# Ctrl-C ends Pi, which removes its marker as it quits.
+if PI_QUIT_MARKER="$sessions/$name.pi-inbox/ready.json" "$root/scripts/nogg" session stop "$name" >"$work/stop2.log" 2>&1 \
+    && [[ ! -e "$sessions/$name.pi-inbox/ready.json" ]] \
+    && python3 - "$cold2" "$clone" "$clone_file" <<'PY'
+import json, sys
+rec = json.load(open(sys.argv[1]))
+assert rec["state"] == "stopped", rec["state"]
+assert rec["pi_followed_sessions"] == [{"id": sys.argv[2], "file": sys.argv[3]}], rec.get("pi_followed_sessions")
+PY
+then
+  ok "A clone the session reports is recorded for token accounting when the session stops"
+else
+  bad "the reported clone was not recorded at stop"; cat "$work/stop2.log"
 fi
 
 (( fail == 0 )) || exit 1
