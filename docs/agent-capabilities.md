@@ -17,7 +17,7 @@ Read it with two terms in mind:
 
 For the authority levels themselves (`restricted`, `trusted`, `--full-access`)
 see the [security and threat model](security-model.md). For setup, see the guide
-for each runtime: [Claude Code](using-with-claude-code.md),
+for each runtime: [Claude Code](https://jome92.github.io/nogging/using-with-claude-code/),
 [Codex](using-with-codex.md), [Pi](using-with-pi.md) and
 [Antigravity](using-with-antigravity.md). To see the answers for one launch
 profile on your host, run:
