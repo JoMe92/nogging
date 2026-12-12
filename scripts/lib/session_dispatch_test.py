@@ -218,7 +218,7 @@ class NoPullRequest(unittest.TestCase):
         self.assertEqual(kinds([action]), ["done_no_pr"])
         self.assertEqual(action["item"]["reason"], "branch example committed, not pushed")
 
-    def test_missing_signal_without_gap_does_not_invent_done(self):
+    def test_a_done_signal_needs_no_pr_nudge(self):
         self.assertEqual(Pass().settled(lead(gaps=[], checks={"status": "no-pr"})), [])
 
     def test_an_unknown_pr_is_not_a_missing_pr(self):
