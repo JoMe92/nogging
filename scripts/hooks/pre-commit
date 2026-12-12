@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Staged paths without rename pairing (a rename out of openspec/ names both
-# sides) and without quoting (an unusual name still starts with openspec/).
-# A newline inside a name can only add a line, so the check fails closed.
-staged=$(git -c core.quotePath=false diff --cached --name-only --no-renames -z | tr '\0' '\n')
-grep -qE '^openspec(/|$)' <<<"$staged" || exit 0
+
+# Keep staged names as NUL-delimited records. Quoting or line splitting can
+# hide a name whose bytes include non-ASCII, quotes or newlines.
+has_openspec=false
+while IFS= read -r -d '' path; do
+  if [[ "$path" == openspec/* ]]; then
+    has_openspec=true
+    break
+  fi
+done < <(git -c core.quotePath=false diff --cached --name-only --no-renames -z)
+[[ "$has_openspec" == true ]] || exit 0
 
 top=$(git rev-parse --show-toplevel)
 nogg="$top/scripts/nogg"
@@ -17,6 +23,7 @@ if [[ "$writer" == planning || "$writer" == sync ]]; then
     exit 0
   fi
 fi
+
 # The one exception for an execution commit: the checkbox `nogg task-done`
 # generated, staged and recorded for this checkout. `task-tick-check` rechecks
 # the staged result against HEAD, the recorded tick and the tracker, and
