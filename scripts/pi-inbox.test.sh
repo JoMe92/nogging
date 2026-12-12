@@ -6,6 +6,8 @@
 #    reload behaviour, through scripts/pi-inbox.test.mjs with a fake `pi`.
 # 2. Small (Python, pure): the wait, withdraw and taken-without-acknowledgement
 #    decisions, scripts/lib/session_pi_inbox_test.py.
+# 3. Medium (temporary session store, stub tmux backend recording pane input, a
+#    fake extension answering the inbox): `session kickoff`, `send` and `nudge`.
 #
 # Offline: no real Pi, model, network, Dolt, bd, shared tmux or herdr server.
 # A Node step that cannot strip TypeScript types prints a SKIP line, and fails
@@ -50,6 +52,260 @@ if python3 "$root/scripts/lib/session_pi_inbox_test.py" >"$work/unit.out" 2>&1; 
   echo "ok   - Pi inbox decisions (session_pi_inbox_test.py)"
 else
   cat "$work/unit.out"; echo "FAIL - Pi inbox decisions"; fail=1
+fi
+
+# --- medium (Python): kickoff, send and nudge against a fake extension --------
+for name in $(compgen -e); do
+  case "$name" in TMUX|TMUX_TMPDIR|TMUX_STUB_DIR|TMUX_STATEFUL_STUB|HERDR_*) unset "$name" ;; esac
+done
+if python3 - "$root" "$work" <<'PY_MEDIUM'
+import io, json, os, re, subprocess, sys
+from contextlib import redirect_stderr, redirect_stdout
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+root, work = Path(sys.argv[1]), Path(sys.argv[2])
+m = SourceFileLoader("pi_inbox_medium", str(root / "scripts/nogg")).load_module()
+assert not m._is_legacy_mock(), "the real delivery path must run"
+failures = []
+def check(desc, cond, detail=""):
+    print(("ok   - " if cond else "FAIL - ") + desc + ("" if cond else f": {detail}"))
+    if not cond:
+        failures.append(desc)
+
+class Clock:
+    def __init__(self):
+        self.now, self.hooks = 0.0, []
+    def monotonic(self): return self.now
+    def time(self): return 1_800_000_000 + self.now
+    def sleep(self, seconds):
+        self.now += max(seconds, 0)
+        for hook in self.hooks:
+            hook(self.now)
+
+class Pane:
+    """The tmux pane: whatever is typed or keyed into it."""
+    def __init__(self): self.typed, self.keys = [], []
+
+def tmux_transport(pane):
+    names = {"Enter": "enter", "C-u": "ctrl+u", "BSpace": "backspace", "Escape": "escape", "C-c": "ctrl+c"}
+    buffers = {}
+    def tmux(*args, check=True, stdin=None):
+        ok = SimpleNamespace(returncode=0, stdout="", stderr="")
+        op = args[0]
+        if op == "list-sessions": return SimpleNamespace(returncode=0, stdout="w\n", stderr="")
+        if op in ("has-session", "delete-buffer"): return ok
+        if op == "capture-pane": return SimpleNamespace(returncode=0, stdout="pi\n", stderr="")
+        if op == "display-message": return SimpleNamespace(returncode=0, stdout="4242\n", stderr="")
+        if op == "load-buffer": buffers[args[2]] = stdin; return ok
+        if op == "paste-buffer": pane.typed.append(buffers.pop(args[args.index("-b") + 1])); return ok
+        if op == "send-keys": pane.keys.append(names.get(args[-1], args[-1])); return ok
+        raise AssertionError(args)
+    return tmux
+
+MESSAGE_RE = re.compile(r"^(\d+-[0-9a-f]+)\.msg\.json$")
+
+class FakeExtension:
+    """The lifecycle extension's side of the inbox, stepped by the fake clock:
+    `answer` takes and acknowledges, `never` takes nothing, `silent` takes and
+    never acknowledges. It notes any message that arrives before its marker."""
+    def __init__(self, inbox, mode="answer", ready_after=0.0, status="started", marker=None):
+        self.inbox, self.mode, self.ready_after, self.status = inbox, mode, ready_after, status
+        self.marker, self.ready, self.delivered, self.early = marker, False, [], []
+    def write(self, name, data):
+        path = self.inbox / name
+        path.write_text(json.dumps(data))
+        os.chmod(path, 0o600)
+    def ledger(self, msg_id, state):
+        path = self.inbox / "ledger.json"
+        entries = json.loads(path.read_text())["entries"] if path.exists() else []
+        entries = [e for e in entries if e["id"] != msg_id] + [{"id": msg_id, "state": state}]
+        self.write("ledger.json", {"version": 1, "entries": entries})
+    def ack(self, msg_id, status):
+        self.ledger(msg_id, status)
+        self.write(f"{msg_id}.ack.json", {"id": msg_id, "status": status})
+    def step(self, now):
+        if not self.ready and now >= self.ready_after:
+            self.write("ready.json", self.marker or marker_for())
+            self.ready = True
+        for name in sorted(os.listdir(self.inbox)):
+            found = MESSAGE_RE.match(name)
+            if not found:
+                continue
+            if not self.ready:
+                self.early.append(name)
+            if self.mode == "never":
+                continue
+            msg_id = found.group(1)
+            taken = self.inbox / f"{msg_id}.msg.taken"
+            os.rename(self.inbox / name, taken)
+            self.delivered.append(json.loads(taken.read_text())["text"])
+            self.ledger(msg_id, "taken")
+            if self.mode == "answer":
+                self.ack(msg_id, self.status)
+            taken.unlink()
+
+def marker_for(**change):
+    pid = os.getpid()
+    marker = {"protocol": 1, "pid": pid, "start_time": m.process_start(pid), "pid_ns": m.pid_namespace(),
+              "pi_session_id": "sid-1", "session_file": "/s/sid-1.jsonl",
+              "written_at": m.now().replace("+00:00", "Z")}
+    marker.update(change)
+    return marker
+
+class World:
+    count = 0
+    def __init__(self, pi_inbox=True, **extension):
+        World.count += 1
+        self.dir = work / f"world-{World.count}"
+        self.clock, self.pane = Clock(), Pane()
+        self.cfg = {**m.CFG, "session_state_dir": str(self.dir / "sessions")}
+        self.log = self.dir / "w.log"
+        rec = {"name": "w", "agent": "pi", "role": "lead", "bead_id": "SPEC-test", "state": "running",
+               "started_at": m.now(), "working_dir": str(self.dir), "backend": "tmux",
+               "backend_ref": {"name": "w", "socket": "nogg-pi-inbox-unused"},
+               "session_pid": 4242, "session_pid_start": "1", "session_pid_ns": "pid:[0]",
+               "log_path": str(self.log), "pi_session_id": "sid-1"}
+        if pi_inbox:
+            rec["pi_inbox"] = 1
+        self.path = self.dir / "sessions" / "w.json"
+        with patch.object(m, "CFG", self.cfg):
+            m.write_session(m.sessions_dir() / "w.json", rec)
+        self.log.write_text("")
+        self.inbox = m.pi_inbox_module().ensure_inbox(self.dir / "sessions" / "w.pi-inbox")
+        self.ext = FakeExtension(self.inbox, **extension) if extension.get("mode") else None
+        if self.ext:
+            self.clock.hooks.append(self.ext.step)
+            if self.ext.ready_after <= 0:
+                self.ext.step(0)   # ready before the command runs
+    def record(self): return json.loads(self.path.read_text())
+    def run(self, fn, *args, **kwargs):
+        clock = SimpleNamespace(monotonic=self.clock.monotonic, sleep=self.clock.sleep, time=self.clock.time)
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(m, "CFG", self.cfg), patch.object(m, "time", clock), \
+             patch.object(m, "bead_change", return_value="pi-harness-parity"), \
+             patch.object(m, "tmux", tmux_transport(self.pane)), redirect_stdout(out), redirect_stderr(err):
+            try:
+                result = ("ok", fn("w", *args, **kwargs))
+            except RuntimeError as exc:
+                result = ("error", str(exc))
+        return result, out.getvalue(), err.getvalue()
+    def messages_left(self): return [n for n in os.listdir(self.inbox) if MESSAGE_RE.match(n)]
+    def untouched_pane(self): return self.pane.typed == [] and self.pane.keys == []
+
+KICKOFF = m._compose_kickoff_message("SPEC-test", "pi-harness-parity")
+SECRET = "the operator instruction text"
+
+def no_text_leaked(world, *outputs, text=SECRET):
+    stored = world.path.read_text() + world.log.read_text()
+    return text not in stored and all(text not in o for o in outputs if o)
+
+# A kickoff to a Pi session is verified.
+w = World(mode="answer")
+(r, out, err) = w.run(m.session_kickoff)
+kd = w.record().get("kickoff_delivery") or {}
+check("A kickoff to a Pi session is verified", r == ("ok", "delivered") and w.ext.delivered == [KICKOFF], (r, err))
+check("kickoff reports delivered (started)", "sent to w: delivered (started)" in out, out)
+check("kickoff records the acknowledgement, never the text",
+      kd.get("status") == "submitted" and kd.get("pi_ack") == "started" and kd.get("pi_message_id")
+      and KICKOFF not in w.path.read_text(), kd)
+check("kickoff types nothing into the pane", w.untouched_pane(), (w.pane.typed, w.pane.keys))
+(r, out, err) = w.run(m.session_kickoff)
+check("a confirmed kickoff is not sent again", r == ("ok", "noop") and len(w.ext.delivered) == 1, (r, w.ext.delivered))
+
+# Kickoff waits for readiness.
+w = World(mode="answer", ready_after=6.0)
+(r, out, err) = w.run(m.session_kickoff)
+check("kickoff waits for readiness", r == ("ok", "delivered") and w.clock.now >= 6.0 and w.ext.early == [],
+      (r, w.clock.now, w.ext.early, err))
+check("kickoff records the marker as its readiness source", w.record().get("input_ready_source") == "pi-marker",
+      w.record().get("input_ready_source"))
+
+# An untaken message is withdrawn.
+w = World(mode="never")
+(r, out, err) = w.run(m.session_send, SECRET)
+check("An untaken message is withdrawn", r[0] == "error" and "unverified" in r[1] and "withdrawn" in r[1]
+      and w.messages_left() == [] and w.untouched_pane(), (r, w.messages_left()))
+check("message text never reaches the record, the log or the report", no_text_leaked(w, out, err, r[1]))
+w2 = World(mode="never")
+(r, out, err) = w2.run(m.session_kickoff)
+check("a withdrawn kickoff leaves no delivery record", r[0] == "error" and "kickoff_delivery" not in w2.record(),
+      (r, w2.record().get("kickoff_delivery")))
+w2.ext.mode = "answer"
+(r, out, err) = w2.run(m.session_kickoff)
+check("the next kickoff after a withdrawal is sent fresh", r == ("ok", "delivered") and w2.ext.delivered == [KICKOFF], r)
+
+# A message is never delivered twice.
+w = World(mode="silent")
+(r, out, err) = w.run(m.session_send, SECRET)
+check("A message is never delivered twice", r[0] == "error" and "taken, no acknowledgement" in r[1]
+      and w.ext.delivered == [SECRET] and w.messages_left() == [] and w.untouched_pane(), (r, w.ext.delivered))
+check("a taken message's text is not reported", no_text_leaked(w, out, err, r[1]))
+taken_id = re.search(r"message (\d+-[0-9a-f]+)", r[1]).group(1)
+# After a restart the extension reports it unknown; the next delivery names it.
+w.ext.ack(taken_id, "unknown")
+w.ext.mode = "answer"
+(r, out, err) = w.run(m.session_send, "next instruction")
+check("the next delivery report names the earlier message delivery unknown",
+      r[0] == "ok" and f"earlier message {taken_id}: delivery unknown" in err and w.ext.delivered == [SECRET, "next instruction"],
+      (r, err))
+
+# A recheck uses the acknowledgement.
+w = World(mode="silent")
+(r, out, err) = w.run(m.session_kickoff)
+kd = w.record().get("kickoff_delivery") or {}
+check("an unacknowledged kickoff stays unverified", r[0] == "error" and kd.get("status") == "unverified"
+      and kd.get("pi_message_id"), (r, kd))
+w.ext.ack(kd["pi_message_id"], "started")
+(r, out, err) = w.run(m.session_kickoff)
+check("a recheck uses the acknowledgement", r == ("ok", "delivered") and "kickoff delivery confirmed" in out
+      and w.ext.delivered == [KICKOFF] and w.record()["kickoff_delivery"]["status"] == "submitted"
+      and w.untouched_pane(), (r, out, w.ext.delivered))
+
+# A queued message says so; nudge --message goes through the inbox.
+w = World(mode="answer", status="queued")
+(r, out, err) = w.run(m.session_nudge, "keep going")
+check("A queued message says so (nudge --message)", r[0] == "ok" and "nudged w: delivered (queued)" in out
+      and "aborted" in out and w.untouched_pane(), (r, out))
+(r, out, err) = w.run(m.session_nudge)
+check("a bare Pi nudge still refuses", r[0] == "ok" and "nothing to nudge" in out and len(w.ext.delivered) == 1, (r, out))
+
+# An older Pi payload keeps the pane path.
+w = World(pi_inbox=False)
+(r, out, err) = w.run(m.session_send, "typed as before")
+check("An older Pi payload keeps the pane path", r[0] == "ok" and w.pane.typed == ["typed as before"]
+      and w.pane.keys == ["enter"] and "sent to w (unverified)" in out, (r, out, w.pane.typed))
+w = World(pi_inbox=False)
+(r, out, err) = w.run(m.session_kickoff)
+check("an older Pi payload's kickoff keeps the pane path", r == ("ok", "delivered") and w.pane.typed == [KICKOFF]
+      and w.clock.now < 1, (r, w.pane.typed))
+
+# A stale readiness marker is not trusted.
+dead = subprocess.Popen(["true"]); dead.wait()
+stale = {"its process is gone": marker_for(pid=dead.pid),
+         "start time differs": marker_for(start_time="1"),
+         "another Pi session": marker_for(pi_session_id="sid-2"),
+         "predates": marker_for(written_at="2000-01-01T00:00:00.000Z")}
+for words, marker in stale.items():
+    w = World(mode="answer", marker=marker)
+    (r, out, err) = w.run(m.session_send, "after a crash")
+    check(f"A stale readiness marker is not trusted ({words})",
+          r[0] == "ok" and "stale" in err and words in err and w.ext.delivered == []
+          and w.pane.typed == ["after a crash"], (r, err, w.ext.delivered))
+w = World(mode="answer", marker=marker_for(pid=dead.pid))
+(r, out, err) = w.run(m.session_kickoff)
+check("kickoff never uses a stale marker or the pane", r[0] == "error" and "not ready for input" in r[1]
+      and "stale" in r[1] and w.untouched_pane() and w.messages_left() == [], (r, w.pane.typed))
+
+sys.exit(1 if failures else 0)
+PY_MEDIUM
+then
+  echo "ok   - Pi inbox delivery (medium)"
+else
+  echo "FAIL - Pi inbox delivery (medium)"; fail=1
 fi
 
 [[ $fail -eq 0 ]] && echo "all pi-inbox checks passed"
