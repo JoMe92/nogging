@@ -281,3 +281,77 @@ test('the consent answer is in the conversation contract', () => {
     assert.deepEqual(Object.keys(example.preview).sort(), [...def.properties.preview.required].sort());
   }
 });
+
+// --- the panel on the fake document ---------------------------------------------------------------
+
+const tick = () => new Promise((r) => setTimeout(r, 20));
+
+test('the panel offers both clients, explains an unavailable one and forks into another only after the preview', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { mountChat, controlsNodes } = await import('../web/views/planner-chat-panel.js');
+  const fire = (node, kind, event = {}) => node.listeners[kind].forEach((fn) => fn({ preventDefault() {}, target: node, ...event }));
+  const button = (root, label) => find(root, (n) => n.tag === 'button' && textOf(n).startsWith(label));
+
+  // Claude signed out: its reason is shown and Pi stays the chosen, usable client.
+  const off = document.createElement('div');
+  off.append(...controlsNodes({ caps: capsWith(claudeClient(false)), choice: { runtime: 'claude' } }, {}));
+  assert.match(textOf(off), /Claude Code is not available here/);
+  assert.match(textOf(off), /not signed in/);
+  assert.equal(find(off, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'model'), null);
+
+  const forks = [];
+  const opened = [];
+  const recorded = { reset: true, more_before: false,
+    chat: { chat: 'd'.repeat(32), revision: 3, cursor: 2, turns: 2, runtime: 'pi', provider: PI.provider, model: PI.model, thinking: 'high', active: null, unresolved: null },
+    turns: [
+      { seq: 1, request: 'req-00000001', author: 'owner', status: 'completed', text: 'Plan the import', model: null, tools: [], usage: null, code: null, changed: 1 },
+      { seq: 2, request: 'req-00000001', author: 'planner', status: 'completed', text: 'Three steps.', model: { provider: PI.provider, model: PI.model, thinking: 'high' }, tools: [], usage: null, code: null, changed: 2 },
+    ] };
+  const preview = { from: { runtime: 'pi', provider: PI.provider, model: PI.model }, to: { runtime: 'claude', provider: CLAUDE.provider, model: CLAUDE.model },
+    transfer: { turns: 2, bytes: 40 }, charges: CHARGES, notes: ['The source chat stays as it is.'], consent: 'e'.repeat(32) };
+  const sent = [];
+  const api = {
+    chat: async () => ({ ok: true, body: capsWith(claudeClient()) }),
+    conversation: async () => ({ ok: true, body: recorded }),
+    turn: async (id, fields) => { sent.push(fields); return { ok: true }; },
+    fork: async (id, seq, revision, requestId, extra) => {
+      forks.push({ seq, revision, requestId, ...extra });
+      return extra?.consent === preview.consent ? { ok: true, body: { draft: { id: 'f'.repeat(32) } } }
+        : { ok: false, status: 409, code: 'consent_required', body: { preview }, text: 'confirm' };
+    },
+  };
+  const host = document.createElement('div');
+  const chat = mountChat(host, { api, draftId: 'd'.repeat(32), storage: null, onForked: (id) => opened.push(id) });
+  await tick();
+  const client = find(host, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'client');
+  assert.deepEqual(findAll(client, (n) => n.tag === 'option').map(textOf), ['Pi', 'Claude Code']);
+  const chosen = (select) => findAll(select, (n) => n.tag === 'option' && n.hasAttribute('selected')).map((n) => n.attrs.value);
+  assert.deepEqual(chosen(client), ['pi'], 'the chat opens with the client it started with');
+
+  client.value = 'claude';
+  fire(client, 'change');
+  assert.match(textOf(host), /Charges: Counts toward the usage limits/);
+  assert.match(textOf(host), /Not offered: never/);
+  assert.match(textOf(host), /This chat continues with Pi glm-5\.3/);
+  // Sending would switch clients silently: it is refused in the panel and nothing is sent.
+  const textarea = find(host, (n) => n.tag === 'textarea');
+  textarea.value = 'Go on';
+  fire(find(host, (n) => n.tag === 'form'), 'submit');
+  await tick();
+  assert.deepEqual(sent, []);
+
+  fire(button(host, 'Fork into Claude Code'), 'click');
+  await tick();
+  assert.deepEqual(forks[0].client, { runtime: 'claude', provider: CLAUDE.provider, model: CLAUDE.model });
+  assert.equal(forks[0].consent, undefined);
+  assert.match(textOf(host), /Fork this chat into Claude Code claude-opus-5-5\?/);
+  assert.match(textOf(host), /2 earlier turns \(40 bytes\)/);
+  assert.deepEqual(opened, [], 'nothing is forked before the owner confirms');
+
+  fire(button(host, 'Fork and continue there'), 'click');
+  await tick();
+  assert.equal(forks[1].consent, preview.consent);
+  assert.equal(forks[1].requestId, forks[0].requestId, 'the confirmation is the same fork request');
+  assert.deepEqual(opened, ['f'.repeat(32)]);
+  chat.leave();
+});

@@ -441,7 +441,7 @@ test('the panel: Enter sends, Shift+Enter and an IME do not, answers are text, S
   const textarea = find(host, (n) => n.tag === 'textarea');
   textarea.value = 'Plan alerts';
   textarea.listeners.keydown.forEach((fn) => fn({ key: 'Enter', preventDefault() {} }));
-  assert.deepEqual(calls[0], { request: calls[0].request, message: 'Plan alerts', provider: 'zai', model: 'glm-5.3', thinking: 'high' });
+  assert.deepEqual(calls[0], { request: calls[0].request, message: 'Plan alerts', provider: 'zai', model: 'glm-5.3', thinking: 'high', runtime: 'pi' });
   emit({ event: 'started', model: { provider: 'zai', id: 'glm-5.3', name: 'GLM' }, thinking: 'high' });
   emit({ event: 'tool', name: 'project_read', state: 'running' });
   emit({ event: 'delta', text: '<img src=x onerror=alert(1)>' });
