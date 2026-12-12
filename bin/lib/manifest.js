@@ -73,6 +73,7 @@ module.exports = {
     'scripts/lib/testing_nightly.py',
     'scripts/lib/testing_report.py',
     'scripts/lib/testing_runs.py',
+    'scripts/lib/testing_state.py',
     'scripts/lib/testing_slots.py',
     'scripts/lib/testing_stages.py',
     'scripts/lib/testing_tasks.py',

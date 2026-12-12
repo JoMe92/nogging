@@ -14715,6 +14715,19 @@ def testing_modules():
     sys.dont_write_bytecode = True
     import testing_runs, testing_slots, testing_stages
     return testing_stages, testing_runs, testing_slots
+def testing_state_module():
+    """scripts/lib/testing_state.py: the worktree state a run tested (agent-work-context Decision 6)."""
+    testing_modules()
+    import testing_state
+    return testing_state
+def test_state_bound():
+    """The fingerprint's bound: 2 s, or less where NOGG_TEST_STATE_SECONDS says so (a test's hook
+    for the timeout); it is never raised past the 2 s the run record promises."""
+    bound = testing_state_module().STATE_BOUND_SECONDS
+    try:
+        return min(bound, max(0.0, float(os.environ.get("NOGG_TEST_STATE_SECONDS", bound))))
+    except ValueError:
+        return bound
 def testing_report_module():
     """scripts/lib/testing_report.py: aggregation, the trend rule, the budget messages."""
     testing_modules()
@@ -14989,7 +15002,8 @@ def test_stage(args):
         refusal = str(exc)
     identity = dict(session=session, role=role, bead=test_bead(args.bead, rec, settings, runs),
                     branch=(test_git("branch", "--show-current") or "").strip() or None,
-                    head=(test_git("rev-parse", "HEAD") or "").strip() or None)
+                    head=(test_git("rev-parse", "HEAD") or "").strip() or None,
+                    state=testing_state_module().fingerprint(ROOT, test_state_bound()))
     if stage in ("commit", "bead") and identity["bead"] and ceremony_mode() != "always-full":
         finding = fast_lane_stage_finding(identity["bead"])
         if finding:
