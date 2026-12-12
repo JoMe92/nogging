@@ -20,7 +20,7 @@
 import { lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { OPAQUE_ID } from './store.js';
-import { createConversations } from './conversation.js';
+import { REPLAY_INDENT, createConversations } from './conversation.js';
 import { turnsFor } from './chat-route.js';
 
 export const SWEEP_EVERY_MS = 60 * 60_000;
@@ -104,6 +104,7 @@ export function withContext(message, replay, maxBytes) {
     const sent = `${head}${lines.join('\n')}${tail}${message}`;
     if (Buffer.byteLength(sent, 'utf8') <= maxBytes) return sent;
     lines.shift();
+    while (lines[0]?.startsWith(REPLAY_INDENT)) lines.shift(); // whole turns go, never half of one
   }
   return message;
 }

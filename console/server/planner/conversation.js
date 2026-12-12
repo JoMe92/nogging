@@ -40,6 +40,10 @@ export const LOCK_WAIT_MS = 500;
 export const ORPHAN_TEMP_MS = 60 * 60_000;
 export const TOMBSTONE_KEEP_MS = 90 * 24 * 60 * 60_000;
 export const RETENTION_DAYS_MAX = 3650;
+/** An export holds at most this much turn text; the rest is left out and `truncated` says so. */
+export const EXPORT_MAX_BYTES = 8 * 1024 * 1024;
+/** Continuation lines of a replayed turn are indented by this, so none reads as a turn of its own. */
+export const REPLAY_INDENT = '    ';
 export const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** The statuses a reply ends in; `unknown` and `abandoned` are the two an interruption leads to. */
 export const FINAL = Object.freeze(['completed', 'cancelled', 'failed', 'refused', 'abandoned']);
@@ -90,7 +94,7 @@ const alive = (pid) => {
  *          live?: (chat: string, request: string) => boolean}} deps
  *   `live` says whether this Console still runs a turn; a recorded one it does not run is unknown.
  */
-export function createConversations(state, { drafts, now = Date.now, live = () => false }) {
+export function createConversations(state, { drafts, now = Date.now, live = () => false, exportMaxBytes = EXPORT_MAX_BYTES }) {
   const iso = () => new Date(now()).toISOString();
   const chatPath = (owner, chat, ...rest) => state.path('owners', owner, 'chats', chat, ...rest);
   const tombPath = (owner, chat) => state.path('owners', owner, 'tombstones', `${chat}.json`);
@@ -225,7 +229,8 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
     for (let seq = through; seq >= 1; seq -= 1) {
       const turn = readTurn(owner, chat, seq);
       if (!turn || !['completed', 'cancelled'].includes(turn.status) || !turn.text) continue;
-      const line = `[${turn.author === 'owner' ? 'Owner' : 'Planner'}] ${turn.text}`;
+      // Every line after the first is indented: a reply that writes "\n[Owner] …" stays the reply.
+      const line = `[${turn.author === 'owner' ? 'Owner' : 'Planner'}] ${turn.text.replace(/\r\n?|\n/g, `\n${REPLAY_INDENT}`)}`;
       const size = Buffer.byteLength(line, 'utf8') + 1;
       if (bytes + size > CONTEXT_BYTES) break;
       lines.unshift(line);
@@ -244,7 +249,8 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
 
   function previewOf(owner, chat) {
     const draft = check(owner, chat);
-    const head = readHead(owner, chat);
+    // A reply left running by a crash must not block a deletion: it is reconciled first.
+    const head = reconcile(owner, chat, readHead(owner, chat));
     const files = namesIn(chatPath(owner, chat, 'attachments')).length;
     const facts = {
       draft: chat, title: draft.title, turns: head.seq, attachments: files, provider_session: head.runtime,
@@ -286,6 +292,8 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         const floor = head.changes.length ? head.changes[0][0] - 1 : head.cursor;
         if (!Number.isInteger(cursor) || cursor < floor || cursor > head.cursor) return { reset: true, ...snapshotOf(owner, chat, head) };
         const seqs = [...new Set(head.changes.filter(([at]) => at > cursor).map(([, seq]) => seq))].sort((a, b) => a - b);
+        // A catch-up is bounded like the snapshot: past SNAPSHOT_TURNS changed turns it is one.
+        if (seqs.length > SNAPSHOT_TURNS) return { reset: true, ...snapshotOf(owner, chat, head) };
         return { reset: false, chat: headView(head), turns: seqs.map((seq) => readTurn(owner, chat, seq)).filter(Boolean).map(turnView) };
       });
     },
@@ -410,13 +418,18 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
       return withLock(owner, chat, () => {
         const head = readHead(owner, chat);
         const turns = [];
+        let bytes = 0;
+        let truncated = false;
         for (let seq = 1; seq <= head.seq; seq += 1) {
           const turn = readTurn(owner, chat, seq);
-          if (turn) turns.push({ seq, author: turn.author, status: turn.status, text: turn.text, model: turn.model ?? null, usage: turn.usage ?? null, created_at: turn.created_at });
+          if (!turn) continue;
+          bytes += Buffer.byteLength(turn.text ?? '', 'utf8');
+          if (bytes > exportMaxBytes) { truncated = true; break; }
+          turns.push({ seq, author: turn.author, status: turn.status, text: turn.text, model: turn.model ?? null, usage: turn.usage ?? null, created_at: turn.created_at });
         }
         return {
           format: 'nogging-planner-chat', version: 1, exported_at: iso(), title: draft.title, created_at: draft.created_at,
-          provider: head.provider, model: head.model, forked_from: head.forked_from ? { seq: head.forked_from.seq } : null, turns,
+          provider: head.provider, model: head.model, forked_from: head.forked_from ? { seq: head.forked_from.seq } : null, turns, truncated,
         };
       });
     },
@@ -462,7 +475,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         for (const draft of drafts.list(owner, { archived: true }).drafts) {
           if (now() - Date.parse(draft.updated_at) < days * 86_400_000) continue;
           try {
-            withLock(owner, draft.id, () => { if (!readHead(owner, draft.id).active) { remove(owner, draft.id, 'retention'); removed.expired.push(draft.id); } });
+            withLock(owner, draft.id, () => { if (!reconcile(owner, draft.id, readHead(owner, draft.id)).active) { remove(owner, draft.id, 'retention'); removed.expired.push(draft.id); } });
           } catch (error) { if (!(error instanceof ConversationRefused)) throw error; }
         }
       }
