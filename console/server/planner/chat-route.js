@@ -44,9 +44,10 @@ export async function chatCapabilities(deps) {
  * before the stream starts is a JSON error answer from `refuse`. With a `ledger`
  * (conversation-route.js turnLedger, TASK-NCW-009) the message is recorded first: a request id
  * recorded already answers `200 {"repeat": true, "chat", "turns"}` as JSON and starts nothing,
- * and every event is recorded as it streams.
+ * and every event is recorded as it streams. `deviceActive` is asked on every heartbeat: a device
+ * revoked meanwhile ends the stream and cancels the turn.
  */
-export async function streamTurn(ctx, { owner, chat, body, refuse, ledger = null }) {
+export async function streamTurn(ctx, { owner, chat, body, refuse, ledger = null, deviceActive = () => true }) {
   let caps;
   try {
     caps = await chatCapabilities(ctx.deps);
@@ -132,7 +133,9 @@ export async function streamTurn(ctx, { owner, chat, body, refuse, ledger = null
       }
     });
     timer = setInterval(() => {
-      if (!ctx.checkSession().ok) {
+      let stillIn = false;
+      try { stillIn = ctx.checkSession().ok && deviceActive() === true; } catch { /* fail closed */ }
+      if (!stillIn) {
         detach();
         end();
         return;

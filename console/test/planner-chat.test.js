@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLANNER_VERBS, createNoggClient } from '../server/nogg-client.js';
-import { ALLOWED_FIELDS, ChatRefused, MESSAGE_MAX_BYTES, browserEvent, createChatTurns, turnFields } from '../server/planner/chat.js';
+import { ALLOWED_FIELDS, ChatRefused, MAX_TURNS_TOTAL, MESSAGE_MAX_BYTES, browserEvent, createChatTurns, turnFields } from '../server/planner/chat.js';
 import {
   MESSAGE_MAX_BYTES as BROWSER_MAX_BYTES, announce, canRetry, createLineSplitter, interrupted, messageBytes, newTurn, quotaText,
   reduceTurn, requestId,
@@ -254,6 +254,25 @@ test('an owner runs at most two turns at once', () => {
   assert.equal(turns.running, 3);
 });
 
+test('the server-wide cap counts turns across owners and a refusal starts nothing', () => {
+  const started = [];
+  const nogg = { plannerTurn: () => { started.push(1); return { cancel() {}, stop() {} }; } };
+  const state = mkdtempSync(join(tmpdir(), 'nogg-planner-chat-'));
+  dirs.push(state);
+  assert.equal(MAX_TURNS_TOTAL, 6, 'the default is two owners at their per-owner cap and then some');
+  const turns = createChatTurns({ nogg, stateDir: state, maxTotal: 3 });
+  const fields = { request: 'req-0001', message: 'm', provider: 'zai', model: 'glm-5.3', thinking: 'low' };
+  const go = (owner, chat) => turns.start({ owner, chat: chat.repeat(32), fields, sessionHash: 'h' }, { onEvent() {}, onEnd() {} });
+  go('o1', 'a'); go('o1', 'b'); go('o2', 'c');
+  const grantsBefore = readdirSync(join(state, 'grants')).length;
+  assert.throws(() => go('o3', 'd'), { code: 'planner_busy', status: 429 });
+  assert.throws(() => turns.check('o3', 'd'.repeat(32)), { code: 'planner_busy' });
+  assert.equal(started.length, 3, 'nothing started');
+  assert.equal(readdirSync(join(state, 'grants')).length, grantsBefore, 'no grant was written');
+  assert.equal(turns.running, 3, 'earlier turns keep running');
+  assert.throws(() => go('o1', 'e'), { code: 'too_many_turns' }, 'the per-owner cap still answers first');
+});
+
 // --- medium: the routes on a real server, with a fake turn runner in place of nogg ---
 
 const SECRET = Buffer.alloc(32, 9);
@@ -275,7 +294,7 @@ function fakeNogg(caps = CAPS) {
   };
 }
 
-async function chatServer(nogg) {
+async function chatServer(nogg, extraDeps = () => ({})) {
   const root = mkdtempSync(join(tmpdir(), 'nogg-planner-chat-root-'));
   dirs.push(root);
   const stateDir = join(root, '.nogging', 'state', 'console');
@@ -290,7 +309,7 @@ async function chatServer(nogg) {
   const sessionCheck = { check: () => ({ ok: true, session: { id: 'session-1' } }) };
   const server = createConsoleServer({
     address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute],
-    deps: { stateDir, root, secrets: { current: () => SECRET }, nogg, streamHeartbeatMs: 50 },
+    deps: { stateDir, root, secrets: { current: () => SECRET }, nogg, streamHeartbeatMs: 50, ...extraDeps(stateDir) },
   });
   const { port } = await server.listen();
   after(() => server.close());
@@ -301,7 +320,7 @@ async function chatServer(nogg) {
     headers: { ...(cookie ? { cookie } : {}), ...(method === 'POST' ? { origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, 'session-1') } : {}) },
     body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
   });
-  return { call, draft, foreign, theirs: cookieOf(theirs) };
+  return { call, draft, foreign, theirs: cookieOf(theirs), owners, mine };
 }
 
 const lines = (text) => text.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
@@ -361,6 +380,26 @@ test('routes: cancel stops the owner\'s turn, and a closed stream cancels it too
   abort.abort();
   for (let i = 0; i < 50 && !nogg.turns[1].cancelled; i += 1) await tick();
   assert.equal(nogg.turns[1].cancelled, 1, 'the browser went away: the turn is cancelled');
+});
+
+test('routes: a third owner is refused at the server-wide cap, and a revoked device ends its stream', async () => {
+  const nogg = fakeNogg();
+  const { call, draft, foreign, theirs, owners, mine } = await chatServer(nogg,
+    (stateDir) => ({ plannerTurns: createChatTurns({ nogg, stateDir, maxTotal: 1 }) }));
+  const first = call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: TURN });
+  while (!nogg.turns.length) await tick();
+  const busy = await call('POST', `/api/v1/planner/drafts/${foreign.id}/turn`, { body: { ...TURN, request: 'req-00000009' }, cookie: theirs });
+  assert.equal(busy.status, 429);
+  assert.equal((await busy.json()).error.code, 'planner_busy');
+  assert.equal(nogg.turns.length, 1, 'the refused turn started nothing');
+  assert.equal(nogg.turns[0].cancelled, 0, 'the earlier owner\'s turn keeps running');
+
+  // The owner revokes the device that streams: the next heartbeat ends the stream and the turn.
+  owners.revoke({ owner: mine.owner, device: mine.device }, mine.device);
+  for (let i = 0; i < 50 && !nogg.turns[0].cancelled; i += 1) await tick();
+  assert.equal(nogg.turns[0].cancelled, 1, 'the revoked device\'s turn was cancelled');
+  const events = lines(await (await first).text());
+  assert.equal(events.at(-1).event, 'done', 'the stream ended');
 });
 
 test('routes: an unavailable chat and an oversized body are refused before nogg runs', async () => {
