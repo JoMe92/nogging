@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import math
 import os
+import platform
 import re
 import uuid
 import xml.etree.ElementTree as ET
@@ -35,6 +37,10 @@ MAX_REASON = 500
 STATUSES = ("passed", "failed", "skipped", "refused")
 BEAD_TOKEN_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9]*-[A-Za-z0-9.]+)\]")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+HOST_FILE = "host-id"
+HOST_RE = re.compile(r"^[0-9a-f]{16}$")
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 TEXT_FIELDS = ("id", "at", "stage", "trigger", "bead", "session", "role", "branch", "head")
 COUNT_FIELDS = ("tests", "failed_tests", "skipped_tests")
 NUMBER_FIELDS = ("seconds", "wait_seconds", "budget_seconds")
@@ -160,9 +166,78 @@ def new_id():
     return uuid.uuid4().hex
 
 
+def host_state_dir(env=None):
+    """The per-user, per-host directory of the opaque host discriminator."""
+    env = os.environ if env is None else env
+    base = env.get("XDG_STATE_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".local", "state")
+    return Path(base) / "nogging"
+
+
+def host_id(directory=None):
+    """An opaque discriminator of this host: 16 random hex digits kept in a
+    host-local file, made on first use. It is derived from nothing (no name,
+    address or machine id), so a record names no host. None when it cannot be
+    read or written: the run's provenance is then incomplete."""
+    path = Path(directory or host_state_dir()) / HOST_FILE
+    try:
+        value = path.read_text(encoding="ascii").strip()
+        if HOST_RE.fullmatch(value):
+            return value
+    except (OSError, ValueError):
+        pass
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = uuid.uuid4().hex[:16]
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            _write_all(fd, (value + "\n").encode())
+        finally:
+            os.close(fd)
+        return value
+    except OSError:
+        return None
+
+
+def config_digest(commands, settings=None):
+    """SHA-256 over the comparable, non-secret test configuration: the stage's
+    command strings, the named settings and the interpreter and platform. Only
+    the digest is stored, never a command, so a secret in one stays out."""
+    data = {"commands": list(commands), "settings": settings or {},
+            "python": platform.python_version_tuple()[:2], "system": platform.system(),
+            "machine": platform.machine()}
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def provenance(*, state, host, config):
+    """The comparison facts of a run: host discriminator, commit, clean tree and
+    configuration digest. A fact that is not known is None."""
+    known = testing_state.known(state)
+    return {"host": host if isinstance(host, str) and HOST_RE.fullmatch(host) else None,
+            "commit": state["head"] if known else None,
+            "clean": (state["diff"] == EMPTY_SHA256 and state["untracked"] == EMPTY_SHA256) if known else None,
+            "config": config if isinstance(config, str) and DIGEST_RE.fullmatch(config) else None}
+
+
+def valid_provenance(value):
+    """A clean copy of a record's `provenance`, or None for a missing or
+    malformed one; a record without it (written before #399) is historical."""
+    if not isinstance(value, dict):
+        return None
+    host, commit, clean, config = (value.get(k) for k in ("host", "commit", "clean", "config"))
+    if host is not None and not (isinstance(host, str) and HOST_RE.fullmatch(host)):
+        return None
+    if commit is not None and not (isinstance(commit, str) and testing_state.HEX.fullmatch(commit)):
+        return None
+    if clean is not None and type(clean) is not bool:
+        return None
+    if config is not None and not (isinstance(config, str) and DIGEST_RE.fullmatch(config)):
+        return None
+    return {"host": host, "commit": commit, "clean": clean, "config": config}
+
+
 def build_record(*, stage, trigger, status, exit_code, seconds=0.0, wait_seconds=0.0, budget_seconds=None,
                  over_budget=False, reason=None, bead=None, session=None, role=None, branch=None, head=None,
-                 detail=None, at=None, run_id=None, state=testing_state.UNKNOWN):
+                 detail=None, at=None, run_id=None, state=testing_state.UNKNOWN, provenance=None):
     """One schema-1 record. There is deliberately no `command` argument."""
     detail = detail or _empty_detail()
     return {
@@ -189,6 +264,7 @@ def build_record(*, stage, trigger, status, exit_code, seconds=0.0, wait_seconds
         "slowest": detail.get("slowest") or [],
         "failed_names": detail.get("failed_names") or [],
         "state": testing_state.valid_state(state),
+        "provenance": valid_provenance(provenance),
     }
 
 
@@ -269,6 +345,7 @@ def valid_record(value):
     record["failed_names"] = [clean_text(name) or "unnamed" for name in names[:FAILED_NAMES_KEPT]]
     record["slowest"] = _valid_slowest(value.get("slowest", []))
     record["state"] = testing_state.valid_state(value.get("state"))
+    record["provenance"] = valid_provenance(value.get("provenance"))
     return record if record["slowest"] is not None else None
 
 

@@ -141,7 +141,7 @@ class Records(Base):
         self.assertEqual(set(line), {
             "schema", "id", "at", "stage", "trigger", "reason", "status", "exit", "seconds", "wait_seconds",
             "budget_seconds", "over_budget", "bead", "session", "role", "branch", "head", "tests", "failed_tests",
-            "skipped_tests", "slowest", "failed_names", "state"})
+            "skipped_tests", "slowest", "failed_names", "state", "provenance"})
         self.assertEqual((line["schema"], line["seconds"], line["tests"]), (1, 1.235, 3))
 
     def test_a_reason_is_one_bounded_line(self):
@@ -236,6 +236,59 @@ class Logs(Base):
         (self.dir / "other.txt").write_text("x")
         r.prune_logs(self.dir, 2)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["3.log", "4.log", "other.txt"])
+
+
+HEAD = "a" * 40
+CLEAN = {"head": HEAD, "diff": r.EMPTY_SHA256, "untracked": r.EMPTY_SHA256}
+
+
+class Provenance(Base):
+    def test_a_clean_known_state(self):
+        facts = r.provenance(state=CLEAN, host="0123456789abcdef", config="c" * 64)
+        self.assertEqual(facts, {"host": "0123456789abcdef", "commit": HEAD, "clean": True, "config": "c" * 64})
+
+    def test_a_dirty_state_is_not_clean(self):
+        state = dict(CLEAN, diff="d" * 64)
+        self.assertIs(r.provenance(state=state, host=None, config=None)["clean"], False)
+
+    def test_an_unknown_state_leaves_facts_unknown(self):
+        facts = r.provenance(state="unknown", host="nothex", config="short")
+        self.assertEqual(facts, {"host": None, "commit": None, "clean": None, "config": None})
+
+    def test_host_id_is_opaque_stable_and_private(self):
+        first = r.host_id(self.dir)
+        self.assertRegex(first, r"^[0-9a-f]{16}$")
+        self.assertEqual(r.host_id(self.dir), first)
+        self.assertEqual(os.stat(self.dir / r.HOST_FILE).st_mode & 0o777, 0o600)
+
+    def test_a_corrupt_host_file_is_replaced(self):
+        (self.dir / r.HOST_FILE).write_text("my-laptop.example\n")
+        self.assertRegex(r.host_id(self.dir), r"^[0-9a-f]{16}$")
+
+    def test_an_unwritable_host_dir_is_unknown(self):
+        blocker = self.dir / "file"
+        blocker.write_text("")
+        self.assertIsNone(r.host_id(blocker / "sub"))
+
+    def test_config_digest_hides_commands_and_tracks_them(self):
+        one = r.config_digest(["make test TOKEN=secret"])
+        self.assertRegex(one, r"^[0-9a-f]{64}$")
+        self.assertNotEqual(one, r.config_digest(["make test"]))
+        self.assertEqual(one, r.config_digest(["make test TOKEN=secret"]))
+
+    def test_round_trip_and_legacy_records(self):
+        facts = r.provenance(state=CLEAN, host="0123456789abcdef", config="c" * 64)
+        written = json.loads(json.dumps(record(provenance=facts)))
+        self.assertEqual(r.valid_record(written)["provenance"], facts)
+        del written["provenance"]
+        self.assertIsNone(r.valid_record(written)["provenance"])
+
+    def test_a_malformed_provenance_reads_as_none_and_keeps_the_record(self):
+        for bad in ({"host": "x"}, {"clean": "yes"}, {"commit": "zz"}, {"config": 1}, []):
+            line = dict(json.loads(json.dumps(record())), provenance=bad)
+            checked = r.valid_record(line)
+            self.assertIsNotNone(checked)
+            self.assertIsNone(checked["provenance"])
 
 
 if __name__ == "__main__":
