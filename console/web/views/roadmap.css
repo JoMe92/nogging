@@ -13,6 +13,10 @@
 .task p { margin: 0; overflow-wrap: anywhere; }
 .task-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .task-id { font-weight: var(--weight-bold); }
+.task-note { color: var(--text-2); }
+.task-unresolved { font-weight: var(--weight-medium); }
+.progress-facts, .progress-scope { color: var(--text-2); overflow-wrap: anywhere; }
+.progress-scope { margin: 0 0 var(--space-2); }
 .task-done .task-text { color: var(--text-2); }
 .task-bead { min-height: var(--target); display: inline-flex; align-items: center; }
 .archived-name { font-weight: var(--weight-medium); overflow-wrap: anywhere; }

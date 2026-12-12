@@ -213,18 +213,48 @@ export function ticketFields(ticket) {
     .map(([label, value]) => ({ label, value: plainText(String(value), 200) }));
 }
 
-/** "2 of 5" for a change or a plan, and the share done as a whole percent. */
+const count0 = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
+
+/**
+ * "2 of 5" for a change or a plan: the tasks whose exact Bead is closed, and the share as a whole
+ * percent. `facts` names what does not count as closed (workspace-delivery-trust Decision 1): tasks
+ * without exactly one Bead, reopened ticks and a tick the closed Bead has not mirrored yet. An older
+ * answer without those counters has no facts.
+ */
 export function progressOf(change) {
   const total = Number(change?.tasks_total) || 0;
   const done = Math.min(Number(change?.tasks_done) || 0, total);
-  return { done, total, text: `${done} of ${total}`, percent: total === 0 ? 0 : Math.round((done / total) * 100) };
+  const unresolved = count0(change?.tasks_unresolved);
+  const reopened = count0(change?.tasks_reopened);
+  const pending = count0(change?.tasks_mirror_pending);
+  const facts = [
+    unresolved ? `${unresolved} unresolved` : null,
+    reopened ? `${reopened} reopened` : null,
+    pending ? `${pending} tick pending` : null,
+  ].filter(Boolean);
+  return { done, total, text: `${done} of ${total}`, percent: total === 0 ? 0 : Math.round((done / total) * 100),
+    unresolved, reopened, pending, facts: facts.join(' · ') };
 }
+
+/** What the progress count is not: read separately, never from the task state. */
+export const PROGRESS_SCOPE = 'Tasks closed counts Beads only. Pull request, CI, owner acceptance and archive are separate facts and are not read here.';
+
+const MIRROR_NOTES = Object.freeze({
+  reopened: 'Reopened: the task is ticked in tasks.md but its Bead is not closed, so it counts as open.',
+  pending: 'Closed; the tick in tasks.md is still pending.',
+});
 
 /** The line of one task: its id and text, and what it costs when the plan says. */
 export function taskLine(task) {
   const facts = [task?.tier, task?.security ? 'security' : null, Number.isInteger(task?.size) ? `~${task.size} loc` : null].filter(Boolean);
+  const reason = typeof task?.unresolved === 'string' && task.unresolved
+    ? plainText(typeof task.unresolved_text === 'string' && task.unresolved_text ? task.unresolved_text : 'No exact Bead is known for this task.', 200)
+    : '';
+  const candidates = (Array.isArray(task?.candidates) ? task.candidates : []).filter((id) => typeof id === 'string' && id).slice(0, 5);
   return { id: task?.id ?? '', done: task?.done === true, text: plainText(task?.text ?? '', 400), facts: facts.join(' · '),
-    beadId: typeof task?.bead_id === 'string' ? task.bead_id : '', beadStatus: task?.bead_status ?? null };
+    beadId: typeof task?.bead_id === 'string' ? task.bead_id : '', beadStatus: task?.bead_status ?? null,
+    unresolved: reason, candidates, mirror: typeof task?.mirror === 'string' ? task.mirror : '',
+    note: reason || MIRROR_NOTES[task?.mirror] || '' };
 }
 
 const STAGE_PHRASES = Object.freeze({
@@ -288,5 +318,5 @@ export function blockersOf(task) {
 
 /** The state of a change in words. */
 export function changeState(change) {
-  return change?.state === 'done' ? 'Done' : 'Open';
+  return change?.state === 'done' ? 'All tasks closed' : 'Open';
 }

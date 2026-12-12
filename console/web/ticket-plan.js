@@ -4,7 +4,7 @@
 // whether a routine ticket needs no change at all. No DOM here, so the node tests run it
 // directly; the view puts every string in as text.
 import { isActive, stateText } from './format.js';
-import { plainText, taskLine } from './ticket-format.js';
+import { plainText, progressOf, taskLine } from './ticket-format.js';
 
 /** The stages at which a human ticket can be handed to a planner. */
 export const PLANNABLE_STAGES = Object.freeze(['none', 'planner-ended']);
@@ -137,6 +137,7 @@ export function planPanel(ticket) {
     onDevelop: plan.on_develop === true,
     planners,
     tasks: asArray(plan.tasks).map(taskLine),
+    progress: 'tasks_total' in plan ? progressOf(plan) : null,
     offer: canHandToPlanner(ticket),
     routine: needsNoChange(ticket),
   };

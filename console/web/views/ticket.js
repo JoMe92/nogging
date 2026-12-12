@@ -21,7 +21,8 @@ import { el, clear } from '../dom.js';
 import {
   button, card, chip, emptyState, field, notice, pageHeading, setBusy, setField, textarea,
 } from '../components.js';
-import { plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
+import { PROGRESS_SCOPE, plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
+import { taskNote } from '../task-note.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
@@ -82,7 +83,8 @@ function taskItem(line) {
       el('span', { class: 'task-mark', 'aria-hidden': 'true' }, line.done ? '✓' : '○'),
       el('span', { class: 'task-id' }, plainText(String(line.id), 40)),
       line.beadId ? el('a', { class: 'task-bead', href: ticketHref(line.beadId) }, plainText(line.beadId, 80)) : null),
-    el('p', { class: 'task-text' }, line.text));
+    el('p', { class: 'task-text' }, line.text),
+    taskNote(line));
 }
 
 /**
@@ -121,6 +123,11 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
         el('span', { class: 'detail-none' }, panel.onDevelop ? 'on develop' : 'not on develop yet'))
       : el('p', { class: 'detail-none' }, 'No change is linked yet.'));
   if (panel.change) {
+    if (panel.progress && panel.tasks.length > 0) {
+      section.append(el('p', { class: 'plan-progress' }, `${panel.progress.text} tasks closed`,
+        panel.progress.facts ? ` · ${panel.progress.facts}` : '', '.'),
+      el('p', { class: 'detail-none' }, PROGRESS_SCOPE));
+    }
     section.append(panel.tasks.length === 0
       ? el('p', { class: 'detail-none' }, 'The change has no tasks yet.')
       : el('ul', { class: 'task-list' }, panel.tasks.map(taskItem)));
@@ -495,7 +502,7 @@ registerView('ticket', {
         body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept, onReject: reject,
           onSendBack: sendBack, liveState }));
         follow();
-        status.textContent = `Read at ${new Date().toLocaleTimeString()}. Press Refresh to read again.`;
+        status.textContent = `Read at ${new Date().toLocaleTimeString()}${result.body.stale ? '; the last refresh failed, so this is the last good read' : ''}. Press Refresh to read again.`;
       }
       reading = false;
       setBusy(refresh, false);

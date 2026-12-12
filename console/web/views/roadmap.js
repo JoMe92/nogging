@@ -12,8 +12,9 @@ import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import { badge, button, card, chip, emptyState, notice, pageHeading } from '../components.js';
 import { browserDeps, runAction } from '../actions.js';
-import { blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
+import { PROGRESS_SCOPE, blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { taskNote } from '../task-note.js';
 import {
   ORDER_NOTE, createMover, moveChoices, moveContext, orderModel, targetCheck, targetLabel,
 } from '../roadmap-order.js';
@@ -62,6 +63,7 @@ function taskRow(task) {
       line.beadId ? el('a', { class: 'task-bead', href: ticketHref(line.beadId) }, plainText(line.beadId, 80)) : null),
     el('p', { class: 'task-text' }, line.text),
     line.facts ? el('p', { class: 'ticket-counts' }, line.facts) : null,
+    taskNote(line),
     !line.done && blockersOf(task).length ? el('p', { class: 'ticket-counts' }, 'Waits for ', linkList(blockersOf(task))) : null);
 }
 
@@ -75,8 +77,10 @@ export function changeSection(change, index) {
     el('h2', { id: heading, class: 'group-title' }, plainText(String(change.name ?? ''), 120),
       chip({ kind: 'status', value: change.state === 'done' ? 'closed' : 'open', text: changeState(change) })),
     el('p', { class: 'roadmap-progress' },
-      el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': `${progress.text} tasks done` }),
-      el('span', { class: 'progress-text' }, progress.text, ' tasks done')),
+      el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': `${progress.text} tasks closed` }),
+      el('span', { class: 'progress-text' }, progress.text, ' tasks closed'),
+      progress.facts ? el('span', { class: 'progress-facts' }, progress.facts) : null),
+    el('p', { class: 'progress-scope' }, PROGRESS_SCOPE),
     frontierBlock(change),
     change.summary ? el('p', { class: 'roadmap-summary' }, plainText(change.summary, 400)) : null,
     linked.length
@@ -84,7 +88,7 @@ export function changeSection(change, index) {
       : null,
     tasks.length
       ? el('details', { class: 'roadmap-tasks' },
-        el('summary', null, `Tasks (${progress.text})`),
+        el('summary', null, `Tasks (${progress.text} closed)`),
         el('ul', { class: 'task-list' }, tasks.map(taskRow)))
       : el('p', { class: 'group-empty' }, 'No task is listed.'));
 }
