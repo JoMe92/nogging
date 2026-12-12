@@ -192,6 +192,26 @@ shows the error and the command to try. Every string is shown as text, and a lin
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
 
+**Today** reads as the Overview: it separates what needs a decision, what is running, what can start
+next and what finished. In order the page shows:
+
+- *Needs you*, the decisions above.
+- *In development*: each open change with a task in progress, its progress ("1 of 3 tasks done") and
+  one link per running task to its ticket. Source: the roadmap read (`nogg api roadmap`, one
+  refresher shared by every browser, read every 60 seconds while the page is open).
+- *Next up*: the tasks that are ready (not done, no open blocker), in roadmap order, at most five, each
+  linking to its ticket. An empty list says why ("3 tasks wait for another task or a decision", "No
+  change is planned"). The links open pages; nothing on the Overview starts work.
+- *Recent results*: the last merged pull requests from the delivery read, with the number of tasks
+  closed in the last 7 days from the roadmap.
+- *Health*, below, and a *More detail* list that keeps the deep links to Delivery, Discoveries, Usage
+  and Release.
+
+Each section has its own read and its own freshness line ("Roadmap read 1 min ago"). When a read
+fails, the section keeps the last good answer, dated and marked "the last refresh failed", and a source
+never read says so in words ("The health is not available", "Results are unknown") rather than showing
+an empty list. One failing source leaves the other sections and every link usable.
+
 Below "Needs you", **Today** has a *Health* panel that answers "is the system healthy?". It has one line
 per part, each with a level in words (OK, Watch, Act now, Unknown) and a sentence:
 
