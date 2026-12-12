@@ -18,6 +18,36 @@ const GUARD_ENTRY = {
   ],
 };
 
+// The `SessionStart` entry that hands a supervised Claude Code session its Bead brief
+// (`nogg bead context --hook claude`, agent-work-context design Decision 5) at start,
+// resume and compaction. It is this repository's own entry, shipped as is.
+const CLAUDE_BRIEF_ENTRY = {
+  matcher: 'startup|resume|compact',
+  hooks: [
+    {
+      type: 'command',
+      command: '"$CLAUDE_PROJECT_DIR"/scripts/nogg bead context --hook claude',
+      timeout: 30,
+    },
+  ],
+};
+
+// True when `command` runs the brief hook of `runtime`, however its path is spelled, so
+// an operator's own variant of the entry (another timeout, another path) is kept and
+// never doubled.
+function namesBriefHook(command, runtime) {
+  return new RegExp(`\\bbead context --hook ${runtime}(?=$|[\\s"'])`).test(command);
+}
+
+// True when an entry of the `hooks.<event>` array `entries` holds a hook whose command
+// satisfies `test`.
+function hasHook(entries, test) {
+  return entries.some((entry) =>
+    Array.isArray(entry && entry.hooks) &&
+    entry.hooks.some((h) => h && typeof h.command === 'string' && test(h.command)),
+  );
+}
+
 function parseJsonOr(raw, fallback) {
   if (raw == null || raw.trim() === '') return fallback;
   try {
@@ -40,9 +70,9 @@ function retiredHookMarkers(ctx) {
   return manifest.retired.filter((r) => r.hookMarker && gone.has(r.path)).map((r) => r.hookMarker);
 }
 
-// Ensure .claude/settings.json wires the PreToolUse OpenSpec guard exactly once and
-// drops the entry of every retired hook whose file is gone, leaving every other
-// setting and hook untouched.
+// Ensure .claude/settings.json wires the PreToolUse OpenSpec guard and the SessionStart
+// brief hook exactly once each and drops the entry of every retired hook whose file is
+// gone, leaving every other setting and hook untouched.
 function mergeClaudeSettings(ctx) {
   const rel = '.claude/settings.json';
   const cur = fsops.readTarget(rel, ctx);
@@ -50,6 +80,7 @@ function mergeClaudeSettings(ctx) {
 
   data.hooks = data.hooks && typeof data.hooks === 'object' ? data.hooks : {};
   const pre = Array.isArray(data.hooks.PreToolUse) ? data.hooks.PreToolUse : [];
+  const start = Array.isArray(data.hooks.SessionStart) ? data.hooks.SessionStart : [];
 
   const hasMarker = (marker) =>
     pre.some((entry) =>
@@ -65,6 +96,11 @@ function mergeClaudeSettings(ctx) {
   let changed = false;
   if (!hasMarker(GUARD_MARKER)) {
     pre.push(JSON.parse(JSON.stringify(GUARD_ENTRY)));
+    changed = true;
+  }
+  if (!hasHook(start, (command) => namesBriefHook(command, 'claude'))) {
+    start.push(JSON.parse(JSON.stringify(CLAUDE_BRIEF_ENTRY)));
+    data.hooks.SessionStart = start;
     changed = true;
   }
   for (const marker of retiredHookMarkers(ctx)) {
@@ -90,15 +126,31 @@ function mergeClaudeSettings(ctx) {
   fsops.writeFile(rel, JSON.stringify(data, null, 2) + '\n', ctx);
 }
 
-// Codex hook entries Nogging wants wired into `.codex/hooks.json`, keyed by
-// event. Empty today: `bd init` already writes a `bd codex-hook SessionStart`
-// entry that primes Beads context — the same job the Claude `SessionStart:
-// bd prime` hook does — so Nogging adds nothing of its own. The constant and
-// the merge loop below are the seam: a later need appends its desired entries
-// here and they are wired in by matching on `hooks.<event>[].command`, exactly
-// as mergeClaudeSettings matches the guard entry. The merge only ever appends —
-// it never rewrites the file wholesale and never drops a `bd`-written entry.
-const CODEX_HOOKS = Object.create(null);
+// Codex hook entries Nogging wires into `.codex/hooks.json`, keyed by event, each with
+// the runtime whose brief hook it is: an entry is present when a hook of its event runs
+// that brief hook. `bd init` writes its own `bd codex-hook` entries, which prime Beads
+// context; Nogging adds the `SessionStart` entry that hands a supervised Codex session
+// its Bead brief (`nogg bead context --hook codex`, agent-work-context design
+// Decision 5), this repository's own entry. The merge only ever appends: it never
+// rewrites the file wholesale and never drops a `bd`-written entry.
+const CODEX_HOOKS = {
+  SessionStart: [
+    {
+      runtime: 'codex',
+      entry: {
+        matcher: 'startup|resume|compact',
+        hooks: [
+          {
+            type: 'command',
+            command: './scripts/nogg bead context --hook codex',
+            statusMessage: 'Loading the task brief',
+            timeout: 30,
+          },
+        ],
+      },
+    },
+  ],
+};
 
 // The `.codex/` payload the installer ships (verbatimDirs copies it before
 // applyMerges runs). mergeCodex asserts it landed and logs each file.
@@ -109,9 +161,10 @@ const CODEX_PAYLOAD = [
   '.codex/prompts/sync-now.md',
 ];
 
-// Preserve and (in future) extend `.codex/hooks.json` without ever clobbering
-// it or dropping a Beads entry, and assert the shipped `.codex/` payload is in
-// place. A user's `.codex/AGENTS.md` or `.codex/config.toml` is never touched.
+// Extend `.codex/hooks.json` with the CODEX_HOOKS entries without ever clobbering it
+// or dropping a Beads entry, creating it when `bd init` has not, and assert the
+// shipped `.codex/` payload is in place. A user's `.codex/AGENTS.md` or
+// `.codex/config.toml` is never touched.
 function mergeCodex(ctx) {
   for (const rel of CODEX_PAYLOAD) {
     if (fsops.readTarget(rel, ctx) != null) {
@@ -123,10 +176,9 @@ function mergeCodex(ctx) {
 
   const rel = '.codex/hooks.json';
   const cur = fsops.readTarget(rel, ctx);
-  if (cur == null) return; // `bd init` has not written it; nothing to preserve
-
-  const data = parseJsonOr(cur, null);
-  if (data == null || typeof data !== 'object') {
+  // `bd init` may not have run (`--no-beads`, no `bd`): the brief hook still goes in.
+  const data = cur == null ? {} : parseJsonOr(cur, null);
+  if (data == null || typeof data !== 'object' || Array.isArray(data)) {
     ctx.warnings.push(`${rel} is not valid JSON — leaving it untouched`);
     return;
   }
@@ -135,13 +187,8 @@ function mergeCodex(ctx) {
   let changed = false;
   for (const event of Object.keys(CODEX_HOOKS)) {
     const arr = Array.isArray(data.hooks[event]) ? data.hooks[event] : [];
-    for (const entry of CODEX_HOOKS[event]) {
-      const cmd = entry.hooks[0].command;
-      const has = arr.some((e) =>
-        Array.isArray(e && e.hooks) &&
-        e.hooks.some((h) => h && typeof h.command === 'string' && h.command === cmd),
-      );
-      if (!has) {
+    for (const { runtime, entry } of CODEX_HOOKS[event]) {
+      if (!hasHook(arr, (command) => namesBriefHook(command, runtime))) {
         arr.push(JSON.parse(JSON.stringify(entry)));
         changed = true;
       }
@@ -246,6 +293,10 @@ function applyMerges(ctx) {
 module.exports = {
   GUARD_MARKER,
   GUARD_ENTRY,
+  CLAUDE_BRIEF_ENTRY,
+  CODEX_HOOKS,
+  namesBriefHook,
+  hasHook,
   mergeClaudeSettings,
   mergeCodex,
   mergeGitignore,
