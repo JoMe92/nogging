@@ -272,6 +272,25 @@ acts on one, record it with `./scripts/nogg discoveries --ack <id>...` so
 it stops resurfacing. The ledger
 (`.nogging/state/acknowledged-discoveries.json`) is local and safe to delete.
 
+## A failed or interrupted implementation allocation
+
+`worktree implement` writes an `allocating` record before Git creates the checkout, so two
+allocators cannot race. If `git worktree add` fails and Git created no checkout, branch or
+registration, the command retires its own unchanged record, prints the Git error and tells you to
+retry the same Bead with `--path <writable directory>`. It also refuses early, naming `--path`, when
+the destination or Git's worktree metadata is not writable (a sandbox with a pre-created destination
+is the usual cause). It never removes a directory you supplied, even an empty one.
+
+If the record survives (a crash, a kill, or a failure that left a branch or directory), `recover`
+lists it as a missing recorded worktree. When no worktree, branch, session or file exists, retire it
+with `./scripts/nogg worktree cleanup implementation--<bead>.json` from the main checkout. The
+command re-reads the record under its lock and refuses, preserving everything, for a surviving
+branch, a registered worktree, a live owner, another claimant, a symlink, a nonempty path, an
+unknown Git answer or a competing process. The refusal names the inspection to run next
+(`git worktree list`, `git branch --list <branch>`, `ls -A <path>`). A failure after a successful
+add (for example the identity step) keeps the record: run `recover` and never delete the checkout
+blindly.
+
 ## A planning worktree whose cleanup is refused
 
 `plan-end` always precedes worktree retirement, so a planner that has run
