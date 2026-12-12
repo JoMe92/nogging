@@ -19,12 +19,13 @@ detail specific to Claude Code.
   add a `Co-authored-by: <specialist persona name> <specialist persona
   email>` trailer naming it (roster in `.nogging/config.json`'s `personas`
   key).
-- **Claude-only:** the **Orchestration Agent** — the always-on
-  `nogg-orchestrator-<slug>` session above Planning and the Main Worker,
-  orchestrate-only by default, floor- and boundary-lifted for `--role
-  orchestrator`, reachable from a phone via Remote Control. `AGENTS.md` *The
+- **Claude-only entry point:** the **Orchestration Agent** — the always-on
+  `nogg-orchestrator-<slug>` session above Planning and the Main Worker (Claude or Codex, per the
+  operator's selection; Codex's entry point is `.codex/prompts/orchestrate.md`),
+  orchestrate-only by default, floor- and boundary-lifted for a Claude `--role
+  orchestrator` (Codex keeps its floor), reachable from a phone via Remote Control when on Claude. `AGENTS.md` *The
   Orchestration Agent* and `docs/nogging/operating-model.md` have the persona
-  and its scope; `scripts/nogg orchestrator {run,status,stop,restart}` and
+  and its scope; `scripts/nogg orchestrator {start,run,status,stop,restart}` and
   `.claude/commands/orchestrate.md` drive it.
 - **Claude-only:** test with the stages of `AGENTS.md` hard rule 3 and the
   test policy (`docs/nogging/testing-policy.md`) — `nogg test changed`, `commit`, `bead` —

@@ -136,13 +136,17 @@ Agent (below).
 ## The Orchestration Agent
 
 The **Orchestration Agent** (**Product Owner → Orchestration Agent → {Planning, Lead} →
-Specialists**) runs always-on as the one supervised `nogg-orchestrator-<slug>` session and is
-**Claude Code only**. It is **orchestrate-only by default**: it drives Planning and Lead sessions
+Specialists**) runs always-on as the one supervised `nogg-orchestrator-<slug>` session, on **Claude Code** or on
+**Codex** (natively or wrapped by Happier) as the operator selects with `scripts/nogg orchestrator
+start --agent {claude|codex}`; both read the same persona and `orchestrator status`, `session list`,
+`doctor` and `recover` show the selection, its trust preflight, authority and whether exact resume
+is verified. It is **orchestrate-only by default**: it drives Planning and Lead sessions
 through `scripts/nogg`, `bd` and read-only `git`, writes **no** file under `openspec/` and edits
-**no** implementation code. Its command floor and `openspec/` boundary are lifted (the one
-documented exception, keyed to `--role orchestrator`; `FULL-ACCESS` in `session list` / `doctor`),
-so its discipline lives in `.nogging/launch-prompts/orchestrator.md`. It acts directly only on an
-explicit `/orchestrate takeover {plan|code} <description>`, for that one task, and never completes
+**no** implementation code. For Claude its command floor and `openspec/` boundary are lifted (the one
+documented exception, keyed to `--role orchestrator`; `FULL-ACCESS` in `session list` / `doctor`);
+Codex keeps every loaded execpolicy rule (`HOST-ACCESS (command floor retained)`) and a denied
+action goes to the operator, never around the floor. Its discipline lives in
+`.nogging/launch-prompts/orchestrator.md`. It acts directly only on an explicit `/orchestrate takeover {plan|code} <description>`, for that one task, and never completes
 an acceptance report's `Signed-off-by:` line. Detail: `docs/operating-model.md` *Orchestration*.
 
 ## Multi-machine mode

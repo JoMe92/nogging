@@ -19,8 +19,10 @@ Existing configuration is merged where documented, but an active
 
 The optional sync timer periodically reads OpenSpec and Beads state and can
 create local Git commits that mirror execution evidence. The optional
-orchestrator service keeps a Claude Code process alive, can resume its previous
-conversation, and may be reachable through Claude Remote Control. Neither
+orchestrator service keeps a Claude Code or Codex process alive (the operator selects which),
+can resume the exact conversation of a verified selection, and a Claude one may be reachable
+through Claude Remote Control. A Codex orchestrator wrapped by Happier is also reachable from
+the Happier app. Neither
 service is required for manual use.
 
 ## Trust boundaries and authority levels
@@ -29,7 +31,7 @@ service is required for manual use.
 | --- | --- | --- |
 | `restricted` | Default supervised Lead/specialist mode. Claude and Codex use approval, filesystem, and network restrictions supplied by those vendors. | Vendor controls and configured allowlists can have gaps. Repository instructions, hooks, and locally available tools still influence the agent. |
 | `trusted` / `--full-access` | Explicit opt-in for one named change. It permits autonomous edits, commits, integration, and network operations such as pushing where the agent adapter supports them. | A mistaken or compromised agent can change code, contact remote services, expose readable data, or push unwanted commits. The command floor is not a general OS sandbox. |
-| `orchestrator` | Always-on Claude-only supervisor with unrestricted repository/host tooling. Its command floor and OpenSpec write boundary are mechanically lifted; discipline comes from its prompt and explicit takeover rules. | This is effectively host-level automation under the user's account. Prompt injection or operator error can affect repositories, credentials, processes, and remotes. |
+| `orchestrator` | Always-on supervisor on Claude or Codex. The Claude one has unrestricted repository/host tooling: its command floor and OpenSpec write boundary are mechanically lifted (`FULL-ACCESS`); discipline comes from its prompt and explicit takeover rules. The Codex one has host execution, no approvals and network but **keeps every loaded execpolicy rule** (`HOST-ACCESS (command floor retained)`); a rule it denies is a refusal, not an obstacle to route around. | This is effectively host-level automation under the user's account. Prompt injection or operator error can affect repositories, credentials, processes, and remotes. |
 
 Full access is not inherited permission to work outside the named change. An
 Orchestration Agent remains orchestrate-only unless the operator explicitly
@@ -247,6 +249,37 @@ fallback in one of three runs. Classifier verdicts are not deterministic, and
 without the rules it allowed both in three runs. The scoped rules make the
 supervised path predictable. Only the prompts and this policy keep direct
 agent invocation out; the classifier is not a guarantee.
+
+## The Codex orchestrator: exact trust and a retained floor
+
+The Codex orchestrator (Codex natively, or wrapped by Happier) is selected explicitly with
+`scripts/nogg orchestrator start --agent codex [--control native|happier]`. Nogging starts it only
+after a read-only preflight, shown by `orchestrator status`, finds **exact** trust: Codex's own
+configuration must trust this repository's exact path and every configuration layer and hook
+handler it loads (`ancestor-only` trust, an untrusted entry or a file Nogging cannot read all
+refuse). **Nogging never creates, widens or repairs trust, logs a runtime in or writes a
+user-global file for you**; the operator prepares it (`using-with-codex.md` *Trust setup*), because
+an unattended session that auto-trusts a scratch project or a parent directory is exactly the
+silent expansion the preflight exists to stop. A Claude orchestrator keeps its own existing rule:
+an exact entry without an accepted dialog refuses.
+
+| | Claude/native | Codex/native | Codex/happier |
+| --- | --- | --- | --- |
+| Label | `FULL-ACCESS` | `HOST-ACCESS (command floor retained)` | `HOST-ACCESS (command floor retained)` |
+| Command floor | lifted (the one documented exception) | retained: every loaded execpolicy rule | retained, same rules |
+| `openspec/` boundary | lifted, discipline in the prompt | lifted, discipline in the prompt | lifted, discipline in the prompt |
+| Exact resume verified | yes | yes | **no** |
+
+The label is read from the live record. `HOST-ACCESS (command floor retained)` appears only when the
+launch verified the floor against Codex's own matcher; otherwise it reads `command floor
+unverified`, and `orchestrator status` / `doctor` / `session list` show `floor unverified`. A Codex
+record is never labelled `FULL-ACCESS`, whatever it carries. When Codex denies an action the
+retained floor forbids, the orchestrator reports it to the operator instead of retrying around the
+rule; widening the floor is a change to `.codex/rules/`, made on purpose by the operator. Happier
+adds a remote: the orchestrator's input, session and lifecycle context is sanitized, a normal
+Happier session never acquires the role from its title or tag, and `stop` reconciles the owned
+process identities with explicit remote evidence. Usage diagnostics carry the source or say
+`unknown`; they never include a prompt or a credential.
 
 ## Interactive Orchestration Agent permission template
 

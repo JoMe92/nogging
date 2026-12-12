@@ -406,11 +406,27 @@ session to one named change.
 never completes the `Signed-off-by:` line of an acceptance report — that stays
 the Product Owner's one reserved act.
 
-**Claude Code only in this version.** Remote Control — the "reachable from a
-phone" requirement — is a Claude feature; a Codex/Pi orchestrator is a recorded
-follow-up. The `/orchestrate` command file documents how the operator reaches
-and scopes the session; `scripts/nogg orchestrator {run,status,stop,restart}`
-drives the service. `scripts/nogg orchestrator restart` terminates the live
+**Two runtimes, one persona.** The orchestrator runs on **Claude** (native, the default,
+reachable from a phone through Remote Control) or on **Codex**, natively or through Happier. Both
+read the same persona, `.nogging/launch-prompts/orchestrator.md`; the entry points are
+`.claude/commands/orchestrate.md` and `.codex/prompts/orchestrate.md`. A Pi or Antigravity
+orchestrator is not offered. `scripts/nogg orchestrator start --agent claude|codex [--control
+native|happier]` records the operator's selection in `.nogging/state/orchestrator.json` and starts
+the service; `{run,status,stop,restart}` drive it. Authority differs by runtime and is shown, from
+the live record and never from the selection alone: Claude is `FULL-ACCESS` (floor lifted); Codex is
+`HOST-ACCESS (command floor retained)`, labelled so only when its launch verified the loaded
+execpolicy rules, and `HOST-ACCESS (command floor unverified)` otherwise.
+
+`scripts/nogg orchestrator status` (and `--json`), `session list`, `doctor` and `recover` give one
+consistent line for the selection: runtime and control, exact-trust preflight, authority and
+retained floor, the conversation and Happier IDs, readiness, the exit reason, and whether **exact
+resume is verified** for that selection. It is verified for Claude/native and Codex/native; an
+established Codex/happier conversation is not resumed yet (`failure-recovery.md` *Orchestrator
+runtime recovery*). Usage is source-attributed: the status names the exact runtime conversation
+whose usage `nogg usage` reports, and states **unknown** when none is attributable, never zero and
+never another session's totals. A legacy record without an agent field is read as Claude/native only
+when its Claude identity is verified, keeping its own conversation ID. An update never changes the
+selection, a checkpoint or a stopped service and never starts one. `scripts/nogg orchestrator restart` terminates the live
 orchestrator tmux session gracefully (sending Ctrl+C, waiting the grace period,
 and falling back to kill) and bounces the supervisor service, so the next
 supervisor run starts a fresh Claude session with the current launch prompt and
@@ -724,7 +740,7 @@ Specialists are separate supervised sessions on one already-claimed Bead and
 never claim, close, re-status, commit or write OpenSpec. The Lead Agent owns
 all evidence and lifecycle changes. See [the Antigravity guide](using-with-antigravity.md)
 for installed skills, first-turn/kickoff handling and pending acceptance/quota
-support. The Orchestration Agent remains Claude-only.
+support. The Orchestration Agent runs on Claude or on Codex, not on Antigravity.
 
 
 ### Launch profiles
@@ -797,7 +813,7 @@ From any plain SSH shell (no `TERM`, no tmux client needed). This table is parti
 | `session reap` | move every active-state record whose backend session is gone to `failed` (a live one is untouched), so `cleanup` can retire it. |
 | `session cleanup [<name>] [--reap]` | remove a lingering backend session, archive-rotate the log (including rotated `.1..N` files), retire the record. **Refuses** a `starting`/`running`/`idle` record — stop or `--reap` it first. Stops the shared tmux server only when its own listing succeeds and is empty. |
 | `orchestrator run` | the idempotent supervisor the systemd unit runs: acquire the orchestrator lock, adopt or start the `nogg-orchestrator-<slug>` session (pinned to tmux; `claude --continue` when a prior conversation exists), block until it exits, release the lock, exit non-zero. Takes `--force` to reclaim a stale lock. |
-| `orchestrator status` | the unit's enabled/active state, whether user lingering is on, the lock holder, and the live session with its agent, authority label (`FULL-ACCESS` for Claude, `HOST-ACCESS (command floor retained)` for Codex), model and last log lines. Read-only. |
+| `orchestrator status [--json]` | the unit's enabled/active state, whether user lingering is on, the lock holder, the selection and its exact-trust preflight, the live session with its agent, authority label (`FULL-ACCESS` for Claude, `HOST-ACCESS (command floor retained)` for Codex) and retained-floor status, conversation and Happier IDs, readiness, whether exact resume is verified for the selection, usage attribution, model and last log lines; `--json` is the versioned document of `schemas/orchestrator-status/v1`. `session list`, `doctor` and `recover` print the same line. Read-only. |
 | `orchestrator stop` \| `restart [--supervisor-only]` | stop-and-disable the unit (ending the session and releasing the lock; idempotent), or restart it (terminating the live session to relaunch Claude with updated prompt/settings while resuming transcript; `--supervisor-only` restarts the supervisor without ending the tmux session). |
 
 ### Relationship to Task-tool specialists

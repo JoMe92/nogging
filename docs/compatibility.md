@@ -46,7 +46,7 @@ acceptance evidence is linked here.
 
 | Agent path | Status and validated version | Important boundary |
 | --- | --- | --- |
-| Claude Code | Supported; validated with 2.1.260 | restricted/trusted profiles and hooks are tested; orchestrator is Claude-only |
+| Claude Code | Supported; validated with 2.1.260 | restricted/trusted profiles and hooks are tested; the orchestrator runs on Claude (`FULL-ACCESS`) or on Codex (`HOST-ACCESS`, command floor retained), natively or through Happier |
 | OpenAI Codex CLI | Supported; validated with 0.148.0 | repo rules require workspace trust; prompt discovery needs the documented link helper |
 | Pi coding agent | Supported on Linux; validated with 1.4.0, the minimum `doctor` notes | requires Node 22.19+ and has no filesystem/network sandbox, by decision |
 | Antigravity CLI | Experimental Linux integration; agy 1.3.2 (core) and 1.3.3 (quota) have unsigned live evidence in `docs/acceptance/2026-10-10-antigravity-core.md` | hook guards at both levels; no validated OS sandbox; quota gate reads `/usage` model-group buckets, unknown model mapping is unknown usage |
