@@ -1,0 +1,17 @@
+name: swf-probe
+# Throwaway probe for the session-wake-fixes re-acceptance (SPEC-7k6t): the
+# check fails while the pull request title lacks the word "retry" and passes
+# once it has it, so a close and reopen runs it again on the same commit.
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - run: |
+          echo "title: $TITLE"
+          case "$TITLE" in *retry*) exit 0 ;; *) exit 1 ;; esac
