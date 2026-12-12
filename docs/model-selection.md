@@ -20,11 +20,13 @@ shipped table and bumps `table_version`; the orchestrator never edits it.
 scripts/nogg models                                   # the whole table
 scripts/nogg models --agent codex --tier standard     # one lookup
 scripts/nogg models --agent agy --tier complex --json # agy = antigravity
+scripts/nogg models --agent pi                        # Pi rows, order and the provider in effect
 scripts/nogg models check                             # validate; non-zero on error
 ```
 
 `models` reads only the installed table and the project's `tier_overrides` (below). It performs no live model probe and
-writes nothing.
+writes nothing. Only `--agent pi` asks Pi which provider credentials are ready
+(`pi auth check --no-refresh`, see [Pi providers](#pi-providers)).
 
 ## Tiers
 
@@ -53,7 +55,16 @@ escalates one tier; quota never lowers a tier.
 | complex | `claude-opus-5-5` / `xhigh` | `gpt-6.1-sol` / `low` | `gemini-3.8-flash-high` | `zai` / `glm-5.3` / `high` |
 
 A Pi entry names a Pi provider ID beside its model, because Pi's model
-namespace depends on the provider; its effort is a Pi thinking level.
+namespace depends on the provider; its effort is a Pi thinking level. The Pi
+column is the default row of each tier. Each Pi entry also carries rows for
+further providers, which a project puts to use by ordering them (see
+[Pi providers](#pi-providers)):
+
+| Tier | `anthropic` (Claude models) | `openai-codex` (OpenAI GPT models) |
+| --- | --- | --- |
+| routine | `claude-sonnet-5-5` / `low` | `gpt-6-luna` / `low` |
+| standard | `claude-sonnet-5-5` / `high` | `gpt-6-luna` / `medium` |
+| complex | `claude-opus-5-5` / `xhigh` | `gpt-6.1-sol` / `low` |
 
 ## Schema and validation
 
@@ -65,7 +76,9 @@ namespace depends on the provider; its effort is a Pi thinking level.
   Antigravity entries have a `model` only, whose name carries the effort. An
   `effort` key on an Antigravity entry is rejected. Pi entries have `provider`
   (a Pi provider ID: lowercase letters, digits and `-`, such as `zai`), `model`
-  and `effort`.
+  and `effort`, and may have `providers`: further rows keyed by Pi provider ID,
+  each with `model` and `effort`. A further row for the default row's provider
+  is rejected.
 - Claude effort is one of `low`, `medium`, `high`, `xhigh`, `max`. Codex effort
   is one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`,
   `ultra`. Pi effort is one of Pi's thinking levels: `off`, `minimal`, `low`,
@@ -92,8 +105,9 @@ touching the researched table. The `tier_overrides` block lives in `.nogging/con
 Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with
 `model`, `effort` or both and at least one. Only `claude`, `codex` and `pi`;
 `antigravity` (effort is in the model name), `agy`, unknown tiers, unknown
-keys and an empty entry are rejected by name. A Pi override keeps the table's
-provider: `{"standard": {"pi": {"effort": "high"}}}` makes Pi think at `high`. Levels are the same sets
+keys and an empty entry are rejected by name. A Pi `model` or `effort` keeps the
+tier's provider: `{"standard": {"pi": {"effort": "high"}}}` makes Pi think at `high`; a
+Pi entry may also order providers and add rows (see [Pi providers](#pi-providers)). Levels are the same sets
 `--effort` accepts. A model is 1 to 120 characters: a letter or digit, then
 only letters, digits and `. _ : / @ + -`. An override replaces only the model or the
 effort of the exact tier and agent it names; it never changes the table or its
@@ -140,7 +154,7 @@ Precedence, per field (highest first):
 | Claude effort | explicit `--effort` > project override > table > profile `effort` > runtime default |
 | Codex effort | explicit `--effort` > project override > table > profile `model_reasoning_effort` > runtime default |
 | Pi effort (thinking level) | explicit `--effort` > project override > table > profile `thinking` > runtime default |
-| Pi provider | the tier's provider when the tier supplies the model, else the profile `provider` |
+| Pi provider | explicit `--model <provider>/<model>` > a routing entry's `provider` > the tier's provider when the tier supplies the model (the first ready one of a project order) > profile `provider` > Pi's default |
 
 An explicit `--model` or `--effort` over a tier is the orchestrator's documented
 exception, used only on Product Owner instruction, not routine use.
@@ -155,10 +169,14 @@ exception, used only on Product Owner instruction, not routine use.
 - **Pi** receives the tier's provider, model and thinking level as separate
   arguments: `--provider zai --model glm-5.3 --thinking high`. The level travels
   as the wrapper's `--thinking`; a helper lacking the `pi-thinking` capability
-  refuses the launch with an update remedy. An explicit `--model` (which may be
-  `provider/model`) or a routing entry's own model keeps the profile's
-  provider. The record stores `requested_provider` beside `requested_model`,
-  and the launch line names `provider=`.
+  refuses the launch with an update remedy. An explicit `--model
+  <provider>/<model>` sets both and reaches Pi as `--provider` and `--model`;
+  a bare explicit `--model`, or a routing entry's own model without a
+  `provider`, keeps the profile's provider. The record stores
+  `requested_provider` beside `requested_model`, with
+  `requested_provider_source` (`table`, `project`, `routing`, `launch` or
+  `profile`) and `skipped_providers`, and the launch line names `provider=`
+  and a `pi provider=<p> source=<s>` line (see [Pi providers](#pi-providers)).
 - **Claude** receives the tier model through `--model` and the tier effort
   through the wrapper's `--effort`, which becomes Claude's native `--effort`.
   The effort is recorded with `reasoning_effort_source` `launch`. A helper
@@ -251,6 +269,69 @@ limiting reset, or launches the same tier on another agent. A resumed session
 keeps its recorded agent, model and tier; switching model is not a limit
 workaround. See the [usage limits guide](https://jome92.github.io/nogging/usage-limits/).
 
+## Pi providers
+
+Pi can run the models of any provider it supports. Each Pi tier entry has the
+default `zai` row and rows for `anthropic` and `openai-codex` (the table above).
+Without a project order a Pi launch uses the default row and checks no
+credential, so nothing changes until a project orders the providers.
+
+A project orders them per tier in `tier_overrides`, and may add or replace a
+row for any provider ID Pi knows:
+
+```json
+{"tier_overrides": {
+  "complex": {"pi": {"providers": ["anthropic", "zai"],
+                     "rows": {"anthropic": {"model": "claude-opus-5-5", "effort": "high"}}}},
+  "standard": {"pi": {"providers": ["openai-codex", "zai"]}},
+  "routine": {"pi": {"providers": ["openai", "zai"],
+                     "rows": {"openai": {"model": "gpt-6-luna", "effort": "low"}}}}}}
+```
+
+- **Order.** `providers` lists Pi provider IDs, at least one and each once.
+  Every listed provider needs a row: the table's or the project's `rows`.
+  A listed provider without a row is refused by `models check`, `validate` and
+  a tier launch before any side effect.
+- **Rows.** `rows.<provider>` is `{model, effort}`, both required; it adds a
+  provider without a shipped row (`openai` with an API key, OpenRouter) or
+  replaces the table's row whole.
+- **Effort and model.** `pi.effort` applies to whichever row a launch uses. A
+  plain `pi.model` is accepted only beside one listed provider or none; beside
+  two or more it is refused, because it would pair one model with every
+  provider.
+- **The walk.** With two or more providers a Pi `--tier` launch, and a routed Pi
+  entry without its own model, checks each in order with `pi auth check
+  --provider <p>`, bounded to 10 s and never with `--credentials` (Pi may
+  refresh an expired sign-in, as it would at start). The first `ready` one is
+  used; every provider before it is recorded in `skipped_providers` with its
+  state: `not_ready`, `invalid`, or `unknown` for a timeout or another answer.
+  The launch line says so: `pi provider=zai source=project
+  skipped=anthropic:not_ready`. One listed provider launches without a check.
+- **No ready provider.** The launch refuses before any side effect, naming
+  each provider, its state and the fix (`/login <provider>` in Pi, or the
+  provider's key variable), never a value.
+- **Explicit model.** `--model <provider>/<model>` sets both and skips the
+  walk; the tier's effort still applies. A routing entry's `models` and `allow`
+  items may name `provider` for Pi (refused for every other agent); a routed
+  model with a `provider` skips the walk as well.
+- **Visibility.** `nogg models --agent pi` prints per tier the order, every row
+  with its source and the provider a launch would use now with its readiness.
+  The `nogg api routing` models answer carries each Pi tier's `order` and
+  `rows` and probes nothing.
+- **Doctor.** For every provider a Pi tier may use (the default rows, the
+  project order and rows, routed Pi entries) `doctor` runs `pi auth check
+  --provider <p> --no-refresh`, bounded to 10 s, and prints a NOTE, never a
+  failure, for one that is not ready: the provider, its state, the tiers that
+  fall back meanwhile and the fix. Only the state word is read; nothing else Pi
+  prints is shown. `PI_NOGG_AUTH_CHECK=0` turns off this check and the one of
+  `nogg models --agent pi`; a launch's walk always checks.
+- **Usage.** `nogg usage --agent pi` reads Z.ai only; another provider's usage
+  is `unknown`, never borrowed from the Claude or Codex readers.
+
+Nogging never stores, prints or passes a credential: registering a provider is
+an operator step in Pi (see [Using Nogging with Pi](using-with-pi.md)). Nogging
+ships no order; a consumer project sets its own.
+
 ## Drift
 
 `scripts/nogg doctor` prints `NOTE model-selection: …` lines, never failures,
@@ -317,8 +398,12 @@ of this host, and GLM 5.3 for `complex` at `high`. Both IDs are in the model
 catalog bundled with Pi 1.4.0 under `zai`. That catalog maps only `low`, `high`
 and `max` for these models, so Pi itself raises `medium` to `high` (and `off`
 or `minimal` to `low`); the table records the requested level, as for the
-other runtimes. Rows for other providers follow in the provider-order task of
-the same change.
+other runtimes. The `anthropic` and `openai-codex` rows mirror the native
+Claude and Codex rows of the same tier, and every ID is in the same bundled
+catalog under that provider. This
+repository orders `complex` as `anthropic` at `high` (matching its Claude
+override) then `zai`, and `standard` as `openai-codex` then `zai`; `gpt-6.1-sol`
+is not ordered, which keeps the Codex cost policy.
 
 ## Sources
 

@@ -297,7 +297,9 @@ A project can override a tier's effort for Claude, Codex or Pi with a
 `--effort` > project override > table, `session list` shows `effort=<level>
 (project)`, and a malformed block refuses `--tier` launches (check with
 `scripts/nogg models check`).
-A Pi tier launch also forwards the tier's provider. An unknown tier, an unknown
+A Pi tier launch also forwards the tier's provider; with a project provider order it takes the
+first provider whose credential Pi reports ready and names any it skipped (see
+`model-selection.md` *Pi providers*). An unknown tier, an unknown
 level and a missing or invalid table refuse — all before any side effect. The record stores
 `selection_tier` and `session list` shows `tier=<tier>` in the `MODEL` cell. The
 Orchestration Agent launches every sub-session this way. See

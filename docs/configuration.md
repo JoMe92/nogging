@@ -274,12 +274,25 @@ Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with
 `routine`, `standard` or `complex` and agent `claude`, `codex` or `pi`. `model`, `effort` or
 both are accepted, at least one; Antigravity carries its effort in the model name and is
 not overridden. A Pi `effort` is one of Pi's thinking levels (`off`, `minimal`, `low`,
-`medium`, `high`, `xhigh`, `max`), and a Pi override keeps the table's provider. A model is 1 to 120 characters: a letter or digit, then only letters,
+`medium`, `high`, `xhigh`, `max`), and a Pi `model` or `effort` keeps the tier's provider. A model is 1 to 120 characters: a letter or digit, then only letters,
 digits and `. _ : / @ + -`. An override never changes the model-selection table. A malformed block is
 rejected by name.
 
+A Pi entry also takes two provider keys (see [Pi providers](model-selection.md#pi-providers)):
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `providers` | array of Pi provider IDs | The order a `--tier` launch tries: with two or more, the first whose credential `pi auth check` reports ready is used; one is used without a check. Each ID once. |
+| `rows` | object | `rows.<provider>` is `{"model": "<name>", "effort": "<level>"}`, both required: it adds a row for any provider ID Pi knows or replaces the table's row for it. |
+
+Every listed provider needs a row (the table's or `rows`), and a plain Pi `model` is refused beside
+two or more providers; `models check`, `validate` and a tier launch refuse either before any side
+effect. A Pi `effort` applies to whichever row a launch uses.
+
 ```json
-"tier_overrides": {"complex": {"codex": {"model": "gpt-6.1-sol", "effort": "medium"}},
+"tier_overrides": {"complex": {"codex": {"model": "gpt-6.1-sol", "effort": "medium"},
+                               "pi": {"providers": ["anthropic", "zai"],
+                                      "rows": {"anthropic": {"model": "claude-opus-5-5", "effort": "high"}}}},
                    "standard": {"pi": {"effort": "high"}}}
 ```
 
