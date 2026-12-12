@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "selection": {"agent": "codex", "control": "happier", "source": "saved", "problem": null},
+  "service": {"unit": "nogg-orchestrator-nogging.service", "enabled": "enabled", "active": "active", "linger": true},
+  "lock": {"state": "held", "host": "delivery-host", "pid": 4242, "created_at": "2026-12-12T10:00:00+00:00"},
+  "trust": {"status": "trusted", "ok": true, "detail": "~/.codex/config.toml trusts /srv/nogging and every hook handler it loads"},
+  "prerequisites": {"met": true, "problems": []},
+  "authority": {"label": "HOST-ACCESS (command floor retained)", "expected": "HOST-ACCESS (command floor retained)", "floor": "retained"},
+  "resume": {
+    "exact_verified": false,
+    "checkpoint": {"conversation_id": "00000000-0000-4000-8000-000000000001", "established": true},
+    "note": "an established conversation is not resumed after a crash, restart, reboot or switch back (TASK-DRO-009); start a new one with `scripts/nogg orchestrator start` after `docs/using-with-codex.md` *Recovery*"
+  },
+  "stop": {"unreconciled": null},
+  "session": {
+    "name": "nogg-orchestrator-nogging", "state": "running", "started_at": "2026-12-12T10:00:05Z",
+    "agent": "codex", "control": "happier", "model": "gpt-5.5", "profile": "orchestrator",
+    "conversation_id": "00000000-0000-4000-8000-000000000001",
+    "remote_session_id": "remote-1", "link": null,
+    "readiness": {"process": "running", "backend": "ready", "remote": "reachable", "ready": true},
+    "exit_reason": null
+  },
+  "ready": true,
+  "usage": {"state": "attributed", "runtime": "codex", "source": "codex conversation",
+            "source_id": "00000000-0000-4000-8000-000000000001", "reason": null}
+}

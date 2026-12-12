@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "scripts/nogg orchestrator status --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "selection", "service", "lock", "trust", "prerequisites",
+               "authority", "resume", "stop", "session", "ready", "usage"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "selection": {
+      "type": "object", "additionalProperties": false,
+      "required": ["agent", "control", "source", "problem"],
+      "properties": {
+        "agent": {"enum": ["claude", "codex"]},
+        "control": {"enum": ["native", "happier"]},
+        "source": {"enum": ["saved", "default", "unusable"]},
+        "problem": {"type": ["string", "null"]}
+      }
+    },
+    "service": {
+      "type": "object", "additionalProperties": false,
+      "required": ["unit", "enabled", "active", "linger"],
+      "properties": {
+        "unit": {"type": "string"}, "enabled": {"type": "string"},
+        "active": {"type": "string"}, "linger": {"type": "boolean"}
+      }
+    },
+    "lock": {
+      "type": "object", "additionalProperties": false,
+      "required": ["state", "host", "pid", "created_at"],
+      "properties": {
+        "state": {"type": "string"},
+        "host": {"type": ["string", "null"]}, "pid": {"type": ["integer", "string", "null"]},
+        "created_at": {"type": ["string", "null"]}
+      }
+    },
+    "trust": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "ok", "detail"],
+      "properties": {
+        "status": {"enum": ["trusted", "untrusted", "ancestor-only", "missing", "unknown"]},
+        "ok": {"type": "boolean"}, "detail": {"type": "string"}
+      }
+    },
+    "prerequisites": {
+      "type": "object", "additionalProperties": false,
+      "required": ["met", "problems"],
+      "properties": {"met": {"type": "boolean"}, "problems": {"type": "array", "items": {"type": "string"}}}
+    },
+    "authority": {
+      "type": "object", "additionalProperties": false,
+      "required": ["label", "expected", "floor"],
+      "properties": {
+        "label": {"type": ["string", "null"]}, "expected": {"type": ["string", "null"]},
+        "floor": {"enum": ["retained", "unverified", "lifted", "none"]}
+      }
+    },
+    "resume": {
+      "type": "object", "additionalProperties": false,
+      "required": ["exact_verified", "checkpoint", "note"],
+      "properties": {
+        "exact_verified": {"type": "boolean"},
+        "checkpoint": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "required": ["conversation_id", "established"],
+          "properties": {"conversation_id": {"type": ["string", "null"]}, "established": {"type": "boolean"}}
+        },
+        "note": {"type": ["string", "null"]}
+      }
+    },
+    "stop": {
+      "type": "object", "additionalProperties": false, "required": ["unreconciled"],
+      "properties": {"unreconciled": {"type": ["string", "null"]}}
+    },
+    "session": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["name", "state", "started_at", "agent", "control", "model", "profile", "conversation_id",
+                   "remote_session_id", "link", "readiness", "exit_reason"],
+      "properties": {
+        "name": {"type": ["string", "null"]}, "state": {"type": "string"},
+        "started_at": {"type": ["string", "null"]},
+        "agent": {"enum": ["claude", "codex"]}, "control": {"enum": ["native", "happier"]},
+        "model": {"type": ["string", "null"]}, "profile": {"type": ["string", "null"]},
+        "conversation_id": {"type": ["string", "null"]},
+        "remote_session_id": {"type": ["string", "null"]},
+        "link": {"type": ["string", "null"]},
+        "readiness": {"type": ["object", "null"]},
+        "exit_reason": {"type": ["string", "null"]}
+      }
+    },
+    "ready": {"type": ["boolean", "null"]},
+    "usage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["state", "runtime", "source", "reason"],
+      "properties": {
+        "state": {"enum": ["attributed", "unknown"]},
+        "runtime": {"type": "string"},
+        "source": {"type": ["string", "null"]},
+        "source_id": {"type": "string"},
+        "reason": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

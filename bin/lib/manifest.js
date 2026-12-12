@@ -75,6 +75,7 @@ module.exports = {
     'scripts/lib/orchestrator_authority.py',
     'scripts/lib/orchestrator_recovery.py',
     'scripts/lib/orchestrator_happier.py',
+    'scripts/lib/orchestrator_status.py',
     'scripts/lib/session_pause.py',
     'scripts/lib/session_wake.py',
     'scripts/lib/session_warm.py',
