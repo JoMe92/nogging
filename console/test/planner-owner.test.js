@@ -13,6 +13,10 @@ import { DraftRefused, TITLE_MAX, cleanTitle, createDrafts } from '../server/pla
 import {
   MAX_ACTIVE_DEVICES, OwnerRefused, PAIR_TTL_MS, cleanLabel, createOwners, normalizeCode,
 } from '../server/planner/owner.js';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import { checkMethod } from '../server/policy.js';
+import plannerRoute, { ownerCookieHeader, plannerRoute as routeOf } from '../server/routes/planner.js';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const OWNER = 'a'.repeat(32);
@@ -214,4 +218,159 @@ test('redaction: no key, code, label or title is in the audit or the device list
   };
   walk(state.dir);
   for (const secret of [first.key, second.key, code]) assert.ok(!all.join('\n').includes(secret));
+});
+
+test('policy: planner POSTs need an Origin and JSON; the cookie is HttpOnly, Strict and path-scoped', () => {
+  const json = { origin: 'http://127.0.0.1:1', 'content-type': 'application/json' };
+  assert.deepEqual(checkMethod('POST', '/api/v1/planner/drafts', json), { ok: true });
+  assert.equal(checkMethod('POST', '/api/v1/planner/drafts', { 'content-type': 'application/json' }).status, 403);
+  assert.equal(checkMethod('POST', '/api/v1/planner/drafts', { origin: json.origin }).status, 415);
+  assert.equal(checkMethod('POST', '/api/v1/planner/Drafts', json).status, 405);
+  assert.equal(routeOf('/api/v1/planner/drafts/../owner'), null);
+  assert.equal(routeOf('/api/v1/planner/drafts/ABC'), null);
+  assert.equal(routeOf('/api/v1/planner/owner/devices/x/revoke'), null);
+  assert.deepEqual(routeOf(`/api/v1/planner/drafts/${'a'.repeat(32)}/rename`), { kind: 'rename', id: 'a'.repeat(32) });
+  const header = ownerCookieHeader(7480, 'k'.repeat(43));
+  assert.match(header, /^nogg-owner-7480=k{43}; Max-Age=\d+; Path=\/api\/v1\/planner; HttpOnly; SameSite=Strict$/);
+  assert.match(ownerCookieHeader(7480, null), /^nogg-owner-7480=; Max-Age=0;/);
+});
+
+// --- medium: the routes on a real server -------------------------------------------------------
+
+const SECRET = Buffer.alloc(32, 9);
+
+async function startServer(where, { now = () => NOW } = {}) {
+  // The login is fixed per request: the `x-test-session` header picks the session id, so each
+  // simulated device has its own login and CSRF token; no header means no login.
+  const sessionCheck = {
+    check: (req) => (req.headers['x-test-session']
+      ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+      : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
+  };
+  const server = createConsoleServer({
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute],
+    deps: { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, now },
+  });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  return { server, port };
+}
+
+function device(port, session) {
+  let cookie = null;
+  const origin = `http://127.0.0.1:${port}`;
+  const call = async (method, path, body) => {
+    const headers = { 'x-test-session': session };
+    if (cookie) headers.cookie = cookie;
+    if (method === 'POST') {
+      Object.assign(headers, { origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, session) });
+    }
+    const answer = await fetch(`${origin}${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    const set = answer.headers.get('set-cookie');
+    if (set) {
+      const [pair] = set.split(';');
+      cookie = pair.endsWith('=') ? null : pair;
+    }
+    return { status: answer.status, body: await answer.json() };
+  };
+  return {
+    get: (path) => call('GET', path),
+    post: (path, body) => call('POST', path, body),
+    get cookie() { return cookie; },
+    set cookie(value) { cookie = value; },
+  };
+}
+
+test('routes: a second device without a pairing grant cannot enumerate chats; a paired one resumes the draft', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  const phone = device(port, 'session-phone');
+  assert.deepEqual((await laptop.get('/api/v1/planner/owner')).body, { enrolled: false });
+  assert.equal((await laptop.get('/api/v1/planner/drafts')).status, 403, 'a login alone reads no draft');
+  const enrolled = await laptop.post('/api/v1/planner/owner/enrol', { label: 'Laptop' });
+  assert.equal(enrolled.status, 201);
+  assert.ok(laptop.cookie);
+  assert.equal((await laptop.post('/api/v1/planner/owner/enrol', {})).body.error.code, 'already_enrolled');
+  const created = await laptop.post('/api/v1/planner/drafts', { title: 'Phone planning' });
+  assert.equal(created.status, 201);
+  const { id } = created.body.draft;
+
+  // Signed in, not paired: nothing to enumerate, no draft by id.
+  const listed = await phone.get('/api/v1/planner/drafts');
+  assert.equal(listed.status, 403);
+  assert.equal(listed.body.error.code, 'owner_required');
+  assert.equal((await phone.get(`/api/v1/planner/drafts/${id}`)).status, 403);
+  // Another owner of its own sees an empty history.
+  const stranger = device(port, 'session-stranger');
+  await stranger.post('/api/v1/planner/owner/enrol', {});
+  assert.deepEqual((await stranger.get('/api/v1/planner/drafts')).body.drafts, []);
+  assert.equal((await stranger.get(`/api/v1/planner/drafts/${id}`)).status, 404);
+
+  const pairing = await laptop.post('/api/v1/planner/owner/pair-code', {});
+  assert.equal(pairing.status, 201);
+  assert.match(pairing.body.code, /^[0-9A-Z]{5}-[0-9A-Z]{5}$/);
+  const paired = await phone.post('/api/v1/planner/owner/pair', { code: pairing.body.code, label: 'Phone' });
+  assert.equal(paired.status, 201);
+  const resumed = await phone.get(`/api/v1/planner/drafts/${id}`);
+  assert.equal(resumed.body.draft.title, 'Phone planning');
+  const renamed = await phone.post(`/api/v1/planner/drafts/${id}/rename`, { title: 'Planned on the phone', version: 1 });
+  assert.equal(renamed.body.draft.version, 2);
+  const stale = await laptop.post(`/api/v1/planner/drafts/${id}/rename`, { title: 'Old tab', version: 1 });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.draft.title, 'Planned on the phone');
+  assert.equal((await laptop.get('/api/v1/planner/drafts?q=phone')).body.drafts.length, 1);
+  assert.equal((await laptop.post(`/api/v1/planner/drafts/${id}/archive`, { archived: true, version: 2 })).status, 200);
+  assert.equal((await laptop.get('/api/v1/planner/drafts')).body.drafts.length, 0);
+  assert.equal((await laptop.get('/api/v1/planner/drafts?archived=1')).body.drafts.length, 1);
+  assert.equal((await laptop.get('/api/v1/planner/drafts?archived=yes')).status, 400);
+});
+
+test('routes: CSRF, login and replay refusals; revoking a device ends its access', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const origin = `http://127.0.0.1:${port}`;
+  const noCsrf = await fetch(`${origin}/api/v1/planner/drafts`, {
+    method: 'POST', headers: { 'x-test-session': 'session-laptop', origin, 'content-type': 'application/json', cookie: laptop.cookie },
+    body: '{}',
+  });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await noCsrf.json()).error.code, 'csrf_required');
+  const noLogin = await fetch(`${origin}/api/v1/planner/drafts`, { headers: { cookie: laptop.cookie } });
+  assert.equal(noLogin.status, 401, 'an owner key without a login reads nothing');
+
+  const { body: { code } } = await laptop.post('/api/v1/planner/owner/pair-code', {});
+  const phone = device(port, 'session-phone');
+  assert.equal((await phone.post('/api/v1/planner/owner/pair', { code })).status, 201);
+  const thief = device(port, 'session-thief');
+  const replay = await thief.post('/api/v1/planner/owner/pair', { code });
+  assert.equal(replay.status, 401);
+  assert.equal(replay.body.error.code, 'bad_code');
+  assert.ok(!JSON.stringify(replay.body).includes(code.replace('-', '')), 'the refusal does not echo the code');
+
+  const devices = (await laptop.get('/api/v1/planner/owner/devices')).body.devices;
+  assert.equal(devices.length, 2);
+  const phoneId = devices.find((d) => !d.current).id;
+  const phoneCookie = phone.cookie;
+  assert.equal((await laptop.post(`/api/v1/planner/owner/devices/${phoneId}/revoke`, {})).status, 200);
+  phone.cookie = phoneCookie;
+  assert.equal((await phone.get('/api/v1/planner/drafts')).status, 403, 'a revoked key is refused');
+  // Revoking the calling device clears its cookie.
+  const self = (await laptop.get('/api/v1/planner/owner/devices')).body.devices.find((d) => d.current).id;
+  await laptop.post(`/api/v1/planner/owner/devices/${self}/revoke`, {});
+  assert.equal(laptop.cookie, null);
+});
+
+test('routes: too many failed pairing codes are refused for a while', async () => {
+  const where = project();
+  let now = NOW;
+  const { port } = await startServer(where, { now: () => now });
+  const guesser = device(port, 'session-guess');
+  for (let i = 0; i < 5; i += 1) assert.equal((await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' })).status, 401);
+  const limited = await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' });
+  assert.equal(limited.status, 429);
+  now += 61_000;
+  assert.equal((await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' })).status, 401);
 });

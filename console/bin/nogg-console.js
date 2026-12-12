@@ -221,7 +221,7 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
     port,
     assets,
     sessionCheck: auth,
-    deps: { nogg, sessionsSource, live, auth, stateDir, build },
+    deps: { nogg, sessionsSource, live, auth, stateDir, build, root },
   });
   let bound;
   try {
