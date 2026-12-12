@@ -185,11 +185,13 @@ check "task-done still refuses a fast-lane Bead that is not closed" is "$rc" 1
 check "the refusal names the status" has "$out" "SPEC-open1 is not closed"
 echo '[{"id": "SPEC-plain1", "status": "closed", "labels": ["discovery"]}]' > "$work/show-SPEC-plain1.json"
 rc=0; out=$(run task-done SPEC-plain1) || rc=$?
-check "task-done still refuses an unmapped Bead without the label" has "$out" "carries no openspec:task: label"
+check "task-done accepts a closed discovery-only standalone Bead" is "$rc" 0
+check "standalone completion has no task to tick" has "$out" "SPEC-plain1 has no task to tick"
+check "standalone completion ticks nothing" is "$(tasks_sum)" "$before"
 echo '[{"id": "SPEC-half1", "status": "closed", "labels": ["ceremony:fast", "openspec:change:demo"]}]' > "$work/show-SPEC-half1.json"
 rc=0; out=$(run task-done SPEC-half1) || rc=$?
 check "a fast-lane label never repairs a broken openspec: pair" is "$rc" 1
-check "the broken pair gets today's refusal" has "$out" "SPEC-half1 carries no openspec:task: label"
+check "the broken pair gets a mapping refusal" has "$out" "incomplete OpenSpec labels"
 write_config ""
 rc=0; out=$(run task-done SPEC-fast1) || rc=$?
 check "always-full: task-done refuses the Bead as before" is "$rc" 1

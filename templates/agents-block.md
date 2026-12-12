@@ -22,12 +22,11 @@ are confined to *Tool notes* at the end.
    <reason>` commit trailer and a discovery note on the Bead. Run a long command (a suite, a build) as one
    blocking call with a timeout long enough for it to finish —
    `./scripts/nogg run-quiet -- <command>` prints one line on success and
-   only the tail on failure — and never poll a running command (*Tool notes*
-   has the per-runtime detail). Then close the Bead (`bd close <id>`) and
-   immediately run `./scripts/nogg task-done <id>` to tick its mapped
-   `tasks.md` line (it refuses unless the Bead is already closed), bundling
-   that tick into the Bead's last commit, and add a Bead note listing every
-   commit SHA and the evidence.
+   only the tail on failure — never poll a running command. Close the Bead (`bd close <id>`) and
+   run `./scripts/nogg task-done <id>` (refuses unless the Bead is already closed).
+   Bundle the mapped tick into the Bead's last commit; standalone and follow-ups
+   have no checkbox. Invalid mappings and oversized fast work fail. Add a note
+   listing every commit SHA and evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note — never as serialized
    data, and never by editing `openspec/`. Prefer

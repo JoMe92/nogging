@@ -264,6 +264,12 @@ why it is fast. The steps:
    exits zero. There is no execution-log entry, because there is no change to
    mirror into.
 
+For any closed Bead, `task-done` ticks a uniquely mapped task; a valid standalone
+or change follow-up has no checkbox and succeeds without writing. It refuses
+unreadable tracker data, incomplete or ambiguous mappings, and ambiguous or
+disabled fast-lane labels. Fast-lane size checks still apply before success.
+Restricted sessions use the checkout-aware broker for the same checks.
+
 `validate`, `materialize`, `sync`, the completion check and the archive
 readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for
 it and never write for it.

@@ -1137,17 +1137,31 @@ def task_done(bead_id):
         print(result.get("output", ""), end="")
         return
     out = run(CFG["beads_command"], "show", bead_id, "--json").stdout.strip()
-    decoded = json.loads(out or "[]")
+    try:
+        decoded = json.loads(out)
+    except ValueError as exc:
+        raise RuntimeError("task-done: unreadable tracker response") from exc
     records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
     if isinstance(records, dict): records = [records]
-    if not records:
+    if records == []:
         raise RuntimeError(f"task-done: no such Bead {bead_id}")
+    if (not isinstance(records, list) or len(records) != 1
+            or not isinstance(records[0], dict) or issue_id(records[0]) != bead_id):
+        raise RuntimeError("task-done: unreadable tracker response")
     issue = records[0]
     if issue.get("status") != "closed":
         raise RuntimeError(f"task-done: {bead_id} is not closed (status: "
                             f"{issue.get('status')!r}); run `bd close {bead_id}` first")
-    _change, task = mapping(issue)
-    if not task and fast_lane_bead(issue):
+    classified = classify_mapping(issue)
+    if classified.kind == "invalid":
+        raise RuntimeError("task-done: " + "; ".join(d.message for d in classified.diagnostics)
+                           + "; no openspec:task mapping can be used")
+    ls = issue.get("labels") or []
+    fast_count = ls.count("ceremony:fast")
+    if fast_count and (fast_count != 1 or classified.kind != "unmapped"
+                       or any(label.startswith("openspec:") for label in ls)):
+        raise RuntimeError("task-done: ambiguous ceremony:fast labels")
+    if fast_count and fast_lane_bead(issue):
         # A fast-lane Bead (adaptive-ceremony, design Decision 3) has no change and
         # no tasks.md line, so there is nothing to tick.
         # The backstop of design Decision 4: this repository's hooks path does not run the
@@ -1159,8 +1173,12 @@ def task_done(bead_id):
             print(f"task-done: WARN {note}", file=sys.stderr)
         print(f"task-done: {bead_id} is a fast-lane Bead (ceremony:fast); there is no task to tick")
         return
-    if not task:
-        raise RuntimeError(f"task-done: {bead_id} carries no openspec:task: label")
+    if fast_count:
+        raise RuntimeError(f"task-done: {bead_id} carries no openspec:task: label; fast lane is disabled")
+    if classified.kind in ("unmapped", "followup"):
+        print(f"task-done: {bead_id} has no task to tick")
+        return
+    _change, task = classified.change, classified.task
     tasks, duplicates = task_map()
     entry = tasks.get(task)
     if task in duplicates or (entry and entry.get("change") != _change):
