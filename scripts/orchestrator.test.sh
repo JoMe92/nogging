@@ -23,6 +23,10 @@ source "$here/lib/test-env.sh"
 if [[ -f "$here/lib/orchestrator_selection_test.py" ]]; then
   python3 "$here/lib/orchestrator_selection_test.py"
 fi
+# The pure recovery decisions: resume, adoption and legacy reading (TASK-DRO-004; likewise).
+if [[ -f "$here/lib/orchestrator_recovery_test.py" ]]; then
+  python3 "$here/lib/orchestrator_recovery_test.py"
+fi
 # The pure authority per runtime and role (TASK-DRO-003; source-only likewise).
 if [[ -f "$here/lib/orchestrator_authority_test.py" ]]; then
   python3 "$here/lib/orchestrator_authority_test.py"
