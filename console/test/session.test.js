@@ -10,7 +10,9 @@ import { createNoggClient } from '../server/nogg-client.js';
 import { loadAssets } from '../server/assets.js';
 import { ROUTES } from '../server/routes/index.js';
 import sessionRoute from '../server/routes/session.js';
-import { parseRoute } from '../web/router.js';
+import { parseRoute, getView } from '../web/router.js';
+import { FakeNode, find, hasClass, textOf } from './helpers/fake-dom.js';
+import { activityLine, displayControl, refreshNote, signalHeading } from '../web/activity-model.js';
 import { detailFields, outputBlock } from '../web/views/session.js';
 import { atBottom, collapseLifecycle, describeTime, nextScrollTop, signalSummary, statusText } from '../web/format.js';
 import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
@@ -120,14 +122,83 @@ test('the view builds no markup from agent text', () => {
 test('No input control: the view has no form or field, and its buttons only read', () => {
   const source = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'session.js'), 'utf8');
   assert.doesNotMatch(source, /'(input|textarea|select|form)'/);
-  // The buttons come from the shared component (TASK-CSP-008): the same three, nothing else.
-  assert.deepEqual([...source.matchAll(/\bbutton\(\{ label: '([^']+)'/g)].map((m) => m[1]).sort(), ['Pause', 'Refresh', 'Show all']);
+  // The buttons come from the shared component: the same three, nothing else. The display control
+  // and Refresh take their words from the activity model (TASK-NCW-005).
+  assert.deepEqual([...source.matchAll(/\bbutton\(\{ label: ([^,]+),/g)].map((m) => m[1]).sort(), ["'Show all'", 'PAUSE_LABEL', 'REFRESH_LABEL']);
   assert.equal([...source.matchAll(/\bbutton\(\{/g)].length, 3, 'Refresh, Pause and Show all, nothing else');
   assert.doesNotMatch(source, /el\('button'/, 'no local button is built any more');
   assert.doesNotMatch(source, /method:\s*'(POST|PUT|PATCH|DELETE)'/i);
 });
 
+test('current activity is told from a historical signal', () => {
+  const running = example('session').data.session;
+  assert.deepEqual(activityLine({ ...running, state: 'running' }), { state: 'running', current: true, word: 'Active now' });
+  assert.deepEqual(activityLine({ ...running, state: 'idle' }), { state: 'idle', current: false, word: 'Not working now' });
+  assert.equal(activityLine({ ...running, state: 'stopped', ended_at: '2026-12-08T11:00:00Z' }).word, 'Ended');
+  const old = signalHeading({ before: true });
+  assert.deepEqual([old.title, old.historical], ['Historical signal', true]);
+  assert.match(old.note, /not what the worker does now/);
+  assert.deepEqual([signalHeading({ before: false }).title, signalHeading({ before: false }).historical], ['Latest signal', false]);
+  assert.match(signalHeading(null).note, /No signal/);
+});
+
+test('pausing is named as display-only and resuming sends nothing to the worker', () => {
+  const live = displayControl({ paused: false, active: true });
+  assert.equal(live.label, 'Pause live updates');
+  assert.match(live.note, /does not stop or message the worker/);
+  const paused = displayControl({ paused: true, active: true });
+  assert.equal(paused.label, 'Resume live updates');
+  assert.match(paused.note, /worker continues/);
+  assert.match(paused.note, /sends nothing to the worker/);
+  const ended = displayControl({ paused: false, active: false });
+  assert.equal(ended.disabled, true, 'an ended session has nothing to pause');
+  assert.match(refreshNote, /never changes a worker/);
+});
+
 // ---- medium ----
+
+test('pause and resume in the view: the worker is untouched, resume reads again, only GET is used', async () => {
+  const sessionDoc = example('session');
+  const realFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (path, init = {}) => {
+    requests.push({ path, method: init.method ?? 'GET' });
+    const data = path.endsWith('/output') ? { lines: ['working…'], truncated: false } : sessionDoc.data;
+    return { ok: true, status: 200, json: async () => ({ data, fetched_at: new Date().toISOString() }) };
+  };
+  FakeNode.prototype.querySelector = function querySelector(selector) {
+    const wanted = selector.slice(1);
+    return find(this, (node) => (selector[0] === '#' ? node.getAttribute('id') === wanted : hasClass(node, wanted))) ?? null;
+  };
+  globalThis.document.addEventListener = () => {};
+  globalThis.document.removeEventListener = () => {};
+  await import('../web/views/session.js');
+  const view = getView('session');
+  const container = new FakeNode('div');
+  view.render(container, { name: 'sf-lead-a' });
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const button = (text) => find(container, (node) => node.tag === 'button' && textOf(node).startsWith(text));
+  try {
+    await settle();
+    const first = requests.length;
+    assert.equal(first, 2, 'one read of the detail and one of the output');
+    assert.ok(button('Pause live updates') && button('Refresh now'), 'the display controls are named');
+    button('Pause live updates').listeners.click[0]();
+    assert.ok(button('Resume live updates'), 'the pause is named as such');
+    assert.match(textOf(container), /Live updates are paused on this page only\. The worker continues\./);
+    assert.match(textOf(container), /Display paused; the worker continues/);
+    assert.equal(requests.length, first, 'pausing reads nothing');
+    button('Resume live updates').listeners.click[0]();
+    await settle();
+    assert.equal(requests.length, first + 2, 'resuming fetches the current evidence');
+    assert.ok(requests.every((request) => request.method === 'GET' && request.path.startsWith('/api/v1/sessions/')), 'nothing is sent to the worker');
+    assert.ok(button('Pause live updates'), 'back to live');
+    assert.ok(find(container, (node) => node.getAttribute('role') === 'toolbar' && node.getAttribute('aria-label') === 'Display of this session'));
+  } finally {
+    view.leave();
+    globalThis.fetch = realFetch;
+  }
+});
 
 const assets = loadAssets(join(CONSOLE_DIR, 'web'));
 const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };

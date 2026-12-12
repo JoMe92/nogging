@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 import {
   BUTTON_VARIANTS, CHIP_KINDS, NOTICE_KINDS, badge, button, card, chip, counterText, emptyState, errorState, field, input,
-  loadingState, notice, pageHeading, panel, select, setBusy, setField, submenu, tab, table, tabs, textarea, time,
+  loadingState, notice, pageHeading, panel, select, setBusy, setField, statusRow, submenu, tab, table, tabs, textarea, time, toolbar,
 } from '../web/components.js';
 import { emptyState as domEmptyState } from '../web/dom.js';
 
@@ -212,4 +212,15 @@ test('Settings lists no session', () => {
   const text = findAll(nodes, () => true).map((n) => textOf(n)).join(' ');
   assert.doesNotMatch(text, /lead-secret-name|running session/i);
   assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 0, 'no session table');
+});
+
+test('A toolbar groups the controls under one label, and a status row lists the facts as text', () => {
+  const bar = toolbar('Display of this page', button({ label: 'One' }), button({ label: 'Two' }));
+  assert.deepEqual([bar.getAttribute('role'), bar.getAttribute('aria-label')], ['toolbar', 'Display of this page']);
+  assert.equal(findAll(bar, (n) => n.tag === 'button').length, 2);
+  const row = statusRow(['Updated 2 min ago', null, '', HOSTILE]);
+  assert.equal(row.getAttribute('role'), 'status');
+  assert.deepEqual(findAll(row, (n) => hasClass(n, 'ds-status-item')).map(textOf), ['Updated 2 min ago', HOSTILE], 'empty items are left out; markup stays text');
+  assert.ok(!hasClass(row, 'ds-status-row-stale'));
+  assert.ok(hasClass(statusRow(['x'], { stale: true }), 'ds-status-row-stale'));
 });

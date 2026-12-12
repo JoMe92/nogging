@@ -9,11 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeNode, find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 import { REPO_DIR } from './helpers/root.js';
+import { modelAvailability } from '../web/activity-model.js';
+import { modelTable } from '../web/settings-model.js';
 import { grantsDir } from '../server/grants.js';
 import { createActions, parseActionBody, stateAudit } from '../server/actions.js';
 import { settingsHandler, settingsMessage } from '../server/actions/settings.js';
 import {
-  effortChoices, modelChoices, pendingRows, requestConfirmation, requestFields, requestOutcome, valueText,
+  effortChoices, modelChoices, pendingRows, requestConfirmation, requestFields, requestOutcome, requestPreview, valueText,
 } from '../web/settings-request.js';
 
 FakeNode.prototype.querySelector = function querySelector() { return null; };
@@ -307,4 +309,53 @@ test('the diagnostics row says its verdict in a notice, with the rows as a list 
   assert.ok(find(warn, (n) => hasClass(n, 'ds-notice-warning')));
   const terms = findAll(warn, (n) => n.tag === 'dt').map(textOf);
   assert.deepEqual(terms, ['This page', 'Serving build', 'Installed files', 'Installed CLI', 'Latest release']);
+});
+
+// ---- TASK-NCW-005: a request is previewed, tracked and limited to this project ----
+
+test('an unlisted model says so, a project override says it is this project\'s only', () => {
+  const { rows } = modelTable(EXAMPLE.data.models);
+  const cells = rows.flatMap((row) => row.cells);
+  assert.ok(cells.some((cell) => cell === null), 'the example has a harness and tier without a model');
+  assert.match(modelAvailability(null).text, /lists no model here/);
+  assert.equal(modelAvailability(cells.find((cell) => cell?.source === 'project')).text, 'Set by this project only; the table value is shown beside it.');
+  assert.equal(modelAvailability(cells.find((cell) => cell?.source === 'table')).text, 'From the model table.');
+  const page = settingsNodes('models', { fetched_at: '2026-12-11T09:30:00Z', stale: false, data: EXAMPLE.data, error: null }, NOW).flat(Infinity);
+  assert.ok(findAll(page, (n) => hasClass(n, 'cell-none')).every((n) => textOf(n) === 'Not listed'));
+  assert.match(textOf(page), /not a check that the provider offers it or has quota left/);
+});
+
+test('the preview shows the exact key and value before anything is asked, and the confirmation limits it to this project', () => {
+  const models = EXAMPLE.data.models;
+  const none = requestPreview({ harness: 'codex', tier: 'complex', model: '', effort: '' }, models);
+  assert.deepEqual([none.ready, /^Nothing to preview yet: /.test(none.text)], [false, true]);
+  const ready = requestPreview({ harness: 'codex', tier: 'complex', model: 'other', other: 'gpt-6-nova', effort: '' }, models);
+  assert.equal(ready.ready, true);
+  assert.equal(ready.text, 'Preview: tier_overrides.complex.codex = {"model": "gpt-6-nova"}. Nothing is sent until you confirm.');
+  const lines = requestConfirmation({ tier: 'complex', agent: 'codex', model: 'gpt-6-nova' }, models, null).lines;
+  assert.match(lines.at(-1), /only this project\. The provider's own quota is not checked here; Usage shows it\./);
+});
+
+test('the form is a tracked request: a keyboard path through labelled controls to one submit, previewed as it changes', () => {
+  const { form } = formWith({ confirm: false, fetch: () => assert.fail('nothing is sent') });
+  const text = textOf(form.form);
+  assert.match(text, /Request a change \(tracked work\)/);
+  assert.match(text, /creates a tracked settings Bead and does nothing else now/);
+  // Every control is a native one in reading order, each with a label, and the only button submits.
+  const controls = findAll(form.form, (n) => ['select', 'input', 'button'].includes(n.tag));
+  assert.deepEqual(controls.map((n) => n.tag), ['select', 'select', 'select', 'input', 'select', 'input', 'button']);
+  for (const node of controls.filter((n) => n.tag !== 'button' && n.getAttribute('type') !== 'checkbox')) {
+    assert.ok(find(form.form, (n) => n.tag === 'label' && n.getAttribute('for') === node.getAttribute('id')), `a label for ${node.getAttribute('id')}`);
+  }
+  assert.equal(form.submit.getAttribute('type'), 'submit');
+  assert.equal(findAll(form.form, (n) => n.tag === 'button').length, 1);
+  const toolbarNode = find(form.form, (n) => n.getAttribute('role') === 'toolbar');
+  assert.ok(find(toolbarNode, (n) => n === form.submit), 'the submit sits in the toolbar');
+  const preview = find(form.form, (n) => n.getAttribute('id') === 'settings-preview');
+  assert.match(textOf(preview), /^Nothing to preview yet/);
+  assert.equal(form.controls.model.value, 'other', 'formWith chose another model name: codex, complex, no name yet');
+  Object.assign(form.controls.other, { value: '' });
+  Object.assign(form.controls.other, { value: 'gpt-6-nova' });
+  form.controls.other.listeners.input[0]();
+  assert.match(textOf(preview), /^Preview: tier_overrides\.complex\.codex = \{"model": "gpt-6-nova"\}/);
 });

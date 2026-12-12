@@ -134,7 +134,20 @@ export function requestConfirmation(fields, models, board) {
   } else {
     lines.push('No Lead starts now; the Bead waits on the Board.');
   }
+  lines.push('This limits only this project. The provider\'s own quota is not checked here; Usage shows it.');
   return { title: `Request a change of ${key}?`, lines, key, value };
+}
+
+/**
+ * The preview under the form, before anything is asked or sent: the key and value the choices
+ * make, or what is still missing. It says nothing happens by itself.
+ * @param {{harness: string, tier: string, model: string, other?: string, effort: string, startLead?: boolean}} form
+ */
+export function requestPreview(form, models) {
+  const request = requestFields(form);
+  if (!request.ok) return { ready: false, text: `Nothing to preview yet: ${request.problem}` };
+  const confirmation = requestConfirmation(request.fields, models, null);
+  return { ready: true, text: `Preview: ${confirmation.key} = ${valueText(confirmation.value)}. Nothing is sent until you confirm.` };
 }
 
 /** The result of an ended request in words, with the notice kind it is shown in. */

@@ -6,7 +6,7 @@ import { registerView } from '../router.js';
 import { el } from '../dom.js';
 import {
   actionable, badge, button, card, chip, counterText, emptyState, errorState, field, freshness, input, loadingState, nextAction, notice, pageHeading, panel,
-  priority, row, select, submenu, tab, table, tabs, textarea, time,
+  priority, row, select, statusRow, submenu, tab, table, tabs, textarea, time, toolbar,
 } from '../components.js';
 
 const specimen = (label, ...nodes) => el('div', { class: 'ds-specimen' }, el('span', { class: 'ds-specimen-label' }, label), ...nodes);
@@ -69,6 +69,13 @@ function freshnessExample(nowMs) {
     specimen('priority', priority('high'), priority('medium'), priority('low'))];
 }
 
+function toolbarExample(nowMs) {
+  return [specimen('toolbar', toolbar('Display of this page', button({ label: 'Pause live updates', variant: 'quiet' }), button({ label: 'Refresh now', variant: 'secondary' }))),
+    specimen('status row', statusRow([freshness('2026-12-11T11:58:00Z', { nowMs }), 'Reads again every 10 s', 'Running is active now; ended is history'])),
+    specimen('paused and stale', statusRow([freshness('2026-12-11T11:20:00Z', { nowMs }), 'Display paused; the worker continues'], { stale: true })),
+    el('p', { class: 'ds-hint' }, 'Pause names what it stops: this display only. Refresh is secondary and reads once. Neither reaches a worker.')];
+}
+
 function focusExample() {
   return [specimen('focus ring', button({ label: 'Button', variant: 'secondary', class: 'is-focus' }), tab({ label: 'Tab', href: '#/design', class: 'is-focus' }),
     input({ class: 'is-focus', 'aria-label': 'A focused field', value: 'Focused' })),
@@ -90,6 +97,7 @@ export function designNodes(nowMs = Date.parse('2026-12-11T12:00:00Z')) {
     panel({ title: 'Density and rows', id: 'ds-density' }, densities(nowMs)),
     panel({ title: 'Actions', id: 'ds-actions' }, actionsExample()),
     panel({ title: 'Freshness and priority', id: 'ds-freshness' }, freshnessExample(nowMs)),
+    panel({ title: 'Toolbar and status row', id: 'ds-toolbar' }, toolbarExample(nowMs)),
     panel({ title: 'Keyboard focus', id: 'ds-focus' }, focusExample()),
     panel({ title: 'Actionable messages', id: 'ds-messages' }, messagesExample()),
     panel({ title: 'Buttons', id: 'ds-buttons' }, buttons()),

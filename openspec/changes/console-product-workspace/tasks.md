@@ -22,7 +22,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §1 and the workspace-experience requirement with the same title. Adapt Board and ticket views with owner stages, separate technical task filter, stage timeline, one primary action and a disabled reason. Explain rank versus execution priority and routine tickets. Preserve create, defer, restore, drop and reorder with keyboard alternatives.
   Tests: small (stage matrix, routine exceptions, labels and forms). Medium (create, filter, move, reopen and restore selection). Check: console/test/ds-board-ticket.test.js, console/test/ticket-view.test.js.
 
-- [ ] TASK-NCW-005 [standard] [~640 loc] Distinguish agent activity from display and settings controls.
+- [x] TASK-NCW-005 [standard] [~640 loc] Distinguish agent activity from display and settings controls.
   Follow design §1 and the workspace-experience requirement with the same title. Migrate Agents, Session, Usage and Settings to shared toolbars and status rows. Retain raw output access and historical signals. Name pause as display-only, Refresh as secondary and settings changes as tracked requests. Explain provider availability and project-specific limits.
   Tests: small (activity, freshness, unavailable model and historical signal). Medium (pause and resume, provider request preview and keyboard path). Check: console/test/session.test.js, console/test/settings-request.test.js, console/test/overview.test.js.
 

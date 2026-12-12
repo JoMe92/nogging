@@ -8,7 +8,10 @@
 import { registerView } from '../router.js';
 import { createLiveClient } from '../live.js';
 import { el, clear } from '../dom.js';
-import { badge, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading, table } from '../components.js';
+import {
+  badge, button, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading, setBusy, statusRow, table, toolbar,
+} from '../components.js';
+import { REFRESH_LABEL, refreshNote } from '../activity-model.js';
 import {
   countText, formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, loopRows, modelText, sessionHref, sessionState,
   stateColour, stateText, workId,
@@ -83,7 +86,7 @@ function group(entry, nowMs, loops) {
       : el('div', { class: 'cards' }, entry.active.map((item) => activeCard(item, nowMs))),
     entry.ended.length > 0
       ? el('details', { class: 'ended' },
-        el('summary', null, `Ended in the last 24 hours (${entry.ended.length})`),
+        el('summary', null, `History: ended in the last 24 hours (${entry.ended.length}), not current activity`),
         el('div', { class: 'cards' }, entry.ended.map((session) => card(session, nowMs))))
       : null);
 }
@@ -151,8 +154,11 @@ export function agentsNodes(answer, nowMs) {
       hint: 'nogg api sessions',
     }), capabilitiesSection(answer.capabilities)].filter(Boolean);
   }
-  const nodes = [el('p', { class: answer.stale ? 'freshness freshness-stale' : 'freshness', role: 'status', 'data-freshness': '' },
-    freshness(answer, nowMs))];
+  const nodes = [statusRow([
+    el('span', { 'data-freshness': '' }, freshness(answer, nowMs)),
+    answer.live ? 'Following the live stream' : `Reading the list every ${POLL_MS / 1000} s`,
+    'Running sessions are active now; idle ones wait; ended ones are history',
+  ], { stale: Boolean(answer.stale) })];
   if (isEmpty(answer.data) && !(answer.loops?.loops?.length > 0)) {
     nodes.push(emptyState({
       title: 'No agent is running',
@@ -174,7 +180,10 @@ registerView('agents', {
     const body = el('div', { class: 'agents' });
     const banner = notice({ kind: 'warning', class: 'live-banner', hidden: '' },
       el('p', null, 'Live updates have stopped arriving. This list may be out of date; the Console is reconnecting.'));
-    container.append(pageHeading('Agents'), banner, body);
+    const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'agents-refresh-note' });
+    container.append(pageHeading('Agents'), toolbar('Agent list', refresh),
+      el('p', { id: 'agents-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} The list follows the live stream on its own; there is nothing to pause here.`),
+      banner, body);
     let answer = null;
     let timer = null;
     let closed = false;
@@ -192,8 +201,8 @@ registerView('agents', {
       }
       body.append(...agentsNodes({ ...answer, loops, capabilities }, Date.now()));
     };
-    const load = async () => {
-      if (closed || document.hidden || flowing) return;
+    const load = async ({ force = false } = {}) => {
+      if (closed || (!force && (document.hidden || flowing))) return;
       try {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         if (response.status === 401) {
@@ -254,6 +263,11 @@ registerView('agents', {
           line.textContent = freshness(answer, Date.now());
         }
       },
+    });
+    refresh.addEventListener('click', async () => {
+      setBusy(refresh, true, 'Refreshing…');
+      await Promise.all([load({ force: true }), loadLoops(), loadCapabilities()]);
+      setBusy(refresh, false);
     });
     paint();
     load();
