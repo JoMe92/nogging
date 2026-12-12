@@ -54,8 +54,10 @@ class FrameTest(unittest.TestCase):
             with self.assertRaises(pp.Refused) as caught:
                 pc.encode_frame(frame)
             self.assertEqual(caught.exception.code, "capability_refused")
+        # The prompt holds the owner's message and the material attached to it (TASK-NCW-010).
+        self.assertTrue(pc.encode_frame(pc.user_frame("x" * pp.PROMPT_MAX_CHARS)).endswith(b"\n"))
         with self.assertRaises(pp.Refused):
-            pc.encode_frame(pc.user_frame("x" * (pp.MESSAGE_MAX_CHARS + 1)))
+            pc.encode_frame(pc.user_frame("x" * (pp.PROMPT_MAX_CHARS + 1)))
 
 
 class ChildTest(unittest.TestCase):
