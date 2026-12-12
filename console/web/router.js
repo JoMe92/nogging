@@ -184,6 +184,7 @@ export function startRouter(container, onRoute = () => {}) {
   let entry = null;
   let invoker = null;
   let stopRestoring = () => {};
+  let restoring = false;
   let first = true;
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
   // The link used last, kept until the page is left; capture runs before the hash changes.
@@ -211,12 +212,14 @@ export function startRouter(container, onRoute = () => {}) {
     const stop = () => {
       observer.disconnect();
       window.clearTimeout(timer);
+      restoring = false;
       for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) window.removeEventListener(type, stop, true);
       stopRestoring = () => {};
     };
     const attempt = () => { if (restoreAttempt(record, env).done) stop(); };
     stopRestoring();
     stopRestoring = stop;
+    restoring = true;
     observer.observe(container, { childList: true, subtree: true });
     for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) window.addEventListener(type, stop, true);
     attempt();
@@ -224,8 +227,11 @@ export function startRouter(container, onRoute = () => {}) {
 
   const show = () => {
     const route = parseRoute(window.location.hash);
+    // A page left before it was fully restored keeps the position it was being restored to: the
+    // scroll now is only as far as the half-built page reaches.
+    const unfinished = restoring;
     stopRestoring();
-    if (entry !== null) memory.save(entry, { scroll: window.scrollY, invoker });
+    if (entry !== null && !unfinished) memory.save(entry, { scroll: window.scrollY, invoker });
     invoker = null;
     entry = stamp();
     const record = memory.recall(entry);
