@@ -2646,13 +2646,96 @@ def closure_event_key(issue):
     """Stable per-closure marker: `closed_at`, falling back to `updated_at`."""
     stamp = issue.get("closed_at") or issue.get("updated_at") or "closed"
     return f"<!-- nogg:{issue_id(issue)}:{stamp} -->"
+# --- Bead note privacy filter (TASK-CCW-001, GitHub #382 point 3) ----------
+# `sync` copies a closed Bead's note into a tracked execution-log.md, which a
+# public repository publishes. The note goes through this filter first. It is
+# dependency-free: the host's `redact` (this host's secret values and secret-
+# named `name=value`), the shared `session_signals.scrub_secrets` (private
+# keys, secret-named pairs, known token shapes, URL credentials), plus private
+# mail addresses and home-directory paths. Safe references survive: commit
+# SHAs, task and Bead IDs, example and noreply addresses, and placeholders. It
+# cannot prove the absence of arbitrary sensitive free text; see
+# docs/security-model.md "Bead notes in tracked evidence".
+NOTE_REDACTED = "***REDACTED***"
+NOTE_PRIVATE_ADDRESS = "<private address>"
+NOTE_FILTER_MAX_CHARS = 64 * 1024
+_NOTE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_NOTE_EMAIL_RE = re.compile(r"[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
+_NOTE_HOME_RE = re.compile(r"(?<![\w.~-])/(?:home|Users)/(?!<)[^/\s'\"`<>]+")
+_NOTE_SAFE_DOMAIN_RE = re.compile(
+    r"(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost)$|(?:^|[.-])no-?reply(?:[.-]|$)", re.I)
+# A secret-named pair whose value is only a placeholder: `TOKEN=<your-token>`,
+# `api_key: ${API_KEY}`, `password=***REDACTED***`. Masked before the shared
+# scrubbers run, so documented examples stay readable.
+_NOTE_PAIR_RE = re.compile(
+    r"""["']?[\w.-]{0,64}(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|_key|credential|auth)"""
+    r"""[\w.-]{0,64}["']?\s*[:=]\s*(\S+)""", re.I)
+_NOTE_PLACEHOLDER_RE = re.compile(
+    r"""["']?(?:<[a-z][a-z0-9 _.-]{0,40}>|\$\{?[A-Z_][A-Z0-9_]{0,63}\}?|\*{3}REDACTED\*{3}|<private address>"""
+    r"""|\.\.\.|…|x{3,}|X{3,})["']?[,.;)]?""")
+class NotePrivacyError(Exception):
+    """The note filter could not run or could not prove its output clean. The
+    message is a fixed, safe reason: it never carries any note text."""
+def _note_signals():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    import session_signals
+    return session_signals
+def _note_safe_address(address):
+    local, _, domain = address.rpartition("@")
+    return bool(_NOTE_SAFE_DOMAIN_RE.search(domain)) or local.lower() in ("noreply", "no-reply")
+def _note_addresses(text):
+    return _NOTE_EMAIL_RE.sub(lambda m: m.group(0) if _note_safe_address(m.group(0)) else NOTE_PRIVATE_ADDRESS, text)
+def _note_unsafe(text, signals):
+    """True when the filtered text still holds something the filter removes."""
+    masked, _kept = _note_mask_placeholders(text, signals)
+    return (signals.scrub_secrets(masked) != masked or redact(masked) != masked
+            or _note_addresses(masked) != masked or bool(_NOTE_HOME_RE.search(masked)))
+def _note_mask_placeholders(text, signals):
+    kept = []
+    def keep(m):
+        value = m.group(1)
+        if not _NOTE_PLACEHOLDER_RE.fullmatch(value) or signals.scrub_secrets(value) != value:
+            return m.group(0)
+        kept.append(m.group(0))
+        return f"\x00{len(kept) - 1}\x00"
+    return _NOTE_PAIR_RE.sub(keep, text), kept
+def filter_note(text):
+    """Return `text` with sensitive values replaced, or raise NotePrivacyError.
+
+    Fails closed: an unavailable scrubber, an oversized note, an internal error
+    or output that still matches a rule withholds the whole note."""
+    if not isinstance(text, str):
+        raise NotePrivacyError("note is not text")
+    if len(text) > NOTE_FILTER_MAX_CHARS:
+        raise NotePrivacyError("note exceeds the filter limit")
+    try:
+        signals = _note_signals()
+        clean = _NOTE_CONTROL_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+        clean, kept = _note_mask_placeholders(clean, signals)
+        clean = signals.scrub_secrets(redact(clean))
+        clean = _NOTE_HOME_RE.sub("~", _note_addresses(clean))
+        clean = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], clean)
+        unsafe = _note_unsafe(clean, signals)
+    except NotePrivacyError:
+        raise
+    except Exception:  # never echo the note: the reason stays fixed
+        raise NotePrivacyError("privacy filter unavailable") from None
+    if unsafe:
+        raise NotePrivacyError("redaction could not be verified")
+    return clean
 def execution_log_entry(issue, task):
     """Render one enriched execution-log entry for a closed mapped Bead.
 
     Carries the Bead ID, the closure timestamp (`closed_at`, falling back to
     `updated_at`), determinable implementation commit references, and the Bead's
-    human-readable note preserved verbatim as an indented block. The entry is
-    written even when no commit reference is found; absence is stated.
+    human-readable note as an indented block, passed through `filter_note`
+    first. The entry is written even when no commit reference is found; absence
+    is stated. A note the filter cannot clear is withheld whole: the entry and a
+    stderr line name only the Bead and a fixed reason, never the note, which
+    stays unchanged in Beads.
     """
     bid = issue_id(issue)
     closed_at = issue.get("closed_at") or issue.get("updated_at") or "unknown"
@@ -2663,8 +2746,15 @@ def execution_log_entry(issue, task):
                  else "  - implementation commits: none found")
     note = (issue.get("notes") or "").strip()
     if note:
-        lines.append("  - Bead note:")
-        lines.extend("    " + ln for ln in note.splitlines())
+        try:
+            safe = filter_note(note)
+        except NotePrivacyError as exc:
+            shown = re.sub(r"[^\w.-]", "", str(bid))
+            print(f"sync: withheld the note of {shown}: {exc}", file=sys.stderr)
+            lines.append(f"  - Bead note: withheld ({exc}); it stays in Bead {shown}")
+        else:
+            lines.append("  - Bead note:")
+            lines.extend("    " + ln for ln in safe.splitlines())
     else:
         lines.append("  - Bead note: (none recorded)")
     return "\n".join(lines) + "\n"
