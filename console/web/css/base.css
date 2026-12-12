@@ -20,7 +20,7 @@
 
 html, body {
   margin: 0;
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font-family: var(--font-body);
   font-size: var(--type-3);
@@ -70,7 +70,7 @@ code { font-family: var(--font-mono); font-size: var(--type-code); }
 .app-main {
   max-width: 1200px;
   margin: 0 auto;
-  padding: var(--space-4);
+  padding: var(--gutter);
 }
 .app-main:focus { outline: none; }
 .app-header .ds-tabs { flex: 1 1 auto; }
@@ -78,6 +78,5 @@ code { font-family: var(--font-mono); font-size: var(--type-code); }
 .view-title { margin: var(--space-2) 0 var(--space-4); font-size: var(--type-5); overflow-wrap: anywhere; }
 
 @media (min-width: 768px) {
-  .app-header { padding: var(--space-3) var(--space-5); }
-  .app-main { padding: var(--space-5); }
+  .app-header { padding: var(--space-3) var(--gutter); }
 }
