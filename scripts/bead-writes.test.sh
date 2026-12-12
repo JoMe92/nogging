@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# `nogg bead progress` and `nogg bead discovery` (TASK-AWC-002) in a temporary
+# repository with a stub `bd` that records its argv: a progress note lands on
+# the session's own Bead, another Bead is refused inside a session, a blocking
+# discovery sets `blocked`, no shell is involved, a call from outside the
+# worktree is refused, and a refused write never calls `bd`. The session record
+# is proven by this test's own Python process, the ancestor of every `nogg` call.
+set -euo pipefail
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+source "$root/scripts/lib/test-env.sh"
+python3 - "$root" <<'PY'
+import json, os, pathlib, subprocess, sys, tempfile
+
+source = pathlib.Path(sys.argv[1])
+nogg = str(source / "scripts/nogg")
+STUB = r'''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["BW_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\n")
+if os.environ.get("BW_MODE") == "down":
+    print("Error: failed to connect to dolt server: connection refused", file=sys.stderr)
+    sys.exit(1)
+'''
+PROSE = "The stub knows one Bead only, so the second fixture never loads; a follow-up adds a second one."
+fails = []
+
+
+def check(name, condition, detail=""):
+    print(("ok   - " if condition else "FAIL - ") + name + ("" if condition else f": {detail}"))
+    if not condition:
+        fails.append(name)
+
+
+with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
+    scratch = pathlib.Path(directory)
+    main, worktree, elsewhere = scratch / "main", scratch / "main-spec-a", scratch / "elsewhere"
+    log, stub, marker = scratch / "bd.log", scratch / "bd", scratch / "pwned"
+    stub.write_text(STUB)
+    stub.chmod(0o755)
+    for path in (worktree / "scripts", elsewhere):
+        path.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "develop", str(main)], check=True)
+    subprocess.run(["bash", str(source / "scripts/lib/test-fixture-config.sh"),
+                    str(source / ".nogging/config.json"), str(main / ".nogging/config.json")], check=True)
+    config = json.loads((main / ".nogging/config.json").read_text())
+    config["beads_command"] = str(stub)
+    (main / ".nogging/config.json").write_text(json.dumps(config))
+    (main / ".nogging/state/worktrees").mkdir(parents=True)
+    (main / ".nogging/state/worktrees/implementation--spec-a.json").write_text(json.dumps(
+        {"bead_id": "SPEC-a", "branch": "feat/demo", "kind": "implementation", "path": str(worktree)}))
+    sessions = main / ".nogging/state/sessions"
+    sessions.mkdir(parents=True)
+    start = pathlib.Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+    def session(state="running", role="lead", **extra):
+        (sessions / "sf-lead-a.json").write_text(json.dumps({
+            "name": "sf-lead-a", "role": role, "bead_id": "SPEC-a", "profile": "restricted", "agent": "pi",
+            "state": state, "backend": "tmux", "session_pid": os.getpid(), "session_pid_start": start,
+            "working_dir": str(worktree), "started_at": "2026-12-12T00:00:00Z", **extra}))
+
+    def nogg_bead(*args, cwd=worktree, env=None, mode="ok"):
+        log.unlink(missing_ok=True)
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("NOGG")}
+        environment.update({"NOGGING_ROOT": str(main), "BW_LOG": str(log), "BW_MODE": mode,
+                            "NOGG_SESSION_NAME": "sf-lead-a", "NOGG_SESSION_ROLE": "lead", **(env or {})})
+        environment = {key: value for key, value in environment.items() if value is not None}
+        done = subprocess.run([nogg, "bead", *args], env=environment, cwd=cwd, text=True, capture_output=True)
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return done, calls
+
+    session()
+    # A progress note lands on the session's own Bead, from its worktree.
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done; next: the renderer", cwd=worktree / "scripts")
+    check("a progress note lands on the session's own Bead",
+          done.returncode == 0 and calls == [["update", "SPEC-a", "--append-notes",
+                                              "progress: parser done; next: the renderer"]]
+          and "progress note recorded on SPEC-a" in done.stdout, (done.returncode, done.stderr, calls))
+
+    # Another Bead is refused inside a session, naming its own; bd is not called.
+    done, calls = nogg_bead("progress", "SPEC-b", "parser done; next: the renderer")
+    check("another Bead is refused inside a session, naming the session's own",
+          done.returncode == 2 and not calls and "sf-lead-a's own Bead is SPEC-a" in done.stderr,
+          (done.returncode, done.stderr, calls))
+
+    # A blocking discovery sets blocked, adds the label and appends the prose.
+    done, calls = nogg_bead("discovery", "SPEC-a", "--blocking", PROSE)
+    check("a blocking discovery sets blocked",
+          done.returncode == 0 and calls == [["update", "SPEC-a", "--status", "blocked", "--add-label", "discovery",
+                                              "--append-notes", f"Discovery (blocking): {PROSE}"]],
+          (done.returncode, done.stderr, calls))
+    done, calls = nogg_bead("discovery", "SPEC-a", PROSE)
+    check("a non-blocking discovery leaves the status alone",
+          done.returncode == 0 and calls == [["update", "SPEC-a", "--add-label", "discovery",
+                                              "--append-notes", f"Discovery: {PROSE}"]],
+          (done.returncode, done.stderr, calls))
+
+    # No shell: an argument with `;`, `$(...)` and a quote stays one argument.
+    text = f"done; touch {marker}; echo $(touch {marker}) 'quoted' \"too\""
+    done, calls = nogg_bead("progress", "SPEC-a", "--", text)
+    check("no shell is involved: the text stays one argument",
+          done.returncode == 0 and calls == [["update", "SPEC-a", "--append-notes", f"progress: {text}"]]
+          and not marker.exists(), (done.returncode, done.stderr, calls))
+    done, calls = nogg_bead("progress", "SPEC-a", "--", "-x looks like a flag but is the text")
+    check("a text that starts with - is passed after --",
+          done.returncode == 0 and calls and calls[0][-1] == "progress: -x looks like a flag but is the text",
+          (done.returncode, done.stderr, calls))
+
+    # Serialized data is refused naming the prose rule, and bd is not called.
+    done, calls = nogg_bead("discovery", "SPEC-a", '{"found": "x"}')
+    check("serialized data is refused before bd runs",
+          done.returncode == 2 and not calls and "parses as JSON" in done.stderr and "hard rule 4" in done.stderr,
+          (done.returncode, done.stderr, calls))
+
+    # A call from outside the Bead's worktree and the main checkout is refused.
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", cwd=elsewhere)
+    check("a call from outside the worktree is refused",
+          done.returncode == 2 and not calls and "outside the Bead's worktree and the main checkout" in done.stderr
+          and str(worktree) in done.stderr, (done.returncode, done.stderr, calls))
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", cwd=main)
+    check("the main checkout is a place the write may run from", done.returncode == 0 and len(calls) == 1,
+          (done.returncode, done.stderr, calls))
+
+    # A Pi specialist child: ancestry proves its Lead's record, its environment refuses.
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done",
+                            env={"NOGG_SESSION_NAME": None, "NOGG_SPECIALIST_OF": "sf-lead-a",
+                                 "NOGG_SESSION_ROLE": "specialist:architect"})
+    check("a specialist child of the Lead is refused", done.returncode == 2 and not calls
+          and "reports to its Lead" in done.stderr, (done.returncode, done.stderr, calls))
+    session(role="planning")
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", env={"NOGG_SESSION_ROLE": "planning"})
+    check("a planning session is refused", done.returncode == 2 and not calls
+          and "planning session writes no execution notes" in done.stderr, (done.returncode, done.stderr, calls))
+
+    # A session name that ancestry does not prove fails closed.
+    session(state="ended")
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done")
+    check("an unproven session name fails closed", done.returncode == 2 and not calls
+          and "sf-lead-a is not running this process" in done.stderr, (done.returncode, done.stderr, calls))
+
+    # Inside the OpenSpec fence (another PID namespace) the proof cannot see the session
+    # process: the record the environment names is taken, and only narrows the write.
+    session(backend="herdr", session_pid_ns="pid:[1]")
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", env={"NOGG_OPENSPEC_FENCED": "1"})
+    check("inside the fence the named session writes its own Bead",
+          done.returncode == 0 and len(calls) == 1, (done.returncode, done.stderr, calls))
+    done, calls = nogg_bead("progress", "SPEC-b", "parser done", env={"NOGG_OPENSPEC_FENCED": "1"})
+    check("inside the fence another Bead is still refused", done.returncode == 2 and not calls
+          and "own Bead is SPEC-a" in done.stderr, (done.returncode, done.stderr, calls))
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done")
+    check("outside the fence the same unproven record fails closed", done.returncode == 2 and not calls
+          and "record the note with `bd update` instead" in done.stderr, (done.returncode, done.stderr, calls))
+
+    # Outside a session the operator writes any Bead, from the main checkout.
+    done, calls = nogg_bead("progress", "SPEC-b", "operator note", cwd=main,
+                            env={"NOGG_SESSION_NAME": None, "NOGG_SESSION_ROLE": None})
+    check("the operator writes any Bead outside a session",
+          done.returncode == 0 and calls == [["update", "SPEC-b", "--append-notes", "progress: operator note"]],
+          (done.returncode, done.stderr, calls))
+
+    # A bd failure is exit 1 and names bd's answer.
+    session()
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", mode="down")
+    check("a bd failure is reported, not hidden", done.returncode == 1 and len(calls) == 1
+          and "bd did not write the note to SPEC-a" in done.stderr and "connection refused" in done.stderr,
+          (done.returncode, done.stderr, calls))
+
+sys.exit(1 if fails else 0)
+PY

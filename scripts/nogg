@@ -2597,6 +2597,92 @@ def bead_context_cmd(args):
     if brief.exit_code:
         sys.exit(brief.exit_code)
 
+# `bead progress` and `bead discovery` (agent-work-context, design Decision 3): the
+# validated Beads writes. The rules live in scripts/lib/bead_writes.py; this is the
+# wiring: the caller proven by process ancestry, the Bead's places, one `bd` call.
+def bead_writes_module():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import bead_writes
+    return bead_writes
+
+def bead_write_places(bead_id, records):
+    """Where a write for `bead_id` may run from: its implementation worktree, the
+    checkout of each live session holding it, and the main checkout."""
+    places = []
+    try:
+        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
+                                 / _bead_worktree_record(bead_id)).read_text())
+        if allocation.get("bead_id") == bead_id and allocation.get("path"):
+            places.append(("worktree", str(allocation["path"])))
+    except (OSError, ValueError, AttributeError):
+        pass
+    for rec in records:
+        workdir = rec.get("working_dir")
+        if (rec.get("bead_id") == bead_id and rec.get("state") in SESSION_ACTIVE_STATES
+                and isinstance(workdir, str) and workdir and ("worktree", workdir) not in places):
+            places.append(("worktree", workdir))
+    return places + [("main checkout", str(ORCHESTRATOR_HOME))]
+
+def bead_write_caller(records, kind):
+    """The session record a write is made for, or None for the operator. Process
+    ancestry proves it. Inside the OpenSpec fence (`NOGG_OPENSPEC_FENCED=1`), whose
+    PID namespace hides the session process, the proof cannot succeed; there the
+    one active record the environment names is taken, but only when its process
+    lives in another PID namespace. Taking it only narrows the write to that
+    session's own Bead and role: the same process may run `bd update` itself."""
+    module = bead_writes_module()
+    try:
+        session = calling_session_record(records, purpose=f"nogg bead {kind}")
+    except RuntimeError as exc:
+        name, here = os.environ.get("NOGG_SESSION_NAME"), pid_namespace()
+        named = [rec for rec in records if rec.get("name") == name]
+        if (os.environ.get("NOGG_OPENSPEC_FENCED") == "1" and len(named) == 1
+                and named[0].get("state") in SESSION_ACTIVE_STATES and here
+                and named[0].get("session_pid_ns") and named[0]["session_pid_ns"] != here):
+            return named[0]
+        raise module.Refused(f"{exc}; record the note with `bd update` instead") from None
+    if session is not None and len(ancestry_proven_records(records)) > 1:
+        raise module.Refused("this process runs inside more than one supervised session; "
+                             "its own Bead is ambiguous")
+    return session
+
+def bead_write_cmd(args):
+    """`nogg bead progress <id> <text>` and `nogg bead discovery <id> [--blocking] <prose>`:
+    exit 0 when the note is written, 2 when a rule refuses it (before `bd` runs), 1 when
+    `bd` fails. Inside a supervised session only its own Bead; never through a shell."""
+    module = bead_writes_module()
+    kind, bead = args.bead_command, args.bead_id
+    blocking = bool(getattr(args, "blocking", False))
+    try:
+        if not module.BEAD_ID_RE.fullmatch(bead):
+            raise module.Refused(f"{bead!r} is not a Bead ID")
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session = bead_write_caller(records, kind)
+        module.check_caller(session, os.environ, bead)
+        module.check_directory(os.getcwd(), bead_write_places(bead, records))
+        note = module.note_text(kind, module.check_text(kind, args.text), blocking)
+    except module.Refused as refused:
+        print(f"nogg: bead {kind} refused: {refused}", file=sys.stderr)
+        sys.exit(2)
+    # `beads_command` is one executable (docs/configuration.md), run with an argument
+    # list in the main checkout: the note is one argument whatever it holds.
+    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    try:
+        done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
+                              cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"bead {kind}: cannot run {CFG['beads_command']}: {exc}") from None
+    if done.returncode:
+        said = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()),
+                    f"bd exited {done.returncode}")
+        raise RuntimeError(f"bead {kind}: bd did not write the note to {bead}: {redact(said)}")
+    what = ("progress note" if kind == "progress"
+            else "blocking discovery (status blocked)" if blocking else "discovery")
+    print(f"bead {kind}: {what} recorded on {bead}")
+
 def fast_kickoff_message(bead_id):
     """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
     if ceremony_mode() == "always-full":
@@ -15504,6 +15590,17 @@ def main():
                       help="print only this section")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
+    bprog = bead_sub.add_parser("progress", help="append `progress: <text>` to a Bead's notes (prose, at "
+                                "most 4 KiB; inside a session only its own Bead)")
+    bprog.add_argument("bead_id")
+    bprog.add_argument("text", help="what is done and what is next, as prose (put `--` before a text "
+                       "that starts with `-`)")
+    bdisc = bead_sub.add_parser("discovery", help="record a discovery on a Bead: the `discovery` label "
+                                "and the prose (40 characters to 4 KiB; inside a session only its own Bead)")
+    bdisc.add_argument("bead_id")
+    bdisc.add_argument("--blocking", action="store_true", help="the task cannot be finished as specified: "
+                       "also set the Bead blocked")
+    bdisc.add_argument("text", metavar="prose", help="what was found, the evidence and the follow-up")
     evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
     evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
     eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
@@ -15947,7 +16044,10 @@ def main():
         if code:
             sys.exit(code)
     elif args.command == "bead":
-        bead_context_cmd(args)
+        if args.bead_command == "context":
+            bead_context_cmd(args)
+        else:
+            bead_write_cmd(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:
