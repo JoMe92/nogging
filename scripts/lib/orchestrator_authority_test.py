@@ -48,10 +48,15 @@ class AuthorityLabelTest(unittest.TestCase):
     def test_a_record_label_follows_what_actually_ran(self):
         self.assertEqual(a.record_label({"agent": "claude", "floor_lifted": True}), "FULL-ACCESS")
         self.assertEqual(a.record_label({"floor_lifted": True}), "FULL-ACCESS")   # legacy record
-        host = {"agent": "codex", "floor_lifted": False, "authority": {"host_access": True}}
+        host = {"agent": "codex", "floor_lifted": False,
+                "authority": {"host_access": True, "rules": {"loaded": "verified"}}}
         self.assertEqual(a.record_label(host), "HOST-ACCESS (command floor retained)")
         # A Codex record never claims FULL-ACCESS, whatever it carries.
         self.assertEqual(a.record_label(dict(host, floor_lifted=True)), "HOST-ACCESS (command floor retained)")
+        # Host access whose rules were not verified never claims the floor retained.
+        for rules in ({"loaded": "unverified"}, None, "verified"):
+            odd = dict(host, authority={"host_access": True, "rules": rules})
+            self.assertEqual(a.record_label(odd), "HOST-ACCESS (command floor unverified)")
         self.assertIsNone(a.record_label({"agent": "codex", "floor_lifted": True}))
         self.assertIsNone(a.record_label({"agent": "claude", "authority": {"host_access": True}}))
         self.assertIsNone(a.record_label({"agent": "codex", "profile": "trusted"}))
@@ -125,12 +130,47 @@ class CodexSpecTest(unittest.TestCase):
             self.assertIn(f"{key} = {wrong!r}", problem)
 
 
+FILES = [("/r/.codex/rules/nogging.rules", "ab" * 32), ("/h/.codex/rules/user.rules", "cd" * 32)]
+PROBES = a.floor_probes(("rm -rf", "sudo", "mkfs.*"), ":(){ :|:& };:")
+
+
+def checked(observed=None):
+    observed = observed or {}
+    return [(tokens, expected, observed.get(tokens[0], expected)) for tokens, expected in PROBES]
+
+
 class RuleStatusTest(unittest.TestCase):
-    def test_loading_is_never_labelled_verified(self):
-        got = a.rule_status([("/r/.codex/rules/nogging.rules", "ab" * 32)])
-        self.assertEqual(got["state"], "present")
-        self.assertEqual(got["loaded"], "unverified")
-        self.assertEqual(got["files"], [{"path": "/r/.codex/rules/nogging.rules", "sha256": "ab" * 32}])
+    def test_the_probes_cover_every_floor_spelling_and_one_allowed_command(self):
+        self.assertEqual(PROBES, [
+            (["rm", "-rf", a.PROBE_TARGET], "forbidden"), (["sudo", a.PROBE_TARGET], "forbidden"),
+            (["mkfs.ext4", a.PROBE_TARGET], "forbidden"), ([":(){", ":|:&", "};:"], "forbidden"),
+            (["git", "status"], "allowed")])
+
+    def test_trusted_present_and_checked_rules_are_verified(self):
+        got = a.rule_status(FILES, "trusted", checked(), "codex execpolicy check")
+        self.assertEqual((got["state"], got["loaded"]), ("present", "verified"))
+        self.assertEqual(got["verification"], {"method": "codex execpolicy check", "project_trust": "trusted",
+                                               "checked": 5, "problems": []})
+        self.assertEqual([f["path"] for f in got["files"]], [path for path, _ in FILES])
+
+    def test_a_missing_fact_leaves_the_rules_unverified_with_its_reason(self):
+        cases = (
+            (a.rule_status(FILES, "untrusted", checked()), "project trust is untrusted"),
+            (a.rule_status(FILES, None, checked()), "project trust is unknown"),
+            (a.rule_status(FILES, "trusted", None), "not checked with Codex's matcher"),
+            (a.rule_status([], "trusted", checked()), "no rule file is present"),
+            (a.rule_status(FILES + [("/r/b.rules", None)], "trusted", checked()), "/r/b.rules is unreadable"),
+            (a.rule_status(FILES, "trusted", checked({"sudo": "allowed"})),
+             "'sudo nogg-floor-probe' is allowed, expected forbidden"),
+            (a.rule_status(FILES, "trusted", checked({"git": "forbidden"})),
+             "'git status' is forbidden, expected allowed"),
+            (a.rule_status(FILES, "trusted", [(PROBES[0][0], "forbidden", None)]),
+             "is unchecked, expected forbidden"),
+        )
+        for got, reason in cases:
+            self.assertEqual(got["loaded"], "unverified", reason)
+            self.assertTrue(any(reason in problem for problem in got["verification"]["problems"]),
+                            (reason, got["verification"]["problems"]))
 
     def test_absent_and_unreadable_rules_are_reported(self):
         self.assertEqual(a.rule_status([])["state"], "absent")

@@ -12,7 +12,11 @@
 #     edits a shared or user-global policy, and a denied command is reported to
 #     the operator, never retried another way. The record carries
 #     `floor_lifted: false` and every listing shows
-#     `HOST-ACCESS (command floor retained)`, never FULL-ACCESS.
+#     `HOST-ACCESS (command floor retained)`, never FULL-ACCESS. The launch
+#     grants it only after verifying the floor: Codex trusts exactly this
+#     repository (so it loads the repository's rules) and Codex's own matcher
+#     (`codex execpolicy check`) forbids every floor command over the rule files
+#     it loads; otherwise the launch refuses.
 #
 # The `nogging_*` keys are honoured ONLY for `--role orchestrator`. A lead,
 # planning or specialist session that selects this profile is refused before

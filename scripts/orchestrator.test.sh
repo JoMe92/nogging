@@ -236,7 +236,8 @@ cat >"$root/.nogging/state/sessions/nogg-orchestrator-status.json" <<'JSON'
 {"name":"nogg-orchestrator-status","role":"orchestrator","agent":"codex","bead_id":null,"state":"running",
  "floor_lifted":true,"profile":"orchestrator","backend":"tmux","backend_ref":"nogg-orchestrator-status",
  "log_path":"/nonexistent/nogg-orchestrator-status.log","requested_model":"gpt-6-luna","model_source":"profile","reasoning_effort":"medium",
- "reasoning_effort_source":"profile","authority":{"label":"HOST-ACCESS (command floor retained)","host_access":true}}
+ "reasoning_effort_source":"profile","authority":{"label":"HOST-ACCESS (command floor retained)","host_access":true,
+ "rules":{"loaded":"verified"}}}
 JSON
 "$nogg" orchestrator status >"$out" 2>&1
 check "status: a Codex orchestrator shows HOST-ACCESS with the floor retained" "codex HOST-ACCESS (command floor retained)"

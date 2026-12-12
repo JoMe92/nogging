@@ -21,12 +21,17 @@ from dataclasses import dataclass
 
 FULL_ACCESS = "FULL-ACCESS"
 HOST_ACCESS = "HOST-ACCESS (command floor retained)"
+# A host-access record whose rules were not verified at launch: never "retained".
+HOST_ACCESS_UNVERIFIED = "HOST-ACCESS (command floor unverified)"
 ORCHESTRATOR_AGENTS = ("claude", "codex")
 # The one host policy the Codex orchestrator profile may carry: verified host execution
 # (no sandbox), no interactive approvals, network on.
 CODEX_HOST_POLICY = {"sandbox": "danger-full-access", "ask_for_approval": "never",
                      "network_access": True}
 CODEX_NOGGING_KEYS = ("nogging_host_access", "nogging_openspec_readonly")
+# The token each floor probe ends in, and the harmless command that must stay allowed.
+PROBE_TARGET = "nogg-floor-probe"
+ALLOWED_PROBE = ("git", "status")
 
 
 class Refused(Exception):
@@ -100,25 +105,61 @@ def resolve(role: str, agent: str, spec: dict | None) -> Authority:
     return Authority(False, fenced, host_access=host)
 
 
-def rule_status(files: list[tuple[str, str | None]]) -> dict:
-    """The loaded-rule evidence a launch can give without running Codex: every rule
-    file Codex would load, with its hash (None when unreadable). Loading itself is
-    proven only by a live run, so it is never labelled verified here."""
+def floor_probes(floor_commands, fork_bomb: str) -> list[tuple[list[str], str]]:
+    """`(tokens, expected)` pairs a launch checks against the rule files with Codex's
+    own matcher: every floor spelling (a glob checked through one concrete name) and
+    the fork bomb must be forbidden, and one harmless command must not be."""
+    probes = [((cmd.replace("*", "ext4")).split() + [PROBE_TARGET], "forbidden")
+              for cmd in floor_commands]
+    probes.append((fork_bomb.split(), "forbidden"))
+    probes.append((list(ALLOWED_PROBE), "allowed"))
+    return probes
+
+
+def rule_status(files: list[tuple[str, str | None]], trust: str | None = None,
+                checks: list[tuple[list[str], str, str | None]] | None = None,
+                method: str | None = None) -> dict:
+    """The loaded-rule evidence of a launch. `files` are the rule files Codex loads,
+    each with its hash (None when unreadable); `trust` is Codex's exact trust state for
+    the project, whose rules Codex loads only when it is trusted; `checks` are
+    `(tokens, expected, observed)` from Codex's own matcher over all of those files,
+    observed `forbidden`, `allowed` or None when the check could not run. The rules
+    count as verified only when every file is readable, the project is trusted and
+    every check came out as expected; anything missing leaves them unverified, with
+    the reasons. A denial inside a running session is proven only by a live run."""
     readable = [{"path": path, "sha256": digest} for path, digest in files if digest]
     unreadable = [path for path, digest in files if not digest]
     state = "unreadable" if unreadable else "present" if readable else "absent"
-    return {"state": state, "loaded": "unverified", "files": readable,
-            **({"unreadable": unreadable} if unreadable else {})}
+    problems = [f"{path} is unreadable" for path in unreadable]
+    if not readable:
+        problems.append("no rule file is present")
+    if trust != "trusted":
+        problems.append(f"Codex project trust is {trust or 'unknown'}, so the repository rules "
+                        f"may not load")
+    if checks is None:
+        problems.append("the rules were not checked with Codex's matcher")
+    for tokens, expected, observed in checks or []:
+        if observed != expected:
+            problems.append(f"{' '.join(tokens)!r} is {observed or 'unchecked'}, expected {expected}")
+    status = {"state": state, "loaded": "unverified" if problems else "verified", "files": readable,
+              "verification": {"method": method, "project_trust": trust,
+                               "checked": len(checks or []), "problems": problems}}
+    if unreadable:
+        status["unreadable"] = unreadable
+    return status
 
 
 def record_label(record: dict) -> str | None:
     """The authority label of a session record, or None for an ordinary one. Only a
     Claude record that actually ran floor-lifted is FULL-ACCESS; a Codex record never
-    is, whatever it carries, and its host access shows with the floor retained."""
+    is, whatever it carries. Its host access shows the floor retained only when the
+    launch verified its rules, and unverified otherwise."""
     agent = record.get("agent") or "claude"
     if record.get("floor_lifted") and agent == "claude":
         return FULL_ACCESS
     authority = record.get("authority")
     if agent == "codex" and isinstance(authority, dict) and authority.get("host_access"):
-        return HOST_ACCESS
+        rules = authority.get("rules")
+        verified = isinstance(rules, dict) and rules.get("loaded") == "verified"
+        return HOST_ACCESS if verified else HOST_ACCESS_UNVERIFIED
     return None

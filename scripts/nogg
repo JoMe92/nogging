@@ -10056,10 +10056,28 @@ def orchestrator_authority_module():
     dispatch_module()                  # puts scripts/lib on sys.path
     import orchestrator_authority
     return orchestrator_authority
+def codex_execpolicy_decision(rule_files, tokens):
+    """`forbidden` or `allowed` as the installed Codex's own matcher decides `tokens`
+    over exactly `rule_files`, or None when the check cannot run or answer. It only
+    evaluates the files; it starts no agent and changes nothing."""
+    argv = ["codex", "execpolicy", "check"]
+    for path in rule_files:
+        argv += ["--rules", path]
+    try:
+        res = run(*argv, "--", *tokens, check=False, timeout=30)
+        doc = json.loads(res.stdout) if res.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    return "forbidden" if doc.get("decision") == "forbidden" else "allowed"
 def codex_rule_evidence(workdir):
-    """The execpolicy rule files Codex loads for `workdir` (the repository's
-    `.codex/rules/` and the user's `$CODEX_HOME/rules/`), each hashed and never
-    changed, as the pure module's rule status."""
+    """The execpolicy evidence of a host-access launch, gathered before any side
+    effect and changing nothing: the rule files Codex loads for `workdir` (its
+    `.codex/rules/` and the user's `$CODEX_HOME/rules/`), each hashed; Codex's exact
+    trust of `workdir`, without which it does not load the repository's rules; and
+    every floor spelling checked with Codex's own matcher over those files."""
+    mod = orchestrator_authority_module()
     files = []
     for rules in (Path(workdir) / ".codex/rules", codex_home() / "rules"):
         for path in sorted(rules.glob("*.rules")) if rules.is_dir() else []:
@@ -10067,7 +10085,14 @@ def codex_rule_evidence(workdir):
                 files.append((str(path), hashlib.sha256(path.read_bytes()).hexdigest()))
             except OSError:
                 files.append((str(path), None))
-    return orchestrator_authority_module().rule_status(files)
+    trust = orchestrator_trust(orchestrator_selection_module().Selection("codex", "native"),
+                               str(Path(workdir).resolve()))
+    paths = [path for path, digest in files if digest]
+    checks = None
+    if paths and tool_on_path("codex"):
+        checks = [(tokens, expected, codex_execpolicy_decision(paths, tokens))
+                  for tokens, expected in mod.floor_probes(FLOOR_COMMANDS, FLOOR_FORK_BOMB)]
+    return mod.rule_status(files, trust.status, checks, "codex execpolicy check")
 def launch_authority_record(authority, agent, profile_label, profile_path, codex_spec, rules):
     """The `authority` block of an orchestrator record: its label, whether the floor
     is lifted or retained, the profile it came from, and for Codex the effective
@@ -10323,6 +10348,15 @@ def _session_launch(role, bead, cwd, read_only, owner,
             raise RuntimeError(f"launch refused: {floor_file} is absent, so a host-access Codex "
                                f"orchestrator would run without its command floor; restore it "
                                f"with Nogging update")
+        codex_rules = codex_rule_evidence(workdir) if launch_authority.host_access else None
+        if codex_rules and codex_rules["loaded"] != "verified":
+            # HOST-ACCESS is granted only with its floor verified, never on trust.
+            raise RuntimeError(
+                "launch refused: host access needs its command floor verified before launch, and "
+                "it is not:\n" + "\n".join(f"  - {problem}" for problem in
+                                            codex_rules["verification"]["problems"])
+                + "\nPrepare the repository's Codex trust yourself (see docs/using-with-codex.md) "
+                  "or fix the rule files; nothing was changed")
         if not floor_file.is_file() and not allocate_planning:
             print(f"warning: {floor_file} is absent — the Nogging command floor for "
                   f"Codex is not in place for this session (it ships with the "
@@ -10541,7 +10575,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if is_orchestrator:
         record["authority"] = launch_authority_record(
             launch_authority, agent, profile_label, profile_path, codex_spec,
-            codex_rule_evidence(workdir) if agent == "codex" else None)
+            codex_rules if agent == "codex" else None)
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
     if pi_session:
