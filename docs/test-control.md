@@ -169,6 +169,17 @@ record yet it says so and exits 0. `--json` prints the same as one document.
 `token-usage report --group-by bead` adds the per-Bead columns described in
 [Token usage](token-usage.md).
 
+`nogg test report --candidates` lists, read-only, at most ten test files ranked by
+the summed time of their recorded slow cases, and at most ten Beads ranked by
+changed test lines, with the evidence, the sample window and each limitation: a
+case name with no supported file form, a source the mapping cannot find (a moved
+or deleted source is never inferred), an ambiguous mapping, or a Bead with no
+production lines (no ratio). `--ratio R` is an opt-in, advisory test to production
+line ratio that marks the Beads at or above it; there is no default threshold and
+no gate. A candidate is a prompt for manual inspection, never a finding of
+redundancy: removing, skipping or weakening a test still takes a `Test-Integrity:`
+trailer and a discovery note.
+
 `doctor` turns the same records into NOTEs, never a WARN or a failure:
 
 - a stage whose median over the last 7 days exceeds the 7 days before by
