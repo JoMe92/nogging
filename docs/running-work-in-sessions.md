@@ -594,6 +594,12 @@ git worktree add ../nogg-cmd feat/planning-and-discovery-commands
 
 Otherwise: **one session at a time against the repo root.**
 
+Parallel sessions never share a Bead: a second `session launch --role lead --bead <id>` is
+refused while another Lead holds that Bead and its backend session is live, naming the holder and
+`session stop <name>`. A stopped or failed holder does not block. With `multi_machine` on, a Bead
+assigned to a session this host has no record of is refused too. The refusal and its way out are in
+[Failure recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer).
+
 ## The always-on Orchestration Agent
 
 The **Orchestration Agent** is a special supervised session — Bead-less,

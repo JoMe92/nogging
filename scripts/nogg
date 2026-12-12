@@ -8944,14 +8944,62 @@ def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, 
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
         raise RuntimeError(LAUNCH_REFUSAL.format(reason=f"{exc.filename or 'the usage ledger'} is read-only here")) from exc
-def launch_bead_state(bead, agent_state, is_planning):
+# The two shapes `session launch` gives a session name (`gen_session_name`,
+# `orchestrator_session_name`); an assignee of another shape is a person.
+SESSION_NAME_SHAPE_RE = re.compile(r"(?:sf|nogg)-[a-z0-9][a-z0-9_-]*")
+def bead_writer_refusal(bead, records):
+    """Why a Lead launch on `bead` would make a second writer on this host, or
+    None (agent-work-context Decision 8). Another Lead record holds the Bead when
+    it names it, or when a kickoff authorized that record's whole change and it
+    has not signalled `done`, in an active state; it blocks while its backend
+    session is live or its liveness cannot be read. A stopped or failed record
+    holds nothing. With `multi_machine` on, an assignee shaped like a session name
+    with no record here may be live on another machine. Beads stays the store of
+    ownership: this only reads the session records and the Bead."""
+    store = canonical_sessions_dir()
+    known = session_records(store)
+    change = mapping(records[0])[0] if records else None
+    holders = []
+    for _, rec in known:
+        if (rec.get("role") or "lead") != "lead" or rec.get("state") not in SESSION_ACTIVE_STATES:
+            continue
+        if rec.get("bead_id") == bead:
+            holders.append(rec)
+        elif change and rec.get("authorized_change") == change:
+            signals = signals_module()
+            signal = signals.current_signal(signals.read_events(store / f"{rec['name']}.events.jsonl"))
+            if (signal or {}).get("event") != "done":
+                holders.append(rec)
+    if holders:
+        alive, unknown = session_liveness(holders, strict=True)
+        for rec in holders:
+            name = rec["name"]
+            if name in alive:
+                return (f"Bead {bead} already has a live writer: session {name} holds it; "
+                        f"stop it first with `scripts/nogg session stop {name}`")
+            if name in unknown:
+                return (f"Bead {bead} is held by session {name}, which may still be running; "
+                        f"confirm it ended (`scripts/nogg session reap`) or stop it with "
+                        f"`scripts/nogg session stop {name}`")
+    assignee = str((records[0].get("assignee") if records else None) or "").strip()
+    if (multi_machine_enabled() and SESSION_NAME_SHAPE_RE.fullmatch(assignee)
+            and not any(rec.get("name") == assignee for _, rec in known)):
+        return (f"Bead {bead} is assigned to session {assignee}, which has no record on this host "
+                "and may be live on another machine (multi_machine); stop it there, or release "
+                "the Bead's assignee once that session has ended")
+    return None
+def launch_bead_state(bead, agent_state, is_planning, lead=False):
     """`(records, grants)` of the launch Bead; refuses a missing Bead or an unmet
-    dependency. A planning Bead is only an association, so its dependencies never
-    block."""
+    dependency, and for a Lead a second writer (`bead_writer_refusal`). A planning
+    Bead is only an association, so its dependencies never block."""
     records = bead_records(bead) if bead else []
     grants = session_state_grants(bead, agent_state, records)
     if bead and not records:
         raise RuntimeError(f"Bead {bead} does not exist or cannot be read; launch refused without agent-state grants")
+    if bead and lead:
+        refusal = bead_writer_refusal(bead, records)
+        if refusal:
+            raise RuntimeError(f"{refusal}; launch refused")
     if bead and not is_planning:
         blocking = unmet_dependencies(bead)
         if blocking:
@@ -8991,7 +9039,7 @@ def routing_preconditions(role_meta, bead, agent_state, planning_id, description
         raise RuntimeError("--planning-id and --description require --role planning")
     elif not bead:
         raise RuntimeError("--bead is required for every execution role (optional for planning and orchestrator)")
-    state = launch_bead_state(bead or None, agent_state, is_planning)
+    state = launch_bead_state(bead or None, agent_state, is_planning, lead=role_meta == "lead")
     complexity_snapshot(tier, complexity)
     if tier is not None:
         require_launch_tier(tier)
@@ -9341,7 +9389,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
         floor_lifted = source_settings.get("nogging_floor") is False
         if source_settings.get("nogging_openspec_readonly") is False:
             openspec_readonly = False
-    records, grants = routed["bead"] if routed else launch_bead_state(bead, agent_state, is_planning)
+    records, grants = routed["bead"] if routed else launch_bead_state(
+        bead, agent_state, is_planning, lead=role_meta == "lead")
     # Usage admission is the last refusal before helper negotiation, worktree,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(

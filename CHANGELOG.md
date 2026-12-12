@@ -30,6 +30,13 @@ and GitHub Releases for that history.
   hash; at most 2 s, else `unknown`). The brief's section 9 carries the summary, and `nogg api
   ticket` and the Console ticket's results show the same view. See `docs/work-context.md`.
   (SPEC-4aca)
+- A Bead has one live writer per host: `session launch --role lead --bead <id>` refuses, before
+  any record or backend session, while another Lead record holds the Bead (launched for it, or a
+  whole-change kickoff that has not signalled `done`) in an active state and its backend session
+  is live or of unknown liveness, naming the holder and `session stop <name>`. A stopped or failed
+  holder does not block; a specialist for the Bead is not a second Lead. With `multi_machine` on,
+  a Bead assigned to a session name this host has no record of is refused too, naming the
+  assignee. See `docs/failure-recovery.md`. (SPEC-4cjy)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
