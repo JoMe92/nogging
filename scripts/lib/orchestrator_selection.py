@@ -26,10 +26,10 @@ CONTROLS = ("native", "happier")
 # Non-goals), so it is refused like any other unsupported pair.
 SUPPORTED = (("claude", "native"), ("codex", "native"), ("codex", "happier"))
 DEFAULT_CONTROL = {"claude": "native", "codex": "happier"}
-# The selections `orchestrator run` can launch in this version. Codex/happier is
-# selected, preflighted and refused here until its Happier adapter lands
-# (TASK-DRO-005), which widens this tuple.
-LAUNCHABLE = (("claude", "native"), ("codex", "native"))
+# The selections `orchestrator run` can launch in this version: all three since the
+# Happier adapter (TASK-DRO-005). Codex/happier cold-starts only; its established
+# conversation is never resumed (orchestrator_recovery.EXACT_RESUME).
+LAUNCHABLE = (("claude", "native"), ("codex", "native"), ("codex", "happier"))
 UNIT_LIVE = ("active", "activating", "deactivating", "reloading", "refreshing")
 UNIT_DOWN = ("inactive", "failed")
 LOCK_FREE = ("free",)

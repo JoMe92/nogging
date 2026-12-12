@@ -27,6 +27,10 @@ fi
 if [[ -f "$here/lib/orchestrator_recovery_test.py" ]]; then
   python3 "$here/lib/orchestrator_recovery_test.py"
 fi
+# The pure Happier adapter: environment, attribution, readiness, stop verdict (TASK-DRO-005).
+if [[ -f "$here/lib/orchestrator_happier_test.py" ]]; then
+  python3 "$here/lib/orchestrator_happier_test.py"
+fi
 # The pure authority per runtime and role (TASK-DRO-003; source-only likewise).
 if [[ -f "$here/lib/orchestrator_authority_test.py" ]]; then
   python3 "$here/lib/orchestrator_authority_test.py"
@@ -434,8 +438,9 @@ check "unprepared: missing Codex configuration is not trust" "Codex trust for $r
 start_root unsupported
 trust_codex "$root"; baseline
 "$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 \
-  && { echo "FAIL - unsupported: a prepared Codex/happier started in this version"; fail=1; }
-check "unsupported: a prepared Codex/happier is refused until its adapter exists" "cannot launch a codex/happier orchestrator yet"
+  && { echo "FAIL - unsupported: a Codex/happier without a verified Happier version started"; fail=1; }
+# This stub answers no version (the adapter's own checks: scripts/orchestrator-happier.test.sh).
+check "unsupported: an unverifiable Happier refuses with no native fallback" "Nogging never falls back to it"
 "$nogg" orchestrator start --agent claude --control happier >"$out" 2>&1 \
   && { echo "FAIL - unsupported: Claude/happier started"; fail=1; }
 check "unsupported: Claude/happier is refused" "claude/happier is not a supported orchestrator selection"
