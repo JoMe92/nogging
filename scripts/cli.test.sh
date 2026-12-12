@@ -634,6 +634,79 @@ JSON
       check "packed routing file is left unchanged by routing" \
         [ "$routing_before" = "$(sha256sum < "$packrepo/$routing_rel")" ]
       rm -rf "$packrepo/.nogging/state/sessions"
+
+      # --- the Claude/native orchestrator, start to stop, with no `happier` (TASK-DRO-007) ---
+      # One packed install of its own: with the workspace trusted by the operator, `start` records the
+      # selection and starts the unit, the supervisor launches the owned session, `status` reads it and
+      # `stop` ends it, all on a PATH without `happier` and without touching user-global files. Only an
+      # execution role of the same install is fenced; the orchestrator carries the exception it always had.
+      orc="$work/orc-packed"; mkdir -p "$orc/repo" "$orc/bin" "$orc/sysd" "$orc/tmux" "$orc/home"
+      git -C "$orc/repo" init -q
+      cp "$rt/bin/bd" "$rt/bin/claude" "$rt/bin/codex" "$orc/bin/"
+      ln -s "$(command -v node)" "$orc/bin/node"   # node may live outside the restricted PATH
+      cat > "$orc/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+d="${SYSTEMCTL_STATE_DIR:?}"; printf '%s\n' "$*" >>"$d/calls.log"; [ "${1:-}" = --user ] && shift
+case "${1:-}" in
+  is-enabled) cat "$d/enabled" 2>/dev/null || { echo not-found; exit 1; } ;;
+  is-active) cat "$d/active" 2>/dev/null || { echo inactive; exit 3; } ;;
+  stop|disable) echo disabled >"$d/enabled"; echo inactive >"$d/active" ;;
+  enable) echo enabled >"$d/enabled" ;;
+  start|restart) echo enabled >"$d/enabled"; echo active >"$d/active" ;;
+esac
+STUB
+      printf '#!/usr/bin/env bash\necho Linger=no\n' > "$orc/bin/loginctl"
+      # A live session ends when it is killed or interrupted, as a real pane does.
+      cat > "$orc/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == "-L" ]] && shift 2
+cmd="${1:-}"; shift || true
+printf '%s %s\n' "$cmd" "$*" >>"${TMUX_STUB_DIR:?}/calls.log"
+name=""; a=("$@"); for i in "${!a[@]}"; do [[ "${a[i]}" == -s || "${a[i]}" == -t ]] && name="${a[i+1]}"; done
+case "$cmd" in
+  new-session) : >"$TMUX_STUB_DIR/live-$name" ;;
+  list-sessions) for f in "$TMUX_STUB_DIR"/live-*; do [[ -e "$f" ]] && echo "${f##*/live-}"; done ;;
+  has-session) [[ -e "$TMUX_STUB_DIR/live-$name" ]] || { echo "can't find session: $name" >&2; exit 1; } ;;
+  kill-session|send-keys) rm -f "$TMUX_STUB_DIR/live-$name" ;;
+esac
+exit 0
+STUB
+      chmod +x "$orc/bin/"*
+      orc_path="$orc/bin:$(dirname "$(command -v python3)"):/usr/bin:/bin"
+      check "packed orchestrator flow runs on a PATH without happier" env PATH="$orc_path" bash -c '! command -v happier >/dev/null'
+      rc=0; ( cd "$orc/repo" && HOME="$orc/home" PATH="$orc_path" node "$pkg/bin/cli.js" init --no-beads --no-systemd >"$orc/init.out" 2>&1 ) || rc=$?
+      check "packed orchestrator install succeeds" [ "$rc" -eq 0 ]
+      orc_root=$(cd "$orc/repo" && pwd -P)
+      printf '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' "$orc_root" > "$orc/home/.claude.json"
+      mkdir -p "$orc/repo/systemd"
+      printf '[Service]\nExecStart=%s/scripts/nogg orchestrator run\n' "$orc_root" > "$orc/repo/systemd/nogg-orchestrator-repo.service"
+      orc_nogg() { ( cd "$orc/repo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED -u TMUX -u TMUX_PANE \
+          HOME="$orc/home" PATH="$orc_path" NOGGING_ROOT="$orc_root" BD_STUB_LOG="$orc/bd.log" TMUX_STUB_DIR="$orc/tmux" \
+          SYSTEMCTL_STATE_DIR="$orc/sysd" NOGG_LAUNCH_SETTLE_SECONDS=0 XDG_CACHE_HOME="$orc/cache" ./scripts/nogg "$@" ); }
+      orc_user_files() { ( cd "$orc/home" && find . -type f -print0 | sort -z | xargs -0 sha256sum ); }
+      orc_field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
+          "$orc/repo/.nogging/state/sessions/$1.json" "$2"; }
+      orc_user_before=$(orc_user_files)
+      rc=0; orc_nogg orchestrator start >"$orc/start.out" 2>&1 || rc=$?
+      check "packed Claude/native start records the selection and starts the unit" \
+        bash -c '[ "$1" -eq 0 ] && grep -qF "started claude/native" "$2" && grep -qx -- "--user start nogg-orchestrator-repo.service" "$3/calls.log"' _ "$rc" "$orc/start.out" "$orc/sysd"
+      ( orc_nogg orchestrator run >"$orc/run.out" 2>&1 & echo $! >"$orc/run.pid" )
+      for _ in $(seq 1 100); do [ -e "$orc/tmux/live-nogg-orchestrator-repo" ] && break; sleep 0.1; done
+      check "packed supervisor launches the owned tmux session" test -e "$orc/tmux/live-nogg-orchestrator-repo"
+      orc_status=$(orc_nogg orchestrator status 2>&1 || true)
+      check "packed Claude/native status shows the live selection, its trust and its authority" \
+        bash -c 'grep -qF "selection: claude/native" <<<"$0" && grep -qF "trusted (" <<<"$0" && grep -qF "authority: FULL-ACCESS, floor lifted" <<<"$0"' "$orc_status"
+      check "packed orchestrator record is unfenced" \
+        [ "$(orc_field nogg-orchestrator-repo openspec_readonly)" = False -a "$(orc_field nogg-orchestrator-repo role)" = orchestrator ]
+      rc=0; orc_nogg orchestrator stop >"$orc/stop.out" 2>&1 || rc=$?
+      check "packed Claude/native stop ends the session and the unit" \
+        bash -c '[ "$1" -eq 0 ] && [ ! -e "$2/live-nogg-orchestrator-repo" ] && grep -qx -- "--user stop nogg-orchestrator-repo.service" "$3/calls.log"' _ "$rc" "$orc/tmux" "$orc/sysd"
+      for _ in $(seq 1 50); do kill -0 "$(cat "$orc/run.pid")" 2>/dev/null || break; sleep 0.1; done
+      rc=0; orc_nogg session launch --role lead --bead SPEC-route --cwd "$orc_root" --agent claude --full-access >"$orc/lead.out" 2>&1 || rc=$?
+      lead_rec=$(sed -n 's/^.*\(sf-lead-[A-Za-z0-9-]*\).*$/\1/p' "$orc/lead.out" | head -1)
+      check "packed execution role of the same install is fenced" \
+        bash -c '[ "$1" -eq 0 ] && [ -n "$2" ] && [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"openspec_readonly\"])" "$3/$2.json")" = True ]' _ "$rc" "$lead_rec" "$orc/repo/.nogging/state/sessions"
+      check "packed orchestrator flow leaves user-global files unchanged" [ "$orc_user_before" = "$(orc_user_files)" ]
     fi
 
     # Every executable in the package installs executable (#263).
@@ -915,7 +988,7 @@ PY
     # Nothing the update runs may start a service or a runtime: stubs on PATH record every call.
     # Reading state (`is-enabled`, `list-sessions`, `show-user`) and Codex's own bounded trust and
     # sandbox probes are not starts; any other call is.
-    started() { grep -vE '^(systemctl --user (is-enabled|is-active)|loginctl show-user|tmux( -[A-Za-z] [A-Za-z0-9_-]+)* (list-sessions|has-session)|codex (app-server|sandbox --help))' "$stubs/calls.log" || true; }
+    started() { grep -vE '^(systemctl --user (is-enabled|is-active)|loginctl show-user|tmux( -L [A-Za-z0-9_-]+| -N)* (list-sessions|has-session)|codex (app-server|sandbox --help))' "$stubs/calls.log" || true; }
     stubs="$work/dro-stubs"; mkdir -p "$stubs"; : >"$stubs/calls.log"
     for tool in systemctl loginctl tmux claude codex happier; do
       printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls.log"\nexit 1\n' "$tool" "$stubs" >"$stubs/$tool"

@@ -101,12 +101,19 @@ cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env bash
 exit 1
 STUB
+# A herdr that is installed and configured as the default backend must never be asked:
+# the orchestrator is pinned to tmux (TASK-DRO-007, design Decision 8).
+cat >"$work/bin/herdr" <<'STUB'
+#!/usr/bin/env bash
+printf 'herdr %s\n' "$*" >>"${HERDR_CALLS:?}"
+exit 1
+STUB
 cat >"$work/bin/loginctl" <<'STUB'
 #!/usr/bin/env bash
 echo "Linger=no"
 STUB
 chmod +x "$work/bin/"*
-export PATH="$work/bin:$PATH" RUNTIME_CALLS="$work/runtime-calls.log"
+export PATH="$work/bin:$PATH" RUNTIME_CALLS="$work/runtime-calls.log" HERDR_CALLS="$work/herdr-calls.log"
 export RESUME_HELP="$here/fixtures/codex/codex-resume-help.txt"
 home="$work/home"; mkdir -p "$home"
 export HOME="$home" CODEX_HOME="$home/.codex"
@@ -123,7 +130,8 @@ copy_host_config "$repo_root/.nogging/config.json" "$root/.nogging/config.json"
 python3 - "$root/.nogging/config.json" <<'PY'
 import json, sys
 cfg = json.load(open(sys.argv[1]))
-cfg.update(orchestrator_poll_seconds=0.2, orchestrator_lock_ttl_seconds=3600, session_stop_grace_seconds=0.5)
+cfg.update(orchestrator_poll_seconds=0.2, orchestrator_lock_ttl_seconds=3600, session_stop_grace_seconds=0.5,
+           session_backend="herdr")
 json.dump(cfg, open(sys.argv[1], "w"), indent=2)
 PY
 git -C "$root" init -q
@@ -133,6 +141,10 @@ root="$(cd "$root" && pwd -P)"
 name="nogg-orchestrator-flow"; unit="$name.service"
 printf '[Service]\nExecStart=%s/scripts/nogg orchestrator run\n' "$root" >"$root/systemd/$unit"
 printf '[projects."%s"]\ntrust_level = "trusted"\n' "$root" >"$CODEX_HOME/config.toml"
+# The operator's user-global files after their own preparation; no flow below may change them
+# (the conversations the test "establishes" are written beside them, not over them).
+global_hashes() { (cd "$home" && find . -type f -not -path './.claude/projects/*' -not -path './.codex/sessions/*' -print0 | sort -z | xargs -0 sha256sum); }
+globals_before="$(global_hashes)"
 export NOGGING_ROOT="$root" TMUX_STUB_DIR="$work/tmux" SYSTEMCTL_STATE_DIR="$work/sysd"
 mkdir -p "$TMUX_STUB_DIR" "$SYSTEMCTL_STATE_DIR"
 state="$root/.nogging/state/orchestrator.json"
@@ -327,6 +339,13 @@ last_launch | grep -qF -- "--resume $legacy_id" && [[ "$(checkpoint claude/nativ
   || bad "legacy: $(last_launch)"
 end_session legacy
 
+[[ "$(global_hashes)" == "$globals_before" ]] \
+  && ok "every user-global configuration hash is unchanged after the whole flow" \
+  || { bad "user-global files changed"; diff <(echo "$globals_before") <(global_hashes); }
+[[ ! -e "$HERDR_CALLS" ]] && ! grep -q 'herdr' "$TMUX_STUB_DIR/calls.log" \
+  && grep -q '^new-session' "$TMUX_STUB_DIR/calls.log" \
+  && ok "a herdr default backend never moved the orchestrator off tmux: every launch, stop and probe used tmux" \
+  || { bad "herdr was used"; cat "$HERDR_CALLS" 2>/dev/null; }
 [[ ! -s "$RUNTIME_CALLS" ]] && ok "no runtime ran outside the stub session" || { bad "a runtime ran"; cat "$RUNTIME_CALLS"; }
 unset NOGGING_ROOT
 if [[ $fail -ne 0 ]]; then echo "orchestrator recovery checks failed" >&2; exit 1; fi
