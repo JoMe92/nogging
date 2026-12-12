@@ -10,7 +10,9 @@
  * supervised session without one) it also denies the Bash denies of
  * `.nogging/launch-profiles/restricted.json` (and other spellings of the same
  * acts) and MCP tools, and in a read-only session every tool but read, grep,
- * find and ls. These are guard rules on
+ * find and ls. In a specialist (`specialist:` role) it also denies commits,
+ * Beads changes, inline code, scripts the specialist could have written,
+ * another agent runtime and writes under `.git/`. These are guard rules on
  * Pi's tools, not an operating-system boundary. Supervised launches load this
  * extension from a launch snapshot; project discovery in standalone Pi
  * requires run approval.
@@ -21,7 +23,7 @@
  */
 import { dirname, resolve, sep } from "node:path";
 import { hostname } from "node:os";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -686,35 +688,232 @@ function specialistHit(words: string[], at: number): string | undefined {
 	return undefined;
 }
 
-/** The commit or Beads act a specialist's shell command reaches, else undefined. */
-export function matchesSpecialist(command: string): string | undefined {
+// What else a specialist could commit or change Beads through (security review
+// of PR #555, M1): code the guard cannot read (inline code, a shell reading its
+// input), a file it could have written run as a program, another agent runtime
+// that would start without this guard, and Git's own files (a hook). Still
+// guard rules, not an OS boundary: a committed runner (`nogg test`, a test
+// framework) runs the files it collects, which the guard never reads.
+
+/** Why the file at `path` may have been written by this specialist, else undefined (the Lead committed it). */
+export type FileCheck = (path: string) => string | undefined;
+
+// Other agent runtimes, by program and npm package name.
+const AGENT_CLIS = new Set(["pi", "pi-coding-agent", "claude", "claude-code", "codex", "agy", "antigravity", "gemini",
+	"gemini-cli", "opencode", "aider", "goose", "cursor-agent", "amp", "crush", "qwen", "droid"]);
+const SHELL_RUNNERS = /^((ba|z|da|k|fi)?sh|source|\.)$/;
+const SCRIPT_RUNNERS = /^((python|pypy)[0-9.]*|node|nodejs|bun|deno|tsx|ts-node|(perl|ruby|php|lua|luajit)[0-9.]*|Rscript|tclsh|osascript)$/;
+// Runner options that take the next word; those whose value is itself a file the runner loads.
+const RUNNER_VALUE_OPTIONS = new Set(["-o", "-O", "+o", "+O", "-W", "-X", "-I", "-M", "-C", "--conditions", "--input-type"]);
+const RUNNER_FILE_OPTIONS = /^(-r|--require|--import|--loader|--experimental-loader|--rcfile|--init-file)$/;
+const PACKAGE_RUNNERS = /^(npm|pnpm|yarn|bun|deno)$/;
+const PACKAGE_SCRIPTS = new Set(["run", "run-script", "test", "t", "start", "restart", "stop", "exec", "x", "task"]);
+// Text that names Git's directory: a `.git` path segment, or the options and variables that print or set it.
+const GIT_DIR_TEXT = /(^|[\s"'`=:(\\/])\.git([\\/]|$|[\s"'`;)|&])|--git-(dir|common-dir|path)\b|\bGIT_(DIR|COMMON_DIR)\b/;
+
+type FileRun = { word: string; strict: boolean };
+
+// The files a program at `at` runs: the script of a shell or an interpreter and
+// the modules it preloads, awk's -f program, make's makefiles, a package's scripts.
+// `strict` files must exist; the others are checked only where they do.
+function filesRun(words: string[], at: number): FileRun[] | "stdin" {
+	const name = program(words[at]);
+	const out: FileRun[] = [];
+	const args = words.slice(at + 1);
+	if (AWKS.test(name)) {
+		args.forEach((w, j) => {
+			if (/^(-f|--file)$/.test(args[j - 1] ?? "")) out.push({ word: w, strict: true });
+			else if (/^--file=/.test(w)) out.push({ word: w.slice(7), strict: true });
+		});
+		return out;
+	}
+	if (/^g?make$/.test(name)) {
+		let dir = ".";
+		let named = false;
+		for (let j = 0; j < args.length; j++) {
+			const w = args[j];
+			if (/^(-f|--file|--makefile)$/.test(w)) { out.push({ word: args[++j] ?? "", strict: true }); named = true; }
+			else if (/^--(file|makefile)=/.test(w)) { out.push({ word: w.slice(w.indexOf("=") + 1), strict: true }); named = true; }
+			else if (/^-f./.test(w)) { out.push({ word: w.slice(2), strict: true }); named = true; }
+			else if (/^(-C|--directory)$/.test(w)) dir = args[++j] ?? dir;
+			else if (/^--directory=/.test(w)) dir = w.slice(12);
+		}
+		if (!named) for (const file of ["GNUmakefile", "makefile", "Makefile"]) out.push({ word: `${dir}/${file}`, strict: false });
+		return out;
+	}
+	const sub = args.find((w) => !w.startsWith("-"));
+	if (PACKAGE_RUNNERS.test(name) && sub !== undefined && PACKAGE_SCRIPTS.has(sub)) {
+		out.push({ word: "package.json", strict: false });
+		if (name === "deno") out.push({ word: "deno.json", strict: false });
+		// `bun run x.ts`, `deno run x.ts`: a file, or else a package script.
+		if (!(/^(bun|deno)$/.test(name) && sub === "run")) return out;
+		const after = args.slice(args.indexOf(sub) + 1).find((w) => !w.startsWith("-"));
+		if (after !== undefined) out.push({ word: after, strict: name === "deno" });
+		return out;
+	}
+	if (!SHELL_RUNNERS.test(name) && !SCRIPT_RUNNERS.test(name)) return out;
+	// A shell's -c text is read as commands of its own (shellCommandsWithFeeds).
+	if (SHELL_RUNNERS.test(name) && args.some((w) => /^-[A-Za-z]*c[A-Za-z]*$/.test(w))) return out;
+	let j = 0;
+	for (; j < args.length; j++) {
+		const w = args[j];
+		if (w === "--") { j++; break; }
+		if (!/^[-+]/.test(w)) break;
+		if (/^(python|pypy)/.test(name) && w === "-m") {
+			const module = (args[j + 1] ?? "").replace(/\./g, "/");
+			for (const file of [`${module}.py`, `${module}/__main__.py`, `${module}/__init__.py`]) out.push({ word: file, strict: false });
+			return out;
+		}
+		if (RUNNER_FILE_OPTIONS.test(w)) { out.push({ word: args[++j] ?? "", strict: true }); continue; }
+		const preload = /^--(require|import|loader|experimental-loader|rcfile|init-file)=(.*)$/.exec(w);
+		if (preload) { out.push({ word: preload[2], strict: true }); continue; }
+		if (RUNNER_VALUE_OPTIONS.has(w)) j++;
+	}
+	// No script: a shell reads its program from its input (`bash < t.sh`); an
+	// interpreter's input is inline code (inlineCode).
+	if (j >= args.length) return SHELL_RUNNERS.test(name) && !args.some((w) => /^-[A-Za-z]*[hV]|--(help|version)$/.test(w)) ? "stdin" : out;
+	if (/^(bun|deno)$/.test(name) && !/[./]/.test(args[j])) return out;    // a subcommand, handled above
+	out.push({ word: args[j], strict: true });
+	return out;
+}
+
+// The file-run hit of one simple command, else undefined.
+function fileRunHit(words: string[], check: FileCheck, changesDir: boolean, runs: { any: boolean }): string | undefined {
+	const verdict = (word: string, strict: boolean): string | undefined => {
+		if (word === "" || unreadable(word)) return strict ? `${word || "a file"} cannot be read by the guard` : undefined;
+		if (changesDir && !word.startsWith("/")) return `${word} is a relative path after a change of directory`;
+		const why = check(word);
+		if (why === undefined) return undefined;
+		return strict || why !== "does not exist" ? `${word} ${why}` : undefined;
+	};
+	const positions = commandPositions(words);
+	for (const at of positions) {
+		const word = words[at];
+		// A program run by its path: the command's own program strictly, a later word after a wrapper where it exists.
+		if (word.includes("/")) {
+			runs.any = true;
+			const why = verdict(word, at === positions[0]);
+			if (why) return `a script you could have written (${why})`;
+		}
+		const files = filesRun(words, at);
+		if (files === "stdin") return "a shell reading its program from its input";
+		for (const { word: file, strict } of files) {
+			runs.any = true;
+			const why = verdict(file, strict);
+			if (why) return `a script you could have written (${why})`;
+		}
+	}
+	return undefined;
+}
+
+/** The commit or Beads act a specialist's shell command reaches, else undefined.
+ * `check` says whether a file it runs is one the Lead committed (shellRefusal
+ * passes the real one); without it, file runs are not checked. */
+export function matchesSpecialist(command: string, check?: FileCheck): string | undefined {
 	if (typeof command !== "string") return undefined;
-	for (const { words: lexed } of shellCommandsWithFeeds(command)) {
+	const commands = shellCommandsWithFeeds(command);
+	const changesDir = commands.some(({ words }) => commandPositions(words).some((at) => /^(cd|pushd|popd)$/.test(program(words[at]))
+		|| (program(words[at]) === "env" && words.slice(at + 1).some((w) => /^(-C|--chdir)/.test(w)))));
+	const runs = { any: false };
+	for (const { words: lexed, feeds } of commands) {
 		if (gitConfigEnvironment(lexed)) return "GIT_CONFIG_* environment";
 		for (const at of namePositions(lexed)) if (expandedName(lexed[at])) return "an expanded command name";
 		const positions = commandPositions(lexed);
 		// `echo commit | xargs git`: xargs appends words the guard cannot read.
 		const words = positions.some((at) => /^(xargs|parallel)$/.test(program(lexed[at]))) ? [...lexed, "$stdin"] : lexed;
 		for (const at of positions) {
+			if (inlineCode(words, at, feeds)) return "inline interpreter code";
+			const name = program(words[at]);
+			if (AGENT_CLIS.has(name)) return `another agent runtime (${name})`;
+			if (name === "git" && gitUnsafeSetting(words, at)) return "git -c with a setting that runs a command";
 			const hit = specialistHit(normalised(words, at), at);
 			if (hit) return hit;
 		}
+		if (check) {
+			const hit = fileRunHit(lexed, check, changesDir, runs);
+			if (hit) return hit;
+		}
 	}
+	// `printf 'git commit' > t.sh; sh t.sh`: the file is checked before the line writes it.
+	if (runs.any && commands.length > 1 && SHELL_WRITE.test(command)) return "a command line that writes files and runs a script";
+	if (GIT_DIR_TEXT.test(command) && SHELL_WRITE.test(command)) return "a write under .git/";
 	return undefined;
 }
 
+// The advice of a specialist refusal, by the start of its hit.
+const SPECIALIST_HIT_ADVICE: Array<[string, string]> = [
+	["inline interpreter code", "run a script or test the Lead committed; inline code (-c, -e, stdin, awk system()) is refused in a specialist because the guard cannot read the commands it builds"],
+	["a shell reading its program", "run a committed script by its path, or run commands directly"],
+	["a script you could have written", "run only scripts, makefiles and package scripts the Lead committed, from your working directory; name a script you wrote or changed in your result and the Lead runs it"],
+	["a command line that writes files and runs a script", "write the file and run the script in separate calls, so the guard can check what runs"],
+	["another agent runtime", "do the work yourself; a nested agent would run without the Nogging guard, and the Lead asks another specialist if one is needed"],
+	["a write under .git/", "leave Git's own files (hooks, config, refs, index) alone; name what should change in your result"],
+	["git -c with a setting", "pass only identity or output settings with `git -c` (user.name, color.*, ...)"],
+];
+
+/** Why the file at `path` (from `cwd`) may have been written by a specialist, else undefined. */
+export function specialistFileCheck(cwd: string): FileCheck {
+	let top: string | undefined | null = null;
+	const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", timeout: 5000,
+		env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, stdio: ["ignore", "pipe", "ignore"] });
+	const toplevel = () => {
+		if (top === null) { try { top = physicalPath(git(["rev-parse", "--show-toplevel"]).trim()); } catch { top = undefined; } }
+		return top;
+	};
+	return (path: string) => {
+		let target: string;
+		try { target = realpathSync(resolve(cwd, path)); } catch { return "does not exist"; }
+		try {
+			const stat = statSync(target);
+			// `python3 dir` runs dir/__main__.py; other runners refuse a directory on their own.
+			if (stat.isDirectory()) return existsSync(resolve(target, "__main__.py")) ? specialistFileCheck(cwd)(resolve(target, "__main__.py")) : undefined;
+			const root = toplevel();
+			if (!root || !(target === root || target.startsWith(root + sep))) {
+				return stat.uid === process.getuid?.() ? "lies outside the worktree and belongs to you" : undefined;
+			}
+			const status = git(["status", "--porcelain=v1", "--ignored", "--untracked-files=all", "--", target]);
+			if (!status.trim()) return undefined;
+			return /^(\?\?|!!)/.test(status) ? "is not committed" : "differs from what the Lead committed";
+		} catch {
+			return "cannot be checked";
+		}
+	};
+}
+
+/** True when `inputPath` (from `cwd`) lies in Git's directory: a `.git` path segment, or the repository's Git dirs. */
+export function pathInGitDir(inputPath: string, cwd: string): boolean {
+	if (typeof inputPath !== "string" || inputPath === "") return false;
+	let target: string;
+	try { target = physicalPath(resolve(cwd, inputPath)); } catch { return true; }
+	if (target.split(sep).includes(".git")) return true;
+	try {
+		const dirs = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+			{ cwd, encoding: "utf8", timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, stdio: ["ignore", "pipe", "ignore"] });
+		return dirs.split("\n").filter(Boolean).some((dir) => {
+			const git = physicalPath(dir);
+			return target === git || target.startsWith(git + sep);
+		});
+	} catch {
+		// Not a Git worktree, or Git cannot answer: only the `.git` segment counts.
+		return false;
+	}
+}
+
 export function specialistRefusal(hit: string): string {
-	const advice = SPECIAL_ADVICE[hit] ? `${SPECIAL_ADVICE[hit]}; and ${SPECIALIST_ADVICE}` : SPECIALIST_ADVICE;
+	const own = SPECIALIST_HIT_ADVICE.find(([start]) => hit.startsWith(start))?.[1] ?? SPECIAL_ADVICE[hit];
+	const advice = own ? `${own}; and ${SPECIALIST_ADVICE}` : SPECIALIST_ADVICE;
 	return `Nogging specialist role refuses "${hit}": ${LEAD_OWNS}; allowed instead: ${advice}`;
 }
 
 /** Why a shell command is refused in this session: the floor always, a specialist's
- * commit and Beads acts in a specialist, the restricted denies under restricted authority. */
-export function shellRefusal(command: string, env: Env = process.env): string | undefined {
+ * commit and Beads acts in a specialist (`check` judges the files it runs; by
+ * default against the process's working directory), the restricted denies under
+ * restricted authority. */
+export function shellRefusal(command: string, env: Env = process.env, check?: FileCheck): string | undefined {
 	const floor = matchesFloor(command);
 	if (floor) return floorRefusal(floor);
 	if (specialistRole(env)) {
-		const hit = matchesSpecialist(command);
+		const hit = matchesSpecialist(command, check ?? specialistFileCheck(process.cwd()));
 		if (hit) return specialistRefusal(hit);
 	}
 	if (sessionAuthority(env) !== "restricted") return undefined;
@@ -965,10 +1164,11 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 	}
 	if (event.toolName === "bash") {
 		const command = event.input.command as string;
-		const reason = shellRefusal(command);
+		const check = specialistRole() ? specialistFileCheck(ctx.cwd) : undefined;
+		const reason = shellRefusal(command, process.env, check);
 		if (reason) {
 			const hit = matchesFloor(command);
-			const special = !hit && specialistRole() ? matchesSpecialist(command) : undefined;
+			const special = !hit && check ? matchesSpecialist(command, check) : undefined;
 			if (ctx.hasUI) ctx.ui.notify(hit ? `Nogging floor blocked: ${hit}`
 				: special ? `Nogging specialist role blocked: ${special}`
 				: `Nogging restricted authority blocked: ${matchesRestricted(command)}`, "warning");
@@ -978,6 +1178,11 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 	}
 	if (event.toolName === "write" || event.toolName === "edit") {
 		const path = event.input.path as string;
+		// A hook or a config entry in Git's directory would run, or commit, outside the guard.
+		if (specialistRole() && pathInGitDir(path, ctx.cwd)) {
+			if (ctx.hasUI) ctx.ui.notify(`Nogging specialist role blocked a write under .git/: ${path}`, "warning");
+			return { block: true, reason: specialistRefusal("a write under .git/") };
+		}
 		let allowed = openspecBoundaryOpen(ctx.cwd);
 		if (allowed && process.env.NOGG_SESSION_NAME) {
 			try {

@@ -48,7 +48,7 @@ try {
 }
 
 const { matchesFloor, floorRefusal, touchesConsoleState, writesSessionState, matchesRestricted, shellRefusal,
-  sessionAuthority, toolRefusal, matchesSpecialist, specialistRole } = mod;
+  sessionAuthority, toolRefusal, matchesSpecialist, specialistRole, specialistRefusal } = mod;
 
 let fail = 0;
 function check(desc, cond) {
@@ -375,6 +375,8 @@ const STANDALONE = {};
   const CHILD = { NOGG_SESSION_ROLE: "specialist:backend-engineer", NOGG_SPECIALIST_OF: "sf-lead-x", NOGG_SESSION_AUTHORITY: "trusted" };
   const SESSION = { NOGG_SESSION_NAME: "sf-spec-architect-x", NOGG_SESSION_ROLE: "specialist:architect", NOGG_SESSION_AUTHORITY: "trusted" };
   const LEAD = { NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_ROLE: "lead", NOGG_SESSION_AUTHORITY: "trusted" };
+  // The file check of a worktree where every file is the Lead's (the real one is in pi-specialists.test.sh).
+  const COMMITTED = () => undefined;
   check("a specialist child reads as a specialist", specialistRole(CHILD) && specialistRole(SESSION) && !specialistRole(LEAD));
   for (const cmd of [
     "git commit -m x", "git commit --amend --no-edit", "git -C ../w commit -am x", "git push origin HEAD", "git merge main",
@@ -405,8 +407,61 @@ const STANDALONE = {};
     "./scripts/nogg validate", "./scripts/nogg doctor", "./scripts/nogg recover", "python3 scripts/nogg test changed",
     "ls -la", "cat AGENTS.md", "npm test",
   ]) {
-    check(`a specialist keeps the read ${JSON.stringify(cmd)}`, shellRefusal(cmd, CHILD) === undefined);
+    check(`a specialist keeps the read ${JSON.stringify(cmd)}`, shellRefusal(cmd, CHILD, COMMITTED) === undefined);
   }
+  // The ways around the named commands (security review of PR #555, M1): code the guard
+  // cannot read, a file the specialist could have written, another agent runtime, Git's own files.
+  const WRITTEN = new Map([["./t.sh", "is not committed"], ["t.sh", "is not committed"], ["t.js", "is not committed"], ["./t.js", "is not committed"],
+    ["t.py", "is not committed"], ["t.mk", "is not committed"], ["evil.py", "is not committed"],
+    ["./Makefile", "differs from what the Lead committed"], ["scripts/x.sh", "differs from what the Lead committed"],
+    ["/tmp/t.sh", "lies outside the worktree and belongs to you"],
+    ["/home/u/.nvm/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js", "lies outside the worktree and belongs to you"]]);
+  const written = (path) => WRITTEN.get(path) ?? (/^missing/.test(path) ? "does not exist" : undefined);
+  const bypasses = {
+    "inline interpreter code": [
+      `python3 -c "import os; os.system('git commit -am x')"`, `node -e "require('child_process').execSync('git commit -am x')"`,
+      `perl -e 'system("git commit -am x")'`, `ruby -e 'system("bd close SPEC-1")'`, "python3 - <<'EOF'\nimport os\nEOF",
+      `awk 'BEGIN { system("git commit -am x") }'`, "deno eval 'Deno.exit(0)'", "echo 'import os' | python3",
+    ],
+    "a script you could have written": [
+      "sh ./t.sh", "bash t.sh", "./t.sh", "source t.sh", ". ./t.sh", "node t.js", "python3 t.py", "python3 -m evil",
+      "make", "make -f t.mk", "bash /tmp/t.sh", "bash scripts/x.sh", "env ./t.sh", "timeout 60 ./t.sh", "bash missing.sh",
+      "node --require ./t.js scripts/ok.mjs", "cd /tmp && sh ok.sh", "nohup sh t.sh &",
+      "node /home/u/.nvm/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js --no-session",
+    ],
+    "a shell reading its program from its input": ["bash < t.sh", "cat t.sh | bash", "sh -s < t.sh"],
+    "a command line that writes files and runs a script": ["printf 'git commit -am x' > ok.sh; sh ok.sh", "cp t.sh ok.sh && bash ok.sh"],
+    "another agent runtime": [
+      "pi --no-extensions -p 'git commit -am x'", "claude -p 'commit this'", "codex exec 'commit'", "gemini -p x",
+      "npx @earendil-works/pi-coding-agent -p x", "timeout 60 pi -p x", "opencode run x", "aider --yes",
+    ],
+    "a write under .git/": [
+      "cp t.sh .git/hooks/pre-commit", "echo '[alias] ci = commit' >> .git/config", "ln -sf ../../t.sh .git/hooks/post-checkout",
+      "tee .git/hooks/pre-push < t.sh", `cp t.sh "$(git rev-parse --git-dir)/hooks/post-checkout"`,
+      "cat t.sh > ../main/.git/hooks/post-merge",
+    ],
+    "git -c with a setting that runs a command": ["git -c core.hooksPath=/tmp/h checkout main", "git -c core.pager='sh t.sh' log"],
+  };
+  for (const [kind, cmds] of Object.entries(bypasses)) {
+    for (const cmd of cmds) {
+      const hit = matchesSpecialist(cmd, written);
+      const refusal = shellRefusal(cmd, CHILD, written);
+      check(`A specialist cannot go around the guard (${kind}): blocks ${JSON.stringify(cmd)}`,
+        typeof hit === "string" && hit.startsWith(kind) && refusal?.includes("the Lead owns commits and Bead changes")
+        && refusal.includes("allowed instead:"));
+    }
+  }
+  check("the refusal names the file and why", matchesSpecialist("sh ./t.sh", written) === "a script you could have written (./t.sh is not committed)");
+  check("a write under .git/ by a file tool has its own advice", specialistRefusal("a write under .git/").includes("leave Git's own files"));
+  for (const cmd of [
+    "bash scripts/ok.test.sh", "./scripts/nogg test changed", "node --test scripts/ok.test.mjs", "python3 -m pytest -q",
+    "make -C docs html", "bash scripts/ok.test.sh 2>&1 | tail -5", "./scripts/nogg run-quiet -- scripts/test --only scripts/ok.test.sh",
+    "cat .git/HEAD", "ls .git/hooks", "git status", "git log --oneline", "echo pi", "grep -rn claude docs", "bash /usr/share/x.sh",
+    "npm test", "node --version", "python3 --version", "bash -c 'git status'", "cat .gitignore > /tmp/ignore", "cd docs && ls",
+  ]) {
+    check(`a specialist still runs what the Lead committed: ${JSON.stringify(cmd)}`, shellRefusal(cmd, CHILD, written) === undefined);
+  }
+  check("a Lead runs its own scripts and agents", shellRefusal("sh ./t.sh", LEAD) === undefined && shellRefusal("pi -p x", LEAD) === undefined);
   check("a Lead still commits and closes", shellRefusal("git commit -m x", LEAD) === undefined && shellRefusal("bd close SPEC-1", LEAD) === undefined);
   check("a restricted specialist is refused as a specialist first",
     shellRefusal("git push origin HEAD", { ...CHILD, NOGG_SESSION_AUTHORITY: "restricted" })?.includes("the Lead owns"));

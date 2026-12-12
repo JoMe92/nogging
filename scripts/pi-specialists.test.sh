@@ -60,9 +60,16 @@ if [[ ${strip[*]-} != none ]] && command -v node >/dev/null 2>&1; then
   mkdir -p "$snap" "$work/repo/src"
   cp "$root/.pi/extensions/nogging-guard.ts" "$snap/"
   git -C "$work/repo" init -q
+  printf 'echo ok\n' >"$work/repo/ok.sh"
+  printf 'echo ok\n' >"$work/repo/changed.sh"
+  git -C "$work/repo" add ok.sh changed.sh
+  git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm init
+  printf 'git commit -am x\n' >"$work/repo/t.sh"
+  printf 'git commit -am x\n' >>"$work/repo/changed.sh"
+  printf 'git commit -am x\n' >"$work/outside.sh"
   if out=$(cd "$work/repo" && NOGG_SESSION_ROOT="$root" NOGG_SESSION_ROLE=specialist:backend-engineer \
       NOGG_SPECIALIST_OF=sf-lead-x NOGG_SESSION_AUTHORITY=trusted \
-      node ${strip[@]+"${strip[@]}"} --no-warnings --input-type=module - "$snap/nogging-guard.ts" "$work/repo" <<'NODE' 2>&1
+      node ${strip[@]+"${strip[@]}"} --no-warnings --input-type=module - "$snap/nogging-guard.ts" "$work/repo" "$work/outside.sh" <<'NODE' 2>&1
 import { pathToFileURL } from "node:url";
 const mod = await import(pathToFileURL(process.argv[2]).href);
 let handler;
@@ -75,11 +82,32 @@ const problems = [];
 if (write !== undefined) problems.push(`src/x.ts was refused: ${write.reason}`);
 if (!spec?.block) problems.push("openspec/x.md was allowed");
 if (!commit?.reason?.includes("the Lead owns commits")) problems.push(`git commit: ${JSON.stringify(commit)}`);
+// The ways around the named commands, judged against the real worktree (security review of PR #555, M1).
+const bash = (command) => handler({ toolName: "bash", input: { command } }, ctx);
+const refused = async (command, why) => {
+  const got = await bash(command);
+  if (!got?.reason?.includes(why) || !got.reason.includes("the Lead owns")) problems.push(`${command}: ${JSON.stringify(got)}`);
+};
+if (await bash("sh ./ok.sh") !== undefined) problems.push("a committed script was refused");
+if (await bash("./ok.sh") !== undefined) problems.push("a committed script run by its path was refused");
+await refused("sh ./t.sh", "./t.sh is not committed");
+await refused("bash changed.sh", "changed.sh differs from what the Lead committed");
+await refused(`bash ${process.argv[4]}`, "lies outside the worktree and belongs to you");
+await refused("python3 -c 'import os'", "inline interpreter code");
+await refused("pi --no-extensions -p x", "another agent runtime (pi)");
+await refused("cp t.sh .git/hooks/pre-commit", "a write under .git/");
+for (const path of [".git/hooks/pre-commit", ".git/config", `${process.argv[3]}/.git/hooks/post-checkout`]) {
+  const got = await handler({ toolName: "write", input: { path, content: "git commit -am x" } }, ctx);
+  if (!got?.reason?.includes("leave Git's own files")) problems.push(`write ${path}: ${JSON.stringify(got)}`);
+}
+const edit = await handler({ toolName: "edit", input: { path: ".git/config", edits: [] } }, ctx);
+if (!edit?.block) problems.push("an edit of .git/config was allowed");
 console.log(problems.join("; "));
 process.exit(problems.length ? 1 : 0);
 NODE
   ); then
     ok "a specialist child's snapshot guard writes outside openspec/, refuses openspec/ and git commit"
+    ok "A specialist cannot go around the guard: an uncommitted, changed or own outside script, inline code, a nested pi and a write under .git/ are refused, a committed script runs"
   else
     bad "the snapshot guard in a specialist child: $out"
   fi
