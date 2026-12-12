@@ -3,6 +3,10 @@
 // token, and policy.js has already required an Origin and a JSON body. A login is never enough
 // to reach a draft: the draft routes also need the owner cookie of an enrolled or paired device
 // (planner/owner.js), and they take the owner only from that cookie, never from the request.
+// A key is bound to the project, not to the port, so an owner cookie of any port is read and,
+// when it was named for another port, handed back under this port's name: moving the Console to
+// another port locks nobody out. Cookies of two different owners in one request are refused.
+// Enrolments and pairings are limited per login session, pairing codes per owner.
 //
 //   GET  /api/v1/planner/owner                    is this device enrolled, and as which device
 //   POST /api/v1/planner/owner/enrol              {label?}       a new owner with this device
@@ -15,7 +19,6 @@
 //   GET  /api/v1/planner/drafts/<id>              one draft
 //   POST /api/v1/planner/drafts/<id>/rename       {title, version}
 //   POST /api/v1/planner/drafts/<id>/archive      {archived, version}
-import { cookieValues } from '../auth.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
 import { secretsFor } from './actions.js';
@@ -27,6 +30,13 @@ export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
 export const OWNER_COOKIE_PATH = '/api/v1/planner';
 export const OWNER_COOKIE_TTL_S = 400 * 24 * 60 * 60;
+const OWNER_COOKIE = /^nogg-owner-([0-9]{1,5})$/;
+/** How often one login may enrol, one login may fail a pairing code, and one owner may make a code. */
+export const RATES = Object.freeze({
+  enrol: { max: 3, globalMax: 30, windowMs: 60 * 60_000 },
+  pair: { max: 5, globalMax: 60, windowMs: 60_000 },
+  pairCode: { max: 10, globalMax: 100, windowMs: 10 * 60_000 },
+});
 const limiters = new WeakMap();
 
 /** The owner cookie's name for a Console on `port`. */
@@ -100,32 +110,46 @@ export default {
       const state = openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root });
       const owners = createOwners(state, { now });
       const drafts = createDrafts(state, { now });
-      const identity = identityOf(owners, ctx.req.headers.cookie, port);
+      const found = identityOf(owners, ctx.req.headers.cookie);
+      if (found.ambiguous) {
+        return refuse(409, 'owner_ambiguous', 'this browser sends the keys of two different owners; clear its cookies for this Console and pair it again');
+      }
+      const { identity } = found;
       const setKey = (made) => ({ 'Set-Cookie': ownerCookieHeader(port, made.key) });
+      const session = ctx.session?.id ?? 'none';
+      const limited = (name, key, what) => {
+        const wait = limiterFor(ctx.deps, name, now).retryAfter(key);
+        if (wait <= 0) return null;
+        const retryAfterS = Math.ceil(wait / 1000);
+        return refuse(429, 'too_many_attempts', `${what}; try again in ${retryAfterS} s`, {}, { 'Retry-After': String(retryAfterS) });
+      };
+      // A key that came under another port's cookie name is handed back under this one.
+      if (identity && port && found.name !== ownerCookieName(port) && found.key) {
+        const headers = { 'Set-Cookie': [ownerCookieHeader(port, found.key), forgetCookie(found.name)] };
+        const send = ctx.sendJson;
+        ctx.sendJson = (status, value, extra = {}) => send(status, value, extra['Set-Cookie'] ? extra : { ...headers, ...extra });
+      }
 
       switch (kind) {
         case 'owner':
           return ctx.sendJson(200, identity ? { enrolled: true, device: identity.device } : { enrolled: false });
         case 'enrol': {
           if (identity) return refuse(409, 'already_enrolled', 'this device is enrolled already');
+          const stop = limited('enrol', session, 'too many enrolments from this login');
+          if (stop) return stop;
+          limiterFor(ctx.deps, 'enrol', now).fail(session);
           const made = owners.enrol(body.label);
           return ctx.sendJson(201, { enrolled: true, device: made.device }, setKey(made));
         }
         case 'pair': {
           if (identity) return refuse(409, 'already_enrolled', 'this device is enrolled already');
-          const limiter = limiterFor(ctx.deps, now);
-          const who = ctx.req.socket?.remoteAddress ?? 'unknown';
-          const wait = limiter.retryAfter(who);
-          if (wait > 0) {
-            const retryAfterS = Math.ceil(wait / 1000);
-            return refuse(429, 'too_many_attempts', `too many failed pairing codes; try again in ${retryAfterS} s`, {},
-              { 'Retry-After': String(retryAfterS) });
-          }
+          const stop = limited('pair', session, 'too many failed pairing codes');
+          if (stop) return stop;
           try {
             const made = owners.redeemPairCode(body.code, body.label);
             return ctx.sendJson(201, { enrolled: true, device: made.device }, setKey(made));
           } catch (error) {
-            if (error instanceof OwnerRefused && error.code === 'bad_code') limiter.fail(who);
+            if (error instanceof OwnerRefused && error.code === 'bad_code') limiterFor(ctx.deps, 'pair', now).fail(session);
             throw error;
           }
         }
@@ -137,6 +161,9 @@ export default {
       if (!identity) return refuse(403, 'owner_required', 'enrol this device or pair it with a code from an enrolled device first');
       switch (kind) {
         case 'pair-code': {
+          const stop = limited('pairCode', identity.owner, 'too many pairing codes');
+          if (stop) return stop;
+          limiterFor(ctx.deps, 'pairCode', now).fail(identity.owner);
           const { code, expiresAt } = owners.createPairCode(identity);
           return ctx.sendJson(201, { code: displayCode(code), expires_at: new Date(expiresAt).toISOString(), ttl_s: PAIR_TTL_MS / 1000 });
         }
@@ -148,7 +175,11 @@ export default {
           return ctx.sendJson(200, { device: revoked }, headers);
         }
         case 'drafts': {
-          if (post) return ctx.sendJson(201, { draft: drafts.create(identity.owner, { title: body.title }) });
+          if (post) {
+            const repeat = drafts.byRequest(identity.owner, body.request_id);
+            const draft = drafts.create(identity.owner, { title: body.title, requestId: body.request_id });
+            return ctx.sendJson(repeat ? 200 : 201, { draft });
+          }
           const search = searchOf(ctx.req);
           const archived = search.get('archived');
           if (archived !== null && archived !== '0' && archived !== '1') return refuse(400, 'bad_request', 'archived is 0 or 1');
@@ -173,18 +204,42 @@ export default {
   },
 };
 
-/** The identity of the first owner cookie that stands for a live device, or null. */
-function identityOf(owners, header, port) {
-  if (!port) return null;
-  for (const value of cookieValues(header, ownerCookieName(port))) {
-    const identity = owners.identify(value);
-    if (identity && OPAQUE_ID.test(identity.owner)) return identity;
+/** Every owner cookie of a request, whatever port it was named for: `[name, value]` pairs, at most 8. */
+export function ownerCookies(header) {
+  if (typeof header !== 'string') return [];
+  const found = [];
+  for (const pair of header.split(';')) {
+    const at = pair.indexOf('=');
+    const name = at > 0 ? pair.slice(0, at).trim() : '';
+    if (OWNER_COOKIE.test(name)) found.push([name, pair.slice(at + 1).trim()]);
   }
-  return null;
+  return found.slice(0, 8);
 }
 
-function limiterFor(deps, now) {
-  if (deps.plannerLimiter) return deps.plannerLimiter;
-  if (!limiters.has(deps)) limiters.set(deps, createFailureLimiter({ now }));
-  return limiters.get(deps);
+/**
+ * The identity the request's owner cookies stand for. Keys of the same owner (one device's cookie
+ * under an old and a new port name) are one identity; keys of two owners are ambiguous, never a
+ * choice, so a cookie planted by another page on the same host cannot switch the owner silently.
+ */
+function identityOf(owners, header) {
+  let chosen = null;
+  for (const [name, value] of ownerCookies(header)) {
+    const identity = owners.identify(value);
+    if (!identity || !OPAQUE_ID.test(identity.owner)) continue;
+    if (chosen && chosen.identity.owner !== identity.owner) return { ambiguous: true, identity: null };
+    if (!chosen) chosen = { identity, name, key: value };
+  }
+  return chosen ?? { identity: null };
+}
+
+/** The Set-Cookie value that removes a cookie of another port's name. */
+function forgetCookie(name) {
+  return `${name}=; Max-Age=0; Path=${OWNER_COOKIE_PATH}; HttpOnly; SameSite=Strict`;
+}
+
+function limiterFor(deps, name, now) {
+  if (!limiters.has(deps)) limiters.set(deps, new Map());
+  const mine = limiters.get(deps);
+  if (!mine.has(name)) mine.set(name, deps.plannerLimiters?.[name] ?? createFailureLimiter({ ...RATES[name], now }));
+  return mine.get(name);
 }

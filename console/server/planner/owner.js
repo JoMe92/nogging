@@ -23,6 +23,8 @@ import {
 
 export const PAIR_TTL_MS = 5 * 60_000;
 export const MAX_OWNERS = 16;
+/** Owner directories kept at most, active or not: enrolment reads each one to count the active. */
+export const MAX_OWNER_DIRS = 256;
 export const MAX_ACTIVE_DEVICES = 8;
 export const MAX_DEVICE_ENTRIES = 32;
 export const MAX_PENDING_CODES = 64;
@@ -127,8 +129,21 @@ export function createOwners(state, { now = Date.now } = {}) {
 
     /** Enrol a new owner with this one device. @returns {{owner: string, device: string, key: string}} */
     enrol(label) {
+      // Only an owner with an active device counts: one whose last device was revoked or lost its
+      // cookie holds no slot, so a lost browser never uses up the limit for good.
       const owners = namesIn(state.path('owners')).filter((name) => OPAQUE_ID.test(name));
-      if (owners.length >= MAX_OWNERS) throw new OwnerRefused(409, 'owner_limit', `this project has ${MAX_OWNERS} owners already`);
+      if (owners.length >= MAX_OWNER_DIRS) throw new OwnerRefused(409, 'owner_limit', 'this project has too many owner records');
+      let live = 0;
+      for (const name of owners) {
+        let record = null;
+        try {
+          record = readOwner(name);
+        } catch (error) {
+          if (error instanceof PlannerUnavailable && error.code === 'state_too_new') throw error;
+        }
+        if (record && active(record).length > 0) live += 1;
+      }
+      if (live >= MAX_OWNERS) throw new OwnerRefused(409, 'owner_limit', `this project has ${MAX_OWNERS} owners already`);
       const owner = newId();
       state.ensure('owners', owner);
       const record = { owner, project, created_at: iso(), devices: [] };
