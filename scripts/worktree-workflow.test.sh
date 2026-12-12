@@ -10,13 +10,17 @@ plan_tree="$scratch/plan"; impl_tree="$scratch/implementation"
 mkdir -p "$repo/.nogging/locks" "$repo/.nogging/state" "$repo/openspec/changes/demo" "$scratch/bin"
 copy_host_config "$source_root/.nogging/config.json" "$repo/.nogging/config.json"
 mkdir -p "$repo/scripts"
+cp "$source_root/scripts/check-branch-name" "$repo/scripts/"
 cp "$source_root/scripts/session-launch" "$source_root/scripts/session-log-writer" "$source_root/scripts/openspec-sandbox" "$repo/scripts/"
 cp "$source_root/scripts/nogg" "$repo/nogg"
 # This fixture installs the CLI at the repo root, so its libraries are siblings.
 mkdir -p "$repo/lib"
 cp "$source_root"/scripts/lib/*.py "$repo/lib/"
 chmod +x "$repo/nogg"
-printf '%s\n' '# Tasks' '' '- [ ] TASK-DEMO-001 Implement demo' >"$repo/openspec/changes/demo/tasks.md"
+printf '%s\n' '# Tasks' '' '- [ ] TASK-DEMO-001 Implement demo' '- [ ] TASK-DEMO-002 Second demo' '- [ ] TASK-DEMO-0030 Longer number' >"$repo/openspec/changes/demo/tasks.md"
+# TASK-CCW-003: task branches resolve against repository task rows only.
+mkdir -p "$repo/openspec/changes/archive/2026-01-01-old"
+printf '%s\n' '- [x] TASK-OLD-001 Archived task' >"$repo/openspec/changes/archive/2026-01-01-old/tasks.md"
 printf '%s\n' '.nogging/locks/' '.nogging/state/' >"$repo/.gitignore"
 git -C "$repo" init -q
 git -C "$repo" config user.email agent@nogging.bot
@@ -31,7 +35,9 @@ git -C "$repo" push -q -u origin develop
 cat >"$scratch/bin/bd" <<'STUB'
 #!/usr/bin/env bash
 if [[ "${1:-}" == list ]]; then
-  printf '%s\n' '[{"id":"SPEC-e2e","status":"in_progress","labels":["openspec:change:demo","openspec:task:TASK-DEMO-001"]}]'
+  extra=""
+  [[ -e "${SCRATCH_DUP:-/nonexistent}" ]] && extra=',{"id":"SPEC-dup","status":"in_progress","labels":["openspec:task:TASK-DUP-001"]}'
+  printf '%s\n' '[{"id":"SPEC-e2e","status":"in_progress","labels":["openspec:change:demo","openspec:task:TASK-DEMO-001"]},{"id":"SPEC-two","status":"in_progress","labels":["openspec:change:demo","openspec:task:TASK-DEMO-002"]},{"id":"SPEC-old","status":"in_progress","labels":["openspec:change:old","openspec:task:TASK-OLD-001"]}'"$extra"']'
   exit 0
 fi
 exit 1
@@ -49,7 +55,7 @@ cat >"$scratch/bin/dolt" <<'STUB'
 exit 0
 STUB
 chmod +x "$scratch/bin/bd" "$scratch/bin/gh" "$scratch/bin/dolt"
-export PATH="$scratch/bin:$PATH" NOGGING_ROOT="$repo"
+export PATH="$scratch/bin:$PATH" NOGGING_ROOT="$repo" SCRATCH_DUP="$scratch/dup-enabled"
 
 "$repo/nogg" worktree plan demo auth-flow --path "$plan_tree" >/dev/null
 git -C "$plan_tree" config user.email agent@nogging.bot
@@ -84,4 +90,30 @@ git -C "$repo" merge -q --ff-only fix/demo
 "$repo/nogg" worktree cleanup implementation--spec-e2e.json >/dev/null
 [[ ! -e "$plan_tree" && ! -e "$impl_tree" ]]
 [[ -z "$(git -C "$repo" branch --list 'feat/demo' 'fix/demo')" ]]
+
+# TASK-CCW-003: allocation requires the supplied Bead to map to the task the branch names.
+refused() { # <description> <expected text> <args...>
+  local desc="$1" want="$2" out; shift 2
+  if out=$("$repo/nogg" worktree implement "$@" --path "$scratch/refused" 2>&1); then
+    echo "FAIL - $desc was allocated" >&2; exit 1
+  fi
+  [[ "$out" == *"$want"* ]] || { echo "FAIL - $desc: $out" >&2; exit 1; }
+  [[ ! -e "$repo/.nogging/state/worktrees/implementation--$(tr A-Z a-z <<<"$1").json" ]]
+  [[ ! -e "$scratch/refused" && -z "$(git -C "$repo" branch --list 'feat/task-*' 'fix/task-*')" ]] \
+    || { echo "FAIL - $desc left an allocation" >&2; exit 1; }
+}
+refused "a task mapped to another Bead" "maps to TASK-DEMO-002" SPEC-two feat/task-demo-001-slug
+refused "an archived task for a new allocation" "is archived" SPEC-old fix/task-old-001
+# A duplicate cannot pass `validate`, so it appears only after planning; the stub maps SPEC-dup to it.
+mkdir -p "$repo/openspec/changes/dup-a" "$repo/openspec/changes/dup-b"
+printf '%s\n' '- [ ] TASK-DUP-001 One of two' >"$repo/openspec/changes/dup-a/tasks.md"
+printf '%s\n' '- [ ] TASK-DUP-001 The other of two' >"$repo/openspec/changes/dup-b/tasks.md"
+touch "$scratch/dup-enabled"
+refused "a duplicated task ID" "2 rows" SPEC-dup feat/task-dup-001
+refused "an absent task ID" "no task row" SPEC-two feat/task-demo-009
+refused "a prefix of an existing number" "no task row" SPEC-two feat/task-demo-003
+git -C "$repo" push -q origin develop
+"$repo/nogg" worktree implement SPEC-two feat/task-demo-002-parallel --path "$scratch/two" >/dev/null
+[[ "$(git -C "$scratch/two" branch --show-current)" == feat/task-demo-002-parallel ]]
+"$repo/nogg" worktree cleanup implementation--spec-two.json >/dev/null
 echo 'worktree workflow end-to-end: ok'

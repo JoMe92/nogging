@@ -532,6 +532,30 @@ def fast_lane_branch_gate(bead_id, branch, issue):
     if branch.split("/", 1)[1] != slug:
         raise RuntimeError(f"implementation worktree refused: {bead_id} is a fast-lane Bead "
                            f"(ceremony:fast); its branch is <type>/{slug}, for example fix/{slug}")
+def task_branch_gate(bead_id, branch, issue):
+    """A task branch `<type>/task-<area>-<number>[-<description>]` must name the task the
+    supplied Bead maps to, and that task must still be live: archiving keeps an open branch
+    pushable but never makes an archived task available for a new allocation. Reads only
+    repository files, through the one shared checker."""
+    checker = ROOT / "scripts" / "check-branch-name"
+    if branch.startswith("chore/") or not checker.is_file():
+        return
+    result = run(str(checker), "--resolve-task", branch, check=False)
+    if result.returncode == 2 or (result.returncode == 0 and not result.stdout.startswith("task=")):
+        return
+    if result.returncode:
+        raise RuntimeError(f"implementation worktree refused: {(result.stderr.strip() or 'branch name refused')}; "
+                           "rename the branch to the Bead's task, a change slug or chore/<topic>")
+    fields = dict(part.split("=", 1) for part in result.stdout.split())
+    task, state = fields["task"], fields["state"]
+    mapped = sorted({label[len("openspec:task:"):] for label in labels(issue) if label.startswith("openspec:task:")})
+    if mapped != [task]:
+        shown = ", ".join(mapped) or "no openspec:task: label"
+        raise RuntimeError(f"implementation worktree refused: {branch} names {task} but {bead_id} maps to {shown}; "
+                           f"use a branch for the Bead's own task or a chore/<topic> branch")
+    if state != "live":
+        raise RuntimeError(f"implementation worktree refused: {task} is archived; an archived task is not "
+                           "available for a new allocation. Use a chore/<topic> branch or plan a follow-up")
 def implementation_worktree_path(bead_id):
     """The predictable sibling path `worktree implement` allocates for a Bead."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id or "") or ".." in bead_id:
@@ -627,7 +651,9 @@ def implementation_worktree(bead_id, branch, location=None):
     if location and Path(location).expanduser().is_symlink():
         raise RuntimeError(f"implementation worktree path refused: {location} is a symlink; use a real directory")
     with startup_phase("checking the Bead claim and owner in the tracker"):
-        fast_lane_branch_gate(bead_id, branch, claimed_bead(bead_id))
+        issue = claimed_bead(bead_id)
+        fast_lane_branch_gate(bead_id, branch, issue)
+        task_branch_gate(bead_id, branch, issue)
         owner = bead_owners(strict=True).get(bead_id)
     if owner:
         raise RuntimeError(f"implementation worktree refused: {bead_id} {owner[0]}")
