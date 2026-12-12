@@ -257,7 +257,8 @@ Code 2.1.0 or newer, the `complex` tier's Claude model, the sign-in that `claude
 `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, `--permission-mode
 dontAsk` (and `--bare` for `api_key`), in a private per-chat directory under
 `$XDG_CACHE_HOME/nogging-planner-claude/` outside every checkout, with an allow-listed environment.
-Its `system/init` record must prove no tool, MCP server or plugin, that permission mode, the exact
+Its `system/init` record must prove no tool, no MCP server, no plugin but those built into Claude Code
+(`path: builtin`), that permission mode, the exact
 model and the chat's own session; otherwise, and on any tool use or control request, the turn ends
 `refused` before an answer is shown. The first turn opens the chat's session (`--session-id`, recorded
 in `.nogging/state/console/planner-claude/<chat>/session.json`, `0600`), every later one resumes

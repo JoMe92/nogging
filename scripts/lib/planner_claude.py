@@ -17,8 +17,8 @@ What the child may do is fixed here, never by a prompt:
   instructions are discovered and the transcript Claude keeps for an exact resume is the chat's
   own; its environment is an allow-list plus, in `api_key` billing only, ANTHROPIC_API_KEY;
 - what it prints is untrusted data, and the proof comes first: its `system/init` record must show
-  no tool, no MCP server, no plugin, the permission mode we set, the exact model and the chat's own
-  session id. Anything else, and any tool use, tool result or control request later, ends the
+  no tool, no MCP server, no plugin but the ones built into Claude Code, the permission mode we set,
+  the exact model and the chat's own session id. Anything else, and any tool use, tool result or control request later, ends the
   turn as refused before an answer is shown. A prompt alone could never enforce this.
 
 Modes the chat does not offer with Claude are reported with their reason (MODES): project readers
@@ -184,8 +184,12 @@ class Translator:
         for name in ("tools", "mcp_servers"):
             if frame.get(name) != []:
                 raise pp.Refused("unsafe_tool", f"Claude Code reports {name.replace('_', ' ')}, so it cannot prove a read-only scope")
-        if frame.get("plugins") not in (None, []):
-            raise pp.Refused("unsafe_tool", "Claude Code loaded plugins, so it cannot prove a read-only scope")
+        # Claude Code ships some plugins inside itself (`path: builtin`); with no tool and no MCP server
+        # they give the model nothing to call. A plugin from anywhere else is not proven harmless.
+        plugins = frame.get("plugins")
+        if plugins is not None and (not isinstance(plugins, list)
+                                    or any(not isinstance(p, dict) or p.get("path") != "builtin" for p in plugins)):
+            raise pp.Refused("unsafe_tool", "Claude Code loaded a plugin of its own settings, so it cannot prove a read-only scope")
         if frame.get("permissionMode") != PERMISSION_MODE:
             raise pp.Refused("unsafe_tool", "Claude Code runs another permission mode than the planner set")
         if frame.get("session_id") != session_uuid(self.request.chat):
