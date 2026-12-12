@@ -865,3 +865,58 @@ def render_json(brief, names=None, full=False, cap=CAP_BYTES):
                       "lines": s.lines, "cut_lines": s.cut,
                       "reload": (f"nogg bead context {brief.bead_id} --section {s.name} --full"
                                  if s.cut else None)} for s in sections]}, indent=2)
+
+
+# ---- The brief as a runtime's start hook (design Decision 5) ---------------------
+#
+# Claude Code's `SessionStart` (startup, resume, compact), Codex's `SessionStart`
+# (startup, resume, compact) and Pi's context extension all print one brief,
+# rendered here alike: the same text, under a cap below Claude Code's 10,000
+# characters of hook output (a longer output reaches the model only as a file
+# preview). Each runtime gets it in its own wrapping; a failure is one line.
+
+HOOK_RUNTIMES = ("claude", "codex", "pi")
+HOOK_CAP_BYTES = 9 * 1024
+HOOK_TIMEOUT_SECONDS = 15
+CHILD_SECTIONS = ("bead", "task", "requirements", "non-goals")   # a Pi specialist child's sections 1 to 4
+
+
+def hook_text(brief, names=None):
+    """The brief text every runtime's hook delivers: the chosen sections, cut to the hook cap."""
+    return render_text(brief, names, cap=HOOK_CAP_BYTES)
+
+
+def hook_output(runtime, text):
+    """What `runtime`'s start hook prints for `text`: the `SessionStart` JSON of Claude
+    Code and Codex on one line, plain text for Pi; nothing for no text."""
+    if runtime not in HOOK_RUNTIMES:
+        raise ValueError(f"unknown hook runtime {runtime!r}")
+    if not text:
+        return ""
+    if runtime == "pi":
+        return text
+    payload = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+    if runtime == "codex":
+        payload = {"continue": True, **payload}
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def hook_failure(runtime, reason, bead_id=None):
+    """The one line a hook prints when no brief could be built; the session goes on."""
+    target = bead_id or "<bead>"
+    line = (f"Nogging task brief unavailable{' for ' + bead_id if bead_id else ''}: "
+            f"{clip(one_line(reason) or 'unknown error', 300)}; the session goes on without it "
+            f"(run: ./scripts/nogg bead context {target})")
+    return hook_output(runtime, line)
+
+
+def session_bead(records, name):
+    """The Bead of the session record called `name` among `records` ([(path, record)]),
+    or None for no name, no such record or a record without a Bead."""
+    if not name:
+        return None
+    for _path, record in records:
+        if isinstance(record, dict) and record.get("name") == name:
+            bead = record.get("bead_id")
+            return bead if isinstance(bead, str) and bead.strip() else None
+    return None

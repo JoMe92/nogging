@@ -469,5 +469,70 @@ class CapTest(unittest.TestCase):
             self.assertIn("\n".join([f"## {s['number']}. {s['title']} — source: {s['source']}", *s["lines"]]), text)
 
 
+class HookTest(unittest.TestCase):
+    """The brief as a start hook (TASK-AWC-003, design Decision 5)."""
+
+    def setUp(self):
+        self.checkout = Checkout()
+        self.addCleanup(self.checkout.close)
+        notes = "\n".join(f"Discovery: finding number {n} " + "x" * 300 for n in range(120))
+        self.brief = bc.build(self.checkout.facts(issue=issue(notes=notes)))
+
+    def test_the_claude_hook_output_is_session_start_additional_context(self):
+        text = bc.hook_text(self.brief)
+        out = bc.hook_output("claude", text)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertEqual(json.loads(out), {"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                                  "additionalContext": text}})
+
+    def test_the_codex_hook_output_continues_and_carries_the_same_text(self):
+        text = bc.hook_text(self.brief)
+        out = bc.hook_output("codex", text)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertEqual(json.loads(out), {"continue": True, "hookSpecificOutput": {
+            "hookEventName": "SessionStart", "additionalContext": text}})
+        self.assertEqual(bc.hook_output("pi", text), text)
+
+    def test_the_hook_text_stays_under_claudes_hook_output_limit(self):
+        text = bc.hook_text(self.brief)
+        self.assertLessEqual(len(text.encode()), bc.HOOK_CAP_BYTES)
+        self.assertLess(len(text), 10_000)
+        self.assertIn("reload with: nogg bead context SPEC-demo --section discoveries --full]", text)
+        self.assertTrue(text.startswith("Task brief for SPEC-demo (nogg bead context; read-only)"))
+
+    def test_a_specialist_child_gets_sections_one_to_four(self):
+        text = bc.hook_text(self.brief, bc.CHILD_SECTIONS)
+        heads = [line for line in text.splitlines() if line.startswith("## ")]
+        self.assertEqual([head.split(" — ")[0] for head in heads],
+                         ["## 1. Bead", "## 2. Task", "## 3. Requirements", "## 4. Non-goals"])
+        self.assertIn("### Decision 2: The count", text)
+
+    def test_a_bead_less_session_prints_nothing(self):
+        records = [("a.json", {"name": "lead-a", "bead_id": "SPEC-a", "state": "running"}),
+                   ("o.json", {"name": "orchestrator", "bead_id": None, "role": "orchestrator"}),
+                   ("e.json", {"name": "planner", "bead_id": " "})]
+        self.assertEqual(bc.session_bead(records, "lead-a"), "SPEC-a")
+        for name in ("orchestrator", "planner", "unknown", None, ""):
+            self.assertIsNone(bc.session_bead(records, name), name)
+        for runtime in bc.HOOK_RUNTIMES:
+            self.assertEqual(bc.hook_output(runtime, ""), "")
+
+    def test_a_broken_brief_never_blocks_a_session(self):
+        reason = "bd show SPEC-demo gave no answer within 10 s\nTraceback (most recent call last): " + "y" * 2000
+        for runtime in ("claude", "codex"):
+            out = bc.hook_failure(runtime, reason, "SPEC-demo")
+            self.assertEqual(len(out.splitlines()), 1)
+            context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+            self.assertTrue(context.startswith("Nogging task brief unavailable for SPEC-demo: bd show SPEC-demo "
+                                               "gave no answer within 10 s Traceback"), context)
+            self.assertIn("the session goes on without it (run: ./scripts/nogg bead context SPEC-demo)", context)
+            self.assertLess(len(context), 600)
+        line = bc.hook_failure("pi", "boom")
+        self.assertEqual(line, "Nogging task brief unavailable: boom; the session goes on without it "
+                               "(run: ./scripts/nogg bead context <bead>)")
+        with self.assertRaises(ValueError):
+            bc.hook_output("agy", "text")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
