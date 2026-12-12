@@ -217,7 +217,55 @@ for hooks in (False, True):
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"bead_id": "SPEC-other", "kind": "implementation", "path": str(checkout)}))
         refused_tick("a checkout registered for another change", "SPEC-two", "registered for SPEC-other")
+        record.write_text(json.dumps({"bead_id": "SPEC-one", "kind": "implementation", "path": str(checkout)}))
+        refused_tick("a checkout registered for another Bead of the change", "SPEC-two",
+                     "registered for SPEC-one, not SPEC-two")
         record.write_text(json.dumps({"bead_id": "SPEC-two", "kind": "implementation", "path": str(checkout)}))
+
+        # The running session's Bead binds the tick too; a whole-change kickoff
+        # (authorized_change) holds every Bead of its change.
+        sessions = main / ".nogging/state/sessions"
+        sessions.mkdir(parents=True, exist_ok=True)
+        lead = {"name": "sf-lead-fix", "role": "lead", "bead_id": "SPEC-one"}
+        (sessions / "sf-lead-fix.json").write_text(json.dumps(lead))
+        in_session = {"NOGG_SESSION_NAME": "sf-lead-fix"}
+        refused_tick("a Bead the session is not assigned", "SPEC-two", "this session is assigned SPEC-one, not "
+                     "SPEC-two", env=in_session)
+        refused_tick("an unknown session", "SPEC-two", "no readable record", env={"NOGG_SESSION_NAME": "sf-gone"})
+        (sessions / "sf-lead-fix.json").write_text(json.dumps({**lead, "authorized_change": "fix"}))
+        held = nogg(checkout, "task-done", "SPEC-two", env=in_session)
+        ok(held.returncode == 0 and "staged and verified" in held.stdout, f"{label}: a whole-change session holds "
+           "the change's Beads", held.stderr)
+        if hooks:
+            (sessions / "sf-lead-fix.json").write_text(json.dumps(lead))
+            foreign = git(checkout, "commit", "-qm", "feat(fix): x [SPEC-two]", check=False,
+                          env={**base_env, **in_session})
+            ok(foreign.returncode != 0 and "this session is assigned SPEC-one" in foreign.stderr,
+               f"{label}: the hook refuses a proof for a Bead the session is not assigned", foreign.stderr)
+            ok("tasks.md" in staged(checkout), f"{label}: that refusal keeps the staged tick")
+        git(checkout, "reset", "-q"); git(checkout, "checkout", "-q", "--", ".")
+
+        # The tick path's Git runs no hook and no fsmonitor command, from the
+        # repository configuration or from an inherited GIT_CONFIG_* environment.
+        marker = work / "ran"
+        trap = work / "trap"
+        trap.write_text(f"#!/bin/sh\necho \"$0\" >> '{marker}'\nexit 1\n"); trap.chmod(0o755)
+        hookdir = work / "trap-hooks"; hookdir.mkdir()
+        for name in ("post-index-change", "reference-transaction"):
+            (hookdir / name).symlink_to(trap)
+        git(checkout, "config", "core.fsmonitor", str(trap))
+        if not hooks:
+            git(checkout, "config", "core.hooksPath", str(hookdir))
+        trapped = nogg(checkout, "task-done", "SPEC-two", env={
+            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": str(hookdir)})
+        git(checkout, "config", "--unset", "core.fsmonitor")
+        if not hooks:
+            git(checkout, "config", "--unset", "core.hooksPath")
+        ok(trapped.returncode == 0 and "tasks.md" in staged(checkout), f"{label}: task-done ticks beside traps",
+           trapped.stderr)
+        ok(not marker.exists(), f"{label}: no hook or fsmonitor command ran in the tick path",
+           marker.read_text() if marker.exists() else "")
+        git(checkout, "reset", "-q"); git(checkout, "checkout", "-q", "--", ".")
         if hooks:
             ok(nogg(checkout, "task-done", "SPEC-two").returncode == 0, f"{label}: the registered Bead ticks")
             special = git(checkout, "commit", "-qm", "feat(fix): x [SPEC-two]", check=False,

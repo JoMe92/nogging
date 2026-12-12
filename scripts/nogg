@@ -1132,11 +1132,24 @@ def tick_task_line(path, task):
 # Git and the tracker; the proof only names the operation, it is never trusted
 # on its own.
 TASK_TICK_PROOF_VERSION = 1
+_TASK_TICK_HOOK_INDEX = [False]  # True only inside task-tick-check (the commit hook)
 class TaskTickRefusal(RuntimeError):
     pass
+# Git as the tick path runs it, also host-side in the sandbox broker: no hook
+# (update-index would run post-index-change), no fsmonitor command and no
+# inherited Git environment (GIT_CONFIG_*, GIT_DIR, ...), as the Pi specialist
+# layer refuses them. Only the commit hook's own temporary index is kept, so
+# the verifier reads what this commit stages.
+TASK_TICK_GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+def _task_tick_git_env(keep_index=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    if keep_index and os.environ.get("GIT_INDEX_FILE"):
+        env["GIT_INDEX_FILE"] = os.environ["GIT_INDEX_FILE"]
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
 def _git_out(*args, binary=False, input=None):
-    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, input=input,
-                            text=not binary, timeout=30)
+    result = subprocess.run([*TASK_TICK_GIT, *args], cwd=ROOT, capture_output=True, input=input,
+                            text=not binary, timeout=30, env=_task_tick_git_env(_TASK_TICK_HOOK_INDEX[0]))
     if result.returncode:
         raise TaskTickRefusal(f"git {args[0]} failed: "
                               + (result.stderr.decode(errors="replace") if binary else result.stderr).strip())
@@ -1182,9 +1195,32 @@ def _bead_mapping_for_tick(bead_id, issue=None):
             or entry.get("change") != classified.change):
         raise TaskTickRefusal(f"ambiguous or mismatched approved task {classified.task}")
     return classified.change, classified.task, entry
-def _checkout_binding_refusal(bead_id, change):
-    """A checkout registered for another change's Bead cannot carry this tick."""
+def _assigned_bead_refusal(bead_id, change):
+    """The tick must belong to the Bead this checkout and session are assigned.
+
+    A worktree record for this checkout and the running session's record each
+    name a Bead; when they do, it must be `bead_id`. A session whose kickoff
+    authorized the whole change (`authorized_change`) holds every Bead of that
+    change, the rule `bead_handoff_holds` applies.
+    """
     state = canonical_repository_state(ROOT)
+    main = Path(state["main_checkout"])
+    holds_change = False
+    name = os.environ.get("NOGG_SESSION_NAME")
+    if name:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name):
+            return "the running session has an unreadable name"
+        try:
+            session = json.loads((main / scfg("session_state_dir", ".nogging/state/sessions")
+                                  / f"{name}.json").read_text())
+        except (OSError, ValueError):
+            return f"the running session {name} has no readable record"
+        if not isinstance(session, dict) or session.get("name") != name:
+            return f"the running session {name} has no readable record"
+        holds_change = bool(change and session.get("authorized_change") == change)
+        assigned = session.get("bead_id")
+        if assigned and assigned != bead_id and not holds_change:
+            return f"this session is assigned {assigned}, not {bead_id}"
     records = Path(state["state_dir"]) / "worktrees"
     for path in sorted(records.glob("implementation--*.json")) if records.is_dir() else []:
         try:
@@ -1193,13 +1229,8 @@ def _checkout_binding_refusal(bead_id, change):
             owner = record["bead_id"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if owner == bead_id: return None
-        try:
-            other = classify_mapping(_closed_bead(owner, require_closed=False))
-        except RuntimeError:
-            return f"this checkout is registered for {owner}, which the tracker cannot confirm"
-        if other.change != change:
-            return f"this checkout is registered for {owner} of another change"
+        if owner != bead_id and not holds_change:
+            return f"this checkout is registered for {owner}, not {bead_id}"
     return None
 def _write_task_tick_proof(proof):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", proof["bead_id"]) or ".." in proof["bead_id"]:
@@ -1240,19 +1271,19 @@ def _tick_and_stage(bead_id, change, task, rel):
             print(f"task-done: WARN {rel} has other uncommitted changes; they are not part of any tick",
                   file=sys.stderr)
         return f"task-done: {task} already ticked in {rel}"
-    new_blob = _git_out("hash-object", "--stdin", binary=True, input=expected).decode().strip()
+    new_blob = _git_out("hash-object", "--no-filters", "--stdin", binary=True, input=expected).decode().strip()
     if work not in (facts["head"], expected):
         raise TaskTickRefusal(f"{rel} has uncommitted changes other than the tick")
     if facts["index_mode"] != facts["mode"] or facts["index_blob"] not in (facts["old_blob"], new_blob):
         raise TaskTickRefusal(f"the index entry of {rel} differs from HEAD")
-    binding = _checkout_binding_refusal(bead_id, change)
+    binding = _assigned_bead_refusal(bead_id, change)
     if binding:
         raise TaskTickRefusal(binding)
     pending = work == expected
     if not pending:
         with open(path, "r+b") as fh:
             fh.write(expected); fh.truncate()
-    staged = _git_out("hash-object", "-w", "--stdin", binary=True, input=expected).decode().strip()
+    staged = _git_out("hash-object", "-w", "--no-filters", "--stdin", binary=True, input=expected).decode().strip()
     if staged != new_blob:
         raise TaskTickRefusal("the generated tick did not hash consistently")
     _git_out("update-index", "--cacheinfo", f"{facts['mode']},{new_blob},{rel}")
@@ -1362,10 +1393,11 @@ def task_tick_check():
     task-done generated and recorded for this checkout, its closed mapped Bead
     and the current HEAD; anything else exits 1 with the reason.
     """
+    _TASK_TICK_HOOK_INDEX[0] = True
     try:
         _refuse_specialist_tick("task-tick-check")
         try:
-            raw = _git_out("diff", "--cached", "--name-status", "-z", "--no-renames", "HEAD")
+            raw = _git_out("diff", "--cached", "--no-ext-diff", "--name-status", "-z", "--no-renames", "HEAD")
         except TaskTickRefusal:
             raise TaskTickRefusal("there is no HEAD commit to compare the staged plan with") from None
         fields = raw.split("\0")
@@ -1404,7 +1436,7 @@ def task_tick_check():
         if (facts["index_mode"], facts["index_blob"]) != (facts["mode"], proof.get("new_blob")):
             raise TaskTickRefusal(f"the staged {rel} is not the exact tick task-done generated")
         state, expected = tick_task_bytes(facts["head"], str(proof.get("task")))
-        if state != "unticked" or _git_out("hash-object", "--stdin", binary=True,
+        if state != "unticked" or _git_out("hash-object", "--no-filters", "--stdin", binary=True,
                                            input=expected).decode().strip() != proof.get("new_blob"):
             raise TaskTickRefusal(f"the staged {rel} is not the mechanical tick of {proof.get('task')}")
         try:
@@ -1414,7 +1446,7 @@ def task_tick_check():
         if (change, task) != (proof.get("change"), proof.get("task")) or \
                 entry["file"].relative_to(ROOT).as_posix() != rel:
             raise TaskTickRefusal(f"{proof['bead_id']} no longer maps to {proof.get('task')} in {rel}")
-        binding = _checkout_binding_refusal(proof["bead_id"], change)
+        binding = _assigned_bead_refusal(proof["bead_id"], change)
         if binding:
             raise TaskTickRefusal(binding)
     except TaskTickRefusal as exc:
