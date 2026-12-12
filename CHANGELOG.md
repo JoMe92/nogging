@@ -11,6 +11,7 @@ and GitHub Releases for that history.
 
 ### Added
 
+- The Console has an Inbox (`#/inbox`) that groups what waits for the owner by decision, review, operational problem and watch, with age, risk, impact, a recommendation, the work affected and one safe next step. A deferred report only hides in this browser, a report that leaves the list stays in a history as resolved, superseded or later activity, a stale or unreadable source resolves nothing, and `#/inbox/<kind>/<ref>` opens one report on a phone. `nogg api attention` items carry the matching fields.
 - Operators can see and install both orchestrator runtimes: `orchestrator status` (and its new
   versioned `--json`, `schemas/orchestrator-status/v1`), `session list`, `doctor` and `recover` show
   the selection, its exact-trust preflight, the authority and retained floor of the live record, the
