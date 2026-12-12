@@ -102,7 +102,45 @@ the scratch paths, as any Pi start does; no Pi setting or login was touched.
   live: the brief at start and after compaction on all three runtimes, the Pi tools and their role
   limit, proof and staleness of a check, the Console ticket, the runtime hand-off chain and the
   late-commit flag. Findings 1 and 2 stop every agent turn in the scratch consumer, and Finding 3
-  stops the Claude and Codex brief in any packed install.
+  stops the Claude and Codex brief in any packed install. *Re-running the blocked rows* says what a
+  re-run needs.
+
+## Re-running the blocked rows
+
+The blocked rows need a caller outside the fence and a trusted scratch path, so the operator runs
+them from a login shell, never from an agent pane. Whether to trust the scratch path in
+`~/.claude.json` and `~/.codex/config.toml` is the Product Owner's decision. The Pi rows also wait
+for Finding 1 to be fixed, because today every execution session is fenced.
+
+1. **Scratch.** The consumer above is kept and ready: `AWC-ibn` is claimed, its worktree is clean
+   on `feat/awc-fixture-parser`, and the hook entries of Finding 3 are in. A fresh one needs the
+   steps of *Run metadata* and *Deviations*. Run every command from the scratch's `target/`, and
+   start the private server first: `tmux -L nogg-awc006-scratch new-session -d -s awc006-hold`.
+2. **Trust once,** if the Product Owner decides so. Run `claude` in `target-awc-ibn` and answer
+   the workspace-trust prompt, then `codex` there, choose "Trust and continue", and trust the brief
+   hook with `/hooks`. Then exit both.
+3. **Step 1.** Launch one Lead at a time on `AWC-ibn` with `--cwd ../target-awc-ibn`: Pi, then
+   Codex, then Claude. Step 7 refuses a second live Lead, so stop each before the next. Kick each
+   off with a probe that runs no tool, then send `/compact`. Compare the brief each runtime
+   received at start and after the compaction: the Claude transcript's hook context, the Codex
+   rollout, the Pi session file. Mask only the `Holding session:` line, which names each session.
+   Change nothing on the Bead between the three.
+4. **Steps 3 to 6 in one Pi, Codex, Claude chain.** The Pi Lead calls `bead_progress` and
+   `bead_discovery`, edits `src/parse.sh` and runs `nogg test commit`. `nogg bead checks AWC-ibn`
+   should then read `commit proven`; after an edit to `docs/parse.md`, still `proven`; after
+   another edit to `src/parse.sh`, `stale` naming that file. Then a human ticket that links
+   `awc-fixture` should show the same states in `nogg api ticket <ticket>` under
+   `results.beads[].checks`, and in the Console. The Pi Lead runs `nogg bead handoff AWC-ibn --next
+   "<step>"` and is stopped. A Codex Lead's brief must show that hand-off and its next step; Codex
+   hands off in turn, and a Claude Lead's brief must show Codex's hand-off. A Pi planner (`--role
+   planning`) must list `bead_context` and neither `bead_progress` nor `bead_discovery`.
+5. **Step 8.** After a hand-off, make a commit carrying `[AWC-ibn]` from a second checkout of the
+   earlier holder's branch, for example `git worktree add ../awc-ibn-earlier -b
+   feat/awc-fixture-parser-earlier <head before the hand-off>`. Then `nogg bead checks AWC-ibn`
+   must list it as "late commit from an earlier holder" with its short hash.
+6. **Teardown.** `nogg session stop` for each probe, then `tmux -L nogg-awc006-scratch
+   kill-server`, and `rm -r /home/jome/src/nogg-awc006-scratch-20261212` once the report is
+   updated.
 
 ## Sign-off
 
