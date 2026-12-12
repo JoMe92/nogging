@@ -458,3 +458,50 @@ test('the router knows the Planner, its archived filter and a draft, and nothing
   }
   assert.equal(sectionOf(parseRoute(`#/planner/${'f'.repeat(32)}`)), 'planner');
 });
+
+// --- the contract: schemas/console-api/v1/planner.schema.json ---------------------------------
+
+/** The subset of JSON Schema the planner contract uses, enough to hold the routes to it. */
+function conforms(schema, value, defs, where = '$') {
+  if (schema.$ref) return conforms(defs[schema.$ref.replace('#/$defs/', '')], value, defs, where);
+  if (schema.oneOf) {
+    const fits = schema.oneOf.filter((option) => { try { conforms(option, value, defs, where); return true; } catch { return false; } });
+    assert.equal(fits.length, 1, `${where} fits ${fits.length} of the oneOf options`);
+    return true;
+  }
+  if (schema.enum) assert.ok(schema.enum.includes(value), `${where}: ${value} is not in the enum`);
+  const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
+  if (schema.type) assert.ok(schema.type === type || (schema.type === 'number' && type === 'integer'), `${where} is ${type}, not ${schema.type}`);
+  if (schema.pattern) assert.match(value, new RegExp(schema.pattern), where);
+  if (schema.format === 'date-time') assert.ok(Number.isFinite(Date.parse(value)), `${where} is a time`);
+  if (schema.maxLength) assert.ok([...value].length <= schema.maxLength, where);
+  if (type === 'object') {
+    for (const key of schema.required ?? []) assert.ok(key in value, `${where}.${key} is required`);
+    for (const [key, item] of Object.entries(value)) {
+      if (schema.properties?.[key]) conforms(schema.properties[key], item, defs, `${where}.${key}`);
+      else assert.notEqual(schema.additionalProperties, false, `${where}.${key} is not in the contract`);
+    }
+  }
+  if (type === 'array' && schema.items) value.forEach((item, i) => conforms(schema.items, item, defs, `${where}[${i}]`));
+  return true;
+}
+
+test('the planner contract: the example and the real answers conform to the schema', async () => {
+  const schemaDir = new URL('../../schemas/console-api/v1/', import.meta.url);
+  const schema = JSON.parse(readFileSync(new URL('planner.schema.json', schemaDir), 'utf8'));
+  const example = JSON.parse(readFileSync(new URL('examples/planner.json', schemaDir), 'utf8'));
+  for (const [name, value] of Object.entries(example)) {
+    conforms(schema.$defs[name], value, schema.$defs, name);
+    conforms(schema, value, schema.$defs, `${name} (oneOf)`);
+  }
+  // What the stores give the routes is held to the same contract.
+  const { owners, drafts } = stores(project());
+  const first = owners.enrol('Laptop');
+  owners.redeemPairCode(owners.createPairCode(first).code, 'Phone');
+  const draft = drafts.create(first.owner, { title: 'Contract' });
+  conforms(schema.$defs.one_draft, { draft }, schema.$defs, 'draft');
+  conforms(schema.$defs.draft_list, drafts.list(first.owner), schema.$defs, 'list');
+  conforms(schema.$defs.devices, { devices: owners.devices(first) }, schema.$defs, 'devices');
+  const { displayCode } = await import('../server/planner/owner.js');
+  conforms(schema.$defs.pair_code.properties.code, displayCode(owners.createPairCode(first).code), schema.$defs, 'code');
+});
