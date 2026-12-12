@@ -248,8 +248,10 @@ session after the body is read.
 
 **Content.** `text/html` (and `application/xhtml+xml`) is reduced to
 readable text: scripts, styles, comments, `noscript`, `template` and `svg`
-content are dropped, block elements start new lines, list items get `- `,
-and entities are decoded. Other `text/*` types and JSON (`application/json`
+content are dropped, and so is every element with the `hidden` attribute,
+with all it contains. Block elements start new lines, list items get `- `,
+and entities are decoded. Text hidden only by CSS, such as a `display: none`
+class, is not detected; the untrusted-content markers below cover it. Other `text/*` types and JSON (`application/json`
 and `+json` types) are returned as they are. Every other type is refused, and
 so is a response without a content type. A non-2xx status is a failure that
 names the status. Every kind then loses the characters that could drive a

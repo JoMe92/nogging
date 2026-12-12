@@ -197,11 +197,49 @@ const BLOCK =
   /<\/?(?:address|article|aside|blockquote|body|caption|details|div|dl|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|main|nav|ol|p|pre|section|summary|table|tbody|tfoot|thead|title|ul)\b[^>]*(?:>|$)/gi;
 const ROW = /<(?:tr|dt|dd)\b[^>]*(?:>|$)/gi;
 
-/** Readable text of an HTML document: scripts, styles and tags removed, entities decoded. */
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+
+/** Where the element opened before `from` ends: after its matching close tag, nesting counted. */
+function closeOf(html: string, name: string, from: number): number {
+  // `name` is [A-Za-z][A-Za-z0-9-]*, so it is safe inside a pattern.
+  const tag = new RegExp(`<(/?)${name}(?=[\\s/>]|$)[^>]*(?:>|$)`, "gi");
+  tag.lastIndex = from;
+  let depth = 1;
+  let m: RegExpExecArray | null;
+  while ((m = tag.exec(html))) {
+    if (m[1]) depth--;
+    else if (!/\/\s*>$/.test(m[0])) depth++;
+    if (depth === 0) return tag.lastIndex;
+  }
+  return html.length;
+}
+
+/** The document without elements that carry the `hidden` attribute, content included.
+ * One pass: a dropped element is skipped as a whole, so the cost stays linear. */
+export function dropHidden(html: string): string {
+  const open = /<([A-Za-z][A-Za-z0-9-]*)([^>]*)(?:>|$)/g;
+  const out: string[] = [];
+  let at = 0;
+  let m: RegExpExecArray | null;
+  while ((m = open.exec(html))) {
+    // Quoted values are not attribute names: title="a hidden gem" is visible.
+    const attrs = m[2].replace(/"[^"]*"|'[^']*'/g, '""');
+    if (!/(?:^|\s)hidden(?=\s|=|\/|$)/i.test(attrs)) continue;
+    out.push(html.slice(at, m.index), " ");
+    const selfClosing = VOID.has(m[1].toLowerCase()) || /\/\s*$/.test(m[2]);
+    at = selfClosing ? open.lastIndex : closeOf(html, m[1], open.lastIndex);
+    open.lastIndex = at;
+  }
+  out.push(html.slice(at));
+  return out.join("");
+}
+
+/** Readable text of an HTML document: scripts, styles, hidden elements and tags removed, entities decoded. */
 export function htmlToText(html: string): string {
-  const text = html
+  const visible = html
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-    .replace(DROPPED, " ")
+    .replace(DROPPED, " ");
+  const text = dropHidden(visible)
     // Source line breaks are only whitespace in HTML; tags make the lines.
     .replace(/[\t\n\r\f ]+/g, " ")
     .replace(/<br\b[^>]*(?:>|$)/gi, "\n")

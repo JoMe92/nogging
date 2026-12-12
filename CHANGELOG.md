@@ -21,7 +21,8 @@ and GitHub Releases for that history.
   and not a loop. It fetches `http`/`https` on ports 80, 443, 8080 and 8443 only, never follows a
   redirect from `https` to `http`, refuses loopback, private, link-local, CGNAT,
   unique-local, multicast, unspecified and cloud-metadata addresses on every hop (at most five
-  redirects), connects to the address it checked, stops at 20 s or 2 MiB, reduces HTML to text,
+  redirects), connects to the address it checked, stops at 20 s or 2 MiB, reduces HTML to text
+  without `hidden` elements,
   refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
   without control, bidi or zero-width characters, between untrusted-content markers that carry a
   random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
