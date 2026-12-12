@@ -24,7 +24,7 @@ globalThis.document = {
   createTextNode: (text) => new FakeNode('#text', text),
 };
 
-const { ticketNodes } = await import('../web/views/ticket.js');
+const { ticketNodes, stageSection } = await import('../web/views/ticket.js');
 const { card } = await import('../web/views/board.js');
 const { roadmapNodes } = await import('../web/views/roadmap.js');
 
@@ -162,4 +162,52 @@ test('A linked ticket from an older answer shows its tasks without counters', ()
   const text = sectionText(ticketNodes(linked), 'data-plan');
   assert.doesNotMatch(text, /tasks closed/);
   assert.match(text, /TASK-P-001/);
+});
+
+// TASK-NCW-004: the stage section says where the ticket stands, which step applies and why a
+// transition is not offered; it holds no control, so an action keeps its one place.
+const stageText = (node) => texts([node]).join('');
+const attrsOf = (node) => {
+  const found = [];
+  walk(node, (n) => found.push(n.attrs));
+  return found;
+};
+
+test('a planned feature shows its timeline, one next step and the transitions it cannot make', () => {
+  const planned = unplanned('feature', { stage: 'plan-review', plan: { change: 'a-change', on_develop: true, tasks: [], planners: [], release: null } });
+  const section = stageSection(planned);
+  const shown = stageText(section);
+  assert.match(shown, /Plan ready for approval/);
+  for (const step of ['Request: done', 'Plan: done', 'Approve plan: now', 'Development: to come', 'Accept result: to come', 'Done: to come']) {
+    assert.ok(shown.includes(step), step);
+  }
+  assert.equal(attrsOf(section).filter((a) => a['aria-current'] === 'step').length, 1, 'one current step');
+  assert.match(shown, /Next step: Release plan \(in the Release and progress section below\)/);
+  assert.match(shown, /Only a release starts the Leads/);
+  assert.match(shown, /Hand to planner: A plan exists/);
+  assert.match(shown, /Accept: Nothing to accept until the work reaches review/);
+  assert.equal(buttonsOf([section]).length, 0, 'the section holds no control: the buttons stay in their sections');
+});
+
+test('a routine ticket shows which steps do not apply and offers no primary step', () => {
+  const nodes = ticketNodes(unplanned('chore'), { onHandToPlanner: () => {} });
+  const section = nodes.find((node) => 'data-stage' in node.attrs);
+  const shown = stageText(section);
+  assert.match(shown, /Worked directly/);
+  assert.match(shown, /Routine ticket/);
+  for (const step of ['Plan: not needed', 'Approve plan: not needed', 'Development: not needed', 'Accept result: not needed']) {
+    assert.ok(shown.includes(step), step);
+  }
+  assert.match(shown, /Next step: none/);
+  assert.match(shown, /Nothing to approve/);
+  assert.match(shown, /Release plan: A routine ticket has no plan to release/);
+  assert.equal(buttonsOf(nodes).length, 1, 'still exactly one control: "Hand to planner", secondary');
+});
+
+test('the stage section is left out for an execution Bead and a closed ticket has nothing next', () => {
+  assert.equal(stageSection({ ...unplanned('task'), kind: 'execution' }), null);
+  const closed = stageText(stageSection(unplanned('feature', { status: 'closed', stage: 'done' })));
+  assert.match(closed, /Next step: none/);
+  assert.match(closed, /the ticket is closed/);
+  assert.match(closed, /Done: now/);
 });

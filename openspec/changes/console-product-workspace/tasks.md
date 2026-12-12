@@ -18,7 +18,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §1 and the workspace-experience requirement with the same title. Compose shared attention, health and release reads into decisions, current feature progress, next eligible work and recent results. Use the existing refreshers and keep Delivery, Discoveries, Usage and Release deep links. Link each row to a concrete next step.
   Tests: small (grouping, ordering, empty and stale sources). Medium (shared reads across tabs and navigation to a decision). Check: console/test/cockpit.test.js, console/test/cockpit-health.test.js.
 
-- [ ] TASK-NCW-004 [standard] [~720 loc] Follow a feature from Board to detail with clear action labels.
+- [x] TASK-NCW-004 [standard] [~720 loc] Follow a feature from Board to detail with clear action labels.
   Follow design §1 and the workspace-experience requirement with the same title. Adapt Board and ticket views with owner stages, separate technical task filter, stage timeline, one primary action and a disabled reason. Explain rank versus execution priority and routine tickets. Preserve create, defer, restore, drop and reorder with keyboard alternatives.
   Tests: small (stage matrix, routine exceptions, labels and forms). Medium (create, filter, move, reopen and restore selection). Check: console/test/ds-board-ticket.test.js, console/test/ticket-view.test.js.
 

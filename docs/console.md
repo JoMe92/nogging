@@ -936,6 +936,33 @@ At a terminal the operator gives the same fields as flags: `nogg ticket create -
 [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>]`; `nogg ticket create
 --help` lists them.
 
+## Following a feature
+
+A card and the ticket page speak in the owner's words, not in Beads vocabulary. The stage
+`nogg api` derives is shown as: *Waiting for a plan* (`none`), *Being planned* (`planning`),
+*Planner ended, no plan yet* (`planner-ended`), *Plan ready for approval* (`plan-review`), *In
+development* (`in-work`), *Result ready to review* (`review`), *Result sent back* (`rejected`) and
+*Done*. The ticket page opens with **Where this stands**: the stage, a timeline of six steps
+(Request, Plan, Approve plan, Development, Accept result, Done) with a word and a mark for each
+state, the one **next step** with the section that holds its control, and a list **Not available
+now** that gives a reason for each transition the stage does not offer. That section holds no
+control: "Hand to planner", "Release plan", "Accept" and the send-backs stay in their own
+sections, so an action has one place. The reasons only explain the rules `nogg` already
+enforces; they widen nothing.
+
+A **routine ticket** (a bug, chore or task with no change and no planner) skips Plan, Approve
+plan, Development and Accept result: the timeline says "not needed", it has no primary step, and
+"Hand to planner" stays a secondary action for the case that it needs a plan after all. Once a
+planner has worked on it or a change is linked, it reads as a planned ticket.
+
+Above the filters, "How the Board works" says what no card does: moving, putting a card first or
+setting it aside changes the Board only and never starts a planner or a Lead; the order in a
+column is your rank, whereas priority (P0 to P4) is the execution priority Beads and the Leads
+use, and neither changes the other. The **Technical tasks** filter (hide, show with requests, only
+technical tasks) is separate from the other filters; it hides the execution Beads by default and
+they have no control. A card shows its owner stage, a *Routine* mark and a line with its next step
+("Next: Hand to planner (on the ticket)"); the step itself is pressed on the ticket page.
+
 ## Moving and ordering
 
 A human ticket's column is its Beads status, and its place in the column is a rank, the integer
@@ -946,7 +973,8 @@ starts because of it, and you still press "Hand to planner".
 
 Each human ticket card in the Open and Deferred columns carries these controls:
 
-- **Make next** (Open only) places the ticket at the top of its column.
+- **Move to top** (Open only; the named action is still `ticket.order` with the place `top`) places the ticket at
+  the top of its column. It changes the Board order only.
 - **Up** and **Down** place it just before the human ticket shown above it, or just after the
   one shown below it, so the request names the order you saw.
 - **Priority** sets its Beads priority, P0 to P4. The rank orders tickets on the board; the
@@ -976,7 +1004,7 @@ second answers that the other is running. It checks the allow-list against the s
 derives for the ticket and
 writes one status change with its note (a drop: the close reason and the note, each through a
 private `0600` file, never an argument). `nogg ticket order` normally writes one rank: ranks are
-1024 apart from a high first rank, so "Make next" keeps finding room above the top, and a new
+1024 apart from a high first rank, so "Move to top" keeps finding room above the top, and a new
 place takes the middle of its gap. When no gap is left, it renumbers the column's ranked tickets.
 Placing a ticket after an unranked one ranks the unranked ones before it, in the order shown.
 Either way, more than 200 writes answer `too_many`. Those writes are separate Beads writes, not

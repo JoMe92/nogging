@@ -37,7 +37,7 @@ export function cardControls(ticket, column = []) {
   const above = at > 0 ? humans[at - 1] : null;
   const below = at >= 0 && at < humans.length - 1 ? humans[at + 1] : null;
   const controls = [];
-  if (ticket.status === 'open' && ticket.next !== true) controls.push(order('next', 'Make next', { position: 'top' }));
+  if (ticket.status === 'open' && ticket.next !== true) controls.push(order('next', 'Move to top', { position: 'top' }, { title: 'Move to top (changes the order only)' }));
   if (above) controls.push(order('up', 'Up', { position: 'before', other: above.id }, { title: `Move above ${above.id}` }));
   if (below) controls.push(order('down', 'Down', { position: 'after', other: below.id }, { title: `Move below ${below.id}` }));
   if (ticket.status === 'open' && LATER_STAGES.includes(ticket.stage)) controls.push(move('later', 'Later', 'deferred'));
