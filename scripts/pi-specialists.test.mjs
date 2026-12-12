@@ -205,7 +205,7 @@ const FIXTURE = [
 	JSON.stringify({ type: "agent_settled", aborted: false }),
 ];
 
-function lab({ env = LEAD, extra = {}, timeoutSeconds = 60, graceMs = 20 } = {}) {
+function lab({ env = LEAD, extra = {}, timeoutSeconds = 60, graceMs = 20, briefTimeoutMs } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "pi-specialists-tool-"));
 	mkdirSync(join(root, ".git"));
 	mkdirSync(join(root, ".claude", "agents"), { recursive: true });
@@ -259,7 +259,7 @@ function lab({ env = LEAD, extra = {}, timeoutSeconds = 60, graceMs = 20 } = {})
 	};
 	createSpecialistsExtension({ env, spawn, kill, gitState, onProcessExit, guardPath: guard, cwd: root, rosterDir: join(root, ".claude/agents"),
 		layerDir: layer, gitCommonDir: () => "/w/.git",
-		pi: { command: "/node", prefix: ["/pi/cli.js"] }, timeoutSeconds, graceMs,
+		pi: { command: "/node", prefix: ["/pi/cli.js"] }, timeoutSeconds, graceMs, briefTimeoutMs,
 		// Plain handles without unref, so a pending wall time keeps the test alive.
 		clock: { setTimeout: (fn, ms) => ({ timer: setTimeout(fn, ms) }), clearTimeout: (h) => clearTimeout(h?.timer) } })(pi);
 	let calls = 0;
@@ -509,4 +509,121 @@ test("Inert in a child: a specialist registers nothing", () => {
 		createSpecialistsExtension({ env })({ registerTool: () => seen.push("tool"), on: () => seen.push("on") });
 		assert.deepEqual(seen, []);
 	}
+});
+
+// --- The parent Bead's brief (agent-work-context TASK-AWC-003, Decision 5) -----
+
+const { BRIEF_ARGS, BRIEF_HEADING, BRIEF_LIMIT_BYTES, briefCommand } = mod;
+const BRIEF = ["Task brief for SPEC-1 (nogg bead context; read-only)", "",
+	"## 1. Bead — source: bd show SPEC-1", "SPEC-1 · in_progress · assignee Lead", "",
+	"## 2. Task — source: openspec/changes/demo/tasks.md:3-6 (found by label openspec:task:TASK-X)",
+	"- [ ] TASK-X The demo prints a page count.", "",
+	"## 3. Requirements — source: openspec/changes/demo/specs/demo/spec.md",
+	"### Requirement: The page count is printed", "The demo SHALL print the page count.", "",
+	"## 4. Non-goals — source: openspec/changes/demo/design.md:5", "- Counting words."].join("\n");
+
+/** The launching checkout of a supervised session (NOGG_SESSION_ROOT), holding a scripts/nogg. */
+function launchingCheckout(t) {
+	const root = mkdtempSync(join(tmpdir(), "pi-specialists-main-"));
+	mkdirSync(join(root, "scripts"));
+	writeFileSync(join(root, "scripts/nogg"), "#!/bin/sh\n");
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	return root;
+}
+const promptOf = (child) => child.args[child.args.indexOf("--append-system-prompt") + 1];
+
+test("A specialist child's prompt carries the task and requirements", async (t) => {
+	const main = launchingCheckout(t);
+	const l = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main } });
+	t.after(l.cleanup);
+	l.behaviours.push({ lines: [BRIEF] });
+	const result = await l.call("code-reviewer", "Review the diff of TASK-X");
+	assert.equal(l.children.length, 2, "the brief, then the child");
+	const [brief, child] = l.children;
+	assert.equal(brief.command, join(main, "scripts/nogg"));
+	assert.deepEqual(brief.args, ["bead", "context", "--hook", "pi", "--section", "bead", "--section", "task",
+		"--section", "requirements", "--section", "non-goals"]);
+	assert.deepEqual(BRIEF_ARGS, brief.args);
+	assert.equal(brief.options.env.NOGG_SESSION_NAME, "sf-lead-spec-1", "the parent's own session names its Bead");
+	assert.equal(brief.options.cwd, l.root);
+	assert.equal(brief.options.detached, true, "a process group, killed whole at the bound");
+	const prompt = promptOf(child);
+	assert.ok(prompt.startsWith(BOUNDARY_RULES));
+	assert.ok(prompt.endsWith(`\n\n${BRIEF_HEADING}\n\n${BRIEF}`), prompt.slice(-400));
+	assert.ok(prompt.indexOf("code-reviewer — advisory diff review") < prompt.indexOf(BRIEF_HEADING), "the roster body comes first");
+	assert.match(BRIEF_HEADING, /^# The Lead's Bead \(sections 1 to 4 of its task brief\)/);
+	assert.equal(child.args.at(-1), "Task: Review the diff of TASK-X", "the Lead's task is unchanged");
+	assert.equal(child.options.env.NOGG_SESSION_NAME, undefined);
+	assert.equal(result.isError, false);
+	assert.equal(result.details.parent_brief, true);
+	assert.equal(l.hooks.size, 0, "the brief's process-exit hook is released too");
+	assert.match(l.tool.description, /also gets the task, requirements and non-goals of your Bead's brief/);
+});
+
+test("A failed, empty or oversized brief adds nothing, and the worktree's nogg never runs", async (t) => {
+	const main = launchingCheckout(t);
+	for (const [behaviour, why] of [[{ lines: [BRIEF], code: 1 }, "a failing exit"],
+		[{ lines: ["Nogging task brief unavailable for SPEC-1: boom; the session goes on without it"] }, "the failure line"],
+		[{ lines: [] }, "a session without a Bead"],
+		[{ lines: [BRIEF + "x".repeat(BRIEF_LIMIT_BYTES)] }, "more than 16 KiB"]]) {
+		const l = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main } });
+		t.after(l.cleanup);
+		l.behaviours.push(behaviour);
+		const result = await l.call("architect", "Design it");
+		assert.equal(l.children.length, 2, why);
+		assert.ok(!promptOf(l.children[1]).includes(BRIEF_HEADING), why);
+		assert.ok(promptOf(l.children[1]).endsWith(loadRoster(ROSTER).find((e) => e.type === "architect").body), why);
+		assert.equal(result.isError, false, why);
+		assert.equal(result.details.parent_brief, false, why);
+	}
+	// The worktree's own scripts/nogg, which a writing child can change, is never run.
+	const l = lab();
+	t.after(l.cleanup);
+	mkdirSync(join(l.root, "scripts"));
+	writeFileSync(join(l.root, "scripts/nogg"), "#!/bin/sh\n");
+	await l.call("architect", "Design it");
+	assert.deepEqual(l.children.map((c) => c.command), ["/node"]);
+	assert.equal(briefCommand({ NOGG_SESSION_NAME: "sf-lead-x" }), undefined, "no launching checkout, no brief");
+	assert.equal(briefCommand({ NOGG_SESSION_ROOT: main }), undefined, "standalone Pi runs no brief");
+	assert.equal(briefCommand({ NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_ROOT: main }), join(main, "scripts/nogg"));
+});
+
+test("A stuck brief is killed at its bound, and its call holds the slot meanwhile", async (t) => {
+	const main = launchingCheckout(t);
+	const l = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main }, briefTimeoutMs: 60 });
+	t.after(l.cleanup);
+	l.behaviours.push({ hang: true });
+	const writer = l.call("backend-engineer", "Implement SPEC-1");
+	await until(() => l.children.length === 1);
+	await assert.rejects(l.call("test-runner"), /writing specialist backend-engineer is already running/);
+	assert.equal(l.children.length, 1, "the refused call starts nothing");
+	const result = await writer;
+	assert.deepEqual(l.kills.map((k) => [k.child === l.children[0], k.signal]), [[true, "SIGKILL"]]);
+	assert.equal(l.children.length, 2, "the child still runs, without the brief");
+	assert.ok(!promptOf(l.children[1]).includes(BRIEF_HEADING));
+	assert.equal(result.isError, false);
+	assert.equal(l.hooks.size, 0);
+});
+
+test("A shutdown or an abort while the brief runs starts no child", async (t) => {
+	const main = launchingCheckout(t);
+	const l = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main } });
+	t.after(l.cleanup);
+	l.behaviours.push({ hang: true });
+	const pending = l.call("code-reviewer");
+	await until(() => l.children.length === 1);
+	await l.pi.emit("session_shutdown", { reason: "reload" });
+	await assert.rejects(pending, /shutting down/);
+	assert.deepEqual([l.children.length, l.kills.map((k) => k.signal), l.hooks.size], [1, ["SIGKILL"], 0]);
+
+	const a = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main } });
+	t.after(a.cleanup);
+	a.behaviours.push({ hang: true });
+	const controller = new AbortController();
+	const aborted = a.call("architect", "Design it", controller.signal);
+	await until(() => a.children.length === 1);
+	controller.abort();
+	await assert.rejects(aborted, /aborted before the child started/);
+	assert.deepEqual([a.children.length, a.kills.map((k) => k.signal), a.hooks.size], [1, ["SIGKILL"], 0]);
+	assert.equal((await a.call("architect", "Again")).isError, false, "the slot is free again");
 });

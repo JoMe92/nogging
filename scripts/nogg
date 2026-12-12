@@ -2499,6 +2499,7 @@ BEAD_CONTEXT_BD_TIMEOUT = 10
 # an import, so every other command still runs where the module is not installed.
 BEAD_CONTEXT_SECTIONS = ("bead", "task", "requirements", "non-goals", "dependencies",
                          "discoveries", "rules", "progress", "checks", "next-step")
+BEAD_CONTEXT_HOOKS = ("claude", "codex", "pi")   # the module's HOOK_RUNTIMES
 def bead_context_module():
     lib = str(Path(__file__).resolve().parent / "lib")
     if lib not in sys.path:
@@ -2593,18 +2594,61 @@ def bead_context_facts(bead_id):
                         sessions=sessions, runs=runs, develop_ref=develop,
                         runs_source=str(TEST_STATE.relative_to(ORCHESTRATOR_HOME) / "runs.jsonl"))
 
+BEAD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
 def bead_context_cmd(args):
     """`nogg bead context <id>`: print the brief; exit 3 when Beads is unreachable.
     Reads `bd show`, the checkout and the state files only; it never writes."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.bead_id):
+    if args.hook:
+        if args.bead_id or args.json or args.full:
+            raise RuntimeError("bead context: --hook reads the Bead from this session's record and prints the "
+                               "runtime's hook output; it takes no Bead ID, --json or --full")
+        return bead_context_hook(args)
+    if not args.bead_id:
+        raise RuntimeError("bead context: name a Bead ID, or use --hook claude|codex|pi inside a session")
+    if not BEAD_ID_RE.fullmatch(args.bead_id):
         raise RuntimeError(f"bead context: {args.bead_id!r} is not a Bead ID")
     module = bead_context_module()
     brief = module.build(bead_context_facts(args.bead_id), full=args.full)
-    names = [args.section] if args.section else None
+    names = args.section or None
     render = module.render_json if args.json else module.render_text
     print(render(brief, names, args.full))
     if brief.exit_code:
         sys.exit(brief.exit_code)
+
+def bead_context_hook(args):
+    """`nogg bead context --hook claude|codex|pi` (design Decision 5): the brief of this
+    session's Bead, as the runtime's start-hook output. It prints nothing outside a
+    supervised session or for a session without a Bead; any failure, the bounded
+    time included, is one line, and the exit is zero, so the session never waits on it."""
+    name = os.environ.get("NOGG_SESSION_NAME")
+    if not name:
+        return
+    try:
+        module = bead_context_module()
+    except Exception as exc:  # the module's shapes cannot be had: the same one line, built here
+        line = (f"Nogging task brief unavailable: cannot load the brief module ({type(exc).__name__}); "
+                "the session goes on without it")
+        print(line if args.hook == "pi" else json.dumps(
+            {**({"continue": True} if args.hook == "codex" else {}),
+             "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}))
+        return
+    bead = None
+    try:
+        bead = module.session_bead(session_records(orchestrator_sessions_dir()), name)
+        if bead is None:
+            return
+        if not BEAD_ID_RE.fullmatch(bead):
+            raise RuntimeError(f"the record of session {name} names {bead!r}, not a Bead ID")
+        with _evidence_budget(time.monotonic() + module.HOOK_TIMEOUT_SECONDS):
+            text = module.hook_text(module.build(bead_context_facts(bead)), args.section)
+    except _EvidenceTimeout:
+        print(module.hook_failure(args.hook, f"no brief within {module.HOOK_TIMEOUT_SECONDS} s", bead))
+        return
+    except Exception as exc:
+        print(module.hook_failure(args.hook, str(exc) or type(exc).__name__, bead))
+        return
+    print(module.hook_output(args.hook, text))
 
 # `bead checks` (agent-work-context, design Decision 7): what the run records prove on the
 # Bead's current worktree state, the hand-off and the human decision, apart. The derivation lives
@@ -16451,10 +16495,13 @@ def main():
     bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
     bctx = bead_sub.add_parser("context", help="the sourced task brief of a Bead (read-only; "
                                "exit 3 when Beads is unreachable)")
-    bctx.add_argument("bead_id")
+    bctx.add_argument("bead_id", nargs="?")
     bctx.add_argument("--json", action="store_true", help="the same content as JSON (schema_version 1)")
-    bctx.add_argument("--section", choices=BEAD_CONTEXT_SECTIONS,
-                      help="print only this section")
+    bctx.add_argument("--section", choices=BEAD_CONTEXT_SECTIONS, action="append",
+                      help="print only this section (repeatable)")
+    bctx.add_argument("--hook", choices=BEAD_CONTEXT_HOOKS,
+                      help="inside a session: this session's brief as the runtime's start-hook output "
+                           "(nothing without a Bead; a failure is one line and exits 0)")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
     bchk = bead_sub.add_parser("checks", help="which stages the run records prove on the Bead's current "

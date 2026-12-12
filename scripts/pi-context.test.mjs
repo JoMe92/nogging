@@ -1,7 +1,7 @@
 // Small, offline tests of .pi/extensions/nogging-context.ts (pi-harness-parity
 // TASK-PIH-002): Beads priming at start, after compaction and after a reload,
 // path rules on the first matching tool result, the bounds on `bd prime`, and
-// the inert cases. Driven through a fake `pi` and `ctx`; `bd` is a stub spawner
+// the inert cases; and the task brief beside it (agent-work-context TASK-AWC-003). Driven through a fake `pi` and `ctx`; `bd` is a stub spawner
 // and the clock records live timers. Run by scripts/pi-context.test.sh.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const extension = process.argv[2] ?? new URL("../.pi/extensions/nogging-context.ts", import.meta.url).pathname;
-const { createContextExtension, globToRegExp, parseRule, CUSTOM_TYPE } = await import(pathToFileURL(extension).href);
+const { createContextExtension, globToRegExp, parseRule, CUSTOM_TYPE, BRIEF_ARGS } = await import(pathToFileURL(extension).href);
 
 const SUPERVISED = { NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_AGENT: "pi" };
 const PRIME = "# Beads Workflow Context\nbd ready";
@@ -289,6 +289,103 @@ test("Inert in a child of another runtime and in a specialist child", () => {
 	assert.equal(registered(SUPERVISED), true);
 	assert.equal(registered({ ...SUPERVISED, NOGG_SESSION_ROLE: "specialist:architect" }), true, "an out-of-process specialist session is primed");
 	assert.equal(registered({}), true, "standalone Pi is primed");
+});
+
+// The task brief (agent-work-context TASK-AWC-003): `scripts/nogg bead context
+// --hook pi` beside `bd prime`. The spawner answers by command: `bd` primes, the
+// checkout's `scripts/nogg` prints the next brief of `briefs` (or hangs).
+function withNogg(root) {
+	mkdirSync(join(root, "scripts"), { recursive: true });
+	writeFileSync(join(root, "scripts/nogg"), "#!/bin/sh\n");
+	return root;
+}
+
+function stubByCommand(...briefs) {
+	const calls = [];
+	let given = 0;
+	const spawn = (file, args, options) => {
+		const child = new EventEmitter();
+		child.stdout = new EventEmitter();
+		child.kill = (signal) => { child.killedWith = signal; setImmediate(() => child.emit("close", null, signal)); return true; };
+		calls.push({ file, args, cwd: options.cwd, env: options.env, child });
+		const out = file === "bd" ? PRIME : briefs[Math.min(given++, briefs.length - 1)];
+		setImmediate(() => {
+			if (out === "hang") return;
+			child.stdout.emit("data", Buffer.from(out));
+			child.emit("close", 0, null);
+		});
+		return child;
+	};
+	return { spawn, calls, briefCalls: () => calls.filter((c) => c.file !== "bd") };
+}
+
+const briefsIn = (messages, marker) => primesIn(messages).filter((m) => m.content.includes(marker));
+
+test("A supervised session gets the task brief with its priming", async (t) => {
+	const root = withNogg(workspace());
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const bd = stubByCommand("Task brief for SPEC-x (nogg bead context; read-only)\n\n## 1. Bead");
+	const s = session({ root, bd });
+	await s.pi.emit("session_start", { reason: "startup" }, s.ctx);
+	const text = (await s.pi.emit("before_agent_start", {}, s.ctx)).message.content;
+	const [call] = bd.briefCalls();
+	assert.equal(call.file, join(root, "scripts/nogg"));
+	assert.deepEqual(call.args, BRIEF_ARGS);
+	assert.deepEqual(BRIEF_ARGS, ["bead", "context", "--hook", "pi"]);
+	assert.equal(call.cwd, root);
+	assert.equal(call.env.NOGG_SESSION_NAME, "sf-lead-x");
+	assert.match(text, /# Beads Workflow Context[\s\S]*\n\nTask brief for SPEC-x \(nogg bead context; read-only\)\n\n## 1\. Bead$/);
+});
+
+test("Compaction brings the brief back once", async (t) => {
+	const root = withNogg(workspace());
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const s = session({ root, bd: stubByCommand("Task brief ONE", "Task brief TWO", "Task brief THREE") });
+	await s.pi.emit("session_start", { reason: "startup" }, s.ctx);
+	const history = [asMessage((await s.pi.emit("before_agent_start", {}, s.ctx)).message), user("work")];
+	for (const _ of [1, 2]) {
+		s.setRunning(true);
+		await s.pi.emit("session_compact", { reason: "threshold" }, s.ctx);
+		await settle();
+		history.push(asMessage(s.pi.sent.at(-1).message), user("more work"));
+	}
+	assert.equal(s.bd.briefCalls().length, 3, "the brief runs at start and after each compaction");
+	const kept = (await s.pi.emit("context", { messages: history }, s.ctx)).messages;
+	assert.equal(briefsIn(kept, "Task brief").length, 1, "exactly one brief message is in the context");
+	assert.match(briefsIn(kept, "Task brief")[0].content, /Task brief THREE/);
+	assert.equal(kept.filter((m) => m.role === "user").length, 3);
+});
+
+test("A resume brings the brief again", async (t) => {
+	const root = withNogg(workspace());
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const before = session({ root, bd: stubByCommand("Task brief BEFORE") });
+	await before.pi.emit("session_start", { reason: "startup" }, before.ctx);
+	const old = asMessage((await before.pi.emit("before_agent_start", {}, before.ctx)).message);
+	await before.pi.emit("session_shutdown", { reason: "quit" }, before.ctx);
+
+	const resumed = session({ root, bd: stubByCommand("Task brief AFTER") });
+	await resumed.pi.emit("session_start", { reason: "resume" }, resumed.ctx);
+	const fresh = asMessage((await resumed.pi.emit("before_agent_start", {}, resumed.ctx)).message);
+	assert.equal(resumed.bd.briefCalls().length, 1);
+	const kept = (await resumed.pi.emit("context", { messages: [old, user("go on"), fresh] }, resumed.ctx)).messages;
+	assert.deepEqual(briefsIn(kept, "Task brief").map((m) => m.content.includes("Task brief AFTER")), [true]);
+});
+
+test("No brief outside a supervised session, and a stuck brief holds nothing up", async (t) => {
+	const root = withNogg(workspace());
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const operator = session({ root, env: {}, bd: stubByCommand("Task brief") });
+	await operator.pi.emit("session_start", { reason: "startup" }, operator.ctx);
+	assert.doesNotMatch((await operator.pi.emit("before_agent_start", {}, operator.ctx)).message.content, /Task brief/);
+	assert.equal(operator.bd.briefCalls().length, 0);
+
+	const stuck = session({ root, bd: stubByCommand("hang"), timeoutMs: 30 });
+	await stuck.pi.emit("session_start", { reason: "startup" }, stuck.ctx);
+	const text = (await stuck.pi.emit("before_agent_start", {}, stuck.ctx)).message.content;
+	assert.match(text, /# Beads Workflow Context/);
+	assert.equal(stuck.bd.briefCalls()[0].child.killedWith, "SIGKILL");
+	assert.equal(stuck.clock.live.size, 0);
 });
 
 test("Rule frontmatter and globs", () => {

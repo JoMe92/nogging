@@ -12,6 +12,13 @@
  *   message in every request, so a later prime replaces an earlier one instead
  *   of stacking. A failure, a timeout or a missing `bd` adds nothing and never
  *   holds a run up longer than the bound, like Claude's advisory SessionStart hook.
+ * - The task brief (agent-work-context design Decision 5). In a supervised
+ *   session (`NOGG_SESSION_NAME` set) of a checkout with `scripts/nogg`,
+ *   `scripts/nogg bead context --hook pi` runs beside `bd prime`, under the same
+ *   bounds, and its text joins the same message, so the brief comes back after a
+ *   compaction or a resume once and replaces the earlier copy. It reads the
+ *   session's Bead from its record and prints nothing for a session without one,
+ *   the same brief Claude's and Codex's `SessionStart` hooks print.
  * - Path rules. A `.claude/rules/*.md` whose `paths:` globs match the path of a
  *   `read`, `edit` or `write` call, taken relative to the checkout root, is
  *   appended to the first such result of the session, and once more after each
@@ -20,7 +27,7 @@
  * Inert in a Pi child of another runtime (`NOGG_SESSION_AGENT` set and not
  * `pi`) and in a specialist child. It keeps no process-global "already loaded"
  * marker: a supervised launch passes it exactly once, it starts nothing before
- * `session_start`, and `session_shutdown` (idempotent) kills a running `bd` and
+ * `session_start`, and `session_shutdown` (idempotent) kills a running `bd` or brief and
  * clears its timer, so after `/reload` exactly one priming is active.
  *
  * Plain erasable TypeScript with Node built-ins only, like the guard and the
@@ -36,6 +43,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export const PRIME_TIMEOUT_MS = 10_000;
 export const PRIME_LIMIT_BYTES = 32 * 1024;
 export const CUSTOM_TYPE = "nogging-context";
+export const BRIEF_ARGS = ["bead", "context", "--hook", "pi"];
 const RULE_TOOLS = new Set(["read", "edit", "write"]);
 
 type Env = Record<string, string | undefined>;
@@ -189,8 +197,15 @@ export function checkoutPath(root: string, cwd: string, input: unknown): string 
 	return rel.split(/[\\/]/).join("/");
 }
 
-/** Runs `bd prime`: its stdout, cut at the byte limit, or undefined on any failure or the timeout. */
-function runBdPrime(cwd: string, env: Env, spawn: NonNullable<ContextOptions["spawn"]>, clock: Clock, timeoutMs: number, limit: number) {
+/** The checkout's `scripts/nogg` for the task brief: only in a supervised session, else undefined. */
+export function briefCommand(root: string, env: Env): string | undefined {
+	if (!env.NOGG_SESSION_NAME) return undefined;
+	const nogg = join(root, "scripts", "nogg");
+	return existsSync(nogg) ? nogg : undefined;
+}
+
+/** Runs `file args`: its stdout, cut at the byte limit, or undefined on any failure or the timeout. */
+function runBounded(file: string, args: string[], cwd: string, env: Env, spawn: NonNullable<ContextOptions["spawn"]>, clock: Clock, timeoutMs: number, limit: number) {
 	let settle: (value: string | undefined) => void = () => {};
 	const promise = new Promise<string | undefined>((r) => { settle = r; });
 	let settled = false;
@@ -208,11 +223,12 @@ function runBdPrime(cwd: string, env: Env, spawn: NonNullable<ContextOptions["sp
 	const kill = () => { try { child?.kill?.("SIGKILL"); } catch { /* already gone */ } };
 	const text = (truncated: boolean) => {
 		let out = new TextDecoder("utf-8").decode(Buffer.concat(chunks));
-		if (truncated) out = out.replace(/\uFFFD+$/, "") + `\n\n[bd prime output cut at ${Math.round(limit / 1024)} KiB; run \`bd prime\` for the rest]`;
+		const command = [basename(file), ...args].join(" ");
+		if (truncated) out = out.replace(/\uFFFD+$/, "") + `\n\n[${command} output cut at ${Math.round(limit / 1024)} KiB; run \`${command}\` for the rest]`;
 		return out;
 	};
 	try {
-		child = spawn("bd", ["prime"], { cwd, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+		child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
 	} catch {
 		done(undefined);
 		return { promise, cancel: () => {} };
@@ -238,13 +254,14 @@ function runBdPrime(cwd: string, env: Env, spawn: NonNullable<ContextOptions["sp
 	return { promise, cancel: () => { kill(); done(undefined); } };
 }
 
-/** The priming message text: the `bd prime` output and the rules without `paths:`, or undefined. */
-export function primeText(bdOutput: string | undefined, rules: Rule[]): string | undefined {
+/** The priming message text: the `bd prime` output, the rules without `paths:` and the task brief, or undefined. */
+export function primeText(bdOutput: string | undefined, rules: Rule[], brief?: string): string | undefined {
 	const parts: string[] = [];
 	if (bdOutput && bdOutput.trim()) parts.push(bdOutput.trim());
 	for (const rule of rules) if (!rule.globs.length) parts.push(`## Project rule ${rule.file}\n\n${rule.body}`);
+	if (brief && brief.trim()) parts.push(brief.trim());
 	if (!parts.length) return undefined;
-	return ["# Nogging session context (bd prime and project rules; replaces any earlier copy)", ...parts].join("\n\n");
+	return ["# Nogging session context (bd prime, project rules and the task brief; replaces any earlier copy)", ...parts].join("\n\n");
 }
 
 const isPrime = (m: any) => m?.role === "custom" && m?.customType === CUSTOM_TYPE;
@@ -272,10 +289,13 @@ export function createContextExtension(options: ContextOptions = {}) {
 		const startPrime = (ctx: any) => {
 			job?.cancel();
 			const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
-			const run = inBeadsWorkspace(cwd)
-				? runBdPrime(cwd, env, spawn, clock, timeoutMs, limit)
-				: { promise: Promise.resolve(undefined), cancel: () => {} };
-			const current: Prime = { generation: ++generation, text: run.promise.then((out) => primeText(out, rules)), cancel: run.cancel, claimed: false };
+			const nothing = { promise: Promise.resolve(undefined), cancel: () => {} };
+			const prime = inBeadsWorkspace(cwd) ? runBounded("bd", ["prime"], cwd, env, spawn, clock, timeoutMs, limit) : nothing;
+			const nogg = briefCommand(root, env);
+			const brief = nogg ? runBounded(nogg, BRIEF_ARGS, cwd, env, spawn, clock, timeoutMs, limit) : nothing;
+			const text = Promise.all([prime.promise, brief.promise]).then(([out, task]) => primeText(out, rules, task));
+			const cancel = () => { prime.cancel(); brief.cancel(); };
+			const current: Prime = { generation: ++generation, text, cancel, claimed: false };
 			job = current;
 			// A prime that is ready while a run is active (a compaction inside the run)
 			// joins that run now; otherwise the next run's before_agent_start takes it.
