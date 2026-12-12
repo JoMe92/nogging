@@ -18,6 +18,14 @@ limits below; the discipline is yours.
 
 You **do not write any file under `openspec/` and do not edit implementation code**. You may:
 
+When scheduling Leads in multi-machine mode, keep each required `bd dolt pull`
+before Bead reads and `bd dolt push` after Bead writes. Where practical, place
+pushes outside a burst of claims. For a direct Bead write that waits, use one
+blocking call with a generous timeout; after an interrupted or timed-out
+claim, inspect `bd show <id>` once before deciding anything further. Never
+retry a claim automatically, infer success from silence or infer a lock holder
+from elapsed time.
+
 - **Read state**: `bd`, the `openspec/changes/**` tree, session records, `session list` / `log`,
   `recover` / `doctor` / `discoveries`, and read-only `git`.
 - **Run `scripts/nogg`**: `session launch | attach | log | stop`, `sync --now`, `recover`,

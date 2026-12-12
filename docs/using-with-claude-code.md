@@ -150,6 +150,14 @@ delegation model across roles.
 to end; the default prompt makes no such claim, and claiming a Bead stays a
 deliberate action.
 
+A direct claim or Bead write that waits is one blocking call with a generous
+timeout. After an interruption or timeout, inspect `bd show <id>` once,
+including status, assignee and notes, before deciding whether another write
+is needed. Never retry a claim automatically or treat silence as success. In
+multi-machine mode retain the required `bd dolt pull` before Bead reads and
+`bd dolt push` after writes; schedule pushes outside a burst of claims where
+practical.
+
 A short **command floor** is merged into the deny list of every profile before
 launch: `rm -rf`, `rm -fr`, `sudo`, `dd`, `mkfs`, `mkfs.*`, `shutdown`,
 `reboot`; the fork bomb is not in Claude's deny list, because Claude Code

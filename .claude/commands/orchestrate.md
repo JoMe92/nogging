@@ -11,6 +11,13 @@ the *Orchestration* section of `docs/operating-model.md` for the role, the
 hierarchy (Product Owner → Orchestrator → {Planning, Lead} → Specialists), and
 the safeguards for its lifted authority.
 
+When scheduling Leads in multi-machine mode, keep the required `bd dolt pull`
+before Bead reads and `bd dolt push` after writes. Put pushes outside a burst
+of claims where practical. A direct claim or write that waits gets one blocking
+call with a generous timeout. For an interrupted or timed-out claim, have the
+Lead inspect `bd show <id>` once before deciding anything further; never retry
+a claim automatically or infer success from silence.
+
 ## Reaching the session
 
 ```bash
