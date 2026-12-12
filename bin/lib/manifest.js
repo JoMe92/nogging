@@ -44,6 +44,7 @@ module.exports = {
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/bead_context.py',
+    'scripts/lib/bead_writes.py',
     'scripts/lib/dashboard_cache.py',
     'scripts/lib/dashboard_graph.py',
     'scripts/lib/dashboard_metrics.py',
@@ -131,10 +132,11 @@ module.exports = {
     // mergeCodex() preserves a `bd`-written .codex/hooks.json separately.
     { from: '.codex/rules', to: '.codex/rules' },
     { from: '.codex/prompts', to: '.codex/prompts' },
-    // The Pi payload: the workflow prompts (.pi/prompts/) and the guard
-    // extension (.pi/extensions/), Pi's project-local floor since it has no
-    // native sandbox or execution-policy mechanism. Both ride the package
-    // "files" list.
+    // The Pi payload: the workflow prompts (.pi/prompts/) and Nogging's own
+    // extensions (.pi/extensions/): the guard, Pi's project-local floor since
+    // it has no native sandbox or execution-policy mechanism, and the lifecycle,
+    // context and Beads tools (nogging-beads.ts) extensions every supervised Pi
+    // launch loads. Both ride the package "files" list.
     { from: '.pi/prompts', to: '.pi/prompts' },
     { from: '.pi/extensions', to: '.pi/extensions' },
     // The Nogging Pi extension home (.pi/nogging/): opt-in extensions such as

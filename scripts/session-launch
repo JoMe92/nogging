@@ -513,6 +513,18 @@ $(cat "$prompt")"
     else
       echo "session-launch: warning: Pi context extension is missing: $context; the session starts without Beads priming or path rules" >&2
     fi
+
+    # The Beads tools (bead_context, bead_progress, bead_discovery by role) never
+    # block a launch either: without them the session runs `nogg bead` in its shell.
+    beads="$ext_dir/nogging-beads.ts"
+    read_only_tools=read,grep,find,ls
+    if [ -f "$beads" ]; then
+      set -- "$@" --extension "$beads"
+      # A read-only session keeps the brief: `nogg bead context` never writes.
+      read_only_tools=$read_only_tools,bead_context
+    else
+      echo "session-launch: warning: Pi Beads tools extension is missing: $beads; the session has no bead_context, bead_progress or bead_discovery tool" >&2
+    fi
     # Enabled project extensions load after the guard, in config order, resolved
     # from the working directory like the guard. A missing one refuses startup.
     for ext_name in $pi_extensions; do
@@ -571,7 +583,7 @@ PI_ID
     # MCP: read-only and restricted sessions have none; a trusted one keeps the
     # operator's servers through the built-in MCP extension, as Claude does.
     if [ "$read_only" -eq 1 ]; then
-      set -- "$@" --tools read,grep,find,ls --no-mcp
+      set -- "$@" --tools "$read_only_tools" --no-mcp
       mcp=off
     elif [ "$authority" = restricted ]; then
       set -- "$@" --no-mcp
