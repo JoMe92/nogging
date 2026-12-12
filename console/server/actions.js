@@ -8,7 +8,7 @@
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
 // - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
 //   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`,
-//   `ticket.settings` and `ticket.roadmap`; the act's own fields (`params`) travel to nogg only
+//   `ticket.settings`, `ticket.roadmap` and `ticket.queue`; the act's own fields (`params`) travel to nogg only
 //   inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
@@ -47,6 +47,9 @@ export const ROADMAP_SLOT = 'roadmap';
 export const ROADMAP_PLACEMENTS = Object.freeze(['join', 'before', 'after']);
 export const CHANGE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const ROADMAP_LIMITS = Object.freeze({ changeChars: 120, stepMax: 10_000, versionMax: 2 ** 31 - 1 });
+/** A queue write adopts a revision or moves a change to the top, or before or after an eligible peer. */
+export const QUEUE_OPS = Object.freeze(['adopt', 'move']);
+export const QUEUE_POSITIONS = Object.freeze(['top', 'before', 'after']);
 /**
  * A model name as nogg's tier_overrides rule takes it (or `table`): a letter or digit, then letters,
  * digits and `. _ : / @ + -`, at most 120 characters (scripts/lib/tier_overrides.py MODEL_NAME).
@@ -144,6 +147,22 @@ export const BODY_RULES = Object.freeze({
       placement: (v) => ROADMAP_PLACEMENTS.includes(v),
       step: (v) => Number.isInteger(v) && v >= 1 && v <= ROADMAP_LIMITS.stepMax,
       version: (v) => Number.isInteger(v) && v >= 0 && v <= ROADMAP_LIMITS.versionMax,
+    },
+  },
+  // A queue write adopts the previewed roadmap revision or places one eligible change among the peers
+  // of its adopted step; each names the queue version it was read at. It carries no text. nogg refuses
+  // a stale version (`queue_changed`), a changed roadmap (`plan_changed`) and work that is not eligible.
+  'ticket.queue': {
+    ticket: false,
+    slot: ROADMAP_SLOT,
+    required: ['op', 'version'],
+    fields: {
+      op: (v) => QUEUE_OPS.includes(v),
+      version: (v) => Number.isInteger(v) && v >= 0 && v <= ROADMAP_LIMITS.versionMax,
+      roadmap_version: (v) => Number.isInteger(v) && v >= 0 && v <= ROADMAP_LIMITS.versionMax,
+      change: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
+      position: (v) => QUEUE_POSITIONS.includes(v),
+      other: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
     },
   },
   'ticket.reject': {
