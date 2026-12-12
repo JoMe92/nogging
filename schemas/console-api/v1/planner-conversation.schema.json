@@ -153,6 +153,26 @@
         }
       ]
     },
+    "turn_repeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repeat", "chat", "turns"],
+      "description": "POST …/drafts/<id>/turn with a request id the chat recorded already, and the same message: the recorded turns as JSON; nothing was sent to the provider. A new request answers the NDJSON stream of planner-chat.schema.json.",
+      "properties": {
+        "repeat": {"const": true},
+        "chat": {"$ref": "#/$defs/chat"},
+        "turns": {"type": "array", "items": {"$ref": "#/$defs/turn"}}
+      },
+      "examples": [
+        {
+          "repeat": true,
+          "chat": {"chat": "5503d0478fda419c685afb4fd359e90e", "revision": 3, "cursor": 4, "turns": 2, "runtime": "pi", "provider": "anthropic", "model": "claude-sonnet-5-5", "thinking": "medium", "forked_from": null, "active": null, "unresolved": null, "replay_pending": false, "created_at": "2026-12-12T12:00:00.000Z", "updated_at": "2026-12-12T12:00:00.000Z"},
+          "turns": [
+            {"seq": 2, "request": "req-00000001", "author": "planner", "status": "completed", "text": "Three steps.", "truncated": false, "model": {"provider": "anthropic", "model": "claude-sonnet-5-5", "thinking": "medium"}, "tools": [], "usage": null, "code": null, "changed": 4, "created_at": "2026-12-12T12:00:00.000Z", "updated_at": "2026-12-12T12:00:00.000Z"}
+          ]
+        }
+      ]
+    },
     "fork_made": {
       "type": "object",
       "additionalProperties": false,
@@ -338,6 +358,7 @@
   },
   "oneOf": [
     {"$ref": "#/$defs/conversation"},
+    {"$ref": "#/$defs/turn_repeat"},
     {"$ref": "#/$defs/fork_made"},
     {"$ref": "#/$defs/export"},
     {"$ref": "#/$defs/deletion"},

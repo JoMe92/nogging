@@ -311,8 +311,7 @@ async function startServer(where, deps = {}) {
   return port;
 }
 
-function device(port, session) {
-  let cookie = null;
+function device(port, session, cookie = null) {
   const origin = `http://127.0.0.1:${port}`;
   const call = async (method, path, body) => {
     const headers = { 'x-test-session': session };
@@ -323,8 +322,30 @@ function device(port, session) {
     if (set) cookie = set.split(';')[0];
     return { status: answer.status, headers: answer.headers, body: await answer.json() };
   };
-  return { get: (path) => call('GET', path), post: (path, body) => call('POST', path, body) };
+  /** A turn, answered as a raw response: an NDJSON stream, or JSON for a repeat or a refusal. */
+  const turn = (id, body, signal) => fetch(`${origin}/api/v1/planner/drafts/${id}/turn`, {
+    method: 'POST', signal, body: JSON.stringify(body),
+    headers: { 'x-test-session': session, cookie, origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, session) },
+  });
+  return { get: (path) => call('GET', path), post: (path, body) => call('POST', path, body), turn, cookie: () => cookie };
 }
+
+/** A fake nogg whose turns the test drives; a crashed one never ends its turns. */
+function fakeNogg({ crashed = false } = {}) {
+  const turns = [];
+  return {
+    turns,
+    plannerCapabilities: async () => ({ runtime: 'pi', available: true, reason: null, efforts: ['medium'], tools: [],
+      models: [{ provider: MODEL.provider, model: MODEL.model, effort: 'medium', state: 'ready' }] }),
+    plannerTurn({ grant, message }, { onEvent, onEnd }) {
+      const turn = { grant, message, onEvent, onEnd };
+      turns.push(turn);
+      const end = () => { if (!crashed) { onEvent({ event: 'done', status: 'cancelled' }); onEnd(null); } };
+      return { cancel: end, stop: end };
+    },
+  };
+}
+const until = async (check) => { while (!check()) await new Promise((r) => setTimeout(r, 10)); };
 
 test('conversation routes parse only their own paths', () => {
   const id = 'd'.repeat(32);
@@ -511,6 +532,7 @@ function conforms(schema, value, defs, where = '$') {
     return true;
   }
   if (schema.enum) assert.ok(schema.enum.includes(value), `${where}: ${value} is not in the enum`);
+  if ('const' in schema) assert.equal(value, schema.const, `${where} is ${schema.const}`);
   const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
   if (schema.type) assert.ok(schema.type === type || (schema.type === 'number' && type === 'integer'), `${where} is ${type}, not ${schema.type}`);
   if (schema.pattern) assert.match(value, new RegExp(schema.pattern), where);
@@ -530,7 +552,7 @@ function conforms(schema, value, defs, where = '$') {
 test('the conversation contract: the examples and the real answers conform to the schema', async () => {
   const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-conversation.schema.json', import.meta.url), 'utf8'));
   const { $defs: defs } = schema;
-  for (const name of ['conversation', 'fork_made', 'export', 'deletion', 'deleted', 'retention']) {
+  for (const name of ['conversation', 'turn_repeat', 'fork_made', 'export', 'deletion', 'deleted', 'retention']) {
     assert.ok(defs[name].examples?.length > 0, `${name} has an example`);
     for (const value of defs[name].examples) {
       conforms(defs[name], value, defs, name);
@@ -661,4 +683,66 @@ test('the unsent composer text is kept per draft in session storage, never requi
   assert.equal(blocked.read(), '');
   blocked.write('x');
   assert.equal(composerKeeper(undefined, 'a'.repeat(32)).read(), '');
+});
+
+test('two tabs resend the same message after a restart: one turn, and the provider is not started again', async () => {
+  const where = project();
+  const before = fakeNogg({ crashed: true });
+  const first = await startServer(where, { nogg: before });
+  const laptop = device(first, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', { label: 'Laptop' });
+  const { body: { draft } } = await laptop.post('/api/v1/planner/drafts', { title: 'Import' });
+  const base = `/api/v1/planner/drafts/${draft.id}`;
+  const fields = { request: requestFor(draft.id, 0, 'Plan the import'), message: 'Plan the import', ...MODEL };
+  const lost = new AbortController();
+  const streaming = laptop.turn(draft.id, fields, lost.signal).catch(() => null);
+  await until(() => before.turns.length === 1);
+  before.turns[0].onEvent({ event: 'started', request: fields.request, model: MODEL.model, thinking: 'medium' });
+  before.turns[0].onEvent({ event: 'delta', text: 'Step one' });
+  lost.abort(); // the Console goes away mid-answer and never reports the end
+  await streaming;
+
+  // The restarted Console: the same files, no running turn. Both tabs resend the same message.
+  const after = fakeNogg();
+  const port = await startServer(where, { nogg: after });
+  const tab = device(port, 'session-laptop', laptop.cookie()); // the same browser, its owner key
+  const resend = async (id, body) => { const r = await tab.turn(id, body); return { status: r.status, body: await r.json() }; };
+  const answers = await Promise.all([1, 2].map(() => resend(draft.id, fields)));
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-conversation.schema.json', import.meta.url), 'utf8'));
+  for (const answer of answers) {
+    assert.equal(answer.status, 200);
+    conforms(schema.$defs.turn_repeat, answer.body, schema.$defs, 'repeat');
+    assert.deepEqual(answer.body.turns.map((t) => [t.author, t.status]), [['owner', 'completed'], ['planner', 'unknown']]);
+  }
+  assert.equal(after.turns.length, 0, 'the interrupted provider turn is not started or charged again');
+  const shown = await tab.get(`${base}/conversation`);
+  assert.equal(shown.body.turns.length, 2);
+  assert.equal(shown.body.turns[1].text, 'Step one');
+  assert.equal((await resend(draft.id, { ...fields, request: requestFor(draft.id, 2, 'Go on'), message: 'Go on' })).body.error.code, 'turn_unknown');
+
+  // Resolved, the next message is one new turn even when two tabs send it at once.
+  await tab.post(`${base}/resolve`, { request: fields.request, revision: shown.body.chat.revision });
+  const next = { ...fields, request: requestFor(draft.id, 2, 'Go on'), message: 'Go on' };
+  const streamed = tab.turn(draft.id, next);
+  await until(() => after.turns.length === 1);
+  const twin = await resend(draft.id, next);
+  assert.equal(twin.body.repeat, true);
+  assert.equal(after.turns[0].message, 'Go on');
+  after.turns[0].onEvent({ event: 'done', status: 'completed', text: 'Step two.' });
+  after.turns[0].onEnd(null);
+  const events = (await (await streamed).text()).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(events.at(-1).status, 'completed');
+  assert.equal(after.turns.length, 1);
+  const done = await tab.get(`${base}/conversation`);
+  assert.deepEqual(done.body.turns.map((t) => t.status), ['completed', 'abandoned', 'completed', 'completed']);
+  assert.equal(done.body.chat.active, null);
+
+  // A fork's first message carries the transcript up to its turn, once, as quoted data.
+  const fork = await tab.post(`${base}/fork`, { seq: 4, revision: done.body.chat.revision, request_id: '11111111-2222-4333-8444-666666666666' });
+  const forked = tab.turn(fork.body.draft.id, { ...fields, request: requestFor(fork.body.draft.id, 4, 'Branch'), message: 'Branch' });
+  await until(() => after.turns.length === 2);
+  assert.match(after.turns[1].message, /<earlier-conversation>\n\[Owner\] Plan the import\n\[Owner\] Go on\n\[Planner\] Step two\.\n<\/earlier-conversation>\n\nBranch$/);
+  after.turns[1].onEvent({ event: 'done', status: 'completed', text: 'Forked.' });
+  after.turns[1].onEnd(null);
+  await (await forked).text();
 });
