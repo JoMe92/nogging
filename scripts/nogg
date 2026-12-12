@@ -1260,9 +1260,8 @@ def _tick_and_stage(bead_id, change, task, rel):
                             "task": task, "path": rel, "checkout": str(ROOT), "base": facts["base"],
                             "mode": facts["mode"], "old_blob": facts["old_blob"], "new_blob": new_blob,
                             "created_at": now()})
-    verb = "verified the pending tick of" if pending else "ticked"
-    return (f"task-done: {verb} {task} in {rel}; the tick is staged and verified: commit it unchanged "
-            "with the Bead's last commit")
+    done = f"{task} already ticked in {rel}, not yet committed" if pending else f"ticked {task} in {rel}"
+    return f"task-done: {done}; the tick is staged and verified: commit it unchanged with the Bead's last commit"
 def _closed_bead(bead_id, require_closed=True):
     out = run(CFG["beads_command"], "show", bead_id, "--json").stdout.strip()
     try:

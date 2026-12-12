@@ -117,7 +117,7 @@ for hooks in (False, True):
            done.stdout + done.stderr)
         ok(staged(checkout) == "M\tcode.py\nM\topenspec/changes/fix/tasks.md\n", f"{label}: only the tick is added")
         again = nogg(checkout, "task-done", "SPEC-one")
-        ok(again.returncode == 0 and "verified the pending tick" in again.stdout, f"{label}: an interrupted "
+        ok(again.returncode == 0 and "already ticked in openspec/changes/fix/tasks.md, not yet committed" in again.stdout, f"{label}: an interrupted "
            "close re-verifies the pending tick", again.stdout + again.stderr)
         if hooks:
             untagged = commit(checkout, "feat(fix): finish the work")
@@ -190,7 +190,7 @@ for hooks in (False, True):
             ok(stale.returncode != 0 and "HEAD moved since task-done" in stale.stderr, f"{label}: a stale proof is refused",
                stale.stderr)
             resumed = nogg(checkout, "task-done", "SPEC-two")
-            ok(resumed.returncode == 0 and "verified the pending tick" in resumed.stdout, f"{label}: resume re-verifies")
+            ok(resumed.returncode == 0 and "already ticked in openspec/changes/fix/tasks.md, not yet committed" in resumed.stdout, f"{label}: resume re-verifies")
             ok(commit(checkout, "feat(fix): finish [SPEC-two]").returncode == 0, f"{label}: the resumed tick commits")
         else:
             ok(stale.returncode == 0, f"{label}: the tick commits")

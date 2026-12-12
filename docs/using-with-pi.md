@@ -833,6 +833,16 @@ The per-runtime notes that `AGENTS.md` points here for.
   there is no network or filesystem sandbox at either authority level, by
   decision — the guard extension, the launch flags and the mount fence are the
   only enforcement.
+- **Finishing a mapped Bead.** The write and edit tools stay closed under
+  `openspec/` for a Pi Lead. After `bd close <id>`, run
+  `./scripts/nogg task-done <id>` from the shell: it ticks the one checkbox
+  (through the host broker inside the mount fence), stages it and records it
+  for this checkout. Commit it unchanged with the last work, using the same
+  runtime and identity; the shipped `pre-commit` hook accepts exactly that
+  staged tick and refuses any other plan change. No planning lock, writer
+  variable or other runtime is needed. A restricted Pi Lead commits the same
+  way and ends with the unpushed hand-off. If the hook refuses, follow
+  [the recovery](failure-recovery.md#the-commit-hook-refuses-the-task-done-tick).
 - **Specialists.** Pi delegates in process: the `specialist` tool of
   `.pi/extensions/nogging-specialists.ts` runs a `.claude/agents/<type>.md`
   entry as a bounded child Pi process, and the guard keeps every Pi specialist

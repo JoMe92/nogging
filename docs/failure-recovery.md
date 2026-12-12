@@ -504,6 +504,21 @@ host-side broker predates checkout-aware requests:
   then re-run `task-done <bead-id>`. Alternatively, the tick will be mirrored
   automatically by the sync timer or an unsandboxed sync run once the Bead is closed.
 
+## The commit hook refuses the task-done tick
+
+- **Symptom:** the last commit fails with `task-tick-check: refused: <reason>`
+  followed by `Nogging: only planning or sync commits may modify openspec/.`
+- **Cause:** the staged `openspec/` change is not exactly the checkbox
+  `task-done` recorded for this checkout, Bead and HEAD: another plan file is
+  staged, the row or mode was edited, HEAD moved, the Bead was reopened, or
+  the session broker predates verified ticks.
+- **Recovery:** nothing was committed and the index is untouched. Unstage any
+  other `openspec/` path (`git restore --staged <path>`), then run
+  `./scripts/nogg task-done <bead-id>` again: it re-verifies an unchanged
+  pending tick against the new HEAD. If the plan text itself is wrong, record
+  a discovery and leave the plan to a planning session. Never set
+  `NOGGING_WRITER` or skip the hook.
+
 ## A scheduled loop stopped running
 
 Start with `./scripts/nogg doctor` and `./scripts/nogg loop log <name>`.

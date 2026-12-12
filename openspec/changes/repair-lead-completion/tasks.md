@@ -5,7 +5,7 @@ allocation notes and preserve all current safety and delivery checks.
 
 ## 1. Complete a mapped task
 
-- [ ] TASK-LCF-001 [complex] [security] [~640 loc] Let Pi bundle only its verified task-done checkbox in the final Lead commit.
+- [x] TASK-LCF-001 [complex] [security] [~640 loc] Let Pi bundle only its verified task-done checkbox in the final Lead commit.
   Follow design §1 and the mechanical tick requirement. Reproduce SPEC-rse4 with and without installed project hooks. Reuse the mapped task transform and broker. Bind the exact generated checkbox to the assigned closed Bead, checkout and base. Validate the staged result, preserve unrelated work and support interruption. Align the canonical rules, installed instructions, Pi guidance and shipped hook checks. Verify a final commit without another runtime or privileged writer. Preserve all direct plan edit restrictions.
   Tests: small (exact row and bytes, duplicate or prefix, newline, role, wrong mapping, mode and changed index). Medium (disposable Pi Lead fixture with project hooks on and off, interrupted retry, real final Git commit, old broker, specialist refusal, dirty plan, restricted handoff, standalone and follow-up). Check: scripts/task-done-broker.test.sh, scripts/hooks/pre-commit.test.sh, scripts/hooks/commit-msg.test.sh, scripts/pi-guard.test.sh, scripts/pi-planning-boundary.test.sh, scripts/runtime-guidance-docs.test.sh, scripts/package-manifest.test.sh.
 
