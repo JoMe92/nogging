@@ -145,6 +145,21 @@ expect_refusal 'a link created during mkdir is refused by the post-creation chec
   && pass 'the link planted during creation and its target are left untouched' \
   || fail_ 'the link planted during creation and its target are left untouched'
 
+# --- the same post-check protects a missing cache parent
+xdg="$tmp/xdg-parent-race"
+mkdir -p "$tmp/parent-race-target"
+parent="$xdg/nogging"
+status=0
+rm -f "$tmp/docker.log"
+PATH="$stubs:$PATH" HOME="$tmp/home" TMPDIR="$tmp/build-tmp" XDG_CACHE_HOME="$xdg" \
+  DOCS_SITE_VERSIONS_URL="file://$tmp/versions.json" RACE_MKDIR_PATH="$parent" RACE_LINK_TARGET="$tmp/parent-race-target" \
+  bash "$root/scripts/docs-site-build" >"$tmp/out" 2>&1 || status=$?
+expect_refusal 'a link created as a cache parent is refused by the post-creation check before docker runs' "$parent" 'symbolic link'
+[[ -L $parent && -z $(ls -A "$tmp/parent-race-target") ]] \
+  && pass 'the link planted as a parent and its target are left untouched' \
+  || fail_ 'the link planted as a parent and its target are left untouched'
+
+xdg="$tmp/xdg4"
 run_build "$xdg" "$tmp/versions.json" --serve
 expect_refusal '--serve refuses the same unsafe cache' "$xdg/nogging/docs-site/bundle-$pinned-232" 'symbolic link'
 
