@@ -1466,6 +1466,48 @@ cannot be read safely answers `503` with `project_mismatch`, `state_too_new`, `s
 `state_corrupt`. The code is `server/planner/` (`store.js`, `owner.js`, `drafts.js`),
 `server/routes/planner.js`, `web/planner-client.js` and `web/views/planner.js`.
 
+### The planning chat
+
+A draft's page holds its **planning chat** with Pi. It is read-only by construction, not by
+prompt: the planner can discuss, compare and explain, and it cannot run a command, write a file,
+take the planning lock, touch a ticket or a Bead, or message an agent. It is off until the operator
+sets `console.planner_chat` to `true` ([Configuration](configuration.md)); until then the panel says
+so and every turn is refused with `unavailable`.
+
+- **What answers.** The panel names the models of the `complex` tier's Pi rows, each with its
+  sign-in state, and the effort; the owner picks both, and a turn starts only when Pi proves it runs
+  exactly that model. It never switches model or provider by itself. The Pi quota line comes from
+  the Usage page's own reading, and each answer ends with its tokens, cost (when Pi reports one) and
+  context share.
+- **What it reads.** Three tools only, `project_list`, `project_read` and `project_search`: tracked
+  text of the canonical checkout at its current commit, never the working tree, never `.env`, keys,
+  `.git`, `.beads` or `.nogging/state`. While one runs, the panel shows its name; never its
+  arguments or its result. What a tool returns is quoted as data.
+- **Send, Stop, Retry.** Enter sends, Shift+Enter adds a line, an input method's composition never
+  sends. The answer streams as text; a polite status line says what happens, never token by token.
+  **Stop** cancels the turn and keeps its partial text; closing the tab or losing the network
+  cancels it too. **Retry** sends the same message again as a new turn. A message is at most 15 KiB
+  of UTF-8, so it fits the Console's 16 KiB request limit with its fields; the counter shows the
+  budget. One turn runs per chat and at most two per owner.
+- **Where it runs.** Each turn is one `nogg planner turn` ([Commands](commands.md#planner)): one
+  dedicated Pi child in RPC mode, outside every checkout, with no extensions, skills, prompt
+  templates, context files, MCP or built-in tools and only the selected provider's credential. The
+  Console writes a single-use grant (action `planner.turn`) holding the chat, request, model, effort
+  and the SHA-256 of the message; the message itself travels on the child's standard input, never on
+  a command line or in a grant. The turn's Pi session lives under
+  `.nogging/state/console/planner-pi/<chat>/` (`0700`). Keeping the transcript across reloads and
+  resuming it exactly is the next step of the planner, not this one.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits` |
+| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking"}` | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `503 unavailable` |
+| `POST /api/v1/planner/drafts/<id>/turn/cancel` `{"request"}` | `202 {"cancelled": true}`; `404 no_turn` when no turn of this owner with that request runs |
+
+The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
+`server/planner/chat.js` and `chat-route.js`, `web/planner-chat.js`, `web/views/planner-chat-panel.js`,
+and on the host `scripts/lib/planner_pi.py` with its readers `scripts/lib/planner_pi_readers.ts`.
+
 ## Security
 
 The Console is built for the day it can start agents, so its rules apply from the first

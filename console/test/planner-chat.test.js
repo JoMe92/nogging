@@ -1,9 +1,10 @@
-// The planning chat (console-product-workspace TASK-NCW-008). Small: the event filter and the
-// request checks. Medium: nogg-client's
+// The planning chat (console-product-workspace TASK-NCW-008). Small: the browser's line splitter,
+// turn reducer and byte budget, the event filter and the request checks. Medium: nogg-client's
 // `plannerTurn` and the turn manager against a fake `scripts/nogg` that speaks the turn protocol:
 // the message on stdin and never in argv, split lines, cancel, a closed stream, a child that dies,
-// the hard stop, and the grant written for the message's digest and gone afterwards; and the routes on
-// a real server (owner only, NDJSON stream, cancel, disconnect, limits).
+// the hard stop, and the grant written for the message's digest and gone afterwards; the routes on
+// a real server (owner only, NDJSON stream, cancel, disconnect, limits); and the panel on the fake
+// document (Enter, Shift+Enter and IME, answers as text, Stop and Retry).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -12,6 +13,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLANNER_VERBS, createNoggClient } from '../server/nogg-client.js';
 import { ALLOWED_FIELDS, ChatRefused, MESSAGE_MAX_BYTES, browserEvent, createChatTurns, turnFields } from '../server/planner/chat.js';
+import {
+  MESSAGE_MAX_BYTES as BROWSER_MAX_BYTES, announce, canRetry, createLineSplitter, interrupted, messageBytes, newTurn, quotaText,
+  reduceTurn, requestId,
+} from '../web/planner-chat.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
@@ -25,6 +30,57 @@ const OFFERED = [{ provider: 'zai', model: 'glm-5.3' }];
 const CHAT = '0123456789abcdef0123456789abcdef';
 
 // --- small ---
+
+test('the line splitter keeps U+2028 and split multi-byte characters inside a line', () => {
+  const splitter = createLineSplitter();
+  const bytes = new TextEncoder().encode(`${JSON.stringify({ event: 'delta', text: 'a b ü' })}\n`);
+  const cut = bytes.indexOf(0xc3) + 1; // inside "ü"
+  assert.deepEqual(splitter.feed(bytes.slice(0, cut)), []);
+  assert.deepEqual(splitter.feed(bytes.slice(cut)), [{ event: 'delta', text: 'a b ü' }]);
+  assert.throws(() => createLineSplitter().feed('not json\n'));
+});
+
+test('a turn streams, shows the running tool and ends once', () => {
+  let turn = newTurn('t1', 'hi');
+  assert.equal(turn.status, 'sending');
+  turn = reduceTurn(turn, { event: 'started', model: { provider: 'zai', id: 'glm-5.3', name: 'GLM' }, thinking: 'high' });
+  turn = reduceTurn(turn, { event: 'delta', text: 'Hel' });
+  turn = reduceTurn(turn, { event: 'tool', name: 'project_read', state: 'running' });
+  assert.equal(turn.tool, 'project_read');
+  assert.match(announce(turn), /project_read/);
+  turn = reduceTurn(turn, { event: 'tool', name: 'project_read', state: 'done' });
+  assert.equal(turn.tool, null);
+  turn = reduceTurn(turn, { event: 'delta', text: 'lo' });
+  assert.equal(turn.text, 'Hello');
+  turn = reduceTurn(turn, { event: 'usage', tokens: { total: 9 }, cost: null, context_percent: 2 });
+  turn = reduceTurn(turn, { event: 'done', status: 'completed', text: 'Hello.' });
+  assert.deepEqual([turn.status, turn.text, turn.usage.contextPercent, turn.error], ['completed', 'Hello.', 2, null]);
+  assert.equal(reduceTurn(turn, { event: 'delta', text: 'late' }), turn, 'nothing follows done');
+  assert.equal(canRetry(turn), false);
+});
+
+test('a stopped, failed or broken turn keeps its text and can be retried', () => {
+  let turn = reduceTurn(reduceTurn(newTurn('t1', 'hi'), { event: 'delta', text: 'part' }), { event: 'done', status: 'cancelled' });
+  assert.deepEqual([turn.status, turn.text], ['cancelled', 'part']);
+  assert.ok(canRetry(turn));
+  turn = interrupted(reduceTurn(newTurn('t2', 'hi'), { event: 'delta', text: 'x' }));
+  assert.deepEqual([turn.status, turn.code, turn.text], ['failed', 'interrupted', 'x']);
+  assert.ok(canRetry(turn));
+  const refused = reduceTurn(newTurn('t3', 'hi'), { event: 'done', status: 'refused', code: 'not_allowed', message: 'no' });
+  assert.equal(canRetry(refused), false);
+  assert.equal(reduceTurn(newTurn('t4', 'hi'), { event: 'done', status: 'weird' }).status, 'failed');
+  assert.match(requestId(), /^t[0-9a-f]{24}$/);
+});
+
+test('the byte budget and the Pi quota line', () => {
+  assert.equal(BROWSER_MAX_BYTES, MESSAGE_MAX_BYTES);
+  assert.equal(messageBytes('ü'), 2);
+  const usage = { quota: { harnesses: [{ harness: 'claude', windows: [] },
+    { harness: 'pi', state: 'ok', windows: [{ label: '5 h', state: 'known', used_percent: 41.6 }, { label: 'week', state: 'unknown' }] }] } };
+  assert.equal(quotaText(usage), '5 h 42 % used');
+  assert.equal(quotaText({ quota: { harnesses: [{ harness: 'pi', state: 'not_sampled', windows: [] }] } }), 'not sampled yet');
+  assert.equal(quotaText(null), null);
+});
 
 test('only known events and fields reach the browser', () => {
   assert.equal(browserEvent({ event: 'raw_frame', data: 1 }), null);
@@ -315,6 +371,58 @@ test('routes: an unavailable chat and an oversized body are refused before nogg 
   const big = await call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: { ...TURN, message: 'x'.repeat(17 * 1024) } });
   assert.equal(big.status, 413);
   assert.equal(nogg.turns.length, 0);
+});
+
+// --- the panel on the fake document ---
+
+test('the panel: Enter sends, Shift+Enter and an IME do not, answers are text, Stop and Retry act on the turn', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { mountChat, chatPanel } = await import('../web/views/planner-chat-panel.js');
+  const sends = [];
+  const view = chatPanel({ send: (text) => sends.push(text), stop() {} });
+  const key = (props) => view.message.listeners.keydown.forEach((fn) => fn({ preventDefault() {}, shiftKey: false, isComposing: false, ...props }));
+  view.message.value = 'hello';
+  key({ key: 'Enter', shiftKey: true });
+  key({ key: 'Enter', isComposing: true });
+  assert.deepEqual(sends, []);
+  key({ key: 'Enter' });
+  assert.deepEqual(sends, ['hello']);
+
+  let emit;
+  let release;
+  const calls = [];
+  const api = {
+    chat: async () => ({ ok: true, body: CAPS }),
+    turn: (id, fields, onEvent) => { calls.push(fields); emit = onEvent; return new Promise((r) => { release = r; }); },
+    cancel: async (id, request) => { calls.push({ cancel: request }); return { ok: true }; },
+  };
+  const host = document.createElement('div');
+  const chat = mountChat(host, { api, draftId: CHAT, readUsage: async () => null });
+  await tick();
+  const textarea = find(host, (n) => n.tag === 'textarea');
+  textarea.value = 'Plan alerts';
+  textarea.listeners.keydown.forEach((fn) => fn({ key: 'Enter', preventDefault() {} }));
+  assert.deepEqual(calls[0], { request: calls[0].request, message: 'Plan alerts', provider: 'zai', model: 'glm-5.3', thinking: 'high' });
+  emit({ event: 'started', model: { provider: 'zai', id: 'glm-5.3', name: 'GLM' }, thinking: 'high' });
+  emit({ event: 'tool', name: 'project_read', state: 'running' });
+  emit({ event: 'delta', text: '<img src=x onerror=alert(1)>' });
+  assert.match(textOf(host), /Reading the project: project_read/);
+  assert.equal(findAll(host, (n) => n.tag === 'img').length, 0, 'an answer is text, never markup');
+  assert.match(textOf(host), /<img src=x/);
+  const stop = find(host, (n) => n.tag === 'button' && textOf(n) === 'Stop');
+  assert.equal(stop.disabled, false);
+  stop.listeners.click.forEach((fn) => fn());
+  await tick();
+  assert.deepEqual(calls[1], { cancel: calls[0].request });
+  emit({ event: 'done', status: 'cancelled', text: 'partial' });
+  release({ ok: true });
+  await tick();
+  assert.match(find(host, (n) => n.attrs.role === 'status').textContent, /Stopped/);
+  const retry = find(host, (n) => n.tag === 'button' && textOf(n) === 'Retry');
+  retry.listeners.click.forEach((fn) => fn());
+  assert.equal(calls[2].message, 'Plan alerts');
+  assert.notEqual(calls[2].request, calls[0].request, 'a retry is a new turn');
+  chat.leave();
 });
 
 // --- the contract: schemas/console-api/v1/planner-chat.schema.json ---
