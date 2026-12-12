@@ -14,7 +14,7 @@
 // repositories never answers there.
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
+  closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDir } from '../secret.js';
@@ -130,25 +130,114 @@ export function writeDoc(path, doc) {
 }
 
 /**
- * Write a document that must not exist yet (a lookup file): exclusive create, never a link.
+ * Write a document that must not exist yet (a lookup file, a lock): the whole text goes to a
+ * random temporary name first and is then hard-linked under its name, which fails when the name
+ * is taken. A failed write therefore leaves no file under the name, never a half-written one.
  * Returns false when the name is taken.
  */
-export function createDoc(path, doc) {
+export function createDoc(path, doc, { write = writeSync } = {}) {
   const text = JSON.stringify({ v: STATE_VERSION, ...doc });
-  let fd;
+  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  // eslint-disable-next-line no-bitwise
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    // eslint-disable-next-line no-bitwise
-    fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  } catch (error) {
-    if (error.code === 'EEXIST') return false;
-    throw error;
-  }
-  try {
-    writeSync(fd, text);
+    try {
+      write(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    try {
+      linkSync(temporary, path);
+    } catch (error) {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    }
+    return true;
   } finally {
-    closeSync(fd);
+    try { unlinkSync(temporary); } catch { /* already gone */ }
   }
-  return true;
+}
+
+export const LOCK_WAIT_MS = 2_000;
+export const LOCK_STALE_MS = 30_000;
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/**
+ * Run `fn` while holding the lock file `lock` (design Decision 4). The lock is a whole document
+ * (createDoc) naming its process. A lock whose process is gone, or older than `staleMs`, is stale;
+ * its takeover is claimed in one atomic step, the exclusive create of `<lock>.taking` that only one
+ * process can make, and the claimant removes the lock only when it is still the very file judged
+ * stale.
+ * The wait is bounded by `waitMs` and yields to the event loop between tries; past it the call
+ * rejects with PlannerUnavailable code `busy`. `fn` may be async.
+ * @template T
+ * @param {string} lock
+ * @param {() => T | Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export async function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
+  const until = Date.now() + waitMs;
+  const nonce = randomBytes(16).toString('hex');
+  for (;;) {
+    if (createDoc(lock, { pid: process.pid, at: new Date().toISOString(), nonce })) break;
+    const judged = lockIdentity(lock);
+    if (judged) {
+      const { held } = judged;
+      const age = Date.now() - judged.mtimeMs;
+      const stale = age > staleMs || (held && Number.isInteger(held.pid) && !processAlive(held.pid));
+      if (stale && takeOver(lock, judged, { staleMs })) continue;
+    }
+    if (Date.now() >= until) throw new PlannerUnavailable('busy', 'the planner state is being changed elsewhere; try again');
+    await pause(5 + Math.floor(Math.random() * 15));
+  }
+  try {
+    return await fn();
+  } finally {
+    // Removed only while it is still ours: after a takeover the lock belongs to someone else.
+    const now = lockIdentity(lock);
+    if (now?.held?.nonce === nonce) removeDoc(lock);
+  }
+}
+
+/** What identifies one lock file: its inode, its mtime and its content (with its nonce); null when gone. */
+export function lockIdentity(lock) {
+  let stat;
+  try { stat = lstatSync(lock); } catch { return null; }
+  let held = null;
+  try { held = readDoc(lock); } catch { /* unreadable: judged by inode and mtime alone */ }
+  return { ino: stat.ino, mtimeMs: stat.mtimeMs, held };
+}
+
+const sameLock = (a, b) => Boolean(a && b) && a.ino === b.ino && a.mtimeMs === b.mtimeMs
+  && (a.held?.nonce ?? null) === (b.held?.nonce ?? null);
+
+/**
+ * Remove the stale lock `judged` (lockIdentity) when this process wins the claim; true when it did.
+ * The lock is removed only when its inode, mtime and nonce are all still the ones judged stale, so a
+ * newer lock that reuses the inode is never removed.
+ */
+export function takeOver(lock, judged, { staleMs = LOCK_STALE_MS } = {}) {
+  const taking = `${lock}.taking`;
+  if (!createDoc(taking, { pid: process.pid, at: new Date().toISOString() })) {
+    // A claimant that died halfway leaves its claim behind; an old one is cleared.
+    try { if (Date.now() - lstatSync(taking).mtimeMs > staleMs) removeDoc(taking); } catch { /* gone */ }
+    return false;
+  }
+  try {
+    return sameLock(lockIdentity(lock), judged) && removeDoc(lock);
+  } finally {
+    removeDoc(taking);
+  }
 }
 
 /** Remove a file; true when this call removed it (of two racing removals only one wins). */

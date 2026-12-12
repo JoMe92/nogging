@@ -240,7 +240,7 @@ test('the turn manager writes one grant per turn, runs one turn per chat and let
   assert.equal(turns.running, 0);
 });
 
-test('an owner runs at most two turns at once', () => {
+test('an owner runs at most two turns at once', async () => {
   const nogg = { plannerTurn: () => ({ cancel() {}, stop() {} }) };
   const state = mkdtempSync(join(tmpdir(), 'nogg-planner-chat-'));
   dirs.push(state);
@@ -301,8 +301,8 @@ async function chatServer(nogg, extraDeps = () => ({})) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const state = openPlannerState({ stateDir, root });
   const owners = createOwners(state);
-  const mine = owners.enrol('Laptop');
-  const theirs = owners.enrol('Other');
+  const mine = await owners.enrol('Laptop');
+  const theirs = await owners.enrol('Other');
   const drafts = createDrafts(state);
   const draft = drafts.create(mine.owner, { title: 'Idea' });
   const foreign = drafts.create(theirs.owner, { title: 'Not yours' });
