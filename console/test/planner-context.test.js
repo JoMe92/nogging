@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  DICT_WINDOW, LIMITS, Unsupported, checkName, cleanText, contentText, extract, pdfText, stripJpeg, stripPng,
+  LIMITS, Unsupported, checkName, cleanText, contentText, extract, pdfText, stripJpeg, stripPng,
 } from '../server/planner/extract.js';
 import {
   ATTACHMENTS_HEAD, LIMITS as LIMITS_CTX, UPLOAD_TTL_MS, createContext,
@@ -166,9 +166,11 @@ test('a PDF of thousands of streams costs time in its size, not its size times i
   pdfText(doc);
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
   assert.ok(ms < 2000, `took ${ms} ms`);
-  // A dictionary is read from the window before its stream, not from the start of the file.
-  const far = Buffer.from(`%PDF-1.4\n1 0 obj << /Subtype /Image >>${' '.repeat(DICT_WINDOW)}stream\nBT (seen) Tj ET\nendstream\n`, 'latin1');
-  assert.equal(pdfText(far).text, 'seen');
+  // A long dictionary is still read whole; one before an earlier stream is not this stream's.
+  const long = (name) => `<< /Subtype /${name} /Pad (${'x'.repeat(64 * 1024)}) >>`;
+  const doc2 = Buffer.from(`%PDF-1.4\n1 0 obj ${long('Image')} stream\nBT (image) Tj ET\nendstream endobj\n`
+    + `2 0 obj << /Length 9 >> stream\nBT (seen) Tj ET\nendstream endobj\n3 0 obj ${long('Form')} stream\nBT (form) Tj ET\nendstream\n`, 'latin1');
+  assert.equal(pdfText(doc2).text, 'seen\n\nform');
 });
 
 // ---- small: isolation -------------------------------------------------------------------------

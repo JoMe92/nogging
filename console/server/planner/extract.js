@@ -250,9 +250,6 @@ export function contentText(source) {
   return out.split('\n').map((line) => line.replace(/[^\t\x20-\x7e\xa0-\xff]/g, '').trim()).filter(Boolean).join('\n');
 }
 
-/** How far before a stream its dictionary is looked for. */
-export const DICT_WINDOW = 2048;
-
 /** The inert text of a PDF: no action, script, form, embedded file or encryption; never rendered. */
 export function pdfText(bytes) {
   const raw = bytes.toString('latin1');
@@ -261,6 +258,7 @@ export function pdfText(bytes) {
   let inflated = 0;
   let streams = 0;
   let kept = 0;
+  let after = 0; // where the previous stream ended: a dictionary lies between it and the next stream
   const texts = [];
   const pattern = /stream\r?\n/g;
   let found;
@@ -270,11 +268,13 @@ export function pdfText(bytes) {
     const start = found.index + found[0].length;
     const end = raw.indexOf('endstream', start);
     if (end < 0) break;
-    // The stream's dictionary: looked for in a fixed window before it, never the whole file, so
-    // the cost stays linear in the file however many streams it has.
-    const window = raw.slice(Math.max(0, found.index - DICT_WINDOW), found.index);
-    const dict = window.slice(Math.max(0, window.lastIndexOf('obj')));
+    // The stream's dictionary lies after the previous stream ended: looking only there finds it
+    // whatever its length, and reads no byte twice, so the cost stays linear in the file however
+    // many streams it has.
+    const between = raw.slice(after, found.index);
+    const dict = between.slice(Math.max(0, between.lastIndexOf('obj')));
     pattern.lastIndex = end + 9;
+    after = end + 9;
     if (/\/Subtype\s*\/Image/.test(dict)) continue;
     let body = bytes.subarray(start, end);
     if (/\/FlateDecode/.test(dict)) {
