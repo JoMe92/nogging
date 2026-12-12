@@ -3,7 +3,9 @@
 #
 # 1. small (Node): .pi/extensions/nogging-context.ts primes Beads at start, after
 #    compaction and after a reload, appends path rules, bounds `bd prime` and is
-#    inert where it must be (scripts/pi-context.test.mjs, fake pi and stub bd).
+#    inert where it must be, and carries the task brief of a supervised session
+#    (TASK-AWC-003) once per start, resume and compaction
+#    (scripts/pi-context.test.mjs, fake pi and stub bd).
 # 2. small: every SKILL.md the installer ships under .agents/skills carries the
 #    frontmatter Pi needs to load it (name pattern, description), and the check
 #    fails on a throwaway invalid SKILL.md.
