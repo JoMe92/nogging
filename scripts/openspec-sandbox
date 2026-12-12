@@ -62,7 +62,10 @@ def handle_task_done_request(bridge, request, repository):
         bridge.ROOT = requested
         with contextlib.redirect_stdout(output):
             bridge.task_done(request['bead_id'])
-        return {'ok': True, 'output': output.getvalue()}
+        # `tick_proof` tells the requester that a ticked checkbox was also staged
+        # and recorded for the commit hook; an older broker never sends it.
+        return {'ok': True, 'output': output.getvalue(),
+                'tick_proof': getattr(bridge, 'TASK_TICK_PROOF_VERSION', None)}
     except Exception as exc:
         return {'ok': False, 'error': str(exc)}
     finally:
@@ -221,7 +224,7 @@ def supervise(argv):
 if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['--contract']:
-            print(json.dumps({'version': 1, 'features': ['readonly-mounts', 'closed-task-broker', 'checkout-task-broker', 'rebase-broker']}))
+            print(json.dumps({'version': 1, 'features': ['readonly-mounts', 'closed-task-broker', 'checkout-task-broker', 'verified-task-tick', 'rebase-broker']}))
             sys.exit(0)
         if sys.argv[1:2] == ['--enter']:
             enter(json.loads(sys.argv[2]), sys.argv[4:])
