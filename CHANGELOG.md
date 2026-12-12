@@ -23,6 +23,26 @@ and GitHub Releases for that history.
   than 1.4.0, are refused before any side effect; a resumed session that opens another session
   is stopped before input. (SPEC-3u1z)
 
+### Changed
+
+- A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
+  extension takes it once and acknowledges it, so `session kickoff`, `send` and `nudge --message`
+  report `delivered (started)` or `delivered (queued)` and never type into Pi's pane on that path.
+  Kickoff first waits until Pi writes its readiness marker. A message Pi never takes is withdrawn
+  and reported `unverified`; one it took without acknowledging is never sent again, even across a
+  crash. Without the marker (an older payload), the pane path runs as before and says
+  `unverified`. See `docs/using-with-pi.md` *Delivery*. (SPEC-i1l2)
+- A restricted Pi Lead no longer pushes: the Pi guard now denies what Claude's restricted profile
+  denies (`git push`, `gh`, remote Git and Dolt sync, `git config`, `chmod -R`, `curl`, `wget`) and
+  MCP tools, keyed by the authority the launch exports, and a supervised session without one is
+  treated as restricted. A supervised Pi no longer loads personal extensions or packages: it starts
+  with `--no-extensions` and only Nogging's guard, lifecycle and context extensions from a hashed
+  launch snapshot, the enabled `pi_extensions` and, on herdr, herdr's Pi integration. Restricted and
+  read-only sessions get `--no-mcp` (read-only and restricted loop runs also only the read tools),
+  a trusted one keeps MCP, a flag Pi cannot honour refuses the launch, and `session capabilities`
+  and the launch notice follow the authority and state that Pi runs without OS isolation, by
+  decision. (SPEC-6dy1)
+
 ## [3.10.1] - 2026-12-12
 
 ### Changed

@@ -90,7 +90,8 @@ for key in ("session_launch_profile", "session_launch_prompt", "agent_routing"):
 cfg.update(session_stop_grace_seconds=0, session_delivery_timeout_seconds=2)
 json.dump(cfg, open(sys.argv[1], "w"), indent=2)
 PY
-printf 'provider = "zai"\nmodel = "glm-test"\n' >"$work/zai.pi.toml"
+# Marked trusted, so the cold launch has the authority the --full-access resume gets.
+printf 'provider = "zai"\nmodel = "glm-test"\nauthority = "trusted"\n' >"$work/zai.pi.toml"
 git init -q "$root"
 sessions="$root/.nogging/state/sessions"
 
@@ -215,7 +216,8 @@ def authority(a):
     for item in a:
         if skip: skip = False; continue
         if item in ("--session-id", "--session-dir", "--append-system-prompt"): skip = True; continue
-        out.append(item)
+        # Each launch loads Nogging's extensions from its own per-session snapshot.
+        out.append(__import__("re").sub(r"/sf-[^/]*\.pi-extensions/", "/<snapshot>/", item))
     return out
 # The same authority, extensions, provider and model as the cold launch; a prompt is appended.
 assert authority(argv) == authority(cold), (authority(argv), authority(cold))
@@ -241,10 +243,13 @@ fi
 
 # --- a resumed session that opens another ID is stopped -----------------------------------
 sleep 300 & sleeper=$!
+# No inbox reader runs here, so the marker's heartbeat is left unrefreshed: the
+# inbox ignores it and input takes the pane path, while the session identity is
+# still read from it.
 write_marker() {   # <session id> <session file>
   mkdir -p "$sessions/$name.pi-inbox"; chmod 700 "$sessions/$name.pi-inbox"
   python3 - "$sessions/$name.pi-inbox/ready.json" "$sleeper" "$1" "$2" <<'PY'
-import datetime, json, os, sys
+import datetime, json, os, sys, time
 path, pid, sid, file = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
 when = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=2)).isoformat()
@@ -252,6 +257,7 @@ with open(path, "w") as f:
     json.dump({"protocol": 1, "pid": pid, "start_time": start, "pi_session_id": sid,
                "session_file": file, "written_at": when}, f)
 os.chmod(path, 0o600)
+os.utime(path, (time.time() - 60, time.time() - 60))
 PY
 }
 other=$(python3 -c 'import uuid; print(uuid.uuid4())')
