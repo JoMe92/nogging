@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Staged paths without rename pairing (a rename out of openspec/ names both
-# sides) and without quoting (an unusual name still starts with openspec/).
-# A newline inside a name can only add a line, so the check fails closed.
-staged=$(git -c core.quotePath=false diff --cached --name-only --no-renames -z | tr '\0' '\n')
-grep -qE '^openspec(/|$)' <<<"$staged" || exit 0
+
+# Keep staged names as NUL-delimited records. Quoting or line splitting can
+# hide a name whose bytes include non-ASCII, quotes or newlines.
+has_openspec=false
+tickable_openspec=true
+while IFS= read -r -d '' path; do
+  if [[ "$path" =~ ^[Oo][Pp][Ee][Nn][Ss][Pp][Ee][Cc](/|$) ]]; then
+    has_openspec=true
+    if [[ "$path" != openspec/* ]]; then
+      tickable_openspec=false
+    fi
+  fi
+done < <(git -c core.quotePath=false diff --cached --name-only --no-renames -z)
+[[ "$has_openspec" == true ]] || exit 0
 
 top=$(git rev-parse --show-toplevel)
 nogg="$top/scripts/nogg"
@@ -17,11 +26,13 @@ if [[ "$writer" == planning || "$writer" == sync ]]; then
     exit 0
   fi
 fi
+
 # The one exception for an execution commit: the checkbox `nogg task-done`
 # generated, staged and recorded for this checkout. `task-tick-check` rechecks
 # the staged result against HEAD, the recorded tick and the tracker, and
 # refuses every other OpenSpec delta (repair-lead-completion).
-if [[ -x "$nogg" ]] && NOGGING_ROOT="$top" "$nogg" task-tick-check; then
+if [[ "$tickable_openspec" == true && -x "$nogg" ]] \
+  && NOGGING_ROOT="$top" "$nogg" task-tick-check; then
   exit 0
 fi
 echo "Nogging: only planning or sync commits may modify openspec/." >&2
