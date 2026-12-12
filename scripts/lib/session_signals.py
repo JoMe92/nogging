@@ -372,6 +372,29 @@ def current_signal(records: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+SIGNAL_SOURCE = "session-signal"
+
+
+def latest_explicit(records: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest explicit `blocked`/`done` in append order, whatever turns followed it.
+
+    Unlike `current_signal`, which the guard and `watch` use, a later turn does not
+    hide it: a turn is no answer to a blocker. Only `session signal` writes one, so a
+    lifecycle excerpt or an inbox acknowledgement that says "done" never counts. `seq`
+    counts the earlier signals with the same timestamp, so two in one second stay two
+    occurrences in the order they were appended."""
+    latest, seq = None, 0
+    for record in records:
+        if record.get("event") not in SIGNALS or record.get("source") != SIGNAL_SOURCE:
+            continue
+        stamp = record.get("timestamp")
+        seq = seq + 1 if latest is not None and latest.get("timestamp") == stamp else 0
+        latest = record
+    if latest is None:
+        return None
+    return {"kind": latest["event"], "reason": latest.get("excerpt"), "at": latest.get("timestamp"), "seq": seq}
+
+
 GUARDED_AGENTS = ("claude", "codex", "pi")
 GAP_TEXT = {
     "dirty": "uncommitted changes",

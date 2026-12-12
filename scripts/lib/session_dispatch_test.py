@@ -319,6 +319,87 @@ class Blocked(unittest.TestCase):
         self.assertEqual(Pass().settled(lead(state="working", bead_status="blocked")), [])
 
 
+START = "2026-10-30T09:00:00+00:00"
+
+
+def explicit(kind="blocked", offset=0, reason="rebase refused", seq=0):
+    return {"kind": kind, "reason": reason, "at": d.iso(T0 + timedelta(seconds=offset)), "seq": seq}
+
+
+class ExplicitBlocker(unittest.TestCase):
+    """retain-explicit-blockers Decisions 1 and 2: the latest explicit signal, whatever followed it."""
+
+    def setUp(self):
+        self.p = Pass({"max_nudges": 0})
+        self.p.run(lead(started_at=START, explicit=None))   # the rule is in force before any signal
+
+    def test_a_turn_after_the_signal_does_not_hide_it(self):
+        fact = lead(state="working", started_at=START, explicit=explicit())
+        self.assertEqual(self.p.run(fact, advance=30), [], "a fresh signal waits out the settle")
+        action = self.p.run(fact, advance=31)[0]
+        self.assertEqual((kinds([action]), action["item"]["origin"], action["item"]["reason"], action["legacy"]),
+                         (["blocked"], "signal", "rebase refused", False))
+        self.assertEqual(keys(self.p.run(fact, advance=600)), keys([action]), "one identity across passes")
+
+    def test_its_identity_ignores_the_head_and_follows_the_occurrence(self):
+        fact = lead(started_at=START, explicit=explicit(), signal=explicit())
+        first = self.p.settled(fact)
+        moved = self.p.run({**fact, "head": "b" * 40}, advance=61)
+        self.assertEqual(keys(moved), keys(first))
+        again = self.p.run({**fact, "explicit": explicit(seq=1)}, advance=61)
+        relaunched = self.p.run({**fact, "started_at": "2026-10-30T10:00:00+00:00"}, advance=61)
+        self.assertEqual(len({*keys(first), *keys(again), *keys(relaunched)}), 3)
+
+    def test_a_settled_idle_blocker_is_the_only_report(self):
+        fact = lead(gaps=["dirty"], started_at=START, explicit=explicit(), checks=checks("failing", failed=["t"]))
+        self.assertEqual(kinds(self.p.settled(fact)), ["blocked"])
+
+    def test_a_working_blocker_keeps_the_stall_control(self):
+        fact = lead(state="working", started_at=START, explicit=explicit(), silent_seconds=1000)
+        actions = self.p.run(fact, advance=120)
+        self.assertEqual(sorted(kinds(actions)), ["blocked", "nudge"])
+
+    def test_a_later_done_ends_it_and_ci_and_conflicts_go_on(self):
+        done = explicit("done", 30, "PR #7 open")
+        ci = self.p.settled(lead(started_at=START, explicit=done, checks=checks("failing", failed=["unit"])))
+        self.assertEqual(kinds(ci), ["nudge"])
+        conflict = self.p.run(lead(started_at=START, explicit=done, checks=checks(mergeable="CONFLICTING")), advance=61)
+        self.assertEqual(kinds(conflict), ["conflict"])
+
+    def test_a_planner_signal_is_not_a_lead_blocker(self):
+        fact = lead(role="planning", kicked_off=True, started_at=START, explicit=explicit())
+        self.assertNotIn("blocked", kinds(self.p.settled(fact)))
+
+    def test_a_signal_before_the_rule_ran_is_legacy_unless_the_old_rule_reports_it(self):
+        p = Pass()
+        old = explicit(offset=-600)
+        p.now += timedelta(seconds=1)
+        after_turn = p.run(lead(state="working", started_at=START, explicit=old))
+        self.assertEqual([a["legacy"] for a in after_turn], [True], "cleared history must not replay")
+        idle = p.settled(lead(started_at=START, explicit=old, signal=old))
+        self.assertEqual([a["legacy"] for a in idle], [False], "what the old rule reported it still reports")
+        self.assertEqual(p.memory["explicit_since"], d.iso(T0 + timedelta(seconds=1)))
+
+    def test_a_legacy_blocker_does_not_silence_the_other_controls(self):
+        p = Pass({"max_nudges": 2})
+        p.now += timedelta(seconds=1)
+        actions = p.settled(lead(gaps=["dirty"], started_at=START, explicit=explicit(offset=-600)))
+        self.assertEqual(kinds(actions), ["blocked", "nudge"])
+
+    def test_a_stopped_session_is_never_sent_anything(self):
+        fact = lead(gaps=["dirty"], stopped=True, explicit=None)
+        self.assertEqual(Pass().settled(fact), [])
+        self.assertEqual(kinds(Pass().settled({**fact, "stopped": False})), ["nudge"])
+
+    def test_its_evidence_names_the_occurrence_and_the_instance(self):
+        fact = lead(started_at=START, explicit=explicit())
+        evidence = d.explicit_evidence(fact)
+        self.assertEqual((evidence["kind"], evidence["key"], evidence["instance"], evidence["stopped"]),
+                         ("blocked", keys(self.p.settled(fact))[0], START, False))
+        self.assertTrue(d.explicit_evidence({**fact, "state": "gone"})["stopped"])
+        self.assertIsNone(d.explicit_evidence(lead(explicit=None)))
+
+
 class NeedsInput(unittest.TestCase):
     def test_a_prompt_is_never_answered_and_reported_after_120_seconds(self):
         p = Pass()
