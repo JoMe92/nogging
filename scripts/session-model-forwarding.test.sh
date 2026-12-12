@@ -25,6 +25,8 @@ nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Nor the host's usage observations: a busy quota must not deny a fixture launch.
+export XDG_CACHE_HOME="$work/xdg-cache"
 
 mkdir -p "$work/bin"
 cat >"$work/bin/bd" <<'STUB'
@@ -336,6 +338,8 @@ for flag in --continue "--session-id 00000000-0000-4000-8000-000000000001" "--re
   refuse "Pi: an unhonourable flag refuses: $flag" --agent pi $flag
 done
 refuse "--authority for Codex" --agent codex --authority trusted
+# A supervised session never loads the editable worktree guard.
+NOGG_SESSION_NAME=sf-lead-pi refuse "Pi: a supervised call without --pi-snapshot" --agent pi
 
 if [[ $fail -ne 0 ]]; then echo "session model forwarding checks failed" >&2; exit 1; fi
 echo "all session model forwarding checks passed"

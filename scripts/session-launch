@@ -473,8 +473,12 @@ $(cat "$prompt")"
     export NOGG_SESSION_AUTHORITY="$authority"
     if [ "$read_only" -eq 1 ]; then export NOGG_SESSION_READ_ONLY=1; else unset NOGG_SESSION_READ_ONLY; fi
     # Nogging's own extensions come from the launch snapshot `nogg session
-    # launch` wrote (Decision 13); a direct call without one uses the working
-    # directory's copy as before.
+    # launch` wrote (Decision 13). A supervised session never falls back to the
+    # editable worktree copy; only a direct, unsupervised call uses it.
+    if [ -z "$pi_snapshot" ] && [ -n "${NOGG_SESSION_NAME:-}" ]; then
+      echo "session-launch: a supervised Pi session needs --pi-snapshot; launch refused (run Nogging update)" >&2
+      exit 2
+    fi
     ext_dir="${pi_snapshot:-$(pwd)/.pi/extensions}"
     guard="$ext_dir/nogging-guard.ts"
     if [ ! -f "$guard" ]; then
