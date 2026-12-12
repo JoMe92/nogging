@@ -28,9 +28,11 @@ ANSWER_BYTES = 4096
 OPTION_LIMIT = 4
 OPTION_CHARS = 160
 SUPPORTED_AGENTS = ("claude", "codex", "pi")
-# A Claude permission prompt or an MCP elicitation is a dialog: text typed into it would be
-# key injection, so such a question is shown read-only.
-DIALOG_QUESTIONS = frozenset({"permission_prompt", "elicitation_dialog", "elicitation_url_dialog"})
+# A `needs_input` is a dialog of the runtime (a permission prompt, an elicitation, a question tool):
+# text typed into it would be key injection, and the verified send holds while a session awaits
+# input. Only a `blocked` signal, after which the Lead waits at its prompt, takes a typed answer;
+# a dialog is shown read-only and answered at the terminal.
+ANSWERABLE_KINDS = frozenset({"blocked"})
 CLEARS = {"blocked": frozenset({"turn_start", "session_end"}),
           "needs_input": frozenset({"turn_start", "turn_end", "turn_error", "session_end"})}
 KINDS = ("option", "free")
@@ -142,7 +144,7 @@ def question_view(rec: dict[str, Any], events: list[dict[str, Any]], *, live: bo
         reason = "unsupported_agent"
     elif question is None:
         reason = "no_question"
-    elif question["notification"] in DIALOG_QUESTIONS:
+    elif question["kind"] not in ANSWERABLE_KINDS:
         reason = "dialog_question"
     return {"session": name, "instance": instance_of(rec), "role": role, "agent": agent, "bead": bead,
             "task": task, "question": question, "answerable": reason is None, "reason": reason}

@@ -50,14 +50,18 @@ class CurrentQuestion(unittest.TestCase):
 
     def test_needs_input_is_cleared_by_its_turn_end(self):
         events = [ev("needs_input", "2026-12-12T10:05:00+00:00", "Proceed?")]
-        self.assertTrue(view(events=events)["answerable"])
+        self.assertEqual(view(events=events)["question"]["kind"], "needs_input")
         self.assertIsNone(view(events=events + [ev("turn_end", "2026-12-12T10:05:30+00:00")])["question"])
 
     def test_a_dialog_is_read_only(self):
-        events = [ev("needs_input", "2026-12-12T10:05:00+00:00", "Allow Bash?", "permission_prompt")]
-        v = view(events=events)
-        self.assertFalse(v["answerable"])
-        self.assertEqual(v["reason"], "dialog_question")
+        for notification in ("permission_prompt", "agent_needs_input", None):
+            events = [ev("needs_input", "2026-12-12T10:05:00+00:00", "Allow Bash?", notification)]
+            v = view(events=events)
+            self.assertFalse(v["answerable"])
+            self.assertEqual(v["reason"], "dialog_question")
+            with self.assertRaises(cd.Refused) as caught:
+                cd.check_target(v, fields(v))
+            self.assertEqual(caught.exception.code, "not_eligible")
 
     def test_role_restrictions(self):
         for role in ("planning", "orchestrator", "specialist:architect", "loop"):
