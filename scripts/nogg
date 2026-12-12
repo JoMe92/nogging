@@ -2639,13 +2639,13 @@ def bead_checks_place(bead_id, holders):
         if allocation.get("bead_id") == bead_id:
             branch = allocation.get("branch") if isinstance(allocation.get("branch"), str) else None
             if Path(allocation["path"]).is_dir():
-                return allocation["path"], branch, f"implementation worktree {allocation['path']}"
+                return allocation["path"], branch, "the Bead's implementation worktree"
     except (OSError, ValueError, KeyError, TypeError):
         pass
     for rec in holders:
         workdir = rec.get("working_dir")
         if workdir and Path(workdir).is_dir() and Path(workdir).resolve() != ORCHESTRATOR_HOME.resolve():
-            return workdir, None, f"the checkout of session {rec.get('name')} ({workdir})"
+            return workdir, None, f"the checkout of session {rec.get('name')}"
     return None, branch, "no worktree of the Bead exists"
 
 def bead_checks_state(bead_id, holders, bound):
@@ -2735,17 +2735,23 @@ def bead_checks_tokens(bead_id):
             "output": sum(row["work"]["tokens"]["output_tokens"] for row in rows)}, None
 
 def bead_checks_view(bead_id, issue, runs, sessions, *, pr=None, decision=None, tokens=(None, "not read"),
-                     bound=None):
-    """The check view of one Bead from facts already read; every Git call bounded."""
+                     deadline=None):
+    """The check view of one Bead from facts already read; every Git call bounded, by `deadline`
+    (a time.monotonic() value) too when one is given. Past it the state is not read at all."""
     module, state_module = bead_checks_module(), testing_state_module()
     holders = bead_checks_holders(bead_id, sessions)
-    checkout, branch, current, source = bead_checks_state(bead_id, holders,
-                                                          state_module.STATE_BOUND_SECONDS if bound is None else bound)
+    left = lambda limit: limit if deadline is None else max(0.0, min(limit, deadline - time.monotonic()))
+    if left(state_module.STATE_BOUND_SECONDS) > 0:
+        checkout, branch, current, source = bead_checks_state(bead_id, holders, left(state_module.STATE_BOUND_SECONDS))
+    else:
+        checkout, branch, current, source = None, None, state_module.UNKNOWN, "not read within this answer's time budget"
     change, task_text = bead_checks_task(issue, ROOT)
     def differ(then, now):
-        return state_module.changed_paths(checkout or ROOT, then, now)
+        bound = left(5.0)
+        return state_module.changed_paths(checkout or ROOT, then, now, bound) if bound > 0 else None
     return module.build(module.Facts(
-        bead_id, runs=runs, current=current, current_source=source, differ=differ, task_text=task_text,
+        bead_id, runs=runs, current=current, current_source=source, checkout=checkout, differ=differ,
+        task_text=task_text,
         issue=issue, tokens=tokens[0], tokens_note=tokens[1],
         handoff=bead_checks_handoff(module, checkout, branch, current, holders, source, pr),
         decision=decision or module.Decision(change=change)))
@@ -6644,8 +6650,41 @@ def console_ticket_results(now_fn):
     cache = console_pr_cache(results, now_fn, host)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
-            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host))
+            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host,
+            checks=console_ticket_checks()))
     return build
+CONSOLE_CHECKS_BUDGET = 6   # seconds for every Bead's worktree state of one ticket read
+def console_ticket_checks():
+    """The `checks` of each result entry (agent-work-context Decision 7): `nogg bead checks`'s view
+    from the ticket's own Beads records, its verdict and the PR entry already read. The run and
+    session records and the acceptance report are read once; the token store is not read, and
+    every worktree state shares one deadline, so the ticket stays inside the Console's limit."""
+    try:
+        module = bead_checks_module()
+    except ImportError:
+        return None
+    deadline = time.monotonic() + CONSOLE_CHECKS_BUDGET
+    shared = {}
+    def facts():
+        if not shared:
+            try:
+                shared["runs"] = testing_modules()[1].read_records(TEST_STATE)
+            except (OSError, ValueError):
+                shared["runs"] = []
+            shared["sessions"] = [(str(path), rec) for path, rec in session_records(orchestrator_sessions_dir())]
+        return shared
+    acceptance = {}
+    def checks(item, pr):
+        known = item.get("decision") or {}
+        change = known.get("change")
+        if change not in acceptance:
+            acceptance[change] = bead_checks_acceptance(change)
+        report, signed = acceptance[change]
+        decision = module.Decision(change=change, ticket=known.get("ticket"), verdict=known.get("verdict"),
+                                   verdict_at=known.get("at"), report=report, signed=signed)
+        return bead_checks_view(item["bead_id"], item.get("record"), facts()["runs"], facts()["sessions"], pr=pr,
+                                decision=decision, tokens=(None, "not read for the ticket page"), deadline=deadline)
+    return checks
 def console_evidence_add(args):
     """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets
     Decision 9): the operator, or the Lead whose own record ancestry proves holds that Bead. The

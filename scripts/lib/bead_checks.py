@@ -66,6 +66,7 @@ class Facts:
     runs: list = field(default_factory=list)        # validated `nogg test` records, oldest first
     current: Any = UNKNOWN                           # the Bead's worktree state, or "unknown"
     current_source: str = "no worktree recorded"
+    checkout: str | None = None                      # the checkout's path, for the terminal only
     differ: Callable[[Any, Any], list | None] = lambda then, now: None
     task_text: str | None = None                     # the task line with its continuation lines
     issue: dict | None = None                        # the `bd show` record: only its claim time is read
@@ -192,9 +193,9 @@ def technical(facts: Facts, fields: dict[str, str]) -> dict:
 def _current_view(facts: Facts) -> dict:
     state = facts.current
     if not isinstance(state, dict):
-        return {"source": facts.current_source, "head": None, "paths_changed": None}
+        return {"source": facts.current_source, "checkout": facts.checkout, "head": None, "paths_changed": None}
     paths = state.get("paths")
-    return {"source": facts.current_source, "head": state.get("head"),
+    return {"source": facts.current_source, "checkout": facts.checkout, "head": state.get("head"),
             "paths_changed": len(paths) if isinstance(paths, dict) else None}
 
 
@@ -310,7 +311,8 @@ def render_text(view: dict) -> str:
            "Technical (only a nogg test run proves a stage):"]
     head = f"head {current['head'][:12]}" if current["head"] else "state unknown"
     changed = f", {current['paths_changed']} path(s) differ from the head" if current["paths_changed"] else ""
-    out.append(f"  current worktree: {current['source']}, {head}{changed}")
+    where = f" ({current['checkout']})" if current["checkout"] else ""
+    out.append(f"  current worktree: {current['source']}{where}, {head}{changed}")
     for stage in tech["stages"]:
         mark = "" if stage["required"] else " (not required locally)"
         out.append(f"  {stage['stage']:<8} {stage['status']:<8} {stage['reason']}{mark}")
