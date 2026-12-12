@@ -213,12 +213,25 @@ pre_tool_use_count=$(node -e "
 ")
 check "exactly one PreToolUse entry after a second run" [ "$pre_tool_use_count" = "1" ]
 
+# How many hooks of <event> in the JSON file <file> run a command containing <text>.
+hook_count() { # <file> <event> <text>
+  node -e "
+    const s = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
+    let n = 0;
+    for (const e of (s.hooks && s.hooks[process.argv[2]]) || []) for (const h of (e.hooks||[])) if ((h.command||'').includes(process.argv[3])) n++;
+    process.stdout.write(String(n));
+  " "$@"
+}
 sess_kept=$(node -e "
   const s = require('$merged/.claude/settings.json');
   const ss = (s.hooks && s.hooks.SessionStart) || [];
   process.stdout.write(String(ss.length));
 ")
-check "existing SessionStart hook preserved" [ "$sess_kept" = "1" ]
+check "existing SessionStart hook preserved, brief hook added beside it" [ "$sess_kept" = "2" ]
+check "the bd prime SessionStart hook is kept exactly once" \
+  [ "$(hook_count "$merged/.claude/settings.json" SessionStart 'bd prime --hook-json')" = "1" ]
+check "the Claude brief hook is added exactly once" \
+  [ "$(hook_count "$merged/.claude/settings.json" SessionStart 'bead context --hook claude')" = "1" ]
 check "unrelated setting preserved" node -e "process.exit(require('$merged/.claude/settings.json').model === 'sonnet' ? 0 : 1)"
 
 check "gitignore keeps original line" grep -qx 'node_modules/' "$merged/.gitignore"
@@ -244,10 +257,10 @@ cat > "$codexrepo/.codex/hooks.json" <<'JSON'
 }
 JSON
 printf '[features]\nhooks = true\n' > "$codexrepo/.codex/config.toml"
-hooks_before=$(md5sum < "$codexrepo/.codex/hooks.json")
 toml_before=$(md5sum < "$codexrepo/.codex/config.toml")
 
 ( cd "$codexrepo" && node "$cli" init --no-beads --no-systemd >/dev/null )
+hooks_before=$(md5sum < "$codexrepo/.codex/hooks.json")
 ( cd "$codexrepo" && node "$cli" init --no-beads --no-systemd >/dev/null )
 
 bd_entries=$(node -e "
@@ -258,7 +271,12 @@ bd_entries=$(node -e "
   process.stdout.write(String(n));
 ")
 check "mergeCodex keeps the bd SessionStart entry exactly once" [ "$bd_entries" = "1" ]
-check "mergeCodex does not rewrite a valid .codex/hooks.json" \
+check "mergeCodex keeps the bd entry first and its matcher as written" \
+  node -e "const e = require('$codexrepo/.codex/hooks.json').hooks.SessionStart[0];
+    process.exit(e.matcher === 'startup|resume|clear' && e.hooks[0].command === 'bd codex-hook SessionStart' ? 0 : 1)"
+check "mergeCodex adds the Codex brief hook exactly once" \
+  [ "$(hook_count "$codexrepo/.codex/hooks.json" SessionStart 'bead context --hook codex')" = "1" ]
+check "mergeCodex does not rewrite .codex/hooks.json a second time" \
   [ "$hooks_before" = "$(md5sum < "$codexrepo/.codex/hooks.json")" ]
 check "mergeCodex never touches .codex/config.toml" \
   [ "$toml_before" = "$(md5sum < "$codexrepo/.codex/config.toml")" ]
@@ -466,6 +484,22 @@ PY
     check "packed install succeeds"                 [ "$rc" -eq 0 ]
     check "packed install keeps user hooks and skills" \
       user_content_kept "user-first nogging-guard user-last nogging-observability"
+    # SPEC-f8nu: the Bead brief reaches a packed install's Claude Code and Codex sessions,
+    # through this repository's own SessionStart entries, which bead-context-hooks.test.sh runs.
+    brief_entries_installed() { # <expected count of each brief hook>
+      python3 - "$packrepo" "$root" "$1" <<'PY'
+import json, pathlib, sys
+target, source, want = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), int(sys.argv[3])
+for rel, runtime in ((".claude/settings.json", "claude"), (".codex/hooks.json", "codex")):
+    marker = f"bead context --hook {runtime}"
+    own = [e for e in json.loads((source / rel).read_text())["hooks"]["SessionStart"]
+           if any(marker in h["command"] for h in e["hooks"])]
+    got = [e for e in json.loads((target / rel).read_text())["hooks"].get("SessionStart", [])
+           if any(marker in h.get("command", "") for h in e.get("hooks", []))]
+    assert len(own) == 1 and got == own * want, (rel, got)
+PY
+    }
+    check "packed install wires the Claude and Codex brief hooks once each" brief_entries_installed 1
 
     # --- configurable agent routing in the packed install (TASK-RTG-006) ----
     # Design Decision 11: init scaffolds `agent_routing_file` and writes no routing file,
@@ -818,6 +852,7 @@ PY
     check "packed update with no changes leaves the manifest identical" [ "$manifest_before" = "$(cat "$manifest")" ]
     check "packed update with no changes writes no .nogging-new" \
       [ -z "$(find "$packrepo" -name '*.nogging-new' -not -path '*/.git/*' | head -1)" ]
+    check "packed update keeps the brief hooks at one each" brief_entries_installed 1
 
     # A "next release": same package with changed upstream content.
     pkg2="$pack/package-next"; cp -r "$pkg" "$pkg2"
@@ -883,6 +918,7 @@ PY
     check "packed remove exits 0" [ "$rc" -eq 0 ]
     check "remove deletes the installed manifest" test ! -e "$manifest"
     check "remove keeps user hooks and skills" user_content_kept "user-first user-last"
+    check "remove takes the brief hooks away" brief_entries_installed 0
     check "remove deletes the installed nogging skills" test ! -e "$packrepo/.agents/skills/nogging-plan/SKILL.md"
     # remove deletes files, as for every verbatim tree; empty directories may remain.
     check "remove deletes the Pi extension home" \
