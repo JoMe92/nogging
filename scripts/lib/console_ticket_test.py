@@ -570,6 +570,41 @@ class ReleaseTicket(unittest.TestCase):
         _, rec = self.refused("plan_changed", lambda: release_facts(confirmed=NEWER))
         self.assertEqual(rec.calls, [])
 
+    def test_a_tick_after_the_dialog_was_read_is_still_refused(self):
+        """TASK-WDT-002: a progress-only commit gets no pass. The release is at PLAN, the dialog
+        showed NEWER (a tick), and one more tick moved develop on: nothing is recorded, noted or
+        launched, and the refusal names the current commit for the new confirmation."""
+        ticked = "c" * 40
+        released = {**LINKED, "metadata": {"nogg_release": {"at": "2026-12-10T08:00:00Z", "plan_commit": PLAN, "by": "console"}}}
+        for confirmed in (NEWER, NEWER[:12], PLAN):
+            with self.subTest(confirmed=confirmed[:7]):
+                error, rec = self.refused("plan_changed", lambda confirmed=confirmed: release_facts(
+                    bead=released, confirmed=confirmed, plan_commit=lambda change: ticked))
+                self.assertEqual(rec.calls, [], "no record, note, launch or kickoff")
+                self.assertEqual(error.extra, {"change": "board-filters", "plan_commit": ticked})
+                self.assertIn("a task tick is enough", error.message)
+                self.assertIn("nothing was released or started", error.message)
+        # The release decides from the commit alone: it reads no comparison of the plan trees.
+        self.assertFalse({"comparison", "plan_compare"} & set(ct.ReleaseFacts.__dataclass_fields__))
+
+    def test_confirming_a_progress_only_commit_records_that_exact_commit(self):
+        rec = ReleaseRecorder()
+        released = {**LINKED, "metadata": {"nogg_release": {"at": "2026-12-10T08:00:00Z", "plan_commit": PLAN, "by": "console"}}}
+        data = ct.release_ticket(lambda: release_facts(beads=1, bead=released, confirmed=NEWER,
+                                                       plan_commit=lambda change: NEWER), rec.effects())
+        self.assertEqual(rec.of("record"), [("record", {"at": "2026-12-11T09:30:00Z", "plan_commit": NEWER, "by": "console"})])
+        self.assertIn(f"released again for a changed plan at commit {NEWER[:12]}", rec.of("note")[0][1])
+        self.assertEqual((data["plan_commit"], data["release"]["plan_commit"]), (NEWER, NEWER))
+
+    def test_a_denied_launch_after_a_progress_only_confirmation_starts_nobody(self):
+        rec = ReleaseRecorder(answers={"SPEC-e001": (ct.USAGE_DENIED_EXIT, "usage gate: denied")})
+        released = {**LINKED, "metadata": {"nogg_release": {"at": "2026-12-10T08:00:00Z", "plan_commit": PLAN, "by": "console"}}}
+        data = ct.release_ticket(lambda: release_facts(beads=1, bead=released, confirmed=NEWER,
+                                                       plan_commit=lambda change: NEWER), rec.effects())
+        self.assertEqual((data["outcome"], data["launched"]), ("nothing_to_start", []))
+        self.assertEqual([entry["reason"] for entry in data["skipped"]], ["usage_denied"])
+        self.assertEqual(rec.of("kickoff"), [])
+
     def test_a_changed_plan_is_recorded_again(self):
         rec = ReleaseRecorder()
         earlier = {**LINKED, "metadata": '{"nogg_release": "{\\"plan_commit\\": \\"%s\\"}"}' % NEWER}
