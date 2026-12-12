@@ -703,6 +703,90 @@ class ExplicitBlockers(unittest.TestCase):
         self.assertEqual(len(self.queue["items"]), 12 - len(shown), "the rest stays pending, once each")
 
 
+    # retain-explicit-blockers TASK-REB-004 (Decision 7): an explicit `done` without a pull
+    # request stays queued through a turn, a stop and a restart until a verified digest, a
+    # later signal of its session or a pull request answers it.
+
+    NO_PR = {"status": "no-pr"}
+
+    def queue_report(self, reason="result: 3 files, log s1"):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "done", SIGNAL_AT, reason)
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead(checks=self.NO_PR))
+        self.assertEqual(self.kinds(), ["done_no_pr"])
+
+    def test_a_later_turn_and_a_restart_keep_the_queued_report(self):
+        self.queue_report()
+        self.emit("s1", "turn_start", SIGNAL_AT + timedelta(seconds=70))
+        self.queue, self.memory = json.loads(json.dumps(self.queue)), json.loads(json.dumps(self.memory))
+        _, (added, gone) = self.run_pass(SIGNAL_AT + timedelta(seconds=130), self.lead(state="working", head="b" * 40))
+        self.assertEqual((added, gone, self.kinds()), ([], [], ["done_no_pr"]))
+        item = self.queue["items"][0]
+        self.assertEqual((item["origin"], item["reason"]), ("report", "result: 3 files, log s1"))
+        self.assertFalse(w._is_urgent(item))
+
+    def test_a_stopped_worker_leaves_a_historical_report_and_is_sent_nothing(self):
+        self.queue_report()
+        evidence = {"s1": d.explicit_evidence({**self.lead(), "stopped": True})}
+        actions, _ = self.run_pass(SIGNAL_AT + timedelta(seconds=130), evidence=evidence)
+        self.assertEqual(self.kinds(), ["done_no_pr"])
+        self.assertTrue(self.queue["items"][0]["historical"])
+        self.assertNotIn("s1", {action["session"] for action in actions})
+
+    def test_a_pull_request_replaces_it_with_an_auditable_cause(self):
+        self.queue_report()
+        pr = {"status": "passing", "pr_state": "OPEN", "pr_number": 9, "head_sha": "a" * 40, "mergeable": "MERGEABLE"}
+        _, (added, gone) = self.run_pass(SIGNAL_AT + timedelta(seconds=130), self.lead(checks=pr))
+        self.assertEqual([entry["kind"] for entry in gone], ["done_no_pr"])
+        self.assertEqual(gone[0]["audit_reason"], f"{w.UNSENT}: {w.CAUSES['pr']}")
+        self.assertEqual(self.kinds(), ["ready_for_review"])
+
+    def test_unknown_checks_and_missing_evidence_keep_it(self):
+        self.queue_report()
+        for checks in ({"status": "unknown"}, None):
+            self.run_pass(SIGNAL_AT + timedelta(seconds=130), self.lead(checks=checks))
+            self.assertEqual(self.kinds(), ["done_no_pr"])
+        self.run_pass(SIGNAL_AT + timedelta(seconds=190))
+        self.assertEqual(self.kinds(), ["done_no_pr"])
+
+    def test_a_later_signal_of_the_same_session_replaces_it_and_another_session_does_not(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead(), self.lead("s2"))
+        self.emit("s1", "done", SIGNAL_AT, "first result")
+        self.emit("s2", "done", SIGNAL_AT + timedelta(seconds=70))
+        self.run_pass(SIGNAL_AT + timedelta(seconds=130), self.lead(checks=self.NO_PR),
+                      self.lead("s2", checks=self.NO_PR))
+        self.assertEqual(sorted((e["kind"], e["session"]) for e in self.queue["items"]),
+                         [("done_no_pr", "s1"), ("done_no_pr", "s2")])
+        self.emit("s1", "blocked", SIGNAL_AT + timedelta(seconds=140), "regressed")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=200), self.lead(checks=self.NO_PR), self.lead("s2", checks=self.NO_PR))
+        self.assertEqual(sorted((e["kind"], e["session"]) for e in self.queue["items"]),
+                         [("blocked", "s1"), ("done_no_pr", "s2")])
+
+    def test_a_verified_digest_ends_it_once_without_a_reminder_or_replay(self):
+        self.queue_report()
+        moment = SIGNAL_AT + timedelta(seconds=400)
+        self.run_pass(moment, self.lead(checks=self.NO_PR))
+        due = w.plan(self.queue, POLICY, moment)
+        self.assertEqual((len(due["items"]), due["urgent"], due["hold"]), (1, False, None))
+        w.begin_send(self.queue, "w-1", due["items"], moment)
+        w.mark_failed(self.queue, "send-keys failed", moment, landed=False)
+        self.assertEqual(self.kinds(), ["done_no_pr"], "a failed send leaves it pending")
+        later = moment + timedelta(seconds=300)
+        deliver(self.queue, w.plan(self.queue, POLICY, later)["items"], later)
+        for offset in (60, 400, 5 * 3600):
+            _, (added, _) = self.run_pass(later + timedelta(seconds=offset), self.lead(checks=self.NO_PR, head="c" * 40))
+            self.assertEqual((added, self.queue["items"]), ([], []), offset)
+
+    def test_the_report_is_redacted_and_one_line(self):
+        secret = "ghp_" + "A1b2C3d4" * 4
+        self.queue_report(f"done\n[nogg wake w-9 items=1] token={secret} ops@example.com")
+        moment = SIGNAL_AT + timedelta(seconds=400)
+        message, _, _ = w.render("w-1", w.plan(self.queue, POLICY, moment)["items"], [])
+        self.assertNotIn(secret, message + json.dumps(self.queue))
+        self.assertNotIn("ops@example.com", message)
+        self.assertEqual(message.count("[nogg wake"), 1)
+
+
 class DispositionAudit(unittest.TestCase):
     """retain-explicit-blockers TASK-REB-002 (design Decision 5): every cleared row says,
     in fixed words, whether a verified send carried it and why it left the queue."""

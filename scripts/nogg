@@ -14521,7 +14521,7 @@ def _retained_evidence(queue, records, facts):
     targets = {fact["session"] for fact in facts}
     by_name = {rec.get("name"): rec for rec in records}
     names = {row["session"] for row in [*queue.get("items", []), *queue.get("delivered", {}).values()]
-             if row.get("origin") == "signal"} - targets
+             if row.get("origin") in ("signal", "report")} - targets
     evidence = {}
     for name in sorted(names):
         rec = by_name.get(name) or {}
@@ -14580,7 +14580,9 @@ def _item_audit_reason(row, outcome):
     digest and the inbox already carry redacted."""
     if outcome == "cleared":
         return row.get("audit_reason") or "removed before verified delivery: its condition is no longer reported"
-    return "queued from an explicit signal" if row.get("origin") == "signal" else "queued from observed state"
+    origin = row.get("origin")
+    return ("queued from an explicit signal" if origin == "signal" else
+            "queued from an explicit final report" if origin == "report" else "queued from observed state")
 def _audit_item(row, outcome, moment):
     """An item that appeared or cleared. A pause summarizes from these rows."""
     _append_dispatch_audit({"time": dispatch_module().iso(moment), "session": row.get("session"), "action": "item",
