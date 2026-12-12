@@ -19,6 +19,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/test-env.sh
 source "$here/lib/test-env.sh"
+# The pure selection, state and trust decisions (source-only; an installed consumer skips).
+if [[ -f "$here/lib/orchestrator_selection_test.py" ]]; then
+  python3 "$here/lib/orchestrator_selection_test.py"
+fi
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)

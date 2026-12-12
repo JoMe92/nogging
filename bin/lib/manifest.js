@@ -71,6 +71,7 @@ module.exports = {
     'scripts/lib/session_signals.py',
     'scripts/lib/session_hooks.py',
     'scripts/lib/session_dispatch.py',
+    'scripts/lib/orchestrator_selection.py',
     'scripts/lib/session_pause.py',
     'scripts/lib/session_wake.py',
     'scripts/lib/session_warm.py',
