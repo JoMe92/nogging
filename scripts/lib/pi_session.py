@@ -396,3 +396,65 @@ def marker_identity(marker: Any, record: Mapping[str, Any], *, alive: Callable[[
     if file and isinstance(recorded, str) and recorded and _real(file) != _real(recorded):
         return "mismatch", f"session file {file} instead of {recorded}"
     return "match", file
+
+
+# --- forks and clones it reports -----------------------------------------------------
+
+MAX_FORK_DEPTH = 32
+
+
+def _named_id(path: str) -> str | None:
+    """The session ID a `*_<uuid>.jsonl` file name carries, or None."""
+    name = os.path.basename(path)
+    if not name.endswith(".jsonl") or "_" not in name:
+        return None
+    try:
+        return validate_session_id(name[:-len(".jsonl")].rsplit("_", 1)[1])
+    except PiSessionError:
+        return None
+
+
+def reported_forks(marker: Any, record: Mapping[str, Any], base: str | os.PathLike[str],
+                   known: Iterable[str] = ()) -> list[tuple[str, str]]:
+    """The forks and clones (`/fork`, `/clone`) of the session file `base` that
+    the record's own readiness marker reports, as `[(session_id, file)]`, the
+    one nearest `base` first; `[]` when it reports none or proves nothing.
+
+    The marker counts when it was written at or after the session's last launch.
+    Its process need not still run: a fork stays this session's work after the
+    process ended. The reported file, and every file between it and `base`,
+    must be a regular `*_<id>.jsonl` file beside `base` whose header carries
+    that ID and the record's working directory and names the next file towards
+    `base` as its `parentSession`. The chain ends at `base` or at a file in
+    `known` (one followed before). A `/new` session names no parent and is not
+    followed. Nothing here reads past a header line."""
+    if not isinstance(marker, dict):
+        return []
+    written, launched = _instant(marker.get("written_at")), _instant(record.get("started_at"))
+    if not written or (launched and written.replace(microsecond=0) < launched):
+        return []
+    workdir, file = record.get("working_dir"), marker.get("session_file")
+    if not isinstance(workdir, str) or not workdir or not isinstance(file, str) or not file:
+        return []
+    base = _real(str(base))
+    ends = {base} | {_real(path) for path in known if isinstance(path, str) and path}
+    expected = marker.get("pi_session_id")
+    chain: list[tuple[str, str]] = []
+    while _real(file) not in ends:
+        session_id = _named_id(file)
+        if (session_id is None or (expected is not None and session_id != expected)
+                or len(chain) >= MAX_FORK_DEPTH or not os.path.isabs(file)
+                or _real(os.path.dirname(file)) != os.path.dirname(base)
+                or any(_real(file) == _real(seen) for _, seen in chain)):
+            return []
+        try:
+            header = read_header(file)
+        except PiSessionError:
+            return []
+        cwd, parent = header.get("cwd"), header.get("parentSession")
+        if (header.get("id") != session_id or not isinstance(cwd, str) or not cwd
+                or _real(cwd) != _real(workdir) or not isinstance(parent, str) or not parent):
+            return []
+        chain.append((session_id, file))
+        file, expected = parent, None
+    return list(reversed(chain))
