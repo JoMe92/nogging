@@ -11,6 +11,15 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `nogg bead context <id>` prints a Bead's task brief for any runtime, read-only: the Bead and
+  its holding session, the mapped task line, the design Decisions and requirements it cites as
+  excerpts with path and line range, the non-goals, the dependencies and whether their commits
+  are on `develop`, discoveries, the hard rules and matching `.claude/rules/` files, the newest
+  progress and hand-off, the newest `nogg test` runs and the next step, each section naming its
+  source. It is capped at 16 KiB (`--section <name> --full` reloads a cut section), `--json`
+  carries `schema_version: 1`, and it says "no task mapping", "the plan changed after this Bead
+  was created" and "Beads unreachable" (exit 3, the OpenSpec sections still printed). See
+  `docs/work-context.md`. (SPEC-kkkc)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
@@ -22,6 +31,16 @@ and GitHub Releases for that history.
   message. A missing, empty, duplicate, foreign or concurrently owned session, and a Pi older
   than 1.4.0, are refused before any side effect; a resumed session that opens another session
   is stopped before input. (SPEC-3u1z)
+- A trusted Pi session can read web pages: the opt-in `.pi/nogging/extensions/web-fetch/`
+  extension registers `web_fetch {url, max_chars?}` only when the session is trusted, writable
+  and not a loop. It fetches `http`/`https` on ports 80, 443, 8080 and 8443 only, never follows a
+  redirect from `https` to `http`, refuses loopback, private, link-local, CGNAT,
+  unique-local, multicast, unspecified and cloud-metadata addresses on every hop (at most five
+  redirects), connects to the address it checked, stops at 20 s or 2 MiB, reduces HTML to text
+  without `hidden` elements,
+  refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
+  without control, bidi or zero-width characters, between untrusted-content markers that carry a
+  random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
 
 ### Changed
 
