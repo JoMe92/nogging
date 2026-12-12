@@ -124,7 +124,7 @@ files, as for the dashboard; see Security.
 ## Navigation
 
 The shell has six parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Features**
-(`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/roadmap`, `#/graph`, `#/graph/<id>`),
+(`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
 `#/cockpit/delivery`, `discoveries`, `usage` and `release`) and **Settings** (`#/settings/…`). Every
 address that worked before still works. A detail page keeps its parent selected: a ticket keeps
@@ -673,6 +673,46 @@ Bead of a change is written, and no person is stored in the plan.
 The page asks every 60 seconds while it is open; the Console reads `nogg api roadmap` at most
 once every 60 seconds, from one refresher, only while a browser looked within the last 5 minutes.
 Repository text is shown as text like every other string.
+
+## Queue
+
+The Queue (`#/queue`, the landing page of Queue and Roadmap) shows what really starts next. It reads
+the `queue` section of `nogg api roadmap`, from the same refresher as the Roadmap, every 60 seconds
+while it is open. On top one **Next step** sentence names the next eligible change and, when an item
+ahead of it cannot start, why: "Next: beta (step 1), because alpha comes earlier but waits on gamma:
+SPEC-xxx (TASK-ID) waits on SPEC-yyy (TASK-ID)". Every open change is in one of four groups:
+
+| Group | Meaning |
+| --- | --- |
+| Running | A live Lead holds a Bead of the change. A Lead whose state cannot be read still counts. |
+| Eligible to start | Released, adopted, on `develop`, no unfinished dependency, no conflict with running work, a ready task. |
+| Waiting | The first check it fails, as **Why** and **Next**: held ticket, not adopted, plan not on `develop`, a dependency, a conflict, no ready task. |
+| Not released | No released ticket, or the plan changed since its release. |
+
+Eligible work is ordered by its adopted step, then the owner's queue position, then priority P0 to
+P4, then the oldest release, then the change name. A waiting item never holds back an independent
+peer, and a full Lead capacity is a launch constraint in the sentence, not a reorder.
+
+**Adopting a revision.** The roadmap's order is intent until the owner adopts it. The revision panel
+lists what adopting the roadmap's latest version changes ("epsilon: step 1 becomes step 2"), and
+**Adopt roadmap version N** asks for confirmation first. Until a revision is adopted nothing is
+eligible; a change that opens later waits as "not in the adopted roadmap revision" until the next
+adoption.
+
+**Ordering eligible work.** Only an eligible change moves, and only among the eligible peers of its
+adopted step: drag its handle (⠿) onto a peer (upper half before it, lower half after it), use its
+**Move** menu, which is the path on a phone, or press Alt+ArrowUp, Alt+ArrowDown or Alt+Home on the
+focused item. A blocked move is explained and never sent. An allowed one is shown applied while it
+runs and the queue is read again when it ends. The panel **What nogg would select now** is a
+read-only preview of that order against the free Lead slots; nothing starts from this page.
+
+The writes are the named action `ticket.queue`, which runs `nogg ticket queue --grant <id>` (the
+operator runs `nogg ticket queue --adopt <V> --version <Q>` or `--move <change> --top|--before
+<peer>|--after <peer> --version <Q>`). nogg decides again under the roadmap write lock, from a fresh
+read, and refuses a stale queue version (`queue_changed`), a changed roadmap (`plan_changed`), work
+that is not eligible (`not_eligible`) and a peer in another step (`different_step`) without writing.
+The queue lives on the roadmap's plan record under its own key `nogg_queue` with its own version: the
+Board's rank stays cosmetic and is never read or written by the queue, and no person is stored.
 
 ## Graph
 

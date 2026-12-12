@@ -114,7 +114,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §6–7 and the workspace-delivery requirement with the same title. Add bounded current-task guidance with a preview and verified receipt. Scope changes fork a draft. A separate stop action shows dirty state and preserves the worktree. Require confirmation and refuse unknown ownership. A stopped task returns through ordinary eligibility checks. Never expose a general terminal.
   Tests: small (target classification, scope changes, permissions and explicit stop). Medium (stale recipient, dirty tree, interrupted response and return to Planner). Check: scripts/console-intervention.test.sh, console/test/session.test.js.
 
-- [ ] TASK-NCW-026 [complex] [~780 loc] Explain the real execution queue and let owners order eligible work.
+- [x] TASK-NCW-026 [complex] [~780 loc] Explain the real execution queue and let owners order eligible work.
   Follow design §6–7 and the workspace-delivery requirement with the same title. Show running, eligible, waiting and unreleased groups with one next-step explanation. Preview and confirm an adopted roadmap revision. Persist queue priority separately from cosmetic rank. Provide drag and keyboard moves, optimistic version checks, blocked paths and a read-only selection preview.
   Tests: small (stable sorting, ties, dependencies, conflicts, adopted step and rank independence). Medium (stale reorder, mobile alternatives, changed roadmap and cold restart). Check: scripts/console-queue.test.sh, console/test/workspace-queue.test.js.
 

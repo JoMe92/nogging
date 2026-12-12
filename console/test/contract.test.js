@@ -34,7 +34,7 @@ test('Only two command words are started', async () => {
   const { COMMAND_WORDS, TICKET_VERBS } = await import('../server/nogg-client.js');
   assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket']);
   // Each console-board-actions task adds its own verbs; `link` is never among them.
-  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap']);
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue']);
   assert.ok(!TICKET_VERBS.includes('link'));
   // `roadmap` is a ticket verb only, never a command word of its own (`nogg roadmap conflict` stays a terminal act).
   assert.ok(!COMMAND_WORDS.includes('roadmap'));

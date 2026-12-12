@@ -5,6 +5,7 @@
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/login, #login=<code>   login
 //   #/board         board           #/roadmap       roadmap
+//   #/queue         queue (the landing page of Queue and Roadmap)
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
 // parseRoute() is pure, so the routing table is tested without a browser. SECTIONS and sectionOf()
@@ -22,7 +23,7 @@ import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigati
 export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'home' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
-  { id: 'queue', view: 'roadmap', label: 'Queue and Roadmap', href: '#/roadmap', group: 'work' },
+  { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
   { id: 'delivery', view: 'cockpit', label: 'Delivery and usage', href: '#/cockpit/delivery', group: 'more' },
   { id: 'settings', view: 'settings', label: 'Settings', href: '#/settings', group: 'more' },
@@ -40,7 +41,7 @@ export const BOTTOM_BAR = Object.freeze([
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  board: 'features', ticket: 'features', roadmap: 'queue', graph: 'queue',
+  board: 'features', ticket: 'features', queue: 'queue', roadmap: 'queue', graph: 'queue',
   agents: 'agents', session: 'agents', settings: 'settings',
 });
 
@@ -122,6 +123,7 @@ export function parseRoute(hash) {
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/board') return { view: 'board', params: {} };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
+  if (path === '/queue') return { view: 'queue', params: {} };
   if (path === '/design') return { view: 'design', params: {} };
   if (path === '/graph') return { view: 'graph', params: {} };
   const ticket = /^\/ticket\/(.+)$/.exec(path);
