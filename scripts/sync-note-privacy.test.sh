@@ -14,6 +14,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/test-env.sh
 source "$here/lib/test-env.sh"
 source "$here/lib/test-fixture-config.sh"
+# shellcheck source=scripts/lib/public-tree-gate.sh
+source "$here/lib/public-tree-gate.sh"
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)
@@ -288,14 +290,14 @@ no_raw "medium: no raw fallback reaches the output without the scanner" "$work/o
 if grep -qvxE 'list|show' "$BD_CALLS"; then bad "medium: sync wrote to Beads"; sort -u "$BD_CALLS"
 else ok "medium: sync only reads Beads, so the original note is unchanged"; fi
 
-# The generated log passes the public-tree gate itself, which does flag the
-# same note unfiltered.
+# The generated log passes the public-tree gate's own helper, which does flag
+# the same note unfiltered.
 printf '%s\n' "$note" >"$work/raw-note.md"
-if bash "$here/public-tree.test.sh" "$work/raw-note.md" >"$work/gate-raw" 2>&1; then
-  bad "medium: the public-tree gate does not flag the unfiltered note"; cat "$work/gate-raw"
-elif bash "$here/public-tree.test.sh" "$log" >"$work/gate" 2>&1; then
+if [[ -z "$(public_tree_private_paths "$work/raw-note.md")" ]]; then
+  bad "medium: the public-tree gate does not flag the unfiltered note"
+elif gate="$(public_tree_private_paths "$log")" && [[ -z "$gate" ]]; then
   ok "medium: the generated log passes the public-tree gate, which flags the unfiltered note"
-else bad "medium: the generated log fails the public-tree gate"; cat "$work/gate"; fi
+else bad "medium: the generated log fails the public-tree gate"; printf '%s\n' "$gate"; fi
 unset NOGGING_ROOT BD_FIXTURE
 
 exit "$fail"
