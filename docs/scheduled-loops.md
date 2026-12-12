@@ -175,7 +175,10 @@ note about the missing timer in that setup, because it cannot see your scheduler
 With `multi_machine` set to `true`, every enabled loop must name its `host`. A
 tick on another host neither evaluates that loop nor records anything for it,
 and approvals are per host, so a loop runs only where it is assigned and
-approved.
+approved. `nogg loop add` without `--host` is refused before anything is written. If a
+hostless enabled loop is already stored (it was added before `multi_machine` was turned
+on), `nogg loop remove <name>` removes just that loop and its approval; add it again with
+`--host`.
 
 ## Command reference
 
