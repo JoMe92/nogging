@@ -30,7 +30,7 @@ class SerializedDataIsRefused(unittest.TestCase):
         self.refused("progress", "42", "parses as JSON")
 
     def test_a_bracketed_structure_that_is_not_json_is_refused(self):
-        self.refused("discovery", "{'found': 'the stub knows one Bead only, which is too few'}", "bracketed structure")
+        self.refused("discovery", "{'found': 'the stub knows one Bead only, which is too few'}", "bracketed or markup structure")
 
     def test_key_value_lines_are_refused(self):
         self.refused("discovery", "status: blocked\nreason: the stub knows one Bead only\nnext: add one",
@@ -40,6 +40,21 @@ class SerializedDataIsRefused(unittest.TestCase):
         self.refused("progress", "step=2\nnext=renderer", "key: value")
         self.refused("progress", "found=stub evidence=test next=renderer", "3 of its 3 words")
         self.refused("discovery", "---\nfound: the stub knows one Bead only\n...", "lines")
+
+    def test_its_own_prefix_does_not_make_serialized_data_prose(self):
+        self.refused("discovery", 'Discovery: {"found": "the stub", "evidence": "test.sh"}', "parses as JSON")
+        self.refused("progress", 'progress: {"step": 2, "next": "renderer"}', "parses as JSON")
+        self.refused("progress", 'progress: ["parser", "renderer"]', "parses as JSON")
+
+    def test_fenced_markup_and_labelled_blocks_are_refused(self):
+        fenced = '```json\n{\n  "found": "the stub knows one Bead only and nothing else",\n  "next": "add one"\n}\n```'
+        self.refused("discovery", fenced, "parses as JSON")
+        self.refused("discovery", "<discovery><found>the stub knows one Bead only</found></discovery>", "markup")
+        self.refused("discovery", "status: blocked; reason: the stub; next: add a second fixture", "3 of its 3")
+        self.refused("discovery", "Found: the stub knows one Bead only here\nEvidence: the test that loads it fails\n"
+                     "Follow_up: add a second fixture to the stub", "key/value block")
+        self.refused("discovery", '"found": "the stub knows one Bead only here"\n"next": "add a second fixture to it"',
+                     "2 of its 2")
 
     def test_prose_passes_even_with_a_label_or_an_assignment(self):
         self.assertEqual(bw.check_text("discovery", PROSE), PROSE)
@@ -59,6 +74,9 @@ class SerializedDataIsRefused(unittest.TestCase):
                          "parser done; next is the renderer")
         paragraph = bw.check_text("discovery", "Discovery (non-blocking): " + PROSE)
         self.assertEqual(paragraph, PROSE)
+        # Only a `Discovery:` label of its own is removed, never the words before a colon.
+        text = "Discovery in the parser module: CRLF is dropped before the stub reads the fixture."
+        self.assertEqual(bw.check_text("discovery", text), text)
         self.assertEqual(bw.note_text("progress", "parser done"), "progress: parser done")
         self.assertEqual(bw.note_text("discovery", PROSE), "Discovery: " + PROSE)
         self.assertEqual(bw.note_text("discovery", PROSE, blocking=True), "Discovery (blocking): " + PROSE)
@@ -89,7 +107,7 @@ class SizeAndLengthLimits(unittest.TestCase):
         for text in ("", "   \n ", "progress:   "):
             with self.assertRaises(bw.Refused):
                 bw.check_text("progress", text)
-        for text in ("parser\x00done", "parser\x1b[31mdone"):
+        for text in ("parser\x00done", "parser\x1b[31mdone", "parser\x9bdone", "parser \u202edone"):
             with self.assertRaises(bw.Refused) as caught:
                 bw.check_text("progress", text)
             self.assertIn("control character", str(caught.exception))
@@ -148,6 +166,16 @@ class DirectoryRule(unittest.TestCase):
                     bw.check_directory(cwd, places)
                 self.assertIn("outside the Bead's worktree and the main checkout", str(caught.exception))
                 self.assertIn(worktree, str(caught.exception))
+            # A checkout nested in the main checkout is another checkout, unless it is the Bead's own.
+            nested = os.path.join(main, ".nogging", "state", "checkouts", "SPEC-b")
+            os.makedirs(nested)
+            with self.assertRaises(bw.Refused) as caught:
+                bw.check_directory(nested, places, checkout=nested)
+            self.assertIn(f"in the checkout {nested}", str(caught.exception))
+            self.assertIsNone(bw.check_directory(nested, [("worktree", nested), ("main checkout", main)],
+                                                 checkout=nested))
+            self.assertIsNone(bw.check_directory(os.path.join(worktree, "scripts"), places, checkout=worktree))
+            self.assertIsNone(bw.check_directory(main, places, checkout=main))
             # A sibling whose name only starts like the main checkout is not inside it.
             with self.assertRaises(bw.Refused):
                 bw.check_directory(worktree, [("main checkout", main)])

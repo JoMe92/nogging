@@ -627,8 +627,9 @@ const BUILTIN_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", 
 // checks the caller's session, role, Bead, directory and prose itself, so they are
 // no way around this guard. The brief never writes: every session may read it, a
 // read-only one too. The writes stay closed to a read-only session, a specialist
-// (it reports to its Lead), a planner and a loop. Only the extensions the launcher
-// lists load in a supervised session, so no other extension holds these names.
+// (it reports to its Lead), a planner and a loop. The tools are admitted by name: a
+// supervised launch loads only Nogging's snapshot, the operator's `pi_extensions` and
+// herdr's integration, and any of those could run commands while it loads anyway.
 const BEADS_WRITE_TOOLS = new Set(["bead_progress", "bead_discovery"]);
 
 export function beadsToolRefusal(toolName: string, env: Env = process.env): string | undefined {
@@ -637,7 +638,7 @@ export function beadsToolRefusal(toolName: string, env: Env = process.env): stri
 		return `Nogging read-only session refuses the ${toolName} tool; allowed instead: read the brief with bead_context, and report what you found in your reply`;
 	}
 	const role = env.NOGG_SESSION_ROLE ?? "";
-	if (env.NOGG_SPECIALIST_OF || role.startsWith("specialist:")) {
+	if (env.NOGG_SPECIALIST_OF || role === "specialist" || role.startsWith("specialist:")) {
 		return `Nogging specialist role refuses the ${toolName} tool: a specialist reports to its Lead; allowed instead: put the progress or the discovery in your result`;
 	}
 	if (role === "planning" || role === "loop") {

@@ -2625,28 +2625,51 @@ def bead_write_places(bead_id, records):
             places.append(("worktree", workdir))
     return places + [("main checkout", str(ORCHESTRATOR_HOME))]
 
+def bead_write_raw_form(kind):
+    """The raw `bd` form of a write, which stays valid when the command refuses."""
+    return ('`bd update <id> --append-notes "progress: <text>"`' if kind == "progress"
+            else '`bd update <id> [--status blocked] --add-label discovery --append-notes "<prose>"`')
+
 def bead_write_caller(records, kind):
     """The session record a write is made for, or None for the operator. Process
     ancestry proves it. Inside the OpenSpec fence (`NOGG_OPENSPEC_FENCED=1`), whose
-    PID namespace hides the session process, the proof cannot succeed; there the
-    one active record the environment names is taken, but only when its process
-    lives in another PID namespace. Taking it only narrows the write to that
-    session's own Bead and role: the same process may run `bd update` itself."""
+    PID namespace hides the session process, no record can be proven; only then,
+    and only when the one active record the environment names lives in another
+    PID namespace, is that record taken. A process that ancestry places inside
+    another session is never given the named one. Taking it only narrows the
+    write to that record's own Bead and role: the same process may run
+    `bd update` itself, so the rules guard against mistakes, not against a
+    process of the same user."""
     module = bead_writes_module()
     try:
         session = calling_session_record(records, purpose=f"nogg bead {kind}")
     except RuntimeError as exc:
         name, here = os.environ.get("NOGG_SESSION_NAME"), pid_namespace()
         named = [rec for rec in records if rec.get("name") == name]
-        if (os.environ.get("NOGG_OPENSPEC_FENCED") == "1" and len(named) == 1
-                and named[0].get("state") in SESSION_ACTIVE_STATES and here
+        if (os.environ.get("NOGG_OPENSPEC_FENCED") == "1" and not ancestry_proven_records(records)
+                and len(named) == 1 and named[0].get("state") in SESSION_ACTIVE_STATES and here
                 and named[0].get("session_pid_ns") and named[0]["session_pid_ns"] != here):
             return named[0]
-        raise module.Refused(f"{exc}; record the note with `bd update` instead") from None
+        raise module.Refused(f"{exc}; record the note with {bead_write_raw_form(kind)} instead") from None
     if session is not None and len(ancestry_proven_records(records)) > 1:
         raise module.Refused("this process runs inside more than one supervised session; "
                              "its own Bead is ambiguous")
     return session
+
+# Below the Pi Beads tool's own bound (nogging-beads.ts EXEC_TIMEOUT_MS), so the
+# command, not the tool, ends a slow `bd` and says whether the note was written.
+BEAD_WRITE_BD_TIMEOUT = 20
+
+def bead_write_checkout(cwd):
+    """The root of the Git checkout holding `cwd`, or None outside one."""
+    try:
+        done = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, timeout=5, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode:
+        return None
+    return done.stdout.strip() or None
 
 def bead_write_cmd(args):
     """`nogg bead progress <id> <text>` and `nogg bead discovery <id> [--blocking] <prose>`:
@@ -2661,20 +2684,32 @@ def bead_write_cmd(args):
         records = [rec for _, rec in session_records(canonical_sessions_dir())]
         session = bead_write_caller(records, kind)
         module.check_caller(session, os.environ, bead)
-        module.check_directory(os.getcwd(), bead_write_places(bead, records))
+        cwd = os.getcwd()
+        module.check_directory(cwd, bead_write_places(bead, records), checkout=bead_write_checkout(cwd))
         note = module.note_text(kind, module.check_text(kind, args.text), blocking)
     except module.Refused as refused:
         print(f"nogg: bead {kind} refused: {refused}", file=sys.stderr)
         sys.exit(2)
     # `beads_command` is one executable (docs/configuration.md), run with an argument
-    # list in the main checkout: the note is one argument whatever it holds.
+    # list in the main checkout: the note is one argument whatever it holds. The shared
+    # Dolt server is host-owned, so the call never starts it. A SIGTERM (the Pi tool's
+    # timeout) ends `bd` too, instead of leaving it to write after the caller gave up.
     env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+    previous = signal.signal(signal.SIGTERM, stop)
     try:
         done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
                               cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
-                              capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+                              capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"bead {kind}: bd gave no answer within {BEAD_WRITE_BD_TIMEOUT} s and was stopped; "
+                           f"the note may or may not be on {bead}: read the brief "
+                           f"(`nogg bead context {bead} --section progress`) before writing it again") from None
+    except OSError as exc:
         raise RuntimeError(f"bead {kind}: cannot run {CFG['beads_command']}: {exc}") from None
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     if done.returncode:
         said = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()),
                     f"bd exited {done.returncode}")

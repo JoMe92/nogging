@@ -10,6 +10,8 @@
  * | planning                                  | any Bead, read-only | no            | no             |
  * | specialist child, specialist, read-only, loop | own (parent's) Bead | no        | no             |
  *
+ * A session that holds no Bead (a loop, as launched today) gets no tool.
+ *
  * Each tool runs the matching command (`nogg bead context`, `nogg bead progress`,
  * `nogg bead discovery`, scripts/lib/bead_writes.py) of the checkout that
  * launched the session (NOGG_SESSION_ROOT), through `pi.exec` with an argument
@@ -22,7 +24,7 @@
  * specialist child has no NOGG_SESSION_NAME: it takes its parent's record,
  * named by NOGG_SPECIALIST_OF, for the parent's Bead. Inert outside a supervised
  * session, in a Pi child of another runtime, for the Orchestration Agent and
- * whenever the record or the helper cannot be read. Following pi-harness-parity
+ * whenever the record is unreadable or no longer live, or the helper is missing. Following pi-harness-parity
  * Decision 14, it keeps no process-global marker: the tools are registered on
  * `session_start`, once per load, and `session_shutdown` (idempotent) aborts a
  * running command, so after `/reload` exactly one set is active.
@@ -36,12 +38,16 @@ import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export const RESULT_LIMIT_BYTES = 16 * 1024;
-export const EXEC_TIMEOUT_MS = 30_000;
+// Above `nogg bead`'s own 20 s bound on `bd` (scripts/nogg BEAD_WRITE_BD_TIMEOUT), so a
+// slow tracker is ended, and reported, by the command; the tool's bound is the backstop.
+export const EXEC_TIMEOUT_MS = 45_000;
 export const TOOL_NAMES = ["bead_context", "bead_progress", "bead_discovery"] as const;
 export const SECTIONS = ["bead", "task", "requirements", "non-goals", "dependencies",
 	"discoveries", "rules", "progress", "checks", "next-step"];
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const BEAD_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const ACTIVE_STATES = new Set(["starting", "running", "idle"]);
+const active = (record: any) => ACTIVE_STATES.has(record?.state);
 
 type Env = Record<string, string | undefined>;
 /** What this Pi process is offered: the brief of its own Bead or of any, and whether it may write. */
@@ -77,11 +83,11 @@ export function grantFor(env: Env, read: (name: string) => any): Grant | undefin
 		if (!parent) return undefined;
 		const record = read(parent);
 		const bead = record?.bead_id;
-		if (typeof bead !== "string" || !BEAD_RE.test(bead) || record?.role !== "lead") return undefined;
+		if (typeof bead !== "string" || !BEAD_RE.test(bead) || record?.role !== "lead" || !active(record)) return undefined;
 		return { session: parent, context: "own", bead, write: false };
 	}
 	const record = read(name);
-	if (!record) return undefined;
+	if (!record || !active(record)) return undefined;
 	const role = typeof record.role === "string" ? record.role : "";
 	const envRole = env.NOGG_SESSION_ROLE ?? role;
 	if (role === "orchestrator" || envRole === "orchestrator") return undefined;
@@ -122,13 +128,17 @@ export function createBeadsExtension(options: BeadsOptions = {}) {
 			if (!open) throw new Error("the Nogging session has ended; the Beads tools are closed");
 			const controller = new AbortController();
 			const abort = () => controller.abort();
+			if (signal?.aborted) throw new Error(`nogg bead ${args[0]} was cancelled before it ran; nothing was written`);
 			signal?.addEventListener?.("abort", abort, { once: true });
 			running.add(controller);
 			try {
 				const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
 				const done = await api.exec("python3", [helper, "bead", ...args], { cwd, timeout: EXEC_TIMEOUT_MS, signal: controller.signal });
 				const said = [done?.stdout, done?.stderr].filter((s: unknown) => typeof s === "string" && s.trim()).join("\n").trim();
-				if (done?.killed) throw new Error(capResult(`nogg bead ${args[0]} stopped after ${EXEC_TIMEOUT_MS / 1000} s or was cancelled${said ? `: ${said}` : ""}`));
+				if (done?.killed) {
+					const check = args[0] === "context" ? "" : `; the note may or may not be on ${args[1]}: read bead_context with section ${args[0] === "progress" ? "progress" : "discoveries"} before writing it again`;
+					throw new Error(capResult(`nogg bead ${args[0]} stopped after ${EXEC_TIMEOUT_MS / 1000} s or was cancelled${check}${said ? `: ${said}` : ""}`));
+				}
 				if (!okCodes.includes(done?.code)) throw new Error(capResult(said || `nogg bead ${args[0]} exited ${done?.code}`));
 				return { content: [{ type: "text" as const, text: capResult(said, RESULT_LIMIT_BYTES, hint) }], details: { exitCode: done.code } };
 			} finally {

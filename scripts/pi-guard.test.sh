@@ -343,8 +343,10 @@ const STANDALONE = {};
     check(`read-only refuses ${tool}`, toolRefusal(tool, READ_ONLY)?.includes("read-only session refuses"));
     check(`a specialist child refuses ${tool}`,
       toolRefusal(tool, { ...RESTRICTED, NOGG_SPECIALIST_OF: "sf-lead-x" })?.includes("reports to its Lead"));
-    check(`a specialist session refuses ${tool}`,
-      toolRefusal(tool, { ...RESTRICTED, NOGG_SESSION_ROLE: "specialist:architect" })?.includes("reports to its Lead"));
+    for (const role of ["specialist:architect", "specialist"]) {
+      check(`a ${role} session refuses ${tool}`,
+        toolRefusal(tool, { ...RESTRICTED, NOGG_SESSION_ROLE: role })?.includes("reports to its Lead"));
+    }
     for (const role of ["planning", "loop"]) {
       check(`a ${role} session refuses ${tool}`,
         toolRefusal(tool, { ...TRUSTED, NOGG_SESSION_ROLE: role })?.includes("writes no execution notes"));

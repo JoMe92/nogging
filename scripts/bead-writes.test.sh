@@ -17,6 +17,10 @@ STUB = r'''#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["BW_LOG"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\n")
+if os.environ.get("BW_MODE") == "slow":
+    import time
+    time.sleep(2)
+    open(os.environ["BW_LATE"], "w").write("written after the caller gave up\n")
 if os.environ.get("BW_MODE") == "down":
     print("Error: failed to connect to dolt server: connection refused", file=sys.stderr)
     sys.exit(1)
@@ -34,7 +38,7 @@ def check(name, condition, detail=""):
 with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
     scratch = pathlib.Path(directory)
     main, worktree, elsewhere = scratch / "main", scratch / "main-spec-a", scratch / "elsewhere"
-    log, stub, marker = scratch / "bd.log", scratch / "bd", scratch / "pwned"
+    log, stub, marker, late = scratch / "bd.log", scratch / "bd", scratch / "pwned", scratch / "late"
     stub.write_text(STUB)
     stub.chmod(0o755)
     for path in (worktree / "scripts", elsewhere):
@@ -52,16 +56,16 @@ with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
     sessions.mkdir(parents=True)
     start = pathlib.Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]
 
-    def session(state="running", role="lead", **extra):
-        (sessions / "sf-lead-a.json").write_text(json.dumps({
-            "name": "sf-lead-a", "role": role, "bead_id": "SPEC-a", "profile": "restricted", "agent": "pi",
+    def session(state="running", role="lead", name="sf-lead-a", bead="SPEC-a", **extra):
+        (sessions / f"{name}.json").write_text(json.dumps({
+            "name": name, "role": role, "bead_id": bead, "profile": "restricted", "agent": "pi",
             "state": state, "backend": "tmux", "session_pid": os.getpid(), "session_pid_start": start,
             "working_dir": str(worktree), "started_at": "2026-12-12T00:00:00Z", **extra}))
 
     def nogg_bead(*args, cwd=worktree, env=None, mode="ok"):
         log.unlink(missing_ok=True)
         environment = {key: value for key, value in os.environ.items() if not key.startswith("NOGG")}
-        environment.update({"NOGGING_ROOT": str(main), "BW_LOG": str(log), "BW_MODE": mode,
+        environment.update({"NOGGING_ROOT": str(main), "BW_LOG": str(log), "BW_MODE": mode, "BW_LATE": str(late),
                             "NOGG_SESSION_NAME": "sf-lead-a", "NOGG_SESSION_ROLE": "lead", **(env or {})})
         environment = {key: value for key, value in environment.items() if value is not None}
         done = subprocess.run([nogg, "bead", *args], env=environment, cwd=cwd, text=True, capture_output=True)
@@ -119,6 +123,11 @@ with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
     done, calls = nogg_bead("progress", "SPEC-a", "parser done", cwd=main)
     check("the main checkout is a place the write may run from", done.returncode == 0 and len(calls) == 1,
           (done.returncode, done.stderr, calls))
+    nested = main / ".nogging/state/checkouts/SPEC-b"
+    subprocess.run(["git", "init", "-q", str(nested)], check=True)
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", cwd=nested)
+    check("another checkout nested in the main checkout is not the main checkout", done.returncode == 2
+          and not calls and f"in the checkout {nested}" in done.stderr, (done.returncode, done.stderr, calls))
 
     # A Pi specialist child: ancestry proves its Lead's record, its environment refuses.
     done, calls = nogg_bead("progress", "SPEC-a", "parser done",
@@ -148,7 +157,22 @@ with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
           and "own Bead is SPEC-a" in done.stderr, (done.returncode, done.stderr, calls))
     done, calls = nogg_bead("progress", "SPEC-a", "parser done")
     check("outside the fence the same unproven record fails closed", done.returncode == 2 and not calls
-          and "record the note with `bd update` instead" in done.stderr, (done.returncode, done.stderr, calls))
+          and 'record the note with `bd update <id> --append-notes "progress: <text>"` instead' in done.stderr,
+          (done.returncode, done.stderr, calls))
+    here = os.readlink("/proc/self/ns/pid")
+    session(backend="herdr", session_pid_ns=here, session_pid=2 ** 22 + 7)
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", env={"NOGG_OPENSPEC_FENCED": "1"})
+    check("inside the fence a record in this PID namespace is never taken by name", done.returncode == 2
+          and not calls and "not running this process" in done.stderr, (done.returncode, done.stderr, calls))
+    # Ancestry places this process inside sf-lead-a: naming sf-lead-b gives it nothing, fence or not.
+    session()
+    session(name="sf-lead-b", bead="SPEC-b", backend="herdr", session_pid_ns="pid:[1]")
+    done, calls = nogg_bead("progress", "SPEC-b", "parser done",
+                            env={"NOGG_OPENSPEC_FENCED": "1", "NOGG_SESSION_NAME": "sf-lead-b"})
+    check("a process proven inside one session cannot take another by name", done.returncode == 2 and not calls
+          and "runs inside sf-lead-a" in done.stderr, (done.returncode, done.stderr, calls))
+    (sessions / "sf-lead-b.json").unlink()
+    session(state="ended")
 
     # Outside a session the operator writes any Bead, from the main checkout.
     done, calls = nogg_bead("progress", "SPEC-b", "operator note", cwd=main,
@@ -163,6 +187,24 @@ with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
     check("a bd failure is reported, not hidden", done.returncode == 1 and len(calls) == 1
           and "bd did not write the note to SPEC-a" in done.stderr and "connection refused" in done.stderr,
           (done.returncode, done.stderr, calls))
+
+    # A SIGTERM (the Pi tool's timeout) ends bd as well: no note lands after the caller gave up.
+    session()
+    log.unlink(missing_ok=True)
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("NOGG")}
+    environment.update({"NOGGING_ROOT": str(main), "BW_LOG": str(log), "BW_MODE": "slow", "BW_LATE": str(late),
+                        "NOGG_SESSION_NAME": "sf-lead-a", "NOGG_SESSION_ROLE": "lead"})
+    child = subprocess.Popen([nogg, "bead", "progress", "SPEC-a", "parser done"], env=environment, cwd=worktree,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    for _ in range(100):
+        if log.exists():
+            break
+        __import__("time").sleep(0.05)
+    child.terminate()
+    child.wait(timeout=10)
+    __import__("time").sleep(2.5)
+    check("a terminated write leaves no late note", log.exists() and child.returncode != 0 and not late.exists(),
+          (child.returncode, late.exists()))
 
 sys.exit(1 if fails else 0)
 PY

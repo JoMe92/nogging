@@ -28,11 +28,12 @@ function checkout(records) {
 }
 
 const RECORDS = [
-	{ name: "sf-lead-a", role: "lead", bead_id: "SPEC-a", read_only: false },
-	{ name: "sf-planning-p", role: "planning", bead_id: null },
-	{ name: "sf-loop-l", role: "loop", bead_id: "SPEC-l" },
-	{ name: "sf-spec-test-runner-a", role: "specialist:test-runner", bead_id: "SPEC-a" },
-	{ name: "nogg-orchestrator-x", role: "orchestrator", bead_id: null },
+	{ name: "sf-lead-a", role: "lead", bead_id: "SPEC-a", read_only: false, state: "running" },
+	{ name: "sf-lead-done", role: "lead", bead_id: "SPEC-d", read_only: false, state: "ended" },
+	{ name: "sf-planning-p", role: "planning", bead_id: null, state: "running" },
+	{ name: "sf-loop-l", role: "loop", bead_id: null, state: "running" },
+	{ name: "sf-spec-test-runner-a", role: "specialist:test-runner", bead_id: "SPEC-a", state: "idle" },
+	{ name: "nogg-orchestrator-x", role: "orchestrator", bead_id: null, state: "running" },
 ];
 const ROOT = checkout(RECORDS);
 const LEAD = { NOGG_SESSION_NAME: "sf-lead-a", NOGG_SESSION_ROLE: "lead", NOGG_SESSION_AGENT: "pi", NOGG_SESSION_ROOT: ROOT };
@@ -97,9 +98,9 @@ test("Tools follow the role: a specialist child reads its parent's Bead only", a
 	assert.deepEqual(names(await started({ ...child, NOGG_SPECIALIST_OF: "pi-4242" })), []);
 });
 
-test("Tools follow the role: read-only, loop and out-of-process specialist sessions only read", async () => {
+test("Tools follow the role: read-only and out-of-process specialist sessions only read; a loop has no Bead", async () => {
+	assert.deepEqual(names(await started({ ...LEAD, NOGG_SESSION_NAME: "sf-loop-l", NOGG_SESSION_ROLE: "loop" })), []);
 	for (const env of [{ ...LEAD, NOGG_SESSION_READ_ONLY: "1" },
-		{ ...LEAD, NOGG_SESSION_NAME: "sf-loop-l", NOGG_SESSION_ROLE: "loop" },
 		{ ...LEAD, NOGG_SESSION_NAME: "sf-spec-test-runner-a", NOGG_SESSION_ROLE: "specialist:test-runner" },
 		{ ...LEAD, NOGG_SPECIALIST_OF: "sf-lead-a" }]) {
 		const fake = await started(env);
@@ -187,8 +188,17 @@ test("session_shutdown aborts a running command", async () => {
 	await new Promise((r) => setImmediate(r));
 	await fake.emit("session_shutdown", { reason: "quit" });
 	assert.equal(seen.aborted, true);
-	await assert.rejects(pending, /stopped after 30 s or was cancelled/);
+	await assert.rejects(pending, /stopped after 45 s or was cancelled; the note may or may not be on SPEC-a: read bead_context with section progress/);
 	await fake.emit("session_shutdown", { reason: "quit" });   // idempotent
+});
+
+test("A call already cancelled runs nothing", async () => {
+	const fake = await started(LEAD);
+	const cancelled = new AbortController();
+	cancelled.abort();
+	await assert.rejects(fake.tools.get("bead_progress").execute("c", { text: "x" }, cancelled.signal, undefined, { cwd: "/w" }),
+		/cancelled before it ran; nothing was written/);
+	assert.equal(fake.execs.length, 0);
 });
 
 test("Inert without NOGG_SESSION_NAME, in another runtime's child, or without its record or helper", async () => {
@@ -197,6 +207,7 @@ test("Inert without NOGG_SESSION_NAME, in another runtime's child, or without it
 	assert.equal(bare.handlers.size, 0);
 	for (const env of [{ ...LEAD, NOGG_SESSION_AGENT: "claude" }, { ...LEAD, NOGG_SESSION_NAME: "sf-lead-gone" },
 		{ ...LEAD, NOGG_SESSION_NAME: "../sf-lead-a" }, { ...LEAD, NOGG_SESSION_ROOT: undefined },
+		{ ...LEAD, NOGG_SESSION_NAME: "sf-lead-done" },
 		{ ...LEAD, NOGG_SESSION_ROOT: checkout([]) }]) {
 		assert.deepEqual(names(await started(env)), [], JSON.stringify(env));
 	}
