@@ -11,7 +11,7 @@
 
 ## 2. Re-acceptance on the delivery host
 
-- [ ] TASK-SWF-004 [standard] [~100 loc: below the 400-line range; a live acceptance report] Re-run the failed rows of the session-wake acceptance on the delivery host.
+- [x] TASK-SWF-004 [standard] [~100 loc: below the 400-line range; a live acceptance report] Re-run the failed rows of the session-wake acceptance on the delivery host.
   Per design Decision 8. After 001 to 003 are integrated and the host runs them, write docs/acceptance/<date>-session-wake-fixes.md, unsigned with an empty Signed-off-by line, covering: the Codex limit from a replayed real rollout and pane (the limit cannot be forced), the Pi first turn under load, and a failed-then-passed check on one commit on a throwaway branch with no pull request left open. Record what was not shown. Never stop the shared tmux server or the orchestrator; restarting the orchestrator stays with the operator. Check: report committed, docs-site suite. Branch test/.
 
 ## Dependency contract
