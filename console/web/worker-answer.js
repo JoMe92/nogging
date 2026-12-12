@@ -21,6 +21,7 @@ export const REASON_TEXT = Object.freeze({
   unsupported_agent: 'This agent has no verified way to take an answer. Answer it at its terminal.',
   dialog_question: 'This is a dialog of the agent, such as a permission prompt. The Console never types into a dialog: answer it at the terminal.',
   no_question: 'There is no open question right now.',
+  unreadable: 'The question could not be read just now, so nothing can be sent. The Inbox tries again with its next reading.',
 });
 
 export const RECEIPT_TEXT = Object.freeze({
@@ -208,7 +209,7 @@ export function createAnswerSlots({ read, run, randomUUID }) {
   const load = async (name, slot) => {
     const answer = await read(name);
     if (slots.get(name) !== slot) return;
-    slot.panel.update(answer?.data ?? { session: name, answerable: false, reason: 'no_question' });
+    slot.panel.update(answer?.data ?? { session: name, answerable: false, reason: 'unreadable' });
   };
   return {
     nodeFor(row) {
@@ -230,4 +231,17 @@ export function createAnswerSlots({ read, run, randomUUID }) {
     },
     size: () => slots.size,
   };
+}
+
+/** One reading of a session's question: `{data}`, or `{failure}` with the reason; never throws. */
+export async function readQuestion(name, fetchFn) {
+  try {
+    const response = await fetchFn(`/api/v1/sessions/${encodeURIComponent(name)}/question`,
+      { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
+    const body = await response.json().catch(() => null);
+    if (response.ok && body?.data) return { data: body.data };
+    return { failure: body?.error?.code ?? `status_${response.status}` };
+  } catch {
+    return { failure: 'unreachable' };
+  }
 }

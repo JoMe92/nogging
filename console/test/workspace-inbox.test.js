@@ -288,3 +288,69 @@ test('The shared feed keeps the last good answer and the Inbox shows it as stale
   assert.ok(rowsOf(model).every((row) => row.stale));
   assert.match(model.freshness.text, /the last refresh failed/);
 });
+
+// ---- TASK-NCW-024: answering a blocked Lead from its report ----
+// Small: only a blocked Lead's report gets the panel, beside its defer control; the read never
+// throws. Medium: a repaint keeps the panel (and its unsent text), an unreadable question offers no
+// send, and the panel reads the question of exactly the reported session.
+const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+const { inboxNodes, reportCard } = await import('../web/views/inbox.js');
+const { createAnswerSlots, readQuestion } = await import('../web/worker-answer.js');
+
+const QUESTION = {
+  session: 'sf-lead-a', instance: '0123456789abcdef', role: 'lead', agent: 'claude', bead: 'SPEC-ab12', task: 'TASK-X-001',
+  question: { observation: '0123456789abcdef01234567', kind: 'blocked', notification: null, asked_at: ago(6),
+    text: 'need a decision: 1. ship 2. wait', options: ['ship', 'wait'] },
+  answerable: true, reason: null, receipt: null, limits: { answer_bytes: 4096, options: 4 },
+  discussion: { href: '#/planner', label: 'Discuss this in a new private draft' },
+};
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const answerSlots = (read) => createAnswerSlots({ read, run: async () => ({ state: 'cancelled' }), randomUUID: () => '0f8fad5b-d9cb-469f-a165-70867728950e' });
+const noop = () => {};
+
+test('a blocked Lead\'s report carries the answer panel beside its defer control, and no other report does', async () => {
+  const reads = [];
+  const slots = answerSlots(async (name) => { reads.push(name); return { data: QUESTION }; });
+  const model = buildInbox(reply([blocked(), item()]), emptyStore(), NOW);
+  const rows = model.groups.flatMap((group) => group.rows);
+  const cards = rows.map((row) => reportCard(row, { nowMs: NOW, onDefer: noop, onRestore: noop, answerFor: slots.nodeFor }));
+  await settle();
+  const [lead, ci] = [rows.findIndex((row) => row.kind === 'session-blocked'), rows.findIndex((row) => row.kind === 'ci-failing')];
+  assert.deepEqual(reads, ['sf-lead-a'], 'the panel reads the reported session only');
+  assert.ok(find(cards[lead], (n) => n.attrs.class === 'inbox-answer'));
+  assert.equal(findAll(cards[lead], (n) => n.tag === 'input' && n.attrs.type === 'radio').length, 2);
+  assert.ok(find(cards[lead], (n) => n.tag === 'button' && textOf(n) === 'Defer'), 'defer stays the report\'s own control');
+  assert.equal(find(cards[ci], (n) => n.attrs.class === 'inbox-answer'), null);
+  assert.equal(find(reportCard(rows[ci], { nowMs: NOW, onDefer: noop, onRestore: noop }), (n) => n.attrs.class === 'inbox-answer'), null,
+    'a card without the hook stays as it was');
+});
+
+test('a repaint of the Inbox keeps the same answer panel and its unsent text', async () => {
+  const slots = answerSlots(async () => ({ data: QUESTION }));
+  const model = buildInbox(reply([blocked()]), emptyStore(), NOW);
+  const handlers = { onDefer: noop, onRestore: noop, onDismiss: noop, answerFor: slots.nodeFor };
+  const first = inboxNodes({ loaded: true }, model, NOW, handlers);
+  await settle();
+  const panel = find(first, (n) => n.attrs.class === 'inbox-answer');
+  find(panel, (n) => n.tag === 'textarea').value = 'ship it on Monday';
+  const again = inboxNodes({ loaded: true }, buildInbox(reply([blocked()]), emptyStore(), NOW), NOW, handlers);
+  assert.equal(find(again, (n) => n.attrs.class === 'inbox-answer'), panel);
+  assert.equal(find(panel, (n) => n.tag === 'textarea').value, 'ship it on Monday');
+});
+
+test('an unreadable question offers nothing to send, and the read never throws', async () => {
+  const slots = answerSlots(async () => ({ failure: 'timeout' }));
+  const [row] = buildInbox(reply([blocked()]), emptyStore(), NOW).groups.flatMap((group) => group.rows);
+  const node = slots.nodeFor(row);
+  await settle();
+  assert.equal(find(node, (n) => n.tag === 'button' || n.tag === 'textarea'), null);
+  assert.match(textOf(node), /could not be read/);
+  const urls = [];
+  const ok = await readQuestion('sf-lead-a', async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => ({ data: QUESTION }) }; });
+  assert.deepEqual([urls, ok], [['/api/v1/sessions/sf-lead-a/question'], { data: QUESTION }]);
+  assert.deepEqual(await readQuestion('x', async () => ({ ok: false, status: 404, json: async () => ({ error: { code: 'unknown_session' } }) })),
+    { failure: 'unknown_session' });
+  assert.deepEqual(await readQuestion('x', async () => ({ ok: false, status: 502, json: async () => { throw new Error('html'); } })),
+    { failure: 'status_502' });
+  assert.deepEqual(await readQuestion('x', async () => { throw new Error('offline'); }), { failure: 'unreachable' });
+});

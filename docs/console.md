@@ -334,6 +334,28 @@ The code is `web/workspace-inbox.js` (model), `web/workspace-inbox-store.js` (no
 `web/views/inbox.js`; the server fields are in the `attention` section of
 [console-api.md](console-api.md).
 
+### Answering a worker's question
+
+A Lead that signalled **blocked** gets an answer panel inside its report. It quotes the question and
+offers the options the question lists (`1. … 2. …` or `A) … B) …`) and a free answer of at most 4096
+bytes. Deferring stays the report's own control. **Review and send answer** shows the worker and its
+launch, the task and Bead, the question and the quoted answer, and asks before anything is sent. nogg
+then checks every part again just before the existing verified send (Pi's inbox, Codex's queue or the
+verified pane path): a worker whose question changed, a launch that ended, or a replacement session
+that claimed the same Bead is **refused as stale**, and nothing reaches it. Each question takes one
+answer, and the panel shows its receipt in words of its own: **Queued** (Pi runs it after the current
+turn), **Received** (the worker took it and started a turn), **Delivery unknown** (the transport did
+not confirm it; it is never sent again, so read the session's output) and **Resolved** (the worker
+moved on and the question is no longer open). Received is not resolved.
+
+Read-only, with the reason: a planner or specialist, a session that has ended, an Antigravity or
+Happier session, a Pi session without its inbox, and any `needs_input` dialog such as a permission
+prompt (the Console never types into a dialog). **Discuss this in a new private draft** opens a new
+Planner chat; nothing from the question is copied into it. An unsent answer survives the Inbox's
+30-second repaint; a new question clears it, because it needs its own review. The panel is
+`web/worker-answer.js`; the read is `/api/v1/sessions/<name>/question` (`nogg api question`) and the
+write is the `ticket.answer` action (`nogg ticket answer`), both in [console-api.md](console-api.md).
+
 ## Agents
 
 Each page has one job, and no list or count is shown on two pages:
