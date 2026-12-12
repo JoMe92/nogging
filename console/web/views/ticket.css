@@ -24,6 +24,8 @@
 /* The plan section: the "Hand to planner" control, the action's progress line and the planner sessions. */
 .ticket-plan h3, .ticket-review h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--type-3); }
 .plan-offer { margin: 0 0 var(--space-3); }
+.plan-comparison { margin: 0 0 var(--space-3); padding-inline-start: var(--space-3); border-inline-start: 2px solid currentColor; overflow-wrap: anywhere; }
+.plan-comparison p { margin: 0 0 var(--space-1); }
 .plan-progress:empty { display: none; }
 .plan-progress { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
 .plan-session, .plan-change { font-weight: var(--weight-bold); overflow-wrap: anywhere; }

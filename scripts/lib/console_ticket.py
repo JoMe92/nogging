@@ -539,8 +539,11 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     # The Console sends the full commit it showed; an operator may type a prefix of it.
     confirmed = facts.confirmed.lower() if isinstance(facts.confirmed, str) else None
     if facts.confirmed is not None and not (confirmed and len(confirmed) >= 7 and latest.startswith(confirmed)):
-        raise Refused("plan_changed", f"the plan of change {change} changed after it was confirmed; "
-                      "read the ticket again and confirm the new plan", change=change, plan_commit=latest)
+        # The commit is the authority, whatever the Console's informational comparison said
+        # (workspace-delivery-trust Decision 2): a task tick after the dialog was read is enough.
+        raise Refused("plan_changed", f"the plan of change {change} changed after it was confirmed "
+                      "(a task tick is enough); nothing was released or started: read the ticket again "
+                      "and confirm the new plan commit", change=change, plan_commit=latest)
     max_leads = max_leads_of(facts.console_config)
     access = access_of(facts.console_config, "lead_access")
 

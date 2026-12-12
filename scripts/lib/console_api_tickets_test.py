@@ -583,6 +583,55 @@ class TicketTests(unittest.TestCase):
         source.plan_commit = lambda name: "not a sha"
         self.assertIsNone(view.ticket_data(source, "SPEC-ef56")["plan"]["plan_commit"])
 
+    def test_the_plan_comparison_is_passed_through_and_cleaned(self):
+        """workspace-delivery-trust TASK-WDT-002: the comparison is informational and bounded."""
+        source = self.facts.sources()
+        current = "c" * 40
+        source.plan_commit = lambda name: current
+        self.assertNotIn("comparison", view.ticket_data(source, "SPEC-ij90")["plan"])  # no reader: older shape
+        seen = []
+        def compare(change, released, now):
+            seen.append((change, released, now))
+            return {"status": "progress_only", "reason": None, "released_commit": "a" * 40, "plan_commit": current,
+                    "paths": ["tasks.md", 7, "mail someone@example.org"] + [f"p{i}" for i in range(30)],
+                    "paths_truncated": False, "ticked": ["TASK-RL-001", "not a task", "TASK-RL-002 x"],
+                    "unticked": [], "covers": "everything", "extra": "dropped"}
+        source.plan_compare = compare
+        doc = view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
+        self.assertEqual(seen, [("released-one", "abc1234", current)])
+        self.assertEqual((doc["status"], doc["reason"], doc["released_commit"], doc["plan_commit"], doc["covers"]),
+                         ("progress_only", None, "a" * 40, current, "plan_files"))
+        self.assertEqual(doc["paths"][:2], ["tasks.md", "mail <address>"])
+        self.assertEqual((len(doc["paths"]), doc["ticked"]), (20, ["TASK-RL-001"]))
+        self.assertNotIn("extra", doc)
+
+    def test_the_plan_comparison_fails_closed(self):
+        source = self.facts.sources()
+        source.plan_commit = lambda name: "c" * 40
+        calls = []
+        source.plan_compare = lambda change, released, now: calls.append(released) or {"status": "unavailable", "reason": "missing_object"}
+        # Not released yet: the reader is asked with no release commit.
+        self.assertEqual(view.ticket_data(source, "SPEC-ab12")["plan"]["comparison"]["reason"], "missing_object")
+        self.assertEqual(calls, [None])
+        # A release record without a commit is never a first release.
+        self.facts.beads.append(bead("SPEC-nc01", labels=["nogg:change:released-one"],
+                                     metadata={"nogg_release": {"at": "2026-12-09T10:00:00Z"}}))
+        view.ticket_data(source, "SPEC-nc01")
+        self.assertEqual(calls[-1], "")
+        for answer in (RuntimeError("git"), None, {"status": "permitted"}, ["progress_only"]):
+            with self.subTest(answer=answer):
+                def compare(change, released, now, answer=answer):
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+                source.plan_compare = compare
+                doc = view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
+                self.assertEqual((doc["status"], doc["reason"]), ("unavailable", "git_failed"))
+        source.plan_compare = lambda change, released, now: {"status": "changed", "reason": "ignored"}
+        self.assertIsNone(view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]["reason"])
+        # A ticket without a linked change carries no comparison.
+        self.assertNotIn("comparison", view.ticket_data(source, "SPEC-cd34")["plan"])
+
     def test_the_release_record_names_no_actor(self):
         release = self.ticket("SPEC-ij90")["plan"]["release"]
         self.assertEqual(release, {"at": "2026-12-09T10:00:00Z", "plan_commit": "abc1234"})
@@ -911,6 +960,16 @@ class ExampleTests(unittest.TestCase):
         self.check("roadmap", api.envelope(view.roadmap_data(source), now=lambda: NOW))
         for identifier in ("SPEC-ab12", "SPEC-e002", "SPEC-ij90"):
             self.check("ticket", api.envelope(view.ticket_data(source, identifier), now=lambda: NOW))
+        source.plan_commit = lambda name: "c" * 40
+        for status in ("first_release", "identical", "progress_only", "changed", "unavailable"):
+            source.plan_compare = lambda change, released, now, status=status: {
+                "status": status, "reason": "limit", "released_commit": "a" * 40, "plan_commit": "c" * 40,
+                "paths": ["tasks.md"], "ticked": ["TASK-RL-001"]}
+            self.check("ticket", api.envelope(view.ticket_data(source, "SPEC-ij90"), now=lambda: NOW))
+        broken = api.envelope(view.ticket_data(source, "SPEC-ij90"), now=lambda: NOW)
+        broken["data"]["plan"]["comparison"]["status"] = "permitted"
+        schema = json.loads((SCHEMAS / "ticket.schema.json").read_text())
+        self.assertFalse(helpers.validate_subset(broken, schema, schema))
         reviewed(facts, "SPEC-kl12", rejection(ago(0.5), rework=["SPEC-rw01"]))
         self.assertEqual(entries(facts)["SPEC-kl12"]["stage"], "rejected")
         self.check("tickets", api.envelope(view.tickets_data(source), now=lambda: NOW))
