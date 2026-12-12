@@ -142,7 +142,7 @@ elif [[ ${#node_cmd[@]} -gt 0 ]]; then
   cat >"$work/fenced.mjs" <<'JS'
 // The extension's real marker writer, run as PID 1 of a fresh PID namespace.
 const mod = await import(process.env.PI_LIFECYCLE_EXTENSION);
-mod.writeReadyMarker(process.argv[2], { getSessionId: () => "sid-f", getSessionFile: () => null });
+mod.writeReadyMarker(process.argv[2], { getSessionId: () => "sid-f", getSessionFile: () => "/s/sid-f.jsonl" });
 process.stdout.write(`ready ${process.pid}\n`);
 setTimeout(() => process.exit(0), 30000);
 JS
@@ -182,6 +182,10 @@ try:
               marker.get("pid") == 1 and marker.get("pid_ns") not in (None, m.pid_namespace()), marker)
         state, why = m._pi_inbox_state(name)[2:]
         check("nogg judges the fenced session's own live Pi ready", (state, why) == ("ready", None), why)
+        verdict = m.pi_record_reported_file(name, record_path, record)
+        check("nogg records the session file the fenced Pi reports",
+              verdict == ("match", "/s/sid-f.jsonl") and record.get("pi_session_file") == "/s/sid-f.jsonl",
+              (verdict, record.get("pi_session_file")))
         host_pid = mod.locate_in_namespace(1, marker["pid_ns"])
         check("the fenced Pi is found under its host PID", host_pid not in (None, 1), host_pid)
         # Killed by its host PID, Pi is reaped by its fence, which then exits.
@@ -190,6 +194,8 @@ try:
         state, why = m._pi_inbox_state(name)[2:]
         check("once the fence is gone its marker is stale: its process is gone",
               state == "stale" and "its process is gone" in (why or ""), (state, why))
+        verdict = m.pi_record_reported_file(name, record_path, record)
+        check("nor does it prove the session's identity any longer", verdict[0] == "absent", verdict)
 finally:
     if fence.poll() is None:
         fence.kill()

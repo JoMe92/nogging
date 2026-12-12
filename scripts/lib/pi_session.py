@@ -27,7 +27,7 @@ import os
 import stat
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Optional
 from urllib.parse import unquote, urlparse
 
 ENV_AGENT_DIR = "PI_CODING_AGENT_DIR"
@@ -313,17 +313,26 @@ def _instant(value: Any) -> dt.datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 
 
+# Maps a PID of another PID namespace to the one this namespace sees, or None
+# (session_pi_inbox.locate_in_namespace).
+Locate = Callable[[int, str], Optional[int]]
+
+
 def marker_alive(marker: Any, alive: Callable[[int], bool], start_of: Callable[[int], str | None],
-                 pid_ns: str | None = None) -> bool:
-    """The marker's process still runs with the start time it recorded, in this
-    PID namespace (a marker naming another one cannot be checked from here)."""
+                 pid_ns: str | None = None, locate: Locate | None = None) -> bool:
+    """The marker's process still runs with the start time it recorded. A marker
+    of another PID namespace (an OpenSpec-fenced Pi writes its fence's) counts
+    only when `locate` maps its PID to one this namespace sees; without that
+    it cannot be checked from here."""
     if not isinstance(marker, dict):
-        return False
-    if marker.get("pid_ns") and pid_ns and marker["pid_ns"] != pid_ns:
         return False
     pid = marker.get("pid")
     if type(pid) is not int or not 0 < pid <= MAX_PID:
         return False
+    if marker.get("pid_ns") and pid_ns and marker["pid_ns"] != pid_ns:
+        pid = locate(pid, marker["pid_ns"]) if locate else None
+        if pid is None:
+            return False
     started = marker.get("start_time")
     return isinstance(started, str) and bool(started) and alive(pid) and start_of(pid) == started
 
@@ -346,7 +355,8 @@ def _owns(agent: Mapping[str, Any], session_id: str, file: str | None) -> bool:
 def concurrent_owner(session_id: str, *, records: Iterable[Mapping[str, Any]],
                      markers: Iterable[tuple[str, Any]], herdr_agents: Iterable[Mapping[str, Any]],
                      alive: Callable[[int], bool], start_of: Callable[[int], str | None],
-                     file: str | None = None, pid_ns: str | None = None) -> str | None:
+                     file: str | None = None, pid_ns: str | None = None,
+                     locate: Locate | None = None) -> str | None:
     """Who else holds `session_id`, or None: an active session record with the
     ID, a live readiness marker of another process that reports it, or a herdr
     pane whose agent state reports it (herdr's own Pi integration, normalized by
@@ -357,7 +367,7 @@ def concurrent_owner(session_id: str, *, records: Iterable[Mapping[str, Any]],
             return f"session {rec.get('name')} ({rec.get('state')}) already holds Pi session {session_id}"
     for where, marker in markers:
         if (isinstance(marker, dict) and marker.get("pi_session_id") == session_id
-                and marker_alive(marker, alive, start_of, pid_ns)):
+                and marker_alive(marker, alive, start_of, pid_ns, locate)):
             return (f"Pi process {marker['pid']} reports Pi session {session_id} in its readiness "
                     f"marker {where}")
     for agent in herdr_agents:
@@ -371,7 +381,7 @@ def concurrent_owner(session_id: str, *, records: Iterable[Mapping[str, Any]],
 
 def marker_identity(marker: Any, record: Mapping[str, Any], *, alive: Callable[[int], bool],
                     start_of: Callable[[int], str | None],
-                    pid_ns: str | None = None) -> tuple[str, str | None]:
+                    pid_ns: str | None = None, locate: Locate | None = None) -> tuple[str, str | None]:
     """What the session's own readiness marker proves about its identity:
     `("match", session_file)`, `("mismatch", what it opened)`, or
     `("absent", why)` when no marker of the current process exists yet. A
@@ -379,7 +389,7 @@ def marker_identity(marker: Any, record: Mapping[str, Any], *, alive: Callable[[
     it was written at or after the session's last launch."""
     if marker is None:
         return "absent", "no readiness marker yet"
-    if not isinstance(marker, dict) or not marker_alive(marker, alive, start_of, pid_ns):
+    if not isinstance(marker, dict) or not marker_alive(marker, alive, start_of, pid_ns, locate):
         return "absent", "its readiness marker names no live process"
     written, launched = _instant(marker.get("written_at")), _instant(record.get("started_at"))
     if not written or (launched and written.replace(microsecond=0) < launched):

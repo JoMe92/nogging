@@ -9537,7 +9537,8 @@ def pi_launch_session(resume, workdir, kickoff):
                    sorted(store.glob(f"*{mod.INBOX_SUFFIX}/{mod.READY_MARKER}"))] if store.is_dir() else []
         owner = mod.concurrent_owner(resume, records=records, markers=markers,
                                      herdr_agents=pi_herdr_agents(records), alive=pid_alive,
-                                     start_of=process_start, file=str(path), pid_ns=pid_namespace())
+                                     start_of=process_start, file=str(path), pid_ns=pid_namespace(),
+                                     locate=pi_inbox_module().locate_in_namespace)
     except mod.PiSessionError as exc:
         raise RuntimeError(str(exc)) from None
     if owner:
@@ -12870,7 +12871,8 @@ def pi_record_reported_file(name, path, rec):
     mod = pi_session_module()
     verdict, detail = mod.marker_identity(mod.read_owned_json(mod.marker_path(path, name)), rec,
                                           alive=pid_alive, start_of=process_start,
-                                          pid_ns=pid_namespace())
+                                          pid_ns=pid_namespace(),
+                                          locate=pi_inbox_module().locate_in_namespace)
     if verdict == "match" and detail and not rec.get("pi_session_file"):
         with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
             fcntl.flock(lifecycle, fcntl.LOCK_EX)
