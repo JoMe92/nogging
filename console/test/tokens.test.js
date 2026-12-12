@@ -17,9 +17,16 @@ const TEXT_PAIRS = [
   ...FEEDBACK.map((role) => [`${role}-text`, `${role}-bg`]),
   ...['open', 'ready', 'in_progress', 'blocked', 'deferred', 'closed'].flatMap((s) => [[`status-${s}`, 'bg'], [`status-${s}`, 'surface']]),
   ...['claude', 'codex', 'pi', 'agy', 'unknown'].flatMap((a) => [[`agent-${a}`, 'bg'], [`agent-${a}`, 'surface']]),
+  // The v2 roles (TASK-NCW-001): canvas, raised, selection, emphasis, priority and freshness.
+  ['text', 'canvas'], ['text', 'raised'], ['text-2', 'canvas'], ['text-2', 'raised'], ['link', 'raised'],
+  ['text', 'selected-bg'], ['link', 'selected-bg'], ['emphasis-text', 'emphasis-bg'],
+  ...['high', 'medium', 'low'].flatMap((p) => [[`priority-${p}`, 'canvas'], [`priority-${p}`, 'raised'], [`priority-${p}`, 'surface']]),
+  ...['fresh', 'stale', 'old'].flatMap((f) => [[`${f}`, 'canvas'], [`${f}`, 'raised'], [`${f}`, 'surface']]),
 ];
 /** Control borders and the focus ring need 3:1 against what they sit on. */
-const CONTROL_PAIRS = [['control-border', 'bg'], ['control-border', 'surface'], ['focus', 'bg'], ['focus', 'surface'], ['focus', 'surface-2']];
+const CONTROL_PAIRS = [['control-border', 'bg'], ['control-border', 'surface'], ['focus', 'bg'], ['focus', 'surface'], ['focus', 'surface-2'],
+  ['control-border', 'canvas'], ['control-border', 'raised'], ['focus', 'canvas'], ['focus', 'raised'], ['focus', 'selected-bg'], ['focus', 'emphasis-bg'],
+  ['selected-border', 'canvas'], ['emphasis-border', 'canvas']];
 
 test('Both themes are readable', () => {
   for (const [name, theme] of Object.entries(THEMES)) {
@@ -62,3 +69,26 @@ test('Reduced motion is respected', () => {
     assert.equal(block.get(name), '0ms', `${name} is zero under prefers-reduced-motion`);
   }
 });
+
+test('Density changes spacing only and the gutter grows with the screen', () => {
+  const compact = blockAfterSelector(':root[data-density="compact"] {');
+  assert.deepEqual([...compact.keys()].sort(), ['--row-gap', '--row-pad'], 'compact touches row padding and gap only');
+  assert.ok(!compact.has('--target'), 'a target never shrinks with density');
+  assert.ok(light.has('--row-pad') && light.has('--row-gap') && light.has('--gutter'), 'comfortable defaults and the gutter exist');
+  assert.match(TOKENS_CSS, /@media \(min-width: 768px\) \{\s*:root \{ --gutter: var\(--space-5\); \}/);
+});
+
+test('The new roles exist, with the same names, in light and dark', () => {
+  for (const name of ['canvas', 'raised', 'selected-bg', 'selected-border', 'emphasis-bg', 'emphasis-border', 'emphasis-text',
+    'priority-high', 'priority-medium', 'priority-low', 'fresh', 'stale', 'old']) {
+    assert.ok(light.has(`--${name}`) && dark.has(`--${name}`) && systemDark.has(`--${name}`), `--${name} in every theme`);
+  }
+  assert.notEqual(light.get('--raised'), dark.get('--raised'), 'the raised surface differs per theme');
+});
+
+function blockAfterSelector(opener) {
+  const start = TOKENS_CSS.indexOf(opener);
+  assert.ok(start >= 0, `${opener} exists`);
+  const body = TOKENS_CSS.slice(TOKENS_CSS.indexOf('{', start) + 1, TOKENS_CSS.indexOf('}', start));
+  return new Map([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+}
