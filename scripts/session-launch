@@ -33,6 +33,7 @@
 #                  [--instructions-only] [--no-commands]
 #   session-launch --agent pi --provider <name> --model <pattern> \
 #                  [--thinking <level>] --prompt <prompt.md> --cwd <dir> --bead <id> \
+#                  [--session-id <uuid> | --resume <uuid> [--session-dir <dir>]] \
 #                  [--authority restricted|trusted] [--pi-snapshot <dir>] \
 #                  [--pi-herdr-integration <path>] [--read-only] \
 #                  [--pi-extension <name>]...
@@ -43,7 +44,7 @@ set -eu
 if [ "${1:-}" = "--contract" ]; then
   [ "$#" -eq 1 ] || exit 2
   cat <<'CONTRACT'
-{"version":1,"features":["startup-stderr","model-forwarding","claude-effort-forwarding","codex-resume","pi-extensions","pi-authority","pi-thinking"],"agents":["claude","codex","pi","antigravity","agy"],"options":{"--writable-roots":1,"--agent":1,"--settings":1,"--prompt":1,"--cwd":1,"--bead":1,"--sandbox":1,"--approval":1,"--network":1,"--readonly-root":1,"--provider":1,"--model":1,"--mode":1,"--read-only":0,"--instructions-only":0,"--no-commands":0,"--continue":0,"--session-id":1,"--resume":1,"--remote-control":1,"--reasoning-effort":1,"--effort":1,"--pi-extension":1,"--authority":1,"--pi-snapshot":1,"--pi-herdr-integration":1,"--thinking":1}}
+{"version":1,"features":["startup-stderr","model-forwarding","claude-effort-forwarding","codex-resume","pi-extensions","pi-authority","pi-thinking","pi-session-id"],"agents":["claude","codex","pi","antigravity","agy"],"options":{"--writable-roots":1,"--agent":1,"--settings":1,"--prompt":1,"--cwd":1,"--bead":1,"--sandbox":1,"--approval":1,"--network":1,"--readonly-root":1,"--provider":1,"--model":1,"--mode":1,"--read-only":0,"--instructions-only":0,"--no-commands":0,"--continue":0,"--session-id":1,"--resume":1,"--remote-control":1,"--reasoning-effort":1,"--effort":1,"--pi-extension":1,"--authority":1,"--pi-snapshot":1,"--pi-herdr-integration":1,"--thinking":1,"--session-dir":1}}
 CONTRACT
   exit 0
 fi
@@ -144,6 +145,7 @@ resume_id=""
 resume_requested=0
 remote_control_name=""
 pi_extensions=""
+session_dir=""
 authority=""
 pi_snapshot=""
 pi_herdr_integration=""
@@ -180,6 +182,7 @@ while [ $# -gt 0 ]; do
     --session-id) session_id=$2; shift 2 ;;
     --resume)    resume_id=$2; resume_requested=1; shift 2 ;;
     --remote-control) remote_control_name=$2; shift 2 ;;
+    --session-dir) session_dir=$2; shift 2 ;;
     --pi-extension)
       [ "$#" -ge 2 ] || { echo "session-launch: --pi-extension requires a value" >&2; exit 2; }
       pi_extensions="$pi_extensions $2"; shift 2 ;;
@@ -235,6 +238,10 @@ fi
 
 if [ -n "$pi_extensions" ] && [ "$agent" != pi ]; then
   echo "session-launch: --pi-extension is Pi-only" >&2
+  exit 2
+fi
+if [ -n "$session_dir" ] && [ "$agent" != pi ]; then
+  echo "session-launch: --session-dir is Pi-only" >&2
   exit 2
 fi
 case "$given" in
@@ -470,9 +477,10 @@ $(cat "$prompt")"
   pi)
     # Refuse what Pi cannot honour instead of dropping it (pi-harness-parity
     # Decision 2): Pi has no settings file, sandbox, approval, network or mode
-    # switch, no exact resume yet and no Remote Control.
+    # switch, no resume by guesswork (--continue) and no Remote Control. An exact
+    # --session-id / --resume is honoured below.
     for opt in --settings --sandbox --approval --network --writable-roots --readonly-root \
-               --mode --continue --session-id --resume --remote-control; do
+               --mode --remote-control; do
       case "$given" in *" $opt "*)
         echo "session-launch: Pi cannot honour $opt; launch refused" >&2
         exit 2
@@ -532,6 +540,39 @@ $(cat "$prompt")"
       fi
       set -- "$@" --extension "$ext_path"
     done
+    # Exact sessions only (pi-harness-parity Decision 4): a cold launch names
+    # its new session with --session-id, and --resume <uuid> reopens that same
+    # session through --session-id, from the --session-dir it was verified in.
+    # Never --continue, which would pick the most recent session by guesswork.
+    if [ "$resume" -eq 1 ]; then
+      echo "session-launch: Pi resumes only an exact --resume <uuid>, never the latest session" >&2
+      exit 2
+    fi
+    if [ -n "$session_id" ] && [ "$resume_requested" -eq 1 ]; then
+      echo "session-launch: Pi takes --session-id for a cold launch or --resume, not both" >&2
+      exit 2
+    fi
+    if [ -n "$session_dir" ] && [ "$resume_requested" -eq 0 ]; then
+      echo "session-launch: --session-dir names where a resumed Pi session was verified; it needs --resume" >&2
+      exit 2
+    fi
+    pi_session=${resume_id:-$session_id}
+    if [ "$resume_requested" -eq 1 ] || [ -n "$pi_session" ]; then
+      python3 - "$pi_session" <<'PI_ID'
+import sys, uuid
+try:
+    if str(uuid.UUID(sys.argv[1])) != sys.argv[1]:
+        raise ValueError()
+except ValueError:
+    sys.exit("session-launch: invalid Pi session ID")
+PI_ID
+      set -- "$@" --session-id "$pi_session"
+    fi
+    case "$session_dir" in
+      ""|/*) ;;
+      *) echo "session-launch: --session-dir must be an absolute path" >&2; exit 2 ;;
+    esac
+    [ -n "$session_dir" ] && set -- "$@" --session-dir "$session_dir"
     # herdr's own Pi integration, only on the herdr backend when herdr reports
     # it installed; like the lifecycle extension it is observability.
     if [ -n "$pi_herdr_integration" ]; then
@@ -559,7 +600,7 @@ $(cat "$prompt")"
     if [ -n "$prompt" ] && [ -f "$prompt" ]; then
       set -- "$@" --append-system-prompt "$(cat "$prompt")"
     fi
-    echo "nogg: starting Pi for ${bead:-<no bead>} in $(pwd) (authority=${authority} read-only=${read_only} mcp=${mcp})"
+    echo "nogg: starting Pi for ${bead:-<no bead>} in $(pwd) (authority=${authority} read-only=${read_only} mcp=${mcp} session_id=${session_id:-} resume_id=${resume_id:-})"
     exec pi "$@"
     ;;
   *)

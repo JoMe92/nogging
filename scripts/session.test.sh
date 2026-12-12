@@ -677,6 +677,8 @@ unset NOGGING_ROOT
 # pi stub: PATH-injected, logs its argv, never starts a real process.
 cat >"$work/bin/pi" <<'STUB'
 #!/usr/bin/env bash
+# The launch's Pi 1.4.0 check reads `pi --help` before any side effect.
+[[ "$*" == --help ]] && { echo "  --session-id <id>"; exit 0; }
 { printf 'pi'; for a in "$@"; do printf ' <%s>' "$a"; done; printf '\n'; } \
   >>"${PI_ARGV_LOG:?PI_ARGV_LOG unset}"
 STUB

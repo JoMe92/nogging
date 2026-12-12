@@ -239,6 +239,12 @@ defaults:
       nav_order: 12
       description: An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests, on a private address, with a token for every network bind.
   - scope:
+      path: "work-context.md"
+    values:
+      parent: Guides
+      nav_order: 15
+      description: The task brief of nogg bead context - one read-only, sourced view of a Bead's task, requirements, dependencies, discoveries, rules, progress and test runs for every runtime, and what it says when it cannot know.
+  - scope:
       path: "console.md"
     values:
       parent: Guides

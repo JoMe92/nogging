@@ -37,6 +37,7 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Testing policy](testing-policy.md) | What to test, at which level, and what not to test |
 | [Scheduled loops](scheduled-loops.md) | Recurring work as approved loop definitions |
 | [Test control](test-control.md) | One command per testing moment, with budgets, a full-suite lock and heavy slots |
+| [Work context](work-context.md) | `nogg bead context`: one sourced, read-only task brief of a Bead for every runtime |
 | [Dashboard](dashboard.md) | An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests |
 | [Console](console.md) | A browser view of every agent in this repository, behind a login, reading Nogging only through `nogg api` |
 | [Console Cockpit](console.md#cockpit) | The Console's read-only start page: what needs you, the system's health, delivery, discoveries, [usage](console.md#usage) and release readiness |
