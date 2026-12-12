@@ -7,6 +7,7 @@
 //   #/board         board           #/roadmap       roadmap
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
+//   #/planner[?archived=1]  planner {archived}   #/planner/<id>  planner {id} (a private draft)
 // parseRoute() is pure, so the routing table is tested without a browser. SECTIONS and sectionOf()
 // are the route metadata of the shell: which parent section a route keeps selected.
 
@@ -14,13 +15,14 @@ import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigati
 
 /**
  * The parent sections of the shell, in the order of the rail and the drawer (design Decision 1).
- * `view` is the view the entry opens, `group` is where the phone's bottom bar files it: Home and
- * Work have an entry of their own there, every other section sits behind More. Planner and Inbox
- * join this list with the tasks that build their pages, so the shell never links to a page that
+ * `view` is the view the entry opens, `group` is where the phone's bottom bar files it: Home,
+ * Planner and Work have an entry of their own there, every other section sits behind More. Inbox
+ * joins this list with the task that builds its page, so the shell never links to a page that
  * is not there.
  */
 export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'home' },
+  { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'planner' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'queue', view: 'roadmap', label: 'Queue and Roadmap', href: '#/roadmap', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
@@ -34,6 +36,7 @@ export const SECTIONS = Object.freeze([
  */
 export const BOTTOM_BAR = Object.freeze([
   { id: 'home', label: 'Home', href: '#/cockpit', groups: ['home'] },
+  { id: 'planner', label: 'Planner', href: '#/planner', groups: ['planner'] },
   { id: 'work', label: 'Work', href: '#/board', groups: ['work'] },
   { id: 'more', label: 'More', href: null, groups: ['more'] },
 ]);
@@ -41,7 +44,7 @@ export const BOTTOM_BAR = Object.freeze([
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
   board: 'features', ticket: 'features', roadmap: 'queue', graph: 'queue',
-  agents: 'agents', session: 'agents', settings: 'settings',
+  agents: 'agents', session: 'agents', settings: 'settings', planner: 'planner',
 });
 
 /** The Cockpit pages that are Delivery and usage rather than the Overview. */
@@ -121,6 +124,9 @@ export function parseRoute(hash) {
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/board') return { view: 'board', params: {} };
+  if (path === '/planner') return { view: 'planner', params: { archived: /(?:^|[?&])archived=1(?:&|$)/.test(fragment.slice(path.length)) ? '1' : '0' } };
+  const draft = /^\/planner\/([0-9a-f]{32})$/.exec(path);
+  if (draft) return { view: 'planner', params: { id: draft[1], archived: '0' } };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
   if (path === '/design') return { view: 'design', params: {} };
   if (path === '/graph') return { view: 'graph', params: {} };

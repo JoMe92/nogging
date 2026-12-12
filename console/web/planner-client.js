@@ -1,0 +1,94 @@
+// The browser side of the private planner routes (TASK-NCW-007). Every call goes to
+// /api/v1/planner/…; a change first fetches this session's CSRF token and sends a JSON body. The
+// owner key never passes through here: it is an HttpOnly cookie the server sets and reads. The
+// fetch is passed in, so the client is tested without a browser. A result is
+// `{ok: true, body}` or `{ok: false, status, code, text, body}`, with a sentence for the owner.
+
+const BASE = '/api/v1/planner';
+
+/** What a refusal means to the owner, by its code; the server's own message is not shown raw. */
+export const REFUSAL_TEXT = Object.freeze({
+  owner_required: 'This device is not enrolled. Enrol it, or pair it with a code from a device that is.',
+  already_enrolled: 'This device is enrolled already.',
+  bad_code: 'That pairing code was used, has expired or was never issued. Make a new one on an enrolled device.',
+  too_many_attempts: 'Too many wrong pairing codes. Wait a minute, then try again.',
+  device_limit: 'This owner has the most devices it can pair. Revoke one first.',
+  owner_limit: 'This project has the most owners it can enrol.',
+  stale_version: 'This draft changed on another device. The page now shows the newer version; try again.',
+  unknown_draft: 'There is no such draft for this owner.',
+  bad_title: 'A title is 1 to 120 characters of text.',
+  draft_limit: 'This owner has the most drafts it can keep.',
+  project_mismatch: 'The planner state on the host belongs to another project, so nothing is shown.',
+  state_too_new: 'The planner state was written by a newer Console. Update this one to read it.',
+  state_unsafe: 'The planner state on the host is not private, so nothing is shown. Ask the operator to check it.',
+  login_required: 'Your login has ended. Log in again with a new link from `nogg console login`.',
+});
+
+/**
+ * @param {(url: string, init?: object) => Promise<{status: number, json: () => Promise<any>}>} fetchFn
+ */
+export function plannerClient(fetchFn) {
+  async function answer(response) {
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    if (response.status >= 200 && response.status < 300 && body && typeof body === 'object') return { ok: true, body };
+    const code = typeof body?.error?.code === 'string' ? body.error.code : 'failed';
+    return { ok: false, status: response.status, code, body, text: REFUSAL_TEXT[code] ?? `The Console answered ${response.status}.` };
+  }
+  const unreachable = { ok: false, status: 0, code: 'unreachable', body: null, text: 'The Console did not answer.' };
+
+  async function get(path) {
+    try {
+      return await answer(await fetchFn(`${BASE}${path}`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } }));
+    } catch {
+      return unreachable;
+    }
+  }
+
+  async function post(path, body = {}) {
+    try {
+      const token = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
+      if (token.status !== 200) return answer(token);
+      const { token: csrf } = await token.json();
+      return await answer(await fetchFn(`${BASE}${path}`, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf },
+        body: JSON.stringify(body),
+      }));
+    } catch {
+      return unreachable;
+    }
+  }
+
+  const draft = (id) => `/drafts/${encodeURIComponent(id)}`;
+  return {
+    owner: () => get('/owner'),
+    enrol: (label) => post('/owner/enrol', { label }),
+    pairCode: () => post('/owner/pair-code'),
+    pair: (code, label) => post('/owner/pair', { code, label }),
+    devices: () => get('/owner/devices'),
+    revoke: (id) => post(`/owner/devices/${encodeURIComponent(id)}/revoke`),
+    list: ({ q = '', archived = false } = {}) => {
+      const query = new URLSearchParams();
+      if (q) query.set('q', q);
+      if (archived) query.set('archived', '1');
+      const text = query.toString();
+      return get(`/drafts${text ? `?${text}` : ''}`);
+    },
+    create: (title) => post('/drafts', title ? { title } : {}),
+    get: (id) => get(draft(id)),
+    rename: (id, title, version) => post(`${draft(id)}/rename`, { title, version }),
+    archive: (id, archived, version) => post(`${draft(id)}/archive`, { archived, version }),
+  };
+}
+
+/** The label a device gives itself when it enrols or pairs: the browser's platform, kept short. */
+export function deviceLabel(nav = globalThis.navigator) {
+  const platform = nav?.userAgentData?.platform || nav?.platform || '';
+  const mobile = nav?.userAgentData?.mobile ? 'phone' : 'browser';
+  return platform ? `${platform} ${mobile}` : 'Browser';
+}
