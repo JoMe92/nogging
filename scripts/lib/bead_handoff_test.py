@@ -5,8 +5,12 @@ records, a holding session's record and Bead notes. Covers "A hand-off is prose"
 from the checks and runs; the brief's own parser (scripts/lib/bead_context.py) reads it back.
 """
 import json
+import os
 import re
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import bead_context as bc
 import bead_handoff as bh
@@ -144,6 +148,68 @@ class TheBriefReadsItBack(unittest.TestCase):
         notes = note(at="2026-12-12T09:00:00+00:00") + "\n" + note(at="2026-12-12T11:00:00Z")
         self.assertEqual(bh.newest_handoff_at(notes).isoformat(), "2026-12-12T11:00:00+00:00")
         self.assertIsNone(bh.newest_handoff_at("progress: nothing yet"))
+
+
+class ALateCommitIsFlagged(unittest.TestCase):
+    """The argv of `late_commit_args` against a temporary repository: an earlier holder's branch,
+    the holder's branch, `develop` and a stash, with fixed committer times."""
+    HANDOFF = bh._parse("2026-12-12T10:00:00+00:00")
+
+    def git(self, *args, when=None):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        if when:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
+        return subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True,
+                              text=True, env=env).stdout
+
+    def commit(self, subject, when):
+        self.git("commit", "-q", "--allow-empty", "-m", subject, when=when)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.git("init", "-q", "-b", "develop")
+        self.commit("chore: root", "2026-12-12T06:00:00+00:00")
+        self.git("switch", "-q", "-c", "chore/old")
+        self.commit(f"feat: first steps [{BEAD}]", "2026-12-12T09:00:00+00:00")
+        self.late = self.commit(f"fix: one more thing [{BEAD}]", "2026-12-12T10:30:00+00:00")
+        self.commit("fix: another Bead's work [SPEC-other]", "2026-12-12T10:40:00+00:00")
+        self.git("switch", "-q", "-c", "chore/new", "develop")
+        self.commit(f"feat: continue [{BEAD}]", "2026-12-12T11:00:00+00:00")
+        self.git("switch", "-q", "develop")
+        self.commit(f"feat: squash-merged earlier work [{BEAD}]", "2026-12-12T11:30:00+00:00")
+        self.git("switch", "-q", "chore/new")
+        Path(self.root, "wip.txt").write_text("wip\n")
+        self.git("add", "wip.txt")
+        self.git("stash", "push", "-q", "-m", f"wip [{BEAD}]", when="2026-12-12T12:00:00+00:00")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def flagged(self, holder="chore/new", since=None):
+        since = since or self.HANDOFF
+        return bh.late_commits(self.git(*bh.late_commit_args(BEAD, since, holder)), holder, since)
+
+    def test_the_earlier_holders_late_commit_is_flagged(self):
+        found = self.flagged()
+        self.assertEqual([(c["commit"], c["branch"]) for c in found], [(self.late, "chore/old")])
+        self.assertEqual(bh.late_commit_text(found[0], self.HANDOFF),
+                         f"late commit from an earlier holder: {self.late[:12]} on chore/old at "
+                         "2026-12-12T10:30:00+00:00, after the newest hand-off at 2026-12-12T10:00:00+00:00")
+
+    def test_commits_before_the_handoff_the_holders_own_and_integration_are_not(self):
+        self.assertEqual(self.flagged(since=bh._parse("2026-12-12T10:35:00+00:00")), [])
+        on_old = self.flagged(holder="chore/old")
+        self.assertEqual([c["branch"] for c in on_old], ["chore/new"])   # no develop, no stash
+
+    def test_a_remote_copy_of_the_holders_branch_is_the_holders(self):
+        commits = (f"{'1' * 40}\torigin/chore/new\t2026-12-12T11:00:00+00:00\tfeat: x [{BEAD}]\n"
+                   f"{'2' * 40}\trefs/remotes/origin/chore/old\t2026-12-12T11:00:00+00:00\tfix: y [{BEAD}]\n"
+                   f"{'3' * 40}\torigin/develop\t2026-12-12T11:00:00+00:00\tfeat: z [{BEAD}]\n")
+        found = bh.late_commits(commits, "chore/new", self.HANDOFF)
+        self.assertEqual([(c["commit"][0], c["branch"]) for c in found], [("2", "chore/old")])
 
 
 if __name__ == "__main__":

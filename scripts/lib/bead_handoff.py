@@ -208,3 +208,56 @@ def newest_handoff_at(notes: str) -> dt.datetime | None:
             found = AT_RE.search(match.group(1))
             return _parse(found.group(1)) if found else None
     return None
+
+
+# ---- a late commit from an earlier holder -------------------------------------------------
+
+INTEGRATION_BRANCHES = ("develop", "main")
+LOG_FORMAT = "%H%x09%S%x09%cI%x09%s"
+
+
+def late_commit_args(bead_id: str, since: dt.datetime, holder_branch: str) -> list[str]:
+    """The read-only `git log` argv that lists the commits carrying the Bead's token made after
+    `since` on a local or remote branch the holder's branch does not contain. Stashes, tags and
+    other refs are not branches and are never read."""
+    return ["log", "--branches", "--remotes", "--source", f"--since={since.isoformat()}",
+            "--fixed-strings", f"--grep=[{bead_id}]", f"--format={LOG_FORMAT}",
+            "--not", f"--glob=refs/heads/{holder_branch}", f"--glob=refs/remotes/*/{holder_branch}"]
+
+
+def _branch(source: str, remotes: tuple[str, ...]) -> str:
+    name = source
+    for prefix in ("refs/heads/", "refs/remotes/"):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+    for remote in remotes:
+        if name.startswith(remote + "/"):
+            return name[len(remote) + 1:]
+    return name
+
+
+def late_commits(log_text: str, holder_branch: str, since: dt.datetime,
+                 remotes: tuple[str, ...] = ("origin",)) -> list[dict]:
+    """The late commits in the output of `late_commit_args`, newest first: each made after the
+    newest hand-off on a branch other than the holder's. An integration branch (`develop`,
+    `main`) holds merged work, not an earlier holder's late write, and is left out."""
+    found, seen = [], set()
+    for line in str(log_text or "").splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) != 4 or parts[0] in seen:
+            continue
+        sha, source, at, subject = parts
+        branch, moment = _branch(source, remotes), _parse(at)
+        if branch == holder_branch or branch in INTEGRATION_BRANCHES or not moment or moment <= since:
+            continue
+        seen.add(sha)
+        found.append({"commit": sha, "branch": branch, "at": at, "subject": subject})
+    return found
+
+
+def late_commit_text(commit: dict, since: dt.datetime) -> str:
+    """The flag as `nogg bead checks` prints it, both times in one ISO form."""
+    moment = _parse(commit["at"])
+    at = moment.isoformat() if moment else commit["at"]
+    return (f"late commit from an earlier holder: {commit['commit'][:12]} on {commit['branch']} "
+            f"at {at}, after the newest hand-off at {since.isoformat()}")
