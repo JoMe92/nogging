@@ -22,7 +22,7 @@ a separate owner decision. Keep working copy and test data free of private conte
   Follow design §3. Update index, home layout, local theme and metadata with two clear paths, the existing tagline, pinned command and evidence. Keep search, support links, accessible copy controls, diagrams and local assets. Preserve the current Pages pipeline and privacy model. Check narrow view, focus, reduced motion and both themes.
   Tests: small (local link targets, metadata, accessible labels and no remote assets). Medium (rendered example navigation and theme controls in the existing local harness). Check: scripts/docs-site.test.sh, scripts/release-pins.test.sh, scripts/docs-site-build.
 
-- [ ] TASK-NPG-005 [standard] [~0 loc: maintainer communications draft only] Prepare the GitHub profile, social card, release copy and demo for owner review.
+- [x] TASK-NPG-005 [standard] [~0 loc: maintainer communications draft only] Prepare the GitHub profile, social card, release copy and demo for owner review.
   Follow design §4. Use the verified claims to draft an About line, topic and homepage recommendations, card review and alt text, short and long copy, demo script, asset list, support links and rollback instructions in repository-only maintainer material. Clearly mark proposals, audience, proof and owner decisions. Do not post, publish or change external settings.
   Tests: none (draft copy only, manually verify claim links, asset rights and exclusion from site and installed outputs). Check: scripts/public-tree.test.sh, scripts/docs-site.test.sh, scripts/package-manifest.test.sh.
 
