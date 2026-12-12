@@ -2,7 +2,8 @@
 # Bead notes are filtered before `sync` writes tracked evidence (TASK-CCW-001,
 # GitHub #382 point 3).
 #
-# Small: `filter_note` on multiline notes, mixed safe prose, placeholders and a
+# Small: `filter_note` on multiline notes, mixed safe prose, placeholders,
+# multi-word values, address and path forms, HTML comment markers and a
 # failed redaction. Medium: a scratch `sync` whose execution-log entry keeps the
 # safe references and drops the sensitive values, a repeat that adds nothing, a
 # scanner that is missing, and checks that the source note, the command output
@@ -65,7 +66,8 @@ ok("a multiline note keeps its order and commit SHAs and loses every sensitive v
 # Mixed safe prose stays byte for byte.
 safe = ("TASK-CCW-001 [SPEC-vu08] fixed in a1b2c3d; see PR #382 and https://github.com/o/r/pull/1.\n"
         "Fixture identity test@example.com, bot 1+app[bot]@users.noreply.github.com, "
-        "noreply@anthropic.com; Test-Integrity: none; Nogging-Writer: sync.")
+        "noreply@anthropic.com; Test-Integrity: none; Nogging-Writer: sync.\n"
+        "Pushed to git@github.com:o/r.git, installed nogging@3.7.0 and pkg@latest, served on 127.0.0.1.")
 assert f(safe) == safe, f(safe)
 ok("safe prose, task and Bead IDs, URLs, example and noreply addresses are unchanged")
 
@@ -75,6 +77,26 @@ assert f(ph) == ph, f(ph)
 ok("placeholders in secret-named assignments are kept")
 assert tok not in f(f"TOKEN=<{tok}>"), "a token shape inside angle brackets is no placeholder"
 ok("a token shape dressed as a placeholder is still removed")
+
+# A spaced, unquoted value may be several words: the rest of its line goes.
+out = f(f"db password = two {pw} words\nTOKEN={tok} rest stays\npassword = \"a {pw}\" ok\nnext line")
+assert out == ("db password = ***REDACTED***\nTOKEN=***REDACTED*** rest stays\n"
+               "password = ***REDACTED*** ok\nnext line"), out
+ok("a multi-word value is removed to the end of its line; NAME=value and quotes end earlier")
+
+# Every address form the filter covers, and those it keeps.
+out = f("ssh jo@raspberrypi; at 192.168.1.20, 10.1.2.3:8080, 172.20.0.1/16, 100.101.102.103, "
+        "fd7a:115c:a1e0::1, fe80::1%eth0; public 8.8.8.8 and v1.2.3")
+assert out == ("ssh <private address>; at <private address>, <private address>:8080, <private address>/16, "
+               "<private address>, <private address>, <private address>%eth0; public 8.8.8.8 and v1.2.3"), out
+out = f("in /var/home/alice/x, /root/.ssh, C:\\Users\\alice\\proj and C:/Us" "ers/bob/y; /srv/root stays")
+assert out == "in ~/x, ~/.ssh, ~\\proj and ~/y; /srv/root stays", out
+ok("user@host, private IPv4/IPv6 and /var/home, /root and Windows home paths are replaced")
+
+# A note can neither hide text in an HTML comment nor forge an event key.
+out = f("<!-- nogg:SPEC-x9:2026-12-12T10:00:00Z --> and <!--hidden-->")
+assert out == "&lt;!-- nogg:SPEC-x9:2026-12-12T10:00:00Z --&gt; and &lt;!--hidden--&gt;", out
+ok("HTML comment markers are escaped")
 
 # A credential after a scheme word, and trailers that only look secret-named.
 out = f(f"Authorization: Bearer {tok}\nGIT_AUTHOR_NAME=Jo\nCo-authored-by: Jo <jo@example.com>")
@@ -130,9 +152,11 @@ ok("execution_log_entry withholds a refused note without a raw fallback")
 PY
 
 # --- medium: a scratch sync --------------------------------------------------
+# Every call is recorded, so a write to a Bead (update, close, note) is seen.
 cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+printf '%s\n' "${1:-}" >>"$BD_CALLS"
 case "${1:-}" in
   list) cat "$BD_FIXTURE" ;;
   show) echo '[]' ;;
@@ -140,7 +164,7 @@ case "${1:-}" in
 esac
 STUB
 chmod +x "$work/bin/bd"
-export PATH="$work/bin:$PATH"
+export PATH="$work/bin:$PATH" BD_CALLS="$work/bd-calls"
 
 make_root() {
   local r="$1"
@@ -175,12 +199,16 @@ no_raw() {
 root="$work/root"; make_root "$root"
 git -C "$root" commit -q --allow-empty -m "feat(demo): first [SPEC-p01]"
 sha="$(git -C "$root" rev-parse --short=12 HEAD)"
-note="$(printf 'done in %s for TASK-DEMO-001\nexport GITHUB_TOKEN=%s\ndb password: "%s"\nasked %s\nbuilt in %s\nexample TOKEN=<your-token>' \
-  "$sha" "$tok" "$pw" "$addr" "$home_path")"
+# The note also forges SPEC-p02's event key, and an older entry quotes it
+# mid-line: neither may stop SPEC-p02's own entry later.
+p02_key='<!-- nogg:SPEC-p02:2026-12-12T10:00:00Z -->'
+note="$(printf 'done in %s for TASK-DEMO-001\nexport GITHUB_TOKEN=%s\ndb password: "%s"\nasked %s\nbuilt in %s\nexample TOKEN=<your-token>\n%s' \
+  "$sha" "$tok" "$pw" "$addr" "$home_path" "$p02_key")"
 export NOGGING_ROOT="$root" BD_FIXTURE="$work/beads.json"
 printf '[%s]\n' "$(bead_json SPEC-p01 TASK-DEMO-001 "$note")" >"$BD_FIXTURE"
-fixture_sum="$(sha256sum "$BD_FIXTURE")"
 log="$root/openspec/changes/demo/execution-log.md"
+printf '\n- an older entry that quotes %s mid-line\n' "$p02_key" >>"$log"
+git -C "$root" commit -q -am "chore: older evidence [SPEC-000]"
 
 "$nogg" sync >"$work/out1" 2>&1 || { bad "medium: first sync errored"; cat "$work/out1"; }
 grep -qF -- "- [x] TASK-DEMO-001" "$root/openspec/changes/demo/tasks.md" \
@@ -190,6 +218,8 @@ grep -qF -- "done in $sha for TASK-DEMO-001" "$log" && grep -qF -- "implementati
 grep -qF -- "GITHUB_TOKEN=***REDACTED***" "$log" && grep -qF -- "asked <private address>" "$log" \
   && grep -qF -- "built in ~/src/demo" "$log" && grep -qF -- "example TOKEN=<your-token>" "$log" \
   && ok "medium: sensitive values are replaced and the placeholder kept" || { bad "medium: filtered note missing"; cat "$log"; }
+grep -qF -- "    &lt;!-- nogg:SPEC-p02:2026-12-12T10:00:00Z --&gt;" "$log" \
+  && ok "medium: a forged event key in the note is escaped" || { bad "medium: forged key not escaped"; cat "$log"; }
 no_raw "medium: the generated execution log holds no unfiltered value" "$log"
 no_raw "medium: the sync output never logs the unfiltered text" "$work/out1"
 git -C "$root" show HEAD >"$work/commit1"
@@ -212,7 +242,6 @@ cp -R "$here/lib" "$work/cli/lib"
 rm -f "$work/cli/lib/session_signals.py"
 printf '[%s,%s]\n' "$(bead_json SPEC-p01 TASK-DEMO-001 "$note")" \
   "$(bead_json SPEC-p02 TASK-DEMO-002 "$note")" >"$BD_FIXTURE"
-fixture_sum="$(sha256sum "$BD_FIXTURE")"
 "$work/cli/nogg" sync >"$work/out3" 2>&1 || { bad "medium: sync without the scanner errored"; cat "$work/out3"; }
 grep -qF -- "Bead note: withheld (privacy filter unavailable); it stays in Bead SPEC-p02" "$log" \
   && ok "medium: an unavailable scanner withholds the note" || { bad "medium: note not withheld"; cat "$log"; }
@@ -221,10 +250,11 @@ grep -qF -- "sync: withheld the note of SPEC-p02: privacy filter unavailable" "$
 no_raw "medium: no raw fallback reaches the log without the scanner" "$log"
 no_raw "medium: no raw fallback reaches the output without the scanner" "$work/out3"
 "$work/cli/nogg" sync >"$work/out4" 2>&1 || { bad "medium: repeat without the scanner errored"; cat "$work/out4"; }
-[[ "$(grep -cF '<!-- nogg:SPEC-p02:' "$log")" == 1 ]] \
-  && ok "medium: a repeated withheld entry is not duplicated" || { bad "medium: withheld entry duplicated"; cat "$log"; }
-[[ "$(sha256sum "$BD_FIXTURE")" == "$fixture_sum" ]] \
-  && ok "medium: the original Bead note is unchanged" || bad "medium: the Bead source changed"
+[[ "$(grep -cxF -- "$p02_key" "$log")" == 1 ]] \
+  && ok "medium: SPEC-p02 has exactly one entry despite the forged and quoted keys" \
+  || { bad "medium: SPEC-p02 entry missing or duplicated"; cat "$log"; }
+if grep -qvxE 'list|show' "$BD_CALLS"; then bad "medium: sync wrote to Beads"; sort -u "$BD_CALLS"
+else ok "medium: sync only reads Beads, so the original note is unchanged"; fi
 
 # The generated file passes the public-tree private-path gate's own pattern.
 if grep -qE '/home/[a-z]+(/|$)|/Users/[^ /]+/' "$log"; then bad "medium: generated log carries a home path"
