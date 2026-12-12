@@ -316,5 +316,37 @@ else
   ok "audit: no worker text reaches the audit"
 fi
 
+# --- an explicit final report without a pull request (TASK-REB-004, Decision 7) ------------
+# A Pi-shaped Lead signals `done` with a result, then works again and is stopped before the
+# busy orchestrator is idle. The report survives that, goes out once, and plain text makes none.
+beads B1:closed B2:in_progress B3:in_progress B4:in_progress B5:in_progress
+echo '[]' >"$work/gh.json"                                   # no pull request for any branch
+start lead-d lead B5 pi
+sent_before=$(wakes)
+event lead-d turn_end pi-extension
+pass 90 >/dev/null
+event "$orch" turn_start claude-hook
+event lead-d turn_end pi-extension                       # plain lifecycle text that says done: no report
+pass 90 >/dev/null
+expect "report: lifecycle text alone queues nothing" "" "$(items)"
+signal lead-d done "result: audit written, see log lead-d token=$secret ops@example.com"
+pass 90 >/dev/null
+expect "report: an explicit done without a PR queues one report" "done_no_pr" "$(items)"
+event lead-d turn_start pi-extension
+pass 120 >/dev/null
+expect "report: a later turn keeps it" "done_no_pr" "$(items)"
+at session stop lead-d >/dev/null 2>&1 || true
+pass 400 >/dev/null; pass 400 >/dev/null
+expect "report: a stop and restarts keep it, unsent while the orchestrator works" "done_no_pr|$sent_before" "$(items)|$(wakes)"
+if grep -q -e "$secret" -e "ops@example.com" "$queue_file"; then bad "report: the queue holds no secret"; else ok "report: the queue holds no secret"; fi
+event "$orch" turn_end claude-hook
+pass 60 >/dev/null
+until_lines "$orch" '^\[nogg wake ' $((sent_before + 1))
+expect "report: delivered in one digest to the idle orchestrator" "$((sent_before + 1))|" "$(wakes)|$(items)"
+has "report: with its kind and session" "lead-d" "$(tail -n 20 "$work/$orch.inbox")"
+if grep -q -e "$secret" -e "ops@example.com" "$work/$orch.inbox"; then bad "report: the digest is redacted"; else ok "report: the digest is redacted"; fi
+pass 400 >/dev/null; pass 400 >/dev/null
+expect "report: delivered once, not repeated" "$((sent_before + 1))|" "$(wakes)|$(items)"
+
 [[ $fail -eq 0 ]] || { echo "session-wake-integration: checks failed" >&2; exit 1; }
 echo "session-wake-integration: ok"

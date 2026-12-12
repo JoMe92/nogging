@@ -438,10 +438,9 @@ def _worktree_step(fact: dict[str, Any], memory: dict[str, Any], policy: dict[st
         record = fact.get("worktree_record") or "<record>"
         return [_queue(fact, "conflict", head, f"PR #{checks.get('pr_number')} conflicts with develop",
                        f"./scripts/nogg worktree rebase {record}")]
-    signal = fact.get("signal") or {}
-    if checks.get("status") == "no-pr" and signal.get("kind") == "done":
-        return [_queue(fact, "done_no_pr", signal.get("at"), signal.get("reason") or "done without a pull request",
-                       f"./scripts/nogg session log {fact['session']}")]
+    report = _report_step(fact, checks)
+    if report:
+        return [report]
     stuck = lambda reason: _queue(fact, "stuck", head, reason, f"./scripts/nogg session log {fact['session']}")
     unfinished = [GAP_WORDS[gap] for gap in gaps if gap in GAP_WORDS]
     if unfinished:
@@ -467,6 +466,24 @@ def _explicit(fact: dict[str, Any]) -> dict[str, Any] | None:
     caller) falls back to the turn-bounded `signal`."""
     explicit = fact["explicit"] if "explicit" in fact else fact.get("signal")
     return explicit if isinstance(explicit, dict) and explicit.get("kind") in ("blocked", "done") else None
+
+
+def _report_step(fact: dict[str, Any], checks: dict[str, Any]) -> dict[str, Any] | None:
+    """The final report of a Lead whose latest explicit signal is `done` while its work
+    has no pull request: one non-urgent `done_no_pr` item per signal occurrence, read
+    from the explicit signal so a later turn does not forget it. The queue retains it
+    (`origin: report`) until a later signal of that session, a pull request or verified
+    delivery. Text that is no `session signal` never reaches here."""
+    explicit = _explicit(fact)
+    if checks.get("status") != "no-pr" or not explicit or explicit["kind"] != "done":
+        return None
+    at, seq = explicit.get("at"), explicit.get("seq")
+    mark = f"{at}+{seq}" if type(seq) is int and seq else at
+    action = _queue(fact, "done_no_pr", mark, explicit.get("reason") or "done without a pull request",
+                    f"./scripts/nogg session log {fact['session']}")
+    action["item"].update(origin="report", instance=fact.get("started_at"), signal_at=at,
+                          signal_key=explicit_key(fact["session"], fact.get("started_at"), at, seq))
+    return action
 
 
 def explicit_evidence(fact: dict[str, Any]) -> dict[str, Any] | None:

@@ -221,6 +221,28 @@ class NoPullRequest(unittest.TestCase):
     def test_a_done_signal_needs_no_pr_nudge(self):
         self.assertEqual(Pass().settled(lead(gaps=[], checks={"status": "no-pr"})), [])
 
+    def test_the_report_comes_from_the_explicit_signal_not_a_turn_bounded_one(self):
+        fact = lead(checks={"status": "no-pr"}, signal=None,
+                    explicit={"kind": "done", "reason": "step", "at": "t1", "seq": 0})
+        action = Pass().settled(fact)[0]
+        self.assertEqual(kinds([action]), ["done_no_pr"])
+        self.assertEqual(action["item"]["origin"], "report")
+        self.assertEqual(action["item"]["signal_at"], "t1")
+        again = Pass().settled({**fact, "head": "b" * 40})[0]
+        self.assertEqual(again["key"], action["key"], "a head change is no new report")
+        same_second = Pass().settled({**fact, "explicit": {**fact["explicit"], "seq": 1}})[0]
+        self.assertNotEqual(same_second["key"], action["key"])
+
+    def test_plain_text_and_a_blocker_make_no_report(self):
+        for explicit in (None, {"kind": "blocked", "reason": "x", "at": "t1", "seq": 0}):
+            fact = lead(gaps=[], checks={"status": "no-pr"}, signal=None, explicit=explicit)
+            self.assertNotIn("done_no_pr", kinds(Pass().settled(fact)))
+
+    def test_a_pull_request_makes_no_report(self):
+        fact = lead(checks={"status": "pending", "pr_state": "OPEN", "head_sha": "a" * 40, "pr_number": 3},
+                    explicit={"kind": "done", "reason": "x", "at": "t1", "seq": 0})
+        self.assertNotIn("done_no_pr", kinds(Pass().settled(fact)))
+
     def test_an_unknown_pr_is_not_a_missing_pr(self):
         self.assertEqual(Pass().settled(lead(gaps=["no-signal"], checks={"status": "unknown"})), [])
         self.assertEqual(Pass().settled(lead(gaps=["no-signal"], checks=None)), [])
