@@ -123,15 +123,16 @@ files, as for the dashboard; see Security.
 
 ## Navigation
 
-The shell has six parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Features**
+The shell has seven parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Inbox**
+(`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
 `#/cockpit/delivery`, `discoveries`, `usage` and `release`) and **Settings** (`#/settings/…`). Every
 address that worked before still works. A detail page keeps its parent selected: a ticket keeps
 Features current, a session keeps Agents current. The parent is `aria-current="page"` on its own
 landing address and `aria-current="true"` anywhere deeper. The login page, the hidden reference page
-(`#/design`) and an unknown address select no section. Planner and Inbox join the list with the pages
-that build them.
+(`#/design`) and an unknown address select no section. Planner joins the list with the page that
+builds it. On a phone the Inbox sits under Home in the bottom bar and has its own entry in the drawer.
 
 | Width | Navigation |
 | --- | --- |
@@ -305,6 +306,33 @@ readable says so on its card. A toolbar holds **Refresh now** (secondary: it rea
 again and never asks a provider) and a status row shows the age of the reading. It reads every 60 seconds while open, from one refresher shared by every
 browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
 in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
+
+## Inbox
+
+The Inbox (`#/inbox`) is where the owner triages what waits for them. It reads the same
+`/api/v1/attention` answer as the Cockpit's "Needs you" list, one read per 30 seconds, and groups
+each report by what it asks: **Owner decisions**, **Reviews**, **Operational problems** and **Watch**.
+A report shows its risk (one step higher once it is a day old), its source, its age, the impact if it
+is left, why it is there, a recommendation, the work it affects and the safe next step: a Console page
+(the session, the ticket, Usage for a quota, Discoveries for a blocking discovery, Delivery for a
+failing pull request) or, for an access problem such as a credential, an instruction for the
+operator on the host. No field takes a credential. Reports of one object, worker instance and
+observation appear once; the same object with new evidence is a new report.
+
+**Defer** hides a report for 1 hour, 4 hours or 1 day and **Restore** brings it back. A deferral is a
+note in this browser (`nogging-console-inbox` in local storage): it writes nothing to the Console,
+cannot reach a worker and ends by itself when new evidence arrives. When its time is up the report
+returns with a reminder. A report that leaves the list is never silently dropped: it moves to
+**History** for 14 days (50 entries) as **Resolved** (its source can still be read and no longer
+reports the fact), **Later activity** (a session's question or blocker followed by a new turn: it was
+not answered here and is not called resolved) or **Superseded** (newer evidence replaced it). A source
+that cannot be read, a stale read or a list cut at 100 items resolves nothing: those reports stay,
+marked stale with what is unknown. `#/inbox/<kind>/<ref>` opens one report on a phone, or, when it has
+left the list, its history entry; a report this browser never saw says so.
+
+The code is `web/workspace-inbox.js` (model), `web/workspace-inbox-store.js` (notes) and
+`web/views/inbox.js`; the server fields are in the `attention` section of
+[console-api.md](console-api.md).
 
 ## Agents
 
