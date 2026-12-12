@@ -195,6 +195,116 @@ claude_trusted=$(caps --agent claude --profile trusted)
 expect "claude trusted: launches children" yes "$(answer "$claude_trusted" launch_child_sessions)"
 claude_restricted=$(caps --agent claude --profile restricted)
 expect "claude restricted: the profile denies push" no "$(answer "$claude_restricted" push)"
+# Pi (pi-harness-parity TASK-PIH-001): the answers follow the authority, name the
+# control that enforces each, and say that Pi has no OS isolation.
+mkdir -p "$root/.pi/extensions" "$root/.nogging/launch-profiles"
+cp "$repo_root/.pi/extensions/nogging-guard.ts" "$root/.pi/extensions/"
+cp "$repo_root/.nogging/launch-profiles/"*.pi.toml "$root/.nogging/launch-profiles/"
+field() { python3 -c "import json, sys; print(json.loads(sys.argv[1])['capabilities'][sys.argv[2]][sys.argv[3]])" "$1" "$2" "$3"; }
+pi_restricted=$(caps --agent pi --profile restricted)
+expect "Capabilities tell the truth: restricted Pi does not push" no "$(answer "$pi_restricted" push)"
+expect "Capabilities tell the truth: restricted Pi opens no pull request" no "$(answer "$pi_restricted" open_pull_request)"
+expect "The enforcing control is named: the guard denies the push" guard "$(field "$pi_restricted" push enforced_by)"
+expect "The enforcing control is named: the guard denies the pull request" guard "$(field "$pi_restricted" open_pull_request enforced_by)"
+[[ "$(field "$pi_restricted" push reason)" == *guard* && "$(field "$pi_restricted" reach_dolt reason)" == *"remote sync"* ]] \
+  && ok "restricted Pi: the reasons name the guard and the denied remote sync" || bad "restricted Pi reasons: $pi_restricted"
+python3 -c "import json, sys; assert json.loads(sys.argv[1])['os_isolation'].startswith('none')" "$pi_restricted" \
+  && ok "The enforcing control is named: the output states that Pi has no OS isolation" || bad "no isolation statement: $pi_restricted"
+pi_trusted=$(caps --agent pi --profile trusted)
+expect "Trusted capabilities are unchanged: push" yes "$(answer "$pi_trusted" push)"
+expect "Trusted capabilities are unchanged: open pull request" yes "$(answer "$pi_trusted" open_pull_request)"
+# The authority a Pi spec resolves to, in process: a marked spec decides, an
+# unmarked one is trusted only as the stock trusted.pi.toml, an unknown value is refused.
+mkdir -p "$work/elsewhere"
+printf 'authority = "trusted"\n' >"$work/custom.pi.toml"
+printf 'model = "x"\n' >"$work/plain.pi.toml"
+printf 'model = "x"\n' >"$work/elsewhere/trusted.pi.toml"
+printf 'authority = "root"\n' >"$work/bad.pi.toml"
+NOGGING_ROOT="$root" python3 - "$nogg" "$work" "$root" <<'AUTH' && ok "a Pi spec's authority: marked decides, unmarked fails closed, unknown refused" || bad "Pi spec authority"
+import sys
+from pathlib import Path
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("sf_pi_authority", sys.argv[1]).load_module()
+work, root = Path(sys.argv[2]), Path(sys.argv[3])
+authority = lambda p: m.pi_launch_authority(p, m.load_pi_spec(p))
+assert authority(work / "custom.pi.toml") == "trusted"
+assert authority(work / "plain.pi.toml") == "restricted"
+assert authority(work / "elsewhere/trusted.pi.toml") == "restricted", "a trusted.pi.toml outside the profile directory"
+stock = root / ".nogging/launch-profiles/trusted.pi.toml"
+assert m.pi_launch_authority(stock, {}) == "trusted", "the stock trusted spec without a key"
+try:
+    m.load_pi_spec(work / "bad.pi.toml")
+    raise SystemExit("an unknown authority was accepted")
+except RuntimeError as exc:
+    assert "authority" in str(exc), exc
+AUTH
+
+# The launch snapshot: cleanup deletes only the directory beside the record
+# file, never a path the (agent-writable) record names; failures leave no
+# partial directory and never crash cleanup.
+NOGGING_ROOT="$root" python3 - "$nogg" "$work/snap" "$repo_root" <<'SNAP' && ok "the Pi launch snapshot is removed from beside its record only, and its failures are contained" || bad "Pi snapshot cleanup"
+import contextlib, io, os, sys
+from pathlib import Path
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("sf_pi_snapshot", sys.argv[1]).load_module()
+base, repo = Path(sys.argv[2]), Path(sys.argv[3])
+sdir, victim = base / "sessions", base / "openspec"
+sdir.mkdir(parents=True); victim.mkdir(); (victim / "spec.md").write_text("keep")
+record = sdir / "lead-pi.json"
+hashes = m.pi_extension_snapshot(repo, sdir / "lead-pi.pi-extensions")
+assert set(hashes) == {"nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts"}, hashes
+# A record that names another directory steers nothing.
+rec = {"agent": "pi", "pi_extension_snapshot": {"path": str(victim)}}
+m.remove_pi_extension_snapshot(record, rec)
+assert (victim / "spec.md").read_text() == "keep", "the named directory was deleted"
+assert not (sdir / "lead-pi.pi-extensions").exists(), "the 0700/0400 snapshot was not removed"
+assert rec.get("pi_extension_snapshot_removed_at")
+# A symlink where the snapshot should be is never followed.
+(sdir / "lead-ln.pi-extensions").symlink_to(victim)
+m.remove_pi_extension_snapshot(sdir / "lead-ln.json", {"agent": "pi"})
+assert (victim / "spec.md").exists() and (sdir / "lead-ln.pi-extensions").is_symlink()
+# A snapshot that cannot be removed gives a NOTE, not a crash.
+stuck = sdir / "lead-stuck.pi-extensions"
+m.pi_extension_snapshot(repo, stuck)
+os.chmod(stuck, 0o500)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    m.remove_pi_extension_snapshot(sdir / "lead-stuck.json", {"agent": "pi"})
+os.chmod(stuck, 0o700)
+assert "NOTE: could not remove the Pi extension snapshot" in out.getvalue(), out.getvalue()
+# A copy that fails part-way leaves no directory, and the error is a refusal.
+src = base / "src"; (src / ".pi/extensions").mkdir(parents=True)
+(src / ".pi/extensions/nogging-guard.ts").write_text("guard")
+(src / ".pi/extensions/nogging-lifecycle.ts").write_text("lifecycle")
+os.chmod(src / ".pi/extensions/nogging-lifecycle.ts", 0o000)
+try:
+    m.pi_extension_snapshot(src, sdir / "lead-half.pi-extensions")
+    raise SystemExit("an unreadable extension was copied")
+except RuntimeError as exc:
+    assert "launch refused" in str(exc), exc
+finally:
+    os.chmod(src / ".pi/extensions/nogging-lifecycle.ts", 0o600)
+assert not (sdir / "lead-half.pi-extensions").exists(), "a partial snapshot was left"
+try:
+    m.pi_extension_snapshot(repo, base / "missing-parent/x.pi-extensions")
+    raise SystemExit("a snapshot under a missing directory was accepted")
+except RuntimeError as exc:
+    assert "launch refused" in str(exc), exc
+SNAP
+text=$("$nogg" session capabilities --agent pi --profile restricted)
+[[ "$text" == *"(enforced by: guard)"* && "$text" == *"os_isolation"*"none"* ]] \
+  && ok "the text output names the enforcing control and the missing isolation" || bad "text capabilities: $text"
+python3 - "$nogg" <<'NOTES' && ok "the launch notice for a restricted Pi promises no approval prompts" || bad "Pi launch notice"
+import sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("sf_pi_notes", sys.argv[1]).load_module()
+notes = " ".join(m.session_launch_notes("lead", "pi", "restricted"))
+assert "no approval prompts" in notes and "committed, unpushed branch" in notes and "no OS isolation" in notes, notes
+assert "attach to approve" not in notes and "stops at approval prompts" not in notes, notes
+assert not m.session_launch_notes("lead", "pi", "trusted"), "trusted Pi gets no restricted notice"
+assert "only the read, grep, find and ls tools" in " ".join(m.session_launch_notes("loop", "pi", "restricted"))
+assert m.session_launch_notes("lead", "pi", "custom", pi_authority="restricted"), "the resolved authority decides"
+NOTES
 
 # --- SPEC-eeuv: a Lead never adopts a live Lead's Bead ------------------------------
 python3 - "$nogg" <<'PY' && ok "recover marks an owned Bead, and stays loud unless its Lead is proven working" || bad "recover owners"

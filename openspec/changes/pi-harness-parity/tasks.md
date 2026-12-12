@@ -1,6 +1,6 @@
 ## 1. Authority and context (start at once)
 
-- [ ] TASK-PIH-001 [standard] [security] [~700 loc] A restricted, read-only or loop Pi session is held to the same limits as a Claude one: no push, pull request or remote sync when restricted, read-only tools when read-only, no MCP where Claude and Codex are restricted, and `session capabilities` and the launch notice say so.
+- [x] TASK-PIH-001 [standard] [security] [~700 loc] A restricted, read-only or loop Pi session is held to the same limits as a Claude one: no push, pull request or remote sync when restricted, read-only tools when read-only, no MCP where Claude and Codex are restricted, and `session capabilities` and the launch notice say so.
   Per design Decision 2, the `pi-onboarding` requirements on the restricted denies, on read-only and MCP flags and on the stated limitation, and the `agent-neutral-launch` requirement on authority levels.
   Launcher: the Pi branch of scripts/session-launch exports `NOGG_SESSION_AUTHORITY` and `NOGG_SESSION_READ_ONLY`, passes `--tools read,grep,find,ls --no-mcp` for `--read-only` and for a restricted `loop` role and `--no-mcp` for restricted, and refuses any flag it was given for Pi and cannot honour instead of dropping it.
   Guard: .pi/extensions/nogging-guard.ts denies the restricted commands of .nogging/launch-profiles/restricted.json under restricted authority or a supervised session without an authority value, each refusal naming the allowed way forward, and denies `bash`, `write` and `edit` when read-only; standalone Pi is unchanged.

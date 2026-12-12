@@ -123,6 +123,39 @@ NODE
   if [[ $rc -eq 0 ]]; then ok "the Pi guard refuses every canonical spelling"
   elif [[ $rc -eq 2 ]]; then skip_pi "this node cannot load TypeScript"
   else bad "the Pi guard missed a spelling: $(cat "$work/pi.out")"; fi
+
+  # The deny list cannot drift (pi-harness-parity Decision 2): every Bash deny of
+  # the restricted Claude profile is refused by the Pi guard under restricted
+  # authority, read from restricted.json itself.
+  cat >"$work/pi-restricted.mjs" <<'NODE'
+import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+let mod;
+try { mod = await import(pathToFileURL(process.argv[2]).href); }
+catch (e) { console.log("IMPORT_FAILED"); process.exit(2); }
+const env = { NOGG_SESSION_NAME: "sf-parity", NOGG_SESSION_AUTHORITY: "restricted" };
+const denies = JSON.parse(readFileSync(process.argv[3], "utf8")).permissions.deny
+  .map((entry) => /^Bash\((.*?)(?::\*)?\)$/.exec(entry)).filter(Boolean).map((m) => m[1]);
+if (denies.length < 10) { console.log("too few Bash denies read: " + denies.join(", ")); process.exit(1); }
+const missed = denies.filter((cmd) => !mod.shellRefusal(cmd + " target", env));
+if (missed.length) { console.log("the guard allows: " + missed.join(" | ")); process.exit(1); }
+NODE
+  rc=0; node "$work/pi-restricted.mjs" "$repo_root/.pi/extensions/nogging-guard.ts" \
+    "$repo_root/.nogging/launch-profiles/restricted.json" >"$work/pi.out" 2>&1 || rc=$?
+  if [[ $rc -eq 0 ]]; then ok "the Pi guard refuses every Bash deny of restricted.json under restricted authority"
+  elif [[ $rc -eq 2 ]]; then skip_pi "this node cannot load TypeScript"
+  else bad "the deny list drifted: $(cat "$work/pi.out")"; fi
+  # A deny added to restricted.json alone fails the check, naming the command.
+  python3 - "$repo_root/.nogging/launch-profiles/restricted.json" "$work/drifted.json" <<'PY'
+import json, sys
+profile = json.load(open(sys.argv[1]))
+profile["permissions"]["deny"].append("Bash(npm publish:*)")
+json.dump(profile, open(sys.argv[2], "w"))
+PY
+  rc=0; node "$work/pi-restricted.mjs" "$repo_root/.pi/extensions/nogging-guard.ts" "$work/drifted.json" >"$work/pi.out" 2>&1 || rc=$?
+  if [[ $rc -eq 2 ]]; then skip_pi "this node cannot load TypeScript"
+  elif [[ $rc -eq 1 ]] && grep -qF "npm publish" "$work/pi.out"; then ok "The deny list cannot drift: a deny missing from the guard fails, naming it"
+  else bad "a drifted deny list passed: $(cat "$work/pi.out")"; fi
 else
   skip_pi "node is not installed"
 fi

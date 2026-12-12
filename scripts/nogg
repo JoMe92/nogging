@@ -5046,7 +5046,105 @@ def load_pi_spec(path):
                 f"string, got {value!r}")
     reject_reasoning_effort(spec, f"Pi launch spec {path}")
     reject_effort(spec, f"Pi launch spec {path}")
+    if "authority" in spec and spec["authority"] not in PI_AUTHORITIES:
+        raise RuntimeError(f"Pi launch spec {path}: authority {spec['authority']!r} must be one of "
+                           f"{', '.join(PI_AUTHORITIES)}; launch refused")
     return spec
+PI_AUTHORITIES = ("restricted", "trusted")
+def pi_launch_authority(profile_path, spec):
+    """The authority a Pi launch exports to its guard (pi-harness-parity Decision 2):
+    the spec's `authority` key, else `trusted` for the stock `trusted.pi.toml` in
+    the configured profile directory and `restricted` for any other spec, so an
+    unmarked custom spec (a `trusted.pi.toml` elsewhere included) fails closed."""
+    if spec.get("authority"):
+        return spec["authority"]
+    stock = ROOT / scfg("session_launch_profile_dir", ".nogging/launch-profiles") / "trusted.pi.toml"
+    try:
+        return "trusted" if Path(profile_path).resolve() == stock.resolve() else "restricted"
+    except OSError:
+        return "restricted"
+# Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
+# guard is required; a missing lifecycle or context extension only warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts")
+def pi_extension_snapshot(source_root, target):
+    """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
+    new owner-only directory `target`, each file read-only (0400), and return the
+    SHA-256 of each copied file. The directory stays owner-writable so cleanup
+    and `rm -r` can remove it; same-user files are never a boundary (Decision 13).
+    Refuses when the guard is missing or `target` exists; a failed copy leaves
+    no directory behind."""
+    source = Path(source_root) / ".pi/extensions"
+    if not (source / "nogging-guard.ts").is_file():
+        raise RuntimeError(f"the Pi guard is missing: {source / 'nogging-guard.ts'}; run Nogging update "
+                           f"to restore the installed payload; launch refused")
+    target = Path(target)
+    try:
+        target.mkdir(mode=0o700)
+    except OSError as exc:
+        raise RuntimeError(f"cannot create the Pi extension snapshot {target} ({exc.__class__.__name__}); "
+                           f"launch refused") from exc
+    try:
+        os.chmod(target, 0o700)    # mkdir's mode is masked by the umask
+        hashes = {}
+        for name in PI_OWN_EXTENSIONS:
+            if not (source / name).is_file():
+                continue
+            data = (source / name).read_bytes()
+            fd = os.open(target / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            os.chmod(target / name, 0o400)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+    except OSError as exc:
+        _remove_snapshot_dir(target)
+        raise RuntimeError(f"cannot write the Pi extension snapshot {target} ({exc.__class__.__name__}); "
+                           f"launch refused") from exc
+    return hashes
+def _remove_snapshot_dir(target):
+    """Remove a snapshot directory, never through a symlink; a NOTE on failure."""
+    target = Path(target)
+    try:
+        if target.is_symlink() or not target.is_dir():
+            return False
+        shutil.rmtree(target)
+        return True
+    except OSError as exc:
+        print(f"NOTE: could not remove the Pi extension snapshot {target} ({exc.__class__.__name__}); "
+              f"remove it by hand")
+        return False
+def remove_pi_extension_snapshot(record_path, rec):
+    """Delete a retiring record's launch snapshot. The path is derived from the
+    record file's own name, never read from the record: an agent that can write
+    the session store must not steer this delete (it runs outside any fence)."""
+    if rec.get("agent") != "pi":
+        return
+    record_path = Path(record_path)
+    if _remove_snapshot_dir(record_path.parent / f"{record_path.stem}.pi-extensions"):
+        rec["pi_extension_snapshot_removed_at"] = now()
+def parse_herdr_pi_integration(text):
+    """The path herdr reports for its installed Pi integration, else None. The
+    status line reads `pi: current (v9) (/path/herdr-agent-state.ts)`."""
+    for line in (text or "").splitlines():
+        found = re.fullmatch(r"pi:\s+(.+?)\s+\((/[^()]+)\)\s*", line.strip())
+        if found and not found.group(1).startswith("not installed"):
+            return found.group(2)
+    return None
+def pi_herdr_integration(binary="herdr"):
+    """herdr's Pi integration, only when `herdr integration status` reports it
+    installed and the file exists. Read-only; any failure reports None."""
+    try:
+        result = subprocess.run([binary, "integration", "status"], capture_output=True,
+                                text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    path = parse_herdr_pi_integration(result.stdout) if result.returncode == 0 else None
+    return path if path and Path(path).is_file() else None
+def pi_herdr_extension(backend_name, backend):
+    """herdr's Pi integration for a launch on `backend_name`: on herdr only, and
+    herdr is not even asked on any other backend (Decision 13)."""
+    if backend_name != "herdr":
+        return None
+    return pi_herdr_integration(getattr(backend, "binary", None) or "herdr")
 PI_EXTENSIONS_DIR = ".pi/nogging/extensions"
 def pi_extensions_errors(value, base):
     """Every defect of the `pi_extensions` config key, each naming the key, the
@@ -5218,6 +5316,10 @@ def validate_launch_contract(contract, argv, agent):
         raise RuntimeError("session-launch contract lacks Claude effort forwarding; run Nogging update")
     if "--pi-extension" in argv[1:] and "pi-extensions" not in contract["features"]:
         raise RuntimeError("session-launch contract lacks pi-extensions loading; run Nogging update")
+    # A wrapper predating Pi authority would drop the authority, the snapshot
+    # and the MCP and tool flags, and start Pi unrestricted; refuse it.
+    if agent == "pi" and "pi-authority" not in contract["features"]:
+        raise RuntimeError("session-launch contract lacks Pi authority enforcement; run Nogging update")
     options = contract.get("options")
     if not isinstance(options, dict):
         raise RuntimeError("session-launch contract has no option schema; run Nogging update")
@@ -5296,7 +5398,7 @@ def session_helper_diagnostics():
     for flag in ("--agent", "--settings", "--prompt", "--cwd", "--bead",
                  "--sandbox", "--approval", "--network", "--readonly-root",
                  "--provider", "--model", "--reasoning-effort", "--effort", "--mode", "--session-id", "--resume", "--remote-control",
-                 "--pi-extension"):
+                 "--pi-extension", "--authority", "--pi-snapshot", "--pi-herdr-integration"):
         argv += [flag, "probe"]
     argv += ["--read-only", "--instructions-only", "--no-commands", "--continue"]
     try:
@@ -7777,7 +7879,7 @@ def session_launch_profile_line(profile_label, prompt_path):
 launch_profile_line = session_launch_profile_line
 
 
-def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=None, *, role=None, agent=None, profile=None, full_access=False):
+def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=None, *, role=None, agent=None, profile=None, full_access=False, pi_authority=None):
     """Return NOTE lines for launch output."""
     if role_or_agent in ("planning", "lead", "orchestrator", "loop") or str(role_or_agent).startswith("specialist:"):
         r = role_or_agent if role is None else role
@@ -7797,6 +7899,15 @@ def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=Non
     if r == "loop" and norm_agent == "codex" and p == "restricted":
         notes.append("NOTE: a restricted Codex loop run has no command tools: it cannot read the checkout, "
                      "so it reports only from its prompt; use authority trusted or Claude to inspect files")
+    # Pi has no approval prompts: a restricted Pi works unattended inside the
+    # guard's denies (pi-harness-parity Decision 2), so no notice promises any.
+    if norm_agent == "pi" and (pi_authority or p) == "restricted":
+        notes.append("NOTE: restricted Pi has no approval prompts: once kicked off it works unattended, the guard "
+                     "denies push, pull requests and remote sync, and there is no OS isolation; it hands over a "
+                     "committed, unpushed branch (pass --full-access for a Lead that pushes)")
+        if r == "loop":
+            notes.append("NOTE: a restricted Pi loop run has only the read, grep, find and ls tools and no MCP: "
+                         "it reads the checkout but runs no command and writes nothing; use authority trusted to act")
     return notes
 
 
@@ -8320,6 +8431,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
     restricted_codex_loop = bool(loop) and agent == "codex" and loop["authority"] == "restricted"
     if restricted_codex_loop:
         read_only = True
+    # A restricted Pi loop run gets the read-only tools and no MCP, matching
+    # Codex's no-commands read-only run (pi-harness-parity Decision 2).
+    if bool(loop) and agent == "pi" and loop["authority"] == "restricted":
+        read_only = True
     role_meta, role_slug = normalize_role(role)
     planning_launch_authority(role_meta, agent, profile, full_access)
     unwritable = read_only_launch_path(role_meta, ignore_usage_gate)
@@ -8440,6 +8555,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if bead:
         inner += ["--bead", bead]
     claude_session_id = None
+    pi_authority = pi_herdr_path = pi_snapshot_hashes = None
     if agent == "claude":
         if resume:
             inner += ["--resume", resume]
@@ -8532,25 +8648,27 @@ def _session_launch(role, bead, cwd, read_only, owner,
         if resume:
             inner += ["--resume", resume]
     else:  # pi: no per-session permissions file and no sandbox/approval/
-           # network spec — the floor is the always-on guard extension
-           # (`.pi/extensions/nogging-guard.ts`), which reads
-           # `.nogging/locks/openspec.readonly` directly at tool-call time.
-           # That means, unlike Codex, this branch passes nothing extra for
-           # the openspec/ write boundary (openspec_readonly is not consulted
-           # here) and never constructs a flag that would disable or bypass
-           # the guard for either authority level. The wrapper explicitly
-           # loads it and refuses startup if the payload is missing.
-        floor_file = Path(workdir) / ".pi/extensions/nogging-guard.ts"
-        if not floor_file.is_file() and not allocate_planning:
-            print(f"warning: {floor_file} is absent — the Nogging command floor for "
-                  f"Pi is missing; the wrapper will refuse startup. Restore the "
-                  f"installed payload.", file=sys.stderr)
+           # network spec — the floor and the authority are the always-on guard
+           # extension (`.pi/extensions/nogging-guard.ts`), which reads
+           # `.nogging/locks/openspec.readonly` directly at tool-call time and
+           # the authority the wrapper exports. Nothing here disables or
+           # bypasses it at either level. The wrapper loads it, with the
+           # lifecycle extension, from a read-only launch snapshot of this
+           # checkout's copy, written below once the session name is known.
+        if not (ROOT / ".pi/extensions/nogging-guard.ts").is_file():
+            raise RuntimeError(f"the Pi guard is missing: {ROOT / '.pi/extensions/nogging-guard.ts'}; "
+                               f"run Nogging update to restore the installed payload; launch refused")
         effective_settings_path = None
-        inner += ["--agent", "pi"]
+        pi_authority = pi_launch_authority(profile_path, pi_spec)
+        inner += ["--agent", "pi", "--authority", pi_authority,
+                  "--pi-snapshot", str(sdir / f"{name}.pi-extensions")]
         if "provider" in pi_spec:
             inner += ["--provider", pi_spec["provider"]]
         for extension in pi_extensions:
             inner += ["--pi-extension", extension]
+        pi_herdr_path = pi_herdr_extension(backend_name, selected_backend)
+        if pi_herdr_path:
+            inner += ["--pi-herdr-integration", pi_herdr_path]
         if selected_model is not None:
             inner += ["--model", selected_model]
     if read_only: inner.append("--read-only")
@@ -8573,6 +8691,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
             effective_path = sdir / f"{name}.settings.json"
             effective_settings_path = str(effective_path)
             inner[inner.index("--settings") + 1] = effective_settings_path
+        if agent == "pi":
+            inner[inner.index("--pi-snapshot") + 1] = str(sdir / f"{name}.pi-extensions")
     live = tmux_sessions()
     for _, rec in session_records():
         if is_orchestrator:
@@ -8601,9 +8721,19 @@ def _session_launch(role, bead, cwd, read_only, owner,
             json.loads(rec_path.read_text()).get("state") in SESSION_TERMINAL_STATES)
         if not prior_terminal:
             raise RuntimeError(f"session {name} already exists; refusing to reuse or overwrite it")
-    prepared_ref = (selected_backend.prepare(name, workdir)
-                    if hasattr(selected_backend, "prepare") else None)
     data_dir(sdir)
+    if agent == "pi":
+        # The session loads Nogging's extensions from this snapshot, so an edit
+        # to `.pi/extensions/` in a worktree changes nothing for it (Decision 13).
+        # Taken before the backend is prepared, so a failed copy leaks no pane.
+        pi_snapshot_hashes = pi_extension_snapshot(ROOT, sdir / f"{name}.pi-extensions")
+    try:
+        prepared_ref = (selected_backend.prepare(name, workdir)
+                        if hasattr(selected_backend, "prepare") else None)
+    except BaseException:
+        if agent == "pi":
+            _remove_snapshot_dir(sdir / f"{name}.pi-extensions")
+        raise
     if agent == "claude":
         effective_path.write_text(json.dumps(settings_out, indent=2) + "\n")
     record = {
@@ -8663,6 +8793,11 @@ def _session_launch(role, bead, cwd, read_only, owner,
     }
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
+    if agent == "pi":
+        record["pi_authority"] = pi_authority
+        record["pi_extension_snapshot"] = {"path": str(sdir / f"{name}.pi-extensions"),
+                                           "sha256": pi_snapshot_hashes}
+        record["pi_herdr_integration"] = pi_herdr_path
     if route:
         record["routing"] = route["block"]
     # A table-less agent's tier is recorded without any table lookup to attribute.
@@ -8762,11 +8897,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if route:
         print(f"  {routing_line(route['block'])}")
     print(session_launch_profile_line(profile_label, prompt_path))
-    for note in session_launch_notes(role_meta, agent, profile_label, profile=profile, full_access=full_access):
+    for note in session_launch_notes(role_meta, agent, profile_label, profile=profile, full_access=full_access,
+                                     pi_authority=pi_authority):
         print(note)
     if route and route["block"]["mode"] == "off-list":
         print(f"NOTE: {agent} is not on the {route['block']['role']} routing list; launched without routing")
-    if ((role_meta == "lead" or role_meta.startswith("specialist:")) and not (
+    if agent != "pi" and ((role_meta == "lead" or role_meta.startswith("specialist:")) and not (
             profile or prompt or full_access)) or (
             is_planning and agent == "claude" and not (profile or full_access)):
         print(f"⚠ {name} launched in restricted/manual mode — it will not act "
@@ -8851,17 +8987,31 @@ def _codex_capabilities(spec):
         "rebase_without_operator": ("unknown", "the broker socket from inside Codex's sandbox is not established"),
         "in_process_specialists": ("unknown", "Nogging dispatches no Codex subagent; `multi_agent` is untested here"),
     }
-def _pi_capabilities():
-    """A Pi launch resolves a provider and model only: no sandbox, no approval spec.
-    What it does require is the guard, and the wrapper refuses to start without it."""
+PI_ISOLATION = ("none: Pi runs without OS isolation under every profile, by decision (no network or "
+                "filesystem sandbox); for OS isolation use Codex's restricted level or a VM or container "
+                "around the whole host")
+def _pi_capabilities(authority):
+    """Pi's answers follow its authority (pi-harness-parity Decisions 2, 13 and 20).
+    Each is `(answer, reason, enforced_by)`: `guard` for the guard extension's
+    denies, `launch` for a launch flag or refusal, `nothing` where no control
+    decides it. No answer rests on OS isolation, because Pi has none."""
     if not (ROOT / ".pi/extensions/nogging-guard.ts").is_file():
-        return {name: ("no", "the Pi guard is missing, so a launch refuses to start") for name in CAPABILITIES}
-    open_host = ("yes", "Pi has no sandbox; only the guard's command floor applies, at every authority level")
+        return {name: ("no", "the Pi guard is missing, so a launch refuses to start", "launch")
+                for name in CAPABILITIES}
+    if authority == "restricted":
+        push = ("no", "the guard denies git push under restricted authority", "guard")
+        pull_request = ("no", "the guard denies gh under restricted authority", "guard")
+        dolt = ("yes", "the local server through bd; the guard denies remote sync (bd sync, "
+                       "bd dolt push/pull/clone, dolt push/pull/remote)", "guard")
+    else:
+        push = ("yes", "trusted authority: the guard allows a plain git push", "nothing")
+        pull_request = ("yes", "trusted authority: the guard allows gh", "nothing")
+        dolt = ("yes", "trusted authority: the guard allows bd, remote sync included", "nothing")
     return {
-        "launch_child_sessions": _host_launch_capability(),
-        "reach_dolt": open_host, "push": open_host, "open_pull_request": open_host,
-        "rebase_without_operator": _rebase_capability(),
-        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent"),
+        "launch_child_sessions": (*_host_launch_capability(), "nothing"),
+        "reach_dolt": dolt, "push": push, "open_pull_request": pull_request,
+        "rebase_without_operator": (*_rebase_capability(), "nothing"),
+        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent", "nothing"),
     }
 def session_capabilities(agent=None, profile=None, as_json=False):
     """What a Lead of this agent and authority can do, derived from what launch
@@ -8874,21 +9024,27 @@ def session_capabilities(agent=None, profile=None, as_json=False):
     elif agent == "codex":
         found = _codex_capabilities(load_codex_spec(profile_path))
     elif agent == "pi":
-        load_pi_spec(profile_path)
-        found = _pi_capabilities()
+        found = _pi_capabilities(pi_launch_authority(profile_path, load_pi_spec(profile_path)))
     else:
         load_antigravity_spec(profile_path)
         found = {}
-    if found.get("push", ("unknown",))[0] == "no":
+    # A pull request needs a pushed branch; an answer that is already `no` keeps
+    # its own, more direct reason.
+    if found.get("push", ("unknown",))[0] == "no" and found.get("open_pull_request", ("unknown",))[0] != "no":
         found["open_pull_request"] = ("no", "it cannot push a branch")
-    table = {name: dict(zip(("answer", "reason"), found.get(name, ("unknown", f"not derived for {agent}"))))
+    table = {name: dict(zip(("answer", "reason", "enforced_by"),
+                            found.get(name, ("unknown", f"not derived for {agent}"))))
              for name in CAPABILITIES}
+    extra = {"os_isolation": PI_ISOLATION} if agent == "pi" else {}
     if as_json:
-        print(json.dumps({"agent": agent, "profile": profile_label, "capabilities": table}, indent=2))
+        print(json.dumps({"agent": agent, "profile": profile_label, "capabilities": table, **extra}, indent=2))
         return
     print(f"{agent} / {profile_label}")
     for name, row in table.items():
-        print(f"  {name:<24} {row['answer']:<8} {row['reason']}")
+        enforced = f" (enforced by: {row['enforced_by']})" if "enforced_by" in row else ""
+        print(f"  {name:<24} {row['answer']:<8} {row['reason']}{enforced}")
+    if extra:
+        print(f"  {'os_isolation':<24} {PI_ISOLATION}")
 def reconciled_state(rec, live):
     """The state to report: an active record whose backend session has vanished is
     `failed` (a crash), not the stale value on disk."""
@@ -9155,6 +9311,7 @@ def session_cleanup(name, reap=False):
         release_planning_lock(session_record=rec)
         _archive_log(rec)
         _remove_effective_settings(rec)
+        remove_pi_extension_snapshot(path, rec)
         transition(path, rec, "retired", retired_at=now())
         print(f"retired {nm}")
     if not name:
@@ -14105,6 +14262,18 @@ def run_quiet_deny_rules(rec=None):
         except (OSError, ValueError, AttributeError) as exc:
             raise RuntimeError(f"run-quiet: cannot read this session's deny rules ({exc.__class__.__name__}); "
                                "refusing") from exc
+        rules += [r for r in deny if isinstance(r, str) and r not in rules]
+    elif (rec or {}).get("agent") == "pi" and rec.get("pi_authority") != "trusted":
+        # Pi has no settings file: a restricted Pi session (or one recorded
+        # without an authority) gets the restricted profile's denies, as its
+        # guard does (pi-harness-parity Decision 2).
+        try:
+            profile, _ = resolve_launch_file("restricted", "session_launch_profile_dir",
+                                             ".nogging/launch-profiles", ".json")
+            deny = (json.loads(Path(profile).read_text()).get("permissions") or {}).get("deny") or []
+        except (OSError, ValueError, AttributeError, RuntimeError) as exc:
+            raise RuntimeError(f"run-quiet: cannot read the restricted profile's deny rules for this Pi session "
+                               f"({exc.__class__.__name__}); refusing") from exc
         rules += [r for r in deny if isinstance(r, str) and r not in rules]
     return [(rule, m.group(1).split()) for rule in rules if (m := BASH_RULE_RE.match(rule))]
 def run_quiet_denied(argv, rules, depth=0):

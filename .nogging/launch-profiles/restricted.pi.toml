@@ -1,26 +1,34 @@
 # Nogging Pi launch spec — the `restricted` authority level for a
-# `session launch --agent pi` session.
+# `session launch --agent pi` session. It is the default level.
 #
-# Unlike Claude and Codex, Pi has no native sandbox and no first-party
-# permissions/approval model this bridge can drive. The command floor for
-# Pi comes entirely from the always-on guard extension
-# (`.pi/extensions/nogging-guard.ts`, ships with this same change,
-# TASK-PIA-004): it enforces the Nogging command floor and the
-# `openspec/` write boundary by reading `.nogging/locks/openspec.readonly`
-# directly at tool-call time. That guard is active at BOTH the `restricted`
-# and `trusted` levels — `session_launch()` never constructs a flag that
-# would disable or bypass it.
+# Pi has no approval prompts and no sandbox of its own, so a restricted Pi
+# session works unattended inside these controls:
+#   - the guard extension (`.pi/extensions/nogging-guard.ts`), loaded from a
+#     read-only launch snapshot: the command floor, the `openspec/` write
+#     boundary, and the Bash denies of `restricted.json` (`git push`,
+#     `git remote`, `git config`, `bd sync`, `bd dolt push|pull|clone`,
+#     `dolt push|pull|remote`, `gh`, `chmod -R`, `curl`, `wget` and the
+#     floor), plus MCP tools;
+#   - the launch flags: `--no-extensions` with an explicit extension list,
+#     `--no-mcp`, and for a read-only or loop session the read-only tools;
+#   - the `openspec/` mount fence.
+# So it pushes nothing and opens no pull request: it commits locally and
+# signals done with "branch <name> committed, not pushed".
 #
-# Honesty note (matches the spec): this is a strictly weaker guarantee than
-# the `claude` and `codex` `restricted` level. There is NO network sandbox
-# and NO filesystem sandbox under either Pi authority level — only the
-# command floor and the openspec/ write boundary are enforced. Do not treat
-# `restricted` here as equivalent to `restricted` for `claude` or `codex`.
+# The guard rules apply to Pi's own tools; they are not an operating-system
+# boundary. Pi runs without OS isolation under every profile, by Product Owner
+# decision (2026-12-11): there is no network or filesystem sandbox, which is
+# weaker than Codex's `restricted` level. For OS isolation use Codex's
+# `restricted` level, or run the whole host inside a VM or container of your
+# own.
 #
-# Keys (both optional; `session_launch()` reads only these two, and neither
-# is required — an empty/all-comment file is valid):
+# Keys (all optional; an all-comment file is valid):
+#   authority  "restricted" or "trusted" -> exported as NOGG_SESSION_AUTHORITY;
+#              without it this file is restricted (`trusted.pi.toml` is the
+#              only file trusted by name)
 #   provider   quoted string -> pi --provider <name>
 #   model      quoted string -> pi --model <pattern>
 #
+authority = "restricted"
 # provider = "anthropic"
 # model    = "claude-..."

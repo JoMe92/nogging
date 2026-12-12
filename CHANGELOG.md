@@ -17,6 +17,19 @@ and GitHub Releases for that history.
   prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
   result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
 
+### Changed
+
+- A restricted Pi Lead no longer pushes: the Pi guard now denies what Claude's restricted profile
+  denies (`git push`, `gh`, remote Git and Dolt sync, `git config`, `chmod -R`, `curl`, `wget`) and
+  MCP tools, keyed by the authority the launch exports, and a supervised session without one is
+  treated as restricted. A supervised Pi no longer loads personal extensions or packages: it starts
+  with `--no-extensions` and only Nogging's guard, lifecycle and context extensions from a hashed
+  launch snapshot, the enabled `pi_extensions` and, on herdr, herdr's Pi integration. Restricted and
+  read-only sessions get `--no-mcp` (read-only and restricted loop runs also only the read tools),
+  a trusted one keeps MCP, a flag Pi cannot honour refuses the launch, and `session capabilities`
+  and the launch notice follow the authority and state that Pi runs without OS isolation, by
+  decision. (SPEC-6dy1)
+
 ## [3.10.1] - 2026-12-12
 
 ### Changed
