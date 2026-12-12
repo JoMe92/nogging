@@ -80,7 +80,7 @@ function shellOf(width = { value: false }) {
 const fire = (node, type, event = {}) => { for (const listener of node.listeners[type] ?? []) listener({ target: node, ...event }); };
 const attr = (node, name) => node.getAttribute(name);
 
-test('the shell has one main navigation with the seven parents, a bottom bar and the page', () => {
+test('the shell has one main navigation with every parent, a bottom bar and the page', () => {
   const { shell, rail, bottom, main } = shellOf();
   assert.equal(attr(rail, 'aria-label'), 'Main');
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), SECTIONS.map((s) => [s.label, s.href]));
