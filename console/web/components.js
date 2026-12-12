@@ -277,3 +277,23 @@ export function nextAction({ title, effect, action }) {
   return el('section', { class: 'ds-next', 'aria-label': title },
     el('h2', { class: 'ds-next-title' }, title), effect ? el('p', { class: 'ds-next-effect' }, effect) : null, action);
 }
+
+/**
+ * A toolbar: the controls of one page or panel in one labelled row, so a reader and a screen
+ * reader find them together. `label` names what the controls act on ("Live updates").
+ */
+export function toolbar(label, ...nodes) {
+  return el('div', { class: 'ds-toolbar', role: 'toolbar', 'aria-label': label }, ...nodes);
+}
+
+/**
+ * A status row: short facts side by side (how fresh the reading is, what it covers, whether it is
+ * live or paused), announced politely. Each item is text or a node; `stale` marks the row as
+ * out of date in words the items already carry, and in the warning role.
+ * @param {(string | Node | null | undefined)[]} items
+ * @param {{stale?: boolean, class?: string}} [options]
+ */
+export function statusRow(items, { stale = false, ...attrs } = {}) {
+  return el('p', { role: 'status', ...attrs, class: join('ds-status-row', stale && 'ds-status-row-stale', attrs.class) },
+    items.filter((item) => item !== null && item !== undefined && item !== '').map((item) => el('span', { class: 'ds-status-item' }, item)));
+}
