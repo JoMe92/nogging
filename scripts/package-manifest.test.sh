@@ -49,7 +49,7 @@ const required = [
   'openspec/config.yaml',
   // The Pi extensions every supervised Pi launch loads (session-launch).
   '.pi/extensions/nogging-guard.ts', '.pi/extensions/nogging-lifecycle.ts',
-  '.pi/extensions/nogging-context.ts',
+  '.pi/extensions/nogging-context.ts', '.pi/extensions/nogging-specialists.ts',
   ...manifest.verbatim,
   ...manifest.scaffold.map(item => item.from),
   ...manifest.docs.map(item => item.from),

@@ -101,6 +101,8 @@ test("The child environment has no session name, the specialist role and the par
 	assert.equal(env.NOGG_SESSION_ROOT, "/main");
 	assert.equal(env.PATH, "/bin");
 	assert.equal(parent.NOGG_SESSION_NAME, "sf-lead-a", "the parent's environment is not changed");
+	// A read-only parent's child is read-only too, so its own guard allows only reads.
+	assert.equal(childEnv(entry, { ...parent, NOGG_SESSION_READ_ONLY: "1" }).NOGG_SESSION_READ_ONLY, "1");
 	// A supervised parent without a known authority fails closed; standalone stays standalone.
 	assert.equal(childEnv(entry, { NOGG_SESSION_NAME: "sf-lead-b" }).NOGG_SESSION_AUTHORITY, "restricted");
 	assert.equal(childAuthority({ NOGG_SESSION_AUTHORITY: "root" }), "restricted");

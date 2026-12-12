@@ -5064,8 +5064,9 @@ def pi_launch_authority(profile_path, spec):
     except OSError:
         return "restricted"
 # Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
-# guard is required; a missing lifecycle or context extension only warns in the wrapper.
-PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts")
+# guard is required; a missing lifecycle, context or specialists extension only
+# warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts", "nogging-specialists.ts")
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
     new owner-only directory `target`, each file read-only (0400), and return the
@@ -5145,6 +5146,103 @@ def pi_herdr_extension(backend_name, backend):
     if backend_name != "herdr":
         return None
     return pi_herdr_integration(getattr(backend, "binary", None) or "herdr")
+# The specialist roster, the same `.claude/agents/<type>.md` files Claude's Task
+# tool uses, and the Claude tools the Pi specialists extension maps to Pi's
+# (pi-harness-parity Decision 8). An entry naming any other tool is unavailable.
+PI_ROSTER_DIR = ".claude/agents"
+PI_ROSTER_TOOLS = ("Read", "Grep", "Glob", "Bash", "Edit", "Write")
+# The fixed boundary rules before a Pi specialist's roster body. The same text
+# as BOUNDARY_RULES in .pi/extensions/nogging-specialists.ts; scripts/pi-specialists.test.sh
+# keeps the two equal.
+PI_SPECIALIST_BOUNDARY = "\n".join([
+    "# Nogging specialist boundary",
+    "",
+    "You are a Nogging specialist working for the Lead Agent. These rules come before your "
+    "instructions below, and the Nogging guard enforces them:",
+    "",
+    "1. You work on exactly one Bead, the one the Lead names in your task. You never claim, close, "
+    "re-status or create a Bead.",
+    "2. You never write under openspec/.",
+    "3. You never commit, push, merge, rebase, reset or tag. The Lead owns commits and Bead changes "
+    "and makes them from your result.",
+    "4. You end with a structured result: what you did or found, every file you changed, the checks "
+    "you ran and their outcome.",
+    "5. You report every discovery up to the Lead in that result; you never record it yourself.",
+])
+def pi_roster_entry(text):
+    """(fields, body) of one roster file's frontmatter, as the Pi extension reads it."""
+    lines = text.lstrip("\ufeff").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text.strip()
+    end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+    if end is None:
+        return {}, text.strip()
+    fields = {}
+    for line in lines[1:end]:
+        found = re.match(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$", line)
+        if found:
+            fields[found.group(1)] = re.sub(r"^([\"'])(.*)\1$", r"\2", found.group(2).strip())
+    return fields, "\n".join(lines[end + 1:]).strip()
+def pi_roster_unavailable(kind, text):
+    """Why the Pi specialists extension would not offer this roster entry, else None."""
+    fields, body = pi_roster_entry(text)
+    named = [t.strip() for t in fields.get("tools", "").split(",") if t.strip()]
+    unknown = [t for t in named if t not in PI_ROSTER_TOOLS]
+    if "name" in fields and fields["name"] != kind:
+        return f"its frontmatter names {json.dumps(fields['name'])}, not {kind}"
+    if unknown:
+        return f"it names {', '.join(unknown)}, which Pi has no mapping for"
+    if not named:
+        return "it names no tools"
+    if not body:
+        return "it has no instructions"
+    return None
+def pi_roster(root):
+    """[(type, unavailable reason or None)] of every `.claude/agents/<type>.md`, in name order."""
+    out = []
+    for path in sorted((Path(root) / PI_ROSTER_DIR).glob("*.md")):
+        kind = path.stem
+        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", kind):
+            continue
+        try:
+            out.append((kind, pi_roster_unavailable(kind, path.read_text(encoding="utf-8"))))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return out
+def pi_specialist_roster_text(role_meta, workdir):
+    """The text an out-of-process Pi specialist's launch prompt gains: the fixed
+    boundary rules and the body of `.claude/agents/<type>.md` from the launch
+    working directory. Refuses an unknown or unreadable type before any side effect."""
+    kind = role_meta.split(":", 1)[1]
+    root = Path(workdir)
+    known = ", ".join(k for k, _ in pi_roster(root)) or "none"
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", kind):
+        raise RuntimeError(f"--role {role_meta}: not a roster type (a file name in {PI_ROSTER_DIR}); "
+                           f"known: {known}; launch refused")
+    path = root / PI_ROSTER_DIR / f"{kind}.md"
+    try:
+        _, body = pi_roster_entry(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        raise RuntimeError(f"--role {role_meta}: no roster entry {path}; known: {known}; launch refused") from None
+    if not body:
+        raise RuntimeError(f"--role {role_meta}: {path} has no instructions; launch refused")
+    return f"{PI_SPECIALIST_BOUNDARY}\n\n# Your instructions ({kind})\n\n{body}"
+def pi_specialist_prompt(snapshot, prompt_path, roster_text):
+    """Write the launch prompt of an out-of-process Pi specialist into its launch
+    snapshot (owner-only, read-only): the resolved launch prompt, then the roster
+    text. Returns (path, sha256)."""
+    base = Path(prompt_path).read_text(encoding="utf-8") if prompt_path and Path(prompt_path).is_file() else ""
+    data = (base.rstrip("\n") + "\n\n" + roster_text + "\n" if base.strip() else roster_text + "\n").encode()
+    target = Path(snapshot) / "specialist-prompt.md"
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(target, 0o400)
+    except OSError as exc:
+        raise RuntimeError(f"cannot write the Pi specialist prompt {target} ({exc.__class__.__name__}); "
+                           f"launch refused") from exc
+    return target, hashlib.sha256(data).hexdigest()
 PI_EXTENSIONS_DIR = ".pi/nogging/extensions"
 def pi_extensions_errors(value, base):
     """Every defect of the `pi_extensions` config key, each naming the key, the
@@ -8508,6 +8606,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
     # exist yet is checked against the main checkout it is created from.
     pi_extensions = validate_pi_extensions(
         CFG.get("pi_extensions"), ROOT if allocate_planning else Path(cwd or ROOT).resolve()) if agent == "pi" else []
+    # An out-of-process Pi specialist gets its roster text in its launch prompt;
+    # an unknown type refuses here, before any side effect (Decision 8).
+    pi_roster_text = (pi_specialist_roster_text(role_meta, Path(cwd or ROOT).resolve())
+                      if agent == "pi" and role_meta.startswith("specialist:") else None)
     if routed:
         selected_model, model_source = routed["selection"]["model"], routed["selection"]["model_source"]
         reasoning_effort = routed["selection"]["effort"]
@@ -8727,6 +8829,16 @@ def _session_launch(role, bead, cwd, read_only, owner,
         # to `.pi/extensions/` in a worktree changes nothing for it (Decision 13).
         # Taken before the backend is prepared, so a failed copy leaks no pane.
         pi_snapshot_hashes = pi_extension_snapshot(ROOT, sdir / f"{name}.pi-extensions")
+    pi_specialist = None
+    if pi_roster_text:
+        try:
+            prompt_file, prompt_hash = pi_specialist_prompt(sdir / f"{name}.pi-extensions", prompt_path, pi_roster_text)
+        except BaseException:
+            _remove_snapshot_dir(sdir / f"{name}.pi-extensions")
+            raise
+        inner[inner.index("--prompt") + 1] = str(prompt_file)
+        pi_specialist = {"type": role_meta.split(":", 1)[1], "roster": f"{PI_ROSTER_DIR}/{role_meta.split(':', 1)[1]}.md",
+                         "prompt": str(prompt_file), "sha256": prompt_hash}
     pi_inbox = None
     if agent == "pi":
         # The session's private inbox (pi-harness-parity Decision 7), refused
@@ -8810,6 +8922,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
         record["pi_extension_snapshot"] = {"path": str(sdir / f"{name}.pi-extensions"),
                                            "sha256": pi_snapshot_hashes}
         record["pi_herdr_integration"] = pi_herdr_path
+        if pi_specialist:
+            record["pi_specialist"] = pi_specialist
     if pi_inbox:
         # The protocol of the lifecycle extension the session loads: the snapshot copy.
         protocol = pi_inbox_module().lifecycle_protocol(
@@ -9030,8 +9144,21 @@ def _pi_capabilities(authority):
         "launch_child_sessions": (*_host_launch_capability(), "nothing"),
         "reach_dolt": dolt, "push": push, "open_pull_request": pull_request,
         "rebase_without_operator": (*_rebase_capability(), "nothing"),
-        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent", "nothing"),
+        "in_process_specialists": _pi_specialists_capability(),
     }
+def _pi_specialists_capability():
+    """In-process specialists for a Pi Lead: the specialists extension a launch
+    loads and the roster entries it would offer (Decision 8)."""
+    if not (ROOT / ".pi/extensions/nogging-specialists.ts").is_file():
+        return ("no", "the specialists extension .pi/extensions/nogging-specialists.ts is missing", "launch")
+    roster = pi_roster(ROOT)
+    available = [kind for kind, why in roster if why is None]
+    withheld = "; ".join(f"{kind} is unavailable: {why}" for kind, why in roster if why is not None)
+    if not available:
+        return ("no", f"no available roster entry in {PI_ROSTER_DIR}" + (f" ({withheld})" if withheld else ""), "launch")
+    reason = (f"{len(available)} available of {len(roster)} roster entries in {PI_ROSTER_DIR}, run as bounded "
+              f"child Pi processes by the specialist tool of .pi/extensions/nogging-specialists.ts")
+    return ("yes", reason + (f"; {withheld}" if withheld else ""), "launch")
 def session_capabilities(agent=None, profile=None, as_json=False):
     """What a Lead of this agent and authority can do, derived from what launch
     resolves (session-wake design Decision 11). `unknown` means it cannot be

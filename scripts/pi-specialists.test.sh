@@ -10,6 +10,12 @@
 #    has no session name, reaches the CLI helper of the launching checkout, so
 #    it writes outside openspec/ and is refused inside it and at `git commit`.
 #
+# 3. medium (stub pi, tmux and bd, a temporary checkout): "A Pi specialist
+#    session knows its role" (its appended system prompt holds the roster body and
+#    the boundary rules), an unknown type is refused before any side effect,
+#    "Capabilities report Pi specialists", a read-only Lead keeps the tool, and
+#    the boundary text of scripts/nogg equals the extension's.
+#
 # Offline: no real pi, bd, model or network. Like floor-parity.test.sh, the Node
 # step prints a SKIP line where node cannot strip types, and fails under CI.
 set -euo pipefail
@@ -78,6 +84,145 @@ NODE
     bad "the snapshot guard in a specialist child: $out"
   fi
 fi
+
+# --- 3. the launcher and the capability answer --------------------------------
+for _inherited in "${!HERDR_@}" "${!NOGG_@}" TMUX TMUX_PANE; do unset -v "$_inherited"; done
+source "$root/scripts/lib/test-fixture-config.sh"
+export XDG_CACHE_HOME="$work/cache" HOME="$work/home" PI_CODING_AGENT_DIR="$work/pi-agent"
+mkdir -p "$work/bin"
+cat >"$work/bin/bd" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "show" ]]; then printf '[{"id":"%s","title":"stub"}]\n' "${2:-}"; exit 0; fi
+if [[ "${1:-}" == "dep" && "${2:-}" == "list" ]]; then echo '[]'; exit 0; fi
+echo "stub bd: refusing $*" >&2; exit 1
+STUB
+# tmux records the wrapper argv of `new-session`; pi records its argv.
+cat >"$work/bin/tmux" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[:1] == ["-L"]: args = args[2:]
+def live(): return os.environ["TMUX_ARGV"] + ".live-" + args[args.index("-t" if args[0] == "has-session" else "-s") + 1]
+if args[:1] == ["has-session"]: sys.exit(0 if os.path.exists(live()) else 1)
+if args[:1] == ["new-session"]:
+    open(live(), "w").close()
+    json.dump(args[args.index("--") + 1:], open(os.environ["TMUX_ARGV"], "w"))
+STUB
+cat >"$work/bin/pi" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+json.dump(sys.argv[1:], open(os.environ["PI_ARGV"], "w"))
+STUB
+chmod +x "$work/bin/"*
+export PATH="$work/bin:$PATH" TMUX_ARGV="$work/tmux.json" PI_ARGV="$work/pi-argv.json"
+co="$work/co"
+mkdir -p "$co/.nogging/state" "$co/scripts" "$co/.pi/extensions" "$co/.claude/agents" "$co/openspec"
+cp "$root/scripts/nogg" "$root/scripts/nogg_usage.py" "$root/scripts/session-launch" "$root/scripts/session-log-writer" \
+   "$root/scripts/openspec-sandbox" "$co/scripts/"
+cp -r "$root/scripts/lib" "$co/scripts/lib"
+cp "$root/.pi/extensions/"nogging-*.ts "$co/.pi/extensions/"
+cp "$root/.claude/agents/"*.md "$co/.claude/agents/"
+cp -r "$root/.nogging/launch-profiles" "$root/.nogging/launch-prompts" "$co/.nogging/"
+copy_host_config "$root/.nogging/config.json" "$co/.nogging/config.json"
+python3 - "$co/.nogging/config.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+for key in ("session_launch_profile", "session_launch_prompt", "pi_extensions"): cfg.pop(key, None)
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+PY
+git -C "$co" init -q
+unset NOGG_OPENSPEC_FENCE NOGG_STARTUP_LOG
+# launch <role> [args...]: nogg session launch, then the wrapper argv tmux was given.
+launch() {
+  local role="$1"; shift
+  rm -f "$TMUX_ARGV" "$PI_ARGV"
+  NOGGING_ROOT="$co" "$co/scripts/nogg" session launch --role "$role" --bead SPEC-spc --cwd "$co" --agent pi "$@" \
+    >"$work/out" 2>&1 || return 1
+  python3 -c 'import json, sys; print("\0".join(json.load(open(sys.argv[1]))), end="")' "$TMUX_ARGV" >"$work/inner"
+  local -a inner=()
+  mapfile -d '' inner <"$work/inner"
+  "${inner[@]}" >/dev/null 2>"$work/err"
+}
+newest_record() { ls -t "$co"/.nogging/state/sessions/*.json | grep -v '\.settings\.json$' | head -1; }
+
+if launch specialist:architect --full-access; then
+  python3 - "$PI_ARGV" "$(newest_record)" "$root/.claude/agents/architect.md" "$root/.nogging/launch-prompts/autonomous.md" <<'PY' \
+    && ok "A Pi specialist session knows its role: the appended prompt holds the launch prompt, the boundary rules and the architect body" \
+    || { bad "Pi specialist session prompt"; cat "$work/out" "$work/err"; }
+import hashlib, json, os, re, stat, sys
+argv, rec = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+body = re.split(r"^---$", open(sys.argv[3]).read(), maxsplit=2, flags=re.M)[2].strip()
+launch_prompt = open(sys.argv[4]).read().strip()
+prompt = argv[argv.index("--append-system-prompt") + 1]
+assert prompt.startswith(launch_prompt), prompt[:200]
+assert "# Nogging specialist boundary" in prompt and "You never commit, push, merge, rebase, reset or tag" in prompt
+assert prompt.rstrip().endswith(body), prompt[-200:]
+spec = rec["pi_specialist"]
+assert spec["type"] == "architect" and spec["roster"] == ".claude/agents/architect.md", spec
+assert os.path.dirname(spec["prompt"]) == rec["pi_extension_snapshot"]["path"]
+assert stat.S_IMODE(os.stat(spec["prompt"]).st_mode) == 0o400
+assert hashlib.sha256(open(spec["prompt"], "rb").read()).hexdigest() == spec["sha256"]
+exts = [argv[i + 1] for i, a in enumerate(argv) if a == "--extension"]
+assert exts[3] == rec["pi_extension_snapshot"]["path"] + "/nogging-specialists.ts", exts
+assert "nogging-specialists.ts" in rec["pi_extension_snapshot"]["sha256"]
+PY
+else
+  bad "the specialist launch failed: $(cat "$work/out" "$work/err" 2>/dev/null)"
+fi
+
+rm -f "$TMUX_ARGV"
+records_before=$(ls "$co/.nogging/state/sessions" | wc -l)
+if launch specialist:sorcerer --full-access; then
+  bad "an unknown specialist type was launched"
+elif grep -qF "no roster entry" "$work/out" && grep -qF "known: architect, backend-engineer" "$work/out" \
+    && [[ ! -e "$TMUX_ARGV" && $(ls "$co/.nogging/state/sessions" | wc -l) -eq $records_before ]]; then
+  ok "an unknown type is refused before any side effect, naming the known types"
+else
+  bad "unknown type refusal: $(cat "$work/out")"
+fi
+
+if launch lead --read-only; then
+  python3 - "$PI_ARGV" <<'PY' && ok "a read-only Lead keeps the specialist tool: --tools read,grep,find,ls,specialist" || bad "read-only tools: $(cat "$PI_ARGV")"
+import json, sys
+argv = json.load(open(sys.argv[1]))
+assert argv[argv.index("--tools") + 1] == "read,grep,find,ls,specialist", argv
+PY
+else
+  bad "the read-only launch failed: $(cat "$work/out" "$work/err" 2>/dev/null)"
+fi
+
+capability() { NOGGING_ROOT="$co" "$co/scripts/nogg" session capabilities --agent pi --profile trusted --json \
+  | python3 -c 'import json, sys; c = json.load(sys.stdin)["capabilities"]["in_process_specialists"]; print(c["answer"], "|", c["reason"])'; }
+got=$(capability)
+[[ $got == "yes | 6 available of 6 roster entries"* ]] \
+  && ok "Capabilities report Pi specialists: yes with six available" || bad "capabilities: $got"
+printf -- '---\nname: web-researcher\ndescription: x\ntools: Read, WebFetch\n---\nbody\n' >"$co/.claude/agents/web-researcher.md"
+got=$(capability)
+[[ $got == "yes | 6 available of 7 roster entries"*"web-researcher is unavailable: it names WebFetch"* ]] \
+  && ok "an entry naming an unmapped tool is reported unavailable" || bad "capabilities with an unmapped tool: $got"
+if [[ ${strip[*]-} != none ]] && command -v node >/dev/null 2>&1; then
+  node_count=$(node ${strip[@]+"${strip[@]}"} --no-warnings --input-type=module - "$root/.pi/extensions/nogging-specialists.ts" "$co" <<'NODE'
+import { pathToFileURL } from "node:url";
+const { loadRoster, offeredEntries } = await import(pathToFileURL(process.argv[2]).href);
+console.log(offeredEntries(loadRoster(process.argv[3]), {}).offered.length);
+NODE
+  )
+  [[ $node_count == 6 ]] && ok "the capability count and the extension's offer agree" || bad "the extension offers $node_count"
+  same=$(node ${strip[@]+"${strip[@]}"} --no-warnings --input-type=module - "$root/.pi/extensions/nogging-specialists.ts" <<'NODE'
+import { pathToFileURL } from "node:url";
+const { BOUNDARY_RULES } = await import(pathToFileURL(process.argv[2]).href);
+process.stdout.write(BOUNDARY_RULES);
+NODE
+  )
+  python3 - "$root/scripts/nogg" "$same" <<'PY' && ok "scripts/nogg and the extension give the same boundary rules" || bad "the boundary rules differ"
+import sys
+from importlib.machinery import SourceFileLoader
+assert SourceFileLoader("n", sys.argv[1]).load_module().PI_SPECIALIST_BOUNDARY == sys.argv[2]
+PY
+fi
+rm "$co/.pi/extensions/nogging-specialists.ts"
+got=$(capability)
+[[ $got == "no | the specialists extension"*"missing" ]] && ok "without the extension the answer is no" || bad "no extension: $got"
 
 [[ $fail -eq 0 ]] && echo "all pi-specialists checks passed"
 exit "$fail"
