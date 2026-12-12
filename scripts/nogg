@@ -7731,13 +7731,14 @@ def launch_attribution(record, bead_recs, complexity, complexity_source, tier_se
             "configured_effort": record.get("reasoning_effort"),
             "selection_version": version, "selection_hash": digest}
 def attributed_tier_selection(agent, tier_selection):
-    """The tier selection whose table version a launch attributes. A table-less
-    agent's tier (a routed Pi entry) is recorded without any table lookup to
-    attribute; a Pi tier resolved from table entries attributes its table like
-    Claude's and Codex's."""
-    if agent in MODEL_SELECTION_AGENTS or (tier_selection or {}).get("model_tier_source"):
-        return tier_selection
-    return None
+    """The tier selection whose table version a launch attributes. A Pi tier
+    recorded without any table lookup (a routed Pi entry when the installed
+    table predates Pi's rows) has no table to attribute; a Pi tier resolved
+    from table entries attributes its table like Claude's and Codex's."""
+    if (agent in MODEL_SELECTION_OPTIONAL_AGENTS
+            and not (tier_selection or {}).get("model_tier_source")):
+        return None
+    return tier_selection
 def usage_source_key(rec):
     """(runtime, conversation) without discovery side effects."""
     agent = rec.get("agent") or "claude"
