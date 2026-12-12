@@ -17,19 +17,17 @@ the rest applies to every runtime — Claude Code, Codex, or another.
    [test policy](docs/testing-policy.md): locally a Lead runs only
    `./scripts/nogg test changed` while working and `./scripts/nogg test commit`
    before each commit; `./scripts/nogg test bead` is left to CI unless a
-   reason is noted. The full suite is CI's job:
-   `./scripts/nogg test full` is only for a release, the
+   reason is noted. `./scripts/nogg test full` is only for a release, the
    nightly run or an explicit recorded reason. Weakening a test — deleting
    it, adding a skip, dropping assertions — takes a `Test-Integrity:
    <reason>` commit trailer and a discovery note on the Bead. Run a long command (a suite, a build) as one
    blocking call with a timeout long enough for it to finish —
    `./scripts/nogg run-quiet -- <command>` prints one line on success and
-   only the tail on failure — and never poll a running command (*Tool notes*
-   has the per-runtime detail). Then close the Bead (`bd close <id>`) and
+   only the tail on failure — never poll a running command. Close the Bead (`bd close <id>`) and
    run `./scripts/nogg task-done <id>` (refuses unless the Bead is already closed).
-   Mapped tasks tick; standalone and follow-ups have no checkbox.
-   Invalid mappings and oversized fast work fail. Add a note listing every commit SHA
-   and evidence.
+   Bundle the mapped tick into the Bead's last commit; standalone and follow-ups
+   have no checkbox. Invalid mappings and oversized fast work fail. Add a note
+   listing every commit SHA and evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note. Never encode the
    discovery as serialized data (no JSON, no key/value block). An execution
