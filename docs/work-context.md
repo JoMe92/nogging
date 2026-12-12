@@ -36,7 +36,8 @@ after every compaction, on all three runtimes, from the same generator.
 
 `init` and `update` wire the Claude Code and Codex entries into an installed repository, once
 each and beside the entries `bd` and you wrote, and `remove` takes them away again (see
-[installation](installation.md#what-init-writes)); the Pi extensions ship with the Pi payload.
+[the installation guide](https://jome92.github.io/nogging/installation/#what-init-writes)); the
+Pi extensions ship with the Pi payload.
 
 `--hook` reads the Bead from the calling session's record (`NOGG_SESSION_NAME`, the records under
 `.nogging/state/sessions/` of the main checkout) and prints the runtime's hook output: one line of
