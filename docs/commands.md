@@ -152,7 +152,8 @@ field contract are documented in [Nogging Console API](console-api.md).
 **Purpose.** What a Lead needs about one Bead, the same for every runtime. `bead context` prints
 the Bead's task brief: the Bead, its task line, the requirements and design Decisions it cites,
 the non-goals, the dependencies, the discoveries, the rules, the newest progress and hand-off,
-the test runs and the next step, each with its source. It only reads.
+the test runs and the next step, each with its source. It only reads. `bead progress` and
+`bead discovery` write the Bead's progress note and discoveries after checking them.
 
 **Common forms.**
 
@@ -160,13 +161,23 @@ the test runs and the next step, each with its source. It only reads.
 ./scripts/nogg bead context <id>
 ./scripts/nogg bead context <id> --json
 ./scripts/nogg bead context <id> --section <name> [--full]
+./scripts/nogg bead progress <id> "<what is done, what is next>"
+./scripts/nogg bead discovery <id> [--blocking] "<what was found, the evidence, the follow-up>"
 ```
 
 Any role or the operator. The text is capped at 16 KiB, and a cut section names the
 `--section <name> --full` command that reloads it; `--json` carries the same content with
 `schema_version: 1`. A missing task mapping and a plan changed after the Bead was created are
 said in the brief; when Beads is unreachable the brief says so, still prints the OpenSpec and
-Git sections, and exits 3. See [Work context](work-context.md).
+Git sections, and exits 3.
+
+`progress` appends `progress: <text>`; `discovery` adds the `discovery` label and the prose, and
+`--blocking` also sets the Bead `blocked`. Inside a supervised session only its own Bead, and
+never from a planning, loop, specialist or read-only session; the operator may write any Bead.
+The text must be prose (not JSON, not mostly `key: value` lines), at most 4 KiB, a discovery at
+least 40 characters, and the working directory inside the Bead's worktree or the main checkout.
+A refusal exits 2 before `bd` runs; a `bd` failure exits 1. Raw `bd update` stays valid. See
+[Work context](work-context.md).
 
 ## evidence
 

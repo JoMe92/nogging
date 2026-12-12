@@ -110,3 +110,71 @@ the line cut and the excerpt limit, for one section with `--section` or for the 
 | 1 | the argument is not a Bead ID, or Beads does not know the Bead |
 | 2 | a usage error, such as an unknown `--section` |
 | 3 | Beads is unreachable; the brief still holds the OpenSpec and Git sections |
+
+## Progress notes and discoveries
+
+The brief reads the newest `progress:` line and the `Discovery…:` lines of the Bead's notes. Two
+commands write them, after checking who writes, where from and what:
+
+```bash
+./scripts/nogg bead progress <id> "parser done; next: the renderer"
+./scripts/nogg bead discovery <id> "The stub knows one Bead only, so the second fixture never loads; a follow-up adds one."
+./scripts/nogg bead discovery <id> --blocking "<what was found, the evidence, why it blocks the task>"
+```
+
+`progress` appends `progress: <text>`. `discovery` adds the `discovery` label and appends
+`Discovery: <prose>`; `--blocking` also sets the Bead `blocked` and writes
+`Discovery (blocking): <prose>`. Each note is stored as one paragraph, so the brief shows it
+whole. Put `--` before a text that starts with `-`.
+
+A write is refused, before `bd` runs, when:
+
+- **it is not your Bead.** Inside a supervised session only the session record's own Bead may be
+  written; the refusal names it. Outside a session (the operator) any Bead may.
+- **your session writes no execution notes.** A planning, loop, specialist or read-only session
+  is refused: a planner records its findings in the plan, and a specialist reports to its Lead,
+  which writes the note.
+- **it runs from elsewhere.** The working directory must lie inside the Bead's worktree (its
+  implementation worktree, or the checkout of a live session holding it) or the main checkout;
+  another checkout nested inside the main checkout does not count as the main checkout.
+- **it is not prose** (AGENTS.md hard rule 4): text that parses as JSON or is a bracketed or
+  markup structure, in a code fence or not; text whose lines, `;` parts or `key=value` words are
+  mostly `key: value` or `key=value` fields; or a block of three or more lines that are all
+  labels. A labelled sentence such as `Evidence: the guard test shows it.` stays prose, and the
+  text's own leading `progress:` or `Discovery:` is no field.
+- **it is too long or too short**: over 4 KiB, a control or bidirectional-override character,
+  or a discovery under 40 characters.
+
+The caller is the session that process ancestry proves, as for `nogg evidence add`; a session
+name the proof does not confirm is refused, and the refusal names the raw `bd update` form.
+Inside the OpenSpec fence, whose PID namespace hides the session process, nothing can be proven:
+only there, and only when ancestry proves no session at all, the one live record the environment
+names is taken, by name. These rules are a guardrail against writing the wrong Bead or the wrong
+kind of note, not a boundary: the same process may run `bd update` itself, and a process that
+leaves its session's process tree reads as the operator. `bd` gets one argument list, never a
+shell, so a note holding `;` or `$(…)` stays one argument. It runs with Dolt auto-start off, since
+the shared Dolt server is host-owned, and is stopped after 20 s (a SIGTERM to the command stops it
+too); a timeout says the note may or may not have landed, so read the brief before writing again.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | the note is written |
+| 1 | `bd` failed; its first line is printed |
+| 2 | a rule refused the write, or a usage error; `bd` was not called |
+
+Raw `bd update <id> --append-notes …` stays valid; the commands are the preferred form.
+
+## Pi tools
+
+A supervised Pi session gets the brief and the writes as tools
+(`.pi/extensions/nogging-beads.ts`), by role:
+
+| Role | `bead_context` | `bead_progress` | `bead_discovery` |
+| --- | --- | --- | --- |
+| lead | own Bead | own Bead | own Bead |
+| planning | any Bead, read-only | no | no |
+| specialist child, specialist, read-only, loop | own (the parent's) Bead | no | no |
+
+A session that holds no Bead, such as a loop, gets no tool. Each tool runs the matching `nogg bead` command through `pi.exec` with an argument array and
+returns its text, cut at 16 KiB; the command checks the caller again. See
+[Using Nogging with Pi](using-with-pi.md#beads-tools).

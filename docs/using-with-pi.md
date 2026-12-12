@@ -51,6 +51,7 @@ copied verbatim on every `init`/`update`:
 | `.pi/extensions/nogging-guard.ts` | The **guard extension**: Pi's project-local floor, since Pi ships no native sandbox or execution-policy mechanism of its own. See *The guard extension* below. |
 | `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`, and reads the session's inbox so `kickoff`, `send` and `nudge --message` are acknowledged. See *The lifecycle extension* and *Delivery* below. |
 | `.pi/extensions/nogging-context.ts` | The **context extension**: primes the session with `bd prime` and gives it the `.claude/rules/` path rules, as Claude's SessionStart hook and rules do. See *Session context* below. |
+| `.pi/extensions/nogging-beads.ts` | The **Beads tools**: `bead_context`, `bead_progress` and `bead_discovery`, by the session's role. See *Beads tools* below. |
 | `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage` and `web-fetch`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
 
 A user's own `.pi/settings.json` or other `.pi/*` content is never touched.
@@ -69,7 +70,7 @@ denies and in the launch flags:
 | --- | --- | --- | --- | --- | --- | --- |
 | **restricted** | default | the floor, the OpenSpec boundary, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`), inline interpreter code, Git outside its local subcommands, and every tool but Pi's built-ins (MCP tools included) | `--no-extensions`, `--no-mcp` | off | **none** | default (no autonomous claim) |
 | **trusted** | `--full-access` | the floor and the OpenSpec boundary | `--no-extensions`, `--extension builtin:mcp` | the operator's servers | **none** | autonomous |
-| **read-only** (either level) | `--read-only` | every tool but `read`, `grep`, `find` and `ls` | `--tools read,grep,find,ls`, `--no-mcp` | off | **none** | as selected |
+| **read-only** (either level) | `--read-only` | every tool but `read`, `grep`, `find` and `ls` | `--tools read,grep,find,ls,bead_context`, `--no-mcp` | off | **none** | as selected |
 | **restricted loop run** | a scheduled loop with authority `restricted` | as read-only | as read-only | off | **none** | loop |
 
 A restricted Pi Lead therefore never pushes and never opens a pull request: it
@@ -332,6 +333,43 @@ set to another runtime) and in a specialist child. It keeps no process-global
 running `bd prime` in `session_shutdown`, so after `/reload` exactly one priming
 is active. A missing file only warns at launch: the session then runs unprimed.
 
+## Beads tools
+
+`.pi/extensions/nogging-beads.ts` gives a supervised Pi session the task brief
+and the validated Beads writes of [Work context](work-context.md) as tools.
+`session launch` loads it after the context extension; a missing file only
+warns, and the session then runs `nogg bead` in its shell. What a session gets
+follows its role, read from its session record and its environment together
+(either one restricting restricts):
+
+| Role | `bead_context` | `bead_progress` | `bead_discovery` |
+| --- | --- | --- | --- |
+| lead | own Bead | own Bead | own Bead |
+| planning | any Bead, read-only | no | no |
+| specialist child, specialist, read-only, loop | own (the parent's) Bead | no | no |
+
+A session that holds no Bead, such as a loop, gets no tool.
+
+- `bead_context` runs `nogg bead context <id>` (optional `section`, `full`); a
+  read-only launch lists it among its tools, since the brief never writes.
+- `bead_progress` runs `nogg bead progress <id> -- <text>`.
+- `bead_discovery` runs `nogg bead discovery <id> [--blocking] -- <prose>`.
+
+Each tool calls the `nogg` of the checkout that launched the session through
+`pi.exec` with an argument array, never a shell, and returns the command's
+text, cut at 16 KiB. The command checks the caller, the Bead, the working
+directory and the prose again, and its refusal comes back as a failed tool
+result. The tool waits at most 45 s, the command's own `bd` call 20 s; a write
+that times out says the note may or may not be there, so read `bead_context`
+before writing it again. A call cancelled before it runs writes nothing. The guard admits these three tools by name under `restricted`
+authority, and refuses the two writes in a read-only, specialist, planning or
+loop session. The extension is inert outside a supervised session, in a Pi
+child of another runtime and for the Orchestration Agent; it keeps no
+process-global marker, registers the tools on `session_start` and stops a
+running command in `session_shutdown`, so after `/reload` one set is active. A
+specialist child of a Pi Lead loads only the guard today, so it has no Beads
+tool yet.
+
 ## Skills
 
 Pi discovers the skills the installer ships under `.agents/skills/` (and
@@ -377,11 +415,11 @@ of the same acts (`git send-pack`, `git subtree push`, `git-push` by path,
 `nogg pr open`, Dolt's `dolt_push` procedures), inline interpreter code
 (`python3 -c`, `node -e`, a program read from stdin, awk's `system()`,
 `make --eval`), a program name it cannot read (`$GH`, a glob or brace
-expansion), and any tool but Pi's built-ins, MCP tools included. Git runs only
+expansion), and any tool but Pi's built-ins and the [Beads tools](#beads-tools), MCP tools included. Git runs only
 its local subcommands, and `git -c` only identity and output settings, so an
 alias or a configured command defined on the command line, in `GIT_CONFIG_*` or
 in a configuration file is refused. With `NOGG_SESSION_READ_ONLY=1` it allows
-only the `read`, `grep`, `find` and `ls` tools. It reads the shell text the way a shell would, keeping quoted text and
+only the `read`, `grep`, `find` and `ls` tools and `bead_context`. It reads the shell text the way a shell would, keeping quoted text and
 heredoc bodies as data: a command is matched after `;`, `&&`, `||`, `|`, `&`,
 inside `$( )`, backquotes and `<( )`, behind redirections, after `env`,
 `command`, `timeout`, `coproc`, `nogg run-quiet --` and similar wrappers, Git's

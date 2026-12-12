@@ -95,6 +95,14 @@ for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs
         if old in value:
             bad.append(f"{rel}: still says {old!r}")
 
+# The validated Beads writes (agent-work-context TASK-AWC-002): the instruction files name the
+# wrappers as the preferred form, the Pi tools, and keep the raw `bd` forms valid, a blocking one too.
+for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+    require(rel, "./scripts/nogg bead discovery <id>", "./scripts/nogg bead progress <id>",
+            "`bead_discovery`", "`bead_progress`", "stays valid", "--blocking",
+            "bd update <id> [--status blocked] --add-label discovery --append-notes",
+            '--append-notes "progress: …"')
+
 for line in bad:
     print("FAIL -", line)
 if bad:
