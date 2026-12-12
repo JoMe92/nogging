@@ -3,7 +3,7 @@
 Read `README.md`, `docs/operating-model.md`, and the active Bead before work.
 This file is the single canonical instruction file for every agent tool.
 Anything tool-specific is confined to the **Tool notes** section at the end;
-the rest applies to every runtime: Claude Code, Codex or another.
+the rest applies to every runtime.
 
 ## Hard rules
 
@@ -22,7 +22,7 @@ the rest applies to every runtime: Claude Code, Codex or another.
    nightly run or an explicit recorded reason. Weakening a test — deleting
    it, adding a skip, dropping assertions — takes a `Test-Integrity:
    <reason>` commit trailer and a discovery note on the Bead. Run a long command (a suite, a build) as one
-   blocking call with a timeout long enough for it to finish —
+   blocking call with a timeout that covers it —
    `./scripts/nogg run-quiet -- <command>` prints one line on success and
    only the tail on failure — never poll a running command. Close the Bead (`bd close <id>`) and
    run `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one
