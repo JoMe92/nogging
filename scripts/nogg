@@ -12754,7 +12754,7 @@ def _pi_inbox_state(name):
         return inbox, rec, "absent", None
     state, why = mod.judge_marker(marker, rec, alive=pid_alive, start_of=process_start,
                                   pid_ns=pid_namespace(), parent_of=mod.process_parent,
-                                  age=mod.marker_age(inbox))
+                                  age=mod.marker_age(inbox), locate=mod.locate_in_namespace)
     return inbox, rec, state, why
 
 class _PiNotDelivered(RuntimeError):
