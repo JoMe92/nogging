@@ -54,11 +54,11 @@ export async function streamTurn(ctx, { owner, chat, body, refuse, ledger = null
   } catch {
     return refuse(503, 'unavailable', 'the planning chat cannot say what it offers right now');
   }
-  if (!caps?.available) return refuse(503, 'unavailable', caps?.reason ?? 'the planning chat is off on this host');
-  // The client the turn names (Pi when none): unavailable is refused with its own reason, never another client.
+  // The client the turn names (Pi when none) decides alone: the top-level fields are Pi's, so a host
+  // without Pi still runs Claude Code, and an unavailable client is refused with its own reason, never another's.
   const client = clientOf(caps, body?.runtime ?? 'pi');
   if (!client) return refuse(400, 'bad_request', 'that planning client does not exist');
-  if (!client.available) return refuse(503, 'unavailable', client.reason ?? 'that planning client is not available on this host');
+  if (!client.available) return refuse(503, 'unavailable', client.reason ?? 'the planning chat is off on this host');
   const { req, res } = ctx;
   let started = false;
   return new Promise((resolve) => {

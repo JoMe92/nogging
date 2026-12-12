@@ -65,10 +65,11 @@ export function consentNodes(preview, on) {
 /** The client, model and effort choices, or the reason the chat or the chosen client cannot run here. */
 export function controlsNodes({ caps, choice, quota, pinned = null, consent = null }, on) {
   if (!caps) return [el('p', { class: 'planner-chat-meta' }, 'Reading what the planner offers…')];
-  if (!caps.available) {
+  const clients = clientsOf(caps);
+  // The top-level fields are Pi's: the chat is unavailable only when no client is.
+  if (!clients.some((c) => c.available)) {
     return [notice({ kind: 'info', title: 'The planning chat is not available here' }, el('p', null, caps.reason ?? 'It is off on this host.'))];
   }
-  const clients = clientsOf(caps);
   const client = clients.find((c) => c.runtime === (choice?.runtime ?? 'pi')) ?? clients[0];
   const row = [];
   if (clients.length > 1) {
@@ -192,7 +193,7 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
     view.send.disabled = !chosenAvailable() || Boolean(state.active);
   };
   /** Whether the chosen client can answer here. */
-  const chosenAvailable = () => Boolean(state.caps?.available && state.choice?.provider
+  const chosenAvailable = () => Boolean(state.choice?.provider
     && clientsOf(state.caps).find((c) => c.runtime === (state.choice.runtime ?? 'pi'))?.available);
   const update = (index, change) => {
     state.turns[index] = change(state.turns[index]);

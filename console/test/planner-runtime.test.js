@@ -165,6 +165,35 @@ test('an unavailable Claude client is refused with its reason and the Pi chat st
   assert.equal('runtime' in nogg.turns[0].params, false, 'a Pi grant is as it always was');
 });
 
+test('a host without Pi still runs Claude Code when it is selected, and refuses Pi with Pi\'s reason', async () => {
+  const piOff = { ...piClient, available: false, reason: 'Pi is not installed on this host', models: [] };
+  const caps = () => ({ ...piOff, clients: [piOff, claudeClient()] });
+  const where = project();
+  const { nogg, laptop } = await enrolled(where, caps);
+  const { body: { draft } } = await laptop.post('/api/v1/planner/drafts', { title: 'Idea' });
+  const claude = await laptop.turn(draft.id, { request: 'req-00000001', message: 'Plan it', ...CLAUDE });
+  assert.equal(claude.status, 200, 'the top-level fields are Pi\'s: they never gate another client');
+  assert.equal(claude.events.at(-1).status, 'completed');
+  assert.equal(nogg.turns[0].params.runtime, 'claude');
+
+  const other = (await laptop.post('/api/v1/planner/drafts', { title: 'Another' })).body.draft;
+  const pi = await laptop.turn(other.id, { request: 'req-00000002', message: 'Plan it', ...PI });
+  assert.equal(pi.status, 503);
+  assert.match(pi.body.error.message, /Pi is not installed/);
+  assert.equal(nogg.turns.length, 1, 'no Pi turn started');
+
+  // The panel offers the chat with Claude Code chosen, not the whole chat as unavailable.
+  const { find, textOf } = await import('./helpers/fake-dom.js');
+  const { controlsNodes } = await import('../web/views/planner-chat-panel.js');
+  const node = document.createElement('div');
+  node.append(...controlsNodes({ caps: caps(), choice: { ...CLAUDE } }, {}));
+  assert.doesNotMatch(textOf(node), /The planning chat is not available here/);
+  assert.ok(find(node, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'model'), 'Claude Code offers its models');
+  const none = document.createElement('div');
+  none.append(...controlsNodes({ caps: { ...piOff, clients: [piOff, claudeClient(false)] }, choice: null }, {}));
+  assert.match(textOf(none), /The planning chat is not available here/, 'only when no client is available');
+});
+
 test('a Claude turn names its client, streams, is cancelled by its owner and resumes after a restart', async () => {
   const where = project();
   const { nogg, laptop, port } = await enrolled(where, () => capsWith(claudeClient()));
