@@ -588,6 +588,39 @@ Session dispatch is on by default, and a missing orchestrator or timer is no fai
 To stop it, pause with `nogg pause` or set `session_dispatch.enabled: false`. See
 [Session wake](session-wake.md).
 
+## A Lead nudged for unpushed commits that a replacement pull request carries
+
+When a rebase means a push would need force, the Lead pushes the rebased head under a
+second name (`<branch>-v2`), opens a pull request from it and closes the original. The
+same-name ref `origin/<branch>` then still points at the old tip.
+
+**Diagnose.** In the Lead's worktree compare the three refs:
+
+```bash
+git rev-parse HEAD origin/<branch> @{upstream}
+nogg session completion-check --json      # as the Lead; names the gaps
+```
+
+- `@{upstream}` is `origin/<branch>-v2` and equals `HEAD`: this counts as delivered
+  (`git push -u origin HEAD:<branch>-v2`). The check, dispatch, CI and sweep all
+  follow the `-v2` branch.
+- `@{upstream}` is still `origin/develop`: local Git proves nothing. The dispatcher
+  then checks the pull request that the Lead's latest `session signal done "PR #<n> …"`
+  names. It accepts that PR only from this repository, with base `develop`, with
+  exactly the current full `HEAD` as its head, open or merged, and with no other Bead
+  in its title. The stop guard reuses that verification for 30 minutes
+  (`session_checks_stale_seconds`) and never asks GitHub.
+- The gap stays when the claim cannot be proved: a dirty tree, a commit made after
+  the push, a later `blocked` signal, a fork, the wrong base, a closed pull request,
+  two different `PR #<n>` in the signal, or GitHub not answering.
+  `nogg session sweep --checks` prints the reason as `checks unknown (…)`.
+
+**Recover.** Let the Lead set the upstream it really pushed to,
+`git branch -u origin/<branch>-v2`, or push a real gap and signal again with the one
+replacement PR. Never force-push the old branch to silence the nudge. An
+acknowledgement (`session checks-ack`) covers only the pull request it was given for,
+so acknowledge the replacement again.
+
 ## A session hit its usage limit
 
 `scripts/nogg session watch` classifies a session that has hit an account-wide
