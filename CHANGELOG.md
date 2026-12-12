@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- An optional `session_limits` block caps the concurrent sessions of each agent for one project on one host. `session launch` reserves a slot under a lock after routing and before anything starts, so racing launches never exceed the ceiling. At the ceiling it refuses with the count and scope, without choosing another agent or queueing. Failed launches and crashed launchers give their slot back, unknown liveness counts as live, and a lowered ceiling stops nothing. `doctor` and `session list` show the counts. It is no account-wide quota, and the usage gate and test slots are unchanged.
+
 ## [3.11.0] - 2026-12-12
 
 ### Added

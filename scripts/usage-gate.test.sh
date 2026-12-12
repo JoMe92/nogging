@@ -5,7 +5,8 @@
 #   - the Python unit block: config validation, estimates and projection;
 #   - a known window over the cap denies with exit 75 and creates nothing;
 #   - bad configuration refuses before any side effect, even with the override;
-#   - two concurrent launches admit exactly one final slot.
+#   - two concurrent launches admit exactly one final slot;
+#   - a session ceiling refusal returns the usage reservation it took (TASK-HCP-003).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 
@@ -27,7 +28,10 @@ echo "stub bd: refusing $*" >&2; exit 1
 STUB
 cat >"$work/bin/tmux" <<'STUB'
 #!/usr/bin/env bash
-[[ "${1:-}" == "-L" ]] && shift 2
+# A host whose dedicated server runs fenced adds -N before the command.
+while [[ "${1:-}" == -L || "${1:-}" == -N ]]; do
+  if [[ $1 == -N ]]; then shift; else shift 2; fi
+done
 cmd="${1:-}"; shift || true
 d="${TMUX_STUB_DIR:?}"; mkdir -p "$d"
 printf '%s %s\n' "$cmd" "$*" >>"$d/calls.log"
@@ -162,13 +166,15 @@ make_root() {
   cp -r "$repo_root/.nogging/launch-profiles" "$repo_root/.nogging/launch-prompts" "$r/.nogging/"
   cp "$repo_root/templates/model-selection.json" "$r/.nogging/model-selection.json"
   copy_host_config "$repo_root/.nogging/config.json" "$r/.nogging/config.json"
-  python3 - "$r/.nogging/config.json" "$r/.nogging/config.json" "${GATE_CONFIG:-}" <<'PY'
+  python3 - "$r/.nogging/config.json" "$r/.nogging/config.json" "${GATE_CONFIG:-}" "${LIMITS_CONFIG:-}" <<'PY'
 import json, sys
 cfg = json.load(open(sys.argv[1]))
 cfg.pop("session_launch_profile", None); cfg.pop("session_launch_prompt", None)
 cfg.pop("usage_gate", None)
 if sys.argv[3]:
     cfg["usage_gate"] = json.loads(sys.argv[3])
+if sys.argv[4]:
+    cfg["session_limits"] = json.loads(sys.argv[4])
 json.dump(cfg, open(sys.argv[2], "w"), indent=2)
 PY
 }
@@ -234,4 +240,16 @@ wait "$launch_b"; rc_b=$?
 set -e
 [[ "$rc_a:$rc_b" == 0:75 || "$rc_a:$rc_b" == 75:0 ]] \
   && ok "concurrent launch commands admit exactly one final slot" || bad "concurrent launches ($rc_a:$rc_b)"
+# TASK-HCP-003: the session ceiling is independent of quota. A launch the
+# ceiling refuses exits 1, not the usage gate's 75, and gives back its usage
+# reservation; the admitted session's reservation stays.
+LIMITS_CONFIG='{"max_sessions": {"codex": 1}}' new_root; codex_usage "$CODEX_HOME" 1 1
+run_launch --agent codex
+rc_first=$rc
+"$nogg" session launch --agent codex --role lead --bead SPEC-gate-b --cwd "$root" >"$out" 2>&1 && rc=0 || rc=$?
+reservations=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))))" \
+  "$XDG_CACHE_HOME/nogging/usage/reservations/ledger.json")
+[[ $rc_first -eq 0 && $rc -eq 1 && $reservations -eq 1 ]] && grep -qF "session limit: 1 of 1 codex" "$out" \
+  && ok "a ceiling refusal exits 1 and returns its usage reservation" \
+  || bad "ceiling vs usage (rc=$rc_first:$rc reservations=$reservations)"
 exit $fail
