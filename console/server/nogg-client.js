@@ -7,6 +7,11 @@
 // Its one write call (console-tickets Decision 4) runs `<root>/scripts/nogg ticket <verb> ...`
 // with an allow-listed verb and nothing else: the command words and the verbs are below, the
 // contract test pins them, and `link` (an agent and operator verb) is never among them.
+//
+// The planning chat (console-product-workspace TASK-NCW-008) adds `nogg planner capabilities` and
+// `nogg planner turn --grant <id>`: the grant names the turn, the message travels as the first
+// line of the child's standard input, never in an argument, and that input stays open as the
+// turn's cancel channel.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -14,8 +19,17 @@ import { join } from 'node:path';
 export const API_VERSION = 1;
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
-export const COMMAND_WORDS = Object.freeze(['api', 'ticket']);
+export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
 export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer']);
+export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn']);
+
+/**
+ * A planning turn's limits: one event line, and the hard stop of a turn whose `nogg` outlives
+ * its own deadline (`console.planner_turn_seconds` is at most an hour); after a cancel `nogg`
+ * has `cancelGraceMs` to abort Pi and report before it gets SIGTERM, which it also turns into a
+ * cancel that stops Pi.
+ */
+export const PLANNER_LIMITS = Object.freeze({ maxEventBytes: 512 * 1024, hardStopMs: 65 * 60_000, cancelGraceMs: 30_000 });
 
 /** The one verb that returns file bytes may print this much: a 5 MiB screenshot, base64 encoded. */
 export const EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
@@ -59,7 +73,8 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   const settings = { ...DEFAULTS, ...limits };
 
   function start(verb, args, stdin, word = 'api') {
-    if (!COMMAND_WORDS.includes(word) || (word === 'ticket' && !TICKET_VERBS.includes(verb))) {
+    if (!COMMAND_WORDS.includes(word) || (word === 'ticket' && !TICKET_VERBS.includes(verb))
+        || (word === 'planner' && !PLANNER_VERBS.includes(verb))) {
       throw new NoggError('not_allowed', `the Console does not run nogg ${word} ${verb}`);
     }
     return spawn(nogg, [word, verb, ...args], {
@@ -255,6 +270,97 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     };
   }
 
+  /** `nogg planner capabilities`: whether the planning chat works here, its models and tools. */
+  function plannerCapabilities() {
+    return run('planner', 'capabilities', [], { anyVersion: false, inheritStdin: false, ...settings });
+  }
+
+  /**
+   * One planning turn: `nogg planner turn --grant <id>` with `message` as the first line of its
+   * standard input. Every event line goes to `onEvent` (each carries `api_version`); `onEnd` runs
+   * once, with null after the `done` event or a NoggError. `cancel()` asks the turn to stop (Pi is
+   * aborted and its partial text reported); `stop()` is the same when nobody listens any more.
+   * @param {{grant: string, message: string}} turn
+   * @param {{onEvent: (event: any) => void, onEnd?: (error: NoggError | null) => void}} handlers
+   * @param {{hardStopMs?: number, cancelGraceMs?: number}} [limits]
+   */
+  function plannerTurn({ grant, message }, { onEvent, onEnd = () => {} }, limits = {}) {
+    const { maxEventBytes, hardStopMs, cancelGraceMs } = { ...PLANNER_LIMITS, ...limits };
+    if (!/^[0-9a-f]{32}$/.test(grant) || typeof message !== 'string') {
+      throw new NoggError('bad_request', 'a planning turn needs a grant id and a message');
+    }
+    const child = start('turn', ['--grant', grant], 'pipe', 'planner');
+    let buffered = '';
+    let ended = false;
+    let done = false;
+    let graceTimer = null;
+    const end = (error) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(hard);
+      clearTimeout(graceTimer);
+      buffered = '';
+      onEnd(error);
+    };
+    const fail = (code, text) => {
+      if (ended) return;
+      end(new NoggError(code, text));
+      cancel();
+    };
+    const hard = setTimeout(() => fail('timeout', `nogg planner turn ran past ${hardStopMs} ms`), hardStopMs);
+    hard.unref?.();
+    function cancel() {
+      if (child.stdin.writable && !child.stdin.writableEnded) {
+        child.stdin.write('{"type":"cancel"}\n');
+        child.stdin.end();
+      }
+      if (!graceTimer) {
+        graceTimer = setTimeout(() => stop(child), cancelGraceMs);
+        graceTimer.unref?.();
+      }
+    }
+    child.stdin.on('error', () => {});
+    child.stdin.write(`${JSON.stringify({ message })}\n`);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (text) => {
+      if (ended) return;
+      buffered += text;
+      let newline;
+      while ((newline = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        if (line.trim() === '') continue;
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          fail('bad_output', 'nogg planner turn printed a line that is not JSON');
+          return;
+        }
+        if (!event || event.api_version !== API_VERSION || typeof event.event !== 'string') {
+          fail('api_version_mismatch', `nogg planner turn speaks version ${event?.api_version}, the Console ${API_VERSION}`);
+          return;
+        }
+        onEvent(event);
+        if (event.event === 'done') {
+          done = true;
+          if (child.stdin.writable && !child.stdin.writableEnded) child.stdin.end();
+          end(null);
+          return;
+        }
+      }
+      if (Buffer.byteLength(buffered) > maxEventBytes) fail('output_too_large', 'nogg planner turn printed a line that is too long');
+    });
+    child.stderr.resume();
+    const finish = whenFinished(child, (status) =>
+      end(done ? null : new NoggError('exited', `nogg planner turn ended with status ${status} before its last event`)));
+    child.on('error', (error) => {
+      fail('spawn_failed', `cannot run nogg planner turn: ${error.message}`);
+      finish(null);
+    });
+    return { cancel, stop: cancel };
+  }
+
   /**
    * `nogg api version`, refusing a nogg that does not speak this Console's version.
    * @returns {Promise<{supported: number[], console_state_dir?: string}>}
@@ -268,7 +374,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return data;
   }
 
-  return { call, ticket, stream, checkVersion };
+  return { call, ticket, stream, checkVersion, plannerCapabilities, plannerTurn };
 }
 
 /**
