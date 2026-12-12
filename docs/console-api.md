@@ -143,6 +143,40 @@ text is another agent's and can still contain absolute paths and other
 host-specific text** that no pattern recognises; the Console shows it only to a
 logged-in operator.
 
+## question
+
+`nogg api question <name>` returns one session's current
+question and whether a reviewed answer from the Console can reach it. `data.question` is the newest
+`blocked` signal or `needs_input` event of the session's current launch that no later turn has
+cleared, or `null`: its `observation` (an opaque id of that event in that launch), `kind`,
+`asked_at` (`null` unless it is a valid time), `text` (cleaned like every other text, at most 300
+characters) and up to four `options`
+the text itself lists as `1. … 2. …` or `A) … B) …`. `data.instance` is an opaque id of the launch:
+a replacement session that claims the same Bead has another one. `data.answerable` is `true` only for
+a live Lead (`role` lead) that holds a Bead, runs Claude, Codex or Pi with its inbox, and asked with
+a `blocked` signal; otherwise `data.reason` is the first of `ended`, `not_lead`, `no_bead`,
+`unsupported_agent`, `no_question` or `dialog_question` (a `needs_input` is a dialog of the runtime,
+such as a permission prompt, and is answered at the terminal: the Console never types into one).
+`data.task` is the Bead's OpenSpec task, or `null` when Beads cannot say.
+
+`data.receipt` is the newest answer to this launch, or `null`: `state` is `queued` (Pi accepted it
+and runs it after its current turn), `started` (the transport confirmed the worker took it), `unknown`
+(the transport did not confirm it; it is never sent again) or `resolved` (the transport confirmed it,
+the worker started a turn after it and the answered question is no longer its current one). `resolved` is derived on
+each read and needs that new evidence; a receipt never holds the answer's text. An unknown name is
+`unknown_session`.
+
+The one write is `nogg ticket answer`, the named action `ticket.answer`: the operator, or a
+single-use Console grant that names the whole target (`session`, `instance`, `bead`, `observation`,
+`kind`) and the answer (`option` or `text`, at most 4096 bytes). nogg checks the target, then checks
+it again under the session's delivery lock just before the first effect of the existing verified
+send (Pi inbox, Codex queue or the verified pane path); a changed question or launch is `stale` and
+nothing is sent. One answer per question: the same answer again returns the recorded outcome (an
+unknown one changes only on the transport's own evidence of it, Pi's acknowledgement or Codex's
+receipt, never on some later turn and never by sending again), a
+different one is `already_answered`. Receipts are private files under
+`.nogging/state/console/responses/` (0600 in a 0700 directory).
+
 ## loops
 
 `nogg api loops` lists the loop definitions that `nogg loop list` shows, as `data.loops`: `name`, `state`

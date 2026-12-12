@@ -14,14 +14,17 @@ import {
   DEFER_CHOICES, buildInbox, defer, dismissHistory, findReport, reconcile, restore,
 } from '../workspace-inbox.js';
 import { loadStore, saveStore } from '../workspace-inbox-store.js';
+import { browserDeps, runAction } from '../actions.js';
+import { createAnswerSlots, readQuestion } from '../worker-answer.js';
 
 const URGENCY_STATUS = { high: 'blocked', medium: 'in_progress', low: 'idle' };
 
 const fact = (name, ...value) => (value.every((part) => !part) ? [] : [el('dt', null, name), el('dd', null, ...value)]);
 const link = (href, label) => (href ? el('a', { href }, label) : label);
 
-/** One report: its facts, what to do next, and the controls to defer or restore it. */
-export function reportCard(row, { nowMs, onDefer, onRestore }) {
+/** One report: its facts, what to do next, the answer panel of a blocked Lead (TASK-NCW-024) and the
+ * controls to defer or restore it. `answerFor` gives the panel node of a row, or null. */
+export function reportCard(row, { nowMs, onDefer, onRestore, answerFor }) {
   const affected = row.affected.map((entry, index) => [index > 0 ? ', ' : null, link(entry.href, entry.label)]).flat();
   const next = [
     ...row.actions.map((action) => el('a', { class: 'ds-btn ds-btn-secondary', href: action.href }, action.label)),
@@ -48,6 +51,7 @@ export function reportCard(row, { nowMs, onDefer, onRestore }) {
       ...fact('Impact', row.impact), ...fact('Why', row.explanation), ...fact('Recommendation', row.recommendation),
       ...fact('Affected work', affected.length ? affected : null)),
     el('div', { class: 'inbox-actions' }, ...next),
+    answerFor?.(row) ?? null,
     choices));
 }
 
@@ -105,6 +109,12 @@ registerView('inbox', {
     const body = el('div', { class: 'inbox' });
     container.append(pageHeading('Inbox'), body);
     let notes = loadStore();
+    // One answer panel per blocked Lead, kept across repaints so an unsent answer survives a new reading.
+    const answers = createAnswerSlots({
+      read: (name) => readQuestion(name, (url, init) => globalThis.fetch(url, init)),
+      run: (request) => runAction(request, browserDeps()),
+      randomUUID: () => globalThis.crypto.randomUUID(),
+    });
     const paint = () => {
       const state = attentionFeed.state();
       const nowMs = Date.now();
@@ -118,9 +128,17 @@ registerView('inbox', {
         onDefer: (key, choice) => update(defer(notes, key, choice, Date.now())),
         onRestore: (key) => update(restore(notes, key)),
         onDismiss: (id) => update(dismissHistory(notes, id)),
+        answerFor: (row) => answers.nodeFor(row),
       };
+      // A repaint moves the answer panels; whoever was typing in one keeps the caret.
+      const typing = globalThis.document?.activeElement;
+      const caret = typing?.closest?.('.inbox-answer') ? [typing.selectionStart, typing.selectionEnd] : null;
       clear(body);
       body.append(...(params.kind ? reportNodes(model, params, nowMs, handlers) : inboxNodes(state, model, nowMs, handlers)));
+      if (caret && typing.isConnected) {
+        typing.focus({ preventScroll: true });
+        typing.setSelectionRange?.(caret[0], caret[1]);
+      }
     };
     unsubscribe = attentionFeed.subscribe((state) => {
       const next = reconcile(notes, state.reply, Date.now(), state.failure);

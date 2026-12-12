@@ -8,7 +8,7 @@
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
 // - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
 //   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`,
-//   `ticket.settings`, `ticket.roadmap` and `ticket.queue`; the act's own fields (`params`) travel to nogg only
+//   `ticket.settings`, `ticket.roadmap`, `ticket.queue` and `ticket.answer`; the act's own fields (`params`) travel to nogg only
 //   inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
@@ -50,6 +50,14 @@ export const ROADMAP_LIMITS = Object.freeze({ changeChars: 120, stepMax: 10_000,
 /** A queue write adopts a revision or moves a change to the top, or before or after an eligible peer. */
 export const QUEUE_OPS = Object.freeze(['adopt', 'move']);
 export const QUEUE_POSITIONS = Object.freeze(['top', 'before', 'after']);
+/** The per-ticket key of an answer to a worker question (console-product-workspace §7): one at a time. */
+export const ANSWER_SLOT = 'answer';
+/** An answer is one of the question's options or the owner's own text, at most 4 KiB (console_decision.py). */
+export const ANSWER_KINDS = Object.freeze(['option', 'free']);
+export const ANSWER_LIMITS = Object.freeze({ textBytes: 4096, options: 4 });
+export const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const INSTANCE_ID = /^[0-9a-f]{16}$/;
+export const OBSERVATION_ID = /^[0-9a-f]{24}$/;
 /**
  * A model name as nogg's tier_overrides rule takes it (or `table`): a letter or digit, then letters,
  * digits and `. _ : / @ + -`, at most 120 characters (scripts/lib/tier_overrides.py MODEL_NAME).
@@ -163,6 +171,24 @@ export const BODY_RULES = Object.freeze({
       change: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
       position: (v) => QUEUE_POSITIONS.includes(v),
       other: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
+    },
+  },
+  // An answer to one current worker question names the whole target the owner confirmed: the session,
+  // its launch, its Bead and the question. nogg checks every one again at send and refuses a stale one.
+  'ticket.answer': {
+    ticket: false,
+    slot: ANSWER_SLOT,
+    required: ['session', 'instance', 'bead', 'observation', 'kind'],
+    anyOf: ['option', 'text'],
+    fields: {
+      session: (v) => typeof v === 'string' && SESSION_NAME.test(v),
+      instance: (v) => typeof v === 'string' && INSTANCE_ID.test(v),
+      bead: (v) => typeof v === 'string' && TICKET_ID.test(v),
+      observation: (v) => typeof v === 'string' && OBSERVATION_ID.test(v),
+      kind: (v) => ANSWER_KINDS.includes(v),
+      option: (v) => Number.isInteger(v) && v >= 1 && v <= ANSWER_LIMITS.options,
+      text: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= ANSWER_LIMITS.textBytes
+        && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
     },
   },
   'ticket.reject': {

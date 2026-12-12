@@ -21,6 +21,7 @@ import { reworkHandler } from '../actions/rework.js';
 import { settingsHandler } from '../actions/settings.js';
 import { roadmapHandler } from '../actions/roadmap.js';
 import { queueHandler } from '../actions/queue.js';
+import { answerHandler } from '../actions/answer.js';
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
@@ -55,6 +56,7 @@ export function actionsFor(deps) {
     const refreshRoadmap = () => sourcesOf(deps).roadmap?.refreshNow?.();
     handlers.set('ticket.roadmap', roadmapHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshRoadmap }));
     handlers.set('ticket.queue', queueHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshRoadmap }));
+    handlers.set('ticket.answer', answerHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     runners.set(deps, createActions({
       handlers,
       audit: stateAudit(deps.stateDir),
