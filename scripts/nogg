@@ -8381,6 +8381,132 @@ def console_question_data(api, name, signals):
             "discussion": {"href": "#/planner", "label": "Discuss this in a new private draft"}}
 
 
+class _AnswerAttempt:
+    """One answer's receipt in the private store: the kickoff attempt's contract (`begin` just
+    before the transport's first effect, `retract` when nothing was accepted, `record` for the
+    transport's own evidence). `begin` first checks the target again under the delivery lock, so
+    an answer never reaches a session whose question or launch changed while it waited."""
+
+    def __init__(self, directory, issue, receipt, recheck):
+        self.directory, self.issue, self.record, self.recheck = directory, issue, receipt, recheck
+        self.begun = False
+
+    def begin(self, source=None):
+        import console_receipts as store
+        self.recheck()
+        if source:
+            self.record["receipt_source"] = source   # opaque offsets, never transcript text
+        self.record.update(state="pending", attempted_at=now(), updated_at=now())
+        store.write(self.directory, self.issue, self.record)
+        self.begun = True
+
+    def retract(self):
+        import console_receipts as store
+        if self.begun:
+            store.remove(self.directory, self.issue)
+            self.begun = False
+
+    def finish(self, state, route=None):
+        import console_receipts as store
+        self.record.update(state=state, updated_at=now(),
+                           route=route.split(":")[0] if isinstance(route, str) else self.record.get("route"))
+        store.write(self.directory, self.issue, self.record)
+
+
+def _answer_reconciled(name, directory, issue, prior, events):
+    """A repeat of an answer already attempted: its outcome from evidence (Pi's acknowledgement of
+    its message id, or a turn that began after it), never by sending it again."""
+    import console_decision as cd
+    import console_receipts as store
+    state = cd.reconcile(prior, events)
+    if state in ("unknown", "queued") and prior.get("pi_message_id"):
+        mod = pi_inbox_module()
+        outcome = mod.recheck(mod.InboxFiles(mod.inbox_dir(load_session(name)[0], name)), prior["pi_message_id"])
+        if outcome is not None and outcome.status == "delivered":
+            state = "queued" if outcome.detail == "queued" and state != "started" else "started"
+        elif outcome is not None and outcome.status in ("withdrawn", "rejected"):
+            store.remove(directory, issue)   # it never reached Pi: the next answer starts fresh
+            raise cd.Refused("not_delivered", f"the earlier answer never reached Pi ({mod.describe(outcome)}); "
+                                              "nothing was sent now. Answer again to send it")
+    if state != prior.get("state"):
+        store.write(directory, issue, dict(prior, state=state, updated_at=now()))
+    return state
+
+
+def console_ticket_answer(api, args, grant, via, now_fn):
+    """`nogg ticket answer` behind the gate (console-product-workspace §7): one reviewed answer to the
+    current question of one live Lead. The target is checked, then checked again under the session's
+    delivery lock just before the verified send; one answer per question, a repeat returns the
+    recorded outcome and an unknown one is reconciled from evidence, never sent again."""
+    import console_decision as cd
+    import console_receipts as store
+    import console_ticket_grants as grants
+    import session_signals as signals
+    given = {key: getattr(args, key) for key in ("session", "instance", "bead", "observation")
+             if getattr(args, key, None) is not None}
+    if getattr(args, "option", None) is not None:
+        given.update(kind="option", option=args.option)
+    if getattr(args, "text", None) is not None:
+        given.update(kind="free", text=args.text)
+    fields = grants.bind_params(grant, given)
+    try:
+        name = fields.get("session")
+        if not isinstance(name, str) or not cd.SESSION_NAME.fullmatch(name):
+            raise cd.Refused("bad_field", "an answer names one session")
+        found = console_question(api, name, signals, task=False)
+        if found is None:
+            raise cd.Refused("unknown_session", "no managed session has that name")
+        _rec, events, view = found
+        cd.check_target(view, fields)
+        kind, answer = cd.clean_answer(fields, view["question"]["options"])
+        digest = cd.action_digest(view, kind, answer)
+        message = cd.compose(view, answer)
+        directory = store.private_dir(ORCHESTRATOR_HOME / CONSOLE_RESPONSES)
+        issue = cd.issue_key(view)
+        result = {"session": name, "bead": view["bead"], "observation": view["question"]["observation"],
+                  "kind": kind, "digest": digest}
+        with store.hold(directory, issue):
+            prior = store.read(directory, issue)
+            decision = cd.prior_decision(prior, digest)
+            if decision == "conflict":
+                raise cd.Refused("already_answered", "this question already has another answer; "
+                                                     "a new question needs a new preview")
+            if decision == "repeat":
+                state = _answer_reconciled(name, directory, issue, prior, events)
+                return {**result, "result": state, "repeat": True, "route": prior.get("route")}
+
+            def recheck():
+                again = console_question(api, name, signals, task=False)
+                if again is None:
+                    raise cd.Refused("stale", "the session is gone; nothing was sent")
+                cd.check_target(again[2], fields)
+                if cd.action_digest(again[2], kind, answer) != digest:
+                    raise cd.Refused("stale", "the question changed; nothing was sent")
+
+            attempt = _AnswerAttempt(directory, issue, cd.new_receipt(view, kind, digest, message, now()), recheck)
+            pi_inbox = (view["agent"] == "pi")
+            try:
+                with redirect_stdout(io.StringIO()):
+                    route = _send_serialized(name, message, verify=True, attempt=attempt,
+                                             hold_when_working=True, pi_inbox_required=pi_inbox)
+            except cd.Refused:
+                raise
+            except Exception as exc:
+                if not attempt.begun:
+                    text = signals.clean_excerpt(str(exc), redact, limit=300) or "the session took nothing"
+                    raise cd.Refused("not_delivered", f"{text}; nothing was sent") from None
+                attempt.finish("unknown")
+                return {**result, "result": "unknown", "repeat": False, "route": None,
+                        "detail": "the transport did not confirm the answer; it is never sent again"}
+            state = cd.outcome_state(route)
+            attempt.finish(state, route)
+            return {**result, "result": state, "repeat": False, "route": attempt.record.get("route")}
+    except store.StoreError as exc:
+        raise grants.GateRefused("source_error", str(exc)) from None
+    except cd.Refused as refused:
+        raise grants.GateRefused(refused.code, refused.message) from None
+
+
 def console_attention_data(api, records, signals, now_fn):
     """`nogg api attention` (TASK-CKP-001): what waits for the Product Owner. The ticket readers
     are reused; the acceptance reports and local `develop` against `origin/develop` are read from
@@ -8700,6 +8826,8 @@ def console_ticket_command(args):
             data = console_ticket_roadmap(api, args, claimed.get("doc"), via, records, now_fn)
         elif args.verb == "queue":
             data = console_ticket_queue(api, args, claimed.get("doc"), via, records, now_fn)
+        elif args.verb == "answer":
+            data = console_ticket_answer(api, args, claimed.get("doc"), via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -18783,6 +18911,16 @@ def main():
     tqueue.add_argument("--version", dest="queue_version", default=None, metavar="V",
                         help="the queue version it was read at (nogg api roadmap: queue.version)")
     tqueue.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tanswer = ticket_sub.add_parser("answer", help="answer the current question of one live Lead with a verified "
+                                    "receipt (the operator or a Console grant)")
+    tanswer.add_argument("--session", default=None, help="the Lead session (nogg api question <session>: session)")
+    tanswer.add_argument("--instance", default=None, help="its launch (nogg api question: instance)")
+    tanswer.add_argument("--bead", default=None, help="its Bead (nogg api question: bead)")
+    tanswer.add_argument("--observation", default=None, help="the question (nogg api question: question.observation)")
+    tachoice = tanswer.add_mutually_exclusive_group()
+    tachoice.add_argument("--option", type=int, default=None, metavar="N", help="answer with the question's option N")
+    tachoice.add_argument("--text", default=None, help="a free answer")
+    tanswer.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")

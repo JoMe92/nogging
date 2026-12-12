@@ -33,15 +33,16 @@ GRANT_MAX_BYTES = 32 * 1024
 CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
-GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue")
+GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
+               "answer")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
            "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
-           "queue": "ticket.queue"}
+           "queue": "ticket.queue", "answer": "ticket.answer"}
 TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
-                "queue")
+                "queue", "answer")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue")
+NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -61,9 +62,14 @@ GRANT_PARAMS = {
     # A queue write (console-product-workspace §6): adopt the previewed roadmap revision, or move one
     # eligible change among its peers; each names the queue version it was made on.
     "ticket.queue": ("op", "version", "roadmap_version", "change", "position", "other"),
+    # An answer to one worker question (console-product-workspace §7): the target the owner confirmed
+    # (session, instance, Bead, observation) and the answer, an option's number or the owner's text.
+    "ticket.answer": ("session", "instance", "bead", "observation", "kind", "option", "text"),
 }
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
 GRANT_PARAMS_REQUIRED = ("ticket.roadmap",)
+# An answer's grant must name its whole target; the answer itself is `option` or `text`.
+GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind")}
 
 
 class GateRefused(Exception):
@@ -209,6 +215,8 @@ def check_grant(doc: Any, *, action: str, ticket: str | None, plan_commit: str |
         raise GateRefused("bad_grant", "the grant holds fields its action does not take")
     if action in GRANT_PARAMS_REQUIRED and set(params) != set(GRANT_PARAMS[action]):
         raise GateRefused("bad_grant", "the grant does not hold every field of its action")
+    if not set(GRANT_PARAMS_TARGET.get(action, ())) <= set(params):
+        raise GateRefused("bad_grant", "the grant does not name its whole target")
     granted_commit = doc.get("plan_commit")
     if action == ACTIONS["release"]:
         if granted_commit is not None and (not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit)):
