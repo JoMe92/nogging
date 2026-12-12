@@ -2650,6 +2650,127 @@ def bead_context_hook(args):
         return
     print(module.hook_output(args.hook, text))
 
+# `bead progress` and `bead discovery` (agent-work-context, design Decision 3): the
+# validated Beads writes. The rules live in scripts/lib/bead_writes.py; this is the
+# wiring: the caller proven by process ancestry, the Bead's places, one `bd` call.
+def bead_writes_module():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import bead_writes
+    return bead_writes
+
+def bead_write_places(bead_id, records):
+    """Where a write for `bead_id` may run from: its implementation worktree, the
+    checkout of each live session holding it, and the main checkout."""
+    places = []
+    try:
+        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
+                                 / _bead_worktree_record(bead_id)).read_text())
+        if allocation.get("bead_id") == bead_id and allocation.get("path"):
+            places.append(("worktree", str(allocation["path"])))
+    except (OSError, ValueError, AttributeError):
+        pass
+    for rec in records:
+        workdir = rec.get("working_dir")
+        if (rec.get("bead_id") == bead_id and rec.get("state") in SESSION_ACTIVE_STATES
+                and isinstance(workdir, str) and workdir and ("worktree", workdir) not in places):
+            places.append(("worktree", workdir))
+    return places + [("main checkout", str(ORCHESTRATOR_HOME))]
+
+def bead_write_raw_form(kind):
+    """The raw `bd` form of a write, which stays valid when the command refuses."""
+    return ('`bd update <id> --append-notes "progress: <text>"`' if kind == "progress"
+            else '`bd update <id> [--status blocked] --add-label discovery --append-notes "<prose>"`')
+
+def bead_write_caller(records, kind):
+    """The session record a write is made for, or None for the operator. Process
+    ancestry proves it. Inside the OpenSpec fence (`NOGG_OPENSPEC_FENCED=1`), whose
+    PID namespace hides the session process, no record can be proven; only then,
+    and only when the one active record the environment names lives in another
+    PID namespace, is that record taken. A process that ancestry places inside
+    another session is never given the named one. Taking it only narrows the
+    write to that record's own Bead and role: the same process may run
+    `bd update` itself, so the rules guard against mistakes, not against a
+    process of the same user."""
+    module = bead_writes_module()
+    try:
+        session = calling_session_record(records, purpose=f"nogg bead {kind}")
+    except RuntimeError as exc:
+        name, here = os.environ.get("NOGG_SESSION_NAME"), pid_namespace()
+        named = [rec for rec in records if rec.get("name") == name]
+        if (os.environ.get("NOGG_OPENSPEC_FENCED") == "1" and not ancestry_proven_records(records)
+                and len(named) == 1 and named[0].get("state") in SESSION_ACTIVE_STATES and here
+                and named[0].get("session_pid_ns") and named[0]["session_pid_ns"] != here):
+            return named[0]
+        raise module.Refused(f"{exc}; record the note with {bead_write_raw_form(kind)} instead") from None
+    if session is not None and len(ancestry_proven_records(records)) > 1:
+        raise module.Refused("this process runs inside more than one supervised session; "
+                             "its own Bead is ambiguous")
+    return session
+
+# Below the Pi Beads tool's own bound (nogging-beads.ts EXEC_TIMEOUT_MS), so the
+# command, not the tool, ends a slow `bd` and says whether the note was written.
+BEAD_WRITE_BD_TIMEOUT = 20
+
+def bead_write_checkout(cwd):
+    """The root of the Git checkout holding `cwd`, or None outside one."""
+    try:
+        done = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, timeout=5, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode:
+        return None
+    return done.stdout.strip() or None
+
+def bead_write_cmd(args):
+    """`nogg bead progress <id> <text>` and `nogg bead discovery <id> [--blocking] <prose>`:
+    exit 0 when the note is written, 2 when a rule refuses it (before `bd` runs), 1 when
+    `bd` fails. Inside a supervised session only its own Bead; never through a shell."""
+    module = bead_writes_module()
+    kind, bead = args.bead_command, args.bead_id
+    blocking = bool(getattr(args, "blocking", False))
+    try:
+        if not module.BEAD_ID_RE.fullmatch(bead):
+            raise module.Refused(f"{bead!r} is not a Bead ID")
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session = bead_write_caller(records, kind)
+        module.check_caller(session, os.environ, bead)
+        cwd = os.getcwd()
+        module.check_directory(cwd, bead_write_places(bead, records), checkout=bead_write_checkout(cwd))
+        note = module.note_text(kind, module.check_text(kind, args.text), blocking)
+    except module.Refused as refused:
+        print(f"nogg: bead {kind} refused: {refused}", file=sys.stderr)
+        sys.exit(2)
+    # `beads_command` is one executable (docs/configuration.md), run with an argument
+    # list in the main checkout: the note is one argument whatever it holds. The shared
+    # Dolt server is host-owned, so the call never starts it. A SIGTERM (the Pi tool's
+    # timeout) ends `bd` too, instead of leaving it to write after the caller gave up.
+    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
+                              cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"bead {kind}: bd gave no answer within {BEAD_WRITE_BD_TIMEOUT} s and was stopped; "
+                           f"the note may or may not be on {bead}: read the brief "
+                           f"(`nogg bead context {bead} --section progress`) before writing it again") from None
+    except OSError as exc:
+        raise RuntimeError(f"bead {kind}: cannot run {CFG['beads_command']}: {exc}") from None
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    if done.returncode:
+        said = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()),
+                    f"bd exited {done.returncode}")
+        raise RuntimeError(f"bead {kind}: bd did not write the note to {bead}: {redact(said)}")
+    what = ("progress note" if kind == "progress"
+            else "blocking discovery (status blocked)" if blocking else "discovery")
+    print(f"bead {kind}: {what} recorded on {bead}")
+
 # `bead checks` (agent-work-context, design Decision 7): what the run records prove on the
 # Bead's current worktree state, the hand-off and the human decision, apart. The derivation lives
 # in scripts/lib/bead_checks.py; this is the wiring. It reads Git, the state files and Beads only.
@@ -4984,7 +5105,8 @@ def models_cmd(action, agent, tier, as_json, path=None):
     for e in entries:
         effort = f" effort={e['effort']}" if e["effort"] else ""
         if e["effort_source"] == "project":
-            effort += f" (project; table {e['table_effort']})"
+            # A project row for a provider the table has no row for has no table effort.
+            effort += f" (project; table {e['table_effort']})" if e["table_effort"] else " (project)"
         model = e["model"]
         if e["model_source"] == "project":
             model += f" (project; table {e['table_model']})" if e["table_model"] else " (project)"
@@ -5844,9 +5966,10 @@ def _snapshot_layer(source_root, target):
         hashes[f"specialist-layer/{src}"] = hashlib.sha256(data).hexdigest()
     return hashes
 # Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
-# guard is required; a missing lifecycle, context or specialists extension only
-# warns in the wrapper.
-PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts", "nogging-specialists.ts")
+# guard is required; a missing lifecycle, context, Beads tools or specialists
+# extension only warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts",
+                     "nogging-beads.ts", "nogging-specialists.ts")
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
     new owner-only directory `target`, each file read-only (0400), with the six
@@ -6184,6 +6307,209 @@ def pi_extension_notes():
         if path.name == "index.ts" and path.parent.parent.as_posix().endswith(PI_EXTENSIONS_DIR) and not path.exists():
             notes.append(f"personal Pi install {path} no longer exists; "
                          f"run: pi remove {path}, then ./scripts/nogg pi-ext install {path.parent.name}")
+    return notes
+
+# What supervised Pi sessions rely on (pi-harness-parity): the flags of Pi 1.4.0
+# (`--no-extensions`, `--tools`, `--session-id`) and the Node it requires.
+PI_MIN_VERSION = (1, 4, 0)
+PI_MIN_NODE = (22, 19, 0)
+# The Nogging extensions a supervised Pi runs without, and what it loses meanwhile.
+PI_OPTIONAL_OWN_EXTENSIONS = {
+    "nogging-lifecycle.ts": "watch cannot see the session's turns and kickoff and send are not acknowledged",
+    "nogging-context.ts": "sessions start without Beads priming or path rules",
+    "nogging-specialists.ts": "a Pi Lead has no in-process specialist tool",
+}
+def _version_tuple(text):
+    """`(major, minor, patch)` of the first version number in `text`, else None."""
+    found = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text or "")
+    return tuple(int(g or 0) for g in found.groups()) if found else None
+def _version_text(version):
+    return ".".join(str(part) for part in version)
+def _tool_version(argv):
+    """The version a `<tool> --version` prints, bounded to 10 s; None when it fails."""
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL, cwd=ROOT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return _version_tuple(result.stdout + "\n" + result.stderr) if result.returncode == 0 else None
+def pi_node_interpreter(pi_path):
+    """The Node that runs `pi`, read from its shebang: `#!/usr/bin/env node`
+    resolves `node` on PATH, an absolute node path is itself. None for a native
+    build or a wrapper whose interpreter is not Node."""
+    try:
+        with open(pi_path, "rb") as fh:
+            first = fh.readline(512)
+    except OSError:
+        return None
+    if not first.startswith(b"#!"):
+        return None
+    words = first[2:].decode(errors="replace").split()
+    if words and Path(words[0]).name == "env":
+        words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+    if not words or not Path(words[0]).name.startswith("node"):
+        return None
+    return words[0] if os.path.isabs(words[0]) else shutil.which(words[0])
+def _pi_extension_entries(directory):
+    """The extensions Pi discovers in `directory`: direct `.ts`/`.js` files and
+    subdirectories with an `index.ts` or `index.js` entry point."""
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    found = []
+    for entry in sorted(directory.iterdir()):
+        if entry.is_file() and entry.suffix in (".ts", ".js"):
+            found.append(entry)
+        elif entry.is_dir() and any((entry / f"index{s}").is_file() for s in (".ts", ".js")):
+            found.append(entry)
+    return found
+def _pi_settings_resources(settings_file):
+    """`(packages, extension paths)` that one Pi settings file names, as written.
+    Exclusions (`!`, `-`) and built-ins are left out; `+path` is its path."""
+    try:
+        data = json.loads(Path(settings_file).read_text())
+    except (OSError, ValueError):
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
+    packages = []
+    for entry in data.get("packages") if isinstance(data.get("packages"), list) else []:
+        source = entry.get("source") if isinstance(entry, dict) else entry
+        if isinstance(source, str):
+            packages.append(source)
+    extensions = []
+    for entry in data.get("extensions") if isinstance(data.get("extensions"), list) else []:
+        if not isinstance(entry, str) or entry.startswith(("!", "-")):
+            continue
+        entry = entry[1:] if entry.startswith("+") else entry
+        if entry and not entry.startswith("builtin:"):
+            extensions.append(entry)
+    return packages, extensions
+def _pi_resource_path(base, path):
+    path = Path(path).expanduser()
+    return Path(os.path.normpath(path if path.is_absolute() else Path(base) / path))
+def pi_npm_package_dir(source):
+    """Where Pi keeps a personal `npm:` package, else None."""
+    if not source.startswith("npm:"):
+        return None
+    name = source[4:]
+    if name.startswith("@"):
+        scope, _, rest = name.partition("/")
+        name = f"{scope}/{rest.split('@', 1)[0]}"
+    else:
+        name = name.split("@", 1)[0]
+    return pi_agent_dir() / "npm/node_modules" / name if name else None
+def pi_unsupervised_extensions():
+    """`(label, code path or None)` for every personal or project extension and
+    package that a supervised Pi session no longer loads (Decision 13 of
+    pi-harness-parity): it passes `--no-extensions` and names only Nogging's own
+    extensions, the enabled `pi_extensions` and, on herdr, herdr's integration."""
+    main = pi_main_checkout()
+    enabled = CFG.get("pi_extensions")
+    enabled = {n for n in enabled if isinstance(n, str)} if isinstance(enabled, list) else set()
+    loaded = {(main / PI_EXTENSIONS_DIR / n / "index.ts").resolve() for n in enabled}
+    loaded |= {(ROOT / PI_EXTENSIONS_DIR / n / "index.ts").resolve() for n in enabled}
+    herdr = pi_herdr_integration() if tool_on_path("herdr") else None
+    if herdr:
+        loaded.add(Path(herdr).resolve())
+    found = []
+    for scope, base, settings, own in (("personal", pi_agent_dir(), pi_agent_dir() / "settings.json", ()),
+                                       ("project", ROOT / ".pi", ROOT / ".pi/settings.json", PI_OWN_EXTENSIONS)):
+        packages, paths = _pi_settings_resources(settings)
+        entries = [e for e in _pi_extension_entries(base / "extensions") if e.name not in own]
+        entries += [_pi_resource_path(base, p) for p in paths]
+        for path in entries:
+            if path.resolve() not in loaded:
+                found.append((f"{scope} extension {path}", path if path.exists() else None))
+        for source in packages:
+            local = (_pi_resource_path(base, source) if source.startswith(("/", ".", "~"))
+                     else pi_npm_package_dir(source) if scope == "personal" else None)
+            if local is not None and local.resolve() in loaded:
+                continue
+            found.append((f"{scope} package {source}", local if local is not None and local.exists() else None))
+    return found
+# A handler that asks Pi for another turn by itself: `return { continue: true }`
+# from `agent_before_settle` or `turn_end`.
+PI_CONTINUATION_EVENT_RE = re.compile(r"""["'](?:agent_before_settle|turn_end)["']""")
+PI_CONTINUATION_RE = re.compile(r"\bcontinue\s*:\s*(?:true|!0)\b")
+def pi_requests_continuation(path, max_files=200, max_bytes=1 << 20):
+    """Whether the extension code at `path` (a file or a package directory,
+    `node_modules` skipped, bounded) requests automatic continuation."""
+    path = Path(path)
+    def code_files():
+        if path.is_file():
+            yield path
+            return
+        for top, dirs, names in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if d != "node_modules" and not d.startswith("."))
+            for name in sorted(names):
+                if name.endswith((".ts", ".js", ".mjs", ".cjs")):
+                    yield Path(top) / name
+    for count, code in enumerate(code_files()):
+        if count >= max_files:
+            break
+        try:
+            with open(code, "rb") as fh:
+                text = fh.read(max_bytes).decode(errors="replace")
+        except OSError:
+            continue
+        if PI_CONTINUATION_EVENT_RE.search(text) and PI_CONTINUATION_RE.search(text):
+            return True
+    return False
+def pi_prerequisite_notes(pi_path):
+    """Doctor NOTEs, never FAILs, for a `pi` on PATH (pi-harness-parity): its
+    version and its Node against the minimums, Nogging's own extensions, the
+    project's Pi trust decision, the extensions a supervised session skips and
+    an automatic-continuation extension beside Nogging's lifecycle extension.
+    Reads only; Pi's trust store and settings are never changed."""
+    notes = ["Pi: no OS isolation under any profile, by decision (no network or filesystem sandbox, none "
+             "planned); restricted enforces the command floor, the openspec/ boundary, the mount fence and the "
+             "guard's restricted denies, which are guard rules on Pi's tools, not an OS boundary; for OS "
+             "isolation use Codex's restricted level or a VM or container around the whole host"]
+    version = _tool_version([pi_path, "--version"])
+    if version is None:
+        notes.append("pi --version gave no version; supervised Pi sessions need Pi "
+                     f"{_version_text(PI_MIN_VERSION)} or newer")
+    elif version < PI_MIN_VERSION:
+        notes.append(f"pi {_version_text(version)} is older than {_version_text(PI_MIN_VERSION)}, the minimum for "
+                     f"supervised Pi sessions (exact resume, read-only tools, --no-extensions); update Pi")
+    node = pi_node_interpreter(pi_path)
+    node_version = _tool_version([node, "--version"]) if node else None
+    if node and node_version is None:
+        notes.append(f"the Node that runs pi ({node}) gave no version; Pi needs Node "
+                     f"{_version_text(PI_MIN_NODE)} or newer")
+    elif node_version is not None and node_version < PI_MIN_NODE:
+        notes.append(f"the Node that runs pi ({node}) is {_version_text(node_version)}, older than "
+                     f"{_version_text(PI_MIN_NODE)}, which Pi needs; update Node for pi")
+    ext_dir = ROOT / ".pi/extensions"
+    guard_file = ext_dir / "nogging-guard.ts"
+    if not guard_file.is_file():
+        notes.append(f"Pi guard missing: {guard_file}; supervised wrapper refuses launch; restore the installed payload")
+    else:
+        for name, loss in PI_OPTIONAL_OWN_EXTENSIONS.items():
+            if not (ext_dir / name).is_file():
+                notes.append(f"Pi extension missing: {ext_dir / name}; supervised Pi sessions still launch, "
+                             f"but {loss}; run Nogging update to restore it")
+        trusted = pi_project_trusted(ROOT)
+        if trusted is None:
+            notes.append("no Pi trust decision is recorded for this project: a standalone pi here asks before it "
+                         "loads .pi/extensions, the guard included; save one with /trust in Pi. Supervised "
+                         "sessions pass --approve for their own run and never change Pi's trust store")
+        elif trusted is False:
+            notes.append("this project is marked untrusted in Pi's trust store: a standalone pi here runs without "
+                         "the guard of .pi/extensions; change it with /trust in Pi. Supervised sessions pass "
+                         "--approve for their own run and never change Pi's trust store")
+    skipped = pi_unsupervised_extensions()
+    if skipped:
+        notes.append(f"supervised Pi sessions skip {len(skipped)} Pi extension(s) or package(s) that a standalone "
+                     f"pi here may load: {'; '.join(label for label, _ in skipped)} (they pass --no-extensions "
+                     f"and load only Nogging's own, the pi_extensions and, on herdr, herdr's integration)")
+    if (ext_dir / "nogging-lifecycle.ts").is_file():
+        for label, code in skipped:
+            if code is not None and pi_requests_continuation(code):
+                notes.append(f"{label} requests automatic continuation beside Nogging's lifecycle extension: in a "
+                             f"standalone pi here the two can keep a turn going past the stop guard; supervised "
+                             f"sessions skip it; remove or disable it with pi remove or pi config")
     return notes
 
 def resolve_agent(agent):
@@ -15543,9 +15869,11 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
             notes.append("Antigravity guard installed; launch prepares only selected workspace trust; restricted requires request-review")
         except RuntimeError as exc:
             notes.append(str(exc))
-    pi_present = tool_on_path("pi")
-    notes.append("pi available" if pi_present
+    pi_path = shutil.which("pi")
+    notes.append("pi available" if pi_path
                  else "pi not installed; only needed for the Pi agent path")
+    if pi_path:
+        notes.extend(pi_prerequisite_notes(pi_path))
     notes.extend(pi_extension_notes())
     notes.extend(herdr_notes)
     try:
@@ -15554,12 +15882,6 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         notes.append(f"canonical discovery acknowledgements: {repository['state_dir']}/acknowledged-discoveries.json")
     except RuntimeError as exc:
         notes.append(f"canonical repository state unavailable; OpenSpec authorization denied: {exc}")
-    if pi_present:
-        guard_file = ROOT / ".pi/extensions/nogging-guard.ts"
-        if not guard_file.is_file():
-            notes.append(f"Pi guard missing: {guard_file}; supervised wrapper refuses launch; restore the installed payload")
-        else:
-            notes.append("supervised Pi explicitly loads the guard with --extension; --approve is run-scoped, no standing trust mutation")
     # The always-on Orchestration Agent: report the service state, linger, and
     # whether a FULL-ACCESS orchestrator session is live. Its absence or
     # inactivity is never a failure (it is opt-in, like the Codex/Pi paths);
@@ -16575,6 +16897,17 @@ def main():
                            "(nothing without a Bead; a failure is one line and exits 0)")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
+    bprog = bead_sub.add_parser("progress", help="append `progress: <text>` to a Bead's notes (prose, at "
+                                "most 4 KiB; inside a session only its own Bead)")
+    bprog.add_argument("bead_id")
+    bprog.add_argument("text", help="what is done and what is next, as prose (put `--` before a text "
+                       "that starts with `-`)")
+    bdisc = bead_sub.add_parser("discovery", help="record a discovery on a Bead: the `discovery` label "
+                                "and the prose (40 characters to 4 KiB; inside a session only its own Bead)")
+    bdisc.add_argument("bead_id")
+    bdisc.add_argument("--blocking", action="store_true", help="the task cannot be finished as specified: "
+                       "also set the Bead blocked")
+    bdisc.add_argument("text", metavar="prose", help="what was found, the evidence and the follow-up")
     bchk = bead_sub.add_parser("checks", help="which stages the run records prove on the Bead's current "
                                "worktree state, its hand-off and the human decision (read-only)")
     bchk.add_argument("bead_id")
@@ -17027,7 +17360,8 @@ def main():
         if code:
             sys.exit(code)
     elif args.command == "bead":
-        {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd}.get(args.bead_command, bead_context_cmd)(args)
+        {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd, "progress": bead_write_cmd,
+         "discovery": bead_write_cmd}.get(args.bead_command, bead_context_cmd)(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:

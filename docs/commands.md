@@ -152,7 +152,8 @@ field contract are documented in [Nogging Console API](console-api.md).
 **Purpose.** What a Lead needs about one Bead, the same for every runtime. `bead context` prints
 the Bead's task brief: the Bead, its task line, the requirements and design Decisions it cites,
 the non-goals, the dependencies, the discoveries, the rules, the newest progress and hand-off,
-the test runs and the next step, each with its source. It only reads.
+the test runs and the next step, each with its source. It only reads. `bead progress` and
+`bead discovery` write the Bead's progress note and discoveries after checking them.
 
 **Common forms.**
 
@@ -160,6 +161,8 @@ the test runs and the next step, each with its source. It only reads.
 ./scripts/nogg bead context <id>
 ./scripts/nogg bead context <id> --json
 ./scripts/nogg bead context <id> --section <name> [--full]
+./scripts/nogg bead progress <id> "<what is done, what is next>"
+./scripts/nogg bead discovery <id> [--blocking] "<what was found, the evidence, the follow-up>"
 ./scripts/nogg bead checks <id> [--json]
 ./scripts/nogg bead handoff <id> [--next "<text>"]
 ```
@@ -175,6 +178,14 @@ a stage, and a commit with the Bead's token on an earlier holder's branch after 
 hand-off is flagged as a late commit. `bead handoff` appends a prose `handoff:` note (owner, Git
 reference, open criteria, evidence, failed attempts, next step) so another runtime continues from
 the brief; only the holding Lead or the operator writes it. See [Work context](work-context.md).
+
+`progress` appends `progress: <text>`; `discovery` adds the `discovery` label and the prose, and
+`--blocking` also sets the Bead `blocked`. Inside a supervised session only its own Bead, and
+never from a planning, loop, specialist or read-only session; the operator may write any Bead.
+The text must be prose (not JSON, not mostly `key: value` lines), at most 4 KiB, a discovery at
+least 40 characters, and the working directory inside the Bead's worktree or the main checkout.
+A refusal exits 2 before `bd` runs; a `bd` failure exits 1. Raw `bd update` stays valid. See
+[Work context](work-context.md).
 
 ## evidence
 

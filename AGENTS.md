@@ -35,31 +35,22 @@ the rest applies to every runtime — Claude Code, Codex, or another.
    discovery as serialized data (no JSON, no key/value block). An execution
    agent can never change `openspec/` itself, so the discovery waits for the
    next planning session, which lists it with `bd list --label discovery`.
+   Prefer the wrapper, which checks the prose and the Bead (Pi:
+   `bead_discovery`); raw `bd update <id> [--status blocked] --add-label
+   discovery --append-notes` stays valid.
 
    - **Non-blocking** — the claimed task still finishes as specified. Record the
      discovery and keep working the task normally:
-
-     ```bash
-     bd update <id> --add-label discovery \
-       --append-notes "Prose summary: what was found, the evidence, and the suggested follow-up."
-     ```
-
-   - **Blocking** — the task cannot be finished sensibly as specified. Record the
-     discovery, mark the Bead blocked, then switch to the next independent
-     ready Bead:
-
-     ```bash
-     bd update <id> --status blocked --add-label discovery \
-       --append-notes "Prose summary: what was found, the evidence, and why it blocks this task."
-     ```
+     `./scripts/nogg bead discovery <id> "<what was found, the evidence, the follow-up>"`.
+   - **Blocking** — the task cannot be finished sensibly as specified. Add
+     `--blocking`, which also marks the Bead blocked, then switch to the next
+     independent ready Bead.
 
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
-   `progress: <next step>` to the Bead note:
-
-   ```bash
-   bd update <id> --append-notes "progress: <what is done, what is next>"
-   ```
+   `progress: <next step>` to the Bead note: `./scripts/nogg bead progress <id>
+   "<what is done, what is next>"` (Pi: `bead_progress`; raw `bd update <id>
+   --append-notes "progress: …"` stays valid).
 
    The agent's working memory does not survive an interruption; on resume — in
    any tool — this note is the primary "where was I" signal, and it costs
@@ -91,8 +82,7 @@ OpenSpec owns approved product intent, Beads owns executable work, Git owns the 
 `openspec/` is **read-only** for every execution agent and is writable only during a planning
 session that holds the canonical `.nogging/locks/planning.lock` in the main checkout
 (`./scripts/nogg plan-begin` … `plan-end`). The lock toggles a `.nogging/locks/openspec.readonly`
-sentinel; the write guard consults it. Each tool also enforces this in its own way — see *Tool
-notes*.
+sentinel; the write guard consults it. Each tool enforces this in its own way (*Tool notes*).
 
 ## Resuming a run
 
@@ -207,10 +197,10 @@ Everything above is tool-neutral; read only the subsection for your runtime.
 ### Codex, Pi and Antigravity
 
 Pi delegates in process (the `specialist` tool); in Codex and Antigravity a specialist is a separate
-session (`scripts/nogg session launch --agent {codex|agy} --role specialist:<type> --bead <id>`).
-Write boundary, command floor, entry points and long-command notes are under *Agent notes* in
-[`docs/using-with-codex.md`](docs/using-with-codex.md) (floor `.codex/rules/nogging.rules`),
-[`docs/using-with-pi.md`](docs/using-with-pi.md) (guard `.pi/extensions/nogging-guard.ts`;
-floor-only `restricted` level) and
-[`docs/using-with-antigravity.md`](docs/using-with-antigravity.md) (guard
-`scripts/hooks/agy-guard`).
+session (`scripts/nogg session launch --agent {codex|agy|pi} --role specialist:<type> --bead <id>`,
+Pi's with roster text). Write boundary (Pi: the guard extension), floor, entry points (Pi:
+`.pi/prompts/`) and long commands: see each guide's *Agent notes*,
+[Codex](docs/using-with-codex.md), [Pi](docs/using-with-pi.md),
+[Antigravity](docs/using-with-antigravity.md). Pi reaches Claude's restricted level, priming,
+delivery, resume and tiers, without OS isolation, by decision
+([capabilities](docs/agent-capabilities.md)).

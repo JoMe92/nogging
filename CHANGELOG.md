@@ -11,6 +11,16 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `doctor` checks Pi's prerequisites when `pi` is on `PATH`, as NOTEs that never change its exit
+  status: a Pi older than 1.4.0, a Node that runs `pi` older than 22.19.0, a missing lifecycle,
+  context or specialists extension, a project with no Pi trust decision (naming `/trust` and
+  `--approve`) or one marked untrusted, the personal and project extensions and packages that a
+  supervised session skips, and such an extension that requests automatic continuation beside
+  Nogging's lifecycle extension. It also states that Pi has no OS isolation under any profile.
+- A new docs page, [agent capabilities by runtime](docs/agent-capabilities.md), shows what Claude
+  Code, Codex, Pi and Antigravity each enforce and with which mechanism, including OS isolation
+  and the model providers each can reach. It is linked from the compatibility page, the docs index
+  and the guides.
 - A Pi Lead runs the six specialists in process, like Claude's Task tool: the new
   `.pi/extensions/nogging-specialists.ts`, loaded by every supervised Pi launch, gives it a
   `specialist` tool. The tool runs one of the six stock `.claude/agents/<type>.md` entries, read
@@ -42,6 +52,16 @@ and GitHub Releases for that history.
   carries `schema_version: 1`, and it says "no task mapping", "the plan changed after this Bead
   was created" and "Beads unreachable" (exit 3, the OpenSpec sections still printed). See
   `docs/work-context.md`. (SPEC-kkkc)
+- `nogg bead progress <id> "<text>"` and `nogg bead discovery <id> [--blocking] "<prose>"` write a
+  Bead's progress note and discoveries through one validated path: inside a supervised session
+  only its own Bead (the refusal names it), never from a planning, loop, specialist or read-only
+  session, prose only (no JSON, not mostly `key: value` or `key=value` lines), at most 4 KiB, a
+  discovery of at least 40 characters, from the Bead's worktree or the main checkout, and `bd`
+  called with an argument list. A supervised Pi session gets them as tools: the new
+  `.pi/extensions/nogging-beads.ts` offers `bead_context`, `bead_progress` and `bead_discovery`
+  by role (a Lead all three for its Bead, a planner `bead_context` for any Bead, other roles
+  `bead_context` for their own), and the guard lets them run. AGENTS.md hard rules 4 and 5 name
+  the commands as the preferred form; raw `bd update` stays valid. (SPEC-z2ku)
 - A session with a Bead gets its task brief by itself, at start, at resume and after compaction,
   on Claude Code, Codex and Pi alike. Claude's and Codex's `SessionStart` hooks (sources
   `startup`, `resume` and `compact`) run the new `nogg bead context --hook claude|codex`, and Pi's
@@ -127,6 +147,12 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- This repository's Pi tiers run OpenAI models through the `openai-codex` sign-in: `routine`
+  and `standard` order `openai-codex`, `anthropic`, `zai` with GPT-6.1 Terra (`low`, `medium`),
+  and `complex` orders `anthropic`, `openai-codex`, `zai` with GPT-6.2 Sol (`low`) behind Claude.
+  The `openai` API provider is in no order. The `anthropic` and `zai` rows keep their values.
+  GPT-6.3 Astra is in no tier and runs only on an explicit `--tier complex --model
+  openai-codex/gpt-6.3-astra` (`docs/model-selection.md`). (SPEC-6kg4)
 - Pi now takes part in tier selection like Claude and Codex, where `--tier` and `--effort`
   used to refuse it. The model-selection table has a Pi entry per tier (`zai` with GLM 5.3 Flash
   at `low` and `medium`, GLM 5.3 at `high`; `table_version` 2026-12-12), and `session launch
@@ -155,6 +181,9 @@ and GitHub Releases for that history.
 
 ### Fixed
 
+- The docs no longer name Pi 0.85.0 as the validated version (it is 1.4.0), no longer say a Pi
+  session's turn state is read from the pane, and `AGENTS.md` no longer calls Pi's `restricted`
+  level floor-only.
 - The Pi `glm-usage` footer shows the real Z.ai quota again: current plans answer with
   `CREDIT_LIMIT` windows, whose 5-hour window has no reset time, and the footer said
   `GLM usage unavailable (malformed)`. It now reads both windows (`5h 63% free | week …`); the

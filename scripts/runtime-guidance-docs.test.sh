@@ -95,6 +95,16 @@ for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs
         if old in value:
             bad.append(f"{rel}: still says {old!r}")
 
+# The validated Beads writes (agent-work-context TASK-AWC-002): the instruction files name the
+# wrappers as the preferred form, the Pi tools, and keep the raw `bd` forms valid, a blocking one too.
+for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+    require(rel, "./scripts/nogg bead discovery <id>", "./scripts/nogg bead progress <id>",
+            "`bead_discovery`", "`bead_progress`", "stays valid", "--blocking",
+            "bd update <id> [--status blocked] --add-label discovery --append-notes",
+            '--append-notes "progress: …"')
+# The security statement of the writes (PR 560 review, L4): raw `bd update` stays allowed and
+# bypasses the checks, which are advisory.
+require("docs/work-context.md", "The checks are advisory.", "stays allowed by design and bypasses every check above")
 # A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
 # and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
 # guidance still says Pi has no in-process subagent.
@@ -121,6 +131,23 @@ for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchest
     for old in ("pi has no table", "launch pi without `--tier`", "pi has no model-selection table"):
         if old in value:
             bad.append(f"{rel}: still says {old!r}")
+
+# One published capability page (pi-harness-parity TASK-PIH-009): a column per runtime, an
+# isolation row that says plainly Pi has none and none is planned, a provider row, linked from
+# the compatibility page, the docs index, the guides and AGENTS.md, and placed in the site's nav.
+require("docs/agent-capabilities.md", "| Capability | Claude Code | Codex | Pi | Antigravity |",
+        "**OS isolation (filesystem, network)**", "None, under every profile, by decision; none is planned",
+        "Codex's `restricted` level", "VM or container", "**Providers a session can reach**")
+for rel in ("docs/compatibility.md", "docs/README.md", "docs/guides.md"):
+    require(rel, "(agent-capabilities.md)")
+require("AGENTS.md", "(docs/agent-capabilities.md)")
+require("docs/_config.yml", 'path: "agent-capabilities.md" values: parent: Guides')
+# The drifted Pi statements stay fixed.
+for rel, old in (("docs/compatibility.md", "validated with 0.85.0"),
+                 ("docs/session-wake.md", "nogging-lifecycle.ts`, and the pane"),
+                 ("AGENTS.md", "floor-only `restricted` level")):
+    if old.casefold() in text(rel).casefold():
+        bad.append(f"{rel}: still says {old!r}")
 
 for line in bad:
     print("FAIL -", line)

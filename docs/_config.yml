@@ -269,6 +269,12 @@ defaults:
       nav_order: 12
       description: Optional Pi extensions for Nogging - the .pi/nogging layout, writing and testing an extension, enabling it, and the glm-usage Z.ai quota footer.
   - scope:
+      path: "agent-capabilities.md"
+    values:
+      parent: Guides
+      nav_order: 16
+      description: Compare what Claude Code, Codex, Pi and Antigravity enforce in Nogging and with which mechanism - write boundary, command floor, restricted authority, OS isolation, context, supervision, specialists, model providers and web access.
+  - scope:
       path: "testing-policy.md"
     values:
       parent: Guides

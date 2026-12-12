@@ -332,6 +332,28 @@ const STANDALONE = {};
     check(`a writable session keeps ${tool}`, toolRefusal(tool, RESTRICTED) === undefined);
   }
   for (const tool of ["read", "grep", "find", "ls"]) check(`read-only keeps ${tool}`, toolRefusal(tool, READ_ONLY) === undefined);
+  // AWC-002: Nogging's Beads tools run `nogg bead`, which checks the caller itself. The
+  // brief is open to every session, read-only too; the writes to a writable Lead only.
+  for (const env of [RESTRICTED, TRUSTED, UNSET, READ_ONLY, { ...RESTRICTED, NOGG_SPECIALIST_OF: "sf-lead-x" }]) {
+    check(`bead_context runs in ${JSON.stringify(env)}`, toolRefusal("bead_context", env) === undefined);
+  }
+  for (const tool of ["bead_progress", "bead_discovery"]) {
+    check(`a restricted Lead keeps ${tool}`, toolRefusal(tool, { ...RESTRICTED, NOGG_SESSION_ROLE: "lead" }) === undefined);
+    check(`a trusted Lead keeps ${tool}`, toolRefusal(tool, { ...TRUSTED, NOGG_SESSION_ROLE: "lead" }) === undefined);
+    check(`read-only refuses ${tool}`, toolRefusal(tool, READ_ONLY)?.includes("read-only session refuses"));
+    check(`a specialist child refuses ${tool}`,
+      toolRefusal(tool, { ...RESTRICTED, NOGG_SPECIALIST_OF: "sf-lead-x" })?.includes("reports to its Lead"));
+    for (const role of ["specialist:architect", "specialist"]) {
+      check(`a ${role} session refuses ${tool}`,
+        toolRefusal(tool, { ...RESTRICTED, NOGG_SESSION_ROLE: role })?.includes("reports to its Lead"));
+    }
+    for (const role of ["planning", "loop"]) {
+      check(`a ${role} session refuses ${tool}`,
+        toolRefusal(tool, { ...TRUSTED, NOGG_SESSION_ROLE: role })?.includes("writes no execution notes"));
+    }
+  }
+  check("a tool that only resembles the Beads tools stays refused when restricted",
+    typeof toolRefusal("bead_progress_all", RESTRICTED) === "string" && typeof toolRefusal("Bead_Context", RESTRICTED) === "string");
   for (const tool of ["mcp__github__create_pr", "read_mcp_resource"]) {
     check(`restricted refuses the MCP tool ${tool}`, typeof toolRefusal(tool, RESTRICTED) === "string");
     check(`read-only refuses the MCP tool ${tool}`, typeof toolRefusal(tool, READ_ONLY) === "string");

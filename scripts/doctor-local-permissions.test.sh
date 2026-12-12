@@ -108,12 +108,13 @@ grep -qF "NOTE  pi provider openai-codex is invalid: tier standard falls back to
 ! grep -qF "pi provider zai" "$work/pi.out" && ok "a ready provider gets no NOTE" || bad "a NOTE for the ready zai"
 ! grep -qF "sk-sentinel" "$work/pi.out" && ! grep -q -- "--credentials" "$PI_AUTH_LOG" \
   && ok "no credential value appears and none is asked for" || bad "a credential was asked for or shown"
-[[ $(grep -c . "$PI_AUTH_LOG") -eq 3 && $(grep -c -- "auth check --provider [a-z-]* --no-refresh$" "$PI_AUTH_LOG") -eq 3 ]] \
+# Beside the auth checks, doctor asks the stub only for its version (TASK-PIH-009).
+[[ $(grep -cvx -- "--version" "$PI_AUTH_LOG") -eq 3 && $(grep -c -- "auth check --provider [a-z-]* --no-refresh$" "$PI_AUTH_LOG") -eq 3 ]] \
   && ok "each provider is checked once with --no-refresh" || { bad "doctor's auth checks"; cat "$PI_AUTH_LOG"; }
 [[ $rc_pi -eq $rc_none ]] && ok "the provider NOTEs leave the exit status unchanged" || bad "exit status changed ($rc_pi vs $rc_none)"
 : >"$PI_AUTH_LOG"
 PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=0 "$here/nogg" doctor >"$work/pi-off.out" 2>&1 || true
-[[ ! -s "$PI_AUTH_LOG" ]] && ! grep -qF "pi provider" "$work/pi-off.out" \
+! grep -qvx -- "--version" "$PI_AUTH_LOG" && ! grep -qF "pi provider" "$work/pi-off.out" \
   && ok "PI_NOGG_AUTH_CHECK=0 keeps doctor from running pi auth check" || bad "doctor checked with PI_NOGG_AUTH_CHECK=0"
 
 [[ $fail -eq 0 ]] && echo "all doctor local-permission checks passed" || exit 1

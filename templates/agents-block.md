@@ -30,14 +30,19 @@ are confined to *Tool notes* at the end.
    commit SHA and the evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note — never as serialized
-   data, and never by editing `openspec/`. A blocking discovery also sets the
-   Bead status to `blocked`; the next planning session lists them with
-   `bd list --label discovery`.
+   data, and never by editing `openspec/`. Prefer
+   `./scripts/nogg bead discovery <id> [--blocking] "<prose>"`, which checks the
+   prose and the Bead (Pi: the `bead_discovery` tool); raw
+   `bd update <id> [--status blocked] --add-label discovery --append-notes "<prose>"`
+   stays valid.
+   A blocking discovery also sets the Bead status to `blocked`; the next
+   planning session lists them with `bd list --label discovery`.
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
-   `progress: <next step>` to the Bead note
-   (`bd update <id> --append-notes "progress: …"`). On resume, in any tool, it
-   is the primary "where was I" signal.
+   `progress: <next step>` to the Bead note, preferably with
+   `./scripts/nogg bead progress <id> "<what is done, what is next>"` (Pi: the
+   `bead_progress` tool; raw `bd update <id> --append-notes "progress: …"`
+   stays valid). On resume, in any tool, it is the primary "where was I" signal.
 6. End every supervised run with a signal: a pushed pull request and
    `./scripts/nogg session signal done "PR #<n> open"`, or
    `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
