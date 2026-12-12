@@ -516,3 +516,158 @@ def stop_child(child: Any, grace: float, clock: Callable[[], float] = time.monot
         pass
     if child.poll() is None:
         child.wait()
+
+
+# --- The command boundary: `nogg planner capabilities` and `nogg planner turn --grant <id>` ---
+
+GRANT_ACTION = "planner.turn"
+FIRST_LINE_MAX_BYTES = MESSAGE_MAX_CHARS * 4 + 1024
+FIRST_LINE_SECONDS = 10.0
+
+
+@dataclass
+class Host:
+    """The facts of this host that a planner turn decides from, all gathered by scripts/nogg."""
+    enabled: bool
+    pi: str | None
+    pi_version: tuple[int, ...] | None
+    min_version: tuple[int, ...]
+    rows: list[dict[str, Any]]                      # the planning tier's Pi rows: provider, model, effort
+    auth_state: Callable[[str], str]                # `ready`, `not_ready`, `invalid`, `unknown`
+    caller_class: str
+    claim: Callable[[str], dict[str, Any]]          # claim a grant of GRANT_ACTION or raise
+    root: str
+    commit: Callable[[], str]
+    sessions_dir: str                               # private; one Pi session directory per chat
+    readers: str
+    env: Mapping[str, str]
+    key_variables: Mapping[str, str]
+    make_cwd: Callable[[], str]                     # a fresh private directory outside every checkout
+    remove_cwd: Callable[[str], None]
+    spawn: Callable[[list[str], dict[str, str], str], Any]
+    ensure_private_dir: Callable[[str], None]
+    git: str = "git"
+    scrub: Callable[[str], str] = lambda s: s
+    limits: Limits = field(default_factory=Limits)
+
+
+def unavailable_reason(host: Host) -> str | None:
+    if not host.enabled:
+        return "the planning chat is off on this host; set console.planner_chat to true in .nogging/config.json"
+    if host.pi is None:
+        return "Pi is not installed on this host"
+    if host.pi_version is None or tuple(host.pi_version) < tuple(host.min_version):
+        return "this Pi is too old for a restricted planning chat; update Pi"
+    if not os.path.isfile(host.readers):
+        return "the planner's project readers are missing; run Nogging update"
+    if not host.rows:
+        return "no Pi model is configured for planning"
+    return None
+
+
+def capabilities(host: Host) -> dict[str, Any]:
+    """What the chat header shows: whether chat works, the models and efforts on offer and their
+    readiness, the read-only tools and the limits. No probe beyond `pi auth check --no-refresh`."""
+    reason = unavailable_reason(host)
+    models = []
+    if reason is None:
+        for row in host.rows:
+            models.append({"provider": row["provider"], "model": row["model"],
+                           "effort": row.get("effort") if row.get("effort") in THINKING_LEVELS else "medium",
+                           "state": host.auth_state(row["provider"])})
+    return {"runtime": "pi", "available": reason is None, "reason": reason,
+            "version": ".".join(str(p) for p in host.pi_version) if host.pi_version else None,
+            "models": models, "efforts": list(THINKING_LEVELS), "tools": list(READER_TOOLS),
+            "authority": "read-only: no command, write, planning lock, Bead or agent message",
+            "limits": {"message_chars": MESSAGE_MAX_CHARS, "turn_seconds": int(host.limits.turn_seconds)}}
+
+
+def read_first_line(fd: int, limit: int = FIRST_LINE_MAX_BYTES, seconds: float = FIRST_LINE_SECONDS,
+                    clock: Callable[[], float] = time.monotonic) -> tuple[bytes, bytes]:
+    """The request line the Console writes first on stdin, and whatever followed it."""
+    buffer = bytearray()
+    deadline = clock() + seconds
+    with selectors.DefaultSelector() as selector:
+        selector.register(fd, selectors.EVENT_READ)
+        while b"\n" not in buffer:
+            left = deadline - clock()
+            if left <= 0:
+                raise Refused("bad_request", "the message did not arrive on standard input")
+            if not selector.select(left):
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                raise Refused("bad_request", "standard input ended before the message")
+            buffer += chunk
+            if len(buffer) > limit and b"\n" not in buffer[:limit]:
+                raise Refused("too_large", f"a message is at most {MESSAGE_MAX_CHARS} characters")
+    line, _, rest = bytes(buffer).partition(b"\n")
+    return line, rest
+
+
+def message_digest(message: str) -> str:
+    import hashlib
+    return hashlib.sha256(message.encode("utf-8")).hexdigest()
+
+
+def turn(host: Host, grant_id: str | None, stdin_fd: int, emit: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """One planner turn. The gate runs first: only the Console service (class `unknown`) with a
+    single-use grant of GRANT_ACTION, whose fields name the chat, request, model and effort and the
+    SHA-256 of the message that then arrives on stdin. Every refusal is one `done` event."""
+    def refuse(code, message, status="refused"):
+        event = done_event(status, code=code, message=message)
+        emit(event)
+        return event
+    if host.caller_class != "unknown":
+        return refuse("not_allowed", "only the Console starts a planning turn, with a grant; agents and terminals never do")
+    if not grant_id:
+        return refuse("not_allowed", "a planning turn needs a Console grant")
+    try:
+        doc = host.claim(grant_id)
+    except Exception as exc:  # the gate's own refusal (bad_grant) carries its code
+        return refuse(getattr(exc, "code", "bad_grant"), sanitise_text(getattr(exc, "message", str(exc)), host.scrub, 300))
+    reason = unavailable_reason(host)
+    if reason is not None:
+        return refuse("unavailable", reason)
+    params = doc.get("params") if isinstance(doc, dict) else None
+    if not isinstance(params, dict):
+        return refuse("bad_grant", "the grant holds no turn")
+    try:
+        line, rest = read_first_line(stdin_fd)
+        try:
+            first = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise Refused("bad_request", "the first line of standard input is not JSON") from None
+        message = first.get("message") if isinstance(first, dict) and set(first) == {"message"} else None
+        check_message(message)
+        if params.get("message_sha256") != message_digest(message):
+            raise Refused("bad_grant", "the message is not the one the grant was made for")
+        allowed = [(row["provider"], row["model"]) for row in host.rows]
+        request = TurnRequest.parse({**{k: v for k, v in params.items() if k != "message_sha256"}, "message": message}, allowed)
+    except Refused as refused:
+        return refuse(refused.code, refused.message)
+    if b"cancel" in rest:
+        return refuse("cancelled", "the turn was cancelled before it started", status="cancelled")
+    try:
+        commit = host.commit()
+    except Exception:
+        return refuse("unavailable", "the project has no commit the readers could pin", status="failed")
+    session_dir = os.path.join(host.sessions_dir, request.chat)
+    try:
+        host.ensure_private_dir(os.path.dirname(host.sessions_dir))
+        host.ensure_private_dir(host.sessions_dir)
+        host.ensure_private_dir(session_dir)
+        cwd = host.make_cwd()
+    except (OSError, RuntimeError):
+        return refuse("unavailable", "the planner's private state cannot be prepared", status="failed")
+    try:
+        argv = pi_argv(host.pi, request, session_dir=session_dir, readers=host.readers)
+        env = pi_env(host.env, request.provider, host.key_variables,
+                     {"NOGG_PLANNER_ROOT": host.root, "NOGG_PLANNER_COMMIT": commit, "NOGG_PLANNER_GIT": host.git})
+        try:
+            child = host.spawn(argv, env, cwd)
+        except OSError:
+            return refuse("unavailable", "the Pi runtime could not be started", status="failed")
+        return run_turn(request, child, emit, control_fd=stdin_fd, limits=host.limits, scrub=host.scrub)
+    finally:
+        host.remove_cwd(cwd)
