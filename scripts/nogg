@@ -4365,7 +4365,8 @@ MODEL_SELECTION_OPTIONAL_AGENTS = ("pi",)
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Pi's effort is its thinking level (`pi --thinking`), the values Pi 1.4 accepts.
 PI_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
-# A Pi provider ID as Pi names it (`zai`, `openai-codex`, `zai-coding-cn`).
+# A Pi provider ID as Pi names it (`zai`, `openai-codex`, `zai-coding-cn`); the same
+# pattern as scripts/lib/tier_overrides.py PI_PROVIDER_ID.
 PI_PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MODEL_SELECTION_EFFORTS = {"claude": CLAUDE_EFFORTS, "codex": CODEX_REASONING_EFFORTS,
                            "pi": PI_THINKING_LEVELS}
@@ -4386,6 +4387,18 @@ def model_selection_errors(table):
     def text(value, where):
         if not isinstance(value, str) or not value.strip() or "\n" in value:
             errors.append(f"{where}: must be a non-empty one-line string")
+    def model_and_effort(entry, where, agent):
+        model = entry.get("model")
+        if "model" in entry and (
+                not isinstance(model, str) or not model or model.startswith("-")
+                or any(c.isspace() or not c.isprintable() for c in model)):
+            errors.append(f"{where}.model: must be a non-empty model name without "
+                          f"whitespace or a leading '-', got {model!r}")
+        if "effort" in entry and agent in MODEL_SELECTION_EFFORTS:
+            allowed = MODEL_SELECTION_EFFORTS[agent]
+            if not isinstance(entry["effort"], str) or entry["effort"] not in allowed:
+                errors.append(f"{where}.effort: {entry['effort']!r} is not one of "
+                              f"{', '.join(allowed)}")
     if not keys(table, "table", ("schema", "table_version", "researched_at", "tiers", "agents")):
         return errors
     if "schema" in table and (type(table["schema"]) is not int or table["schema"] != 1):
@@ -4426,23 +4439,30 @@ def model_selection_errors(table):
                     entry = {k: v for k, v in entry.items() if k != "effort"}
                 required = {"antigravity": ("model",),
                             "pi": ("provider", "model", "effort")}.get(agent, ("model", "effort"))
-                if not keys(entry, where, required):
+                # A Pi tier entry keeps its default row and may carry further rows keyed by
+                # provider ID (pi-harness-parity Decision 19).
+                if not keys(entry, where, required, ("providers",) if agent == "pi" else ()):
                     continue
                 if "provider" in entry and (not isinstance(entry["provider"], str)
                                             or not PI_PROVIDER_ID.fullmatch(entry["provider"])):
                     errors.append(f"{where}.provider: must be a Pi provider ID (lowercase letters, "
                                   f"digits and '-', e.g. zai), got {entry['provider']!r}")
-                model = entry.get("model")
-                if "model" in entry and (
-                        not isinstance(model, str) or not model or model.startswith("-")
-                        or any(c.isspace() or not c.isprintable() for c in model)):
-                    errors.append(f"{where}.model: must be a non-empty model name without "
-                                  f"whitespace or a leading '-', got {model!r}")
-                if "effort" in entry and agent in MODEL_SELECTION_EFFORTS:
-                    allowed = MODEL_SELECTION_EFFORTS[agent]
-                    if not isinstance(entry["effort"], str) or entry["effort"] not in allowed:
-                        errors.append(f"{where}.effort: {entry['effort']!r} is not one of "
-                                      f"{', '.join(allowed)}")
+                model_and_effort(entry, where, agent)
+                rows = entry.get("providers")
+                if "providers" not in entry:
+                    continue
+                if not isinstance(rows, dict) or not rows:
+                    errors.append(f"{where}.providers: must be an object of rows keyed by Pi provider ID")
+                    continue
+                for provider in sorted(rows):
+                    row_where = f"{where}.providers.{provider}"
+                    if not PI_PROVIDER_ID.fullmatch(provider):
+                        errors.append(f"{where}.providers: key {provider!r} must be a Pi provider ID "
+                                      "(lowercase letters, digits and '-', e.g. anthropic)")
+                    elif provider == entry.get("provider"):
+                        errors.append(f"{row_where}: duplicates the default row's provider")
+                    elif keys(rows[provider], row_where, ("model", "effort")):
+                        model_and_effort(rows[provider], row_where, agent)
     return errors
 def load_model_selection(path=None):
     """Read and validate the installed model-selection table. Raises a
@@ -4481,6 +4501,20 @@ def tier_overrides_errors(block):
     return tier_overrides_module().override_errors(
         block, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
 
+def tier_override_order_errors(table, overrides):
+    """Every Pi provider order of `tier_overrides` that the table and the project rows
+    cannot serve (pi-harness-parity Decision 19): `models check`, `validate` and a tier
+    launch refuse each one."""
+    return tier_overrides_module().pi_order_errors(overrides, table["agents"].get("pi"))
+def pi_provider_order_diagnostics():
+    """FAIL for every Pi provider order a tier launch refuses, so `nogg validate`
+    refuses it too. An unusable table or a malformed block is model_selection_notes'
+    finding and adds nothing here."""
+    try:
+        table = load_model_selection()
+    except RuntimeError:
+        return []
+    return [(error, False) for error in tier_override_order_errors(table, CFG.get("tier_overrides", {}))]
 def model_selection_agents(table):
     """The agents the installed table holds entries for, in table order."""
     return [agent for agent in MODEL_SELECTION_AGENTS if agent in table["agents"]]
@@ -4537,7 +4571,7 @@ def models_cmd(action, agent, tier, as_json, path=None):
     a filtered view or one lookup; `check` only validates. Read-only, no probe."""
     table = load_model_selection(path)
     overrides = CFG.get("tier_overrides", {})
-    override_errors = tier_overrides_errors(overrides)
+    override_errors = tier_overrides_errors(overrides) or tier_override_order_errors(table, overrides)
     if override_errors:
         raise RuntimeError("invalid .nogging/config.json tier_overrides:\n  "
                            + "\n  ".join(override_errors)
@@ -4995,9 +5029,16 @@ def launch_tier_sources(tier):
                            + f"\nrun scripts/nogg models check, fix or remove the block; "
                            f"--tier {tier} launch refused")
     try:
-        return load_model_selection(), overrides
+        table = load_model_selection()
     except RuntimeError as exc:
         raise RuntimeError(f"{exc}\n--tier {tier} launch refused")
+    order_errors = tier_override_order_errors(table, overrides)
+    if order_errors:
+        raise RuntimeError("invalid .nogging/config.json tier_overrides:\n  "
+                           + "\n  ".join(order_errors)
+                           + f"\nrun scripts/nogg models check, fix or remove the block; "
+                           f"--tier {tier} launch refused")
+    return table, overrides
 # The record key naming the conversation an exact resume reopens, for each agent
 # whose `--tier` resume restores the recorded selection (Pi: TASK-PIH-003).
 RESUME_SELECTION_KEYS = {"claude": "claude_session_id", "antigravity": "antigravity_conversation_id",
@@ -14451,6 +14492,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     checks.extend(loop_config_diagnostics())
     checks.extend(session_dispatch_diagnostics())
     checks.extend(pi_extensions_diagnostics())
+    checks.extend(pi_provider_order_diagnostics())
     try:
         loop_warnings, loop_notes = loop_health_diagnostics()
     except Exception as exc:
