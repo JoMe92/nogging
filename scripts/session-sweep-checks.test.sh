@@ -72,6 +72,24 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'checks pending' in m.session_sweep_checks(rec)
         remote['rows'] = pr(dict(context='legacy', state='ERROR'))
         assert 'checks failing' in m.session_sweep_checks(rec)
+        # TASK-ORF-006: a valid empty rollup says no checks were reported, never a pass or a running check;
+        # a check that appears later replaces it, and a skipped check is not a failure.
+        remote['rows'] = pr()
+        line = m.session_sweep_checks(rec)
+        assert 'no checks reported' in line and 'unverified' in line and 'passing' not in line, line
+        assert m._load_checks_cache('sf-lead-x')['observation']['status'] == 'pending'
+        remote['rows'] = pr(run_check('test', None, 6, status='QUEUED'))
+        line = m.session_sweep_checks(rec)
+        assert 'pending=test' in line and 'no checks reported' not in line, line
+        remote['rows'] = pr(run_check('test', 'SKIPPED', 7))
+        line = m.session_sweep_checks(rec)
+        assert 'checks passing' in line and 'no checks reported' not in line, line
+        remote['rows'] = pr()
+        m.session_sweep_checks(rec)
+        remote['fail'] = True
+        line = m.session_sweep_checks(rec)
+        assert line.startswith('checks unknown') and 'no checks reported' not in line, line
+        remote['fail'] = False
         # Network errors and undecodable output never imply success.
         remote['fail'] = True
         line = m.session_sweep_checks(rec)
