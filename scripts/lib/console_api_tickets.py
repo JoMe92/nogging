@@ -83,6 +83,10 @@ class Sources:
     # Group B3 (TASK-TKT-006): `results(beads, clean)` builds the `results` section from the
     # change's Beads ({bead_id, notes, signal}); None leaves the section out.
     results: Callable[[list, Callable[[str], str | None]], dict] | None = None
+    # workspace-delivery-trust Decision 2: `plan_compare(change, released, current)` answers the
+    # informational comparison of the released and the current plan tree
+    # (console_ticket_compare.Comparer.compare); None leaves `plan.comparison` out.
+    plan_compare: Callable[[str, str | None, str | None], dict] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -926,6 +930,8 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     commit = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None
     plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks, **counts,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release}
+    if link and src.plan_compare is not None:
+        plan["comparison"] = plan_comparison(link, release, commit, src)
     progress = []
     for bead_id in change_beads:
         member = graph.beads[bead_id]
@@ -938,6 +944,35 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
                          "sessions": [_live_entry(rec, src) for rec in leads],
                          "signal": _signal(leads[-1], src) if leads else None})
     return plan, {"beads": progress}
+
+
+COMPARISON_STATUSES = ("first_release", "identical", "progress_only", "changed", "unavailable")
+
+
+def plan_comparison(change: str, release: dict | None, commit: str | None, src: Sources) -> dict[str, Any]:
+    """Why the plan commit differs from the released one (workspace-delivery-trust Decision 2).
+    Informational only: no release, grant or launch reads it. A release without a readable commit
+    is `unavailable`, never a first release; a failing reader is `unavailable` too."""
+    released = None if release is None else (release.get("plan_commit") or "")
+    try:
+        raw = src.plan_compare(change, released, commit)
+    except Exception:
+        raw = None
+    if not isinstance(raw, dict) or raw.get("status") not in COMPARISON_STATUSES:
+        raw = {"status": "unavailable", "reason": "git_failed"}
+    def commit_of(value: Any) -> str | None:
+        return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value) else None
+    def names(value: Any, pattern: re.Pattern | None, limit: int) -> list[str]:
+        items = value if isinstance(value, list) else []
+        kept = [line(item, src, 300) for item in items if isinstance(item, str) and (pattern is None or pattern.fullmatch(item))]
+        return [item for item in kept if item][:limit]
+    reason = raw.get("reason")
+    return {"version": 1, "status": raw["status"],
+            "reason": line(reason, src, 40) if raw["status"] == "unavailable" and isinstance(reason, str) else None,
+            "released_commit": commit_of(raw.get("released_commit")), "plan_commit": commit_of(raw.get("plan_commit")),
+            "paths": names(raw.get("paths"), None, 20), "paths_truncated": raw.get("paths_truncated") is True,
+            "ticked": names(raw.get("ticked"), TASK_ID, 50), "unticked": names(raw.get("unticked"), TASK_ID, 50),
+            "covers": "plan_files"}
 
 
 def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:

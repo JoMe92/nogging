@@ -256,6 +256,9 @@
             "tasks_mirror_pending": {
               "type": "integer",
               "minimum": 0
+            },
+            "comparison": {
+              "$ref": "#/$defs/comparison"
             }
           },
           "additionalProperties": false
@@ -1368,6 +1371,87 @@
           }
         }
       ]
+    },
+    "comparison": {
+      "description": "Why the plan commit differs from the released one (workspace-delivery-trust Decision 2). Informational: it grants nothing.",
+      "type": "object",
+      "required": [
+        "version",
+        "status",
+        "reason",
+        "released_commit",
+        "plan_commit",
+        "paths",
+        "paths_truncated",
+        "ticked",
+        "unticked",
+        "covers"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "status": {
+          "enum": [
+            "first_release",
+            "identical",
+            "progress_only",
+            "changed",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 40
+        },
+        "released_commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "plan_commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "paths_truncated": {
+          "type": "boolean"
+        },
+        "ticked": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^TASK-[A-Z0-9]+-\\d+$"
+          },
+          "maxItems": 50
+        },
+        "unticked": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^TASK-[A-Z0-9]+-\\d+$"
+          },
+          "maxItems": 50
+        },
+        "covers": {
+          "const": "plan_files"
+        }
+      },
+      "additionalProperties": false
     }
   }
 }
