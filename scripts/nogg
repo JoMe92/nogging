@@ -10907,6 +10907,16 @@ def capability_answer(agent=None, profile=None):
     else:
         load_antigravity_spec(profile_path)
         found = {}
+    # The launch's own authority rule decides first: a profile a Lead cannot launch
+    # under (Codex host access) answers `no` everywhere, enforced by the launch.
+    try:
+        orchestrator_authority_module().resolve("lead", agent, spec if agent in ("claude", "codex") else None)
+        refusal = None
+    except orchestrator_authority_module().Refused as exc:
+        refusal = str(exc)
+        found = {name: ("no", f"a Lead launch under this profile is refused: {refusal}", "launch")
+                 for name in CAPABILITIES}
+        found["isolation"] = found["isolation"] + (["launch"],)
     # A pull request needs a pushed branch; an answer that is already `no` keeps
     # its own, more direct reason.
     push = found.get("push", ("unknown",))
@@ -10919,6 +10929,9 @@ def capability_answer(agent=None, profile=None):
     answer = {"schema_version": CAPABILITY_SCHEMA_VERSION, "agent": agent, "profile": profile_label,
               "capabilities": table,
               "effective_authority": lead_effective_authority(agent, profile_label, spec, pi_authority)}
+    if refusal:
+        answer["effective_authority"]["launch"] = "refused"
+        answer["effective_authority"]["refusal"] = refusal
     if agent == "pi":
         answer["os_isolation"] = PI_ISOLATION
     return answer
