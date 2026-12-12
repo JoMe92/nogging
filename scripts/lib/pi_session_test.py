@@ -211,5 +211,150 @@ class Headers(unittest.TestCase):
             ps.read_header(link)
 
 
+ALIVE = {4242: "1001", 4343: "2002"}
+
+
+def alive(pid):
+    return pid in ALIVE
+
+
+def start_of(pid):
+    return ALIVE.get(pid)
+
+
+def marker(pid=4242, start="1001", sid=SID, written="2026-12-12T09:00:05+00:00", file=None):
+    return {"protocol": 1, "pid": pid, "start_time": start, "pi_session_id": sid,
+            "session_file": file, "written_at": written}
+
+
+class Owners(unittest.TestCase):
+    def owner(self, records=(), markers=(), herdr=(), file=None):
+        return ps.concurrent_owner(SID, records=records, markers=markers, herdr_agents=herdr,
+                                   alive=alive, start_of=start_of, file=file)
+
+    def test_nobody_holds_it(self):
+        records = [{"name": "sf-old", "state": "stopped", "pi_session_id": SID},
+                   {"name": "sf-other", "state": "running", "pi_session_id": OTHER}]
+        self.assertIsNone(self.owner(records, [("m", marker(sid=OTHER))], [{"agent_session_id": OTHER}]))
+
+    def test_resume_refuses_a_concurrent_owner_record(self):
+        found = self.owner([{"name": "sf-live", "state": "running", "pi_session_id": SID}])
+        self.assertIn("sf-live", found)
+
+    def test_resume_refuses_a_live_marker(self):
+        self.assertIn("4242", self.owner(markers=[("/s/x.pi-inbox/ready.json", marker())]))
+
+    def test_a_dead_or_reused_marker_process_is_no_owner(self):
+        self.assertIsNone(self.owner(markers=[("m", marker(pid=999))]))
+        self.assertIsNone(self.owner(markers=[("m", marker(start="other"))]))
+        self.assertIsNone(self.owner(markers=[("m", {"pi_session_id": SID})]))
+
+    def test_resume_refuses_a_herdr_agent_state(self):
+        found = self.owner(herdr=[{"pane_id": "w1:p3", "agent_session_id": SID, "herdr_session": "nogging"}])
+        self.assertIn("herdr pane w1:p3", found)
+        path = f"/home/x/.pi/agent/sessions/--w--/2026-12-12T09-00-00-000Z_{SID}.jsonl"
+        self.assertIn("herdr pane w1:p4", self.owner(herdr=[{"pane_id": "w1:p4", "agent_session_path": path}]))
+
+    def test_a_herdr_pane_id_never_stands_in_for_the_session(self):
+        self.assertIsNone(self.owner(herdr=[{"pane_id": SID, "label": SID}]))
+
+
+class Identity(unittest.TestCase):
+    record = {"pi_session_id": SID, "started_at": "2026-12-12T09:00:00+00:00"}
+
+    def identity(self, value, record=None):
+        return ps.marker_identity(value, record or self.record, alive=alive, start_of=start_of)
+
+    def test_no_marker_yet(self):
+        self.assertEqual(self.identity(None)[0], "absent")
+
+    def test_a_stale_marker_is_not_trusted(self):
+        self.assertEqual(self.identity(marker(pid=999))[0], "absent")
+        self.assertEqual(self.identity(marker(start="other"))[0], "absent")
+        self.assertEqual(self.identity(marker(written="2026-12-12T08:59:00+00:00"))[0], "absent")
+
+    def test_the_recorded_session_matches(self):
+        self.assertEqual(self.identity(marker(file="/s/a.jsonl")), ("match", "/s/a.jsonl"))
+
+    def test_a_resumed_session_that_opens_another_id(self):
+        verdict, detail = self.identity(marker(sid=OTHER))
+        self.assertEqual(verdict, "mismatch")
+        self.assertIn(OTHER, detail)
+
+    def test_a_resumed_session_that_opens_another_file(self):
+        record = dict(self.record, pi_session_file=f"/s/a_{SID}.jsonl")
+        verdict, detail = self.identity(marker(file=f"/t/b_{SID}.jsonl"), record)
+        self.assertEqual(verdict, "mismatch")
+        self.assertIn("/t/b_", detail)
+
+
+class OwnedJson(unittest.TestCase):
+    def test_only_a_private_regular_file_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            good = base / "ready.json"
+            good.write_text(json.dumps(marker()))
+            good.chmod(0o600)
+            self.assertEqual(ps.read_owned_json(good)["pid"], 4242)
+            good.chmod(0o666)
+            self.assertIsNone(ps.read_owned_json(good))
+            good.chmod(0o600)
+            link = base / "link.json"
+            link.symlink_to(good)
+            self.assertIsNone(ps.read_owned_json(link))
+            big = base / "big.json"
+            big.write_text(json.dumps({"x": "y" * 5000}))
+            big.chmod(0o600)
+            self.assertIsNone(ps.read_owned_json(big))
+            self.assertIsNone(ps.read_owned_json(base / "absent.json"))
+            self.assertEqual(ps.marker_path(base / "sf-a.json", "sf-a"),
+                             base / "sf-a.pi-inbox" / "ready.json")
+
+
+class HerdrAgentSessions(unittest.TestCase):
+    """The herdr backend's read-only query behind the herdr owner rule."""
+
+    def backend(self, replies):
+        import sys
+        sys.path.insert(0, str(MODULE.parent))
+        from session_backend_herdr import HerdrBackend
+        calls = []
+
+        def run(*argv, check=False, timeout=None):
+            calls.append(argv)
+            namespace, command = argv[2], argv[3:]
+            out, code = replies(namespace, command)
+            return type("R", (), {"stdout": out, "stderr": "", "returncode": code})()
+
+        return HerdrBackend({"session_herdr_command": "herdr"}, run), calls
+
+    @staticmethod
+    def status(running):
+        return "server:\n  status: " + ("running" if running else "not running") + "\n"
+
+    def test_reports_only_agents_with_a_session(self):
+        def replies(namespace, command):
+            if command == ("status",):
+                return self.status(namespace == "nogging"), 0
+            agents = [{"agent": "pi", "pane_id": "w1:p2", "agent_session_id": SID, "cwd": "/w"},
+                      {"agent": "claude", "pane_id": "w1:p3"}]
+            return json.dumps({"result": {"agents": agents, "type": "agent_list"}}), 0
+        backend, calls = self.backend(replies)
+        self.assertEqual(backend.agent_sessions(["other", "nogging"]), [
+            {"herdr_session": "nogging", "pane_id": "w1:p2", "agent": "pi",
+             "agent_session_id": SID, "agent_session_path": None}])
+        self.assertNotIn(("agent", "list"), [c[3:] for c in calls if c[2] == "other"])
+
+    def test_an_unreadable_running_server_raises(self):
+        def replies(namespace, command):
+            if command == ("status",):
+                return self.status(True), 0
+            return "not json", 0
+        backend, _ = self.backend(replies)
+        from session_backend import BackendError
+        with self.assertRaises(BackendError):
+            backend.agent_sessions()
+
+
 if __name__ == "__main__":
     unittest.main()

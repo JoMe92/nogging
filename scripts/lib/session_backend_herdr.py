@@ -124,8 +124,8 @@ class HerdrBackend:
         env["HERDR_CONFIG_PATH"] = str(config_path)
         return env
 
-    def _running(self):
-        result = self._cli("status")
+    def _running(self, ref=None):
+        result = self._cli("status", ref=ref)
         match = re.search(r"^server:\s*\n\s+status:\s*(running|not running)\s*$",
                           result.stdout, re.M)
         if not match:
@@ -610,6 +610,28 @@ class HerdrBackend:
             return value if value in {"idle", "working", "blocked", "done", "unknown"} else "unknown"
         except (BackendError, KeyError, TypeError):
             return "unknown"
+
+    def agent_sessions(self, namespaces=()):
+        """Every herdr agent that reports a runtime session, which herdr's own Pi
+        integration does with `agent_session_id` or `agent_session_path`, across
+        this backend's namespace and `namespaces`. A namespace whose server is not
+        running has none. Read-only; raises BackendError when a running server's
+        agents cannot be read, so a caller can refuse instead of guessing."""
+        found = []
+        for namespace in dict.fromkeys((self.session, *namespaces)):
+            ref = {"herdr_session": namespace}
+            if not self._running(ref):
+                continue
+            agents = self._json("agent", "list", ref=ref).get("agents")
+            if not isinstance(agents, list):
+                raise BackendError("herdr backend returned malformed agent list")
+            for agent in agents:
+                if isinstance(agent, dict) and (agent.get("agent_session_id")
+                                                or agent.get("agent_session_path")):
+                    found.append({"herdr_session": namespace, **{
+                        key: agent.get(key) for key in
+                        ("pane_id", "agent", "agent_session_id", "agent_session_path")}})
+        return found
 
     def idle_shutdown(self):
         pass
