@@ -1,0 +1,137 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  addressRefusal, checkUrl, contentKind, decodeBody, decodeEntities, htmlToText, ipv6Groups, limitChars,
+  DEFAULT_MAX_CHARS, MAX_BYTES, MAX_REDIRECTS, TIMEOUT_MS,
+} from "./policy.ts";
+
+const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), "test", "fixtures");
+
+test("the limits are the specified ones", () => {
+  assert.equal(TIMEOUT_MS, 20_000);
+  assert.equal(MAX_BYTES, 2 * 1024 * 1024);
+  assert.equal(MAX_REDIRECTS, 5);
+  assert.equal(DEFAULT_MAX_CHARS, 50_000);
+});
+
+test("A private address is refused: every refused range, IPv4 and IPv6", () => {
+  const cases: [string, string][] = [
+    ["127.0.0.1", "loopback"], ["127.255.0.9", "loopback"], ["::1", "loopback"],
+    ["10.0.0.5", "private"], ["172.16.0.1", "private"], ["172.31.255.254", "private"], ["192.168.1.10", "private"],
+    ["169.254.10.1", "link-local"], ["fe80::1", "link-local"], ["fe80::1%eth0", "link-local"],
+    ["100.64.0.1", "carrier-grade NAT"], ["100.127.255.255", "carrier-grade NAT"],
+    ["fc00::1", "unique-local"], ["fd12:3456::1", "unique-local"],
+    ["224.0.0.1", "multicast"], ["239.255.255.250", "multicast"], ["ff02::1", "multicast"],
+    ["0.0.0.0", "unspecified"], ["0.1.2.3", "unspecified"], ["::", "unspecified"],
+    ["169.254.169.254", "cloud-metadata"], ["169.254.170.2", "cloud-metadata"],
+    ["100.100.100.200", "cloud-metadata"], ["192.0.0.192", "cloud-metadata"], ["fd00:ec2::254", "cloud-metadata"],
+    ["255.255.255.255", "reserved"], ["240.0.0.1", "reserved"], ["192.0.0.8", "reserved"], ["198.18.0.1", "reserved"],
+    ["2001:db8::1", "reserved"], ["2001:0:4136:e378::1", "reserved"], ["100::1", "reserved"], ["::5.6.7.8", "reserved"],
+    ["fec0::1", "private"], ["64:ff9b:1::a00:5", "private"],
+  ];
+  for (const [address, why] of cases) assert.equal(addressRefusal(address), why, address);
+});
+
+test("an IPv6 form embedding IPv4 is judged by the embedded address", () => {
+  assert.equal(addressRefusal("::ffff:127.0.0.1"), "loopback");
+  assert.equal(addressRefusal("::ffff:7f00:1"), "loopback");
+  assert.equal(addressRefusal("::ffff:10.0.0.5"), "private");
+  assert.equal(addressRefusal("::ffff:169.254.169.254"), "cloud-metadata");
+  assert.equal(addressRefusal("64:ff9b::192.168.0.1"), "private");
+  assert.equal(addressRefusal("2002:7f00:1::"), "loopback");
+  assert.equal(addressRefusal("2002:a00:5::1"), "private");
+  assert.equal(addressRefusal("::ffff:93.184.216.34"), undefined);
+  assert.equal(addressRefusal("64:ff9b::93.184.216.34"), undefined);
+});
+
+test("public unicast addresses pass, and a non-address is refused", () => {
+  for (const a of ["93.184.216.34", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700:4700::1111", "2a00:1450:4001:82a::200e"]) {
+    assert.equal(addressRefusal(a), undefined, a);
+  }
+  assert.equal(addressRefusal("example.com"), "reserved");
+  assert.equal(addressRefusal(""), "reserved");
+});
+
+test("IPv6 groups expand every spelling", () => {
+  assert.deepEqual(ipv6Groups("::"), [0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(ipv6Groups("::1"), [0, 0, 0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(ipv6Groups("fe80::1%eth0"), [0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(ipv6Groups("::ffff:1.2.3.4"), [0, 0, 0, 0, 0, 0xffff, 0x102, 0x304]);
+  assert.deepEqual(ipv6Groups("2001:db8:0:0:0:0:2:1"), [0x2001, 0xdb8, 0, 0, 0, 0, 2, 1]);
+  assert.deepEqual(ipv6Groups("2001:db8::"), [0x2001, 0xdb8, 0, 0, 0, 0, 0, 0]);
+});
+
+test("only http and https URLs without credentials are accepted", () => {
+  assert.equal((checkUrl("https://example.com/a?b=1") as { url: URL }).url.href, "https://example.com/a?b=1");
+  assert.equal((checkUrl("HTTP://Example.COM") as { url: URL }).url.href, "http://example.com/");
+  for (const raw of ["ftp://example.com/", "file:///etc/passwd", "javascript:alert(1)", "data:text/plain,hi", "ws://example.com/"]) {
+    assert.match((checkUrl(raw) as { refused: string }).refused, /only http and https/, raw);
+  }
+  assert.match((checkUrl("https://user:pw@example.com/") as { refused: string }).refused, /credentials/);
+  assert.match((checkUrl("https://token@example.com/") as { refused: string }).refused, /credentials/);
+  assert.match((checkUrl("not a url") as { refused: string }).refused, /not a valid absolute URL/);
+  assert.match((checkUrl("/relative") as { refused: string }).refused, /not a valid absolute URL/);
+});
+
+test("a redirect Location resolves against the current URL and is checked again", () => {
+  const base = new URL("https://example.com/docs/page");
+  assert.equal((checkUrl("../other", base) as { url: URL }).url.href, "https://example.com/other");
+  assert.equal((checkUrl("//cdn.example.net/x", base) as { url: URL }).url.href, "https://cdn.example.net/x");
+  assert.match((checkUrl("file:///etc/passwd", base) as { refused: string }).refused, /only http and https/);
+});
+
+test("IP-literal spellings normalise to the address that is checked", () => {
+  // The WHATWG parser rewrites decimal, hex and short forms, so the check sees 127.0.0.1.
+  for (const raw of ["http://2130706433/", "http://0x7f.1/", "http://127.1/", "http://[::ffff:127.0.0.1]/"]) {
+    const { url } = checkUrl(raw) as { url: URL };
+    assert.ok(addressRefusal(url.hostname.replace(/^\[(.*)\]$/, "$1")), raw);
+  }
+});
+
+test("content types: HTML reduced, other text and JSON as is, everything else refused", () => {
+  assert.deepEqual(contentKind("text/html; charset=UTF-8"), { kind: "html", mime: "text/html", charset: "utf-8" });
+  assert.deepEqual(contentKind("application/xhtml+xml"), { kind: "html", mime: "application/xhtml+xml", charset: undefined });
+  assert.equal((contentKind("text/plain") as { kind: string }).kind, "text");
+  assert.equal((contentKind("text/markdown; charset=\"iso-8859-1\"") as { charset: string }).charset, "iso-8859-1");
+  assert.equal((contentKind("application/json") as { kind: string }).kind, "json");
+  assert.equal((contentKind("application/problem+json") as { kind: string }).kind, "json");
+  for (const t of ["image/png", "application/pdf", "application/octet-stream", "application/javascript", "video/mp4"]) {
+    assert.match((contentKind(t) as { refused: string }).refused, new RegExp(`content type ${t.replace("/", "\\/")} is not`), t);
+  }
+  assert.match((contentKind(undefined) as { refused: string }).refused, /no content type/);
+  assert.match((contentKind("") as { refused: string }).refused, /no content type/);
+});
+
+test("a body decodes in its charset, UTF-8 when the charset is unknown", () => {
+  assert.equal(decodeBody(new Uint8Array([0x43, 0x61, 0x66, 0xe9]), "iso-8859-1"), "Café");
+  assert.equal(decodeBody(new TextEncoder().encode("Café"), "no-such-charset"), "Café");
+  assert.equal(decodeBody(new TextEncoder().encode("Café")), "Café");
+});
+
+test("A page is read as text: scripts, styles and tags removed, entities decoded", () => {
+  const html = readFileSync(path.join(fixtures, "article.html"), "utf8");
+  const text = htmlToText(html);
+  assert.equal(text, readFileSync(path.join(fixtures, "article.txt"), "utf8").trim());
+  for (const hidden of ["SCRIPT", "STYLE", "COMMENT", "NOSCRIPT", "TEMPLATE", "SVG", "fake"]) {
+    assert.doesNotMatch(text, new RegExp(hidden), hidden);
+  }
+});
+
+test("an unclosed script drops the rest of the page instead of leaking code", () => {
+  assert.equal(htmlToText("<p>Kept</p><script>steal('x')"), "Kept");
+  assert.equal(htmlToText("<p>Kept</p><!-- open comment"), "Kept");
+});
+
+test("entities: numeric, hex, named, unknown and out of range", () => {
+  assert.equal(decodeEntities("&#65;&#x42;&amp;&lt;&unknown;&#0;&#x110000;&#xD800;"), "AB&<&unknown;���");
+  assert.equal(decodeEntities("&amp;lt;"), "&lt;");
+});
+
+test("max_chars keeps whole characters", () => {
+  assert.deepEqual(limitChars("abcdef", 10), { text: "abcdef", truncated: false });
+  assert.deepEqual(limitChars("abcdef", 3), { text: "abc", truncated: true });
+  assert.deepEqual(limitChars("ab\u{1F600}cd", 3), { text: "ab", truncated: true });
+});
