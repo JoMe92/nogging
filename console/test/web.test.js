@@ -36,7 +36,7 @@ test('an unknown or unsafe address is not found', () => {
 });
 
 test('the navigation names every parent section, each of which opens a view that exists', () => {
-  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Settings']);
+  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Settings']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
   assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Home', 'Planner', 'Work', 'More']);
   for (const item of BOTTOM_BAR.filter((entry) => entry.href)) assert.notEqual(parseRoute(item.href).view, 'not-found', item.id);
@@ -49,6 +49,7 @@ test('every legacy address selects its parent section, and a detail keeps its pa
   const expected = {
     '#/': ['overview'], '#/cockpit': ['overview'], '#/cockpit/delivery': ['delivery'], '#/cockpit/discoveries': ['delivery'],
     '#/cockpit/usage': ['delivery'], '#/cockpit/release': ['delivery'],
+    '#/inbox': ['inbox'], '#/inbox/ci-failing/pr-12': ['inbox'],
     '#/board': ['features'], '#/ticket/SPEC-ab12': ['features'], '#/roadmap': ['queue'], '#/graph': ['queue'], '#/graph/SPEC-ab12': ['queue'],
     '#/agents': ['agents'], '#/overview': ['agents'], '#/session/sf-lead-spec-8s54-20261208t1': ['agents'],
     '#/settings': ['settings'], '#/settings/models': ['settings'], '#/settings/routing': ['settings'], '#/settings/defaults': ['settings'],
