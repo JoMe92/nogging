@@ -108,6 +108,28 @@ for hooks in (False, True):
         tasks = checkout / "openspec/changes/fix/tasks.md"
         seed = tasks.read_bytes()
 
+        if hooks:
+            # Git quotes these paths in --name-only output. In particular, a
+            # non-ASCII byte puts a quote before "openspec/", hiding the
+            # boundary from the old grep-based hook.
+            for name in ("é.md", 'quote".md', "line\nbreak.md"):
+                path = f"openspec/changes/fix/{name}"
+                target = checkout / path
+                target.write_text("staged\n")
+                git(checkout, "add", "--", path)
+                result = commit(checkout, "feat(fix): staged OpenSpec path [SPEC-one]")
+                ok(result.returncode != 0 and "only planning or sync commits" in result.stderr,
+                   f"{label}: execution commit refuses OpenSpec path {name!r}", result.stderr)
+                git(checkout, "reset", "-q")
+                target.unlink()
+
+            planning_path = "openspec/changes/fix/planning.md"
+            (checkout / planning_path).write_text("planned\n")
+            git(checkout, "add", "--", planning_path)
+            planning = git(checkout, "commit", "-qm", "docs(openspec): planning writer [SPEC-one]",
+                           env={**base_env, "NOGGING_WRITER": "planning"}, check=False)
+            ok(planning.returncode == 0, f"{label}: planning commit still passes", planning.stderr)
+
         # Medium: the Pi Lead closes its Bead, task-done ticks and stages exactly
         # the one byte, and the final commit carries it beside tested code.
         (checkout / "code.py").write_text("value = 1\n")
