@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const extension = process.argv[2] ?? new URL("../.pi/extensions/nogging-specialists.ts", import.meta.url).pathname;
@@ -90,6 +90,17 @@ test("A read-only Lead offers only reviewers, with read-only tools", () => {
 		[["backend-engineer", true], ["frontend-engineer", true], ["test-runner", true]]);
 	assert.deepEqual(childTools(offered[1], readOnly), ["read", "grep", "find", "ls"]);
 	assert.equal(offeredEntries(roster, { NOGG_SESSION_NAME: "sf-lead-x" }).offered.length, 6);
+});
+
+test("The child's Git configuration follows any the parent passed", () => {
+	const entry = parseRosterEntry("code-reviewer", entryFile("Read"));
+	const layer = { dir: "/snap/specialist-layer", gitCommonDir: "none" };
+	const env = childEnv(entry, { PATH: "/bin", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "x" }, 1, layer);
+	assert.deepEqual([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_KEY_1, env.GIT_CONFIG_VALUE_1, env.GIT_CONFIG_KEY_2],
+		["3", "user.name", "core.hooksPath", "/snap/specialist-layer/hooks", "core.fsmonitor"]);
+	assert.equal(env.NOGG_SPECIALIST_GIT_COMMON_DIR, "none");
+	assert.equal(childEnv(entry, { PATH: "/bin" }).GIT_CONFIG_COUNT, undefined, "no layer, no pin");
+	assert.equal(mod.layerComplete("/nonexistent"), false);
 });
 
 test("The child argv carries the parent's model, no MCP, no session and only the guard", () => {
@@ -202,6 +213,11 @@ function lab({ env = LEAD, extra = {}, timeoutSeconds = 60, graceMs = 20 } = {})
 	for (const [type, text] of Object.entries(extra)) writeFileSync(join(root, ".claude/agents", `${type}.md`), text);
 	const guard = join(root, "snapshot-guard.ts");
 	writeFileSync(guard, "export default function () {}\n");
+	const layer = join(root, "specialist-layer");
+	for (const file of ["bin/git", "bin/bd", "bin/dolt", "bin/mysql", "hooks/pre-commit", "hooks/reference-transaction"]) {
+		mkdirSync(join(layer, dirname(file)), { recursive: true });
+		writeFileSync(join(layer, file), "#!/bin/sh\n");
+	}
 	const children = [], kills = [], order = [], hooks = new Set();
 	const behaviours = [];
 	const spawn = (command, args, options) => {
@@ -242,13 +258,14 @@ function lab({ env = LEAD, extra = {}, timeoutSeconds = 60, graceMs = 20 } = {})
 		async emit(name, event = {}) { for (const fn of handlers.get(name) ?? []) await fn({ type: name, ...event }, { cwd: root }); },
 	};
 	createSpecialistsExtension({ env, spawn, kill, gitState, onProcessExit, guardPath: guard, cwd: root, rosterDir: join(root, ".claude/agents"),
+		layerDir: layer, gitCommonDir: () => "/w/.git",
 		pi: { command: "/node", prefix: ["/pi/cli.js"] }, timeoutSeconds, graceMs,
 		// Plain handles without unref, so a pending wall time keeps the test alive.
 		clock: { setTimeout: (fn, ms) => ({ timer: setTimeout(fn, ms) }), clearTimeout: (h) => clearTimeout(h?.timer) } })(pi);
 	let calls = 0;
 	const call = (type, task = "Review SPEC-1", signal) =>
 		tool.execute(`call-${++calls}`, { type, task }, signal, undefined, { cwd: root, ...PARENT_CTX });
-	return { root, guard, children, kills, order, hooks, behaviours, pi, call, get tool() { return tool; },
+	return { root, guard, layer, children, kills, order, hooks, behaviours, pi, call, get tool() { return tool; },
 		cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 const markers = (result) => [...text(result).matchAll(/<<<(?:end-)?specialist-\w+ ([0-9a-f]{16})/g)].map((m) => m[1]);
@@ -278,6 +295,11 @@ test("A Pi Lead asks the code reviewer", async (t) => {
 	assert.equal(env.NOGG_SESSION_ROLE, "specialist:code-reviewer");
 	assert.equal(env.NOGG_SPECIALIST_OF, "sf-lead-spec-1");
 	assert.equal(env.NOGG_SESSION_AUTHORITY, "trusted");
+	// The structural layer: shims first on PATH, Git's hooks pinned read-only, the Lead's repository named.
+	assert.equal(env.PATH, `${join(l.layer, "bin")}:/usr/bin`);
+	assert.deepEqual([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_VALUE_0, env.GIT_CONFIG_KEY_1, env.GIT_CONFIG_VALUE_1],
+		["2", "core.hooksPath", join(l.layer, "hooks"), "core.fsmonitor", "false"]);
+	assert.equal(env.NOGG_SPECIALIST_GIT_COMMON_DIR, "/w/.git");
 	assert.equal(result.isError, false);
 	assert.match(text(result), /FINDINGS: none/);
 	assert.doesNotMatch(text(result), /Looking\.|hidden/, "only the final text, never thinking");
@@ -387,6 +409,8 @@ test("Unknown, unavailable and unguarded calls are refused before any child star
 	await assert.rejects(l.call("../etc"), /must be a roster entry name/);
 	await assert.rejects(l.call("code-reviewer", "  "), /`task` must say/);
 	await assert.rejects(l.call("code-reviewer", "x".repeat(33 * 1024)), /over 32 KiB/);
+	rmSync(join(l.layer, "hooks/reference-transaction"));
+	await assert.rejects(l.call("code-reviewer"), /specialist layer .* is missing at .*; no child runs without it/);
 	rmSync(l.guard);
 	await assert.rejects(l.call("code-reviewer"), /guard is missing/);
 	assert.equal(l.children.length, 0);

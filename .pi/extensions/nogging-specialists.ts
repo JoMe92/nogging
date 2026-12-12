@@ -16,6 +16,12 @@
  *   stay quiet; it carries the role `specialist:<type>`, `NOGG_SPECIALIST_OF`
  *   and the parent's authority, which the guard reads to keep the child out of
  *   commits and Beads changes.
+ * - Below the guard's text rules, a structural layer from the launch snapshot
+ *   (`specialist-layer/`, read-only): git, bd, dolt and mysql shims first on
+ *   its PATH, and Git's hooks pinned to a refusing hook through
+ *   GIT_CONFIG_COUNT (`core.hooksPath`, `core.fsmonitor=false`), keyed to the
+ *   Lead's repository (`NOGG_SPECIALIST_GIT_COMMON_DIR`). No child starts
+ *   without it.
  * - At most two children run at once, at most one of them a writing specialist
  *   (`backend-engineer`, `frontend-engineer`, `test-runner`); a read-only
  *   parent offers only the read-only entries. Each child has a wall time
@@ -39,7 +45,7 @@
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -213,7 +219,31 @@ export function childArgs(entry: RosterEntry, task: string, guard: string, paren
 }
 
 /** The child's environment: the parent's, without the session name, with the specialist role. */
-export function childEnv(entry: RosterEntry, env: Env, parentPid = process.pid): Env {
+/** The structural layer of a child (security verification of PR #555): the launch
+ * snapshot's `specialist-layer/` and the Git common directory of the Lead's
+ * repository, or `none` outside Git. */
+export type Layer = { dir: string; gitCommonDir: string };
+
+/** The layer directory: in the launch snapshot beside this extension. */
+export function layerDir(extensionDir = dirname(fileURLToPath(import.meta.url))): string {
+	return join(extensionDir, "specialist-layer");
+}
+
+/** True when `dir` holds the shims and the hooks a child needs. */
+export function layerComplete(dir: string): boolean {
+	return ["bin/git", "bin/bd", "bin/dolt", "bin/mysql", "hooks/pre-commit", "hooks/reference-transaction"]
+		.every((file) => existsSync(join(dir, file)));
+}
+
+/** The Git common directory of the repository at `cwd`, physical, or `none`. */
+export function gitCommonDir(cwd: string): string {
+	const found = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+		{ cwd, encoding: "utf8", timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
+	if (found.status !== 0 || !found.stdout.trim()) return "none";
+	try { return realpathSync(found.stdout.trim()); } catch { return found.stdout.trim(); }
+}
+
+export function childEnv(entry: RosterEntry, env: Env, parentPid = process.pid, layer?: Layer): Env {
 	const out: Env = { ...env };
 	delete out.NOGG_SESSION_NAME;
 	out.NOGG_SESSION_AGENT = "pi";
@@ -222,6 +252,19 @@ export function childEnv(entry: RosterEntry, env: Env, parentPid = process.pid):
 	const authority = childAuthority(env);
 	if (authority) out.NOGG_SESSION_AUTHORITY = authority;
 	else delete out.NOGG_SESSION_AUTHORITY;
+	if (layer) {
+		// The shims come first on PATH; Git's hooks are pinned to the read-only
+		// layer and fsmonitor is off, after any configuration the parent passed.
+		out.PATH = [join(layer.dir, "bin"), env.PATH].filter(Boolean).join(delimiter);
+		const given = Number(env.GIT_CONFIG_COUNT ?? "0");
+		const n = Number.isInteger(given) && given >= 0 && given < 1000 ? given : 0;
+		out[`GIT_CONFIG_KEY_${n}`] = "core.hooksPath";
+		out[`GIT_CONFIG_VALUE_${n}`] = join(layer.dir, "hooks");
+		out[`GIT_CONFIG_KEY_${n + 1}`] = "core.fsmonitor";
+		out[`GIT_CONFIG_VALUE_${n + 1}`] = "false";
+		out.GIT_CONFIG_COUNT = String(n + 2);
+		out.NOGG_SPECIALIST_GIT_COMMON_DIR = layer.gitCommonDir;
+	}
 	return out;
 }
 
@@ -506,6 +549,10 @@ export type SpecialistsOptions = {
 	rosterDir?: string;
 	/** The marker nonce of each result, instead of 8 random bytes. */
 	nonce?: () => string;
+	/** The specialist layer directory, instead of layerDir(). */
+	layerDir?: string;
+	/** The Git common directory of the Lead's repository, instead of gitCommonDir(cwd). */
+	gitCommonDir?: (cwd: string) => string;
 };
 
 /** The same Pi that runs this extension, as the example subagent tool finds it, else `pi` on PATH. */
@@ -585,6 +632,10 @@ export function createSpecialistsExtension(options: SpecialistsOptions = {}) {
 			if (signal?.aborted) refuse("the call was aborted before the child started");
 			const guard = options.guardPath ?? defaultGuardPath();
 			if (!existsSync(guard)) refuse(`the Nogging guard is missing at ${guard}, and no child runs without it`);
+			const layer = options.layerDir ?? layerDir();
+			if (!layerComplete(layer)) {
+				refuse(`the specialist layer (Git hooks and the git, bd, dolt and mysql shims) is missing at ${layer}; no child runs without it. A supervised launch puts it in its snapshot`);
+			}
 			const seen = state(cwd);
 			const parent = {
 				provider: typeof ctx?.model?.provider === "string" ? ctx.model.provider : undefined,
@@ -597,7 +648,8 @@ export function createSpecialistsExtension(options: SpecialistsOptions = {}) {
 			const started = Date.now();
 			const run = runChild({
 				spawn, clock, kill, onProcessExit, command: invocation.command, prefix: invocation.prefix,
-				args: childArgs(entry, task, guard, parent, env), cwd, env: childEnv(entry, env),
+				args: childArgs(entry, task, guard, parent, env), cwd,
+				env: childEnv(entry, env, process.pid, { dir: layer, gitCommonDir: (options.gitCommonDir ?? gitCommonDir)(cwd) }),
 				timeoutMs: seconds * 1000, graceMs, signal, parent,
 			});
 			running.set(toolCallId, { type, writer: entry.writer, stop: run.stop });

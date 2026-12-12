@@ -5169,6 +5169,53 @@ def pi_launch_authority(profile_path, spec):
         return "trusted" if Path(profile_path).resolve() == stock.resolve() else "restricted"
     except OSError:
         return "restricted"
+# The structural layer of a Pi specialist (security verification of PR #555):
+# shims first on its PATH and a Git hook under every hook name, pinned as
+# core.hooksPath, copied read-only into the launch snapshot from these sources.
+PI_SPECIALIST_LAYER = ".pi/nogging/specialist-layer"
+PI_SPECIALIST_SHIMS = {"git": "bin/git", "bd": "bin/bd", "dolt": "bin/refuse", "mysql": "bin/refuse",
+                       "mariadb": "bin/refuse"}
+PI_GIT_HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+                     "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+                     "pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+                     "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+                     "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
+                     "p4-pre-submit", "post-index-change")
+def pi_specialist_layer_missing(source_root):
+    """The specialist layer sources missing under `source_root`, in order."""
+    source = Path(source_root) / PI_SPECIALIST_LAYER
+    return [str(source / src) for src in dict.fromkeys([*PI_SPECIALIST_SHIMS.values(), "hook"])
+            if not (source / src).is_file()]
+def _snapshot_layer(source_root, target):
+    """Copy the specialist layer into `<target>/specialist-layer/{bin,hooks}`: each
+    shim and hook owner read-and-execute only, each directory read-only once
+    filled. Returns its hashes by source path. Without its sources (an older
+    payload) it copies nothing: a specialist then refuses to start, as the
+    specialists extension and `--role specialist:<type>` check."""
+    if pi_specialist_layer_missing(source_root):
+        return {}
+    source = Path(source_root) / PI_SPECIALIST_LAYER
+    layer = Path(target) / "specialist-layer"
+    copies = [(f"bin/{name}", src) for name, src in PI_SPECIALIST_SHIMS.items()]
+    copies += [(f"hooks/{name}", "hook") for name in PI_GIT_HOOK_NAMES]
+    hashes = {}
+    for sub in ("", "bin", "hooks"):
+        (layer / sub).mkdir(mode=0o700)
+        os.chmod(layer / sub, 0o700)
+    for dest, src in copies:
+        path = source / src
+        if not path.is_file():
+            raise RuntimeError(f"the Pi specialist layer is missing {path}; run Nogging update to restore the "
+                               f"installed payload; launch refused")
+        data = path.read_bytes()
+        fd = os.open(layer / dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o500)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(layer / dest, 0o500)
+        hashes[f"specialist-layer/{src}"] = hashlib.sha256(data).hexdigest()
+    for sub in ("bin", "hooks", ""):
+        os.chmod(layer / sub, 0o500)
+    return hashes
 # Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
 # guard is required; a missing lifecycle, context or specialists extension only
 # warns in the wrapper.
@@ -5176,9 +5223,10 @@ PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-contex
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
     new owner-only directory `target`, each file read-only (0400), with the six
-    stock roster entries of `.claude/agents` under `roster/` when the specialists
-    extension is among them, and return the SHA-256 of each copied file by its
-    path in `target`. The directory stays owner-writable so cleanup
+    stock roster entries of `.claude/agents` under `roster/` and the specialist
+    layer under `specialist-layer/` when the specialists extension is among
+    them, and return the SHA-256 of each copied file by its path in `target`
+    (a layer file by its source path). The directory stays owner-writable so cleanup
     and `rm -r` can remove it; same-user files are never a boundary (Decision 13).
     Refuses when the guard is missing or `target` exists; a failed copy leaves
     no directory behind."""
@@ -5219,10 +5267,14 @@ def pi_extension_snapshot(source_root, target):
                     fh.write(data)
                 os.chmod(target / "roster" / f"{kind}.md", 0o400)
                 hashes[f"roster/{kind}.md"] = hashlib.sha256(data).hexdigest()
+            hashes.update(_snapshot_layer(source_root, target))
     except OSError as exc:
         _remove_snapshot_dir(target)
         raise RuntimeError(f"cannot write the Pi extension snapshot {target} ({exc.__class__.__name__}); "
                            f"launch refused") from exc
+    except RuntimeError:
+        _remove_snapshot_dir(target)
+        raise
     return hashes
 def _remove_snapshot_dir(target):
     """Remove a snapshot directory, never through a symlink; a NOTE on failure."""
@@ -5230,6 +5282,12 @@ def _remove_snapshot_dir(target):
     try:
         if target.is_symlink() or not target.is_dir():
             return False
+        # The specialist layer's directories are read-only; make them removable,
+        # never through a link.
+        for parent, dirs, _ in os.walk(target):
+            for name in dirs:
+                if not os.path.islink(os.path.join(parent, name)):
+                    os.chmod(os.path.join(parent, name), 0o700)
         shutil.rmtree(target)
         return True
     except OSError as exc:
@@ -5345,6 +5403,12 @@ def pi_specialist_roster_text(role_meta, directory):
     if kind not in PI_ROSTER_TYPES:
         raise RuntimeError(f"--role {role_meta}: not one of the six Nogging specialists; "
                            f"known: {known}; launch refused")
+    # A Pi specialist runs only with its structural layer (git, bd, dolt and mysql
+    # shims and pinned Git hooks), checked before any side effect.
+    missing = pi_specialist_layer_missing(ROOT)
+    if missing:
+        raise RuntimeError(f"--role {role_meta}: the Pi specialist layer is missing {missing[0]}; run Nogging "
+                           f"update to restore the installed payload; launch refused")
     path = root / f"{kind}.md"
     try:
         _, body = pi_roster_entry(path.read_text(encoding="utf-8"))
