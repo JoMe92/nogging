@@ -1,17 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
-changed=$(git diff --cached --name-only)
-if [[ "${NOGGING_WRITER:-}" != "planning" && "${NOGGING_WRITER:-}" != "sync" ]] && grep -q '^openspec/' <<<"$changed"; then
-  # The one exception for an execution commit: the checkbox `nogg task-done`
-  # generated, staged and recorded for this checkout. `task-tick-check`
-  # rechecks the staged result against HEAD, the recorded tick and the
-  # tracker, and refuses every other OpenSpec delta (repair-lead-completion).
-  top=$(git rev-parse --show-toplevel)
-  if [[ -x "$top/scripts/nogg" ]] && NOGGING_ROOT="$top" "$top/scripts/nogg" task-tick-check; then
+# Staged paths without rename pairing (a rename out of openspec/ names both
+# sides) and without quoting (an unusual name still starts with openspec/).
+# A newline inside a name can only add a line, so the check fails closed.
+staged=$(git -c core.quotePath=false diff --cached --name-only --no-renames -z | tr '\0' '\n')
+grep -qE '^openspec(/|$)' <<<"$staged" || exit 0
+
+top=$(git rev-parse --show-toplevel)
+nogg="$top/scripts/nogg"
+writer="${NOGGING_WRITER:-}"
+# A writer claim is only a claim: `writer-check` verifies live planning
+# ownership of this checkout, or the running sync operation and exactly the
+# evidence it generated (protect-consumer-workflows, design §2).
+if [[ "$writer" == planning || "$writer" == sync ]]; then
+  if [[ -x "$nogg" ]] && NOGGING_ROOT="$top" "$nogg" writer-check "$writer"; then
     exit 0
   fi
-  echo "Nogging: only planning or sync commits may modify openspec/." >&2
-  echo "The one exception is the checkbox \`./scripts/nogg task-done <id>\` staged, committed unchanged." >&2
-  echo "Set NOGGING_WRITER=planning only inside an approved planning session." >&2
-  exit 1
 fi
+# The one exception for an execution commit: the checkbox `nogg task-done`
+# generated, staged and recorded for this checkout. `task-tick-check` rechecks
+# the staged result against HEAD, the recorded tick and the tracker, and
+# refuses every other OpenSpec delta (repair-lead-completion).
+if [[ -x "$nogg" ]] && NOGGING_ROOT="$top" "$nogg" task-tick-check; then
+  exit 0
+fi
+echo "Nogging: only planning or sync commits may modify openspec/." >&2
+echo "The one exception is the checkbox \`./scripts/nogg task-done <id>\` staged, committed unchanged." >&2
+echo "A planning commit needs your own live plan-begin in this checkout; NOGGING_WRITER alone proves nothing." >&2
+exit 1
