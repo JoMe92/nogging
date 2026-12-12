@@ -144,6 +144,43 @@ print(json.dumps([{'id': bid, 'status': 'open' if bid == 'SPEC-open' else 'close
     assert response_seen.get('ok'), response_seen
     assert '- [x] TASK-PROOF-001' in (checkout / 'openspec/changes/proof/tasks.md').read_text()
     assert '- [ ] TASK-PROOF-001' in task_file.read_text(), 'broker ticked launch checkout'
+    # repair-lead-completion §1: the broker also stages exactly the tick in the
+    # caller's index and records its proof, bound to that checkout and base.
+    assert response_seen.get('tick_proof') == bridge.TASK_TICK_PROOF_VERSION, response_seen
+    assert 'staged and verified' in result.stdout, result.stdout
+    staged_names = subprocess.run(['git', '-C', str(checkout), 'diff', '--cached', '--name-only'], check=True,
+                                  capture_output=True, text=True, env=env).stdout
+    assert staged_names == 'openspec/changes/proof/tasks.md\n', staged_names
+    proof = json.loads((main / '.nogging/state/task-ticks/SPEC-proof.json').read_text())
+    head = subprocess.run(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], check=True,
+                          capture_output=True, text=True, env=env).stdout.strip()
+    assert (proof['checkout'], proof['base'], proof['task']) == (str(checkout), head, 'TASK-PROOF-001'), proof
+    subprocess.run(['git', '-C', str(checkout), 'reset', '-q'], check=True, env=env)
+    (checkout / 'openspec/changes/proof/tasks.md').write_text('- [ ] TASK-PROOF-001 tick a closed task\n')
+    (main / '.nogging/state/task-ticks/SPEC-proof.json').unlink()
+
+    # A broker from before verified ticks writes the checkbox but neither stages
+    # nor records it: the requester says so and asks for a relaunch.
+    address.unlink()
+    unverified = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    unverified.bind(str(address))
+    unverified.listen(1)
+    def serve_unverified():
+        connection, _ = unverified.accept()
+        with connection:
+            while connection.recv(4096):
+                pass
+            connection.sendall(json.dumps({'ok': True, 'output':
+                'task-done: ticked TASK-PROOF-001 in openspec/changes/proof/tasks.md\n'}).encode())
+    unverified_worker = threading.Thread(target=serve_unverified)
+    unverified_worker.start()
+    stale = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'], cwd=checkout, env=client_env,
+                           text=True, capture_output=True, timeout=15)
+    unverified_worker.join(timeout=15)
+    unverified.close()
+    address.unlink()
+    assert stale.returncode != 0 and 'predates verified ticks' in stale.stderr, (stale.stdout, stale.stderr)
+    (checkout / 'openspec/changes/proof/tasks.md').write_text('- [x] TASK-PROOF-001 tick a closed task\n')
 
     def refused(request, phrase):
         response = broker.handle_task_done_request(bridge, request, repository)
@@ -230,7 +267,7 @@ print(json.dumps([{'id': bid, 'status': 'open' if bid == 'SPEC-open' else 'close
 
     contract = subprocess.run([str(source / 'scripts/openspec-sandbox'), '--contract'],
                               check=True, capture_output=True, text=True, env=env)
-    assert 'checkout-task-broker' in json.loads(contract.stdout)['features']
+    assert {'checkout-task-broker', 'verified-task-tick'} <= set(json.loads(contract.stdout)['features'])
     print('task-done broker: caller checkout is ticked; malformed, unregistered, and foreign paths are refused; '
           'a fast-lane Bead finishes with nothing to tick only while the ceremony switch is on')
 PY

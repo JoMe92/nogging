@@ -269,6 +269,16 @@ or change follow-up has no checkbox and succeeds without writing. It refuses
 unreadable tracker data, incomplete or ambiguous mappings, and ambiguous or
 disabled fast-lane labels. Fast-lane size checks still apply before success.
 Restricted sessions use the checkout-aware broker for the same checks.
+A tick changes exactly one byte of the task row. `task-done` first refuses
+other uncommitted changes to that file, a changed index entry or mode, and a
+checkout registered for another change. It then stages the tick and records
+it, bound to the checkout, Bead, base commit and blobs, under
+`.nogging/state/task-ticks/`. The shipped `pre-commit` hook runs
+`nogg task-tick-check`, which accepts that one staged change in the Lead's
+commit after rechecking it against HEAD and the tracker, and refuses every
+other `openspec/` change, a specialist and a stale record. After the commit,
+a repeated `task-done` is a no-op; if HEAD moved before it, run `task-done`
+again to re-verify the pending tick.
 
 `validate`, `materialize`, `sync`, the completion check and the archive
 readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for

@@ -58,6 +58,18 @@ require(".claude/commands/orchestrate.md", *console_rules, "never reads the Cons
         "leaves no `nogg console` process running", "./scripts/nogg dashboard pair",
         "dashboard rules above are unchanged")
 
+# The verified task-done tick (repair-lead-completion §1): every Lead instruction
+# set names the one generated checkbox as the only OpenSpec change it commits,
+# and Pi guidance commits it without another runtime or writer.
+for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+    require(rel, "only rule 3's `task-done` ticks a box", "it ticks and stages the checkbox",
+            "the one `openspec/` change your last commit carries", "on a refusal follow its reason")
+require("templates/skills/nogging-lead-workflow/SKILL.md", "stages exactly that checkbox",
+        "Never edit or re-stage the row by hand", "a real mismatch in the plan is a discovery")
+require("docs/using-with-pi.md", "The write and edit tools stay closed under `openspec/` for a Pi Lead",
+        "accepts exactly that staged tick", "No planning lock, writer variable or other runtime is needed")
+require("docs/failure-recovery.md", "task-tick-check: refused:", "Never set `NOGGING_WRITER` or skip the hook")
+
 # Generic routing guidance (configurable-agent-routing Decision 9): the procedure, not a fixed
 # Codex model, and no Product Owner Codex cost policy in any shipped prompt, command or doc.
 routing_phrases = ("--tier <tier>", "no `--agent`", "`routing=`", "--skip-agent <agent>",

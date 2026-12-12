@@ -12,7 +12,7 @@ detail specific to Claude Code.
   without it. The close-protocol step `./scripts/nogg task-done <id>`
   (`AGENTS.md` hard rule 3) writes `tasks.md` directly from Bash and is
   unaffected by this hook, exactly like `sync()` already is — no override is
-  needed to run it.
+  needed to run it. It stages the verified checkbox for the last commit.
 - **Claude-only:** specialists (`.claude/agents/*.md`) run in process through
   the Task tool. When a specialist's delegated, incorporated work
   contributes to a commit, per `AGENTS.md`'s *Specialist delegation* section,

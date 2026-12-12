@@ -9,7 +9,8 @@ end, read when the situation calls for one. The block is tool-neutral;
 
 ### Hard rules
 
-1. Execution agents (Main Worker and specialists) must not edit `openspec/`.
+1. Execution agents (Main Worker and specialists) must not edit `openspec/`;
+   only rule 3's `task-done` ticks a box.
 2. Work only on a Bead that has been claimed by the Main Worker.
 3. Commit a Bead in several coherent steps, not as one commit at the end. Each
    commit stays within the configured commit range (`task_sizing.commit_lines`
@@ -27,9 +28,9 @@ end, read when the situation calls for one. The block is tool-neutral;
    for it to finish — `./scripts/nogg run-quiet -- <command>` prints one line
    on success and only the tail on failure — and never poll a running command.
    Then close the Bead (`bd close <id>`) and immediately run
-   `./scripts/nogg task-done <id>` to tick its mapped `tasks.md` line (it
-   refuses unless the Bead is already closed), bundling that tick into the
-   Bead's last commit, and add a Bead note listing every commit SHA and the
+   `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one
+   `openspec/` change your last commit carries; on a refusal follow its reason.
+   Then add a Bead note listing every commit SHA and the
    evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note — never as serialized

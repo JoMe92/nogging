@@ -299,6 +299,14 @@ const STANDALONE = {};
   check("A trusted Pi Lead still pushes", shellRefusal("git push origin HEAD", TRUSTED) === undefined);
   check("A trusted Pi Lead still opens a pull request", shellRefusal("gh pr create --fill", TRUSTED) === undefined);
   check("A trusted Pi Lead keeps the floor", shellRefusal("sudo true", TRUSTED)?.startsWith("Nogging command floor refuses"));
+  // repair-lead-completion §1: a Pi Lead finishes a mapped Bead with the same commands
+  // under either authority: task-done stages the verified tick, the last commit carries it.
+  for (const cmd of ["bd close SPEC-1", "./scripts/nogg task-done SPEC-1", "git diff --cached --stat",
+    "git add src/x.ts", 'git commit -m "feat(x): finish [SPEC-1]"']) {
+    for (const [name, env] of [["restricted", RESTRICTED], ["trusted", TRUSTED]]) {
+      check(`A ${name} Pi Lead completes with ${JSON.stringify(cmd)}`, shellRefusal(cmd, env) === undefined);
+    }
+  }
   check("A missing authority fails closed: gh pr create is blocked", typeof shellRefusal("gh pr create", UNSET) === "string");
   check("A missing authority fails closed: the session reads as restricted", sessionAuthority(UNSET) === "restricted");
   check("An unknown authority fails closed", sessionAuthority({ ...TRUSTED, NOGG_SESSION_AUTHORITY: "root" }) === "restricted");

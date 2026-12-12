@@ -106,6 +106,15 @@ try {
   process.env.NOGG_SESSION_ROLE = "lead";
   assert.equal((await handler({ toolName: "write", input: { path: "openspec/project.md" } }, ctx)).block, true);
   assert.equal(await handler({ toolName: "edit", input: { path: "src/file.ts" } }, ctx), undefined);
+  // A recorded task-done tick never opens the write tools: only task-done writes the checkbox.
+  mkdirSync(join(main, ".nogging/state/task-ticks"), { recursive: true });
+  writeFileSync(join(main, ".nogging/state/task-ticks/SPEC-1.json"), JSON.stringify({ version: 1, bead_id: "SPEC-1",
+    path: "openspec/changes/x/tasks.md", checkout: linked }));
+  for (const toolName of ["write", "edit"]) {
+    assert.equal((await handler({ toolName, input: { path: "openspec/changes/x/tasks.md" } }, ctx)).block, true, toolName);
+  }
+  assert.equal(await handler({ toolName: "bash", input: { command: "./scripts/nogg task-done SPEC-1" } }, ctx), undefined);
+  rmSync(join(main, ".nogging/state/task-ticks"), { recursive: true });
   process.env.NOGG_SESSION_ROLE = "planning";
   assert.equal(await handler({ toolName: "write", input: { path: "openspec/project.md" } }, ctx), undefined);
   const sessions = join(main, ".nogging/state/sessions");
