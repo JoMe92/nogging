@@ -9,3 +9,11 @@
 .planner-search .ds-field, .planner-pair .ds-field, .planner-rename .ds-field { flex: 1 1 16rem; min-width: 0; }
 .planner-note { color: var(--text-2); }
 .planner-code { font-size: var(--type-4); }
+.planner-chat-controls { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.planner-chat-controls .ds-field { flex: 1 1 12rem; min-width: 0; }
+.planner-chat-meta { color: var(--text-2); }
+.planner-transcript { display: grid; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
+.planner-turn { display: grid; gap: var(--space-2); }
+.planner-turn-who { display: block; font-weight: 600; }
+.planner-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.planner-composer { display: grid; gap: var(--space-2); }

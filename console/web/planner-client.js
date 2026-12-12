@@ -4,6 +4,8 @@
 // fetch is passed in, so the client is tested without a browser. A result is
 // `{ok: true, body}` or `{ok: false, status, code, text, body}`, with a sentence for the owner.
 
+import { createLineSplitter } from './planner-chat.js';
+
 const BASE = '/api/v1/planner';
 
 /** What a refusal means to the owner, by its code; the server's own message is not shown raw. */
@@ -23,6 +25,12 @@ export const REFUSAL_TEXT = Object.freeze({
   state_too_new: 'The planner state was written by a newer Console. Update this one to read it.',
   state_unsafe: 'The planner state on the host is not private, so nothing is shown. Ask the operator to check it.',
   login_required: 'Your login has ended. Log in again with a new link from `nogg console login`.',
+  unavailable: 'The planning chat is not available on this host right now.',
+  turn_running: 'This chat already has an answer running. Stop it or wait for it.',
+  too_many_turns: 'Two planning answers are already running for you. Wait for one to finish.',
+  model_unavailable: 'That model is not offered for planning on this host. Pick another one.',
+  too_large: 'That message is too long to send.',
+  no_turn: 'That answer has already finished.',
 });
 
 /**
@@ -66,6 +74,36 @@ export function plannerClient(fetchFn) {
   }
 
   const draft = (id) => `/drafts/${encodeURIComponent(id)}`;
+
+  /**
+   * One streamed turn of draft `id`: POST the turn, then read its NDJSON events until `done`.
+   * Resolves with `{ok: true}` once the stream ends (the last event says how), or the refusal.
+   * `signal` aborts the read only; stopping the turn is `cancel`.
+   */
+  async function turn(id, fields, onEvent, { signal } = {}) {
+    try {
+      const token = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
+      if (token.status !== 200) return answer(token);
+      const { token: csrf } = await token.json();
+      const response = await fetchFn(`${BASE}${draft(id)}/turn`, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
+        headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf, Accept: 'application/x-ndjson' },
+        body: JSON.stringify(fields),
+      });
+      if (response.status !== 200 || !response.body) return answer(response);
+      const splitter = createLineSplitter();
+      const reader = response.body.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        for (const event of splitter.feed(value)) onEvent(event);
+      }
+      return { ok: true };
+    } catch {
+      return { ...unreachable, code: 'interrupted', text: 'The connection to the Console was lost during the answer.' };
+    }
+  }
+
   return {
     owner: () => get('/owner'),
     enrol: (label) => post('/owner/enrol', { label }),
@@ -85,6 +123,10 @@ export function plannerClient(fetchFn) {
     get: (id) => get(draft(id)),
     rename: (id, title, version) => post(`${draft(id)}/rename`, { title, version }),
     archive: (id, archived, version) => post(`${draft(id)}/archive`, { archived, version }),
+    /** The planning chat (TASK-NCW-008): what it offers, one streamed turn, and stopping it. */
+    chat: () => get('/chat'),
+    turn,
+    cancel: (id, request) => post(`${draft(id)}/turn/cancel`, { request }),
   };
 }
 
