@@ -113,6 +113,7 @@ module.exports = {
     'scripts/pre-rebase-guard.test.sh',
     'scripts/hooks/branch-name.test.sh',
     'scripts/hooks/session-start-cloud-bootstrap.test.sh',
+    'templates/agent-routing.pi-first.json',
     'templates/claude/orchestrator-permissions.example.json',
     // The lite spec template `nogg lite` renders (adaptive-ceremony): read from
     // templates/lite/ beside scripts/, in this repository and in a target alike.

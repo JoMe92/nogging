@@ -140,12 +140,14 @@ def routing_errors(data, *, validate_model, efforts_by_agent, tiers):
     `tiers` is the ordered tier vocabulary. All are injected by the host.
     """
     errors = []
-    if not _keys(data, "", errors, ("schema_version", "roles")):
+    if not _keys(data, "", errors, ("schema_version", "roles"), ("preset",)):
         return errors
     if type(data["schema_version"]) is not int or data["schema_version"] != SCHEMA_VERSION:
         errors.append(f"schema_version: unsupported value {data['schema_version']!r}; "
                       f"expected {SCHEMA_VERSION} (rule: schema_version must be "
                       f"{SCHEMA_VERSION})")
+    if "preset" in data and data["preset"] != "pi-first":
+        errors.append("preset: unknown preset (rule: preset must be 'pi-first')")
     roles = data.get("roles")
     if not isinstance(roles, dict):
         errors.append("roles: must be an object (rule: roles maps role -> entry list)")

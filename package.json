@@ -37,6 +37,7 @@
     "templates/lite/tasks.md",
     "templates/nogging-config.json",
     "templates/model-selection.json",
+    "templates/agent-routing.pi-first.json",
     "templates/openspec-project.md",
     "templates/systemd/nogg-console.service.tmpl",
     "templates/systemd/nogg-loops.service.tmpl",

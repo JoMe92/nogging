@@ -46,6 +46,23 @@ def valid_doc():
         "planning": [entry("claude")]}}
 
 
+class PresetTests(unittest.TestCase):
+    def test_shipped_preset_is_valid_and_leaves_other_roles_unrouted(self):
+        import json
+        from pathlib import Path
+        path = Path(__file__).resolve().parents[2] / "templates/agent-routing.pi-first.json"
+        doc = json.loads(path.read_text())
+        self.assertEqual(errors_of(doc), [])
+        self.assertEqual(doc["preset"], "pi-first")
+        self.assertEqual(set(doc["roles"]), {"lead", "specialist"})
+        for entries in doc["roles"].values():
+            self.assertEqual(entries, [{"agent": "pi"}, {"agent": "codex"}, {"agent": "claude"}])
+            for tier in TIERS:
+                decision = evaluate_route(entries, tier=tier, probes={"binary": lambda a: a != "pi"})
+                self.assertEqual(decision["chosen"]["agent"], "codex")
+                self.assertEqual(decision["skipped"][0]["reason"], "binary-missing")
+
+
 class ValidFileTests(unittest.TestCase):
     def test_valid_document_has_no_errors(self):
         self.assertEqual(errors_of(valid_doc()), [])

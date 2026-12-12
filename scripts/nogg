@@ -5226,6 +5226,60 @@ def route_preview(args):
               f"{item['reason']} ({item['detail']})")
     print(ROUTE_PREVIEW_NOTICE)
 
+def route_preset(name, write=False):
+    """Preview, install exclusively, or remove the unchanged Pi-first preset."""
+    import difflib
+    template = Path(__file__).resolve().parent.parent / "templates/agent-routing.pi-first.json"
+    content = template.read_bytes()
+    location = agent_routing_path()
+    if name == "remove":
+        if write:
+            raise RuntimeError("--write is not valid with preset remove")
+        try:
+            current = location.read_bytes()
+        except FileNotFoundError:
+            print(f"agent routing {location}: absent")
+            return
+        if current != content:
+            raise RuntimeError(f"agent routing {location} is edited; kept")
+        location.unlink()
+        print(f"removed preset {location}")
+        return
+    if write:
+        location.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with location.open("xb") as out:
+                out.write(content)
+        except FileExistsError:
+            existing = location.read_text(errors="replace")
+            diff = ''.join(difflib.unified_diff(existing.splitlines(keepends=True),
+                           content.decode().splitlines(keepends=True),
+                           fromfile=str(location), tofile="pi-first preset"))
+            raise RuntimeError(f"agent routing {location} already exists; not overwritten\n"
+                               + (diff or "(identical to preset)"))
+        try:
+            route_cmd("check", str(location))
+        except BaseException:
+            if location.read_bytes() == content:
+                location.unlink()
+            raise
+        return
+    print(content.decode(), end="")
+    routing, errors = load_agent_routing(str(template))
+    if errors:
+        raise RuntimeError("invalid preset: " + "; ".join(errors))
+    print("\nDecision preview (CLI availability only; launch checks authority, backend and usage):")
+    for role, entries in routing.items():
+        for tier in MODEL_SELECTION_TIERS:
+            decision = agent_routing_module().evaluate_route(
+                entries, tier=tier, probes={"binary": tool_on_path})
+            chosen = decision["chosen"]
+            skips = ', '.join(f"{s['agent']}: {s['reason']}" for s in decision['skipped'])
+            print(f"  {role}/{tier}: {chosen['agent'] if chosen else 'no eligible runtime'}"
+                  + (f" (skipped {skips})" if skips else ""))
+    print("  planning: unrouted\n  orchestrator: unrouted")
+
+
 def route_cmd(action, path=None):
     """`nogg route [check]`: validate the routing file, or list every role's
     entries with their effective per-tier model and effort. Read-only."""
@@ -17047,8 +17101,10 @@ def main():
     mod.add_argument("--json", action="store_true")
     rt = sub.add_parser("route",
         help="inspect the agent routing file (no live probe; the launch decides)")
-    rt.add_argument("action", nargs="?", choices=("check",),
+    rt.add_argument("action", nargs="?", choices=("check", "preset"),
         help="validate the routing file and exit non-zero on error")
+    rt.add_argument("preset_name", nargs="?", choices=("pi-first", "remove"))
+    rt.add_argument("--write", action="store_true", help="install the preset if absent")
     rt.add_argument("--role", help="preview this role's launch decision read-only (exit 0, 75 or 1 "
                                    "as the launch would); without it, list every role's entries")
     rt.add_argument("--bead"); rt.add_argument("--tier")
@@ -17399,7 +17455,16 @@ def main():
     elif args.command == "session-hooks": session_hooks(args.action)
     elif args.command == "models": models_cmd(args.action, args.agent, args.tier, args.json)
     elif args.command == "route":
-        if args.role is not None:
+        if args.action == "preset":
+            if not args.preset_name:
+                rt.error("preset requires pi-first or remove")
+            if any((args.role, args.json, args.bead, args.tier, args.skip_agent, args.agent,
+                    args.backend, args.profile, args.planning_id, args.description, args.full_access)):
+                rt.error("preset takes no launch options")
+            route_preset(args.preset_name, args.write)
+        elif args.preset_name or args.write:
+            rt.error("preset name and --write require route preset")
+        elif args.role is not None:
             if args.action:
                 rt.error("route check takes no --role or launch options")
             route_preview(args)

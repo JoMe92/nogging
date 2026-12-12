@@ -179,6 +179,33 @@ THREE='{"schema_version": 1, "roles": {"lead": [
 TWO='{"schema_version": 1, "roles": {"lead": [
   {"agent": "codex", "backend": "tmux"}, {"agent": "claude", "backend": "tmux"}]}}'
 
+# Pi-first command: preview, exclusive install, safe removal and fallback.
+only_agents codex claude
+new_root
+"$nogg" route preset pi-first >"$out" 2>&1 && ok "preset: preview succeeds" || bad "preset: preview succeeds"
+for role in lead specialist; do
+  for tier in routine standard complex; do
+    said "preset: decision $role/$tier" "$role/$tier: codex"
+  done
+done
+said "preset: planning unrouted" "planning: unrouted"
+said "preset: orchestrator unrouted" "orchestrator: unrouted"
+[[ ! -e "$root/.nogging/agent-routing.json" ]] && ok "preset: preview does not write" || bad "preset: preview does not write"
+"$nogg" route preset pi-first --write >"$out" 2>&1 && ok "preset: install" || bad "preset: install"
+"$nogg" route check >"$out" 2>&1 && ok "preset: route check" || bad "preset: route check"
+launched "preset fallback" --full-access
+expect "preset fallback: Codex chosen" routing.chosen.agent '"codex"'
+expect "preset fallback: Pi missing" routing.skipped.0.reason '"binary-missing"'
+expect "preset fallback: Pi skipped" routing.skipped.0.agent '"pi"'
+printf '\n ' >>"$root/.nogging/agent-routing.json"
+before=$(sha256sum <"$root/.nogging/agent-routing.json")
+rc=0; "$nogg" route preset pi-first --write >"$out" 2>&1 || rc=$?
+[[ $rc -ne 0 && "$before" == "$(sha256sum <"$root/.nogging/agent-routing.json")" ]] && ok "preset: existing file preserved" || bad "preset: existing file preserved"
+said "preset: refusal shows diff" "+++ pi-first preset"
+rc=0; "$nogg" route preset remove >"$out" 2>&1 || rc=$?
+[[ $rc -ne 0 && "$before" == "$(sha256sum <"$root/.nogging/agent-routing.json")" ]] && ok "preset: edited file kept" || bad "preset: edited file kept"
+said "preset: names edited file" "$root/.nogging/agent-routing.json"
+
 # --- routed launch: reasons in check order -----------------------------------
 only_agents codex claude
 new_root "$THREE"
