@@ -28,7 +28,7 @@ globalThis.document = {
 };
 
 const { resultsSection } = await import('../web/views/ticket.js');
-const { evidenceSrc, prLine, resultsPanel, safePrUrl, sizeLabel } = await import('../web/ticket-results.js');
+const { checksPanel, evidenceSrc, prLine, resultsPanel, safePrUrl, sizeLabel } = await import('../web/ticket-results.js');
 
 const example = JSON.parse(readFileSync(join(REPO_DIR, 'schemas/console-api/v1/examples/ticket.json'), 'utf8')).data;
 const SHA = 'a'.repeat(64);
@@ -87,4 +87,34 @@ test('the view links the PR safely, shows the summary as text and the screenshot
   assert.deepEqual(images.map((n) => n.attrs.src), [`/api/v1/evidence/SPEC-a1/${SHA}`]);
   assert.ok(nodes.some((n) => n.text === 'CI failing'));
   assert.equal(resultsSection({ kind: 'task' }), null, 'no section without a results answer');
+});
+
+test('the ticket shows proven, stale and missing with the reasons of the API', () => {
+  const beads = example.results.beads;
+  const rows = resultsPanel(example).rows;
+  const stages = rows.map((row) => row.checks.stages.find((stage) => stage.stage === 'commit'));
+  assert.deepEqual(stages.map((stage) => [stage.status, stage.tone]), [['proven', 'passing'], ['stale', 'pending'], ['missing', 'none']]);
+  beads.forEach((bead, index) => {
+    const commit = bead.checks.technical.stages.find((stage) => stage.stage === 'commit');
+    assert.equal(stages[index].reason, commit.reason, 'the reason is the API\'s, unchanged');
+  });
+  assert.deepEqual(stages[1].files, ['console/web/board.js']);
+  assert.equal(rows[0].checks.handoff.label, 'Hand-off complete');
+  assert.equal(rows[1].checks.handoff.reason, 'branch feat/board-filter-labels has uncommitted changes');
+  assert.match(rows[2].checks.decision, /no verdict yet/);
+
+  const nodes = all(resultsSection(example));
+  const reasons = nodes.filter((n) => n.attrs.class === 'result-check-reason').map((n) => n.children[0].text);
+  assert.ok(reasons.includes(beads[1].checks.technical.stages[1].reason));
+  assert.ok(nodes.some((n) => n.text === 'stale'), 'the status is shown as text');
+  assert.ok(nodes.some((n) => n.text === 'Hand-off incomplete'));
+});
+
+test('a check view that is missing or odd never breaks the row', () => {
+  assert.equal(checksPanel(null), null);
+  assert.equal(checksPanel({ technical: 'x' }), null);
+  const odd = checksPanel({ technical: { stages: [{ stage: 'commit', status: 'green', reason: '<b>x</b>' }, { stage: 'rm -rf' }] } });
+  assert.deepEqual(odd.stages.map((stage) => [stage.stage, stage.status, stage.reason]), [['commit', 'unknown', '<b>x</b>']]);
+  assert.equal(odd.handoff.label, 'Hand-off incomplete');
+  assert.equal(resultsPanel({ results: { beads: [{ bead_id: 'SPEC-a1' }] } }).rows[0].checks, null, 'an older nogg without checks');
 });
