@@ -173,5 +173,28 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(view["schema_version"], 1)
 
 
+class LateCommits(unittest.TestCase):
+    """`nogg bead checks` adds a `late_commits` block (Decision 9); the view itself, which the
+    ticket API also serves, has none."""
+
+    def test_a_late_commit_is_flagged(self):
+        view = c.build(facts([run()]))
+        self.assertNotIn("late_commits", view)
+        self.assertNotIn("Late commits", c.render_text(view))
+        flag = ("late commit from an earlier holder: 1234567890ab on chore/old at 2026-12-12T10:30:00+00:00, "
+                "after the newest hand-off at 2026-12-12T10:00:00+00:00")
+        view["late_commits"] = {"flagged": [flag], "reason": "1 late commit(s) from an earlier holder since the "
+                                                             "newest hand-off at 2026-12-12T10:00:00+00:00"}
+        text = c.render_text(view)
+        self.assertIn("  Late commits: 1 late commit(s) from an earlier holder", text)
+        self.assertIn(f"    {flag}", text)
+        self.assertLess(text.index("Late commits"), text.index("Human decision"))
+
+    def test_none_flagged_says_why(self):
+        view = c.build(facts([run()]))
+        view["late_commits"] = {"flagged": [], "reason": "no hand-off recorded, so no commit can be late"}
+        self.assertIn("  Late commits: no hand-off recorded, so no commit can be late", c.render_text(view))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -562,9 +562,23 @@ and why.
 pi --mode json -p --no-session --approve --no-mcp --no-extensions
    --extension <the launch snapshot's guard> --tools <mapped tools>
    --provider <Lead's provider> --model <Lead's model> --thinking <Lead's level>
-   --append-system-prompt <boundary rules, then the roster body>
+   --append-system-prompt <boundary rules, the roster body, then the Lead's Bead>
    "Task: <task>"
 ```
+
+**The Lead's Bead.** In a supervised session the child's prompt ends with
+sections 1 to 4 of the Lead's task brief under the heading *The Lead's Bead*:
+the Bead, its task line, the design Decisions and requirements that task
+implements, and the non-goals. So a reviewer reviews against the requirement,
+and the Lead's `task` only has to say what it wants. The tool runs
+`scripts/nogg bead context --hook pi --section bead --section task --section
+requirements --section non-goals` of the launching checkout
+(`NOGG_SESSION_ROOT`), never the worktree's copy, which a writing child can
+change. It runs in its own process group, bounded to 10 seconds and 16 KiB,
+while the call already holds its slot under the bounds below. A failure, a
+timeout, a session without a Bead or a standalone Pi adds nothing, and the
+child starts without it. The result's `details.parent_brief` says whether the
+child got it.
 
 Its environment is the Lead's without `NOGG_SESSION_NAME`, so lifecycle, inbox
 and context stay quiet. It has `NOGG_SESSION_ROLE=specialist:<type>`,

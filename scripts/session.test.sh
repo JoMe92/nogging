@@ -31,7 +31,8 @@ trap 'rm -f "$out"; rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
 
 # bd: `show <id> --json` returns a record for any id under $BD_KNOWN (space
-# separated); `dep list <id> --json` returns $BD_DEP_LIST_JSON (default `[]`,
+# separated), with the JSON members in $BD_SHOW_EXTRA (e.g. `,"assignee":"x"`)
+# appended; `dep list <id> --json` returns $BD_DEP_LIST_JSON (default `[]`,
 # i.e. no recorded dependency) for any id; every other call is logged to
 # $BD_MUTATION_LOG and fails.
 cat >"$work/bin/bd" <<'STUB'
@@ -40,7 +41,7 @@ set -euo pipefail
 if [[ "${1:-}" == "show" ]]; then
   id="${2:-}"
   for k in ${BD_KNOWN:-}; do
-    if [[ "$k" == "$id" ]]; then printf '[{"id":"%s","title":"stub bead"}]\n' "$id"; exit 0; fi
+    if [[ "$k" == "$id" ]]; then printf '[{"id":"%s","title":"stub bead"%s}]\n' "$id" "${BD_SHOW_EXTRA:-}"; exit 0; fi
   done
   echo '[]'; exit 1
 fi
@@ -991,6 +992,71 @@ export BD_DEP_LIST_JSON='[{"id":"SPEC-whatever","status":"open"}]'
   || { echo "FAIL - dal-unaffected: orchestrator launch should be unaffected"; cat "$out"; fail=1; }
 check "dal-unaffected: --role orchestrator is unaffected by dependency state" "launched nogg-orchestrator-"
 unset BD_DEP_LIST_JSON NOGGING_ROOT
+
+# ===========================================================================
+# Scenario: one live writer per Bead on a host (agent-work-context Decision 8).
+# A second Lead is refused while the first lives, before any record or backend
+# session; a stopped holder does not block; a whole-change kickoff holds its
+# change's other Beads; with multi_machine on, an assignee shaped like a session
+# name with no record here is refused.
+# ===========================================================================
+lead_records() { ls "$1/.nogging/state/sessions" 2>/dev/null | grep '^sf-lead-.*\.json$' | grep -v '\.settings\.json$' || true; }
+root="$work/one-writer"; make_root "$root"
+export NOGGING_ROOT="$root"
+export TMUX_STUB_DIR="$work/one-writer-tmux"; mkdir -p "$TMUX_STUB_DIR"
+export BD_KNOWN="SPEC-ow1 SPEC-ow2 SPEC-ow3"
+"$nogg" session launch --role lead --bead SPEC-ow1 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: the first Lead should launch"; cat "$out"; fail=1; }
+first="$(lead_records "$root" | sed 's/\.json$//')"
+before_calls="$(grep -c '^new-session ' "$TMUX_STUB_DIR/calls.log")"
+"$nogg" session launch --role lead --bead SPEC-ow1 >"$out" 2>&1 \
+  && { echo "FAIL - one-writer: a second Lead should be refused"; fail=1; } \
+  || echo "ok   - one-writer: a second Lead is refused while the first lives"
+check "one-writer: the refusal names the live holder" "session $first holds it"
+check "one-writer: the refusal names session stop" "scripts/nogg session stop $first"
+[[ "$(lead_records "$root" | wc -l)" -eq 1 ]] \
+  && echo "ok   - one-writer: no second record was created" \
+  || { echo "FAIL - one-writer: a second record exists"; lead_records "$root"; fail=1; }
+[[ "$(grep -c '^new-session ' "$TMUX_STUB_DIR/calls.log")" -eq "$before_calls" ]] \
+  && echo "ok   - one-writer: no backend session was created" \
+  || { echo "FAIL - one-writer: new-session was called"; fail=1; }
+"$nogg" session launch --role specialist:backend-engineer --bead SPEC-ow1 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: a specialist under the live Lead should launch"; cat "$out"; fail=1; }
+check "one-writer: a specialist for the held Bead is not a second Lead" "launched sf-spec-backend-engineer-spec-ow1-"
+"$nogg" session stop "$first" >/dev/null 2>&1 || { echo "FAIL - one-writer: stop failed"; fail=1; }
+"$nogg" session launch --role lead --bead SPEC-ow1 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: a stopped holder should not block"; cat "$out"; fail=1; }
+check "one-writer: a stopped holder does not block" "launched sf-lead-spec-ow1-"
+second="$(grep -o 'launched sf-lead-spec-ow1-[^ ]*' "$out" | head -1 | sed 's/^launched //')"
+python3 -c '
+import json, sys
+path = sys.argv[1]
+record = json.load(open(path))
+record["authorized_change"] = "demo-change"
+json.dump(record, open(path, "w"))
+' "$root/.nogging/state/sessions/$second.json"
+export BD_SHOW_EXTRA=',"labels":["openspec:change:demo-change","openspec:task:TASK-OW-002"]'
+"$nogg" session launch --role lead --bead SPEC-ow2 >"$out" 2>&1 \
+  && { echo "FAIL - one-writer: a Bead of a change held by a whole-change Lead should be refused"; fail=1; } \
+  || echo "ok   - one-writer: a whole-change Lead holds its change's other Beads"
+check "one-writer: the change holder is named" "session $second holds it"
+unset BD_SHOW_EXTRA
+"$nogg" session stop "$second" >/dev/null 2>&1 || true
+python3 -c '
+import json, sys
+cfg = json.load(open(sys.argv[1])); cfg["multi_machine"] = True
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+' "$root/.nogging/config.json"
+export BD_SHOW_EXTRA=',"assignee":"sf-lead-spec-ow3-20261212t010101-abcd"'
+"$nogg" session launch --role lead --bead SPEC-ow3 >"$out" 2>&1 \
+  && { echo "FAIL - one-writer: an assignee session unknown here should be refused under multi_machine"; fail=1; } \
+  || echo "ok   - one-writer: multi_machine refuses a Bead held by a session unknown on this host"
+check "one-writer: the assignee is named" "assigned to session sf-lead-spec-ow3-20261212t010101-abcd"
+export BD_SHOW_EXTRA=',"assignee":"Nogging Lead"'
+"$nogg" session launch --role lead --bead SPEC-ow3 >"$out" 2>&1 \
+  || { echo "FAIL - one-writer: a person as assignee should not block"; cat "$out"; fail=1; }
+check "one-writer: an assignee that is no session name does not block" "launched sf-lead-spec-ow3-"
+unset BD_SHOW_EXTRA NOGGING_ROOT
 
 # ===========================================================================
 # Scenario: doctor flags a running Lead session whose Bead became blocked

@@ -36,6 +36,19 @@ Use one to run a whole OpenSpec change end to end while you watch from another
 shell or from your phone, or to hand a long isolated job to a specialist you
 want to be able to stop independently.
 
+### The task brief at start, resume and compaction
+
+A session launched with `--bead` gets its Bead's task brief by itself, at start,
+at resume and after every compaction, on Claude Code, Codex and Pi alike:
+Claude's and Codex's `SessionStart` hooks run `scripts/nogg bead context --hook
+claude|codex`, and Pi's context extension adds the brief to its `bd prime`
+message. All three get the same text from one generator. A session without a
+Bead gets nothing, and a brief that cannot be built is one line that never holds
+the session up. A Pi Lead's specialist child gets the Bead, its task, its
+requirements and its non-goals at the end of its prompt. On Codex, trust the repository's hooks in a new worktree, or
+the entry does not run. See [`work-context.md`](work-context.md), *The brief
+arrives by itself*.
+
 ## Start a session for a change
 
 ```bash
@@ -202,6 +215,23 @@ starts.
 
 Codex reads any credential it needs from its own `~/.codex/auth.json` — no
 token is ever passed on the command line, exactly as for Claude.
+
+### Switching a Bead to another runtime
+
+A Bead can move between Pi, Codex and Claude Code mid-task. No transcript moves: the old Lead
+writes a hand-off into the Bead, stops, and the new Lead starts from the brief.
+
+```bash
+./scripts/nogg bead handoff SPEC-xxx --next "finish the parser"   # by the old Lead, or you
+./scripts/nogg session stop <old-session-name>
+./scripts/nogg session launch --role lead --agent codex --bead SPEC-xxx
+```
+
+The hand-off note names the owner, the branch and head, the open criteria, the evidence, the
+failed attempts and the next step; the new session's brief shows it in its *Progress* and *Next
+step* sections. A launch while the old session still lives is refused (one writer per Bead), and
+`nogg bead checks SPEC-xxx` flags a commit the old Lead makes on its branch after the hand-off as a
+late commit. Details: [Work context](work-context.md#switching-runtimes).
 
 ## Choosing the model
 
@@ -593,6 +623,12 @@ git worktree add ../nogg-cmd feat/planning-and-discovery-commands
 ```
 
 Otherwise: **one session at a time against the repo root.**
+
+Parallel sessions never share a Bead: a second `session launch --role lead --bead <id>` is
+refused while another Lead holds that Bead and its backend session is live, naming the holder and
+`session stop <name>`. A stopped or failed holder does not block. With `multi_machine` on, a Bead
+assigned to a session this host has no record of is refused too. The refusal and its way out are in
+[Failure recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer).
 
 ## The always-on Orchestration Agent
 
