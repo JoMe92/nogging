@@ -717,6 +717,38 @@ class Retire(unittest.TestCase):
             self.assertNotIn("retire", kinds(Pass({"retire_merged": True}).settled(self.fact(**fields))), fields)
 
 
+class Replacement(unittest.TestCase):
+    """TASK-LCF-002: the gather hands decide() one coherent replacement observation."""
+
+    def replacement(self, **fields):
+        return checks(pr_number=602, candidate=602, delivery={"pr": 602, "head": HEAD}, **fields)
+
+    def test_a_verified_replacement_is_followed_through_its_own_ci(self):
+        run = Pass()
+        actions = run.settled(lead(gaps=[], checks=self.replacement()))
+        self.assertEqual(kinds(actions), ["ready_for_review"])
+        self.assertEqual(actions[0]["item"]["pr"], 602)
+        for _ in range(3):
+            self.assertNotIn("nudge", kinds(run.run(lead(gaps=[], checks=self.replacement()), advance=61)))
+        red = Pass().settled(lead(gaps=[], checks=self.replacement(status="failing", failed=["test"], fingerprint="fp2")))
+        texts = [a["text"] for a in red if a["type"] == "nudge"]
+        self.assertTrue(texts and all("CI is failing on PR #602: test" in text for text in texts), texts)
+
+    def test_an_unverified_lookup_leaves_the_proven_gap(self):
+        unknown = {"status": "unknown", "candidate": 602, "error": "the pull request does not carry the current head"}
+        actions = Pass().settled(lead(gaps=["unpushed"], checks=unknown))
+        self.assertEqual(kinds(actions), ["nudge"])
+        self.assertIn("unpushed commits", actions[0]["text"])
+
+    def test_a_merged_replacement_retires_only_with_every_safeguard(self):
+        fact = lambda **fields: lead(**{"bead_status": "closed", "sweep": "change-complete",
+                                        "checks": self.replacement(pr_state="MERGED"), **fields})
+        self.assertEqual(kinds(Pass({"retire_merged": True}).settled(fact())), ["retire"])
+        for fields in ({"gaps": ["dirty"]}, {"gaps": ["unpushed"]}, {"bead_status": "in_progress"},
+                       {"checks": self.replacement(pr_state="MERGED", head_sha="b" * 40)}):
+            self.assertNotIn("retire", kinds(Pass({"retire_merged": True}).settled(fact(**fields))), fields)
+
+
 class Planner(unittest.TestCase):
     def fact(self, **fields):
         return lead(role="planning", bead=None, nudgeable=False, kicked_off=True, excerpt="plan ready", turn="t1", **fields)
