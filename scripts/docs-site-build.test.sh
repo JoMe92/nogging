@@ -12,7 +12,7 @@ set -euo pipefail
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 tmp=$(mktemp -d)
-cleanup() { case "$tmp" in /tmp/tmp.*) chmod -R u+rwX -- "$tmp"; rm -r -- "$tmp" ;; esac; }
+cleanup() { chmod -R u+rwX -- "$tmp"; rm -r -- "$tmp"; }
 trap cleanup EXIT
 
 fail=0
@@ -26,6 +26,17 @@ cat >"$stubs/docker" <<STUB
 printf '%s\n' "\$*" >>"$tmp/docker.log"
 STUB
 chmod +x "$stubs/docker"
+cat >"$stubs/mkdir" <<'STUB'
+#!/usr/bin/env bash
+last=${!#}
+if [[ -n ${RACE_MKDIR_PATH:-} && $last == "$RACE_MKDIR_PATH" ]]; then
+  ln -s -- "$RACE_LINK_TARGET" "$last"
+  exit 0
+fi
+exec /usr/bin/mkdir "$@"
+STUB
+chmod +x "$stubs/mkdir"
+mkdir -p "$tmp/build-tmp"
 
 pinned=$(sed -n "s/^ruby_pin_version=//p" "$root/scripts/docs-site-build")
 printf '{"ruby": "%s", "github-pages": 232}\n' "$pinned" >"$tmp/versions.json"
@@ -37,7 +48,7 @@ run_build() {
   shift 2
   rm -f "$tmp/docker.log"
   status=0
-  PATH="$stubs:$PATH" HOME="$tmp/home" XDG_CACHE_HOME="$xdg" DOCS_SITE_VERSIONS_URL="file://$versions" \
+  PATH="$stubs:$PATH" HOME="$tmp/home" TMPDIR="$tmp/build-tmp" XDG_CACHE_HOME="$xdg" DOCS_SITE_VERSIONS_URL="file://$versions" \
     bash "$root/scripts/docs-site-build" "$@" >"$tmp/out" 2>&1 || status=$?
 }
 mode_of() { stat -c %a -- "$1" 2>/dev/null || stat -f %Lp -- "$1"; }
@@ -58,6 +69,16 @@ if grep -q -- "-v $bundle:/bundle" "$tmp/docker.log" \
   pass 'docker sees the bundle cache mount under the cache directory and none under /tmp/nogging-docs-site-*'
 else
   fail_ 'docker sees the bundle cache mount under the cache directory and none under /tmp/nogging-docs-site-*'
+fi
+if grep -q -- "-v $playwright:/deps" "$tmp/docker.log"; then
+  pass 'docker sees the screenshot toolchain cache mount under the cache directory'
+else
+  fail_ 'docker sees the screenshot toolchain cache mount under the cache directory'
+fi
+if [[ -z $(find "$tmp/build-tmp" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
+  pass 'the build removes its temporary directory when TMPDIR is set'
+else
+  fail_ 'the build removes its temporary directory when TMPDIR is set'
 fi
 if grep -q "ruby:$pinned@sha256:[0-9a-f]\{64\} " "$tmp/docker.log"; then
   pass 'the Ruby image runs pinned by tag and digest'
@@ -109,6 +130,36 @@ expect_refusal 'a symlinked cache refuses with the path named' "$xdg/nogging/doc
   && pass 'the refused symlink is kept and its target untouched' \
   || fail_ 'the refused symlink is kept and its target untouched'
 
+# --- a link planted between the pre-check and mkdir is caught by the post-check
+xdg="$tmp/xdg-race"
+mkdir -p "$xdg/nogging/docs-site" "$tmp/race-target"
+chmod 700 "$xdg/nogging" "$xdg/nogging/docs-site"
+bundle="$xdg/nogging/docs-site/bundle-$pinned-232"
+status=0
+rm -f "$tmp/docker.log"
+PATH="$stubs:$PATH" HOME="$tmp/home" TMPDIR="$tmp/build-tmp" XDG_CACHE_HOME="$xdg" \
+  DOCS_SITE_VERSIONS_URL="file://$tmp/versions.json" RACE_MKDIR_PATH="$bundle" RACE_LINK_TARGET="$tmp/race-target" \
+  bash "$root/scripts/docs-site-build" >"$tmp/out" 2>&1 || status=$?
+expect_refusal 'a link created during mkdir is refused by the post-creation check before docker runs' "$bundle" 'symbolic link'
+[[ -L $bundle && -z $(ls -A "$tmp/race-target") ]] \
+  && pass 'the link planted during creation and its target are left untouched' \
+  || fail_ 'the link planted during creation and its target are left untouched'
+
+# --- the same post-check protects a missing cache parent
+xdg="$tmp/xdg-parent-race"
+mkdir -p "$tmp/parent-race-target"
+parent="$xdg/nogging"
+status=0
+rm -f "$tmp/docker.log"
+PATH="$stubs:$PATH" HOME="$tmp/home" TMPDIR="$tmp/build-tmp" XDG_CACHE_HOME="$xdg" \
+  DOCS_SITE_VERSIONS_URL="file://$tmp/versions.json" RACE_MKDIR_PATH="$parent" RACE_LINK_TARGET="$tmp/parent-race-target" \
+  bash "$root/scripts/docs-site-build" >"$tmp/out" 2>&1 || status=$?
+expect_refusal 'a link created as a cache parent is refused by the post-creation check before docker runs' "$parent" 'symbolic link'
+[[ -L $parent && -z $(ls -A "$tmp/parent-race-target") ]] \
+  && pass 'the link planted as a parent and its target are left untouched' \
+  || fail_ 'the link planted as a parent and its target are left untouched'
+
+xdg="$tmp/xdg4"
 run_build "$xdg" "$tmp/versions.json" --serve
 expect_refusal '--serve refuses the same unsafe cache' "$xdg/nogging/docs-site/bundle-$pinned-232" 'symbolic link'
 

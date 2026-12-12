@@ -47,8 +47,17 @@ check_cache_dir() {
 # passed its check; the arguments run from the outermost parent inwards.
 prepare_cache_dirs() {
   local dir
-  for dir in "$@"; do check_cache_dir "$dir" || return 1; done
-  for dir in "$@"; do [[ -d $dir ]] || mkdir -m 0700 -- "$dir"; done
+  for dir in "$@"; do
+    check_cache_dir "$dir" || return 1
+    if [[ ! -e $dir && ! -L $dir ]]; then
+      mkdir -m 0700 -- "$dir" 2>/dev/null || true
+    fi
+    check_cache_dir "$dir" || return 1
+    if [[ ! -d $dir ]]; then
+      printf 'docs-site-build: failed to create the cache directory %s.\n' "$dir" >&2
+      return 1
+    fi
+  done
 }
 
 # Sourced by the test of the safety decision: stop after the definitions.
@@ -82,6 +91,7 @@ versions=$(python3 - <<'PY'
 import json
 import os
 from urllib.request import urlopen
+# DOCS_SITE_VERSIONS_URL is a test-only hook; normal builds use the Pages URL.
 with urlopen(os.environ.get("DOCS_SITE_VERSIONS_URL", "https://pages.github.com/versions.json"), timeout=20) as response:
     versions = json.load(response)
 print(versions["ruby"])
@@ -107,8 +117,10 @@ fi
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/nogging/docs-site"
 bundle_cache="$cache_root/bundle-${ruby_version}-${pages_version}"
 pw_cache="$cache_root/playwright-${playwright_version}-axe-${axe_version}"
-mkdir -p -- "${cache_root%/*/*}"
-prepare_cache_dirs "${cache_root%/*}" "$cache_root" "$bundle_cache" "$pw_cache" || exit 1
+cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
+# An existing cache home is user-selected; if it is missing, create and check it.
+if [[ ! -d $cache_home ]]; then prepare_cache_dirs "$cache_home" || exit 1; fi
+prepare_cache_dirs "$cache_home/nogging" "$cache_root" "$bundle_cache" "$pw_cache" || exit 1
 
 build_dir=$(mktemp -d "${TMPDIR:-/tmp}/nogging-docs-site.XXXXXX")
 cleanup() { rm -rf -- "$build_dir"; }
