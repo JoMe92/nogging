@@ -25,7 +25,7 @@ import {
   closeSync, constants, lstatSync, openSync, rmSync, statSync, writeSync,
 } from 'node:fs';
 import {
-  OPAQUE_ID, PlannerUnavailable, namesIn, newId, readDoc, removeDoc, writeDoc,
+  OPAQUE_ID, PlannerUnavailable, namesIn, readDoc, removeDoc, writeDoc,
 } from './store.js';
 import { DraftRefused } from './drafts.js';
 
@@ -387,7 +387,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         if (repeat) return { draft: made, repeat: true };
         const copy = readHead(owner, made.id);
         Object.assign(copy, {
-          forked_from: { chat, seq }, session_ref: newId(), replay: { chat: made.id, through: 0 },
+          forked_from: { chat, seq }, session_ref: made.id, replay: { chat: made.id, through: 0 },
           runtime: head.runtime, provider: provider ?? head.provider, model: model ?? head.model, thinking: head.thinking,
         });
         for (let at = 1; at <= seq; at += 1) {
