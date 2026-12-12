@@ -152,6 +152,36 @@ last evaluated; null when never), `last_outcome` and `next_at` (the next slot, U
 It reads, never writes; a prompt, a host and every person stay out. A missing definitions file is an empty
 list. See `schemas/console-api/v1/loops.schema.json`.
 
+## capabilities
+
+`nogg api capabilities` prints what a Lead of each agent may do under the configured default
+profile (`session_launch_profile`, else `restricted`): the same version-2 answer that `nogg session
+capabilities --agent <agent> --json` derives from what `session launch` resolves, so the CLI, the
+orchestrator and the Console read one answer. It reads, never writes, and exits 0 even when an
+agent's answer cannot be derived.
+
+- `default_agent`: the `session_agent` configuration, with the historical `claude` default.
+- `agents`: one entry per agent, always in the order `claude`, `codex`, `pi`, `antigravity`, each
+  with `agent`, `schema_version` (2), `profile`, `capabilities`, `effective_authority` and `error`.
+  An agent whose profile is missing or broken has `capabilities` and `effective_authority` null and
+  an `error` that names the file relative to the checkout. Pi's entry also carries `os_isolation`,
+  the version-1 sentence.
+- `capabilities`: `launch_child_sessions`, `reach_dolt`, `push`, `open_pull_request`,
+  `rebase_without_operator`, `in_process_specialists` and `isolation`. Each has `answer` (`yes`,
+  `no` or `unknown`; a caller treats `unknown` as no), `reason`, and `enforced_by`, the control
+  that enforces it: `profile` (a runtime permission file), `sandbox` (an OS boundary the runtime
+  applies), `guard` (a same-user extension or hook), `launch` (a flag or refusal of the launcher) or
+  `none`. `isolation` is `yes` only behind Codex's workspace or read-only sandbox; for Claude Code
+  and Pi it is `no`, enforced by `none`, and its `limited_by` lists what limits the session
+  instead. Missing isolation is reported here, never enforced.
+- `effective_authority`: `profile`, `read_only`, `command_floor` (`on` or `lifted`),
+  `openspec_fence` (`on` or `off`) and, for Pi, the guard's `authority`.
+- Antigravity's answers are not derived and read `unknown`.
+
+Every string is redacted, scrubbed and stripped of control characters; a value outside the
+contract reads `unknown` or `none`. See `schemas/console-api/v1/capabilities.schema.json` and the
+example beside it.
+
 ## routing
 
 `nogg api routing` prints the data behind the Console's Settings area. It reads, never writes, and

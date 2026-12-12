@@ -6346,6 +6346,16 @@ def console_routing_data(api, records, signals):
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
         records=records, redact=redact, scrub_secrets=signals.scrub_secrets, settings_beads=settings_beads)
+def console_capabilities_data(signals):
+    """`nogg api capabilities` (TASK-PPR-001): the version-2 capability answer of every agent
+    under the configured default profile, from the derivation `session capabilities` prints."""
+    import console_api_capabilities as capabilities
+    try:
+        default_agent = resolve_agent(None)
+    except RuntimeError:
+        default_agent = "claude"
+    return capabilities.capabilities_data(lambda agent: capability_answer(agent, None), default_agent=default_agent,
+                                          redact=redact, scrub_secrets=signals.scrub_secrets, root=str(ROOT))
 def console_ticket_sources(api, records, signals, now_fn):
     """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
     ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
@@ -7406,6 +7416,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
                                  redact, signals.scrub_secrets, now_fn, last_output=console_last_output)
     elif verb == "routing":
         data = console_routing_data(api, records, signals)
+    elif verb == "capabilities":
+        data = console_capabilities_data(signals)
     elif verb in ("tickets", "ticket", "roadmap"):
         import console_api_tickets as tickets
         if verb == "ticket" and not name:
@@ -15955,7 +15967,7 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
                                                   "graph", "health"):
         sys.exit(2)
