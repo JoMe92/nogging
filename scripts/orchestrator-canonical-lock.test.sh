@@ -138,9 +138,12 @@ try:
     store = main / config.get("session_state_dir", ".nogging/state/sessions")
     store.mkdir(parents=True, exist_ok=True)
     record = store / f"{name}.json"
+    # This orchestrator's own record (TASK-DRO-004): an adoptable owner.
     rec = dict(name=name, role="orchestrator", bead_id=None, backend="tmux",
                state="running", floor_lifted=True, started_at=mod.now(),
-               log_path=str(store / f"{name}.log"))
+               log_path=str(store / f"{name}.log"), agent="claude", control="native",
+               working_dir=str(main.resolve()),
+               claude_session_id="00000000-0000-4000-8000-0000000000ac")
     record.write_text(json.dumps(rec))
     tmux_live.write_text(name + "\n")
     linked_store = linked / config.get("session_state_dir", ".nogging/state/sessions")

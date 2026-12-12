@@ -26,10 +26,10 @@ CONTROLS = ("native", "happier")
 # Non-goals), so it is refused like any other unsupported pair.
 SUPPORTED = (("claude", "native"), ("codex", "native"), ("codex", "happier"))
 DEFAULT_CONTROL = {"claude": "native", "codex": "happier"}
-# The selections `orchestrator run` can launch in this version. The Codex runtimes are
-# selected, preflighted and refused here until its host-access profile and supervisor
-# land (TASK-DRO-003, TASK-DRO-004, TASK-DRO-005), which widen this tuple.
-LAUNCHABLE = (("claude", "native"),)
+# The selections `orchestrator run` can launch in this version. Codex/happier is
+# selected, preflighted and refused here until its Happier adapter lands
+# (TASK-DRO-005), which widens this tuple.
+LAUNCHABLE = (("claude", "native"), ("codex", "native"))
 UNIT_LIVE = ("active", "activating", "deactivating", "reloading", "refreshing")
 UNIT_DOWN = ("inactive", "failed")
 LOCK_FREE = ("free",)
@@ -89,9 +89,9 @@ def launch_refusal(selection: Selection) -> str | None:
     """Why `orchestrator run` cannot launch `selection` in this version, or None."""
     if (selection.agent, selection.control) in LAUNCHABLE:
         return None
-    return (f"this version cannot launch a {selection} orchestrator yet: its supervisor is not "
-            f"installed (dual-runtime-orchestrator TASK-DRO-004 and TASK-DRO-005). Nothing was "
-            f"changed; use --agent claude")
+    return (f"this version cannot launch a {selection} orchestrator yet: its Happier adapter is "
+            f"not installed (dual-runtime-orchestrator TASK-DRO-005). Nothing was changed; use "
+            f"--agent claude or --agent codex --control native")
 
 
 # --- canonical state ---------------------------------------------------------

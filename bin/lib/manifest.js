@@ -73,6 +73,7 @@ module.exports = {
     'scripts/lib/session_dispatch.py',
     'scripts/lib/orchestrator_selection.py',
     'scripts/lib/orchestrator_authority.py',
+    'scripts/lib/orchestrator_recovery.py',
     'scripts/lib/session_pause.py',
     'scripts/lib/session_wake.py',
     'scripts/lib/session_warm.py',
