@@ -7848,7 +7848,7 @@ def session_launch_profile_line(profile_label, prompt_path):
 launch_profile_line = session_launch_profile_line
 
 
-def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=None, *, role=None, agent=None, profile=None, full_access=False):
+def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=None, *, role=None, agent=None, profile=None, full_access=False, pi_authority=None):
     """Return NOTE lines for launch output."""
     if role_or_agent in ("planning", "lead", "orchestrator", "loop") or str(role_or_agent).startswith("specialist:"):
         r = role_or_agent if role is None else role
@@ -7868,6 +7868,15 @@ def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=Non
     if r == "loop" and norm_agent == "codex" and p == "restricted":
         notes.append("NOTE: a restricted Codex loop run has no command tools: it cannot read the checkout, "
                      "so it reports only from its prompt; use authority trusted or Claude to inspect files")
+    # Pi has no approval prompts: a restricted Pi works unattended inside the
+    # guard's denies (pi-harness-parity Decision 2), so no notice promises any.
+    if norm_agent == "pi" and (pi_authority or p) == "restricted":
+        notes.append("NOTE: restricted Pi has no approval prompts: once kicked off it works unattended, the guard "
+                     "denies push, pull requests and remote sync, and there is no OS isolation; it hands over a "
+                     "committed, unpushed branch (pass --full-access for a Lead that pushes)")
+        if r == "loop":
+            notes.append("NOTE: a restricted Pi loop run has only the read, grep, find and ls tools and no MCP: "
+                         "it reads the checkout but runs no command and writes nothing; use authority trusted to act")
     return notes
 
 
@@ -8851,11 +8860,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if route:
         print(f"  {routing_line(route['block'])}")
     print(session_launch_profile_line(profile_label, prompt_path))
-    for note in session_launch_notes(role_meta, agent, profile_label, profile=profile, full_access=full_access):
+    for note in session_launch_notes(role_meta, agent, profile_label, profile=profile, full_access=full_access,
+                                     pi_authority=pi_authority):
         print(note)
     if route and route["block"]["mode"] == "off-list":
         print(f"NOTE: {agent} is not on the {route['block']['role']} routing list; launched without routing")
-    if ((role_meta == "lead" or role_meta.startswith("specialist:")) and not (
+    if agent != "pi" and ((role_meta == "lead" or role_meta.startswith("specialist:")) and not (
             profile or prompt or full_access)) or (
             is_planning and agent == "claude" and not (profile or full_access)):
         print(f"⚠ {name} launched in restricted/manual mode — it will not act "
@@ -8940,17 +8950,31 @@ def _codex_capabilities(spec):
         "rebase_without_operator": ("unknown", "the broker socket from inside Codex's sandbox is not established"),
         "in_process_specialists": ("unknown", "Nogging dispatches no Codex subagent; `multi_agent` is untested here"),
     }
-def _pi_capabilities():
-    """A Pi launch resolves a provider and model only: no sandbox, no approval spec.
-    What it does require is the guard, and the wrapper refuses to start without it."""
+PI_ISOLATION = ("none: Pi runs without OS isolation under every profile, by decision (no network or "
+                "filesystem sandbox); for OS isolation use Codex's restricted level or a VM or container "
+                "around the whole host")
+def _pi_capabilities(authority):
+    """Pi's answers follow its authority (pi-harness-parity Decisions 2, 13 and 20).
+    Each is `(answer, reason, enforced_by)`: `guard` for the guard extension's
+    denies, `launch` for a launch flag or refusal, `nothing` where no control
+    decides it. No answer rests on OS isolation, because Pi has none."""
     if not (ROOT / ".pi/extensions/nogging-guard.ts").is_file():
-        return {name: ("no", "the Pi guard is missing, so a launch refuses to start") for name in CAPABILITIES}
-    open_host = ("yes", "Pi has no sandbox; only the guard's command floor applies, at every authority level")
+        return {name: ("no", "the Pi guard is missing, so a launch refuses to start", "launch")
+                for name in CAPABILITIES}
+    if authority == "restricted":
+        push = ("no", "the guard denies git push under restricted authority", "guard")
+        pull_request = ("no", "the guard denies gh under restricted authority", "guard")
+        dolt = ("yes", "the local server through bd; the guard denies remote sync (bd sync, "
+                       "bd dolt push/pull/clone, dolt push/pull/remote)", "guard")
+    else:
+        push = ("yes", "trusted authority: the guard allows a plain git push", "nothing")
+        pull_request = ("yes", "trusted authority: the guard allows gh", "nothing")
+        dolt = ("yes", "trusted authority: the guard allows bd, remote sync included", "nothing")
     return {
-        "launch_child_sessions": _host_launch_capability(),
-        "reach_dolt": open_host, "push": open_host, "open_pull_request": open_host,
-        "rebase_without_operator": _rebase_capability(),
-        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent"),
+        "launch_child_sessions": (*_host_launch_capability(), "nothing"),
+        "reach_dolt": dolt, "push": push, "open_pull_request": pull_request,
+        "rebase_without_operator": (*_rebase_capability(), "nothing"),
+        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent", "nothing"),
     }
 def session_capabilities(agent=None, profile=None, as_json=False):
     """What a Lead of this agent and authority can do, derived from what launch
@@ -8963,21 +8987,27 @@ def session_capabilities(agent=None, profile=None, as_json=False):
     elif agent == "codex":
         found = _codex_capabilities(load_codex_spec(profile_path))
     elif agent == "pi":
-        load_pi_spec(profile_path)
-        found = _pi_capabilities()
+        found = _pi_capabilities(pi_launch_authority(profile_path, load_pi_spec(profile_path)))
     else:
         load_antigravity_spec(profile_path)
         found = {}
-    if found.get("push", ("unknown",))[0] == "no":
+    # A pull request needs a pushed branch; an answer that is already `no` keeps
+    # its own, more direct reason.
+    if found.get("push", ("unknown",))[0] == "no" and found.get("open_pull_request", ("unknown",))[0] != "no":
         found["open_pull_request"] = ("no", "it cannot push a branch")
-    table = {name: dict(zip(("answer", "reason"), found.get(name, ("unknown", f"not derived for {agent}"))))
+    table = {name: dict(zip(("answer", "reason", "enforced_by"),
+                            found.get(name, ("unknown", f"not derived for {agent}"))))
              for name in CAPABILITIES}
+    extra = {"os_isolation": PI_ISOLATION} if agent == "pi" else {}
     if as_json:
-        print(json.dumps({"agent": agent, "profile": profile_label, "capabilities": table}, indent=2))
+        print(json.dumps({"agent": agent, "profile": profile_label, "capabilities": table, **extra}, indent=2))
         return
     print(f"{agent} / {profile_label}")
     for name, row in table.items():
-        print(f"  {name:<24} {row['answer']:<8} {row['reason']}")
+        enforced = f" (enforced by: {row['enforced_by']})" if "enforced_by" in row else ""
+        print(f"  {name:<24} {row['answer']:<8} {row['reason']}{enforced}")
+    if extra:
+        print(f"  {'os_isolation':<24} {PI_ISOLATION}")
 def reconciled_state(rec, live):
     """The state to report: an active record whose backend session has vanished is
     `failed` (a crash), not the stale value on disk."""

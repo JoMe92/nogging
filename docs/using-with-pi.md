@@ -58,13 +58,42 @@ A user's own `.pi/settings.json` or other `.pi/*` content is never touched.
 
 `scripts/nogg session launch --agent pi` resolves `restricted`
 (default) / `trusted` (`--full-access`) against
-`.nogging/launch-profiles/{restricted,trusted}.pi.toml`. Unlike Claude and
-Codex, **the two levels are not a sandbox split** — Pi has none to split:
+`.nogging/launch-profiles/{restricted,trusted}.pi.toml`. The launch exports
+the level to the guard as `NOGG_SESSION_AUTHORITY`, and `--read-only` as
+`NOGG_SESSION_READ_ONLY=1`. Unlike Claude and Codex, **the two levels are not
+a sandbox split** — Pi has none to split. They differ in what the guard
+denies and in the launch flags:
 
-| Level | Selected by | Guard extension | Network / filesystem sandbox | Launch prompt |
-| --- | --- | --- | --- | --- |
-| **restricted** | default | active | **none** | default (no autonomous claim) |
-| **trusted** | `--full-access` | active (never disabled) | **none** | autonomous |
+| Level | Selected by | Guard denies | Launch flags | MCP | Network / filesystem sandbox | Launch prompt |
+| --- | --- | --- | --- | --- | --- | --- |
+| **restricted** | default | the floor, the OpenSpec boundary, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`) and MCP tools | `--no-extensions`, `--no-mcp` | off | **none** | default (no autonomous claim) |
+| **trusted** | `--full-access` | the floor and the OpenSpec boundary | `--no-extensions`, `--extension builtin:mcp` | the operator's servers | **none** | autonomous |
+| **read-only** (either level) | `--read-only` | also the `bash`, `write` and `edit` tools | `--tools read,grep,find,ls`, `--no-mcp` | off | **none** | as selected |
+| **restricted loop run** | a scheduled loop with authority `restricted` | as read-only | as read-only | off | **none** | loop |
+
+A restricted Pi Lead therefore never pushes and never opens a pull request: it
+commits locally and ends with `./scripts/nogg session signal done "branch
+<name> committed, not pushed"`. Pi has no approval prompts, so a restricted
+session works unattended within these denies once kicked off; the launch
+notice says so. A supervised session that carries no authority value is
+treated as restricted. A custom `.pi.toml` may set `authority = "restricted"`
+or `"trusted"`; without that key only `trusted.pi.toml` is trusted. `nogg
+session capabilities --agent pi` reports each answer with the control that
+enforces it (the guard, a launch flag, or nothing).
+
+**Only listed extensions load.** Every supervised launch passes
+`--no-extensions` and then one `--extension` per extension it means to load:
+the guard and the lifecycle extension from a snapshot the launch copies from
+the checkout that runs `scripts/nogg` into the session's state directory
+(`<session>.pi-extensions/`, owner-only, files read-only, each file's SHA-256
+in the record as `pi_extension_snapshot`); the extensions enabled in
+`pi_extensions`; and herdr's own Pi integration, only on the herdr backend
+when `herdr integration status` reports it installed. Personal and project
+extensions, packages and replacement MCP extensions do not load, so editing
+`.pi/extensions/` in a worktree changes nothing for the session running
+there. A flag Pi cannot honour (`--continue`, `--session-id`, `--resume`,
+`--sandbox`, `--settings` and the like) refuses the launch instead of being
+dropped.
 
 **Tiers under routing.** Pi has no model-selection table entries, so
 `--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
@@ -76,16 +105,17 @@ without such an entry refuses and names routing. See
 
 Both `.pi.toml` files may optionally name a `provider`/`model` pair to forward
 to `pi --provider`/`pi --model`; neither key is required. **Read this
-honestly:** for `claude` and `codex`, `restricted` denies outbound network and
-enforces a filesystem/approval sandbox. For `pi`, `restricted` enforces only
-the command floor and the `openspec/` write boundary — there is no network or
-filesystem isolation at either level, because Pi's own built-in tools run
-shell commands and file writes with the full permissions of the `pi` process,
-and nothing in this bridge can restrict that further short of an external
-container (a genuine option, but a new infra dependency this repo does not
-otherwise need — left to the operator, not managed by Nogging). Treat a Pi
-session's `restricted` level as weaker than the same word for Claude or
-Codex.
+honestly:** Pi runs without OS isolation under every profile. That is a
+Product Owner decision of 2026-12-11, not a pending item: no network or
+filesystem sandbox is built for Pi, now or later. Pi's own built-in tools run
+shell commands and file writes with the full permissions of the `pi` process.
+`restricted` reaches Claude's restricted level — the command floor, the
+`openspec/` write boundary, the mount fence and the guard's restricted denies
+— and not Codex's, which adds a network-off filesystem sandbox. The restricted
+denies are guard rules on Pi's shell tool, not an operating-system boundary: a
+script the agent writes and runs through another interpreter is not seen. An
+operator who needs OS isolation uses Codex's `restricted` level, or runs the
+whole host inside a VM or container of their own.
 
 ## Enabling optional extensions — `pi_extensions`
 
@@ -99,7 +129,7 @@ List their names in `.nogging/config.json`:
 Every `session launch --agent pi` then passes
 `--extension <working directory>/.pi/nogging/extensions/<name>/index.ts` to Pi
 after the guard (and the lifecycle extension), in the order you listed, resolved
-from the session's working directory like the guard. They load beside the guard
+from the session's working directory. They load beside the guard
 and cannot replace or disable it. The session record stores
 `pi_extensions`, and the launch output prints `pi-extensions=<names>`. A value
 that is not an array of unique kebab-case names, or a name without an
@@ -166,9 +196,19 @@ uses since Pi has no execpolicy-style file. `nogging-guard.ts`:
   an explicitly authorized manual planning process needs
   `NOGG_SESSION_ROLE=planning` in addition to `plan-begin`.
 
+Under `restricted` authority, or in a supervised session without an authority
+value, it also denies the Bash denies of `restricted.json` and MCP tools; with
+`NOGG_SESSION_READ_ONLY=1` it denies the `bash`, `write` and `edit` tools. It
+matches a command at every command position: after `;`, `&&`, `||`, `|`, `&`,
+`$(`, backquotes, `env`, `command`, `sh -c` and similar wrappers, Git's global
+options and `find -exec`. Each refusal names the allowed way forward; `git push`
+and `gh` name committing locally and signalling done with an unpushed branch.
+
 It is active at **both** authority levels, always — nothing this bridge
-passes to `pi` suppresses or bypasses it, and `trusted` only changes the
-launch prompt, never the guard. The matching logic
+passes to `pi` suppresses or bypasses it, and `trusted` changes only the
+launch prompt and lifts the restricted denies, never the floor or the write
+boundary. Standalone Pi (`NOGG_SESSION_NAME` unset) keeps the floor and the
+boundary only. The matching logic
 (`matchesFloor`, `isUnderOpenspec`, `openspecBoundaryOpen`) is exercised
 directly, without a live `pi` process, by `scripts/pi-guard.test.sh`.
 
@@ -229,10 +269,12 @@ are reported back to the Lead Agent as discoveries.
 - **herdr backend.** Pi can run with `--backend herdr`. It passed a live run
   on 2026-10-27: launch on herdr, kickoff, a complete Bead with PR, and log
   capture — including reading logs split by rotation (#304).
-- **No native sandbox, at either authority level.** See *Launch authority
+- **No OS isolation, under any profile, by decision.** See *Launch authority
   levels* above — this is the load-bearing limitation of running Nogging
   under Pi and is stated here plainly rather than assumed away: `restricted`
-  for Pi is floor-only, not network- or filesystem-isolated.
+  for Pi denies what Claude's restricted profile denies, through guard rules,
+  but is not network- or filesystem-isolated. No sandbox is planned; use
+  Codex's `restricted` level or your own VM or container for OS isolation.
 - **No Pi CI job** — there is none, and none is needed: the mechanical CI
   subset (`invariants`, `acceptance`) is already agent-neutral.
 - **Skills auto-discovery is not verified for Pi.** Codex's
@@ -254,9 +296,11 @@ The per-runtime notes that `AGENTS.md` points here for.
   session, reports `agent_start`, `agent_settled`, prompts and shutdown through
   `session emit` (never `agent_end`), so `session watch` classifies Pi; it is
   inert outside a supervised session and a missing file only warns. Pi's `restricted`
-  authority level is **floor-only**: unlike Claude and Codex, there is no
-  network or filesystem sandbox at either authority level — the guard
-  extension and the `openspec/` write boundary are the only enforcement.
+  authority level adds the restricted denies (push, remote Git and Dolt sync, `gh`,
+  `git config`, `chmod -R`, `curl`, `wget`) and turns MCP off; unlike Codex,
+  there is no network or filesystem sandbox at either authority level, by
+  decision — the guard extension, the launch flags and the mount fence are the
+  only enforcement.
 - **Specialists.** Pi has no in-process subagent mechanism. A specialist run
   is a **separate supervised session**:
   `scripts/nogg session launch --agent pi --role specialist:<type>

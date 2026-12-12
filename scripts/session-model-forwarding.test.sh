@@ -203,6 +203,8 @@ PY2
 }
 
 pi_launch restricted && {
+  grep -qF "restricted Pi has no approval prompts" "$work/out" && ! grep -qF "approve each step" "$work/out" \
+    && ok "the launch notice for a restricted Pi Lead promises no approval prompts" || { bad "Pi launch notice"; cat "$work/out"; }
   pi_expect "Restricted Pi has no MCP tools: --no-mcp and no built-in MCP" \
     '"--no-mcp" in argv and "builtin:mcp" not in argv and "--tools" not in argv'
   pi_expect "a restricted Pi gets NOGG_SESSION_AUTHORITY=restricted and is not read-only" \
