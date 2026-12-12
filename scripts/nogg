@@ -4235,9 +4235,18 @@ def select_session_effort(cli_effort, spec, agent):
 # docs/model-selection.md mirrors it.
 MODEL_SELECTION_PATH = ".nogging/model-selection.json"
 MODEL_SELECTION_TIERS = ("routine", "standard", "complex")
-MODEL_SELECTION_AGENTS = ("claude", "codex", "antigravity")
+MODEL_SELECTION_AGENTS = ("claude", "codex", "antigravity", "pi")
+# Pi joined the table later (pi-harness-parity Decision 5), so a consumer's
+# installed table, which `update` never overwrites, may still lack it: that
+# table stays valid and only a Pi lookup refuses, naming the merge.
+MODEL_SELECTION_OPTIONAL_AGENTS = ("pi",)
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
-MODEL_SELECTION_EFFORTS = {"claude": CLAUDE_EFFORTS, "codex": CODEX_REASONING_EFFORTS}
+# Pi's effort is its thinking level (`pi --thinking`), the values Pi 1.4 accepts.
+PI_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+# A Pi provider ID as Pi names it (`zai`, `openai-codex`, `zai-coding-cn`).
+PI_PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+MODEL_SELECTION_EFFORTS = {"claude": CLAUDE_EFFORTS, "codex": CODEX_REASONING_EFFORTS,
+                           "pi": PI_THINKING_LEVELS}
 def model_selection_errors(table):
     """Every reason `table` is not a valid model-selection table, each naming
     the offending entry. An empty list means the table is valid."""
@@ -4278,7 +4287,9 @@ def model_selection_errors(table):
             elif isinstance(examples, list):
                 for i, example in enumerate(examples):
                     text(example, f"{where}.examples[{i}]")
-    if "agents" in table and keys(table["agents"], "agents", MODEL_SELECTION_AGENTS):
+    required_agents = tuple(a for a in MODEL_SELECTION_AGENTS if a not in MODEL_SELECTION_OPTIONAL_AGENTS)
+    if "agents" in table and keys(table["agents"], "agents", required_agents,
+                                  MODEL_SELECTION_OPTIONAL_AGENTS):
         for agent in MODEL_SELECTION_AGENTS:
             tiers = table["agents"].get(agent)
             if tiers is None or not keys(tiers, f"agents.{agent}", MODEL_SELECTION_TIERS):
@@ -4291,9 +4302,14 @@ def model_selection_errors(table):
                     errors.append(f"{where}: 'effort' is not allowed; an Antigravity model "
                                   "name carries its effort (e.g. gemini-3.8-flash-medium)")
                     entry = {k: v for k, v in entry.items() if k != "effort"}
-                required = ("model",) if agent == "antigravity" else ("model", "effort")
+                required = {"antigravity": ("model",),
+                            "pi": ("provider", "model", "effort")}.get(agent, ("model", "effort"))
                 if not keys(entry, where, required):
                     continue
+                if "provider" in entry and (not isinstance(entry["provider"], str)
+                                            or not PI_PROVIDER_ID.fullmatch(entry["provider"])):
+                    errors.append(f"{where}.provider: must be a Pi provider ID (lowercase letters, "
+                                  f"digits and '-', e.g. zai), got {entry['provider']!r}")
                 model = entry.get("model")
                 if "model" in entry and (
                         not isinstance(model, str) or not model or model.startswith("-")
@@ -4343,28 +4359,39 @@ def tier_overrides_errors(block):
     return tier_overrides_module().override_errors(
         block, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
 
+def model_selection_agents(table):
+    """The agents the installed table holds entries for, in table order."""
+    return [agent for agent in MODEL_SELECTION_AGENTS if agent in table["agents"]]
 def model_selection_entry(table, agent, tier, overrides=None):
     """One validated lookup as {agent, tier, model, effort}; `agy` is an alias
-    for `antigravity`, whose effort lives in the model name (effort None)."""
+    for `antigravity`, whose effort lives in the model name (effort None). A Pi
+    lookup adds its `provider`, and its effort is a thinking level."""
     agent = "antigravity" if agent == "agy" else agent
     if agent not in MODEL_SELECTION_AGENTS:
         raise RuntimeError(f"model-selection table has no entries for agent {agent!r}; "
                            f"choose one of {', '.join(MODEL_SELECTION_AGENTS)}")
     if tier not in MODEL_SELECTION_TIERS:
         raise RuntimeError(f"unknown tier {tier!r}; choose one of {', '.join(MODEL_SELECTION_TIERS)}")
+    if agent not in table["agents"]:
+        raise RuntimeError(f"the installed model-selection table {MODEL_SELECTION_PATH} has no {agent} "
+                           f"entries; merge them from the packaged templates/model-selection.json "
+                           "(`update` never overwrites the installed table)")
     entry = table["agents"][agent][tier]
     table_effort = entry.get("effort")
-    if agent not in ("claude", "codex"):
+    if agent not in tier_overrides_module().OVERRIDE_AGENTS:
         return {"agent": agent, "tier": tier, "model": entry["model"], "model_source": "table",
                 "table_model": None, "effort": table_effort, "effort_source": None,
                 "table_effort": table_effort}
     applied = tier_overrides_module().apply_override(
         entry, tier_overrides_module().override_for(overrides, tier, agent))
-    return {"agent": agent, "tier": tier, "model": applied["model"],
-            "model_source": applied["model_source"],
-            "table_model": applied["table_model"] if applied["model_source"] == "project" else None,
-            "effort": applied["effort"], "effort_source": applied["effort_source"],
-            "table_effort": applied["table_effort"]}
+    found = {"agent": agent, "tier": tier, "model": applied["model"],
+             "model_source": applied["model_source"],
+             "table_model": applied["table_model"] if applied["model_source"] == "project" else None,
+             "effort": applied["effort"], "effort_source": applied["effort_source"],
+             "table_effort": applied["table_effort"]}
+    if agent == "pi":
+        found["provider"] = entry["provider"]
+    return found
 def model_routes(agent, tier):
     """Routing entries that override `agent` at `tier` with their own `models`
     selection, for the `models` cross-reference. A missing or invalid routing file
@@ -4397,11 +4424,11 @@ def models_cmd(action, agent, tier, as_json, path=None):
         location = Path(path) if path else ROOT / MODEL_SELECTION_PATH
         print(f"model-selection table {location} is valid "
               f"(table_version {table['table_version']}, {len(MODEL_SELECTION_TIERS)} tiers x "
-              f"{len(MODEL_SELECTION_AGENTS)} agents, "
+              f"{len(model_selection_agents(table))} agents, "
               f"{tier_overrides_module().override_count(overrides)} tier override"
               f"{'s' if tier_overrides_module().override_count(overrides) != 1 else ''})")
         return
-    agents = [agent] if agent else list(MODEL_SELECTION_AGENTS)
+    agents = [agent] if agent else model_selection_agents(table)
     tiers = [tier] if tier else list(MODEL_SELECTION_TIERS)
     entries = [model_selection_entry(table, a, t, overrides) for t in tiers for a in agents]
     if agent and tier:
@@ -4426,7 +4453,8 @@ def models_cmd(action, agent, tier, as_json, path=None):
         model = e["model"]
         if e["model_source"] == "project":
             model += f" (project; table {e['table_model']})"
-        print(f"{e['tier']:<9} {e['agent']:<12} model={model}{effort}")
+        provider = f"provider={e['provider']} " if e.get("provider") else ""
+        print(f"{e['tier']:<9} {e['agent']:<12} {provider}model={model}{effort}")
     for route in (routes if agent and tier else ()):
         print(f"  route {route['role']}#{route['index']} overrides {agent} {tier}: "
               f"model={route['model'] or '(table)'} effort={route['effort'] or '(table)'} "
@@ -4651,7 +4679,7 @@ def agent_routing_diagnostics():
                                  "list; that tier skips the entry (model-not-allowed)")
     return checks, notes
 
-PACKAGED_MODEL_SELECTION_TABLE_VERSION = "2026-10-19"
+PACKAGED_MODEL_SELECTION_TABLE_VERSION = "2026-12-12"
 def codex_catalog_models():
     """Model slugs in the local Codex catalog (`<CODEX_HOME>/models_cache.json`).
     Returns `(slugs, None)`, or `(None, reason)` when the source is unavailable."""
@@ -4807,7 +4835,7 @@ def model_selection_notes():
                 "until it is fixed (run `scripts/nogg models check`)"] + notes
     if not override_errors:
         for tier in MODEL_SELECTION_TIERS:
-            for agent in ("claude", "codex"):
+            for agent in (a for a in tier_overrides_module().OVERRIDE_AGENTS if a in table["agents"]):
                 for key in ("model", "effort"):
                     value = overrides.get(tier, {}).get(agent, {}).get(key)
                     if value is not None and value == table["agents"][agent][tier].get(key):
@@ -6210,7 +6238,7 @@ def console_routing_data(api, records, signals):
         overrides = CFG.get("tier_overrides", {})
         if not tier_overrides_errors(overrides):
             entries = [model_selection_entry(table, agent, tier, overrides)
-                       for agent in MODEL_SELECTION_AGENTS for tier in MODEL_SELECTION_TIERS]
+                       for agent in model_selection_agents(table) for tier in MODEL_SELECTION_TIERS]
     except RuntimeError:
         entries = None
     try:

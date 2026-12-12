@@ -195,8 +195,8 @@ def routing_errors(data, *, validate_model, efforts_by_agent, tiers):
                         if efforts is not None:
                             if agent not in efforts_by_agent:
                                 errors.append(f"{a_where}.efforts: not allowed for {agent} "
-                                              "(rule: efforts is allowed only for claude "
-                                              "and codex)")
+                                              "(rule: efforts is allowed only for claude, "
+                                              "codex and pi)")
                             elif (not isinstance(efforts, list) or not efforts
                                   or any(e not in efforts_by_agent[agent] for e in efforts)):
                                 errors.append(f"{a_where}.efforts: must be a non-empty "
@@ -242,8 +242,8 @@ def routing_errors(data, *, validate_model, efforts_by_agent, tiers):
                         if s_effort is not None:
                             if agent not in efforts_by_agent:
                                 errors.append(f"{s_where}.effort: not allowed for {agent} "
-                                              "(rule: effort is allowed only for claude "
-                                              "and codex)")
+                                              "(rule: effort is allowed only for claude, "
+                                              "codex and pi)")
                             elif s_effort not in efforts_by_agent[agent]:
                                 errors.append(f"{s_where}.effort: {s_effort!r} is not one of "
                                               f"{', '.join(efforts_by_agent[agent])} "
@@ -314,7 +314,7 @@ SKIP_REASONS = ("operator-skip", "tier", "binary-missing", "authority",
                 "usage-unknown")
 EXIT_USAGE_WAIT = 75
 EXIT_REFUSED = 1
-EFFORT_AGENTS = ("claude", "codex")
+EFFORT_AGENTS = ("claude", "codex", "pi")
 
 
 class RoutingFatal(RuntimeError):
@@ -369,8 +369,8 @@ def resolve_selection(entry, tier, explicit, baseline):
     `tier_model_source`, `tier_effort`, `tier_effort_source`, all optional). The entry's `models`
     for the tier replace it with source `route`; an explicit launch value then
     wins for model and effort while the tier effort stays the entry's or the
-    baseline's. An agent without efforts, such as Pi, records the tier with a
-    null tier effort.
+    baseline's. An agent without efforts, such as Antigravity, records the tier with a
+    null tier effort; Pi's effort is its thinking level.
     """
     baseline = baseline or {}
     effort_agent = entry["agent"] in EFFORT_AGENTS

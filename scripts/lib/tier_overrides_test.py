@@ -11,7 +11,8 @@ import tier_overrides as ov  # noqa: E402
 
 TIERS = ("routine", "standard", "complex")
 EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"),
-           "codex": ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")}
+           "codex": ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
+           "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max")}
 
 
 def errors(block):
@@ -25,6 +26,13 @@ class ValidOverrides(unittest.TestCase):
                  "standard": {"claude": {"model": "claude-sonnet-5-5"}}}
         self.assertEqual(errors(block), [])
         self.assertEqual(ov.override_count(block), 3)
+
+    def test_a_pi_override_takes_a_thinking_level_and_a_model(self):
+        block = {"standard": {"pi": {"effort": "high"}},
+                 "complex": {"pi": {"model": "glm-5.3-highspeed", "effort": "off"}}}
+        self.assertEqual(errors(block), [])
+        self.assertEqual(ov.override_count(block), 2)
+        self.assertEqual(ov.override_for(block, "standard", "pi"), {"effort": "high"})
 
     def test_empty_block_means_no_overrides(self):
         self.assertEqual(errors({}), [])
@@ -40,7 +48,7 @@ class InvalidOverrides(unittest.TestCase):
         cases = (
             ({"urgent": {"claude": {"effort": "low"}}}, "unknown tier 'urgent'"),
             ({"complex": {"antigravity": {"model": "m"}}}, "tier_overrides.complex.antigravity"),
-            ({"complex": {"pi": {"model": "m"}}}, "unknown agent 'pi'"),
+            ({"complex": {"gptsh": {"model": "m"}}}, "unknown agent 'gptsh'; choose claude, codex or pi"),
             ({"complex": {"claude": {"profile": "x"}}}, "tier_overrides.complex.claude: unknown key 'profile'"),
             ({"complex": {"claude": {}}}, "tier_overrides.complex.claude: empty entry"),
             ({"complex": {"claude": {"model": "two words"}}}, "tier_overrides.complex.claude.model"),
@@ -61,6 +69,11 @@ class InvalidOverrides(unittest.TestCase):
         for block, key in cases:
             with self.subTest(key=key):
                 self.refused(block, key)
+
+    def test_an_invalid_pi_level_is_refused_naming_the_key_and_the_levels(self):
+        found = errors({"routine": {"pi": {"effort": "ultra"}}})
+        self.assertEqual(found, ["tier_overrides.routine.pi.effort: 'ultra' is not one of "
+                                 "off, minimal, low, medium, high, xhigh, max"])
 
     def test_block_must_be_an_object(self):
         self.assertEqual(errors([]), ["tier_overrides: must be an object"])
