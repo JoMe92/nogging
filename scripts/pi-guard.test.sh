@@ -194,20 +194,75 @@ const STANDALONE = {};
 
   // Near misses: words in an argument, a commit message or a search are not commands.
   for (const cmd of ["git commit -m 'git push later'", "grep -rn 'git push' docs", "echo gh pr create",
-    "git log --grep push", "git pushx", "bd dolt status", "bd show SPEC-x", "dolt sql -q 'select 1'",
+    "git log --grep push", "bd dolt status", "bd show SPEC-x", "dolt sql -q 'select 1'",
     "chmod 644 x", "chmod -r x", "git -c user.name=x commit -m msg", "git fetch origin", "ghost --help",
     "cat docs/gh.md", "./scripts/nogg session signal done 'branch x committed, not pushed'",
     // Git's global options are skipped exactly, so a later word is not taken for the subcommand.
     "git --no-pager log --grep push", "git -p grep -n push", "git --no-pager diff --stat push",
-    "git --no-pager log --format=%s -- config", "git push-to-checkout",
+    "git --no-pager log --format=%s -- config",
     // Quoted text and heredoc bodies are data, not commands.
     'git commit -m "fix(gh): x"', "bd update X --append-notes \"progress: done (git push left to operator)\"",
     "grep -E 'push|gh' file", "command -v gh", "timeout 300 grep -rn 'git push' docs", "rg 'gh pr' docs | head",
     "printf '%s\\n' 'git push' > notes.txt", "echo 'gh pr create' >> x.md", "sed -n 's/git push/x/p' f",
     "cat <<'EOF' > doc.md\nrun git push\ngh pr create later\nEOF", "awk '/gh/ {print}' f",
-    "./scripts/nogg run-quiet -- ./scripts/nogg test commit", "python3 -c 'print(1)'"]) {
+    "./scripts/nogg run-quiet -- ./scripts/nogg test commit",
+    // Expansions in arguments, not in a program's name, and a script or module run by name.
+    'timeout 300 grep -rn "$pattern" docs', 'bash -c "echo $x"', "ls *.ts", "git add *.ts", "rm -f *.log",
+    "[ -f x ] && git status", "find . -name '*.ts' -exec grep -l x {} \\;", 'for f in *.md; do wc -l "$f"; done',
+    'cd "$dir" && git status', "python3 scripts/check.py", "python3 -m pytest -q", "python3 --version",
+    "node --version", "awk '{print $1}' f", "awk -F, '/x/ {print $2}' f", "make test", "npm test",
+    "EDITOR=vim git commit", "git -c color.ui=never log", "git -c user.email=x@example.invalid commit -m m"]) {
     check(`restricted: allows ${JSON.stringify(cmd)}`, shellRefusal(cmd, RESTRICTED) === undefined);
   }
+
+  // The orchestrator review of PR #548, B1: each bypass is refused, with its name.
+  for (const [cmd, name] of [
+    ["echo push | xargs git", "git push"],                                     // (a) xargs supplies the subcommand
+    ["echo pr create | xargs gh", "gh"],
+    ["GH=gh; $GH pr create", "an expanded command name"],                      // (b) the program from a variable
+    ['"$GH" pr create', "an expanded command name"],
+    ["git {push,origin}", "git push"],                                         // (c) brace expansion
+    ["git pu{s,}h origin", "git push"],
+    ["/usr/bin/gi? push", "an expanded command name"],                         // (d) a glob for the program
+    ["git pu* origin", "git push"],
+    ["/usr/lib/git-core/git-push origin", "git push"],                         // (e) Git's exec-path program
+    ["git-subtree push --prefix x origin main", "git push"],
+    ["gh-pr create", "gh"],
+    ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.s GIT_CONFIG_VALUE_0=push git s", "GIT_CONFIG_* environment"], // (f)
+    ["GIT_CONFIG_PARAMETERS=\"'alias.s=push'\" git s", "GIT_CONFIG_* environment"],
+    ["export GIT_CONFIG_GLOBAL=/tmp/evil; git s", "GIT_CONFIG_* environment"],
+    ["env GIT_CONFIG_COUNT=1 git status", "GIT_CONFIG_* environment"],
+    ['bd sql "call dolt_""push()"', "dolt push"],                              // (g) quotes joined after lexing
+    ["dolt sql -q 'CALL dolt_'pull'()'", "dolt pull"],
+  ]) {
+    check(`B1: refuses ${JSON.stringify(cmd)} as ${name}`, matchesRestricted(cmd) === name || console.log("  got:", matchesRestricted(cmd)));
+  }
+  check("B1: an expanded command name names a literal program as the way forward",
+    shellRefusal("$GH pr create", RESTRICTED)?.includes("write the program's name literally"));
+
+  // An alias however defined (a config file, the environment) is not a local subcommand.
+  for (const cmd of ["git ship origin HEAD", "git pushx", "git push-to-checkout", "git lfs push origin", "git remote-ext x y"]) {
+    check(`restricted: refuses ${JSON.stringify(cmd)} as an unlisted Git subcommand`,
+      matchesRestricted(cmd) === "git outside its local subcommands");
+  }
+  // A setting or variable that names a command is refused or read as a command.
+  check("restricted: git -c core.pager naming a command is refused", matchesRestricted("git -c core.pager='gh pr create' log") === "git -c");
+  check("restricted: git -c core.sshCommand is refused", matchesRestricted("git -c core.sshCommand=x fetch") === "git -c");
+  check("restricted: GIT_SSH_COMMAND is read as a command", matchesRestricted("GIT_SSH_COMMAND='gh pr create' git fetch") === "gh");
+  check("restricted: an exported GIT_PAGER is read as a command", matchesRestricted("export GIT_PAGER='git push'; git log") === "git push");
+
+  // M1: inline interpreter code builds commands the guard cannot read.
+  for (const cmd of ["python3 -c 'print(1)'", "python3 -Ic 'import os'", "python3 - <<'PY'\nimport os\nPY",
+    "python3 <<<'import os'", "echo 'import os' | python3", "node -e 'require(1)'", "node --eval=x", "node -p 1",
+    "perl -ne 'print' f", "ruby -e 'x'", "php -r 'x'", "deno eval 'x'", "awk 'BEGIN{system(\"gh pr create\")}'",
+    "awk '{print | \"sh\"}' f", "awk -F : 'BEGIN { \"gh\" | getline }'", "make --eval='x:;gh pr create' x",
+    "make -f - x <<'EOF'\nx:\n\tgh pr create\nEOF", "busybox awk 'BEGIN{system(\"x\")}'"]) {
+    check(`M1: refuses ${JSON.stringify(cmd)} as inline interpreter code`, matchesRestricted(cmd) === "inline interpreter code");
+  }
+  check("M1: npm exec runs a package like npx", matchesRestricted("npm exec gh pr create") === "gh");
+  check("M1: the refusal names a script file the diff shows",
+    shellRefusal("python3 -c 'print(1)'", RESTRICTED)?.includes("script file in your worktree"));
+  check("M1: a trusted session keeps inline code", shellRefusal("python3 -c 'print(1)'", TRUSTED) === undefined);
 
   check("A trusted Pi Lead still pushes", shellRefusal("git push origin HEAD", TRUSTED) === undefined);
   check("A trusted Pi Lead still opens a pull request", shellRefusal("gh pr create --fill", TRUSTED) === undefined);
@@ -222,6 +277,19 @@ const STANDALONE = {};
   // Read-only allows read, grep, find and ls only; MCP tools are off when restricted or read-only.
   const READ_ONLY = { ...TRUSTED, NOGG_SESSION_READ_ONLY: "1" };
   check("read-only refuses a tool an extension registered", toolRefusal("herdr_report", READ_ONLY)?.includes("read, grep, find and ls"));
+  // M2: a restricted session runs only Pi's built-in tools.
+  check("M2: restricted refuses a tool an extension registered", toolRefusal("herdr_report", RESTRICTED)?.includes("built-in tools"));
+  check("M2: a missing authority refuses it too", typeof toolRefusal("run_command", UNSET) === "string");
+  check("M2: trusted keeps an extension's tool", toolRefusal("herdr_report", TRUSTED) === undefined);
+  check("M2: standalone keeps an extension's tool", toolRefusal("herdr_report", STANDALONE) === undefined);
+  check("M2: restricted refuses a tool that only differs in case from a built-in", typeof toolRefusal("Bash", RESTRICTED) === "string");
+  for (const tool of ["read", "bash", "edit", "write", "grep", "find", "ls"]) {
+    check(`M2: restricted keeps the built-in ${tool}`, toolRefusal(tool, RESTRICTED) === undefined);
+  }
+  // L2: MCP tool names match whatever their case.
+  for (const tool of ["MCP__github__create_pr", "Mcp__x__y", "READ_MCP_RESOURCE"]) {
+    check(`L2: restricted refuses ${tool} as an MCP tool`, toolRefusal(tool, RESTRICTED)?.includes("refuses MCP tools"));
+  }
   for (const tool of ["bash", "write", "edit"]) {
     check(`read-only blocks ${tool}`, toolRefusal(tool, READ_ONLY)?.includes("read, grep, find and ls"));
     check(`a writable session keeps ${tool}`, toolRefusal(tool, RESTRICTED) === undefined);
@@ -253,6 +321,9 @@ const STANDALONE = {};
     delete process.env.NOGG_SESSION_READ_ONLY;
     check("handler: a trusted session's git push runs",
       (await handler({ toolName: "bash", input: { command: "git push origin HEAD" } }, ctx)) === undefined);
+    // L3: a call the guard cannot judge is blocked, never let through.
+    const broken = await handler({ toolName: "bash", input: null }, ctx);
+    check("L3: a guard error blocks the call", broken?.block === true && broken.reason.includes("failed closed"));
   } finally {
     for (const key of ["NOGG_SESSION_NAME", "NOGG_SESSION_AUTHORITY", "NOGG_SESSION_READ_ONLY"]) {
       if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];

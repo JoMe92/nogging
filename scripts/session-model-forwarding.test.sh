@@ -47,6 +47,9 @@ if args[:1] == ["new-session"]:
     open(live_file(), "w").close()
     with open(os.environ["TMUX_ARGV"], "w") as f:
         json.dump(args[args.index("--") + 1:], f)
+    head = args[:args.index("--")]
+    with open(os.environ["TMUX_ARGV"] + ".env", "w") as f:
+        json.dump(dict(head[i + 1].split("=", 1) for i, a in enumerate(head) if a == "-e"), f)
 STUB
 # Each runtime stub records its exact argv and touches nothing else.
 for rt in claude codex pi; do
@@ -55,7 +58,8 @@ for rt in claude codex pi; do
 import json, os, sys
 with open(os.environ["RUNTIME_ARGV"], "w") as f:
     json.dump({"bin": os.path.basename(sys.argv[0]), "argv": sys.argv[1:],
-               "env": {k: os.environ.get(k) for k in ("NOGG_SESSION_AUTHORITY", "NOGG_SESSION_READ_ONLY")}}, f)
+               "env": {k: os.environ.get(k) for k in ("NOGG_SESSION_AUTHORITY", "NOGG_SESSION_READ_ONLY")},
+               "fenced": os.environ.get("NOGG_OPENSPEC_FENCED")}, f)
 STUB
 done
 chmod +x "$work/bin/"*
@@ -230,6 +234,29 @@ assert snap["sha256"]["nogging-guard.ts"] == digest(guard) != digest(edited)
 assert set(snap["sha256"]) == {"nogging-guard.ts", "nogging-lifecycle.ts"}
 assert stat.S_IMODE(os.stat(guard).st_mode) == 0o400, oct(os.stat(guard).st_mode)
 assert stat.S_IMODE(os.stat(snap["path"]).st_mode) == 0o700
+PY2
+}
+
+# A Pi Lead enters the OpenSpec mount boundary before Pi starts: the launch asks
+# for the fence, and the wrapper hands itself to openspec-sandbox (stubbed here:
+# the real helper needs mount namespaces) before it dispatches Pi.
+pi_launch restricted && {
+  cat >"$root/scripts/openspec-sandbox" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >"$SANDBOX_CALLED"
+export NOGG_OPENSPEC_FENCED=1
+exec "$@"
+STUB
+  chmod +x "$root/scripts/openspec-sandbox"
+  rm -f "$RUNTIME_ARGV" "$work/sandbox-called"
+  mapfile -d '' inner <"$work/inner"
+  NOGG_OPENSPEC_FENCE=1 SANDBOX_CALLED="$work/sandbox-called" "${inner[@]}" >/dev/null 2>"$work/err"
+  python3 - "$TMUX_ARGV.env" "$RUNTIME_ARGV" "$work/sandbox-called" <<'PY2' && ok "openspec-sandbox wraps a Pi launch: the fence is asked for and entered before Pi runs" || { bad "Pi launch fence"; cat "$work/err"; }
+import json, sys
+session_env, run = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+assert session_env.get("NOGG_OPENSPEC_FENCE") == "1", session_env
+assert open(sys.argv[3]).read().strip().endswith("scripts/session-launch")
+assert run["bin"] == "pi" and run["fenced"] == "1", run
 PY2
 }
 

@@ -67,7 +67,7 @@ denies and in the launch flags:
 
 | Level | Selected by | Guard denies | Launch flags | MCP | Network / filesystem sandbox | Launch prompt |
 | --- | --- | --- | --- | --- | --- | --- |
-| **restricted** | default | the floor, the OpenSpec boundary, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`) and MCP tools | `--no-extensions`, `--no-mcp` | off | **none** | default (no autonomous claim) |
+| **restricted** | default | the floor, the OpenSpec boundary, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`), inline interpreter code, Git outside its local subcommands, and every tool but Pi's built-ins (MCP tools included) | `--no-extensions`, `--no-mcp` | off | **none** | default (no autonomous claim) |
 | **trusted** | `--full-access` | the floor and the OpenSpec boundary | `--no-extensions`, `--extension builtin:mcp` | the operator's servers | **none** | autonomous |
 | **read-only** (either level) | `--read-only` | every tool but `read`, `grep`, `find` and `ls` | `--tools read,grep,find,ls`, `--no-mcp` | off | **none** | as selected |
 | **restricted loop run** | a scheduled loop with authority `restricted` | as read-only | as read-only | off | **none** | loop |
@@ -238,10 +238,15 @@ uses since Pi has no execpolicy-style file. `nogging-guard.ts`:
 
 Under `restricted` authority, or in a supervised session without an authority
 value, it also denies the Bash denies of `restricted.json`, the other spellings
-of the same acts (`git send-pack`, `git subtree push`, a `git -c alias.*`,
-`nogg pr open`, Dolt's `dolt_push` procedures) and MCP tools; with
-`NOGG_SESSION_READ_ONLY=1` it allows only the `read`, `grep`, `find` and `ls`
-tools. It reads the shell text the way a shell would, keeping quoted text and
+of the same acts (`git send-pack`, `git subtree push`, `git-push` by path,
+`nogg pr open`, Dolt's `dolt_push` procedures), inline interpreter code
+(`python3 -c`, `node -e`, a program read from stdin, awk's `system()`,
+`make --eval`), a program name it cannot read (`$GH`, a glob or brace
+expansion), and any tool but Pi's built-ins, MCP tools included. Git runs only
+its local subcommands, and `git -c` only identity and output settings, so an
+alias or a configured command defined on the command line, in `GIT_CONFIG_*` or
+in a configuration file is refused. With `NOGG_SESSION_READ_ONLY=1` it allows
+only the `read`, `grep`, `find` and `ls` tools. It reads the shell text the way a shell would, keeping quoted text and
 heredoc bodies as data: a command is matched after `;`, `&&`, `||`, `|`, `&`,
 inside `$( )`, backquotes and `<( )`, behind redirections, after `env`,
 `command`, `timeout`, `coproc`, `nogg run-quiet --` and similar wrappers, Git's
@@ -249,8 +254,10 @@ global options and `find -exec`, and in the text a shell runs (`sh -c`, a
 here-string, a heredoc or a pipe into `bash`). `nogg run-quiet` applies the same
 denies itself for a restricted Pi record. Each refusal names the allowed way
 forward; `git push` and `gh` name committing locally and signalling done with an
-unpushed branch. A command hidden from the text — in a script file, a Makefile
-target or a program's own code — is not seen.
+unpushed branch. A command hidden from the text is not seen: a script or module
+the agent writes and runs by name (`python3 x.py`, `bash x.sh`), a Makefile
+target or an npm script, a Git hook, or a program's own code. Those files are
+in the worktree, so they show in the diff the Lead hands over.
 
 It is active at **both** authority levels, always — nothing this bridge
 passes to `pi` suppresses or bypasses it, and `trusted` changes only the

@@ -114,6 +114,11 @@ const COMMIT_LOCALLY =
 const BEADS_LOCALLY =
 	"keep Beads changes local (`bd update`, `bd close` reach the local server); a trusted session or the operator syncs the remote";
 
+const GIT_BY_NAME =
+	"run a local Git subcommand by its own name (status, diff, log, add, commit, ...); an alias, an extension or configuration passed on the command line or in GIT_CONFIG_* could name any command";
+const INLINE_ADVICE =
+	"use the shell tools directly, or a script file in your worktree that the diff shows; inline interpreter code (-c, -e, stdin, awk system()) is refused under restricted authority because the guard cannot read the commands it builds";
+
 // The Bash denies of .nogging/launch-profiles/restricted.json, one rule per
 // entry, plus other spellings of the same acts (a push without `git push`, a
 // pull request through `nogg pr open`). scripts/floor-parity.test.sh reads
@@ -124,7 +129,9 @@ const RESTRICTED_RULES: Rule[] = [
 	{ name: "git push", words: ["git", "push"], advice: COMMIT_LOCALLY },
 	{ name: "git push", words: ["git", "send-pack"], advice: COMMIT_LOCALLY },
 	{ name: "git push", words: ["git", "subtree", "push"], advice: COMMIT_LOCALLY },
-	{ name: "git -c alias", words: ["git"], test: (words, at) => gitCommandLineAlias(words, at), advice: "run the Git subcommand by its own name; a command-line alias or --config-env could name any command" },
+	{ name: "git push", words: ["git", "http-push"], advice: COMMIT_LOCALLY },
+	{ name: "git -c alias", words: ["git"], test: (words, at) => gitCommandLineAlias(words, at), advice: GIT_BY_NAME },
+	{ name: "git -c", words: ["git"], test: (words, at) => gitUnsafeSetting(words, at), advice: "pass only identity or output settings with `git -c` (user.name, color.*, ...); a setting that names a command is refused under restricted authority" },
 	{ name: "git remote", words: ["git", "remote"], advice: "work with the remotes as configured; if the task needs a remote change, signal blocked naming it" },
 	{ name: "git config", words: ["git", "config"], advice: "pass a one-off value with `git -c <key>=<value> <command>`; a configuration change is operator work" },
 	{ name: "bd sync", words: ["bd", "sync"], advice: BEADS_LOCALLY },
@@ -141,22 +148,57 @@ const RESTRICTED_RULES: Rule[] = [
 	{ name: "chown", words: ["chown"], advice: FLOOR_ADVICE_DEFAULT },
 	{ name: "curl", words: ["curl"], advice: FLOOR_ADVICE.curl },
 	{ name: "wget", words: ["wget"], advice: FLOOR_ADVICE.wget },
+	// Checked after the named rules, so a known act keeps its own refusal.
+	{ name: "git outside its local subcommands", words: ["git"], test: (words, at) => gitUnlistedSubcommand(words, at), advice: GIT_BY_NAME },
+	{ name: "inline interpreter code", words: [], test: (words, at) => inlineCode(words, at), advice: INLINE_ADVICE },
 ];
+// What a refusal of a command the guard cannot read says.
+const SPECIAL_ADVICE: Record<string, string> = {
+	"an expanded command name": "write the program's name literally (`git`, `./scripts/nogg`) so the guard can read it",
+	"GIT_CONFIG_* environment": GIT_BY_NAME,
+};
 
 // Words that run the command after them: a match is searched at every later
 // position, because their own option values cannot be told from a program.
 const WRAPPERS = new Set(["env", "command", "builtin", "exec", "nohup", "time", "nice", "ionice", "timeout",
 	"stdbuf", "xargs", "setsid", "flock", "watch", "doas", "sudo", "eval", "then", "do", "else", "elif", "if",
 	"while", "until", "!", "{", "coproc", "script", "unbuffer", "strace", "ltrace", "parallel", "npx", "uvx",
-	"bunx", "pnpm", "yarn", "busybox", "chrt", "taskset", "unshare", "nsenter", "systemd-run", "ssh", "chroot",
+	"bunx", "npm", "pnpm", "yarn", "busybox", "chrt", "taskset", "unshare", "nsenter", "systemd-run", "ssh", "chroot",
 	"valgrind", "source", ".", "sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 // Wrappers that take the command as one string (`script -c 'git push'`, `watch 'gh pr list'`, `env -S`).
 const STRING_RUNNERS = new Set(["script", "watch", "flock", "parallel", "su", "runuser", "ssh", "env"]);
 // Programs that run what they read: a shell, `source` and `.`.
 const CODE_READERS = new Set([...SHELLS, "source", "."]);
-// Interpreters whose inline code may start a command from a string literal.
-const INTERPRETERS = /^(python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun|lua)$/;
+// Interpreters and the options that hand them inline code.
+const INLINE_FLAGS: Array<[RegExp, RegExp]> = [
+	[/^(python|pypy)[0-9.]*$/, /^-[A-Za-z]*c[A-Za-z]*$/],
+	[/^(node|nodejs|bun)$/, /^(-[A-Za-z]*[ep][A-Za-z]*|--(eval|print)(=.*)?)$/],
+	[/^(perl|ruby)[0-9.]*$/, /^-[A-Za-z]*[eE][A-Za-z]*$/],
+	[/^php[0-9.]*$/, /^-[A-Za-z]*r[A-Za-z]*$/],
+	[/^(lua|luajit)[0-9.]*$/, /^-e$/],
+	[/^(osascript|tclsh|Rscript)$/, /^-e$/],
+	[/^make$/, /^(-E|--eval(=.*)?)$/],
+];
+// Interpreters that read a program from their input when given no script.
+const STDIN_READERS = /^((python|pypy)[0-9.]*|node|nodejs|bun|deno|(perl|ruby|php|lua)[0-9.]*)$/;
+const AWKS = /^(awk|gawk|mawk|nawk)$/;
+// Variables whose value is a command a program runs (`GIT_SSH_COMMAND='gh ...' git fetch`).
+const COMMAND_VARIABLES = /^(GIT_SSH|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_PROXY_COMMAND|SSH_ASKPASS|PAGER|MANPAGER|EDITOR|VISUAL|BROWSER|LESSOPEN|PROMPT_COMMAND)=/;
+// Builtins whose arguments are assignments (`export GIT_CONFIG_COUNT=1`).
+const DECLARERS = new Set(["export", "declare", "typeset", "readonly", "local", "env"]);
+// Git's local subcommands a restricted session runs; anything else (an alias,
+// an extension on PATH, a remote helper) could name any command.
+const GIT_LOCAL = new Set(("add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore "
+	+ "check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph "
+	+ "commit-tree count-objects describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref "
+	+ "format-patch fsck gc grep hash-object help init interpret-trailers log ls-files ls-remote ls-tree maintenance "
+	+ "merge merge-base merge-file merge-tree mktag mktree mv name-rev notes pack-objects pack-refs patch-id prune pull "
+	+ "range-diff read-tree rebase reflog replace rerere reset restore rev-list rev-parse revert rm shortlog show "
+	+ "show-branch show-ref sparse-checkout stage stash status stripspace submodule switch symbolic-ref tag "
+	+ "update-index update-ref var verify-commit verify-tag version whatchanged worktree write-tree").split(" "));
+// Marks a word whose unquoted glob or brace expansion the guard cannot read.
+const EXPANDS = "\u0001";
 // `find ... -exec <command>`, `function f { ...`: a command position anywhere in the words.
 const EXEC_OPTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "{"]);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -204,6 +246,17 @@ function substitutionsIn(text: string): string[] {
 
 type Command = { words: string[]; feeds: string[] };
 
+// The text of bash's `$'...'` quoting with its escapes decoded.
+function ansiC(body: string): string {
+	const simple: Record<string, string> = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
+	return body.replace(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)/g, (all, esc: string) => {
+		if (/^[xuU]/.test(esc)) return String.fromCodePoint(parseInt(esc.slice(1), 16));
+		if (/^[0-7]/.test(esc)) return String.fromCharCode(parseInt(esc, 8));
+		if (esc[0] === "c" && esc.length === 2) return String.fromCharCode(esc.charCodeAt(1) & 31);
+		return simple[esc] ?? all;
+	});
+}
+
 // Split shell text into simple commands of literal words. Quoted text stays one
 // word; `$( )`, backquotes and process substitutions are parsed as commands of
 // their own; redirections are dropped, while a here-string or heredoc body is
@@ -212,17 +265,19 @@ type Command = { words: string[]; feeds: string[] };
 function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 	const commands: Command[] = [];
 	let cmd: Command = { words: [], feeds: [] };
-	let word = "", inWord = false, quoted = false;
+	let word = "", inWord = false, quoted = false, bare = "";
 	let target: "" | "drop" | "herestring" | "heredoc" = "", strip = false;
 	const heredocs: Array<{ delim: string; quoted: boolean; strip: boolean; cmd: Command }> = [];
 	const endWord = () => {
+		// `{a,b}`, `{1..3}`, `*`, `?` or `[...]` outside quotes: bash expands the word.
+		if (inWord && /\{[^{}]*(,|\.\.)[^{}]*\}|[*?]|\[[^\]]+\]/.test(bare) && !ASSIGNMENT.test(word)) word = EXPANDS + word;
 		if (inWord) {
 			if (target === "herestring") cmd.feeds.push(word);
 			else if (target === "heredoc") heredocs.push({ delim: word, quoted, strip, cmd });
 			else if (target !== "drop") cmd.words.push(word);
 			target = "";
 		}
-		word = ""; inWord = false; quoted = false;
+		word = ""; inWord = false; quoted = false; bare = "";
 	};
 	const endCommand = () => {
 		endWord();
@@ -239,7 +294,7 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 			const start = c === "$" ? i + 2 : i + 1;
 			const end = text.indexOf("'", start);
 			const body = text.slice(start, end < 0 ? text.length : end);
-			word += c === "$" && body.includes("\\") ? "$'...'" : body;
+			word += c === "$" ? ansiC(body) : body;
 			inWord = quoted = true;
 			i = end < 0 ? text.length : end + 1;
 		} else if (c === '"') {
@@ -297,6 +352,7 @@ function lexCommands(text: string, nested: (inner: string) => void): Command[] {
 			i++;
 		} else {
 			word += c;
+			bare += c;
 			inWord = true;
 			i++;
 		}
@@ -327,10 +383,14 @@ function commandPositions(words: string[]): number[] {
 
 /** The words of each simple command in `command`, including those of the text a
  * shell (`-c`, a here-string, a heredoc, a pipe into it) or `eval` runs. */
-export function shellCommands(command: string, depth = 0): string[][] {
-	const out: string[][] = [];
+export function shellCommands(command: string): string[][] {
+	return shellCommandsWithFeeds(command).map((c) => c.words);
+}
+
+function shellCommandsWithFeeds(command: string, depth = 0): Command[] {
+	const out: Command[] = [];
 	if (typeof command !== "string" || depth > MAX_DEPTH) return out;
-	const nested = (inner: string) => out.push(...shellCommands(inner, depth + 1));
+	const nested = (inner: string) => out.push(...shellCommandsWithFeeds(inner, depth + 1));
 	// Text whose output or words may run as code: the text itself, and each of
 	// its commands' arguments read as a command (`echo git push | bash`).
 	const code = (inner: string) => {
@@ -340,7 +400,8 @@ export function shellCommands(command: string, depth = 0): string[][] {
 	const commands = lexCommands(command, nested);
 	let stdinShell = false;
 	for (const { words, feeds } of commands) {
-		out.push(words);
+		out.push({ words, feeds });
+		for (const w of words) if (COMMAND_VARIABLES.test(w)) nested(w.slice(w.indexOf("=") + 1));
 		let stringRunner = false;
 		for (const at of commandPositions(words)) {
 			const name = program(words[at]);
@@ -348,10 +409,6 @@ export function shellCommands(command: string, depth = 0): string[][] {
 			if (STRING_RUNNERS.has(name)) stringRunner = true;
 			if (name === "eval") nested(words.slice(at + 1).join(" "));
 			if (name === "alias") for (const w of words.slice(at + 1)) nested(w.slice(w.indexOf("=") + 1));
-			// Inline interpreter code: each string literal may be a command line.
-			if (INTERPRETERS.test(name)) {
-				for (const w of words.slice(at + 1)) for (const m of w.matchAll(/(["'`])((?:\\.|(?!\1).)*)\1/g)) nested(m[2]);
-			}
 			if (!CODE_READERS.has(name)) continue;
 			feeds.forEach(code);
 			if (!SHELLS.has(name)) continue;
@@ -392,23 +449,119 @@ function subcommandCandidates(words: string[], from: number, name: string): numb
 	return out;
 }
 
+// The `-c <key>=<value>` settings before Git's subcommand, and whether a
+// `--config-env` (a setting from the environment) is among them.
+function gitSettings(words: string[], at: number): { keys: string[]; fromEnv: boolean } {
+	const keys: string[] = [];
+	let fromEnv = false;
+	for (let i = at + 1; i < words.length && words[i].startsWith("-"); i += GIT_VALUE_OPTIONS.has(words[i]) ? 2 : 1) {
+		if (words[i].startsWith("--config-env")) fromEnv = true;
+		else if (words[i] === "-c") keys.push(words[i + 1] ?? "");
+		else if (words[i].startsWith("-c")) keys.push(words[i].slice(2));
+	}
+	return { keys, fromEnv };
+}
+
 // `git -c alias.<x>=...` or `--config-env`, before the subcommand.
 function gitCommandLineAlias(words: string[], at: number): boolean {
-	for (let i = at + 1; i < words.length && words[i].startsWith("-"); i += GIT_VALUE_OPTIONS.has(words[i]) ? 2 : 1) {
-		if (/^-calias\./i.test(words[i]) || words[i].startsWith("--config-env")) return true;
-		if (words[i] === "-c" && /^alias\./i.test(words[i + 1] ?? "")) return true;
+	const { keys, fromEnv } = gitSettings(words, at);
+	return fromEnv || keys.some((k) => /^alias\./i.test(k));
+}
+
+// Settings that only shape output or identity; any other key may name a
+// command Git runs (core.pager, core.sshCommand, diff.external, ...).
+const GIT_SAFE_SETTING = /^(user\.(name|email)|color\.[a-z0-9.]+|core\.(quotepath|autocrlf|safecrlf|filemode|ignorecase|abbrev)|advice\.[a-z0-9]+|init\.defaultbranch|log\.[a-z0-9]+|(commit|tag)\.gpgsign|push\.[a-z0-9]+|pull\.(rebase|ff)|merge\.(ff|conflictstyle)|rebase\.(autosquash|autostash)|safe\.directory|status\.[a-z0-9]+|diff\.(noprefix|renames|algorithm|colormoved)|grep\.[a-z0-9]+|blame\.[a-z0-9]+|i18n\.[a-z0-9]+|gc\.auto|fetch\.prune)=/i;
+function gitUnsafeSetting(words: string[], at: number): boolean {
+	return gitSettings(words, at).keys.some((k) => !GIT_SAFE_SETTING.test(k));
+}
+
+// A word holding an expansion (`$g`, `$(echo push)`, `gi?`, `{push,x}`) cannot be
+// read here, so it may stand for any program or subcommand.
+function unreadable(word: string): boolean {
+	return word.includes("$") || word.includes(EXPANDS);
+}
+
+// A word that is wholly an expansion where a program name belongs (`$GH`, `"$x"`, `/usr/bin/gi?`).
+function expandedName(word: string): boolean {
+	return /^[$\u0001]/.test(word) || program(word).includes(EXPANDS);
+}
+
+// `git-push` (from Git's exec path) runs as `git push`; `gh-<x>` is a gh extension.
+function normalised(words: string[], at: number): string[] {
+	const name = program(words[at]);
+	const dashed = /^git-(.+)$/.exec(name);
+	if (dashed) return [...words.slice(0, at), "git", dashed[1], ...words.slice(at + 1)];
+	if (/^gh-./.test(name)) return [...words.slice(0, at), "gh", ...words.slice(at + 1)];
+	return words;
+}
+
+// The first word after a wrapper that is not an option, a number or an
+// assignment: where an expanded program name would run.
+function namePositions(words: string[]): number[] {
+	let i = 0;
+	while (i < words.length && ASSIGNMENT.test(words[i])) i++;
+	const out: number[] = [];
+	while (i < words.length) {
+		out.push(i);
+		const name = program(words[i]);
+		if (name === "nogg" && words[i + 1] === "run-quiet") {
+			const dash = words.indexOf("--", i + 2);
+			if (dash < 0) break;
+			i = dash + 1;
+			continue;
+		}
+		if (!(WRAPPERS.has(name) || EXEC_OPTIONS.has(words[i]))) {
+			const exec = words.findIndex((w, j) => j > i && EXEC_OPTIONS.has(w));
+			if (exec < 0) break;
+			i = exec;
+			continue;
+		}
+		i++;
+		while (i < words.length && (words[i].startsWith("-") || /^\d+[a-z]?$/.test(words[i]) || ASSIGNMENT.test(words[i]))) i++;
+	}
+	return out;
+}
+
+// A local Git subcommand this session may run: anything else could be an alias.
+function gitUnlistedSubcommand(words: string[], at: number): boolean {
+	const index = subcommandCandidates(words, at + 1, "git")[0];
+	return index !== undefined && !unreadable(words[index]) && !GIT_LOCAL.has(words[index]);
+}
+
+// Inline code handed to an interpreter, a program it reads from its input, or
+// an awk program that runs commands.
+function inlineCode(words: string[], at: number, feeds: string[] = []): boolean {
+	const name = program(words[at]);
+	const args = words.slice(at + 1);
+	for (const [program_, flag] of INLINE_FLAGS) if (program_.test(name) && args.some((w) => flag.test(w))) return true;
+	if (name === "deno" && args[0] === "eval") return true;
+	// No script argument: the program comes from the input (`python3 - <<EOF`, `... | node`).
+	if (STDIN_READERS.test(name) && !args.some((w) => /^(-V|--version|-h|--help)$/.test(w))
+		&& (args.includes("-") || !args.some((w) => !w.startsWith("-")))) return true;
+	if (name === "make" && args.some((w, j) => /^-f$|^--file$/.test(args[j - 1] ?? "") && /^(-|\/dev\/stdin)$/.test(w))) return true;
+	// awk runs commands through system(), `print | "cmd"` and `"cmd" | getline`.
+	if (AWKS.test(name)) return args.some((w) => /system\s*\(|\||getline/.test(w));
+	return false;
+}
+
+// `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x ...`, `export GIT_CONFIG_PARAMETERS=...`.
+function gitConfigEnvironment(words: string[]): boolean {
+	const isConfig = (w: string) => /^GIT_CONFIG(_[A-Za-z0-9_]*)?(=|$)/.test(w);
+	let i = 0;
+	for (; i < words.length && ASSIGNMENT.test(words[i]); i++) if (isConfig(words[i])) return true;
+	for (const at of commandPositions(words)) {
+		if (isConfig(words[at])) return true;
+		if (DECLARERS.has(program(words[at])) && words.slice(at + 1).some(isConfig)) return true;
 	}
 	return false;
 }
 
-// A word holding an expansion (`$g`, `$(echo push)`) cannot be read here, so it
-// may stand for any program or subcommand.
-function unreadable(word: string): boolean {
-	return word.includes("$");
-}
-
 function ruleMatches(words: string[], at: number, rule: Rule): boolean {
 	const name = program(words[at]);
+	if (rule.words.length === 0) return rule.test!(words, at);
+	// An unreadable word where a program may stand (after a wrapper, every word
+	// may) meets a rule only through its literal subcommand words; an expanded
+	// name at a real name position is refused on its own (namePositions).
 	if (name !== rule.words[0] && !(unreadable(words[at]) && rule.words.length > 1 && !rule.test)) return false;
 	if (rule.test) return rule.test(words, at);
 	if (rule.flag && !words.slice(at + 1).some((w) => rule.flag!.test(w))) return false;
@@ -419,14 +572,29 @@ function ruleMatches(words: string[], at: number, rule: Rule): boolean {
 }
 
 /** The restricted.json Bash deny a command meets at a command position, else undefined. */
+// Dolt's SQL procedures sync a remote too (`bd sql "call dolt_push(...)"`).
+function doltProcedure(text: string): string | undefined {
+	const sql = /\bdolt_(push|pull|clone|remote)\s*\(/i.exec(text);
+	return sql ? { push: "dolt push", pull: "dolt pull", clone: "bd dolt clone", remote: "dolt remote" }[sql[1].toLowerCase()] : undefined;
+}
+
 export function matchesRestricted(command: string): string | undefined {
 	if (typeof command !== "string") return undefined;
-	// Dolt's SQL procedures sync a remote too (`bd sql "call dolt_push(...)"`).
-	const sql = /\bdolt_(push|pull|clone|remote)\s*\(/i.exec(command);
-	if (sql) return { push: "dolt push", pull: "dolt pull", clone: "bd dolt clone", remote: "dolt remote" }[sql[1].toLowerCase()];
-	for (const words of shellCommands(command)) {
-		for (const at of commandPositions(words)) {
-			const rule = RESTRICTED_RULES.find((r) => ruleMatches(words, at, r));
+	const raw = doltProcedure(command);
+	if (raw) return raw;
+	for (const { words: lexed, feeds } of shellCommandsWithFeeds(command)) {
+		// `bd sql "call dolt_""push()"`: the quotes join only after lexing.
+		const sql = doltProcedure([...lexed, ...feeds].join(" "));
+		if (sql) return sql;
+		if (gitConfigEnvironment(lexed)) return "GIT_CONFIG_* environment";
+		const positions = commandPositions(lexed);
+		// `echo push | xargs git`: xargs appends words the guard cannot read.
+		const words = positions.some((at) => /^(xargs|parallel)$/.test(program(lexed[at]))) ? [...lexed, "$stdin"] : lexed;
+		for (const at of namePositions(lexed)) if (expandedName(lexed[at])) return "an expanded command name";
+		for (const at of positions) {
+			if (inlineCode(words, at, feeds)) return "inline interpreter code";
+			const normal = normalised(words, at);
+			const rule = RESTRICTED_RULES.find((r) => ruleMatches(normal, at, r));
 			if (rule) return rule.name;
 		}
 	}
@@ -434,7 +602,7 @@ export function matchesRestricted(command: string): string | undefined {
 }
 
 export function restrictedRefusal(hit: string): string {
-	const advice = RESTRICTED_RULES.find((r) => r.name === hit)?.advice ?? FLOOR_ADVICE_DEFAULT;
+	const advice = RESTRICTED_RULES.find((r) => r.name === hit)?.advice ?? SPECIAL_ADVICE[hit] ?? FLOOR_ADVICE_DEFAULT;
 	return `Nogging restricted authority refuses "${hit}"; allowed instead: ${advice}`;
 }
 
@@ -449,8 +617,10 @@ export function shellRefusal(command: string, env: Env = process.env): string | 
 
 const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
 
-/** A tool this session may not call at all: bash, write and edit when read-only; MCP tools when restricted or read-only. */
+/** A tool this session may not call at all: all but read, grep, find and ls when
+ * read-only; MCP tools and any tool that is not one of Pi's built-ins when restricted. */
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const BUILTIN_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", "ls"]);
 
 export function toolRefusal(toolName: string, env: Env = process.env): string | undefined {
 	const readOnly = readOnlySession(env);
@@ -458,9 +628,14 @@ export function toolRefusal(toolName: string, env: Env = process.env): string | 
 	if (readOnly && !READ_ONLY_TOOLS.has(toolName)) {
 		return `Nogging read-only session refuses the ${toolName} tool; allowed instead: read, grep, find and ls, and report what you found in your reply`;
 	}
-	if ((readOnly || sessionAuthority(env) === "restricted")
-		&& (toolName.startsWith("mcp__") || MCP_RESOURCE_TOOLS.has(toolName))) {
+	const restricted = readOnly || sessionAuthority(env) === "restricted";
+	const name = String(toolName).toLowerCase();
+	if (restricted && (name.startsWith("mcp__") || MCP_RESOURCE_TOOLS.has(name))) {
 		return "Nogging restricted authority refuses MCP tools; allowed instead: the built-in tools, or ask the operator for a trusted session";
+	}
+	// An allowlist: a tool an extension registers may run commands the guard never sees.
+	if (restricted && !BUILTIN_TOOLS.has(toolName)) {
+		return `Nogging restricted authority refuses the ${toolName} tool; allowed instead: Pi's built-in tools (read, bash, edit, write, grep, find, ls), or ask the operator for a trusted session`;
 	}
 	return undefined;
 }
@@ -600,43 +775,53 @@ export function touchesConsoleState(toolName: string, input: Record<string, unkn
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
-		if (touchesConsoleState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
-			if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Console state", "warning");
-			return { block: true, reason: CONSOLE_STATE_REASON };
+		try {
+			return await decide(event, ctx);
+		} catch (error) {
+			// A guard that cannot decide refuses: it never lets a call through by failing.
+			return { block: true, reason: `Nogging guard failed closed (${error instanceof Error ? error.message : String(error)}); allowed instead: retry the call, or signal blocked naming this error` };
 		}
-		const refused = toolRefusal(event.toolName);
-		if (refused) {
-			if (ctx.hasUI) ctx.ui.notify(`Nogging guard blocked the ${event.toolName} tool`, "warning");
-			return { block: true, reason: refused };
-		}
-		if (event.toolName === "bash") {
-			const command = event.input.command as string;
-			const reason = shellRefusal(command);
-			if (reason) {
-				const hit = matchesFloor(command);
-				if (ctx.hasUI) ctx.ui.notify(hit ? `Nogging floor blocked: ${hit}`
-					: `Nogging restricted authority blocked: ${matchesRestricted(command)}`, "warning");
-				return { block: true, reason };
-			}
-			return undefined;
-		}
-		if (event.toolName === "write" || event.toolName === "edit") {
-			const path = event.input.path as string;
-			let allowed = openspecBoundaryOpen(ctx.cwd);
-			if (allowed && process.env.NOGG_SESSION_NAME) {
-				try {
-					const state = repositoryState(ctx.cwd);
-					const target = physicalPath(resolve(ctx.cwd, path));
-					const own = physicalPath(resolve(state.checkout_root, "openspec"));
-					allowed = target === own || target.startsWith(own + sep);
-				} catch { allowed = false; }
-			}
-			if (isUnderOpenspec(path, ctx.cwd) && !allowed) {
-				if (ctx.hasUI) ctx.ui.notify(`Blocked ${event.toolName} under openspec/: ${path}`, "warning");
-				return { block: true, reason: "Nogging write boundary: openspec/ is read-only outside a planning session; allowed instead: record a discovery note on your Bead" };
-			}
-			return undefined;
+	});
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: Pi's event and context types
+async function decide(event: any, ctx: any): Promise<{ block: true; reason: string } | undefined> {
+	if (touchesConsoleState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
+		if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Console state", "warning");
+		return { block: true, reason: CONSOLE_STATE_REASON };
+	}
+	const refused = toolRefusal(event.toolName);
+	if (refused) {
+		if (ctx.hasUI) ctx.ui.notify(`Nogging guard blocked the ${event.toolName} tool`, "warning");
+		return { block: true, reason: refused };
+	}
+	if (event.toolName === "bash") {
+		const command = event.input.command as string;
+		const reason = shellRefusal(command);
+		if (reason) {
+			const hit = matchesFloor(command);
+			if (ctx.hasUI) ctx.ui.notify(hit ? `Nogging floor blocked: ${hit}`
+				: `Nogging restricted authority blocked: ${matchesRestricted(command)}`, "warning");
+			return { block: true, reason };
 		}
 		return undefined;
-	});
+	}
+	if (event.toolName === "write" || event.toolName === "edit") {
+		const path = event.input.path as string;
+		let allowed = openspecBoundaryOpen(ctx.cwd);
+		if (allowed && process.env.NOGG_SESSION_NAME) {
+			try {
+				const state = repositoryState(ctx.cwd);
+				const target = physicalPath(resolve(ctx.cwd, path));
+				const own = physicalPath(resolve(state.checkout_root, "openspec"));
+				allowed = target === own || target.startsWith(own + sep);
+			} catch { allowed = false; }
+		}
+		if (isUnderOpenspec(path, ctx.cwd) && !allowed) {
+			if (ctx.hasUI) ctx.ui.notify(`Blocked ${event.toolName} under openspec/: ${path}`, "warning");
+			return { block: true, reason: "Nogging write boundary: openspec/ is read-only outside a planning session; allowed instead: record a discovery note on your Bead" };
+		}
+		return undefined;
+	}
+	return undefined;
 }
