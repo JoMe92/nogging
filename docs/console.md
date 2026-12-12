@@ -1420,6 +1420,11 @@ no slot), 8 active devices per owner, 500 drafts per owner, titles of at most 12
 login enrols at most three owners an hour and may fail five pairing codes a minute; one owner makes
 at most ten pairing codes in ten minutes.
 
+At most 256 owner records are kept, active or not. When that limit is reached, enrolment first
+removes every owner record with no active device and no draft that has not changed for 24 hours
+(its newest device enrolment or revocation), and then goes ahead. An owner that holds a draft is
+never removed this way; old drafts go only by the draft retention rules.
+
 ### How it is kept
 
 Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
@@ -1433,6 +1438,15 @@ only its lookup name, the SHA-256 of the project id and the key, so a key opens 
 repository. The state is under `.nogging/state/console/planner/` of the canonical checkout:
 directories `0700`, files `0600`, written atomically and never through a link; a file that is a link,
 readable by others or of another user is refused, never repaired.
+A new file is written whole under a temporary name and only then linked under its own, so a write
+that fails leaves no file under that name.
+
+An owner record changes only under its lock, `owners/<owner>.lock`, so two Console processes that
+share one state folder lose no device entry. Waiting for the lock never blocks the server and ends
+after two seconds with a `busy` refusal (409), which the page asks to try again. A lock whose
+process is gone, or one older than 30 seconds, is stale: exactly one process claims its takeover,
+by creating `<lock>.taking` exclusively, and removes the lock only while it is still the file it
+judged stale.
 
 | Path | Holds |
 | --- | --- |

@@ -211,3 +211,65 @@ if grep -rqF -e "$key" -e "${code//-/}" "$alpha/.nogging/state/console" "$work"/
   exit 1
 fi
 echo "ok   - planner owner: no key or code in the state directory or the server output"
+
+# TASK-SRF-004: two real processes add a device to one owner at the same moment; both survive.
+gamma="$(make_repo gamma)"
+gstate="$gamma/.nogging/state/console"
+seed="$(STATE="$gstate" ROOT="$gamma" node --input-type=module -e "
+  import { openPlannerState, createDoc, lookupOf } from '$root/console/server/planner/store.js';
+  import { createOwners } from '$root/console/server/planner/owner.js';
+  const state = openPlannerState({ stateDir: process.env.STATE, root: process.env.ROOT });
+  const owners = createOwners(state);
+  const first = await owners.enrol('Laptop');
+  const one = owners.createPairCode(first).code;
+  const two = 'ABCDE23456';
+  createDoc(state.path('pairing', lookupOf(state.project, two) + '.json'), { owner: first.owner, by_device: first.device, expires_at: Date.now() + 60000 });
+  console.log(first.owner, one, two);")"
+read -r gowner code_one code_two <<<"$seed"
+redeem() {
+  STATE="$gstate" ROOT="$gamma" GO="$work/go" CODE="$1" node --input-type=module -e "
+    import { existsSync } from 'node:fs';
+    import { openPlannerState } from '$root/console/server/planner/store.js';
+    import { createOwners } from '$root/console/server/planner/owner.js';
+    const owners = createOwners(openPlannerState({ stateDir: process.env.STATE, root: process.env.ROOT }));
+    while (!existsSync(process.env.GO)) await new Promise((r) => setTimeout(r, 1));
+    await owners.redeemPairCode(process.env.CODE, 'Device');"
+}
+redeem "$code_one" & first_pid=$!
+redeem "$code_two" & second_pid=$!
+: >"$work/go"
+wait "$first_pid"
+wait "$second_pid"
+count="$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1])).devices.length' "$gstate/planner/owners/$gowner/owner.json")"
+[[ "$count" == 3 ]] || { echo "FAIL - two concurrent pairings left $count devices, expected 3" >&2; exit 1; }
+echo "ok   - planner owner: two processes add a device to one owner and both entries survive"
+
+# The folder limit reached by empty owners past the grace period: enrolment prunes them and
+# succeeds, and an owner that holds a draft is kept.
+delta="$(make_repo delta)"
+dstate="$delta/.nogging/state/console"
+kept="$(STATE="$dstate" ROOT="$delta" node --input-type=module -e "
+  import { openPlannerState, writeDoc } from '$root/console/server/planner/store.js';
+  import { MAX_OWNER_DIRS } from '$root/console/server/planner/owner.js';
+  import { createDrafts } from '$root/console/server/planner/drafts.js';
+  const state = openPlannerState({ stateDir: process.env.STATE, root: process.env.ROOT });
+  const old = new Date(Date.now() - 3 * 86400000).toISOString();
+  const names = [];
+  for (let i = 0; i < MAX_OWNER_DIRS; i += 1) {
+    const owner = 'e' + i.toString(16).padStart(31, '0');
+    state.ensure('owners', owner);
+    writeDoc(state.path('owners', owner, 'owner.json'), { owner, project: state.project, created_at: old, devices: [] });
+    names.push(owner);
+  }
+  createDrafts(state).create(names[0], { title: 'Kept' });
+  console.log(names[0]);")"
+start_console "$delta" 0
+dport="$started"
+newcomer="$work/newcomer.jar"
+login "$delta" "$dport" "$newcomer"
+expect "$(call "$dport" "$newcomer" POST /api/v1/planner/owner/enrol '{"label":"New"}')" 201 "enrol at the folder limit of empty owners"
+[[ -f "$dstate/planner/owners/$kept/owner.json" ]] || { echo "FAIL - the owner with a draft was pruned" >&2; exit 1; }
+left="$(find "$dstate/planner/owners" -mindepth 1 -maxdepth 1 -type d | wc -l)"
+[[ "$left" -eq 2 ]] || { echo "FAIL - expected the kept owner and the new one, found $left" >&2; exit 1; }
+stop_console
+echo "ok   - planner owner: empty owners at the folder limit are pruned, an owner with a draft is kept"
