@@ -680,7 +680,7 @@ The Queue (`#/queue`, the landing page of Queue and Roadmap) shows what really s
 the `queue` section of `nogg api roadmap`, from the same refresher as the Roadmap, every 60 seconds
 while it is open. On top one **Next step** sentence names the next eligible change and, when an item
 ahead of it cannot start, why: "Next: beta (step 1), because alpha comes earlier but waits on gamma:
-SPEC-a1 (TASK-A-001) waits on SPEC-g1 (TASK-G-001)". Every open change is in one of four groups:
+SPEC-xxx (TASK-ID) waits on SPEC-yyy (TASK-ID)". Every open change is in one of four groups:
 
 | Group | Meaning |
 | --- | --- |
