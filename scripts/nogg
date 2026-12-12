@@ -10131,7 +10131,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
                    resume=None, kickoff=False, planning_id=None, description=None,
                    model=None, agent_state=(), tier=None, effort=None,
                    ignore_usage_gate=False, complexity=None, backend=None, loop=None,
-                   skip_agents=()):
+                   skip_agents=(), control=None):
     """Start a supervised agent session for a Bead.
 
     `resume` names the exact prior conversation: Claude and Codex use
@@ -10591,6 +10591,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
         "usage_boot_id": boot_id(), "usage_monotonic_start_ms": monotonic_ms(),
     }
     if is_orchestrator:
+        # The remote control the supervisor launched this runtime with; a direct
+        # `session launch --role orchestrator` is native (design Decision 4).
+        record["control"] = control or "native"
         record["authority"] = launch_authority_record(
             launch_authority, agent, profile_label, profile_path, codex_spec,
             codex_rules if agent == "codex" else None)
@@ -15063,19 +15066,6 @@ def orchestrator_local_lock_note():
     if LOCKS != ORCHESTRATOR_LOCKS and path.exists():
         return f"checkout-local orchestrator lock ignored: {path}; canonical lock: {ORCHESTRATOR_LOCKS / 'orchestrator.lock'}"
     return None
-def claude_conversation_transcript_exists(workdir, session_id):
-    """True when Claude Code has a stored transcript for this exact
-    `session_id` under `workdir`'s project directory — the precise,
-    session-scoped check `orchestrator run` uses before trusting a recorded
-    `claude_session_id` enough to `--resume` it. A record can carry a
-    `claude_session_id` for a conversation that never actually started (e.g.
-    the process was killed before Claude wrote anything); resuming a
-    nonexistent ID makes `claude` exit immediately, which would crash-loop
-    under the systemd unit's `Restart=always`. (SPEC-nfz8: the prior check
-    here looked for *any* transcript in the directory, which could resume an
-    unrelated conversation instead of catching this.)"""
-    d = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
-    return (d / f"{session_id}.jsonl").is_file()
 def orchestrator_unit(): return f"nogg-orchestrator-{orchestrator_slug()}.service"
 def is_inside_orchestrator_session():
     name = orchestrator_session_name()
@@ -15298,49 +15288,185 @@ def orchestrator_selection():
     Claude/native when there is none."""
     _state, saved = orchestrator_saved_state()
     return saved or orchestrator_selection_module().LEGACY
+# --- orchestrator recovery: adoption and exact resume per selection ---------
+# dual-runtime-orchestrator design Decision 4. The pure decisions live in
+# scripts/lib/orchestrator_recovery.py; this side observes the records, the
+# runtimes' own conversation storage and process start times, and writes only the
+# checkpoints of the canonical state.
+def orchestrator_recovery_module():
+    orchestrator_selection_module()    # puts scripts/lib on sys.path
+    import orchestrator_recovery
+    return orchestrator_recovery
+def claude_transcript_path(workdir, session_id):
+    return (Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
+            / f"{session_id}.jsonl")
+def orchestrator_conversation(agent, conversation_id, workdir):
+    """What the runtime's own storage says about `conversation_id` for `workdir`:
+    present, missing, foreign (kept for another directory) or corrupt. Looked up by
+    the exact ID only; nothing here picks a conversation by recency, which could
+    resume an unrelated one (SPEC-nfz8), and a resume of an ID the runtime never
+    wrote, which would exit at once and crash-loop the unit, is refused first."""
+    module = orchestrator_recovery_module()
+    if agent == "claude":
+        path = claude_transcript_path(workdir, conversation_id)
+        if path.is_file():
+            try:
+                with path.open(encoding="utf-8") as fh:
+                    json.loads(fh.readline())
+            except (OSError, ValueError, UnicodeDecodeError):
+                return module.Conversation("corrupt", f"{path} cannot be read as a transcript")
+            return module.Conversation("present", str(path))
+        others = sorted((Path.home() / ".claude" / "projects").glob(f"*/{conversation_id}.jsonl"))
+        if others:
+            return module.Conversation("foreign", f"it is kept for another directory: {others[0].parent}")
+        return module.Conversation("missing", f"there is no {path}")
+    root = codex_home() / "sessions"
+    rollouts = sorted(root.glob(f"*/*/*/rollout-*-{conversation_id}.jsonl")) if root.is_dir() else []
+    if not rollouts:
+        return module.Conversation("missing", f"there is no rollout of it under {root}")
+    meta = _codex_rollout_session_meta(rollouts[0])
+    if not meta or meta[0] != conversation_id:
+        return module.Conversation("corrupt", f"{rollouts[0]} has no session header for it")
+    if meta[1] != workdir:
+        return module.Conversation("foreign", f"{rollouts[0]} belongs to {meta[1]}")
+    return module.Conversation("present", str(rollouts[0]))
+def orchestrator_claude_verified(rec):
+    """Whether a record's Claude identity is verified (its transcript or its own argv)."""
+    sid = rec.get("claude_session_id") if isinstance(rec, dict) else None
+    if not isinstance(sid, str) or not sid or "/" in sid:
+        return False
+    return orchestrator_recovery_module().claude_identity_verified(
+        rec, claude_transcript_path(rec.get("working_dir") or "", sid).is_file())
+def orchestrator_record_conversation(selection, rec):
+    """The conversation ID a record names for its runtime; a Codex thread is bound
+    once by the existing receipt lookup and then read from the record. Only the main
+    checkout binds one: that lookup writes the record store of the running checkout."""
+    if selection.agent == "codex":
+        if rec.get("codex_thread_id") or not rec.get("name") or ROOT != ORCHESTRATOR_HOME:
+            return rec.get("codex_thread_id")
+        return resolve_codex_thread_id(rec, merge=True)
+    return rec.get("claude_session_id")
+def orchestrator_note_checkpoint(selection, rec):
+    """Record `rec`'s conversation in `selection`'s checkpoint, established once the
+    runtime has stored it. Every other checkpoint and the saved selection are kept; an
+    unusable state is left untouched. Returns the checkpoint now in the state."""
+    selection_mod, module = orchestrator_selection_module(), orchestrator_recovery_module()
+    path = orchestrator_state_path()
+    state, problem = selection_mod.read_state(path)
+    if problem:
+        print(f"WARN: {selection_mod.state_refusal(path, problem)}", file=sys.stderr)
+        return None
+    previous = module.checkpoint_of(state, selection)
+    usable = previous if not module.checkpoint_problem(previous, selection) else None
+    conversation = orchestrator_record_conversation(selection, rec)
+    if not conversation and usable and usable.get("conversation_id"):
+        return previous               # nothing new: a resume keeps its recorded ID
+    workdir = rec.get("working_dir") or str(ORCHESTRATOR_HOME)
+    established = bool(conversation) and (
+        bool(usable and usable.get("established") and usable.get("conversation_id") == conversation)
+        or orchestrator_conversation(selection.agent, conversation, workdir).status == "present")
+    checkpoint = module.make_checkpoint(selection, conversation, established,
+                                        rec.get("name") or orchestrator_session_name(), workdir,
+                                        now(), usable, rec.get("happier_session_id"))
+    if usable and {k: v for k, v in usable.items() if k != "recorded_at"} == {
+            k: v for k, v in checkpoint.items() if k != "recorded_at"}:
+        return previous
+    if previous is not None and usable is None:
+        return previous               # a corrupt or foreign checkpoint is never overwritten
+    selection_mod.write_state(path, module.with_checkpoint(state, selection, checkpoint))
+    return checkpoint
+def orchestrator_migrate_checkpoint(selection, state):
+    """A state with no checkpoint for `selection` takes it from the singleton's prior
+    record when that record verifiably ran `selection` (the legacy Claude record
+    included); otherwise nothing is migrated. Returns the state to decide with."""
+    module = orchestrator_recovery_module()
+    if module.checkpoint_of(state, selection) is not None:
+        return state
+    rec_path = sessions_dir() / f"{orchestrator_session_name()}.json"
+    try:
+        rec = json.loads(rec_path.read_text())
+    except (OSError, ValueError):
+        return state
+    if (not isinstance(rec, dict) or rec.get("role") != "orchestrator"
+            or rec.get("working_dir") != str(ORCHESTRATOR_HOME)
+            or module.record_selection(rec, orchestrator_claude_verified(rec)) != selection
+            or not rec.get(module.CONVERSATION_KEY[selection.agent])):
+        return state
+    orchestrator_note_checkpoint(selection, rec)
+    return orchestrator_selection_module().read_state(orchestrator_state_path())[0]
+def orchestrator_resume_decision(selection):
+    """The cold start, exact resume or refusal of `selection`, from its own checkpoint."""
+    selection_mod, module = orchestrator_selection_module(), orchestrator_recovery_module()
+    path = orchestrator_state_path()
+    state, problem = selection_mod.read_state(path)
+    if problem:
+        raise RuntimeError(selection_mod.state_refusal(path, problem))
+    state = orchestrator_migrate_checkpoint(selection, state)
+    workdir = str(ORCHESTRATOR_HOME)
+    return module.resume_decision(
+        selection, module.checkpoint_of(state, selection),
+        lambda conversation: orchestrator_conversation(selection.agent, conversation, workdir), str(path))
+def orchestrator_adoption(selection):
+    """`(record path, record, verdict)` for the live singleton session and `selection`."""
+    module = orchestrator_recovery_module()
+    name = orchestrator_session_name()
+    rec_path = orchestrator_sessions_dir() / f"{name}.json"
+    try:
+        rec = json.loads(rec_path.read_text())
+    except (OSError, ValueError):
+        rec = None
+    state, _problem = orchestrator_selection_module().read_state(orchestrator_state_path())
+    pid = rec.get("session_pid") if isinstance(rec, dict) else None
+    observed = module.Observed(name, str(ORCHESTRATOR_HOME),
+                               process_start(pid) if type(pid) is int else None)
+    verdict = module.adoption(rec, selection, module.checkpoint_of(state, selection), observed,
+                              orchestrator_claude_verified(rec))
+    return rec_path, rec, verdict
 def orchestrator_run(force=False):
-    """Acquire the lock; adopt a live orchestrator tmux session or start one
-    (`claude --resume <id>` of this orchestrator's own last recorded
-    conversation when one exists, else a cold start with the persona prompt
-    and the floor-lifted settings); refresh the record;
-    block until the tmux session exits; release the lock; exit non-zero so
-    `Restart=always` brings it back unless `orchestrator stop` disabled the
-    unit."""
+    """Acquire the lock; adopt the live singleton session when its record verifiably
+    belongs to this orchestrator, selection and main checkout, or start the selected
+    runtime: a cold start with the persona prompt, or the exact resume of this
+    selection's own checkpointed conversation by its recorded ID (design Decision 4).
+    An unknown or mismatched singleton, and a conversation that cannot be resumed
+    exactly, refuse before the lock and any spawn. Keep the checkpoint current; block
+    until the tmux session exits; release the lock; exit non-zero so `Restart=always`
+    brings it back unless `orchestrator stop` disabled the unit."""
     if ROOT != ORCHESTRATOR_HOME:
         raise RuntimeError(f"orchestrator run must be invoked from the main checkout: {ORCHESTRATOR_HOME}")
     selection = orchestrator_selection()
     refusal = orchestrator_selection_module().launch_refusal(selection)
     if refusal:
         raise RuntimeError(f"orchestrator run: {refusal}")
+    module = orchestrator_recovery_module()
     name = orchestrator_session_name()
-    # A cold start (and cold service recovery) is preflighted before the lock, the
-    # identity change and any spawn; adopting a live session recreates no trust.
-    preflighted = False
-    if not tmux_has_session(name, "tmux"):
+    # Adoption verifies the owner and recreates no trust; a cold start (and cold
+    # service recovery) is preflighted, and its resume decided, before the lock, the
+    # identity change and any spawn.
+    adopt = tmux_has_session(name, "tmux")
+    decision = None
+    if adopt:
+        _rec_path, _rec, verdict = orchestrator_adoption(selection)
+        if not verdict.ok:
+            raise RuntimeError(f"orchestrator run: {module.adoption_refusal(name, verdict, scfg('session_tmux_socket', 'nogging'))}")
+    else:
         orchestrator_preflight(selection)
-        preflighted = True
+        decision = orchestrator_resume_decision(selection)
+        if decision.action == "refuse":
+            raise RuntimeError(f"orchestrator run: {decision.reason}")
     def _term(_signum, _frame): raise SystemExit(1)
     signal.signal(signal.SIGTERM, _term)
     workdir = str(ROOT)
     set_persona_identity(ROOT, "orchestrator")
     acquire_orchestrator_lock(force)
+    rec_path = sessions_dir() / f"{name}.json"
     try:
-        if tmux_has_session(name, "tmux"):
-            print(f"orchestrator: adopting the live session {name}")
-            rec_path = sessions_dir() / f"{name}.json"
-            log_path = sessions_dir() / f"{name}.log"
-            if rec_path.exists():
-                rec = json.loads(rec_path.read_text())
-            else:
-                rec = {"name": name, "bead_id": None, "role": "orchestrator",
-                       "backend": "tmux", "backend_ref": {
-                           "name": name, "socket": scfg("session_tmux_socket", "nogging")},
-                       "host": socket.gethostname(), "started_at": now(),
-                       "working_dir": workdir, "log_path": str(log_path),
-                       "command": [], "profile": "orchestrator", "agent": "claude",
-                       "floor_lifted": True, "openspec_readonly": False,
-                       "read_only": False, "effective_settings_path": None,
-                       "owner": owner_identity(None)}
+        if adopt:
+            # Re-verified under the lock: the session may have changed meanwhile.
+            rec_path, rec, verdict = orchestrator_adoption(selection)
+            if not tmux_has_session(name, "tmux") or not verdict.ok:
+                raise RuntimeError("orchestrator run: the live session changed before adoption; "
+                                   "nothing was adopted or started. Run it again")
+            print(f"orchestrator: adopting the live session {name} ({selection})")
             if rec.get("state") in SESSION_TERMINAL_STATES:
                 # The old segment's exit is final; the adopted run is a new
                 # usage segment, so restart downtime is never counted.
@@ -15350,33 +15476,29 @@ def orchestrator_run(force=False):
                     rec.pop(key, None)
                 if rec.get("usage_attribution"):
                     rec["usage_attribution"] = [dict(rec["usage_attribution"][-1], at=rec["usage_started_at"])]
+            # A verified legacy record is migrated to the selection it was read as.
+            rec.setdefault("agent", selection.agent)
+            rec.setdefault("control", selection.control)
             rec["ended_at"] = None; rec["exit_reason"] = None
             transition(rec_path, rec, "running", adopted_at=now())
-            session_action(name, "wire_log", session_log_capture(log_path), check=False)
+            session_action(name, "wire_log", session_log_capture(log_path_of(rec_path)), check=False)
         else:
             session_reap()
-            if not preflighted:
-                orchestrator_preflight(selection)
-            prior_rec_path = sessions_dir() / f"{name}.json"
-            prior_session_id = None
-            if prior_rec_path.exists():
-                try:
-                    prior_session_id = json.loads(prior_rec_path.read_text()).get("claude_session_id")
-                except (json.JSONDecodeError, OSError):
-                    prior_session_id = None
-                if prior_session_id and not claude_conversation_transcript_exists(
-                        workdir, prior_session_id):
-                    prior_session_id = None
+            print(f"orchestrator: {decision.reason}")
             session_launch("orchestrator", None, workdir, False, None,
-                           profile="orchestrator", prompt="orchestrator",
-                           resume=prior_session_id)
+                           profile="orchestrator", prompt="orchestrator", agent=selection.agent,
+                           resume=decision.conversation_id if decision.action == "resume" else None,
+                           control=selection.control)
         warning = tmux_sandboxed_warning()
         if warning:
             print(f"WARN: {warning}")
         poll = float(scfg("orchestrator_poll_seconds", 5))
+        established = False
         while tmux_has_session(name, "tmux"):
+            if not established:
+                established = _orchestrator_checkpoint_from(selection, rec_path)
             time.sleep(poll)
-        rec_path = sessions_dir() / f"{name}.json"
+        _orchestrator_checkpoint_from(selection, rec_path)
         if rec_path.exists():
             rec = json.loads(rec_path.read_text())
             if rec.get("state") in SESSION_ACTIVE_STATES:
@@ -15386,6 +15508,18 @@ def orchestrator_run(force=False):
     finally:
         release_orchestrator_lock()
     sys.exit(1)
+def log_path_of(rec_path):
+    return Path(rec_path).with_suffix(".log")
+def _orchestrator_checkpoint_from(selection, rec_path):
+    """Keep `selection`'s checkpoint in step with its record; True once established.
+    A failure to read is no reason to stop supervising."""
+    try:
+        rec = json.loads(Path(rec_path).read_text())
+        checkpoint = orchestrator_note_checkpoint(selection, rec)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
+        return False
+    return bool(checkpoint and checkpoint.get("established"))
 def orchestrator_status():
     unit = orchestrator_unit()
     enabled = _systemctl("is-enabled", unit).stdout.strip() or "not-installed"
@@ -15426,18 +15560,39 @@ def orchestrator_status():
         for ln in lp.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]:
             print(f"    {ln}")
 def terminate_orchestrator_session(exit_reason="stopped by operator"):
+    """End the owned runtime within the grace period (an interrupt, then a kill),
+    keeping each selection's checkpoint: the conversation the record names is noted
+    first, so a later start resumes it. A session that outlives the kill is a
+    partial stop: it fails, and the record and the lock stay as evidence."""
     name = orchestrator_session_name()
     rec_path = orchestrator_sessions_dir() / f"{name}.json"
-    rec = json.loads(rec_path.read_text()) if rec_path.exists() else None
+    try:
+        rec = json.loads(rec_path.read_text()) if rec_path.exists() else None
+    except ValueError:
+        rec = None
+    if isinstance(rec, dict) and rec.get("role") == "orchestrator":
+        found = orchestrator_recovery_module().record_selection(rec, orchestrator_claude_verified(rec))
+        if found and rec.get("working_dir") == str(ORCHESTRATOR_HOME):
+            try:
+                orchestrator_note_checkpoint(found, rec)
+            except (OSError, ValueError, RuntimeError) as exc:
+                print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
     substrate = session_backend("tmux")
-    ref = record_backend_ref(rec) if rec else name
+    ref = record_backend_ref(rec) if isinstance(rec, dict) else name
     if substrate.exists(ref):
         substrate.send_keys(ref, "ctrl+c", check=False)
         deadline = time.monotonic() + float(scfg("session_stop_grace_seconds", 10))
         while time.monotonic() < deadline and substrate.exists(ref):
             time.sleep(0.2)
         if substrate.exists(ref):
+            print(f"orchestrator: {name} outlived the {scfg('session_stop_grace_seconds', 10)} s "
+                  f"grace period; killing it")
             substrate.kill(ref)
+        if substrate.exists(ref):
+            raise RuntimeError(f"the orchestrator session {name} is still there after the kill: a "
+                               f"partial stop. Its record and lock were kept; end it yourself "
+                               f"(`tmux -L {scfg('session_tmux_socket', 'nogging')} kill-session -t "
+                               f"{name}`), then run `scripts/nogg orchestrator stop` again")
     if rec_path.exists():
         rec = json.loads(rec_path.read_text())
         if rec.get("state") in SESSION_ACTIVE_STATES:
@@ -15448,7 +15603,7 @@ def orchestrator_stop():
     _systemctl("stop", unit)
     _systemctl("disable", unit)
     terminate_orchestrator_session("stopped by operator")
-    print(f"orchestrator: stopped and disabled ({unit})")
+    print(f"orchestrator: stopped and disabled ({unit}); each selection's checkpoint is kept")
 def orchestrator_restart(supervisor_only=False):
     if is_inside_orchestrator_session():
         raise RuntimeError("refusing to restart orchestrator from within its own session "
@@ -15461,15 +15616,34 @@ def orchestrator_restart(supervisor_only=False):
     refusal = orchestrator_selection_module().launch_refusal(selection)
     if refusal:
         raise RuntimeError(f"orchestrator restart: {refusal}")
+    module = orchestrator_recovery_module()
+    name = orchestrator_session_name()
     if supervisor_only:
+        # Only the supervisor restarts: the live runtime must be one it will adopt.
+        if tmux_has_session(name, "tmux"):
+            _rec_path, _rec, verdict = orchestrator_adoption(selection)
+            if not verdict.ok:
+                raise RuntimeError(f"orchestrator restart --supervisor-only: "
+                                   f"{module.adoption_refusal(name, verdict, scfg('session_tmux_socket', 'nogging'))}")
         res = _systemctl("restart", unit)
         if res.returncode:
             raise RuntimeError(f"systemctl --user restart {unit} failed: "
                                f"{res.stderr.strip() or res.stdout.strip()}")
-        print(f"orchestrator: restarted ({unit})")
+        print(f"orchestrator: restarted the supervisor ({unit}); it adopts the live session")
         return
-    # A full restart cold-starts the runtime: preflight it before anything stops.
+    # A full restart relaunches the runtime: preflight it and decide its resume from
+    # the live record's checkpoint before anything stops.
     orchestrator_preflight(selection)
+    rec_path = orchestrator_sessions_dir() / f"{name}.json"
+    if tmux_has_session(name, "tmux"):
+        _rec_path, rec, verdict = orchestrator_adoption(selection)
+        if not verdict.ok:
+            raise RuntimeError(f"orchestrator restart: {module.adoption_refusal(name, verdict, scfg('session_tmux_socket', 'nogging'))}")
+        _orchestrator_checkpoint_from(selection, rec_path)
+    decision = orchestrator_resume_decision(selection)
+    if decision.action == "refuse":
+        raise RuntimeError(f"orchestrator restart: {decision.reason}; the running orchestrator "
+                           f"was not stopped")
     _systemctl("stop", unit)
     terminate_orchestrator_session("restarted by operator")
     res = _systemctl("start", unit)
