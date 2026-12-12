@@ -120,14 +120,22 @@ const listed = (items, pattern, limit) => asArray(items).filter((item) => typeof
 export function planComparison(ticket) {
   const plan = asObject(ticket?.plan);
   const current = typeof plan.plan_commit === 'string' && COMMIT.test(plan.plan_commit) ? plan.plan_commit : null;
-  const released = asObject(plan.release).plan_commit;
+  const release = asObject(plan.release);
+  const released = release.plan_commit;
   if (plan.release == null || ticket?.stage === RELEASE_STAGE) return null;
   const known = typeof released === 'string' && COMMIT.test(released);
   if (known && current !== null && current.startsWith(released)) return null;
   const raw = asObject(plan.comparison);
-  const status = ['identical', 'progress_only', 'changed', 'unavailable'].includes(raw.status) ? raw.status : 'unavailable';
+  const pairReported = typeof raw.plan_commit === 'string' || typeof raw.released_commit === 'string';
+  if (pairReported && (raw.plan_commit !== current || raw.released_commit !== released)) {
+    return { status: 'unavailable', reason: 'commit_mismatch',
+      headline: 'The plan comparison does not match the commits shown and is unavailable.',
+      next: 'Treat it as a changed plan: read the plan on develop before you confirm the current commit.' };
+  }
+  const status = !pairReported || !['identical', 'progress_only', 'changed', 'unavailable'].includes(raw.status)
+    ? 'unavailable' : raw.status;
   const reason = status === 'unavailable' ? (Object.hasOwn(UNAVAILABLE, raw.reason) ? raw.reason
-    : raw.status === undefined ? 'not_reported' : null) : null;
+    : !pairReported || raw.status === undefined ? 'not_reported' : null) : null;
   const since = known ? `since it was released at ${short(released)}` : 'since it was released';
   const now = current ? short(current) : 'the current commit';
   const paths = listed(raw.paths, null, 20);
@@ -142,7 +150,7 @@ export function planComparison(ticket) {
         next: `Confirming records commit ${now} as the released plan.` };
     case 'progress_only':
       return { status, headline: `Progress update only: ${since}, commit ${now} changed only task checkboxes in tasks.md${marks ? ` (${marks})` : ''}.`,
-        next: `No task text, acceptance check, dependency or other file changed. Confirming records commit ${now} as the released plan.` };
+        next: `No task text, acceptance check, dependency text or other file changed. Confirming records commit ${now} as the released plan.` };
     case 'changed':
       return { status, headline: `The plan changed ${since}${paths.length ? `: ${paths.join(', ')}${more}` : ''}.`,
         next: `Read the changed plan on develop before you confirm: confirming releases the new plan at ${now}.` };
