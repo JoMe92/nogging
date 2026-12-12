@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -152,9 +152,14 @@ test("The Git state names the commit and changes with every tracked or untracked
 	assert.match(gitState(outside).commit, /not a Git worktree/);
 });
 
-// --- The bounded child ---------------------------------------------------------
+// --- The tool, through a fake pi, ctx and spawner -------------------------------
 
-const { createEventReader, capBytes, runChild } = mod;
+const { createSpecialistsExtension, createEventReader, capBytes, runChild } = mod;
+const STOCK = ["architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer"];
+const LEAD = { NOGG_SESSION_NAME: "sf-lead-spec-1", NOGG_SESSION_ROLE: "lead", NOGG_SESSION_AGENT: "pi",
+	NOGG_SESSION_AUTHORITY: "trusted", NOGG_SESSION_ROOT: "/main", PATH: "/usr/bin" };
+const PARENT_CTX = { model: { provider: "zai", id: "glm-5.3" }, thinkingLevel: "high" };
+
 const assistant = (text, usage, extra = {}) => JSON.stringify({ type: "message_end", message: {
 	role: "assistant", content: [{ type: "thinking", thinking: "hidden" }, { type: "text", text }],
 	provider: "zai", model: "glm-5.3", usage, stopReason: "stop", ...extra } });
@@ -166,6 +171,98 @@ const FIXTURE = [
 		{ responseModel: "glm-5.3-0601" }),
 	JSON.stringify({ type: "agent_settled", aborted: false }),
 ];
+
+function lab({ env = LEAD, extra = {}, timeoutSeconds = 60, graceMs = 20 } = {}) {
+	const root = mkdtempSync(join(tmpdir(), "pi-specialists-tool-"));
+	mkdirSync(join(root, ".git"));
+	mkdirSync(join(root, ".claude", "agents"), { recursive: true });
+	for (const type of STOCK) writeFileSync(join(root, ".claude/agents", `${type}.md`), readFileSync(join(ROSTER, `${type}.md`)));
+	for (const [type, text] of Object.entries(extra)) writeFileSync(join(root, ".claude/agents", `${type}.md`), text);
+	const guard = join(root, "snapshot-guard.ts");
+	writeFileSync(guard, "export default function () {}\n");
+	const children = [], kills = [], order = [], hooks = new Set();
+	const behaviours = [];
+	const spawn = (command, args, options) => {
+		order.push("spawn");
+		const b = behaviours.shift() ?? { lines: FIXTURE };
+		const child = new EventEmitter();
+		child.stdout = new EventEmitter();
+		child.stderr = new EventEmitter();
+		Object.assign(child, { command, args, options, behaviour: b, closed: false });
+		child.close = (code, signal = null) => {
+			if (child.closed) return;
+			child.closed = true;
+			setImmediate(() => child.emit("close", code, signal));
+		};
+		children.push(child);
+		setImmediate(() => {
+			if (b.stderr) child.stderr.emit("data", Buffer.from(b.stderr));
+			if (b.hang) return;
+			const text = (b.lines ?? []).join(b.crlf ? "\r\n" : "\n") + "\n";
+			const bytes = Buffer.from(text);
+			for (let i = 0; i < bytes.length; i += b.chunk ?? bytes.length) child.stdout.emit("data", bytes.subarray(i, i + (b.chunk ?? bytes.length)));
+			child.close(b.code ?? 0);
+		});
+		return child;
+	};
+	const kill = (child, signal) => {
+		kills.push({ child, signal });
+		if (signal === "SIGKILL" || !child.behaviour.ignoreTerm) child.close(null, signal);
+	};
+	const onProcessExit = (fn) => { hooks.add(fn); return () => hooks.delete(fn); };
+	const gitState = (cwd) => { order.push("state"); return { commit: "c0ffee", worktree_state: `sha256:${"a".repeat(64)}`, cwd }; };
+	const handlers = new Map();
+	let tool;
+	const pi = {
+		registerTool(def) { tool = def; },
+		on(name, fn) { handlers.set(name, [...(handlers.get(name) ?? []), fn]); },
+		getThinkingLevel: () => "low",
+		async emit(name, event = {}) { for (const fn of handlers.get(name) ?? []) await fn({ type: name, ...event }, { cwd: root }); },
+	};
+	createSpecialistsExtension({ env, spawn, kill, gitState, onProcessExit, guardPath: guard, cwd: root,
+		pi: { command: "/node", prefix: ["/pi/cli.js"] }, timeoutSeconds, graceMs,
+		// Plain handles without unref, so a pending wall time keeps the test alive.
+		clock: { setTimeout: (fn, ms) => ({ timer: setTimeout(fn, ms) }), clearTimeout: (h) => clearTimeout(h?.timer) } })(pi);
+	let calls = 0;
+	const call = (type, task = "Review SPEC-1", signal) =>
+		tool.execute(`call-${++calls}`, { type, task }, signal, undefined, { cwd: root, ...PARENT_CTX });
+	return { root, guard, children, kills, order, hooks, behaviours, pi, call, get tool() { return tool; },
+		cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+const until = async (cond) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)); };
+const text = (result) => result.content.map((c) => c.text).join("\n");
+
+test("A Pi Lead asks the code reviewer", async (t) => {
+	const l = lab();
+	t.after(l.cleanup);
+	const result = await l.call("code-reviewer", "Review SPEC-1: the diff of TASK-X");
+	const [child] = l.children;
+	assert.equal(child.command, "/node");
+	const args = child.args;
+	assert.equal(args[0], "/pi/cli.js");
+	const value = (flag) => args[args.indexOf(flag) + 1];
+	assert.equal(value("--tools"), "read,grep,find,ls,bash");
+	assert.deepEqual([value("--provider"), value("--model"), value("--thinking")], ["zai", "glm-5.3", "high"]);
+	assert.deepEqual(args.filter((a, i) => args[i - 1] === "--extension"), [l.guard]);
+	for (const flag of ["--no-session", "--no-mcp", "--no-extensions"]) assert.ok(args.includes(flag), flag);
+	assert.match(value("--append-system-prompt"), /code-reviewer — advisory diff review/);
+	assert.ok(value("--append-system-prompt").startsWith(BOUNDARY_RULES));
+	assert.equal(args.at(-1), "Task: Review SPEC-1: the diff of TASK-X");
+	assert.equal(child.options.cwd, l.root);
+	assert.equal(child.options.detached, true, "a process group, so the whole child tree can be killed");
+	const env = child.options.env;
+	assert.equal(env.NOGG_SESSION_NAME, undefined);
+	assert.equal(env.NOGG_SESSION_ROLE, "specialist:code-reviewer");
+	assert.equal(env.NOGG_SPECIALIST_OF, "sf-lead-spec-1");
+	assert.equal(env.NOGG_SESSION_AUTHORITY, "trusted");
+	assert.equal(result.isError, false);
+	assert.match(text(result), /FINDINGS: none/);
+	assert.doesNotMatch(text(result), /Looking\.|hidden/, "only the final text, never thinking");
+	assert.deepEqual(result.details.nogging_usage, { provider: "zai", model: "glm-5.3-0601", input: 130, output: 30,
+		cacheRead: 250, cacheWrite: 5, reasoning: 7, totalTokens: 415 });
+	assert.equal(result.details.outcome, "completed");
+	assert.equal(l.hooks.size, 0, "the process-exit hook is released with the child");
+});
 
 test("The usage is summed from message_end lines split across chunks and CRLF", () => {
 	const reader = createEventReader({ provider: "p", model: "m" });
@@ -199,4 +296,140 @@ test("A child that ignores SIGTERM is killed after the grace period and its call
 	assert.equal(hooks.size, 0);
 	assert.deepEqual(capBytes("abc", 2), ["ab", true]);
 	assert.deepEqual(capBytes("é", 1), ["", true], "a cut never leaves half a character");
+});
+
+test("A review names the state it saw", async (t) => {
+	const l = lab();
+	t.after(l.cleanup);
+	const result = await l.call("code-reviewer");
+	assert.deepEqual(l.order, ["state", "spawn"], "the state is read before the child starts");
+	assert.match(text(result), new RegExp(`started from commit c0ffee, worktree state sha256:${"a".repeat(64)}`));
+	assert.equal(result.details.commit, "c0ffee");
+	assert.equal(result.details.worktree_state, `sha256:${"a".repeat(64)}`);
+});
+
+test("A third concurrent specialist is refused, naming the cap of two", async (t) => {
+	const l = lab();
+	t.after(l.cleanup);
+	l.behaviours.push({ hang: true }, { hang: true });
+	const first = l.call("architect");
+	const second = l.call("code-reviewer");
+	await until(() => l.children.length === 2);
+	await assert.rejects(l.call("ui-ux-designer"), /at most 2 specialists run at once/);
+	assert.equal(l.children.length, 2, "the refused call starts no child");
+	await l.pi.emit("session_shutdown", { reason: "quit" });
+	await Promise.all([first, second]);
+});
+
+test("Two writers never run at once", async (t) => {
+	const l = lab();
+	t.after(l.cleanup);
+	l.behaviours.push({ hang: true });
+	const writer = l.call("backend-engineer");
+	await until(() => l.children.length === 1);
+	await assert.rejects(l.call("test-runner"), /writing specialist backend-engineer is already running/);
+	assert.equal(l.children.length, 1);
+	const beside = await l.call("code-reviewer");
+	assert.equal(beside.isError, false, "a read-only entry runs beside the writer");
+	l.children[0].close(0);
+	await writer;
+	assert.equal((await l.call("test-runner")).isError, false, "the next writer runs once the first is done");
+});
+
+test("A read-only Lead offers only reviewers", async (t) => {
+	const l = lab({ env: { ...LEAD, NOGG_SESSION_AUTHORITY: "restricted", NOGG_SESSION_READ_ONLY: "1" } });
+	t.after(l.cleanup);
+	assert.deepEqual(l.tool.parameters.properties.type.enum, ["architect", "code-reviewer", "ui-ux-designer"]);
+	assert.match(l.tool.description, /backend-engineer: not offered: this session is read-only/);
+	await assert.rejects(l.call("frontend-engineer"), /writes and this session is read-only/);
+	const result = await l.call("code-reviewer");
+	const args = l.children[0].args;
+	assert.equal(args[args.indexOf("--tools") + 1], "read,grep,find,ls");
+	assert.equal(l.children[0].options.env.NOGG_SESSION_AUTHORITY, "restricted");
+	assert.deepEqual(result.details.tools, ["read", "grep", "find", "ls"]);
+});
+
+test("Unknown, unavailable and unguarded calls are refused before any child starts", async (t) => {
+	const l = lab({ extra: { "web-researcher": entryFile("Read, WebFetch") } });
+	t.after(l.cleanup);
+	assert.match(l.tool.description, /web-researcher: unavailable: it names the tool WebFetch/);
+	assert.ok(!l.tool.parameters.properties.type.enum.includes("web-researcher"));
+	await assert.rejects(l.call("sorcerer"), /unknown specialist type "sorcerer"; available: architect/);
+	await assert.rejects(l.call("web-researcher"), /web-researcher is unavailable: .*WebFetch/);
+	await assert.rejects(l.call("../etc"), /must be a roster entry name/);
+	await assert.rejects(l.call("code-reviewer", "  "), /`task` must say/);
+	await assert.rejects(l.call("code-reviewer", "x".repeat(33 * 1024)), /over 32 KiB/);
+	rmSync(l.guard);
+	await assert.rejects(l.call("code-reviewer"), /guard is missing/);
+	assert.equal(l.children.length, 0);
+});
+
+test("The wall time terminates a child that ignores SIGTERM", async (t) => {
+	const l = lab({ timeoutSeconds: 0.05 });
+	t.after(l.cleanup);
+	l.behaviours.push({ hang: true, ignoreTerm: true, stderr: "working\n" });
+	const result = await l.call("code-reviewer");
+	assert.deepEqual(l.kills.map((k) => k.signal), ["SIGTERM", "SIGKILL"]);
+	assert.equal(result.isError, true);
+	assert.equal(result.details.outcome, "timed_out");
+	assert.match(text(result), /wall time of 0.05 s/);
+	assert.match(text(result), /stderr \(last 2 KiB\):\nworking/);
+});
+
+test("An aborted call leaves no child behind", async (t) => {
+	const l = lab();
+	t.after(l.cleanup);
+	l.behaviours.push({ hang: true });
+	const controller = new AbortController();
+	const pending = l.call("architect", "Design it", controller.signal);
+	await until(() => l.children.length === 1);
+	assert.equal(l.hooks.size, 1);
+	controller.abort();
+	const result = await pending;
+	assert.equal(l.kills[0].signal, "SIGTERM");
+	assert.equal(l.children[0].closed, true);
+	assert.equal(result.details.outcome, "aborted");
+	assert.match(text(result), /aborted; the specialist child was terminated/);
+	assert.equal(l.hooks.size, 0);
+	const already = new AbortController();
+	already.abort();
+	await assert.rejects(l.call("architect", "x", already.signal), /aborted before the child started/);
+});
+
+test("No child survives a reload", async (t) => {
+	const l = lab();
+	t.after(l.cleanup);
+	l.behaviours.push({ hang: true, ignoreTerm: true });
+	const pending = l.call("backend-engineer");
+	await until(() => l.children.length === 1);
+	await l.pi.emit("session_shutdown", { reason: "reload" });
+	const result = await pending;
+	assert.deepEqual(l.kills.map((k) => k.signal), ["SIGKILL"]);
+	assert.equal(result.details.outcome, "shutdown");
+	await assert.rejects(l.call("code-reviewer"), /shutting down/);
+});
+
+test("The final text and the stderr tail are capped", async (t) => {
+	const l = lab();
+	t.after(l.cleanup);
+	const big = "é".repeat(40 * 1024);
+	l.behaviours.push({ lines: [assistant(big, { totalTokens: 1 })] });
+	const result = await l.call("code-reviewer");
+	assert.equal(result.details.output_truncated, true);
+	assert.match(text(result), /\[specialist output cut at 64 KiB\]$/);
+	const kept = result.content[0].text.split("\n\n")[1];
+	assert.ok(Buffer.byteLength(kept) <= 64 * 1024 && !kept.includes("�"));
+	l.behaviours.push({ lines: [], code: 1, stderr: "x".repeat(10_000) + "THE END" });
+	const failed = await l.call("code-reviewer");
+	assert.equal(failed.isError, true);
+	assert.equal(failed.details.outcome, "failed");
+	assert.ok(Buffer.byteLength(failed.details.stderr_tail) <= 2048 && failed.details.stderr_tail.endsWith("THE END"));
+});
+
+test("Inert in a child: a specialist registers nothing", () => {
+	for (const env of [{ ...LEAD, NOGG_SPECIALIST_OF: "sf-lead-spec-1" }, { ...LEAD, NOGG_SESSION_ROLE: "specialist:architect" }]) {
+		const seen = [];
+		createSpecialistsExtension({ env })({ registerTool: () => seen.push("tool"), on: () => seen.push("on") });
+		assert.deepEqual(seen, []);
+	}
 });

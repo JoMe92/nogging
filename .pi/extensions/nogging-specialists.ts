@@ -469,3 +469,169 @@ export function runChild(o: RunOptions): { done: Promise<Outcome>; stop: (status
 	else o.signal?.addEventListener?.("abort", onAbort, { once: true });
 	return { done, stop };
 }
+
+// --- The tool -----------------------------------------------------------------
+
+export type SpecialistsOptions = {
+	env?: Env;
+	spawn?: SpawnFn;
+	clock?: Clock;
+	kill?: (child: Child, signal: string) => void;
+	gitState?: (cwd: string) => GitState;
+	onProcessExit?: (fn: () => void) => () => void;
+	/** The `pi` to run and the arguments before the child's own. */
+	pi?: { command: string; prefix: string[] };
+	guardPath?: string;
+	cwd?: string;
+	timeoutSeconds?: number;
+	graceMs?: number;
+};
+
+/** The same Pi that runs this extension, as the example subagent tool finds it, else `pi` on PATH. */
+export function piInvocation(): { command: string; prefix: string[] } {
+	const script = process.argv[1];
+	if (script && !script.startsWith("/$bunfs/") && existsSync(script)) return { command: process.execPath, prefix: [script] };
+	if (!/^(node|bun)(\.exe)?$/i.test(basename(process.execPath))) return { command: process.execPath, prefix: [] };
+	return { command: "pi", prefix: [] };
+}
+
+function defaultGuardPath(): string {
+	return join(dirname(fileURLToPath(import.meta.url)), "nogging-guard.ts");
+}
+
+function exitHook(fn: () => void): () => void {
+	process.on("exit", fn);
+	return () => { process.off("exit", fn); };
+}
+
+/** The tool description: what it does, every entry offered and every entry withheld with why. */
+export function toolDescription(offered: RosterEntry[], withheld: Array<[RosterEntry, string]>): string {
+	const lines = [
+		"Run one Nogging specialist from .claude/agents as a child Pi process, like Claude's Task tool, and get its final answer.",
+		"Pass the Bead ID, the task slice and the relevant spec excerpt in `task`. The child gets the specialist's instructions, only its mapped tools, your model and thinking level, and the Nogging guard; it cannot commit or change Beads, so you validate, commit and close.",
+		`At most ${MAX_CHILDREN} specialists run at once, at most one of them a writing specialist; each has a wall time and returns at most 64 KiB.`,
+	];
+	lines.push(offered.length ? "Available:" : "No specialist is available in this session.");
+	for (const entry of offered) lines.push(`- ${entry.type}${entry.writer ? " (writes)" : ""}: ${entry.description}`);
+	for (const [entry, why] of withheld) lines.push(`- ${entry.type}: ${why}`);
+	return lines.join("\n");
+}
+
+function refuse(message: string): never {
+	throw new Error(`specialist refused: ${message}`);
+}
+
+export function createSpecialistsExtension(options: SpecialistsOptions = {}) {
+	const env = options.env ?? process.env;
+	const spawn = options.spawn ?? (nodeSpawn as unknown as SpawnFn);
+	const clock: Clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
+	const kill = options.kill ?? killGroup;
+	const state = options.gitState ?? gitState;
+	const onProcessExit = options.onProcessExit ?? exitHook;
+	const graceMs = options.graceMs ?? KILL_GRACE_MS;
+
+	return function (pi: any) {
+		if (isInert(env)) return;
+		const running = new Map<string, { type: string; writer: boolean; stop: (s: Outcome["status"], signal?: string) => void }>();
+		let closed = false;
+		const startRoot = checkoutRoot(options.cwd ?? process.cwd());
+		const { offered, withheld } = offeredEntries(loadRoster(startRoot), env);
+		const typeSchema: Record<string, unknown> = { type: "string", description: "The roster entry to run (a file name in .claude/agents without .md)" };
+		if (offered.length) typeSchema.enum = offered.map((e) => e.type);
+
+		const execute = async (toolCallId: string, params: any, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: any) => {
+			if (closed) refuse("this Pi runtime is shutting down");
+			const type = params?.type;
+			const task = params?.task;
+			if (typeof type !== "string" || !TYPE_NAME.test(type)) refuse("`type` must be a roster entry name such as code-reviewer");
+			if (typeof task !== "string" || !task.trim()) refuse("`task` must say what the specialist does: the Bead ID, the task slice and the spec excerpt");
+			if (Buffer.byteLength(task, "utf8") > TASK_LIMIT_BYTES) refuse(`the task is over ${TASK_LIMIT_BYTES / 1024} KiB; point the specialist at files instead of pasting them`);
+			const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : (options.cwd ?? process.cwd());
+			const roster = loadRoster(checkoutRoot(cwd));
+			const entry = roster.find((e) => e.type === type);
+			if (!entry) refuse(`unknown specialist type ${JSON.stringify(type)}; available: ${roster.filter((e) => !e.unavailable).map((e) => e.type).join(", ") || "none"}`);
+			if (entry.unavailable) refuse(`${type} is unavailable: ${entry.unavailable}`);
+			if (readOnlyParent(env) && entry.writer) {
+				refuse(`${type} writes and this session is read-only; available here: ${roster.filter((e) => !e.unavailable && !e.writer).map((e) => e.type).join(", ")}`);
+			}
+			if (running.size >= MAX_CHILDREN) {
+				refuse(`${[...running.values()].map((r) => r.type).join(" and ")} are already running and at most ${MAX_CHILDREN} specialists run at once in a session; wait for one to finish`);
+			}
+			const writer = [...running.values()].find((r) => r.writer);
+			if (entry.writer && writer) {
+				refuse(`the writing specialist ${writer.type} is already running in this worktree and at most one writing specialist runs at a time; wait for it, or run a read-only entry beside it`);
+			}
+			if (signal?.aborted) refuse("the call was aborted before the child started");
+			const guard = options.guardPath ?? defaultGuardPath();
+			if (!existsSync(guard)) refuse(`the Nogging guard is missing at ${guard}, and no child runs without it`);
+			const seen = state(cwd);
+			const parent = {
+				provider: typeof ctx?.model?.provider === "string" ? ctx.model.provider : undefined,
+				model: typeof ctx?.model?.id === "string" ? ctx.model.id : undefined,
+				thinking: typeof ctx?.thinkingLevel === "string" ? ctx.thinkingLevel
+					: (typeof pi.getThinkingLevel === "function" ? pi.getThinkingLevel() : undefined),
+			};
+			const seconds = options.timeoutSeconds ?? timeoutSeconds(readConfig(cwd, env));
+			const invocation = options.pi ?? piInvocation();
+			const started = Date.now();
+			const run = runChild({
+				spawn, clock, kill, onProcessExit, command: invocation.command, prefix: invocation.prefix,
+				args: childArgs(entry, task, guard, parent, env), cwd, env: childEnv(entry, env),
+				timeoutMs: seconds * 1000, graceMs, signal, parent,
+			});
+			running.set(toolCallId, { type, writer: entry.writer, stop: run.stop });
+			let outcome: Outcome;
+			try { outcome = await run.done; } finally { running.delete(toolCallId); }
+			const [text, truncated] = capBytes(outcome.text, OUTPUT_LIMIT_BYTES);
+			const header = `[specialist ${type}: started from commit ${seen.commit}, worktree state ${seen.worktree_state}]`;
+			const why: Record<Outcome["status"], string> = {
+				completed: "", aborted: "The call was aborted; the specialist child was terminated.",
+				timed_out: `The specialist child ran out of its wall time of ${seconds} s and was terminated.`,
+				shutdown: "The Pi runtime shut down (quit or reload); the specialist child was terminated.",
+				failed: `The specialist child failed (exit ${outcome.exitCode ?? "unknown"}${outcome.stopReason ? `, stop ${outcome.stopReason}` : ""})${outcome.errorMessage ? `: ${outcome.errorMessage}` : "."}`,
+			};
+			const body = [header];
+			if (why[outcome.status]) body.push(why[outcome.status]);
+			if (text) body.push(text);
+			if (truncated) body.push(`[specialist output cut at ${OUTPUT_LIMIT_BYTES / 1024} KiB]`);
+			if (outcome.status !== "completed" && outcome.stderrTail.trim()) body.push(`stderr (last ${STDERR_TAIL_BYTES / 1024} KiB):\n${outcome.stderrTail.trim()}`);
+			const details: Record<string, unknown> = {
+				type, outcome: outcome.status, exit_code: outcome.exitCode, stop_reason: outcome.stopReason ?? null,
+				commit: seen.commit, worktree_state: seen.worktree_state, tools: childTools(entry, env),
+				output_truncated: truncated, duration_ms: Date.now() - started, timeout_seconds: seconds,
+				nogging_usage: outcome.usage,
+			};
+			if (outcome.note) details.note = outcome.note;
+			if (outcome.status !== "completed") details.stderr_tail = outcome.stderrTail;
+			return { content: [{ type: "text", text: body.join("\n\n") }], details, isError: outcome.status !== "completed" };
+		};
+
+		pi.registerTool({
+			name: "specialist",
+			label: "Specialist",
+			description: toolDescription(offered, withheld),
+			promptSnippet: "Delegate one isolated piece of work on your claimed Bead to a Nogging specialist, run as a bounded child Pi process",
+			promptGuidelines: [
+				"Use the specialist tool only for isolated work on the Bead you have claimed: a self-contained backend or frontend slice, a design question, a review pass or a test run.",
+				"A specialist never commits or changes Beads; validate its result, commit and close the Bead yourself.",
+			],
+			parameters: {
+				type: "object",
+				properties: { type: typeSchema, task: { type: "string", description: "The Bead ID, the task slice and the relevant spec excerpt, and what to hand back" } },
+				required: ["type", "task"],
+				additionalProperties: false,
+			},
+			executionMode: "parallel",
+			execute,
+		});
+
+		pi.on("session_start", () => { closed = false; });
+		// Decision 14: no child of this runtime outlives its shutdown, a reload included.
+		pi.on("session_shutdown", () => {
+			closed = true;
+			for (const child of running.values()) child.stop("shutdown", "SIGKILL");
+		});
+	};
+}
+
+export default createSpecialistsExtension();
