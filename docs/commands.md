@@ -147,6 +147,27 @@ Every verb only reads. `roadmap` carries the order of work of the open changes (
 `graph` the whole Beads graph with its layout for the Console's Graph page. The v1 envelope and
 field contract are documented in [Nogging Console API](console-api.md).
 
+## bead
+
+**Purpose.** What a Lead needs about one Bead, the same for every runtime. `bead context` prints
+the Bead's task brief: the Bead, its task line, the requirements and design Decisions it cites,
+the non-goals, the dependencies, the discoveries, the rules, the newest progress and hand-off,
+the test runs and the next step, each with its source. It only reads.
+
+**Common forms.**
+
+```bash
+./scripts/nogg bead context <id>
+./scripts/nogg bead context <id> --json
+./scripts/nogg bead context <id> --section <name> [--full]
+```
+
+Any role or the operator. The text is capped at 16 KiB, and a cut section names the
+`--section <name> --full` command that reloads it; `--json` carries the same content with
+`schema_version: 1`. A missing task mapping and a plan changed after the Bead was created are
+said in the brief; when Beads is unreachable the brief says so, still prints the OpenSpec and
+Git sections, and exits 3. See [Work context](work-context.md).
+
 ## evidence
 
 **Purpose.** Store a ticket Lead's summary and screenshots for its Bead, shown on the ticket in

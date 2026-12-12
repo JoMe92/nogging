@@ -172,6 +172,7 @@
     "docs/scheduled-loops.md",
     "docs/session-wake.md",
     "docs/test-control.md",
+    "docs/work-context.md",
     "docs/testing-policy.md",
     "openspec/config.yaml",
     "scripts/hooks/agy-guard",

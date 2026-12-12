@@ -175,6 +175,7 @@ module.exports = {
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },
     { from: 'docs/test-control.md', to: 'docs/nogging/test-control.md' },
+    { from: 'docs/work-context.md', to: 'docs/nogging/work-context.md' },
     { from: 'docs/testing-policy.md', to: 'docs/nogging/testing-policy.md' },
   ],
 
