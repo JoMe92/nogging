@@ -15,7 +15,8 @@
 #   - `cleanup` refuses a running record and succeeds on a stopped one;
 #   - `launch` performs no `bd` mutation;
 #   - a seeded secret value reaches neither the recorded command nor the log;
-#   - the append-only log writer rotates by size to the configured depth.
+#   - the append-only log writer rotates by size to the configured depth;
+#   - without `session_limits` a launch is unlimited and the list adds no line.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-agents.sh"; use_agent_stubs
@@ -59,7 +60,10 @@ chmod +x "$work/bin/bd"
 cat >"$work/bin/tmux" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "${1:-}" == "-L" ]] && shift 2
+# A host whose dedicated server runs fenced adds -N before the command.
+while [[ "${1:-}" == -L || "${1:-}" == -N ]]; do
+  if [[ $1 == -N ]]; then shift; else shift 2; fi
+done
 cmd="${1:-}"; shift || true
 d="${TMUX_STUB_DIR:?TMUX_STUB_DIR unset}"; mkdir -p "$d"
 printf '%s %s\n' "$cmd" "$*" >>"$d/calls.log"
@@ -509,6 +513,10 @@ grep -qE -- "--prompt [^ ]*/autonomous\.md" "$TMUX_STUB_DIR/calls.log" \
   || { echo "FAIL - lp-named: record profile is $(record "$rec" profile)"; fail=1; }
 "$nogg" session list >"$out" 2>&1
 check "lp-named: session list shows the profile" "trusted"
+refute "lp-named: without session_limits the list has no limits line" "session limits"
+[[ "$(record "$rec" session_limit)" == "{'decision': 'unlimited'}" ]] \
+  && echo "ok   - lp-named: an unlimited launch records its session_limit decision" \
+  || { echo "FAIL - lp-named: session_limit is $(record "$rec" session_limit)"; fail=1; }
 diff -q "$root/.nogging/launch-profiles/trusted.json" \
         "$repo_root/.nogging/launch-profiles/trusted.json" >/dev/null \
   && echo "ok   - lp-named: source trusted profile left unmutated" \

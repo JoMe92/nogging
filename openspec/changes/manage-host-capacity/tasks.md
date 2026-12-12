@@ -13,7 +13,7 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §2 and the matching host-capacity requirement. Add validated host-local max_parallel_heavy and slot_wait_seconds resolution shared by doctor, tests, nightly and run-quiet. Keep command, CI and security policy outside this layer. Document fallback and the environment of managed services.
   Tests: small (bounds, precedence and unknown keys). Medium (two local config roots, linked checkout, competing heavy slots and identical diagnostics). Check: scripts/lib/testing_stages_test.py, scripts/lib/testing_slots_test.py, scripts/nogg-test-nightly.test.sh, scripts/test-host-config.test.sh
 
-- [ ] TASK-HCP-003 [complex] [~640 loc] Limit concurrent sessions separately from test capacity (GitHub #401).
+- [x] TASK-HCP-003 [complex] [~640 loc] Limit concurrent sessions separately from test capacity (GitHub #401).
   Follow design §3 and the matching host-capacity requirement. Extend the existing launch admission check with an optional cap and verified reservation lifecycle. Expose active counts in doctor and list output. Do not silently change agent, add queueing or imply cross-host account enforcement.
   Tests: small (cap schema, role scope, counting and unknown liveness). Medium (parallel starts, failed launch, crash recovery, exact resume, lowered cap, quota and slot independence). Check: scripts/usage-gate.test.sh, scripts/session.test.sh, scripts/session-capacity.test.sh
 
