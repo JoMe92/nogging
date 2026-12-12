@@ -229,6 +229,15 @@ class GrantTest(unittest.TestCase):
         self.dir.write(action="ticket.release", plan_commit="abc1234")
         self.refused(lambda: self.dir.claim(action="ticket.plan"))
 
+    def test_a_planner_turn_grant_may_name_its_client(self):
+        turn = {"chat": "c", "request": "r", "provider": "p", "model": "m", "thinking": "high", "message_sha256": "d"}
+        for params in (turn, {**turn, "runtime": "claude"}):
+            self.dir.write(action="planner.turn", ticket=None, params=params)
+            self.assertEqual(self.dir.claim(action="planner.turn", ticket=None)["params"], params)
+        for params in ({k: v for k, v in turn.items() if k != "model"}, {**turn, "runtime": "claude", "tools": "x"}):
+            self.dir.write(action="planner.turn", ticket=None, params=params)
+            self.refused(lambda: self.dir.claim(action="planner.turn", ticket=None))
+
     def test_a_release_grant_names_the_plan_commit(self):
         self.dir.write(action="ticket.release", plan_commit="abc1234")
         self.assertEqual(self.dir.claim(action="ticket.release", plan_commit="abc1234")["plan_commit"], "abc1234")

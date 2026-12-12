@@ -355,3 +355,175 @@ def run_turn(request: pp.TurnRequest, child: Any, emit: Callable[[dict[str, Any]
             emit(usage)
     emit(outcome)
     return outcome
+
+
+# --- The command boundary: Claude's half of `nogg planner capabilities` and `nogg planner turn` ---
+
+@dataclass
+class Host:
+    """The facts of this host that a Claude planning turn decides from, all gathered by scripts/nogg."""
+    enabled: bool                                   # console.planner_chat
+    billing: str | None                             # console.planner_claude: subscription, api_key or off
+    claude: str | None
+    version: tuple[int, ...] | None
+    rows: list[dict[str, Any]]                      # the planning tier's Claude row: provider, model, effort
+    auth: Callable[[], Mapping[str, Any]]           # `claude auth status`, reduced: logged_in, method, provider, projects_dir
+    caller_class: str
+    claim: Callable[[str], dict[str, Any]]
+    root: str
+    state_dir: str                                  # private; one session record per chat
+    work_base: str                                  # private, outside every checkout; one working directory per chat
+    env: Mapping[str, str]
+    spawn: Callable[[list[str], dict[str, str], str], Any]
+    ensure_private_dir: Callable[[str], None]
+    now: Callable[[], str] = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    scrub: Callable[[str], str] = lambda s: s
+    limits: pp.Limits = field(default_factory=pp.Limits)
+    handle_sigterm: bool = False
+
+
+def unavailable_reason(host: Host, auth: Mapping[str, Any] | None = None) -> str | None:
+    if not host.enabled:
+        return "the planning chat is off on this host; set console.planner_chat to true in .nogging/config.json"
+    if host.billing not in BILLING:
+        return 'Claude Code planning is off on this host; set console.planner_claude to "subscription" or "api_key" in .nogging/config.json'
+    if host.claude is None:
+        return "Claude Code is not installed on this host"
+    if host.version is None or tuple(host.version) < MIN_VERSION:
+        return "this Claude Code is too old for a restricted planning chat; update Claude Code"
+    if not host.rows:
+        return "no Claude model is configured for planning"
+    if host.billing == "api_key":
+        return None if host.env.get("ANTHROPIC_API_KEY") else "no ANTHROPIC_API_KEY is set for the planner's api_key billing"
+    auth = host.auth() if auth is None else auth
+    if auth.get("logged_in") is not True:
+        return "Claude Code is not signed in on this host; run `claude auth login`"
+    if auth.get("provider") != "firstParty":
+        return "Claude Code is set up for another provider; planning never bills a provider you did not select"
+    if auth.get("method") != "claude.ai":
+        return 'Claude Code is not signed in with a Claude plan; use console.planner_claude "api_key" to bill an API key'
+    return None
+
+
+def capabilities(host: Host) -> dict[str, Any]:
+    """The Claude client as the chat shows it: available or why not, the model, efforts, the
+    modes it does not offer with their reasons, and what a turn may cost. No turn is started."""
+    reason = unavailable_reason(host)
+    models = [{"provider": PROVIDER, "model": row["model"],
+               "effort": row.get("effort") if row.get("effort") in EFFORTS else "high",
+               "state": "ready" if reason is None else "not_ready"} for row in host.rows] if host.billing in BILLING else []
+    return {"runtime": RUNTIME, "available": reason is None, "reason": reason,
+            "version": ".".join(str(p) for p in host.version) if host.version else None,
+            "models": models, "efforts": list(EFFORTS), "tools": [],
+            "authority": "read-only: no tool, command, write, planning lock, Bead or agent message",
+            "billing": host.billing if host.billing in BILLING else None,
+            "charges": CHARGES.get(host.billing or ""), "modes": [dict(m) for m in MODES],
+            "limits": {"message_chars": pp.MESSAGE_MAX_CHARS, "turn_seconds": int(host.limits.turn_seconds)}}
+
+
+def _write_private_json(path: str, doc: Mapping[str, Any]) -> None:
+    temp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, json.dumps(dict(doc)).encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.replace(temp, path)
+
+
+def read_session(path: str) -> dict[str, Any] | None:
+    """The chat's session record, or None when there is none; a record that is not ours is an error."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        doc = json.loads(handle.read(64 * 1024).decode("utf-8"))
+    if not isinstance(doc, dict) or doc.get("v") != 1:
+        raise ValueError("not a planner session record")
+    return doc
+
+
+def turn(host: Host, grant_id: str | None, stdin_fd: int, emit: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """One Claude planning turn behind the same gate as Pi's: only the Console service (class
+    `unknown`) with a single-use planner.turn grant whose params name `runtime: claude`, the chat,
+    request, model, effort and the SHA-256 of the message that arrives on stdin. The first turn of
+    a chat opens its session; every later one resumes exactly that session or fails, never another."""
+    def refuse(code, message, status="refused"):
+        event = pp.done_event(status, code=code, message=message)
+        emit(event)
+        return event
+    if host.caller_class != "unknown":
+        return refuse("not_allowed", "only the Console starts a planning turn, with a grant; agents and terminals never do")
+    if not grant_id:
+        return refuse("not_allowed", "a planning turn needs a Console grant")
+    try:
+        doc = host.claim(grant_id)
+    except Exception as exc:
+        return refuse(getattr(exc, "code", "bad_grant"), pp.sanitise_text(getattr(exc, "message", str(exc)), host.scrub, 300))
+    params = doc.get("params") if isinstance(doc, dict) else None
+    if not isinstance(params, dict) or params.get("runtime") != RUNTIME:
+        return refuse("bad_grant", "the grant holds no Claude turn")
+    auth = host.auth() if host.billing == "subscription" else {}
+    reason = unavailable_reason(host, auth)
+    if reason is not None:
+        return refuse("unavailable", reason)
+    try:
+        line, rest = pp.read_first_line(stdin_fd)
+        try:
+            first = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise pp.Refused("bad_request", "the first line of standard input is not JSON") from None
+        message = first.get("message") if isinstance(first, dict) and set(first) == {"message"} else None
+        pp.check_message(message)
+        if params.get("message_sha256") != pp.message_digest(message):
+            raise pp.Refused("bad_grant", "the message is not the one the grant was made for")
+        allowed = [(PROVIDER, row["model"]) for row in host.rows]
+        fields = {k: v for k, v in params.items() if k not in ("message_sha256", "runtime")}
+        request = pp.TurnRequest.parse({**fields, "message": message}, allowed)
+        if request.thinking not in EFFORTS:
+            raise pp.Refused("bad_request", f"an effort for Claude Code is one of {', '.join(EFFORTS)}")
+    except pp.Refused as refused:
+        return refuse(refused.code, refused.message)
+    if b"cancel" in rest:
+        return refuse("cancelled", "the turn was cancelled before it started", status="cancelled")
+    record_dir = os.path.join(host.state_dir, request.chat)
+    cwd = os.path.join(host.work_base, request.chat)
+    record_path = os.path.join(record_dir, "session.json")
+    try:
+        for path in (os.path.dirname(host.state_dir), host.state_dir, record_dir,
+                     os.path.dirname(host.work_base), host.work_base, cwd):
+            host.ensure_private_dir(path)
+        real = os.path.realpath(cwd)
+        if real == host.root or real.startswith(host.root.rstrip(os.sep) + os.sep):
+            raise RuntimeError("the working directory lies inside the checkout")
+        record = read_session(record_path)
+    except (OSError, RuntimeError, ValueError):
+        return refuse("unavailable", "the planner's private state cannot be prepared", status="failed")
+    if record and (record.get("session") != session_uuid(request.chat) or record.get("model") != request.model):
+        return refuse("model_pinned", "this chat's Claude conversation runs another model; fork it to use this one")
+
+    def proven():
+        if record is not None:
+            return
+        try:
+            _write_private_json(record_path, {"v": 1, "session": session_uuid(request.chat), "model": request.model,
+                                              "billing": host.billing, "projects_dir": auth.get("projects_dir"),
+                                              "started_at": host.now()})
+        except OSError:
+            raise pp.Refused("unavailable", "the chat's session record cannot be written; nothing was answered") from None
+    argv = claude_argv(host.claude, request, billing=host.billing, resume=record is not None)
+    try:
+        child = host.spawn(argv, claude_env(host.env, host.billing), cwd)
+    except OSError:
+        return refuse("unavailable", "Claude Code could not be started", status="failed")
+    previous = signal.signal(signal.SIGTERM, pp._terminated) if host.handle_sigterm else None
+    try:
+        return run_turn(request, child, emit, control_fd=stdin_fd, resume=record is not None, billing=host.billing,
+                        on_proven=proven, limits=host.limits, scrub=host.scrub)
+    except pp.Terminated:
+        pp.stop_child(child, host.limits.exit_seconds)
+        return refuse("cancelled", "the turn was cancelled", status="cancelled")
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)

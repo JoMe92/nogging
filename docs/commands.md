@@ -213,7 +213,7 @@ See [Console](console.md#results).
 
 ## planner
 
-**Purpose.** The Console's read-only planning chat with Pi (console-product-workspace). The Console
+**Purpose.** The Console's read-only planning chat with Pi, or Claude Code (console-product-workspace). The Console
 runs it; nothing else may start a turn.
 
 **Common forms.**
@@ -246,6 +246,24 @@ kept, and the child's whole process group stopped. Nothing a model says is ever 
 the turn makes no Beads call, takes no lock, writes no file outside the chat's private Pi session
 (`.nogging/state/console/planner-pi/<chat>/`, `0700`) and messages no agent. The exit status is 0
 whenever a `done` was printed.
+
+**Claude Code as the client.** With `console.planner_claude` set to `subscription` or `api_key`,
+`capabilities` also lists Claude Code in `clients` (Pi first; the top-level fields stay Pi's): Claude
+Code 2.1.0 or newer, the `complex` tier's Claude model, the sign-in that `claude auth status` reports
+(only a Claude plan of the first-party provider for `subscription`; `ANTHROPIC_API_KEY` for
+`api_key`), what a turn may cost (`charges`) and the modes it does not offer with their reasons
+(`modes`: no project readers, never Claude's own file, shell or web tools). A grant whose params add
+`runtime: claude` starts one `claude -p` child with the stream-json protocol, `--tools ""`, an empty
+`--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, `--permission-mode
+dontAsk` (and `--bare` for `api_key`), in a private per-chat directory under
+`$XDG_CACHE_HOME/nogging-planner-claude/` outside every checkout, with an allow-listed environment.
+Its `system/init` record must prove no tool, MCP server or plugin, that permission mode, the exact
+model and the chat's own session; otherwise, and on any tool use or control request, the turn ends
+`refused` before an answer is shown. The first turn opens the chat's session (`--session-id`, recorded
+in `.nogging/state/console/planner-claude/<chat>/session.json`, `0600`), every later one resumes
+exactly it (`--resume`); a session Claude no longer has ends `failed` with `session_missing` and is
+never replaced. Cancel sends Claude's interrupt and keeps the partial text. `usage.cost` is only
+reported for `api_key`, where it is billed.
 
 ## roadmap
 
