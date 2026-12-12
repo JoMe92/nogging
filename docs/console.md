@@ -418,6 +418,31 @@ Each sub-page with nothing to show says in words what is in force and where it i
 - **Defaults** (`#/settings/defaults`): the default harness and backend, the Lead cap
   (`console.max_leads`) and the Lead access (`console.lead_access`), each with where it is set.
 
+Above the sub-page a **Which Console is this** row tells the page, the service and the installed
+files apart, so a stale browser tab or a service that was never restarted after an update is not
+mistaken for a missing feature. It lists:
+
+- **This page**: the build digest (twelve hex characters of a SHA-256 over every shipped file)
+  that the service stamped into the page when it sent it;
+- **Serving build**: the digest of the file set the service read when it started, the version it
+  started on and when;
+- **Installed files**: the digest of the Console files on disk now;
+- **Installed CLI**: the version `nogg api version` reports now;
+- **Latest release**: always "unknown" for now. No release is looked up from here, so an unknown
+  release is never shown as "up to date".
+
+The verdict is one of: *current* (one build everywhere); *stale tab* (the page differs from the
+service: reload is offered as a button you press, and a warning says a reload drops what you typed
+in an open form, since the Console does not reload for you); *stale service* (the installed CLI or
+files differ from what the service runs, including the same version string over different files:
+restart the service, below); *unknown* (a fact could not be read; the row says which and points to
+`nogg api version` and `nogg console service status`); and the explicit notes *the service predates
+diagnostics* (an older service answers 404 for `/api/v1/build`), *sign in again* and *the service
+did not answer*. To diagnose a stale service, restart it as the Service section describes: re-run
+`nogg console service enable` at your terminal on the host. The Console never restarts itself,
+never asks anything outside this host, and puts no path in the answer. A packed install without
+`.git` is identified from its files alone.
+
 The sub-pages ask the Console every 30 seconds while open; the Console reads `nogg api routing` at
 most once every 15 seconds for all browsers together and keeps the last good answer when a read
 fails. Nothing here writes a file: a model or effort change is requested as tracked work (below),
