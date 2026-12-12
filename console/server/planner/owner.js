@@ -84,7 +84,7 @@ function freshCode() {
  * @param {ReturnType<typeof import('./store.js').openPlannerState>} state
  * @param {{now?: () => number}} [options]
  */
-export function createOwners(state, { now = Date.now } = {}) {
+export function createOwners(state, { now = Date.now, lockWaitMs } = {}) {
   const { project } = state;
   const iso = () => new Date(now()).toISOString();
   const ownerPath = (owner) => state.path('owners', owner, 'owner.json');
@@ -98,7 +98,7 @@ export function createOwners(state, { now = Date.now } = {}) {
 
   /** Run `fn(record)` on the owner's current record under its lock; null record when it is gone. */
   function locked(owner, fn) {
-    return withFileLock(state.path('owners', `${owner}.lock`), () => fn(readOwner(owner))).catch((error) => {
+    return withFileLock(state.path('owners', `${owner}.lock`), () => fn(readOwner(owner)), lockWaitMs ? { waitMs: lockWaitMs } : {}).catch((error) => {
       if (error instanceof PlannerUnavailable && error.code === 'busy') {
         throw new OwnerRefused(409, 'busy', 'this owner is being changed on another device; try again');
       }
@@ -132,10 +132,20 @@ export function createOwners(state, { now = Date.now } = {}) {
 
   const active = (record) => record.devices.filter((d) => !d.revoked_at);
   const hasDraft = (owner) => namesIn(state.path('owners', owner, 'drafts')).some((name) => /^[0-9a-f]{32}\.json$/.test(name));
-  const lastTouch = (record) => Math.max(
-    Date.parse(record.created_at) || 0,
-    ...record.devices.map((d) => Math.max(Date.parse(d.created_at) || 0, Date.parse(d.revoked_at) || 0)),
-  );
+  // The newest change of a record. A date that cannot be read counts as now, never as long ago, so
+  // a damaged record is kept rather than pruned.
+  const lastTouch = (record) => {
+    const times = [record.created_at];
+    for (const d of record.devices) times.push(d.created_at, d.revoked_at);
+    let last = 0;
+    for (const value of times) {
+      if (value === undefined || value === null) continue;
+      const at = typeof value === 'string' ? Date.parse(value) : NaN;
+      if (!Number.isFinite(at)) return Infinity;
+      last = Math.max(last, at);
+    }
+    return Number.isFinite(Date.parse(record.created_at)) ? last : Infinity;
+  };
 
   /** Remove empty owners past the grace period; returns how many went. Never one with a draft. */
   async function prune(names) {
@@ -250,9 +260,14 @@ export function createOwners(state, { now = Date.now } = {}) {
       } catch {
         doc = null;
       }
-      if (!removeDoc(path) || !doc || !(doc.expires_at > now())) throw refused();
-      if (!OPAQUE_ID.test(doc.owner ?? '')) throw refused();
+      if (!doc || !OPAQUE_ID.test(doc.owner ?? '')) {
+        removeDoc(path);
+        throw refused();
+      }
+      // The code is burnt under the owner's lock, so a busy owner leaves it usable; of two
+      // redemptions only the one whose removal wins goes on.
       const made = await locked(doc.owner, (record) => {
+        if (!removeDoc(path) || !(doc.expires_at > now())) throw refused();
         if (!record || !active(record).some((d) => d.id === doc.by_device)) throw refused();
         if (active(record).length >= MAX_ACTIVE_DEVICES) {
           throw new OwnerRefused(409, 'device_limit', `an owner pairs at most ${MAX_ACTIVE_DEVICES} devices`);

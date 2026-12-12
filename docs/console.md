@@ -1445,8 +1445,10 @@ An owner record changes only under its lock, `owners/<owner>.lock`, so two Conso
 share one state folder lose no device entry. Waiting for the lock never blocks the server and ends
 after two seconds with a `busy` refusal (409), which the page asks to try again. A lock whose
 process is gone, or one older than 30 seconds, is stale: exactly one process claims its takeover,
-by creating `<lock>.taking` exclusively, and removes the lock only while it is still the file it
-judged stale.
+by creating `<lock>.taking` exclusively, and removes the lock only while its inode, time and
+random nonce are still those it judged stale. A holder releases its lock only while it still
+carries its own nonce. A pairing code is used up under the owner's lock, so a `busy` refusal
+leaves it valid. An owner record with a date that cannot be read is never pruned.
 
 | Path | Holds |
 | --- | --- |

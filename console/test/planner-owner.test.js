@@ -9,7 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  PlannerUnavailable, STATE_VERSION, createDoc, openPlannerState, projectIdOf, withFileLock, writeDoc,
+  PlannerUnavailable, STATE_VERSION, createDoc, lockIdentity, openPlannerState, projectIdOf, takeOver, withFileLock, writeDoc,
 } from '../server/planner/store.js';
 import { spawnSync } from 'node:child_process';
 import { DraftRefused, TITLE_MAX, cleanTitle, createDrafts } from '../server/planner/drafts.js';
@@ -667,4 +667,52 @@ test('empty owners are pruned at the folder limit only after the grace period, n
   assert.ok(made.key);
   const left = readdirSync(state.path('owners')).filter((n) => /^[0-9a-f]{32}$/.test(n));
   assert.deepEqual(left.sort(), [names[0], made.owner].sort(), 'only the owner with a draft and the new one');
+});
+
+// Security review of PR #671.
+test('a takeover never removes a newer lock that reuses the judged inode', () => {
+  const { stateDir } = project();
+  const lock = join(stateDir, 'z.lock');
+  writeDoc(lock, { pid: process.pid, at: new Date().toISOString(), nonce: 'newer' });
+  const now = lockIdentity(lock);
+  // A contender judged an older lock with the same inode and mtime but another nonce.
+  assert.equal(takeOver(lock, { ...now, held: { ...now.held, nonce: 'older' } }), false);
+  assert.equal(takeOver(lock, { ...now, mtimeMs: now.mtimeMs - 1 }), false);
+  assert.ok(existsSync(lock), 'the newer lock stays');
+  assert.ok(!existsSync(`${lock}.taking`));
+  assert.equal(takeOver(lock, now), true, 'the very lock judged stale goes');
+});
+
+test('a holder whose lock was taken over does not remove the new holder\'s lock', async () => {
+  const { stateDir } = project();
+  const lock = join(stateDir, 'w.lock');
+  await withFileLock(lock, () => {
+    // Taken over meanwhile: the lock is now another process's.
+    writeDoc(lock, { pid: process.pid, at: new Date().toISOString(), nonce: 'someone-else' });
+  });
+  assert.equal(lockIdentity(lock).held.nonce, 'someone-else');
+});
+
+test('a pairing code refused as busy stays usable', async () => {
+  const where = project();
+  const state = openPlannerState(where);
+  const owners = createOwners(state, { now: () => NOW, lockWaitMs: 30 });
+  const first = await owners.enrol('Laptop');
+  const { code } = owners.createPairCode(first);
+  const lock = state.path('owners', `${first.owner}.lock`);
+  writeDoc(lock, { pid: process.pid, at: new Date().toISOString(), nonce: 'held' });
+  await assert.rejects(() => owners.redeemPairCode(code, 'Phone'), (e) => e instanceof OwnerRefused && e.code === 'busy');
+  rmSync(lock);
+  assert.ok((await owners.redeemPairCode(code, 'Phone')).key, 'the code still works once');
+  await assert.rejects(() => owners.redeemPairCode(code, 'Again'), (e) => e.code === 'bad_code');
+});
+
+test('an owner record with an unreadable date is never pruned', async () => {
+  const { state, owners } = stores(project(), () => NOW + 10 * OWNER_GRACE_MS);
+  const names = fillWithEmptyOwners(state, new Date(NOW).toISOString());
+  for (const owner of names) {
+    writeDoc(state.path('owners', owner, 'owner.json'), { owner, project: state.project, created_at: 'not a date', devices: [] });
+  }
+  await assert.rejects(() => owners.enrol(), (e) => e.code === 'owner_limit');
+  assert.equal(readdirSync(state.path('owners')).filter((n) => /^[0-9a-f]{32}$/.test(n)).length, MAX_OWNER_DIRS);
 });

@@ -187,19 +187,15 @@ const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
  */
 export async function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
   const until = Date.now() + waitMs;
-  const taking = `${lock}.taking`;
+  const nonce = randomBytes(16).toString('hex');
   for (;;) {
-    if (createDoc(lock, { pid: process.pid, at: new Date().toISOString() })) break;
-    let held = null;
-    let stat = null;
-    try {
-      stat = lstatSync(lock);
-      held = readDoc(lock);
-    } catch { /* gone or unreadable: judged by its age below */ }
-    if (stat) {
-      const age = Date.now() - stat.mtimeMs;
+    if (createDoc(lock, { pid: process.pid, at: new Date().toISOString(), nonce })) break;
+    const judged = lockIdentity(lock);
+    if (judged) {
+      const { held } = judged;
+      const age = Date.now() - judged.mtimeMs;
       const stale = age > staleMs || (held && Number.isInteger(held.pid) && !processAlive(held.pid));
-      if (stale && takeOver(lock, taking, stat.ino, staleMs)) continue;
+      if (stale && takeOver(lock, judged, { staleMs })) continue;
     }
     if (Date.now() >= until) throw new PlannerUnavailable('busy', 'the planner state is being changed elsewhere; try again');
     await pause(5 + Math.floor(Math.random() * 15));
@@ -207,21 +203,38 @@ export async function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = 
   try {
     return await fn();
   } finally {
-    removeDoc(lock);
+    // Removed only while it is still ours: after a takeover the lock belongs to someone else.
+    const now = lockIdentity(lock);
+    if (now?.held?.nonce === nonce) removeDoc(lock);
   }
 }
 
-/** Remove the stale lock `ino` when this process wins the claim; true when it did. */
-function takeOver(lock, taking, ino, staleMs) {
+/** What identifies one lock file: its inode, its mtime and its content (with its nonce); null when gone. */
+export function lockIdentity(lock) {
+  let stat;
+  try { stat = lstatSync(lock); } catch { return null; }
+  let held = null;
+  try { held = readDoc(lock); } catch { /* unreadable: judged by inode and mtime alone */ }
+  return { ino: stat.ino, mtimeMs: stat.mtimeMs, held };
+}
+
+const sameLock = (a, b) => Boolean(a && b) && a.ino === b.ino && a.mtimeMs === b.mtimeMs
+  && (a.held?.nonce ?? null) === (b.held?.nonce ?? null);
+
+/**
+ * Remove the stale lock `judged` (lockIdentity) when this process wins the claim; true when it did.
+ * The lock is removed only when its inode, mtime and nonce are all still the ones judged stale, so a
+ * newer lock that reuses the inode is never removed.
+ */
+export function takeOver(lock, judged, { staleMs = LOCK_STALE_MS } = {}) {
+  const taking = `${lock}.taking`;
   if (!createDoc(taking, { pid: process.pid, at: new Date().toISOString() })) {
     // A claimant that died halfway leaves its claim behind; an old one is cleared.
     try { if (Date.now() - lstatSync(taking).mtimeMs > staleMs) removeDoc(taking); } catch { /* gone */ }
     return false;
   }
   try {
-    return lstatSync(lock).ino === ino && removeDoc(lock);
-  } catch {
-    return false;
+    return sameLock(lockIdentity(lock), judged) && removeDoc(lock);
   } finally {
     removeDoc(taking);
   }
