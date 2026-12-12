@@ -1614,7 +1614,8 @@ over) and replaces whole files atomically.
   plans and audit lines). It leaves a tombstone, so a stale tab cannot recreate the chat (`410
   deleted`), until the provider session is forgotten: its directory under `planner-pi/` is removed
   with the chat (a link there is removed, not followed), and a removal that failed is retried by
-  the sweep.
+  the sweep. Reading the deletion preview can also write the ledger when it reconciles a reply left
+  running by a crashed Console.
 - **A reply a crash left running** blocks neither a deletion nor the retention: both reconcile it
   to *unknown* first; only a reply this Console really runs refuses them (`409 turn_running`).
 - **Retention.** With `archived_days` set, archived drafts unchanged for that long are deleted the

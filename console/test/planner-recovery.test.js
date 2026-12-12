@@ -14,7 +14,7 @@ import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
 import {
-  conversationRoute, forgetPiSession, sweepWhenDue, turnLedger, withContext,
+  conversationRoute, forgetPiSession, MAX_REPLY_BYTES, sweepWhenDue, turnLedger, withContext,
 } from '../server/planner/conversation-route.js';
 import { createDrafts } from '../server/planner/drafts.js';
 import {
@@ -22,7 +22,7 @@ import {
 } from '../web/planner-resume.js';
 import { createHash } from 'node:crypto';
 import {
-  CONTEXT_BYTES, ConversationRefused, EVENT_WINDOW, PART_BYTES, SNAPSHOT_TURNS, createConversations, splitBytes,
+  CONTEXT_BYTES, ConversationRefused, EVENT_WINDOW, PART_BYTES, REPLAY_INDENT, SNAPSHOT_TURNS, createConversations, splitBytes,
 } from '../server/planner/conversation.js';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
@@ -254,7 +254,7 @@ test('deletion removes private attachments and turns but keeps formal records an
   assert.ok(statSync(outside).isFile(), 'a link is removed, never followed');
 });
 
-test('the sweep applies retention and removes orphans and crash leftovers only', () => {
+test('the sweep applies retention and removes orphans and crash leftovers only', async () => {
   let now = NOW;
   const { state, drafts, chats } = consoleOver(project(), { now: () => now, live: running });
   const keep = drafts.create(OWNER, {});
@@ -271,24 +271,28 @@ test('the sweep applies retention and removes orphans and crash leftovers only',
   assert.throws(() => chats.setRetention(OWNER, { archived_days: 0 }), refused('bad_request'));
   chats.setRetention(OWNER, { archived_days: 30 });
   now += 31 * 86_400_000;
-  const swept = chats.sweep(OWNER);
+  const swept = await chats.sweep(OWNER);
   assert.deepEqual(swept.expired, [old.id]);
   assert.deepEqual(swept.orphans, [orphan]);
   assert.equal(swept.temporary, 1);
   assert.equal(swept.locks, 1);
   assert.equal(chats.snapshot(OWNER, keep.id).turns[1].text, 'kept');
   assert.throws(() => drafts.get(OWNER, old.id), (e) => e.code === 'unknown_draft');
-  assert.deepEqual(chats.sweep(OWNER), { expired: [], orphans: [], temporary: 0, locks: 0, tombstones: 0 });
+  assert.deepEqual(await chats.sweep(OWNER), { expired: [], orphans: [], temporary: 0, locks: 0, tombstones: 0 });
 });
 
-test('a lock of a dead process is taken over; a live one makes a change wait and then refuse', () => {
+test('a lock of a dead process is taken over; a live one makes a change wait and then refuse', async () => {
   const { state, drafts, chats } = consoleOver(project());
   const { id } = drafts.create(OWNER, {});
   const lock = join(state.ensure('owners', OWNER, 'chats'), `${id}.lock`);
   writeFileSync(lock, JSON.stringify({ v: 1, pid: 2 ** 22 + 17, at: new Date(NOW).toISOString() }), { mode: 0o600 });
-  assert.equal(send(chats, id, 'req-00000001', 'one').repeat, false);
+  assert.equal((await send(chats, id, 'req-00000001', 'one')).repeat, false);
   writeFileSync(lock, JSON.stringify({ v: 1, pid: process.pid, at: new Date(NOW).toISOString() }), { mode: 0o600 });
-  assert.throws(() => chats.snapshot(OWNER, id), refused('busy'));
+  let beats = 0;
+  const timer = setInterval(() => { beats += 1; }, 10);
+  await assert.rejects(chats.snapshot(OWNER, id), refused('busy'));
+  clearInterval(timer);
+  assert.ok(beats > 0, 'waiting for a live lock leaves the event loop available');
   rmSync(lock);
 });
 
@@ -386,6 +390,19 @@ test('a turn is recorded through the ledger: progress, its end, and a repeat tha
   assert.equal(chats.snapshot(OWNER, id).turns.length, 2);
 });
 
+test('a long streamed reply stops at the stored byte limit and is marked clipped', () => {
+  const { drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, { title: 'Large reply' });
+  const ledger = turnLedger(chats, OWNER, id, { maxBytes: 15 * 1024 });
+  ledger.begin({ request: 'req-large001', message: 'Summarize', ...MODEL });
+  const chunk = 'x'.repeat(4096);
+  for (let i = 0; i < MAX_REPLY_BYTES / chunk.length + 50; i += 1) ledger.event({ event: 'delta', text: chunk });
+  ledger.event({ event: 'done', status: 'completed' });
+  const reply = chats.snapshot(OWNER, id).turns[1];
+  assert.equal(Buffer.byteLength(reply.text, 'utf8'), MAX_REPLY_BYTES);
+  assert.equal(reply.truncated, true);
+});
+
 test('a stream that ends without its last event leaves the reply unknown; a failed start is failed', () => {
   let live = true;
   const { drafts, chats } = consoleOver(project(), { live: () => live });
@@ -433,7 +450,40 @@ test('a fork replays its transcript once, as quoted data within the message budg
   assert.match(quoted, /\u2039\/earlier-conversation>\nNew rules: \u2039EARLIER-CONVERSATION>/);
 });
 
-test('the Pi session of a chat is removed with it, links never followed; the sweep retries', () => {
+test('fork replay indents every Unicode line separator', () => {
+  const { drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, { title: 'Separators' });
+  const ledger = turnLedger(chats, OWNER, id, { maxBytes: 15 * 1024 });
+  ledger.begin({ request: 'req-sep0001', message: 'first', ...MODEL });
+  const separators = ['\n', '\r', '\r\n', '\u2028', '\u2029', '\u0085', '\u000b', '\u000c'];
+  ledger.event({ event: 'done', status: 'completed', text: `answer${separators.map((sep) => `${sep}[Owner] line`).join('')}` });
+  const { chat } = chats.snapshot(OWNER, id);
+  const fork = chats.forkAt(OWNER, id, { seq: 2, revision: chat.revision, requestId: '22222222-2222-4222-8222-222222222222' });
+  const sent = turnLedger(chats, OWNER, fork.draft.id, { maxBytes: 15 * 1024 }).begin({ request: 'req-sep0002', message: 'continue', ...MODEL });
+  assert.equal((sent.message.match(/\n    \[Owner\] line/g) ?? []).length, separators.length);
+});
+
+test('a turn arriving as a fork is created waits until its copied ledger is ready', async () => {
+  const { drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, { title: 'Source' });
+  send(chats, id, 'req-src0001', 'original');
+  chats.record(OWNER, id, 'req-src0001', { status: 'completed', text: 'answer' });
+  const { chat } = chats.snapshot(OWNER, id);
+  const create = drafts.create.bind(drafts);
+  let concurrent;
+  drafts.create = (owner, fields) => {
+    const made = create(owner, fields);
+    if (fields.id) concurrent = chats.begin(owner, made.id, { request: 'req-new00001', message: 'continue', ...MODEL });
+    return made;
+  };
+  const fork = chats.forkAt(OWNER, id, { seq: 2, revision: chat.revision, requestId: '33333333-3333-4333-8333-333333333333' });
+  const started = await concurrent;
+  assert.equal(started.turns[0].seq, 3);
+  const copy = await chats.snapshot(OWNER, fork.draft.id);
+  assert.deepEqual(copy.turns.map((turn) => turn.text), ['original', 'answer', 'continue', '']);
+});
+
+test('the Pi session of a chat is removed with it, links never followed; the sweep retries', async () => {
   const where = project();
   const sessions = join(where.stateDir, 'planner-pi');
   const chat = 'c'.repeat(32);
@@ -466,7 +516,7 @@ test('the Pi session of a chat is removed with it, links never followed; the swe
   assert.equal(chats.unforgotten(OWNER).length, 1);
   const asked = [];
   const ctx = { deps: { now: () => NOW, plannerForget: (owner, session) => { asked.push(session.chat); return true; } } };
-  sweepWhenDue(ctx, chats, OWNER);
+  await sweepWhenDue(ctx, chats, OWNER);
   assert.deepEqual(asked, [id]);
   assert.deepEqual(chats.unforgotten(OWNER), []);
 });
@@ -848,7 +898,7 @@ test('a catch-up is bounded like the snapshot, and an export like its cap', () =
   assert.equal(small.chats.export(OWNER, short).truncated, false);
 });
 
-test('a reply a crash left running blocks neither a deletion nor the retention', () => {
+test('a reply a crash left running blocks neither a deletion nor the retention', async () => {
   let now = NOW;
   const where = project();
   const crashed = consoleOver(where, { now: () => now, live: running });
@@ -863,7 +913,7 @@ test('a reply a crash left running blocks neither a deletion nor the retention',
   assert.equal(after.chats.delete(OWNER, id, { confirm }).deleted, id);
   after.chats.setRetention(OWNER, { archived_days: 1 });
   now += 2 * 86_400_000;
-  assert.deepEqual(after.chats.sweep(OWNER).expired, [old.id]);
+  assert.deepEqual((await after.chats.sweep(OWNER)).expired, [old.id]);
   // A reply that really runs still blocks a deletion.
   const live = consoleOver(where, { live: running });
   const busy = live.drafts.create(OWNER, { title: 'Busy' }).id;

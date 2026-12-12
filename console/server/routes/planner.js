@@ -209,9 +209,9 @@ export default {
       // Everything below belongs to an owner.
       if (!identity) return refuse(403, 'owner_required', 'enrol this device or pair it with a code from an enrolled device first');
       const chats = conversation.conversationsFor(ctx, state, drafts);
-      conversation.sweepWhenDue(ctx, chats, identity.owner);
+      await conversation.sweepWhenDue(ctx, chats, identity.owner);
       if (conversation.conversationRoute(ctx.pathname.slice(PREFIX.length))) {
-        return conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats });
+        return await conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats });
       }
       const attachments = context.contextFor(ctx, state, chats);
       if (context.contextRoute(ctx.pathname.slice(PREFIX.length))) {
