@@ -276,10 +276,11 @@ def _finished(fact: dict[str, Any]) -> bool:
     return bool(fact.get("stopped")) or (fact.get("signal") or {}).get("kind") == "done"
 
 
-def _went_on(fact: dict[str, Any], limit: dict[str, Any]) -> bool:
-    """A turn started after the limit was seen: the session went on by itself."""
-    started = _moment(fact.get("turn_started")) if fact.get("turn_started") else None
-    elapsed = seconds_since(limit.get("at") or limit["since"], started) if started else None
+def went_on(started: Any, limit: dict[str, Any]) -> bool:
+    """A turn started (`started`, the newest `turn_start`) after the limit was first
+    seen (its `at`, else its `since`): the session went on by itself."""
+    moment = _moment(started) if started else None
+    elapsed = seconds_since(limit.get("at") or limit["since"], moment) if moment else None
     return elapsed is not None and elapsed > 0
 
 
@@ -319,7 +320,7 @@ def _limit_step(fact: dict[str, Any], memory: dict[str, Any], now: datetime) -> 
         return [] if remaining < 0 else [_resume(fact, limit)]
     if not limit:
         return None
-    if state == "working" or _went_on(fact, limit):
+    if state == "working" or went_on(fact.get("turn_started"), limit):
         memory.pop("limit")
         return None
     if _finished(fact) or (state != "idle" and not (state == "needs_input" and fact.get("switch_prompt"))):

@@ -1408,6 +1408,11 @@ Wait out an account-wide usage limit, then send the session its resume message.
 ./scripts/nogg session resume-when-ready <name> [--message "<instruction>"]
 ```
 
+It resumes once per limit, after the reset and never before it. A session that
+is not at its limit, works again, started a turn since, or was stopped or
+signalled `done` gets nothing, and so does a limit the dispatcher already
+resumed.
+
 **Used by.** The operator and the Orchestration Agent. See
 [Usage limits](usage-limits.md).
 

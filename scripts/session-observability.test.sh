@@ -333,6 +333,115 @@ PY
 printf '%s\n' "$out"
 [[ $rc -eq 0 ]] || fail=1
 
+# SPEC-k3kx: `resume-when-ready` waits out the anchored reset and resumes once. The
+# clock and the wait are injected; each host zone gets a fresh store.
+for host_tz in UTC America/New_York; do
+  root="$work/resume-ready-${host_tz//\//-}"; make_obs_root "$root"
+  out=$(NOGGING_ROOT="$root" TZ="$host_tz" python3 - "$nogg" <<'PY' 2>&1
+import contextlib, datetime as dt, io, json, os, sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("sf_sob_resume_ready", sys.argv[1]).load_module()
+panes, live, sent = {}, set(), []
+clock, naps, wakes = [None], [], []
+m.session_pane_text = lambda name, escapes=False: panes.get(name, "")
+m.tmux_sessions = lambda: set(live)
+m._herdr_status = lambda rec: None
+m.session_send = lambda name, message, verify=False, hold_when_working=False: sent.append((name, clock[0]))
+m.session_action = lambda name, action, *args, **kwargs: sent.append((name, f"{action}:{args[0] if args else ''}"))
+store = m.sessions_dir(); store.mkdir(parents=True, exist_ok=True)
+composer = "─" * 40 + "\n❯ \n" + "─" * 40 + "\n"
+def at(stamp): return dt.datetime.fromisoformat(stamp)
+def hit(clock_text): return f"You've hit your 5-hour limit · resets {clock_text} (Europe/Berlin)"
+def record(name, state="running"):
+    (store / f"{name}.json").write_text(json.dumps({"name": name, "bead_id": "SPEC-x", "role": "lead",
+                                                    "agent": "claude", "state": state}))
+def event(name, **row):
+    with m.session_events_path(name).open("a") as fh:
+        fh.write(json.dumps({"schema": 2, "session": name, **row}) + "\n")
+def limited(name, text=hit("3:10am"), error="2026-12-12T01:00:07+00:00", hook=True):
+    record(name)
+    live.add(name)
+    panes[name] = "  ⎿  " + text + "\n" + composer
+    if hook:
+        event(name, event="turn_start", timestamp="2026-12-12T01:00:06+00:00")
+        event(name, event="turn_error", error="rate_limit", excerpt=text, timestamp=error)
+def nap(seconds):
+    naps.append(seconds)
+    clock[0] += dt.timedelta(seconds=seconds)
+    while wakes and clock[0] >= wakes[0][0]:
+        wakes.pop(0)[1]()
+def run(name, start, poll=600):
+    clock[0], naps[:] = at(start), []
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        m.session_resume_when_ready(name, poll_interval=poll, now=lambda: clock[0], sleep=nap)
+    return out.getvalue().strip()
+failed = []
+def expect(desc, want, got):
+    desc = f"TZ={os.environ['TZ']}: {desc}"
+    print(("ok   - " if want == got else "FAIL - ") + desc + ("" if want == got else f": expected {want!r}, got {got!r}"))
+    want == got or failed.append(desc)
+RESET = at("2026-12-12T02:10:00+00:00")   # 03:10 Berlin
+
+limited("r-a")
+expect("an early start waits and resumes once", "resumed r-a", run("r-a", "2026-12-12T01:00:30+00:00"))
+expect("the one send is at the reset, not before it", [("r-a", RESET)], sent)
+expect("every wait is bounded and none is a spin", True, bool(naps) and all(0 < n <= 600 for n in naps))
+expect("a second run on the stale screen sends nothing", "r-a: already resumed; nothing was sent",
+       run("r-a", "2026-12-12T02:30:00+00:00"))
+expect("and waits for nothing", [], naps)
+expect("still one send", 1, len(sent))
+
+sent.clear()
+limited("r-work")
+event("r-work", event="turn_start", timestamp="2026-12-12T01:30:00+00:00")
+panes["r-work"] = "  ⎿  " + hit("3:10am") + "\n❯ go on\n✶ Working… (esc to interrupt)\n"
+expect("a running session is left alone", "r-work is working, not at a usage limit; nothing to resume",
+       run("r-work", "2026-12-12T02:30:00+00:00"))
+
+limited("r-self")
+def went_on():
+    event("r-self", event="turn_start", timestamp="2026-12-12T01:30:00+00:00")
+    event("r-self", event="turn_end", timestamp="2026-12-12T01:31:00+00:00")
+    panes["r-self"] = "● Carried on.\n" + composer
+wakes[:] = [(at("2026-12-12T01:30:00+00:00"), went_on)]
+expect("a session that went on by itself during the wait is left alone",
+       "r-self went on by itself (idle); nothing to resume", run("r-self", "2026-12-12T01:00:30+00:00"))
+expect("it stopped waiting before the reset", True, clock[0] < RESET)
+
+limited("r-stop")
+wakes[:] = [(at("2026-12-12T01:20:00+00:00"), lambda: record("r-stop", state="stopped"))]
+expect("a session stopped during the wait is left alone", "r-stop: the session is stopped; nothing to resume",
+       run("r-stop", "2026-12-12T01:00:30+00:00"))
+
+limited("r-done")
+event("r-done", event="done", excerpt="PR #9 open", timestamp="2026-12-12T01:00:08+00:00")
+expect("a session that signalled done is left alone", "r-done: the session signalled done; nothing to resume",
+       run("r-done", "2026-12-12T02:30:00+00:00"))
+expect("none of them got a message", [], sent)
+
+limited("r-switch", hook=False)
+def switch_prompt():
+    panes["r-switch"] = "Do you want to switch model to keep working?\n❯ 1. Yes\n  2. No\n"
+wakes[:] = [(at("2026-12-12T01:10:00+00:00"), switch_prompt)]
+expect("a switch-model prompt before the reset still waits for it", "resumed r-switch",
+       run("r-switch", "2026-12-12T01:00:30+00:00"))
+expect("the prompt is dismissed, then the resume goes out at the reset",
+       [("r-switch", "send_keys:escape"), ("r-switch", RESET)], sent)
+
+sent.clear()
+limited("r-night", text=hit("12:20am"), error="2026-12-12T22:50:07+00:00")
+expect("a reset after midnight is waited for across the day change", "resumed r-night",
+       run("r-night", "2026-12-12T22:50:30+00:00"))
+expect("its one send is at 00:20 Berlin the next day", [("r-night", at("2026-12-13T00:20:00+01:00"))], sent)
+expect("a second run sends nothing", "r-night: already resumed; nothing was sent", run("r-night", "2026-12-12T23:40:00+00:00"))
+sys.exit(1 if failed else 0)
+PY
+  ) && rc=0 || rc=$?
+  printf '%s\n' "$out"
+  [[ $rc -eq 0 ]] || fail=1
+done
+
 root="$work/watch-working"; make_obs_root "$root"
 export NOGGING_ROOT="$root"
 export TMUX_STUB_DIR="$work/watch-working-tmux"; mkdir -p "$TMUX_STUB_DIR"
