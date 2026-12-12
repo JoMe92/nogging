@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../bin/nogg-console.js';
 import { createAuth, cookieName } from '../server/auth.js';
@@ -253,6 +253,28 @@ test('the link never appears when standard output is not a terminal', async () =
       await server.stop();
     }
   } finally {
+    made.remove();
+  }
+});
+
+test('login hides secret failures while logging operator diagnostics', async () => {
+  const made = rootWith(OPERATOR);
+  const server = await serve(made);
+  try {
+    const [, , code] = await server.run.waitFor(LINK);
+    const path = join(made.stateDir, 'secret');
+    for (const damage of [() => chmodSync(path, 0o644), () => unlinkSync(path)]) {
+      damage();
+      const answer = await postLogin(server, code);
+      assert.equal(answer.status, 503);
+      assert.deepEqual(JSON.parse(answer.body), { error: { code: 'login_unavailable', message: 'login is temporarily unavailable' } });
+      assert.equal(answer.headers['set-cookie'], undefined);
+      assert.equal(made.codes().length, 1);
+    }
+    assert.equal(server.run.lines.err.length, 2);
+    assert.ok(server.run.lines.err.every((line) => line.includes(path) && /missing or unsafe/.test(line)));
+  } finally {
+    await server.stop();
     made.remove();
   }
 });

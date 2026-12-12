@@ -98,6 +98,16 @@ The session is a cookie named `nogg-console-<port>`, `HttpOnly`, `SameSite=Stric
 secret: every existing cookie is refused at once, and an open event stream ends at its next
 heartbeat. Five failed logins from one address within a minute, or twenty from all
 addresses, make the Console refuse further logins (`429`) until the minute has passed.
+The address is the socket's peer address, not an individual process: on loopback all local
+clients share the same limit, so any local process can temporarily lock out other logins.
+The overall limit also applies across addresses. Wait for the window to expire before
+trying again.
+
+The Console serves HTTP, not HTTPS, and its cookie does not have the `Secure` flag. On a
+network bind, login links and session cookies travel without transport encryption provided
+by the Console itself. Use a trusted encrypted network or tunnel; do not expose the Console
+to an untrusted network. A `Secure` cookie requires HTTPS and cannot protect an HTTP-only
+listener by itself.
 
 Files, all in the Console state directory (`.nogging/state/console/`, mode `0700`):
 
