@@ -8907,7 +8907,6 @@ def console_ticket_queue(api, args, grant, via, records, now_fn):
 
 
 CONSOLE_RESPONSES = ".nogging/state/console/responses"
-RESPONSES_SCANNED = 50          # receipts of one launch read per question read
 RESPONSES_KEEP_DAYS = 30        # an answer is swept this long after its last change
 RESPONSES_SWEPT = 200           # files looked at per sweep
 
@@ -8938,6 +8937,10 @@ def console_question(api, name, signals, *, task=True):
     rec = dict(found[0])
     if (rec.get("agent") or "claude") == "pi" and not rec.get("pi_inbox"):
         rec["control"] = rec.get("control") or "pane-unverified"   # no verified transport: read-only
+    if (rec.get("agent") or "claude") == "codex" and rec.get("control") != "happier":
+        substrate, _ref = backend_for_name(name)
+        if not getattr(substrate.capabilities, "capture_attributes", False):
+            rec["control"] = rec.get("control") or "pane-unverified"   # free answers need a verified pane
     live = reconciled_state(rec, tmux_sessions()) == "running"
     events = signals.read_events(session_events_path(name))
     view = cd.question_view(rec, events, live=live, task=_question_task(rec.get("bead_id")) if task else None)
@@ -8946,8 +8949,9 @@ def console_question(api, name, signals, *, task=True):
     question = view["question"]
     if question:
         clean = lambda text, limit: api.clean(text, redact, signals.scrub_secrets, limit=limit) or ""
-        question.update(text=clean(question["text"], 300),
-                        options=[clean(option, cd.OPTION_CHARS) for option in question["options"]])
+        question["text"] = clean(question["text"], 300)
+        question["options"] = [clean(option, cd.OPTION_CHARS)
+                                for option in cd.parse_options(question["text"])]
         if any(not option for option in question["options"]):
             question["options"] = []
     return rec, events, view
@@ -8962,8 +8966,10 @@ def console_latest_receipt(directory, view):
     if not directory.is_dir() or directory.is_symlink():
         return None
     prefix = cd.launch_key(view["session"], view["instance"])
-    newest = None
-    for path in sorted(directory.glob(f"{prefix}*.json"))[:RESPONSES_SCANNED]:
+    newest, newest_at = None, None
+    for path in directory.iterdir():
+        if not path.name.startswith(prefix) or path.suffix != ".json":
+            continue
         issue = path.name[:-len(".json")]
         if not store.ISSUE.fullmatch(issue):
             continue
@@ -8971,9 +8977,15 @@ def console_latest_receipt(directory, view):
             doc = store.read(directory, issue)
         except store.StoreError:
             continue
+        try:
+            attempted_at = parse_iso(doc.get("attempted_at"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if attempted_at.tzinfo is None:
+            continue
         if (doc.get("session") == view["session"] and doc.get("instance") == view["instance"]
-                and (newest is None or str(doc.get("attempted_at")) > str(newest.get("attempted_at")))):
-            newest = doc
+                and (newest_at is None or attempted_at > newest_at)):
+            newest, newest_at = doc, attempted_at
     return newest
 
 
@@ -8984,8 +8996,24 @@ def console_sweep_receipts(directory, now_fn):
     for path in sorted(directory.iterdir())[:RESPONSES_SWEPT]:
         try:
             info = path.lstat()
-            if stat_module.S_ISREG(info.st_mode) and info.st_mtime < cutoff and path.suffix in (".json", ".lock"):
+            if not stat_module.S_ISREG(info.st_mode) or info.st_mtime >= cutoff:
+                continue
+            if path.suffix == ".json":
                 path.unlink()
+            elif path.suffix == ".lock":
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    os.close(fd)
+                    continue
+                try:
+                    current = path.lstat()
+                    opened = os.fstat(fd)
+                    if (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino):
+                        path.unlink()
+                finally:
+                    os.close(fd)
         except OSError:
             continue
 

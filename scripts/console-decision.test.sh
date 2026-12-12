@@ -28,7 +28,7 @@ source "$here/lib/test-env.sh"
   export NOGGING_ROOT="$work"
 
   python3 - "$work" "$here/nogg" <<'PY'
-import contextlib, io, json, os, stat, sys, threading, time
+import contextlib, fcntl, io, json, os, stat, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -109,6 +109,58 @@ def answer_args(target, **choice):
 def answer(target, send=None, **choice):
     code, doc = call(m.console_ticket_command, answer_args(target, **choice), send=send)
     return code, doc.get("data") or doc.get("error")
+
+# Options are derived from exactly the capped, cleaned excerpt the Console displays.
+session("capped-options", bead="SPEC-cap")
+events("capped-options", ("blocked", stamp(-4), "Choose 1. shown 2. also shown " + "x" * 300 + " 3. hidden"))
+_, capped = question("capped-options")
+assert len(capped["question"]["text"]) <= 300 and len(capped["question"]["options"]) == 2, capped
+code, hidden = answer(capped, option=3)
+assert code == 1 and hidden["code"] == "bad_field", hidden
+print("ok   - options are parsed from the same capped excerpt the Console shows")
+
+# A Codex launch without a pane capture path is read-only for free answers.
+session("codex-no-pane", agent="codex", bead="SPEC-no-pane")
+events("codex-no-pane", ("blocked", stamp(-3), "Choose?"))
+with patch.object(m, "backend_for_name", lambda name: (SimpleNamespace(capabilities=SimpleNamespace(capture_attributes=False)), name)):
+    _, no_pane = question("codex-no-pane")
+    assert not no_pane["answerable"] and no_pane["reason"] == "unsupported_agent", no_pane
+    code, refused = answer(no_pane, text="keep it")
+assert code == 1 and refused["code"] == "not_eligible", refused
+print("ok   - a Codex target without a verified pane is read-only")
+
+# More than the old filename scan limit: the newest attempt wins even when its key sorts last.
+import console_decision as decision
+session("receipt-many", bead="SPEC-receipts")
+events("receipt-many", ("blocked", stamp(-3), "Proceed?"))
+_, many = question("receipt-many")
+responses.mkdir(mode=0o700, parents=True, exist_ok=True)
+prefix = decision.launch_key(many["session"], many["instance"])
+for index in range(61):
+    issue = prefix + f"{index:016x}"
+    path = responses / f"{issue}.json"
+    attempted = "2026-12-12T12:30:00+02:00" if index == 60 else f"2026-12-12T10:{index:02d}:00+00:00"
+    path.write_text(json.dumps({"session": many["session"], "instance": many["instance"],
+                                "attempted_at": attempted, "state": "started", "digest": str(index)}))
+    os.chmod(path, 0o600)
+_, latest = question("receipt-many")
+assert latest["receipt"]["digest"] == "59", latest["receipt"]
+print("ok   - receipt selection compares attempt time across all launch receipts")
+for path in responses.glob(f"{prefix}*.json"):
+    path.unlink()
+
+# The age sweep must leave a lock held by an answer operation in place.
+held = responses / ("f" * 32 + ".lock")
+held.touch()
+old = time.time() - 40 * 86400
+os.utime(held, (old, old))
+lock_fd = os.open(held, os.O_RDONLY)
+fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+m.console_sweep_receipts(responses, lambda: datetime.now(timezone.utc))
+assert held.exists(), "sweep removed a held lock"
+os.close(lock_fd)
+held.unlink()
+print("ok   - receipt sweep preserves a held lock")
 
 # A blocked Claude Lead: its question, options, task and the discussion link.
 session("lead-a")

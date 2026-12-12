@@ -209,7 +209,8 @@ def issue_key(view: dict[str, Any]) -> str:
 def compose(view: dict[str, Any], answer: str) -> str:
     """The one message the worker receives: a header naming the question it answers, then the
     owner's answer quoted as one line. Besides that answer it holds only values nogg made or checked
-    (the observation id and a Bead id of its pattern), never a field of the session's events file."""
+    (the observation id and a Bead id of its pattern), never the question excerpt from the session's
+    events file."""
     question = view["question"]
     if not OBSERVATION.fullmatch(question.get("observation") or "") or not BEAD_ID.fullmatch(view.get("bead") or ""):
         raise Refused("not_eligible", "the question cannot be named safely; nothing was sent")
