@@ -567,6 +567,7 @@ in-process child or an out-of-process session, the guard refuses:
 - Git commands and options that run a tool of their own: `difftool`,
   `mergetool`, `bisect`, `submodule`, `filter-branch`, `--upload-pack`, `-u`,
   `--ext-diff`, `--extcmd` and `grep -O`;
+- a `git config` write. Reads with `--get`, `--list` or `get` work;
 - every `bd` subcommand except `show`, `list`, `ready` and `search`;
 - every `nogg` subcommand except `test`, `run-quiet`, `validate`, `doctor` and
   `recover`;
@@ -583,16 +584,33 @@ in-process child or an out-of-process session, the guard refuses:
   `aider` and others, also through `npx`), which would start without the guard;
 - a program that runs commands where the guard cannot see them: `trap`,
   `tmux`, `screen`, `at`, `crontab`, an editor (`vim -c '!…'`, `emacs`), a
-  debugger (`gdb -ex shell`), `expect`, a container runtime or `systemd-run`;
+  debugger (`gdb -ex shell`), `expect`, a container runtime, `systemd-run`, or
+  a remote shell (`ssh`, `scp`, `sftp`, `mosh`), even to localhost;
+- an option that runs a command: `sed`'s `e` command and `e` flag (and its
+  `w` and `W`, which write a file), tar's `--checkpoint-action`,
+  `--to-command`, `-I` and `-F`, `sort --compress-program`, rsync's `-e`,
+  `--rsh`, `--rsync-path` and remote hosts, `man -P` and `-H`, and `rg --pre`.
+  Abbreviated long options count. A sed script that the shell expands
+  (`sed "$s"`) is refused too, since the guard cannot read it;
 - a client that writes the Beads database without `bd`: `dolt`, `mysql`,
   `mariadb`;
 - an environment change that alters what runs: `BASH_ENV`, `ENV`,
   `LD_PRELOAD` and the other `LD_*`, `NODE_OPTIONS`, `PERL5OPT`, `PATH`,
-  `GIT_CONFIG*`, `NOGG_*` and others, set, unset or cleared with `env -i`;
+  `GIT_CONFIG*`, `GIT_DIR`, `HOME`, `XDG_CONFIG_HOME`, `TAR_OPTIONS`, `MANOPT`,
+  `NOGG_*` and others. That covers setting, unsetting or clearing with
+  `env -i`, and assigning through `read`, `mapfile`, `printf -v`, `for`, `let`
+  or a `declare -n` reference;
 - a `git -c` setting that runs a command, such as `core.hooksPath` or `core.pager`;
-- a write under `.git/`, by a shell command or by the `write` and `edit` tools,
-  such as a hook that the next checkout would run. The guard resolves links
-  first, so a link to `.git` and a quoted or globbed name for it count too.
+- a write to Git's or Beads' own files, by a shell command or by the `write`
+  and `edit` tools: `.git/` (such as a hook that the next checkout would run),
+  `.beads/`, `~/.gitconfig`, `~/.config/git` and the launch snapshot with its
+  layer. The guard resolves links first, so a link and a quoted or globbed
+  name count too. A command line that names one of these places may use only
+  programs that write no file, such as `cat`, `ls`, `grep`, `find` or `git`
+  without an output option. `git log --output`, `git archive -o`, tar and the
+  others count as writes. A write whose target comes from `PATH`, a lookup
+  such as `command -v`, or Git's environment is refused too, because it could
+  be the layer.
 
 Each refusal names the Lead as the owner of commits and Bead changes. A
 specialist never delegates further. The Lead validates the result, commits it

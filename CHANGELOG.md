@@ -22,11 +22,15 @@ and GitHub Releases for that history.
   markers as untrusted data, with its usage and the commit and worktree state hash it started from.
   The guard keeps every Pi specialist out of commits and Beads changes. That includes inline code,
   a script the specialist could have written, another agent runtime, a trap or a program that
-  runs commands out of its sight, environment changes such as `BASH_ENV` and `LD_PRELOAD`, and
-  writes under `.git/`, links resolved. Below the guard, a read-only layer from the launch
-  snapshot puts git, bd, dolt and mysql shims first on the specialist's `PATH`. It also pins
-  `core.hooksPath` to a hook that refuses commits and ref changes in the Lead's repository, even
-  with `--no-verify`. `docs/pi-extensions.md` lists what remains without an OS sandbox. An
+  runs commands out of its sight, an option that runs a command (sed `e`, tar checkpoint actions,
+  `sort --compress-program`, `ssh`, `rsync -e`, `man -P`), environment changes such as `BASH_ENV`,
+  `LD_PRELOAD` or `PATH` (also through `read`, `printf -v` and `mapfile`), `git config` writes,
+  and writes to `.git/`, `.beads/`, the Git configuration or the launch snapshot, links resolved.
+  Below the guard, a read-only layer from the launch snapshot puts git, bd, dolt and mysql shims
+  first on the specialist's `PATH`. It also pins `core.hooksPath` to a hook that refuses commits,
+  ref changes and HEAD changes in the Lead's repository, even with `--no-verify`, and the tool
+  refuses every child once the guard or the layer changes. `docs/pi-extensions.md` lists what
+  remains without an OS sandbox. An
   out-of-process Pi specialist session gets its roster text in its launch prompt, and `session
   capabilities --agent pi` reports the specialists. (SPEC-hplr)
 - `nogg bead context <id>` prints a Bead's task brief for any runtime, read-only: the Bead and
