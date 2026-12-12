@@ -489,6 +489,28 @@ class PiAdapterTests(unittest.TestCase):
             self.assertEqual(resolve_pi_session_file(record), (None, 'the Pi session resolver is not installed'))
 
 
+class PiUsageSourceTests(unittest.TestCase):
+    """The usage-source lookups of scripts/nogg for a Pi record."""
+
+    def test_a_pi_record_names_its_recorded_file(self):
+        record = {'agent': 'pi', 'pi_session_id': PI_SESSION, 'pi_session_file': str(PI_FIXTURE)}
+        self.assertEqual(nogg.usage_source_key(record), ('pi', PI_SESSION))
+        self.assertEqual(nogg.usage_source(record), {'runtime': 'pi', 'id': PI_SESSION, 'path': str(PI_FIXTURE)})
+
+    def test_a_pi_record_without_an_id_is_an_unsupported_source(self):
+        record = {'agent': 'pi', 'working_dir': '/work/repo'}
+        self.assertIsNone(nogg.usage_source_key(record))
+        self.assertEqual(nogg.usage_source(record), {'runtime': 'pi', 'id': None, 'path': None})
+
+    def test_pi_tier_attribution_follows_the_table(self):
+        table = {'tier': 'standard', 'model': 'glm-5.3', 'model_tier_source': 'table', 'effort': 'medium'}
+        routed = {'tier': 'standard', 'model': None, 'model_tier_source': None, 'effort': None}
+        self.assertIs(nogg.attributed_tier_selection('pi', table), table)
+        self.assertIsNone(nogg.attributed_tier_selection('pi', routed))
+        self.assertIsNone(nogg.attributed_tier_selection('pi', None))
+        self.assertIs(nogg.attributed_tier_selection('claude', routed), routed)
+
+
 class CheckpointAndIngestionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='nogg-ingest-')
