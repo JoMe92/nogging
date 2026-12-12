@@ -6,7 +6,7 @@ a separate owner decision. Keep working copy and test data free of private conte
 
 ## 1. Explain and demonstrate the released product
 
-- [ ] TASK-NPG-001 [standard] [~0 loc: README and release claims documentation only] Give the README a verifiable first task and an accurate public promise.
+- [x] TASK-NPG-001 [standard] [~0 loc: README and release claims documentation only] Give the README a verifiable first task and an accurate public promise.
   Follow design §1. Check the latest stable tag, document a dated capability and source table for maintainers, then use one sample change in the introduction, Quick Guide and everyday flow. Preserve banner, order, safety, anchors, GitHub pins, prerequisites and restricted versus trusted outcomes. Check comparison claims and diagram accuracy. Record the tag and reviewed anchors in the evidence note.
   Tests: none (documentation only, verify the pinned commands and anchors with the existing checks and manual read-through). Check: scripts/release-pins.test.sh, scripts/package-publication.test.sh, scripts/security-docs.test.sh.
 
