@@ -70,7 +70,9 @@ never write the spec itself: the Bead ID and mapped task, the closure timestamp
 (`closed_at`, falling back to `updated_at`), the implementation commits found by
 scanning `git log` subjects for the enforced `[<bead-id>]` token and by reading
 SHAs out of the Bead note (or an explicit "none found"), and the Bead's
-human-readable note preserved verbatim as an indented block. Entries stay
+human-readable note as an indented block, after the note privacy filter
+([Bead notes in tracked evidence](security-model.md#bead-notes-in-tracked-evidence))
+has replaced the sensitive values it recognises. Entries stay
 idempotent across re-runs through a stable `<!-- nogg:<id>:<closed_at> -->`
 event key; a later note amendment moves the timestamp and appends a fresh entry
 rather than rewriting history.
