@@ -8549,7 +8549,7 @@ def console_health_data(api, records, signals, now_fn):
             paused.append(health.read_pause(pause_path(), moment))
         return paused[0]
     def heavy_slots():
-        count = stages.parse_testing(CFG.get("testing"))[0]["max_parallel_heavy"]
+        count = testing_settings()["max_parallel_heavy"]
         return health.read_slots(slots, slots.slot_root(), count)
     live_names = []
     def classify_api(rec):
@@ -17795,6 +17795,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     # SSH fetch and scripts/test only with --sandbox; a skip NOTE without codex.
     notes.extend(codex_sandbox_diagnosis(ROOT, with_sandbox=with_sandbox))
     notes.extend(test_storage_notes())
+    notes.extend(testing_capacity_notes())
     agy_present = tool_on_path("agy")
     state_roots = CFG.get("agent_state_roots", {})
     if agy_present and not (isinstance(state_roots, dict) and state_roots.get("antigravity")):
@@ -18235,6 +18236,18 @@ def testing_modules():
     sys.dont_write_bytecode = True
     import testing_runs, testing_slots, testing_stages
     return testing_stages, testing_runs, testing_slots
+def testing_resolved():
+    """(settings, sources, problems) of the `testing` block with the host-local capacity file
+    (`.nogging/state/testing/host-capacity.json` in the canonical checkout) applied. Every
+    reader of max_parallel_heavy and slot_wait_seconds goes through this."""
+    return testing_modules()[0].resolve_capacity(CFG.get("testing"), TEST_STATE)
+def testing_settings():
+    """The effective `testing` settings; see testing_resolved."""
+    return testing_resolved()[0]
+def testing_capacity_line():
+    """`max_parallel_heavy=2 (tracked config), slot_wait_seconds=3600 (host-local file)`."""
+    settings, sources, _ = testing_resolved()
+    return testing_modules()[0].capacity_line(settings, sources)
 def testing_state_module():
     """scripts/lib/testing_state.py: the worktree state a run tested (agent-work-context Decision 6)."""
     testing_modules()
@@ -18265,8 +18278,17 @@ def testing_trend_notes():
         return []
 def testing_config_warnings():
     """`doctor`'s WARNs for the `testing` block; no block means nothing to read."""
-    raw = CFG.get("testing")
-    return [] if raw is None else testing_modules()[0].parse_testing(raw)[1]
+    try:
+        return testing_resolved()[2]
+    except (OSError, ValueError, ImportError):
+        return []
+def testing_capacity_notes():
+    """`doctor`'s NOTE: the effective heavy-test capacity and where each value came from."""
+    try:
+        return [f"test capacity: {testing_capacity_line()}; host-local file "
+                f"{TEST_STATE / testing_modules()[0].HOST_FILE} (optional, per host, untracked)"]
+    except (OSError, ValueError, ImportError):
+        return []
 def test_git(*args):
     """The stdout of a read-only Git call in this checkout, or None. Bytes first:
     a path in a change set need not be valid UTF-8."""
@@ -18471,9 +18493,13 @@ def test_slot(slots, settings, stage, refused):
     root, count = slots.slot_root(), settings["max_parallel_heavy"]
     wait = settings["slot_wait_seconds"]
     os.environ.setdefault("NOGG_TEST_JOBS", str(slots.jobs_per_slot(os.cpu_count(), count)))
+    try:
+        capacity = testing_capacity_line()
+    except (OSError, ValueError, ImportError):
+        capacity = f"max_parallel_heavy={count}, slot_wait_seconds={wait}"
     def waiting(held, place):
         print(f"waiting for a test slot (position {place}), held by {', '.join(held) or 'another run'}; "
-              f"up to {wait} s", flush=True)
+              f"up to {wait} s [{capacity}]", flush=True)
     try:
         fd, waited = slots.acquire(root, count, stage, wait, waiting, slots.poll_seconds())
     except slots.SlotsUnusable as exc:
@@ -18481,7 +18507,7 @@ def test_slot(slots, settings, stage, refused):
         return None, 0.0
     if fd is None:
         print(f"no test slot after {waited:.0f} s (testing.slot_wait_seconds), held by "
-              f"{', '.join(slots.holders(root, count)) or 'another run'}", file=sys.stderr)
+              f"{', '.join(slots.holders(root, count)) or 'another run'} [{capacity}]", file=sys.stderr)
         refused(waited)
     os.environ[TEST_SLOT_HELD] = "1"
     return fd, waited
@@ -18491,7 +18517,7 @@ def run_quiet_slot(argv):
     slots = testing_modules()[2]
     if not slots.suite_command(argv):
         return None, 0
-    settings = testing_modules()[0].parse_testing(CFG.get("testing"))[0]
+    settings = testing_settings()
     def refused(_waited):
         sys.exit(TEST_EXIT_NO_SLOT)
     return test_slot(slots, settings, "run-quiet", refused)[0], TEST_NICE
@@ -18507,7 +18533,7 @@ def test_stage(args):
     """Run one stage and leave one record. A stage's own exit code is the result;
     nothing after the commands (detail, budget, record, logs) can change it."""
     stages, runs, slots = testing_modules()
-    settings = stages.parse_testing(CFG.get("testing"))[0]
+    settings = testing_settings()
     sys.stdout.reconfigure(errors="backslashreplace")   # a path need not be valid UTF-8
     os.chdir(ROOT)
     stage, run_id = args.stage, runs.new_id()
@@ -18732,7 +18758,7 @@ def test_nightly():
     the run exits 0; a run exits with its own code, so the unit shows a failure."""
     stages, runs, slots = testing_modules()
     nightly = testing_nightly_module()
-    settings = stages.parse_testing(CFG.get("testing"))[0]
+    settings = testing_settings()
     done = nightly.quiet_exit(settings["nightly"]["enabled"], supervised_caller("nogg test nightly"))
     if done:
         print(f"nogg test nightly: {done}")
