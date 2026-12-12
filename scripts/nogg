@@ -2649,8 +2649,8 @@ def closure_event_key(issue):
 # --- Bead note privacy filter (TASK-CCW-001, GitHub #382 point 3) ----------
 # `sync` copies a closed Bead's note into a tracked execution-log.md, which a
 # public repository publishes. The note goes through this filter first. It is
-# dependency-free: the host's `redact` (this host's secret values and secret-
-# named `name=value`), the shared `session_signals.scrub_secrets` (private
+# dependency-free: `redact`'s rules (this host's secret values, secret-named
+# `name=value`, here with a bounded name), the shared `session_signals.scrub_secrets` (private
 # keys, secret-named pairs, known token shapes, URL credentials), plus private
 # mail addresses and home-directory paths. Safe references survive: commit
 # SHAs, task and Bead IDs, example and noreply addresses, and placeholders. It
@@ -2658,18 +2658,31 @@ def closure_event_key(issue):
 # docs/security-model.md "Bead notes in tracked evidence".
 NOTE_REDACTED = "***REDACTED***"
 NOTE_PRIVATE_ADDRESS = "<private address>"
-NOTE_FILTER_MAX_CHARS = 64 * 1024
+# Bounds that keep the patterns linear enough: the secret-name rules cost about
+# (note length x longest unbroken run), so a larger note or a longer run of word
+# characters (a pasted blob, itself suspect) is withheld rather than scanned.
+NOTE_FILTER_MAX_CHARS = 32 * 1024
+NOTE_FILTER_MAX_RUN = 256
+_NOTE_LONG_RUN_RE = re.compile(r"[\w.%+\-]{" + str(NOTE_FILTER_MAX_RUN + 1) + "}")
 _NOTE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _NOTE_EMAIL_RE = re.compile(r"[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 _NOTE_HOME_RE = re.compile(r"(?<![\w.~-])/(?:home|Users)/(?!<)[^/\s'\"`<>]+")
 _NOTE_SAFE_DOMAIN_RE = re.compile(
     r"(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost)$|(?:^|[.-])no-?reply(?:[.-]|$)", re.I)
-# A secret-named pair whose value is only a placeholder: `TOKEN=<your-token>`,
-# `api_key: ${API_KEY}`, `password=***REDACTED***`. Masked before the shared
-# scrubbers run, so documented examples stay readable.
+# A `name<sep>value` pair. The name is a whole run of name characters,
+# anchored where the run starts so the match stays linear in the note's
+# length (`redact`'s unbounded `[\w.-]*` backtracks cubically on a run such as
+# `tokentoken...`, which a note may hold and a command line may not). Runs are
+# at most NOTE_FILTER_MAX_RUN long, so every name fits.
 _NOTE_PAIR_RE = re.compile(
-    r"""["']?[\w.-]{0,64}(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|_key|credential|auth)"""
-    r"""[\w.-]{0,64}["']?\s*[:=]\s*(\S+)""", re.I)
+    r"""(?<![\w.-])(["']?([\w.-]{1,""" + str(NOTE_FILTER_MAX_RUN) + r"""})["']?\s*([:=])\s*)"""
+    r"""((?i:basic|bearer|token)[ \t]+\S+|"[^"\n]*"|'[^'\n]*'|\S+)""")
+# Secret names: `redact`'s SECRET_NAME_RE for `name=value`, the shared
+# session_signals pair names for `name: value` as well.
+_NOTE_PAIR_NAME_RE = re.compile(
+    r"token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|authorization", re.I)
+# A value that is only a placeholder (`TOKEN=<your-token>`, `api_key:
+# ${API_KEY}`, `password=***REDACTED***`) is documentation and stays.
 _NOTE_PLACEHOLDER_RE = re.compile(
     r"""["']?(?:<[a-z][a-z0-9 _.-]{0,40}>|\$\{?[A-Z_][A-Z0-9_]{0,63}\}?|\*{3}REDACTED\*{3}|<private address>"""
     r"""|\.\.\.|…|x{3,}|X{3,})["']?[,.;)]?""")
@@ -2688,37 +2701,45 @@ def _note_safe_address(address):
     return bool(_NOTE_SAFE_DOMAIN_RE.search(domain)) or local.lower() in ("noreply", "no-reply")
 def _note_addresses(text):
     return _NOTE_EMAIL_RE.sub(lambda m: m.group(0) if _note_safe_address(m.group(0)) else NOTE_PRIVATE_ADDRESS, text)
-def _note_unsafe(text, signals):
-    """True when the filtered text still holds something the filter removes."""
-    masked, _kept = _note_mask_placeholders(text, signals)
-    return (signals.scrub_secrets(masked) != masked or redact(masked) != masked
-            or _note_addresses(masked) != masked or bool(_NOTE_HOME_RE.search(masked)))
-def _note_mask_placeholders(text, signals):
-    kept = []
-    def keep(m):
-        value = m.group(1)
-        if not _NOTE_PLACEHOLDER_RE.fullmatch(value) or signals.scrub_secrets(value) != value:
+def _note_pairs(text, signals, kept):
+    """Redact the value of each secret-named pair. A placeholder pair is set
+    aside in `kept` behind a NUL marker, so the shared scrubber, which knows no
+    placeholders, leaves it alone."""
+    def one(m):
+        prefix, name, sep, value = m.groups()
+        if not ((sep == "=" and SECRET_NAME_RE.search(name)) or _NOTE_PAIR_NAME_RE.search(name)) \
+                or non_secret_name(name):
             return m.group(0)
-        kept.append(m.group(0))
-        return f"\x00{len(kept) - 1}\x00"
-    return _NOTE_PAIR_RE.sub(keep, text), kept
+        if _NOTE_PLACEHOLDER_RE.fullmatch(value) and signals.scrub_secrets(value) == value:
+            kept.append(m.group(0))
+            return f"\x00{len(kept) - 1}\x00"
+        return prefix + NOTE_REDACTED
+    return _NOTE_PAIR_RE.sub(one, text)
+def _note_scrub(text, signals):
+    """One pass of every rule over control-free text."""
+    for value in secret_values():  # `redact`'s first half: this host's values
+        text = text.replace(value, NOTE_REDACTED)
+    kept = []
+    text = signals.scrub_secrets(_note_pairs(text, signals, kept))
+    text = _NOTE_HOME_RE.sub("~", _note_addresses(text))
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
 def filter_note(text):
     """Return `text` with sensitive values replaced, or raise NotePrivacyError.
 
-    Fails closed: an unavailable scrubber, an oversized note, an internal error
-    or output that still matches a rule withholds the whole note."""
+    Fails closed: an unavailable scrubber, an oversized note or unbroken run, an
+    internal error or output that still matches a rule withholds the whole note."""
     if not isinstance(text, str):
         raise NotePrivacyError("note is not text")
     if len(text) > NOTE_FILTER_MAX_CHARS:
         raise NotePrivacyError("note exceeds the filter limit")
+    if _NOTE_LONG_RUN_RE.search(text):
+        raise NotePrivacyError("note has an unbroken run over the filter limit")
     try:
         signals = _note_signals()
         clean = _NOTE_CONTROL_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-        clean, kept = _note_mask_placeholders(clean, signals)
-        clean = signals.scrub_secrets(redact(clean))
-        clean = _NOTE_HOME_RE.sub("~", _note_addresses(clean))
-        clean = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], clean)
-        unsafe = _note_unsafe(clean, signals)
+        clean = _note_scrub(clean, signals)
+        # Verified when a second pass changes nothing: what is left matches no rule.
+        unsafe = _note_scrub(clean, signals) != clean
     except NotePrivacyError:
         raise
     except Exception:  # never echo the note: the reason stays fixed

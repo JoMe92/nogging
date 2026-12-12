@@ -992,7 +992,8 @@ beyond the CLI itself, and it replaces:
 
 Commit SHAs, task and Bead IDs, URLs without credentials and ordinary prose
 stay as they are, and control characters are dropped. When the filter cannot
-run, the note is over 64 KiB, or its output still matches one of these rules,
+run, the note is over 32 KiB or holds an unbroken run of more than 256 word
+characters (a pasted blob), or its output still matches one of these rules,
 `sync` withholds the whole note. The entry then reads
 `Bead note: withheld (<reason>); it stays in Bead <id>`, and stderr names only
 the Bead and the same fixed reason. Nothing unfiltered is written to the log,
