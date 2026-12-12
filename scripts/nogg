@@ -6007,7 +6007,7 @@ OWNED_STATE_ENTRIES = frozenset({
     "acknowledged-discoveries.backups", "acknowledged-discoveries.json", "acknowledged-discoveries.lock",
     "bootstrap-doctor.log", "canary", "checkouts", "console", "dashboard", "dispatch", "herdr",
     "incoming", "last-skip.json", "last-success.json", "loops", "loops.json", "pause.json",
-    "pull-requests", "rebase", "sessions", "sync-failure.json", "sync-failures.jsonl",
+    "pull-requests", "rebase", "session-capacity", "sessions", "sync-failure.json", "sync-failures.jsonl",
     "sync-mapping-health.json", "sync.pid", "testing", "token-usage", "worktrees"})
 UNOWNED_STATE_LISTED = 20
 def unowned_state_note(entries, now):
@@ -10170,6 +10170,12 @@ def launch_state_paths(role="lead", ignore_usage_gate=False):
     group = "specialist" if role.startswith("specialist:") else role
     if config["enabled"] and not ignore_usage_gate and group not in config["exclude_roles"]:
         paths.append(usage.Reservations().root)
+    try:
+        limits = session_limits_config()
+    except RuntimeError:
+        return paths    # the launch refuses a bad block itself, with a better message
+    if limits and any(capacity_module().ceiling(limits, agent, role) for agent in limits["max_sessions"]):
+        paths.append(capacity_root())
     return paths
 def read_only_launch_path(role="lead", ignore_usage_gate=False):
     """The first state path this process cannot write, or None. It widens nothing:
@@ -10187,11 +10193,14 @@ def read_only_launch_path(role="lead", ignore_usage_gate=False):
     return None
 def session_launch(*args, **kwargs):
     pending_before = set(_USAGE_PENDING)
+    capacity_before = set(_CAPACITY_PENDING)
     try:
         return _session_launch(*args, **kwargs)
     finally:
         for token in set(_USAGE_PENDING) - pending_before:
             _USAGE_PENDING.pop(token).release(token)
+        for token in set(_CAPACITY_PENDING) - capacity_before:
+            _CAPACITY_PENDING.pop(token).release(token)
 
 
 # Agent executable per agent name, matching the `exec` in scripts/session-launch.
@@ -10522,6 +10531,90 @@ def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, 
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
         raise RuntimeError(LAUNCH_REFUSAL.format(reason=f"{exc.filename or 'the usage ledger'} is read-only here")) from exc
+class SessionLimitDenied(RuntimeError):
+    """Launch admission refused by a `session_limits` ceiling (exit 1, never 75:
+    it is no usage window, and no caller retries or reroutes it)."""
+_CAPACITY_PENDING = {}
+def capacity_module():
+    """Load the session ceilings from scripts/lib beside this script."""
+    dispatch_module()                  # puts scripts/lib on sys.path
+    import session_capacity
+    return session_capacity
+def session_limits_config():
+    """The validated `session_limits` block, or a launch refusal. An absent block
+    loads nothing, so a host without ceilings pays nothing for them."""
+    raw = CFG.get("session_limits")
+    if raw is None:
+        return None
+    try:
+        return capacity_module().limits_config(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"invalid session_limits in .nogging/config.json: {exc}; launch refused") from exc
+def capacity_root():
+    """The one ledger of the project on this host: the canonical checkout's, so a
+    launch from a linked worktree is serialized with one from the main checkout."""
+    return ORCHESTRATOR_HOME / ".nogging/state/session-capacity"
+def capacity_counter(agent, config):
+    """The `(live, uncertain)` names a ceiling of `agent` counts, read from this
+    checkout's and the canonical session store. A failed liveness query is
+    unknown, never proof that a session ended."""
+    def count():
+        found = {}
+        for directory in dict.fromkeys((ROOT / scfg("session_state_dir", ".nogging/state/sessions"),
+                                        canonical_sessions_dir())):
+            if directory.is_dir():
+                for _, rec in session_records(directory):
+                    found.setdefault(rec["name"], rec)
+        records = list(found.values())
+        alive, unknown = session_liveness(records, strict=True)
+        live, uncertain = capacity_module().counted_sessions(records, alive, unknown, agent, config)
+        # tmux reads a failed listing as an empty one, so an active record it did
+        # not list counts until tmux itself says the session is gone.
+        candidates = capacity_module().counted_sessions(
+            records, {rec["name"] for rec in records}, set(), agent, config)[0] - live - uncertain
+        uncertain |= {rec["name"] for rec in records if rec["name"] in candidates
+                      and record_backend_name(rec) == "tmux" and not loop_session_gone(rec)}
+        return live, uncertain
+    return count
+def admit_session_capacity(role_meta, agent):
+    """Reserve a slot of `agent`'s ceiling, after routing chose the agent and before
+    anything is spawned. Refuses with SessionLimitDenied at the ceiling; never
+    picks another agent, waits or queues, and `--ignore-usage-gate` does not
+    bypass it. Returns the decision recorded on the session."""
+    config = session_limits_config()
+    cap = config and capacity_module().ceiling(config, agent, role_meta)
+    if not cap:
+        return {"decision": "unlimited"}
+    module = capacity_module()
+    ledger = module.Ledger(capacity_root())
+    try:
+        gate = ledger.admit(agent, role_meta, cap, capacity_counter(agent, config))
+    except module.LimitDenied as exc:
+        raise SessionLimitDenied(str(exc)) from None
+    except OSError as exc:
+        raise RuntimeError(LAUNCH_REFUSAL.format(
+            reason=f"{exc.filename or capacity_root()} is not writable here")) from exc
+    _CAPACITY_PENDING[gate["reservation_id"]] = ledger
+    return gate
+def session_limit_lines():
+    """One `agent used/cap` summary per ceiling, for `doctor` and `session list`;
+    None without a `session_limits` block. Read-only: it reserves nothing."""
+    config = session_limits_config()
+    if not config or not config["max_sessions"]:
+        return None
+    module = capacity_module()
+    ledger = module.Ledger(capacity_root())
+    lines = []
+    for agent, cap in sorted(config["max_sessions"].items()):
+        live, uncertain, pending = ledger.usage(agent, capacity_counter(agent, config))
+        used = live + uncertain + pending
+        extra = [f"{n} {what}" for n, what in ((pending, "starting"), (uncertain, "unknown liveness")) if n]
+        line = f"{agent} {used}/{cap}" + (f" ({', '.join(extra)})" if extra else "")
+        if used >= cap:
+            line += f": at its ceiling, new {agent} launches are refused"
+        lines.append(line)
+    excluded = ", ".join(config["exclude_roles"]) or "none"
+    return lines, f"{module.SCOPE}; roles not counted: {excluded}"
 # The two shapes `session launch` gives a session name (`gen_session_name`,
 # `orchestrator_session_name`); an assignee of another shape is a person.
 SESSION_NAME_SHAPE_RE = re.compile(r"(?:sf|nogg)-[a-z0-9][a-z0-9_-]*")
@@ -10624,6 +10717,7 @@ def routing_preconditions(role_meta, bead, agent_state, planning_id, description
         if not restores_selection:
             launch_tier_sources(tier)
     usage_gate_config()
+    session_limits_config()
     return state
 def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resume, profile, prompt,
                  full_access, bead, agent_state, planning_id, description, complexity,
@@ -11040,6 +11134,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(
         role_meta, agent, records, ignore_usage_gate, selected_model, provider=pi_provider)
+    # The agent's session ceiling comes after routing chose the agent, so a full
+    # ceiling refuses this launch instead of silently choosing another agent.
+    session_limit = admit_session_capacity(role_meta, agent)
     # The orchestrator is a singleton: a fixed, nonce-free `nogg-orchestrator-<slug>`
     # name (a stale terminal record of the same name is reused in place). Every
     # other role gets the deterministic `sf-<role>-<bead>-<nonce>` shape.
@@ -11372,6 +11469,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
             workdir, extension=sdir / f"{name}.pi-extensions" / "nogging-lifecycle.ts")
         if protocol:
             record["pi_inbox"] = protocol
+    record["session_limit"] = {k: v for k, v in session_limit.items() if k != "reservation_id"}
     if route:
         record["routing"] = route["block"]
     record["usage_attribution"] = [launch_attribution(
@@ -11379,6 +11477,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
     identity_receipt = sdir / f".{name}.pid-receipt"
     identity_receipt.unlink(missing_ok=True)
     write_session(rec_path, record)                       # metadata before exec
+    capacity_token = session_limit.get("reservation_id")
+    if capacity_token:
+        # Until the record is live it is counted through this reservation.
+        _CAPACITY_PENDING[capacity_token].bind(capacity_token, name)
     token = usage_gate.get("reservation_id")
     if token:
         # Bind before starting tmux: even a hard-killed launcher must not
@@ -11456,6 +11558,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
         raise ToolError(reason) from exc
     if token:
         _USAGE_PENDING.pop(token).finish(token)
+    if capacity_token:
+        # The live record now counts on its own.
+        _CAPACITY_PENDING.pop(capacity_token).release(capacity_token)
     print(f"launched {name}")
     print(f"  bead={bead or '-'} role={role_meta} cwd={workdir}")
     if agent == "codex" and launch_writable_roots:
@@ -11780,6 +11885,12 @@ def session_list():
     pause = current_pause()
     if pause:
         print(f"PAUSED until {pause_module().until_text(pause)}")
+    try:
+        limits = session_limit_lines()
+    except (RuntimeError, OSError) as exc:
+        limits = ([f"unavailable ({exc})"], capacity_module().SCOPE)
+    if limits:
+        print(f"session limits: {'; '.join(limits[0])} ({limits[1]})")
     if not recs:
         print("no managed sessions"); return
     alive, unknown = session_liveness()
@@ -17722,6 +17833,20 @@ def session_dispatch_diagnostics():
     `nogg validate` shares this path through `doctor`. Fine blocks print nothing."""
     return [(f"session dispatch config: {error}", False) for error in dispatch_module().config_errors(CFG)]
 
+def session_limit_diagnostics():
+    """`(checks, notes)` of `session_limits`: a defect is a FAIL, because every
+    launch refuses it; each ceiling is a NOTE with its count and scope."""
+    try:
+        summary = session_limit_lines()
+    except RuntimeError as exc:
+        return [(f"session limits: {exc}", False)], []
+    except OSError as exc:
+        return [], [f"session limits: counts unavailable ({exc})"]
+    if summary is None:
+        return [], []
+    lines, scope = summary
+    return [], [f"session limits ({scope}): {'; '.join(lines)}"]
+
 def pause_diagnostics():
     """(warnings, notes): a pause is a NOTE and never a FAIL, and a file that cannot be
     used is a WARN, because it silently does not pause anything."""
@@ -17964,6 +18089,8 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     task_notes = task_notes + lite_notes
     checks.extend(loop_config_diagnostics())
     checks.extend(session_dispatch_diagnostics())
+    limit_checks, limit_notes = session_limit_diagnostics()
+    checks.extend(limit_checks)
     checks.extend(pi_extensions_diagnostics())
     checks.extend(pi_provider_order_diagnostics())
     try:
@@ -18207,6 +18334,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(model_review_notes())
     notes.extend(host_state_notes())
     notes.extend(blocked_running_sessions_notes())
+    notes.extend(limit_notes)
     notes.extend(usage_collection_notes())
     try:
         notes.extend(usage_module().quota_freshness_notes(CFG.get("usage_gate")))
