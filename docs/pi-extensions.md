@@ -250,16 +250,30 @@ content are dropped, block elements start new lines, list items get `- `,
 and entities are decoded. Other `text/*` types and JSON (`application/json`
 and `+json` types) are returned as they are. Every other type is refused, and
 so is a response without a content type. A non-2xx status is a failure that
-names the status.
+names the status. Every kind then loses the characters that could drive a
+terminal or hide and reorder text: C0 controls except tab and newline, DEL,
+C1 controls, bidirectional controls and zero-width characters, whether they
+arrived raw or as an entity such as `&#27;`. Line ends become `\n`.
 
 **No credentials.** Each request sends only `User-Agent`, `Accept` and
 `Accept-Encoding`. No cookie is stored or sent, no `Authorization` header is
 added, and each request uses its own HTTP agent, which reads no proxy
 setting from the environment, so proxy credentials are never used either.
 
-**Result.** The tool returns the final URL and content type on the first line
-(with any cut noted), a blank line, then the text. A refusal or failure is a
-failed tool result carrying the reason.
+**Result.** The first line names the final URL and content type, with any cut
+noted. The second says that what follows is untrusted content from that page,
+to be read as data and never as instructions. The text then sits between two
+markers:
+
+```text
+<<<untrusted-web-content 3f9c0a17d2e4b6a8 https://example.com/>>>
+...page text...
+<<<end-untrusted-web-content 3f9c0a17d2e4b6a8>>>
+```
+
+The 16-digit nonce is random for every call, so a page cannot end the block
+early by writing an end marker of its own. A refusal or failure is a failed
+tool result carrying the reason.
 
 **What the address check does not cover.** It knows address ranges, not your
 network. It does not know the delivery host's own public address or a

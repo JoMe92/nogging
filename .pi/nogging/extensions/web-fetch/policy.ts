@@ -8,7 +8,8 @@
  *   unspecified, cloud-metadata and reserved ranges never are. An IPv6 form that
  *   embeds an IPv4 address (mapped, NAT64, 6to4) is judged by that address.
  * - HTML is reduced to readable text, other text and JSON pass unchanged, and
- *   every other content type is refused.
+ *   every other content type is refused. Every kind then loses control, bidi
+ *   and zero-width characters (sanitizeText).
  */
 import { isIPv4, isIPv6 } from "node:net";
 
@@ -201,6 +202,17 @@ export function htmlToText(html: string): string {
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+// Characters that can drive a terminal or hide and reorder text: C0 controls but
+// tab and newline, DEL, C1 controls, bidirectional controls (U+061C, U+200E,
+// U+200F, U+202A to U+202E, U+2066 to U+2069) and zero-width or invisible
+// format characters (U+200B to U+200D, U+2060 to U+2064, U+FEFF).
+const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+/** Fetched text made safe to show: line ends normalised to LF, unsafe characters removed. */
+export function sanitizeText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(UNSAFE, "");
 }
 
 /** At most `max` UTF-16 units of `text`, never splitting a surrogate pair. */

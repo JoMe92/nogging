@@ -16,7 +16,7 @@ import { isIP } from "node:net";
 import { pipeline, Readable } from "node:stream";
 import zlib from "node:zlib";
 import {
-  addressRefusal, checkUrl, contentKind, decodeBody, hostOf, htmlToText, limitChars,
+  addressRefusal, checkUrl, contentKind, decodeBody, hostOf, htmlToText, limitChars, sanitizeText,
   DEFAULT_MAX_CHARS, MAX_BYTES, MAX_REDIRECTS, TIMEOUT_MS,
 } from "./policy.ts";
 
@@ -272,7 +272,7 @@ export async function fetchPage(rawUrl: string, options: { maxChars?: number; si
       }
       const body = await readCapped(res, signal);
       const raw = decodeBody(body.bytes, content.charset);
-      const limited = limitChars(content.kind === "html" ? htmlToText(raw) : raw, maxChars);
+      const limited = limitChars(sanitizeText(content.kind === "html" ? htmlToText(raw) : raw), maxChars);
       return {
         url: url.href,
         status: res.status,

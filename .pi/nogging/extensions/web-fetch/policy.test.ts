@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  addressRefusal, checkUrl, contentKind, decodeBody, decodeEntities, htmlToText, ipv6Groups, limitChars,
+  addressRefusal, checkUrl, contentKind, decodeBody, decodeEntities, htmlToText, ipv6Groups, limitChars, sanitizeText,
   DEFAULT_MAX_CHARS, MAX_BYTES, MAX_REDIRECTS, TIMEOUT_MS,
 } from "./policy.ts";
 
@@ -140,6 +140,15 @@ test("unclosed tags cannot stall the reduction: 2 MiB of them stays linear", () 
 test("entities: numeric, hex, named, unknown and out of range", () => {
   assert.equal(decodeEntities("&#65;&#x42;&amp;&lt;&unknown;&#0;&#x110000;&#xD800;"), "AB&<&unknown;���");
   assert.equal(decodeEntities("&amp;lt;"), "&lt;");
+});
+
+test("fetched text loses control, bidi and zero-width characters, keeping tabs and line ends", () => {
+  const unsafe = "\u0000\u0007\u0008\u000b\u000c\u001b\u001f\u007f\u0080\u0085\u009b\u009f" +
+    "\u061c\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\u2064\u2066\u2067\u2068\u2069\ufeff";
+  assert.equal(sanitizeText(`a${unsafe}b`), "ab");
+  assert.equal(sanitizeText("\u001b[31mred\u001b[0m \u001b]0;title\u0007"), "[31mred[0m ]0;title");
+  assert.equal(sanitizeText("col1\tcol2\r\nline2\rline3\n"), "col1\tcol2\nline2\nline3\n");
+  assert.equal(sanitizeText("Café ☕ \u{1F600} العربية"), "Café ☕ \u{1F600} العربية");
 });
 
 test("max_chars keeps whole characters", () => {

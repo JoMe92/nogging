@@ -21,8 +21,9 @@ and GitHub Releases for that history.
   and not a loop. It fetches `http`/`https` only, refuses loopback, private, link-local, CGNAT,
   unique-local, multicast, unspecified and cloud-metadata addresses on every hop (at most five
   redirects), connects to the address it checked, stops at 20 s or 2 MiB, reduces HTML to text,
-  refuses non-text types and sends no cookie, authorization or proxy credentials. This
-  repository enables it in `pi_extensions`. (SPEC-ba9w)
+  refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
+  without control, bidi or zero-width characters, between untrusted-content markers that carry a
+  random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
 
 ## [3.10.1] - 2026-12-12
 
