@@ -203,16 +203,18 @@ class GitTrees:
                     left = deadline - self.clock()
                     if left <= 0 or not selector.select(left):
                         raise Unavailable("limit")
-                    byte = os.read(process.stdout.fileno(), 1)
-                    if not byte:
+                    chunk = os.read(process.stdout.fileno(), 4096)
+                    if not chunk:
                         if pending:
                             yield bytes(pending)
                         return
-                    if byte == b"\0":
-                        yield bytes(pending)
-                        pending.clear()
-                    else:
-                        pending.extend(byte)
+                    pending.extend(chunk)
+                    while True:
+                        boundary = pending.find(b"\0")
+                        if boundary < 0:
+                            break
+                        yield bytes(pending[:boundary])
+                        del pending[:boundary + 1]
 
         try:
             found = parse_entries(records(), self.limits.files)
