@@ -42,7 +42,7 @@ export class Unsupported extends Error {
 export function checkName(raw) {
   const name = typeof raw === 'string' ? raw.normalize('NFC').trim() : '';
   // eslint-disable-next-line no-control-regex
-  if (!name || name.length > LIMITS.nameChars || /[/\\\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/.test(name) || name.startsWith('.')) {
+  if (!name || name.length > LIMITS.nameChars || /[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(name) || name.startsWith('.')) {
     throw new Unsupported('bad_name', `a file name is 1 to ${LIMITS.nameChars} characters without a path`);
   }
   const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1]?.toLowerCase();
@@ -54,7 +54,7 @@ export function checkName(raw) {
 /** Text as the planner may quote it: no control but tab and line feed, no bidi override. */
 export function cleanText(text) {
   // eslint-disable-next-line no-control-regex
-  return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩﻿]/g, '');
+  return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufeff]/g, '');
 }
 
 function clip(text) {
