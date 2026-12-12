@@ -400,10 +400,20 @@ and `max` for these models, so Pi itself raises `medium` to `high` (and `off`
 or `minimal` to `low`); the table records the requested level, as for the
 other runtimes. The `anthropic` and `openai-codex` rows mirror the native
 Claude and Codex rows of the same tier, and every ID is in the same bundled
-catalog under that provider. This
-repository orders `complex` as `anthropic` at `high` (matching its Claude
-override) then `zai`, and `standard` as `openai-codex` then `zai`; `gpt-6.1-sol`
-is not ordered, which keeps the Codex cost policy.
+catalog under that provider.
+
+This repository's own order (the Product Owner's decision of 2026-12-12) puts
+OpenAI first in every tier: `openai`, then `anthropic`, then `zai`. Pi is signed
+in to the `openai` provider, not `openai-codex`, so the OpenAI models come from
+project rows: GPT-6.1 Terra is the default, at `low` for `routine` and `medium`
+for `standard`, and GPT-6.2 Sol runs `complex` at `low`. These efforts are the
+shipped OpenAI rows' efforts for each tier, which keeps the Codex cost policy
+for Sol. The `complex` `anthropic` row stays at `high`, matching this
+repository's Claude override; the other `anthropic` rows and every `zai` row are
+the table's. GPT-6.3 Astra is in no tier. It runs only on an explicit
+`--tier complex --model openai/gpt-6.3-astra`, for very hard tasks. That launch
+names the provider, so it skips the provider walk and takes the `complex`
+`openai` row's thinking level (`low`) unless `--effort` sets another.
 
 ## Sources
 

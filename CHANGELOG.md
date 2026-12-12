@@ -108,6 +108,11 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- This repository's Pi tiers order OpenAI first: `openai`, then `anthropic`, then `zai` in
+  every tier, with GPT-6.1 Terra for `routine` (`low`) and `standard` (`medium`) and GPT-6.2 Sol
+  for `complex` (`low`). The `anthropic` and `zai` rows keep their values. GPT-6.3 Astra is in no
+  tier and runs only on an explicit `--tier complex --model openai/gpt-6.3-astra`
+  (`docs/model-selection.md`). (SPEC-6kg4)
 - Pi now takes part in tier selection like Claude and Codex, where `--tier` and `--effort`
   used to refuse it. The model-selection table has a Pi entry per tier (`zai` with GLM 5.3 Flash
   at `low` and `medium`, GLM 5.3 at `high`; `table_version` 2026-12-12), and `session launch
