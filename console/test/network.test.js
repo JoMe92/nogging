@@ -70,6 +70,7 @@ test('a loopback bind never asks nogg api caller for the gate', async () => {
     assert.match(await first, /^Nogging Console listening on http:\/\/127\.0\.0\.2:\d+\/$/);
     run.signals.emit('SIGTERM');
     assert.equal(await serving, 0);
+    assert.doesNotMatch(run.lines.out.join('\n'), /WARNING: this is plain HTTP/);
     assert.deepEqual(made.calls(), ['api version']);
   } finally {
     made.remove();

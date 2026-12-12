@@ -51,7 +51,9 @@ export const API_HEADERS = Object.freeze({ 'Cache-Control': 'no-store' });
  * @param {number} port
  */
 export function expectedHost(address, port) {
-  return address.includes(':') ? `[${address}]:${port}` : `${address}:${port}`;
+  // A link-local scope identifies the local interface, not the HTTP authority.
+  const literal = address.includes(':') ? address.split('%', 1)[0] : address;
+  return literal.includes(':') ? `[${literal}]:${port}` : `${literal}:${port}`;
 }
 
 /**
