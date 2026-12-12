@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Nogging specialist git shim (pi-harness-parity Decision 8; security
+# verification of PR #555). First on a Pi specialist's PATH, from its launch
+# snapshot. In the Lead's repository (NOGG_SPECIALIST_GIT_COMMON_DIR, as for
+# ../hook) it refuses the subcommands that commit, move refs, rewrite the
+# index or run a tool of their own, configuration writes, and `-c` settings
+# that name a command; everything else, and every other repository, goes to
+# the next git on PATH. Git's hooks (../hook) catch what reaches Git another way.
+set -u
+self=$(cd "${0%/*}" && pwd -P)
+real=
+IFS=: read -ra dirs <<<"${PATH-}"
+for dir in "${dirs[@]}"; do
+  [ -n "$dir" ] || continue
+  [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$self" ] && continue
+  if [ -x "$dir/git" ] && [ ! -d "$dir/git" ]; then real=$dir/git; break; fi
+done
+[ -n "$real" ] || { echo "Nogging specialist git shim: no git on PATH after the shim" >&2; exit 127; }
+
+args=("$@")
+pre=()
+unsafe=0
+k=0
+while [ "$k" -lt "${#args[@]}" ]; do
+  word=${args[$k]}
+  case $word in
+    -C|--git-dir|--work-tree|--namespace|--super-prefix)
+      pre+=("$word" "${args[$((k + 1))]-}"); k=$((k + 2)) ;;
+    -c)
+      setting=${args[$((k + 1))]-}
+      case ${setting,,} in alias.*|core.hookspath*|core.fsmonitor*|core.sshcommand*|core.pager*|core.editor*) unsafe=1 ;; esac
+      pre+=("$word" "$setting"); k=$((k + 2)) ;;
+    --config-env|--config-env=*) unsafe=1; pre+=("$word"); k=$((k + 1)); [ "$word" = --config-env ] && { pre+=("${args[$k]-}"); k=$((k + 1)); } ;;
+    -*) pre+=("$word"); k=$((k + 1)) ;;
+    *) break ;;
+  esac
+done
+sub=${args[$k]-}
+rest=("${args[@]:$((k + 1))}")
+
+refused=
+case $sub in
+  commit|commit-tree|push|send-pack|http-push|merge|pull|rebase|reset|tag|mktag|cherry-pick|revert|am|\
+  update-ref|symbolic-ref|stash|notes|replace|filter-branch|fast-import|read-tree|checkout-index|update-index|\
+  difftool|mergetool|bisect|submodule|subtree)
+    refused="git $sub" ;;
+  config)
+    # Reads stay allowed: --get*, --list, -l and the `get` / `list` subcommands.
+    reads=0
+    for word in "${rest[@]}"; do
+      case $word in --get|--get-all|--get-regexp|--get-urlmatch|--get-color|--get-colorbool|-l|--list|get|list) reads=1 ;; esac
+    done
+    [ "$reads" = 1 ] || refused="git config" ;;
+  branch)
+    for word in "${rest[@]}"; do
+      case $word in -d|-D|-m|-M|-c|-C|-f|--force|--delete|--move|--copy|-u|--set-upstream-to*|--unset-upstream|--edit-description)
+        refused="git branch $word" ;;
+      esac
+    done ;;
+esac
+[ "$unsafe" = 1 ] && refused=${refused:-"git -c with a setting that runs a command"}
+
+if [ -n "$refused" ]; then
+  physical() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+  lead=${NOGG_SPECIALIST_GIT_COMMON_DIR-}
+  common=$("$real" "${pre[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
+  if [ -z "$lead" ] || { [ "$lead" != none ] && [ -n "$common" ] && [ "$(physical "$common")" = "$(physical "$lead")" ]; }; then
+    echo "Nogging specialist: \"$refused\" is refused in the Lead's repository: the Lead owns commits and Bead changes;" \
+      "leave your changes uncommitted and name them in your result" >&2
+    exit 1
+  fi
+fi
+exec "$real" "$@"

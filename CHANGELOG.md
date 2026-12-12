@@ -11,6 +11,28 @@ and GitHub Releases for that history.
 
 ### Added
 
+- A Pi Lead runs the six specialists in process, like Claude's Task tool: the new
+  `.pi/extensions/nogging-specialists.ts`, loaded by every supervised Pi launch, gives it a
+  `specialist` tool. The tool runs one of the six stock `.claude/agents/<type>.md` entries, read
+  from a read-only copy in the launch snapshot, as a child Pi in JSON print mode. The child has no
+  session, no MCP, only the guard and the entry's mapped tools, and the Lead's provider, model and
+  thinking level. At most two run at once and at most one of them writes; a read-only Lead offers
+  only the reviewers. Each child has a wall time (`pi_specialists.timeout_seconds`, default 1800)
+  and is killed on abort and on shutdown or `/reload`. It returns at most 64 KiB, between nonce
+  markers as untrusted data, with its usage and the commit and worktree state hash it started from.
+  The guard keeps every Pi specialist out of commits and Beads changes. That includes inline code,
+  a script the specialist could have written, another agent runtime, a trap or a program that
+  runs commands out of its sight, an option that runs a command (sed `e`, tar checkpoint actions,
+  `sort --compress-program`, `ssh`, `rsync -e`, `man -P`), environment changes such as `BASH_ENV`,
+  `LD_PRELOAD` or `PATH` (also through `read`, `printf -v` and `mapfile`), `git config` writes,
+  and writes to `.git/`, `.beads/`, the Git configuration or the launch snapshot, links resolved.
+  Below the guard, a read-only layer from the launch snapshot puts git, bd, dolt and mysql shims
+  first on the specialist's `PATH`. It also pins `core.hooksPath` to a hook that refuses commits,
+  ref changes and HEAD changes in the Lead's repository, even with `--no-verify`, and the tool
+  refuses every child once the guard or the layer changes. `docs/pi-extensions.md` lists what
+  remains without an OS sandbox. An
+  out-of-process Pi specialist session gets its roster text in its launch prompt, and `session
+  capabilities --agent pi` reports the specialists. (SPEC-hplr)
 - `nogg bead context <id>` prints a Bead's task brief for any runtime, read-only: the Bead and
   its holding session, the mapped task line, the design Decisions and requirements it cites as
   excerpts with path and line range, the non-goals, the dependencies and whether their commits
