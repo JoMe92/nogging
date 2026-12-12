@@ -9,7 +9,7 @@ compatible payloads and focused tests. Keep all existing authorisation checks.
   Follow design §1 and the exact-work requirement. Share an exact pair resolver, preserve ticks separately and expose incomplete mappings and stale reads on Roadmap and linked detail. Show one of three closed in the partial fixture. Keep PR, CI, acceptance and archive independent. Document diagnosis without modifying the tracker.
   Tests: small (reopen, empty, missing, duplicate, foreign, wrong labels, pending tick and closed before merge). Medium (shared roadmap and ticket snapshot, unavailable tracker and older payload). Check: scripts/lib/console_api_tickets_test.py, scripts/console-roadmap.test.sh, console/test/roadmap-frontier.test.js, console/test/ticket-view.test.js.
 
-- [ ] TASK-WDT-002 [complex] [security] [~640 loc] Explain progress-only updates without weakening exact release confirmation.
+- [x] TASK-WDT-002 [complex] [security] [~640 loc] Explain progress-only updates without weakening exact release confirmation.
   Follow design §2 and the changed-commit requirement. Compare both committed change trees with bounded reads, using the exact task parser. Give a clear reason and next action in ticket detail and confirmation. Preserve the plan commit, grants, audit, worker base, current authority and plan_changed refusal. Document unavailable history and reconfirmation.
   Tests: small (task tick, arbitrary checklist, criterion, file, dependency and mode changes, malformed input). Medium (temporary Git history, stale dialog, missing objects, permission change, denied launch and no writes). Check: scripts/lib/console_api_tickets_test.py, scripts/lib/console_ticket_test.py, scripts/console-tickets.test.sh, console/test/ticket-release.test.js.
 

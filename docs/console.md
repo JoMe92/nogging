@@ -1186,8 +1186,9 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
   time). Each Lead got the default Bead
   kickoff plus one sentence naming the ticket and one asking for its evidence before `done` (see
   [Results](#results)); the ticket's own text never reaches a Lead through the kickoff.
-- **Refused**: `plan_changed` (a newer planning commit of the change reached `develop` after the
-  dialog was shown: nothing is recorded or started; read the ticket and confirm again),
+- **Refused**: `plan_changed` (a newer commit of the change reached `develop` after the dialog
+  was shown, and a Lead ticking one task is enough: nothing is recorded or started; the page reads
+  the ticket again, so check the new plan commit and confirm again),
   `lead_cap_reached` (the cap is full, so no Lead started, though a first release is still
   recorded and the message says so: press again once a Lead ends), `not_planned`,
   `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
@@ -1195,13 +1196,54 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
 Only a Bead of a task in the change's `tasks.md` gets a Lead; a Bead that merely carries the
 change's label waits as *not a task of the plan* (see [Security
 model](security-model.md#launching-leads-from-the-console)). A ready Bead whose earlier Lead has
-ended counts as free and gets a new Lead, and the dialog of a later wave says so. The dialog says when a newer plan reached
-`develop` since the last release, because confirming then releases the new plan. The cap
+ended counts as free and gets a new Lead, and the dialog of a later wave says so. The cap
 counts every live Lead session of the checkout, whoever launched it, and a Lead counts as live
 unless its backend proves it gone. A Lead started by hand at a terminal is counted but not held
 back. Pressing again
 never starts a second Lead for a Bead a live Lead holds, and two releases at the same moment
 cannot overrun the cap: the second answers `busy` and starts nothing.
+
+### Why the plan commit moved
+
+Every commit that touches the change directory gives the plan a new commit, and a Lead ticking its
+task in `tasks.md` is one. When the current plan commit differs from the released one, the
+**Release and progress** section and the release dialog say which of these it is, name the
+commit you would confirm and the next step:
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| *Progress update only* | Only the checkbox of task rows in `tasks.md` changed, and the ticked or unticked tasks are named. | Nothing in the plan's meaning changed; confirming records the new commit as the released plan. |
+| *The plan changed* | Anything else changed: task text, an estimate, an acceptance check, dependency text, the order of rows, another checklist, a spec, design or proposal, the execution notes, an added, deleted or renamed file, or a file mode. Up to 20 changed files are listed. | Read the changed plan on `develop` before you confirm; confirming releases the new plan. |
+| *The plan content is the same* | The new commit changed nothing in the change directory's files. | Confirming records the new commit. |
+| *What changed is not known* | The comparison could not be made, with the reason. | Treat it as a changed plan and read it before you confirm. |
+
+The comparison is information only. It covers the plan files and says nothing about the ready
+Beads, their dependencies, the Lead access or the routing: the dialog's other lines show those as
+they are now. The release itself still decides from the exact commit: the dialog sends the commit
+it showed, `nogg ticket release` refuses it with `plan_changed` when `develop` has moved on, even by
+one more tick, and a release records the current exact commit as before.
+
+`nogg api ticket <id>` carries the comparison as `plan.comparison`: its `status`
+(`first_release`, `identical`, `progress_only`, `changed` or `unavailable`), its `reason`, both full
+commits, the changed `paths` and the `ticked` and `unticked` task ids. It compares content, not
+Git object names: a versioned SHA-256 digest over the sorted relative paths, modes and
+length-prefixed contents of the whole change directory, with only the checkbox character of a task
+row that the task parser of the Roadmap reads unambiguously set aside. The reads are bounded (400
+files a side, 1 MiB a file, 8 MiB in all, 10 seconds) and use four Git processes per pair of
+trees, cached for one answer. It answers *unavailable* rather than guess:
+
+- `missing_object`: the released commit, or a file in it, is no longer in this repository's history
+  (for example after a history rewrite, a shallow clone or garbage collection), or the change
+  directory did not exist at that commit. Fetch the history, or read the plan and confirm again;
+  the next release records a commit that exists.
+- `release_commit_unknown`: the release record names no full commit.
+- `plan_commit_unknown`: the change is not on local `develop`.
+- `unsupported_entry`, `bad_path`: the change directory holds a symbolic link, a submodule or a
+  file name that cannot be compared safely.
+- `ambiguous_tasks`: `tasks.md` repeats a task id or is not UTF-8.
+- `limit`, `git_failed`: the change is too large, Git was too slow, or Git did not answer.
+
+An older Console server that sends no comparison reads as unavailable too.
 
 ## Results
 
