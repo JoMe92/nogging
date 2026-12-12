@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1420" viewBox="0 0 1240 1420" role="img" aria-labelledby="t d"><title id="t">Tool map: what runs on top of what, and where state lives</title><desc id="d">Four kinds of users reach one CLI, scripts/nogg: you at a terminal, agent sessions, the optional Console through a read-only API, and optional automation (sync timer, Git hooks). The CLI drives OpenSpec, Beads with Dolt, Git, a session backend (tmux by default, herdr experimental) and optional systemd. Records of record are openspec/, the Beads database, Git history and live runtime state in .nogging/. Only finished-session records and a few status files are safe to delete.</desc><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1d3526"/></marker></defs><rect x="0.5" y="0.5" width="1239" height="1419" fill="#f4f4f2" stroke="#e1e2de"/>
+<text x="57" y="84" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="36" font-weight="700" fill="#1d3526" text-anchor="start">What runs on top of what</text>
+<text x="57" y="124" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="16" font-weight="400" fill="#4f5c55" text-anchor="start">Nogging replaces none of its tools. It drives them from one CLI and keeps</text>
+<text x="57" y="148" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="16" font-weight="400" fill="#4f5c55" text-anchor="start">their records consistent.</text>
+<text x="57" y="196" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">WHO USES IT</text>
+<rect x="57.0" y="210" width="269.75" height="150" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="57.0" y="210" width="269.75" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="73.0" y="242" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="18" font-weight="700" fill="#1d3526" text-anchor="start">You</text>
+<text x="73.0" y="264" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">terminal</text>
+<text x="73.0" y="290" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Run nogg commands: plan,</text>
+<text x="73.0" y="308" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">launch, review.</text>
+<line x1="191.875" y1="360" x2="191.875" y2="398" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="342.75" y="210" width="269.75" height="150" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="342.75" y="210" width="269.75" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="358.75" y="242" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="18" font-weight="700" fill="#1d3526" text-anchor="start">Agent sessions</text>
+<text x="358.75" y="264" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">Claude Code · Codex · Pi</text>
+<text x="358.75" y="290" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Antigravity is experimental.</text>
+<text x="358.75" y="308" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Each runs under a restricted</text>
+<text x="358.75" y="326" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">or trusted profile.</text>
+<line x1="477.625" y1="360" x2="477.625" y2="398" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="628.5" y="210" width="269.75" height="150" rx="3" fill="#fff" stroke="#8fa88a" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="644.5" y="242" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="18" font-weight="700" fill="#1d3526" text-anchor="start">Console</text>
+<text x="644.5" y="264" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">optional browser view</text>
+<text x="644.5" y="290" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Reads through the read-only</text>
+<text x="644.5" y="308" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">nogg api. Writes only named,</text>
+<text x="644.5" y="326" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">confirmed ticket actions.</text>
+<line x1="763.375" y1="360" x2="763.375" y2="398" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="914.25" y="210" width="269.75" height="150" rx="3" fill="#fff" stroke="#8fa88a" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="930.25" y="242" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="18" font-weight="700" fill="#1d3526" text-anchor="start">Automation</text>
+<text x="930.25" y="264" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">optional</text>
+<text x="930.25" y="290" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Sync timer (systemd user unit)</text>
+<text x="930.25" y="308" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">and Git hooks that check</text>
+<text x="930.25" y="326" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">commits.</text>
+<line x1="1049.125" y1="360" x2="1049.125" y2="398" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="57" y="398" width="1127" height="112" rx="3" fill="#1d3526" stroke="#1d3526" stroke-width="1"/>
+<text x="81" y="438" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="22" font-weight="700" fill="#fff" text-anchor="start">scripts/nogg</text>
+<text x="81" y="462" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#9db3a0" text-anchor="start">Bash and Python, one entry point</text>
+<rect x="357" y="424" width="59.2" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="370" y="443" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">init</text>
+<rect x="424.2" y="424" width="75.80000000000001" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="437.2" y="443" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">doctor</text>
+<rect x="508.0" y="424" width="92.4" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="521.0" y="443" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">validate</text>
+<rect x="608.4" y="424" width="200.3" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="621.4" y="443" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">plan-begin / plan-end</text>
+<rect x="816.7" y="424" width="117.30000000000001" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="829.7" y="443" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">materialize</text>
+<rect x="942.0" y="424" width="59.2" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="955.0" y="443" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">sync</text>
+<rect x="1009.2" y="424" width="92.4" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="1022.2" y="443" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">worktree</text>
+<rect x="357" y="462" width="84.10000000000001" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="370" y="481" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">session</text>
+<rect x="449.1" y="462" width="59.2" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="462.1" y="481" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">test</text>
+<rect x="516.3000000000001" y="462" width="50.900000000000006" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="529.3000000000001" y="481" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">api</text>
+<rect x="575.2" y="462" width="84.10000000000001" height="28" rx="3" fill="#27422f" stroke="#3b5a45" stroke-width="1"/>
+<text x="588.2" y="481" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#e3eadf" text-anchor="start">console</text>
+<text x="57" y="548" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">SHELLS OUT TO</text>
+<rect x="57" y="560" width="1127" height="56" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<text x="199.0" y="594" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">OpenSpec CLI</text>
+<text x="398.4" y="594" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">Beads and Dolt</text>
+<text x="597.8" y="594" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">Git</text>
+<text x="797.2" y="594" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">Session backend</text>
+<text x="996.6" y="594" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">systemd</text>
+<rect x="57" y="616" width="1127" height="92" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<text x="69" y="642" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">STATUS</text>
+<line x1="187.0" y1="616" x2="187.0" y2="708" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="199.0" y="630" width="175.4" height="22" rx="2" fill="#fff" stroke="#8fa88a" stroke-width="1"/>
+<text x="207.0" y="646" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">REQUIRED</text>
+<text x="199.0" y="672" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="12" font-weight="400" fill="#4f5c55" text-anchor="start">1.11.x</text>
+<line x1="386.4" y1="616" x2="386.4" y2="708" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="398.4" y="630" width="175.4" height="22" rx="2" fill="#fff" stroke="#8fa88a" stroke-width="1"/>
+<text x="406.4" y="646" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">REQUIRED</text>
+<text x="398.4" y="672" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="12" font-weight="400" fill="#4f5c55" text-anchor="start">bd 1.2.x · Dolt 2.3.x</text>
+<line x1="585.8" y1="616" x2="585.8" y2="708" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="597.8" y="630" width="175.4" height="22" rx="2" fill="#fff" stroke="#8fa88a" stroke-width="1"/>
+<text x="605.8" y="646" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">REQUIRED</text>
+<text x="597.8" y="672" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="12" font-weight="400" fill="#4f5c55" text-anchor="start">2.30 or newer</text>
+<line x1="785.2" y1="616" x2="785.2" y2="708" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="797.2" y="630" width="175.4" height="22" rx="2" fill="#fff" stroke="#8fa88a" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="805.2" y="646" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">OPTIONAL</text>
+<text x="797.2" y="672" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="12" font-weight="400" fill="#4f5c55" text-anchor="start">tmux 3.2+ · herdr 0.9.x,</text>
+<text x="797.2" y="687" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="12" font-weight="400" fill="#4f5c55" text-anchor="start">experimental</text>
+<line x1="984.6" y1="616" x2="984.6" y2="708" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="996.6" y="630" width="175.4" height="22" rx="2" fill="#fff" stroke="#8fa88a" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="1004.6" y="646" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">OPTIONAL</text>
+<text x="996.6" y="672" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="12" font-weight="400" fill="#4f5c55" text-anchor="start">252 or newer</text>
+<rect x="57" y="708" width="1127" height="112" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<text x="69" y="734" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">WHAT IT DOES</text>
+<line x1="187.0" y1="708" x2="187.0" y2="820" stroke="#cfd5cc" stroke-width="1"/>
+<text x="199.0" y="734" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Validates and shows</text>
+<text x="199.0" y="752" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">changes and specs.</text>
+<line x1="386.4" y1="708" x2="386.4" y2="820" stroke="#cfd5cc" stroke-width="1"/>
+<text x="398.4" y="734" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Tasks, status, labels,</text>
+<text x="398.4" y="752" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">notes. Dolt is the SQL</text>
+<text x="398.4" y="770" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">store behind bd.</text>
+<line x1="585.8" y1="708" x2="585.8" y2="820" stroke="#cfd5cc" stroke-width="1"/>
+<text x="597.8" y="734" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Commits, branches and</text>
+<text x="597.8" y="752" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">worktrees.</text>
+<line x1="785.2" y1="708" x2="785.2" y2="820" stroke="#cfd5cc" stroke-width="1"/>
+<text x="797.2" y="734" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">tmux is the default.</text>
+<text x="797.2" y="752" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">herdr is an</text>
+<text x="797.2" y="770" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">experimental</text>
+<text x="797.2" y="788" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">alternative.</text>
+<line x1="984.6" y1="708" x2="984.6" y2="820" stroke="#cfd5cc" stroke-width="1"/>
+<text x="996.6" y="734" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Runs the sync timer as</text>
+<text x="996.6" y="752" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">a user unit.</text>
+<rect x="57" y="820" width="1127" height="134" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<text x="69" y="846" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">HOW NOGG</text>
+<line x1="187.0" y1="820" x2="187.0" y2="954" stroke="#cfd5cc" stroke-width="1"/>
+<text x="199.0" y="846" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Read always. Written</text>
+<text x="199.0" y="864" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">only inside a planning</text>
+<text x="199.0" y="882" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">session.</text>
+<line x1="386.4" y1="820" x2="386.4" y2="954" stroke="#cfd5cc" stroke-width="1"/>
+<text x="398.4" y="846" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Read and write; status</text>
+<text x="398.4" y="864" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">authority. Dolt is</text>
+<text x="398.4" y="882" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">reached only through</text>
+<text x="398.4" y="900" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">bd.</text>
+<line x1="585.8" y1="820" x2="585.8" y2="954" stroke="#cfd5cc" stroke-width="1"/>
+<text x="597.8" y="846" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Read and write. Sync</text>
+<text x="597.8" y="864" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">commits are writer-</text>
+<text x="597.8" y="882" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">scoped.</text>
+<line x1="785.2" y1="820" x2="785.2" y2="954" stroke="#cfd5cc" stroke-width="1"/>
+<text x="797.2" y="846" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Starts and observes</text>
+<text x="797.2" y="864" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">sessions, never</text>
+<text x="797.2" y="882" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">attaches on its own.</text>
+<text x="797.2" y="900" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">The Orchestration</text>
+<text x="797.2" y="918" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Agent always uses</text>
+<text x="797.2" y="936" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">tmux.</text>
+<line x1="984.6" y1="820" x2="984.6" y2="954" stroke="#cfd5cc" stroke-width="1"/>
+<text x="996.6" y="846" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Opt-in. --no-systemd</text>
+<text x="996.6" y="864" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">skips it; sync --now</text>
+<text x="996.6" y="882" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">works without it.</text>
+<text x="69" y="864" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">USES IT</text>
+<text x="57" y="1000" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">WHERE STATE LIVES</text>
+<rect x="57.0" y="1016" width="269.75" height="190" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="57.0" y="1016" width="269.75" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="73.0" y="1052" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">openspec/</text>
+<text x="73.0" y="1074" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">agreed intent</text>
+<rect x="73.0" y="1084" width="237.75" height="22" rx="2" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="81.0" y="1100" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">RECORD: KEEP</text>
+<text x="73.0" y="1128" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Specs, changes and the</text>
+<text x="73.0" y="1146" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">execution log. Versioned in</text>
+<text x="73.0" y="1164" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Git; written only in a</text>
+<text x="73.0" y="1182" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">planning session.</text>
+<rect x="342.75" y="1016" width="269.75" height="190" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="342.75" y="1016" width="269.75" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="358.75" y="1052" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">Beads database</text>
+<text x="358.75" y="1074" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">executable work</text>
+<rect x="358.75" y="1084" width="237.75" height="22" rx="2" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="366.75" y="1100" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">RECORD: KEEP</text>
+<text x="358.75" y="1128" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Dolt tables behind bd: status,</text>
+<text x="358.75" y="1146" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">labels, notes. Never delete a</text>
+<text x="358.75" y="1164" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">closed Bead.</text>
+<rect x="628.5" y="1016" width="269.75" height="190" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="628.5" y="1016" width="269.75" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="644.5" y="1052" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">Git history</text>
+<text x="644.5" y="1074" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">implementation evidence</text>
+<rect x="644.5" y="1084" width="237.75" height="22" rx="2" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="652.5" y="1100" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">RECORD: KEEP</text>
+<text x="644.5" y="1128" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Commits with [&lt;id&gt;] and writer</text>
+<text x="644.5" y="1146" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">trailers, plus branches and</text>
+<text x="644.5" y="1164" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">worktrees.</text>
+<rect x="914.25" y="1016" width="269.75" height="190" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="914.25" y="1016" width="269.75" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="930.25" y="1052" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="17" font-weight="700" fill="#1d3526" text-anchor="start">.nogging/</text>
+<text x="930.25" y="1074" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#6b756f" text-anchor="start">local runtime state</text>
+<rect x="930.25" y="1084" width="237.75" height="22" rx="2" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="938.25" y="1100" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#1d3526" text-anchor="start" letter-spacing="1">RECORD: KEEP</text>
+<text x="930.25" y="1128" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Gitignored. Locks, session and</text>
+<text x="930.25" y="1146" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">worktree records, sync status.</text>
+<text x="930.25" y="1164" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Leave live records and locks</text>
+<text x="930.25" y="1182" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">alone.</text>
+<rect x="57" y="1224" width="1127" height="112" rx="3" fill="#fff" stroke="#8fa88a" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="75" y="1254" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">Recoverable local files, safe to delete</text>
+<text x="75" y="1280" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Finished-session records (deleting one drops history only), last-skip.json and acknowledged-discoveries.json.</text>
+<text x="75" y="1304" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Never delete .nogging/ as a whole, a live session's record, a lock or a closed Bead. Follow docs/failure-recovery.md.</text>
+<text x="57" y="1376" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">Sources: docs/compatibility.md, architecture.md, using-with-herdr.md and failure-recovery.md for the tagged release.</text>
+</svg>

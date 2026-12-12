@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1170" viewBox="0 0 1240 1170" role="img" aria-labelledby="t d"><title id="t">Communication model: who decides, plans, implements and advises</title><desc id="d">The Product Owner decides and approves. An optional Orchestration Agent can launch and steer sessions. The Planning Agent writes OpenSpec and creates Beads. The Lead Agent implements: it claims a Bead, delegates, commits and closes it. Specialists are advisory (architect, ui-ux-designer, code-reviewer) or implementing (backend-engineer, frontend-engineer, test-runner) and never claim, close or commit. Execution never writes openspec/. Planning writes OpenSpec and Beads, the Lead writes Beads and Git, and a mechanical sync mirrors closed Beads back into OpenSpec.</desc><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1d3526"/></marker></defs><rect x="0.5" y="0.5" width="1239" height="1169" fill="#f4f4f2" stroke="#e1e2de"/>
+<text x="57" y="84" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="36" font-weight="700" fill="#1d3526" text-anchor="start">Who decides, plans and builds</text>
+<text x="57" y="124" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="16" font-weight="400" fill="#4f5c55" text-anchor="start">People decide. Planning writes intent. The Lead implements and commits.</text>
+<text x="57" y="148" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="16" font-weight="400" fill="#4f5c55" text-anchor="start">Planning and the Lead meet only in shared state: OpenSpec and Beads.</text>
+<rect x="57" y="190" width="240" height="138" rx="3" fill="#1d3526" stroke="#1d3526" stroke-width="1"/>
+<text x="77" y="218" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#9db3a0" text-anchor="start" letter-spacing="1">HUMAN</text>
+<text x="77" y="248" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#fff" text-anchor="start">Product Owner</text>
+<text x="77" y="274" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#dfe9dc" text-anchor="start">Decides, approves,</text>
+<text x="77" y="294" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#dfe9dc" text-anchor="start">accepts and archives</text>
+<rect x="380" y="190" width="560" height="138" rx="3" fill="#fff" stroke="#8fa88a" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="400" y="218" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">OPTIONAL · CLAUDE CODE ONLY</text>
+<text x="400" y="248" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#1d3526" text-anchor="start">Orchestration Agent</text>
+<text x="400" y="274" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Always-on session that launches, steers and stops</text>
+<text x="400" y="294" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Planning and Lead sessions. It never signs an</text>
+<text x="400" y="314" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">acceptance report.</text>
+<line x1="299" y1="255" x2="378" y2="255" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="57" y="378" width="340" height="262" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="57" y="378" width="340" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="75" y="408" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">PLANS · SEMANTIC PLANE</text>
+<text x="75" y="438" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#1d3526" text-anchor="start">Planning Agent</text>
+<text x="75" y="462" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Own worktree, planning lock held</text>
+<text x="75" y="494" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#1d3526" text-anchor="start">Writes and validates OpenSpec</text>
+<text x="75" y="520" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#1d3526" text-anchor="start">Turns tasks into Beads</text>
+<text x="75" y="546" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#1d3526" text-anchor="start">Never implements code</text>
+<rect x="437" y="378" width="340" height="262" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="437" y="378" width="340" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="455" y="408" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">IMPLEMENTS · EXECUTION PLANE</text>
+<text x="455" y="438" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#1d3526" text-anchor="start">Lead Agent</text>
+<text x="455" y="462" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Also called Main Worker</text>
+<text x="455" y="494" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#1d3526" text-anchor="start">Claims one ready Bead</text>
+<text x="455" y="520" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#1d3526" text-anchor="start">Delegates isolated slices</text>
+<text x="455" y="546" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#1d3526" text-anchor="start">Validates, commits, closes</text>
+<text x="455" y="572" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="15" font-weight="400" fill="#1d3526" text-anchor="start">Records discoveries</text>
+<text x="455" y="606" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="15" font-weight="700" fill="#a63a2f" text-anchor="start">✕ never writes openspec/</text>
+<line x1="177" y1="328" x2="177" y2="376" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<text x="187" y="358" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">requests, approves</text>
+<line x1="660" y1="328" x2="660" y2="376" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<text x="670" y="358" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">launches, steers</text>
+<rect x="817" y="378" width="367" height="262" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="817" y="378" width="367" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="835" y="408" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">SPECIALISTS · ONE CLAIMED BEAD EACH</text>
+<text x="835" y="440" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="14" font-weight="700" fill="#1d3526" text-anchor="start">ADVISORY: return text only</text>
+<rect x="835" y="450" width="200" height="28" rx="3" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="845" y="469" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">architect</text>
+<rect x="835" y="482" width="200" height="28" rx="3" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="845" y="501" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">ui-ux-designer</text>
+<rect x="835" y="514" width="200" height="28" rx="3" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="845" y="533" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">code-reviewer</text>
+<text x="835" y="566" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="14" font-weight="700" fill="#1d3526" text-anchor="start">IMPLEMENTING: edit, never commit</text>
+<rect x="835" y="576" width="200" height="28" rx="3" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="845" y="595" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">backend-engineer</text>
+<rect x="835" y="608" width="200" height="28" rx="3" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="845" y="627" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">frontend-engineer</text>
+<rect x="1043" y="576" width="123" height="28" rx="3" fill="#dfe9dc" stroke="#8fa88a" stroke-width="1"/>
+<text x="1053" y="595" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1d3526" text-anchor="start">test-runner</text>
+<text x="1043" y="626" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="12" font-weight="400" fill="#4f5c55" text-anchor="start">tests only</text>
+<line x1="779" y1="500" x2="815" y2="500" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<text x="1045" y="468" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">None of them claims,</text>
+<text x="1045" y="486" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">closes or commits.</text>
+<text x="1045" y="504" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">The Lead does.</text>
+<line x1="57" y1="690" x2="1184" y2="690" stroke="#9aa59d" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="1184" y="680" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="end">WRITE BOUNDARY: only a planning session can write openspec/</text>
+<rect x="57" y="768" width="340" height="150" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="57" y="768" width="340" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="75" y="804" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#1d3526" text-anchor="start">OpenSpec</text>
+<text x="75" y="828" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">what was agreed</text>
+<text x="75" y="862" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#1d3526" text-anchor="start">Specs, changes, execution log</text>
+<text x="75" y="886" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Markdown, versioned in Git</text>
+<rect x="437" y="768" width="340" height="150" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="437" y="768" width="340" height="4" rx="0" fill="#8fa88a" stroke="#8fa88a" stroke-width="0"/>
+<text x="455" y="804" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#1d3526" text-anchor="start">Beads</text>
+<text x="455" y="828" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">what is happening</text>
+<text x="455" y="862" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#1d3526" text-anchor="start">One item per task, plus discoveries</text>
+<text x="455" y="886" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Status, labels, notes</text>
+<rect x="817" y="768" width="367" height="150" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="817" y="768" width="367" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
+<text x="835" y="804" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#1d3526" text-anchor="start">Git</text>
+<text x="835" y="828" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">what was implemented</text>
+<text x="835" y="862" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#1d3526" text-anchor="start">Code and tests, in worktrees</text>
+<text x="835" y="886" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5c55" text-anchor="start">Commits carry the [&lt;id&gt;] token</text>
+<line x1="150" y1="640" x2="150" y2="766" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<text x="160" y="740" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">writes intent</text>
+<path d="M330 640 V735 H520 V766" fill="none" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<text x="338" y="727" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">materializes</text>
+<line x1="640" y1="640" x2="640" y2="766" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<text x="650" y="740" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">claims, closes</text>
+<path d="M740 640 V735 H1000 V766" fill="none" stroke="#1d3526" stroke-width="2" marker-end="url(#ah)"/>
+<text x="790" y="727" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">commits</text>
+<rect x="57" y="978" width="720" height="126" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
+<rect x="57" y="978" width="720" height="4" rx="0" fill="#8fa88a" stroke="#8fa88a" stroke-width="0"/>
+<text x="75" y="1016" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="20" font-weight="700" fill="#1d3526" text-anchor="start">Sync</text>
+<text x="145" y="1016" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">mechanical · optional timer every 30 s, or nogg sync --now</text>
+<text x="75" y="1046" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#1d3526" text-anchor="start">Reads closed Beads and mirrors the facts into the OpenSpec execution log.</text>
+<text x="75" y="1068" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="14" font-weight="400" fill="#1d3526" text-anchor="start">It never pushes, closes a Bead, archives a change or edits the agreed spec.</text>
+<line x1="612" y1="918" x2="612" y2="976" stroke="#8fa88a" stroke-width="2" stroke-dasharray="3 4" marker-end="url(#ah)"/>
+<text x="622" y="952" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">reads closed Beads</text>
+<line x1="232" y1="976" x2="232" y2="920" stroke="#8fa88a" stroke-width="2" stroke-dasharray="3 4" marker-end="url(#ah)"/>
+<text x="242" y="952" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">mirrors evidence</text>
+<rect x="817" y="978" width="367" height="126" rx="3" fill="#f4f4f2" stroke="#cfd5cc" stroke-width="1"/>
+<text x="835" y="1004" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b756f" text-anchor="start" letter-spacing="1">LEGEND</text>
+<line x1="835" y1="1024" x2="885" y2="1024" stroke="#1d3526" stroke-width="2"/>
+<text x="897" y="1029" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">writes or delegates</text>
+<line x1="835" y1="1048" x2="885" y2="1048" stroke="#8fa88a" stroke-width="2" stroke-dasharray="3 4"/>
+<text x="897" y="1053" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">mechanical mirror</text>
+<rect x="835" y="1063" width="50" height="22" rx="2" fill="#fff" stroke="#8fa88a" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="897" y="1079" font-family="'DejaVu Sans', Verdana, 'Liberation Sans', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5c55" text-anchor="start">optional component</text>
+</svg>
