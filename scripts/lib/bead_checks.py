@@ -326,6 +326,10 @@ def render_text(view: dict) -> str:
     yes_no = {True: "yes", False: "no", None: "unknown"}
     out.append(f"  branch {hand['branch'] or '(none)'}, committed {yes_no[hand['committed']]}, "
                f"pushed {yes_no[hand['pushed']]}, pull request {pr_text}, CI {hand['ci'] or '-'}")
+    late = view.get("late_commits")   # `nogg bead checks` adds it (Decision 9); the ticket API does not
+    if isinstance(late, dict):
+        out.append(f"  Late commits: {late.get('reason')}")
+        out += [f"    {text}" for text in late.get("flagged") or []]
     out += ["", f"Human decision (read only): {view['decision']['reason']}", ""]
     since = f"claimed {diag['since_claim']} ago ({diag['claimed_at']})" if diag["since_claim"] else "claim time unknown"
     tokens = diag["tokens"]

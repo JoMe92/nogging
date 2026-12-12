@@ -45,6 +45,7 @@ module.exports = {
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/bead_context.py',
     'scripts/lib/bead_checks.py',
+    'scripts/lib/bead_handoff.py',
     'scripts/lib/dashboard_cache.py',
     'scripts/lib/dashboard_graph.py',
     'scripts/lib/dashboard_metrics.py',
