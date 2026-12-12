@@ -5,7 +5,7 @@
 
 ## 2. Explain delivery outcomes
 
-- [ ] TASK-REB-002 [standard] [~180 loc: a bounded correction to existing audit reasons] Explain why each dispatch decision was delivered, superseded or cleared without delivery.
+- [x] TASK-REB-002 [standard] [~180 loc: a bounded correction to existing audit reasons] Explain why each dispatch decision was delivered, superseded or cleared without delivery.
   Follow Decision 5 in scripts/lib/session_wake.py and scripts/nogg. Include a redacted example in docs/session-wake.md. Tests: small replay of pending recovery, replacement, verified then cleared, unknown evidence, old rows, failed and unverified sends, overflow and secret filtering. Medium temporary dispatch store through restart, inbox JSON and pause summary. Check: scripts/lib/session_wake_test.py, scripts/session-wake-digest.test.sh and scripts/session-wake-integration.test.sh.
 
 ## 3. Finish legitimate work without a task checkbox

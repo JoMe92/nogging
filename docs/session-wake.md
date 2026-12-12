@@ -408,6 +408,34 @@ the last wakes and the recent actions. To see what a pass would do without doing
 
 The audit log is `.nogging/state/dispatch/dispatch.jsonl`.
 
+### Why an item left the queue
+
+Every `item` row carries a fixed `reason`. Worker text never goes into it; the digest
+and the inbox already show that text, redacted. A `queued` row says whether the item
+came from an explicit signal or from observed state. A `cleared` row gives two things.
+The first is the disposition:
+
+- `cleared after verified delivery`: a verified wake carried this exact key.
+- `removed before verified delivery`: no verified wake carried it. A held, refused,
+  interrupted or unverified send leaves an item in this state.
+- `cleared after a delivery no retained evidence verifies`: an older dispatcher marked
+  the row delivered, but no verified wake on record carried its key.
+
+The second is the cause: the same session signalled `done`, a later blocked signal of
+the same session replaced it, its session is no longer tracked, its session stayed
+unreadable past `remind_after`, or its condition is no longer reported. Each `wake` row
+gives the `keys` it carried and a reason for its outcome. A redacted example of a
+blocker that the same Lead answered after a verified digest:
+
+```json
+{"action": "item", "kind": "blocked", "key": "lead-x|blocked|…", "outcome": "queued", "reason": "queued from an explicit signal", "session": "lead-x", "time": "…"}
+{"action": "wake", "id": "w-…", "keys": ["lead-x|blocked|…"], "outcome": "delivered", "reason": "a verified send carried these items", "time": "…"}
+{"action": "item", "kind": "blocked", "key": "lead-x|blocked|…", "outcome": "cleared", "reason": "cleared after verified delivery: the same session signalled done", "session": "lead-x", "time": "…"}
+```
+
+The `action` and `outcome` fields are unchanged, so the pause summary still counts a
+`cleared` row as "cleared on their own".
+
 - **`doctor` says there is no orchestrator session.** Items wait in the queue. Start one
   with `nogg orchestrator run`, or leave it if you do not use one.
 - **`doctor` says nothing fires a pass automatically.** The loops timer is off. Enable it

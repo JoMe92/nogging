@@ -14575,10 +14575,17 @@ def _dispatch_run(action, fact, memory, queue, moment):
         module.report_retired(queue, fact, moment)
     module.record(memory, action, moment)
     return "done"
+def _item_audit_reason(row, outcome):
+    """A fixed explanation (design Decision 5), never the worker's text, which the
+    digest and the inbox already carry redacted."""
+    if outcome == "cleared":
+        return row.get("audit_reason") or "removed before verified delivery: its condition is no longer reported"
+    return "queued from an explicit signal" if row.get("origin") == "signal" else "queued from observed state"
 def _audit_item(row, outcome, moment):
     """An item that appeared or cleared. A pause summarizes from these rows."""
     _append_dispatch_audit({"time": dispatch_module().iso(moment), "session": row.get("session"), "action": "item",
-                            "kind": row.get("kind"), "key": row["key"], "reason": row.get("reason"),
+                            "kind": row.get("kind"), "key": row["key"],
+                            "reason": _item_audit_reason(row, outcome),
                             "outcome": outcome})
 def _dispatch_apply(action, fact, memory, queue, moment):
     """Run one action and persist it at once, so a crash repeats nothing recorded. A
@@ -14647,17 +14654,22 @@ def _send_wake(queue, wake, message, shown, told, record, moment):
         audit = landed or not repeated
     else:
         module.mark_delivered(queue, shown, told, moment)
-        outcome, audit = "delivered", True
+        outcome, audit, landed = "delivered", True, True
     atomic_json_state(data_dir(dispatch_dir()) / "queue.json", queue)
     if audit:
         _append_dispatch_audit({"time": dispatch_module().iso(moment), "action": "wake", "id": wake,
-                                "keys": [item["key"] for item in shown], "outcome": outcome})
+                                "keys": [item["key"] for item in shown],
+                                "reason": "a verified send carried these items" if outcome == "delivered"
+                                          else "the send may have landed but is unverified; items stay pending"
+                                          if landed else "the send was refused; items stay pending",
+                                "outcome": outcome})
     return outcome
 def _deliver_wake(queue, moment, dry_run=False, pause=None, failed_end=False):
     """One digest, or why not (design Decision 8). None means nothing is due."""
     module = wake_module()
     if queue.get("sending") and not dry_run:
         _append_dispatch_audit({"time": dispatch_module().iso(moment), "action": "wake", "id": queue["sending"].get("id"),
+                                "reason": "an interrupted send is unverified; items stay pending",
                                 "outcome": "failed: the delivery was interrupted"})
         module.mark_failed(queue, "the last delivery was interrupted", moment, True)
     policy = wake_policy()

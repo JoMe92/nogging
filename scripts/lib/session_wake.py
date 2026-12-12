@@ -8,7 +8,8 @@ See openspec/changes/session-wake, design Decisions 8 and 12.
     items       pending items, oldest first: a decide() item plus `created_at`, `sticky`
                 for a one-shot report no later pass can derive, `reminder` for a repeat,
                 `unsure_since` while only unreadable evidence keeps it
-    delivered   key -> the item plus `delivered_at` and `reminded`, until it clears
+    delivered   key -> the item plus `delivered_at`, `reminded` and `verified_delivery`
+                (set only by a verified send), until it clears
     retired     sessions retired since the last digest
     deliveries  recent wakes: `id`, `at`, `urgent`, `keys`, `unverified`
     sending     the wake on its way, written before the send
@@ -151,7 +152,8 @@ def _remind(queue: dict[str, Any], present: dict[str, dict[str, Any]], policy: d
         if (current and key not in pending and not entry.get("reminded")
                 and entry.get("kind") not in NO_REMINDER_KINDS
                 and (waited is None or waited >= policy["remind_after"])):
-            item = {name: value for name, value in entry.items() if name not in ("delivered_at", "reminded")}
+            item = {name: value for name, value in entry.items()
+                    if name not in ("delivered_at", "reminded", "verified_delivery")}
             queue["items"].append({**item, **current, "reminder": True})
 
 
@@ -185,11 +187,52 @@ def _upgrade_legacy(queue: dict[str, Any], key: str, item: dict[str, Any], prefi
     told = [name for name, row in queue["delivered"].items() if legacy(row)]
     if told:
         entry = queue["delivered"].pop(told[0])
+        # A legacy key's verified delivery is not proof that the new key was sent.
+        entry.pop("verified_delivery", None)
         for name in told[1:]:
             queue["delivered"].pop(name)
         queue["delivered"][key] = {**entry, **item, "key": key}
         return "delivered"
     return None
+
+
+# Fixed explanations for the audit (design Decision 5): never worker text.
+TOLD = "cleared after verified delivery"
+UNPROVEN = "cleared after a delivery no retained evidence verifies"
+UNSENT = "removed before verified delivery"
+CAUSES = {"done": "the same session signalled done",
+          "replaced": "a later blocked signal of the same session replaced it",
+          "untracked": "its session is no longer tracked",
+          "unreadable": "its session stayed unreadable past remind_after",
+          "cleared": "its condition is no longer reported"}
+
+
+def _verified_keys(queue: dict[str, Any]) -> set[str]:
+    """The exact keys a verified wake carried. A failed or unverified send proves nothing."""
+    return {key for wake in queue.get("deliveries") or [] if isinstance(wake, dict) and wake.get("unverified") is not True
+            and isinstance(wake.get("keys"), list) for key in wake["keys"] if isinstance(key, str)}
+
+
+def _disposition(entry: dict[str, Any], told: dict[str, Any] | None, verified: set[str],
+                 evidence: dict[str, Any] | None, present: dict[str, Any], unsure: set[str], seen: set[str]) -> str:
+    """Why an item left the queue, from what this pass knows. Delivery counts only on the
+    marker `mark_delivered` sets or a verified wake that carried this very key; a
+    delivered row an older dispatcher left without either is unproven, not unsent."""
+    if told is None:
+        disposition = UNSENT
+    elif told.get("verified_delivery") is True or entry["key"] in verified:
+        disposition = TOLD
+    else:
+        disposition = UNPROVEN
+    if _from_signal(entry) and _resolved(entry, evidence, present):
+        cause = "done" if evidence["kind"] == "done" else "replaced"
+    elif _from_signal(entry) and entry["session"] not in seen:
+        cause = "untracked"
+    elif told is None and entry["session"] in unsure:
+        cause = "unreadable"
+    else:
+        cause = "cleared"
+    return f"{disposition}: {CAUSES[cause]}"
 
 
 def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[dict[str, Any]],
@@ -207,7 +250,8 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
     head change, a stop, missing evidence or a restart. A later blocker of that session
     takes its place with the latest reason and the original age. `evidence` adds what
     is known of sessions this pass has no fact for, so a retained blocker of a stopped
-    Lead is still checked; such a report is `historical`."""
+    Lead is still checked; such a report is `historical`. Each cleared row carries an
+    `audit_reason` from `_disposition`."""
     present = {action["key"]: clean_item(action["item"], redact) for action in actions if action["type"] == "queue"}
     legacy = {action["key"]: action for action in actions if action["type"] == "queue" and action.get("legacy_prefix")}
     unsure = {fact["session"] for fact in facts if not conclusive(fact)}
@@ -245,6 +289,10 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
              or (not _from_signal(entry) and (reported(entry) or entry["session"] in unsure or entry["session"] in busy))}
     gone = {entry["key"]: entry for entry in [*items, *delivered.values()]
             if not any(entry is row for row in [*kept, *still.values()])}
+    verified = _verified_keys(queue)
+    dispositions = [{**entry, "audit_reason": _disposition(entry, delivered.get(key), verified, known.get(entry["session"]),
+                                                           present, unsure, seen)}
+                    for key, entry in gone.items()]
     queue["items"], queue["delivered"] = kept, still
     pending = {item["key"]: item for item in kept}
     # A blocker that a later one of its session replaced lends that one its age.
@@ -273,7 +321,7 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
     if not queue["items"]:
         for name in ("failures", "failed_at", "last_error"):
             queue.pop(name, None)
-    return added, list(gone.values())
+    return added, dispositions
 
 
 def _is_urgent(item: dict[str, Any]) -> bool:
@@ -433,7 +481,8 @@ def mark_delivered(queue: dict[str, Any], shown: list[dict[str, Any]], told: lis
         if item.get("kind") == "resumed" or (item.get("sticky") and item.get("reminder")):
             delivered.pop(item["key"], None)
         else:
-            delivered[item["key"]] = {**item, "delivered_at": iso(now), "reminded": bool(item.get("reminder"))}
+            delivered[item["key"]] = {**item, "delivered_at": iso(now), "reminded": bool(item.get("reminder")),
+                                      "verified_delivery": True}
     queue["retired"] = (queue.get("retired") or [])[len(told):]
     _note_wake(queue, queue.pop("sending"), now)
     for name in ("failures", "failed_at", "last_error", "hold", "failing_since"):

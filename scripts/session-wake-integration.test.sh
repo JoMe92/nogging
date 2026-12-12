@@ -269,5 +269,52 @@ has "blockers: the stopped Lead's report goes out, marked historical" "historica
 pass 400 >/dev/null
 expect "blockers: and only once" "3|" "$(wakes)|$(blockers)"
 
+# --- why each item left the queue (TASK-REB-002) ----------------------------------------
+audit="$root/.nogging/state/dispatch/dispatch.jsonl"
+cleared() { # cleared <session> <kind>: the reasons of its cleared item rows, in order
+  python3 - "$audit" "$1" "$2" <<'PY'
+import json, sys
+path, session, kind = sys.argv[1:4]
+rows = [json.loads(line) for line in open(path)]
+print("|".join(row["reason"] for row in rows if row.get("action") == "item" and row.get("outcome") == "cleared"
+               and row.get("session") == session and row.get("kind") == kind))
+PY
+}
+expect "audit: a delivered review cleared by the merge" \
+  "cleared after verified delivery: its condition is no longer reported" "$(cleared lead-1 ready_for_review)"
+expect "audit: a delivered blocker the same Lead answered" \
+  "cleared after verified delivery: the same session signalled done" "$(cleared lead-x blocked)"
+expect "audit: a delivered blocker its next one replaced, then the stopped Lead's last one" \
+  "cleared after verified delivery: a later blocked signal of the same session replaced it|cleared after verified delivery: its session is no longer tracked" \
+  "$(cleared lead-p blocked)"
+grep -q '"reason": "a verified send carried these items"' "$audit" && ok "audit: a verified wake says so" \
+  || bad "audit: no reason on the verified wake"
+
+at pause --days 1 >/dev/null
+signal lead-c blocked "schema question again token=$secret"
+pass 90 >/dev/null; pass 60 >/dev/null
+expect "audit: a pause holds a new blocker" "lead-c" "$(blockers)"
+signal lead-c done "schema settled with ops@example.com"
+pass 90 >/dev/null
+expect "audit: the same Lead answers it before any send" "" "$(blockers)"
+expect "audit: which says it was never delivered, after the delivered one it replaced" \
+  "cleared after verified delivery: a later blocked signal of the same session replaced it|removed before verified delivery: the same session signalled done" \
+  "$(cleared lead-c blocked)"
+at resume >/dev/null
+inbox=$(at session inbox --json)
+summary=$(python3 -c "import json,sys; print([i['reason'] for i in json.load(sys.stdin)['pending'] if i['kind']=='resumed'][0])" <<<"$inbox")
+# How many rows the pause saw depends on wall-clock passes; the cleared blocker is one of them.
+if [[ "$summary" =~ [1-9][0-9]*\ item\(s\)\ seen,\ [1-9][0-9]*\ cleared\ on\ their\ own ]]; then
+  ok "audit: the pause summary still counts the cleared rows"
+else
+  bad "audit: the pause summary still counts the cleared rows (got: $summary)"
+fi
+has "audit: the inbox JSON shows the fixed reason" "removed before verified delivery: the same session signalled done" "$inbox"
+if grep -q -e "$secret" -e "ops@example.com" -e "schema question again" -e "needs a decision on the schema" "$audit"; then
+  bad "audit: no worker text reaches the audit"
+else
+  ok "audit: no worker text reaches the audit"
+fi
+
 [[ $fail -eq 0 ]] || { echo "session-wake-integration: checks failed" >&2; exit 1; }
 echo "session-wake-integration: ok"
