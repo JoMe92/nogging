@@ -4,6 +4,8 @@
 #
 # 1. Small (Node): the lifecycle extension's inbox, readiness marker, ledger and
 #    reload behaviour, through scripts/pi-inbox.test.mjs with a fake `pi`.
+# 2. Small (Python, pure): the wait, withdraw and taken-without-acknowledgement
+#    decisions, scripts/lib/session_pi_inbox_test.py.
 #
 # Offline: no real Pi, model, network, Dolt, bd, shared tmux or herdr server.
 # A Node step that cannot strip TypeScript types prints a SKIP line, and fails
@@ -41,6 +43,13 @@ else
     cat "$work/node.out"
     echo "FAIL - Pi inbox extension (node --test)"; fail=1
   fi
+fi
+
+# --- small (Python): the decisions ------------------------------------------
+if python3 "$root/scripts/lib/session_pi_inbox_test.py" >"$work/unit.out" 2>&1; then
+  echo "ok   - Pi inbox decisions (session_pi_inbox_test.py)"
+else
+  cat "$work/unit.out"; echo "FAIL - Pi inbox decisions"; fail=1
 fi
 
 [[ $fail -eq 0 ]] && echo "all pi-inbox checks passed"

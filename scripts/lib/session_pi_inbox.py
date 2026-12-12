@@ -1,0 +1,333 @@
+"""The `scripts/nogg` side of a supervised Pi session's inbox.
+
+pi-harness-parity design Decisions 7, 14 and 16. The Pi lifecycle extension
+(.pi/extensions/nogging-lifecycle.ts) owns the reader. This module writes a
+message into the session's owner-only inbox and decides from what the reader
+leaves behind: an acknowledgement (`started`, `queued` or `unknown`), a
+rejection, or its ledger entry. A message that was never taken is withdrawn
+when the bound runs out. One that was taken without an acknowledgement is
+reported as such, and is never written, typed or sent again.
+
+The decisions take an injected clock and an injected view of the inbox, so
+they are tested without a filesystem or a session. Message text goes only into
+the message file; nothing here returns, prints or raises it.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import secrets
+import stat
+from pathlib import Path
+from typing import Any, Callable, NamedTuple
+
+INBOX_SUFFIX = ".pi-inbox"
+MAX_BYTES = 64 * 1024
+READY_MARKER = "ready.json"
+LEDGER_FILE = "ledger.json"
+LEDGER_MAX_BYTES = 256 * 1024
+SMALL_FILE_BYTES = 4096
+PROTOCOL = 1
+LIFECYCLE_PATH = Path(".pi/extensions/nogging-lifecycle.ts")
+PROTOCOL_RE = re.compile(r"^export const INBOX_PROTOCOL = (\d+);$", re.M)
+ID_RE = re.compile(r"^\d{1,20}-[0-9a-f]{8,64}$")
+OUTCOME_FILE_RE = re.compile(r"^(\d{1,20}-[0-9a-f]{8,64})\.(ack|rejected)\.json$")
+DELIVERED = ("started", "queued")
+
+
+class Outcome(NamedTuple):
+    """What became of one message: `delivered` (detail: started or queued),
+    `unknown`, `rejected` (detail: the reader's reason), `withdrawn` (never
+    taken, now removed) or `taken` (taken, no acknowledgement)."""
+    status: str
+    detail: str | None = None
+
+
+# --- launch ------------------------------------------------------------------
+
+def inbox_dir(record_path: str | os.PathLike[str], name: str) -> Path:
+    """A session's inbox sits beside its record in the canonical session state."""
+    return Path(record_path).parent / f"{name}{INBOX_SUFFIX}"
+
+
+def lifecycle_protocol(workdir: str | os.PathLike[str]) -> int | None:
+    """The inbox protocol the lifecycle extension a launch in `workdir` loads
+    declares, or None for an older payload (which keeps the pane path)."""
+    try:
+        with (Path(workdir) / LIFECYCLE_PATH).open("r", encoding="utf-8", errors="replace") as fh:
+            found = PROTOCOL_RE.search(fh.read(1024 * 1024))
+    except OSError:
+        return None
+    return int(found.group(1)) if found and int(found.group(1)) == PROTOCOL else None
+
+
+def ensure_inbox(path: str | os.PathLike[str]) -> Path:
+    """Create the inbox owner-only, or prove an existing one is this user's own
+    directory. A link, another owner or a non-directory is refused, never repaired."""
+    path = Path(path)
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode):
+        raise RuntimeError(f"the Pi inbox {path.name} is not a directory")
+    if st.st_uid != os.getuid():
+        raise RuntimeError(f"the Pi inbox {path.name} belongs to another user")
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        os.chmod(path, 0o700)
+    return path
+
+
+# --- reading what the reader left ----------------------------------------------
+
+def read_own_json(path: str | os.PathLike[str], limit: int = SMALL_FILE_BYTES) -> Any:
+    """Parse an owner-only regular file, opened without following a link.
+    Returns None for anything else: absent, a link, another owner, too large."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+                or st.st_mode & 0o022 or st.st_size > limit):
+            return None
+        data = os.read(fd, limit + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        return None
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+
+
+class InboxFiles:
+    """The inbox as the decisions see it; tests pass a fake with these methods."""
+
+    def __init__(self, path: str | os.PathLike[str]):
+        self.path = Path(path)
+
+    def _record(self, name: str) -> dict | None:
+        found = read_own_json(self.path / name)
+        return found if isinstance(found, dict) else None
+
+    def ack(self, msg_id: str) -> str | None:
+        found = self._record(f"{msg_id}.ack.json")
+        status = (found or {}).get("status")
+        return status if status in (*DELIVERED, "unknown") and found.get("id") == msg_id else None
+
+    def rejected(self, msg_id: str) -> str | None:
+        found = self._record(f"{msg_id}.rejected.json")
+        if not found or found.get("id") != msg_id:
+            return None
+        reason = found.get("reason")
+        return reason[:200] if isinstance(reason, str) and reason else "no reason given"
+
+    def ledger_state(self, msg_id: str) -> str | None:
+        found = read_own_json(self.path / LEDGER_FILE, LEDGER_MAX_BYTES)
+        entries = found.get("entries") if isinstance(found, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, dict) and entry.get("id") == msg_id:
+                return entry.get("state") if isinstance(entry.get("state"), str) else None
+        return None
+
+    def pending(self, msg_id: str) -> bool:
+        """Whether the message still waits, untaken."""
+        return os.path.lexists(self.path / f"{msg_id}.msg.json")
+
+    def withdraw(self, msg_id: str) -> bool:
+        """Remove the untaken message. False when the reader claimed it first:
+        a rename and an unlink of one name cannot both succeed."""
+        try:
+            os.unlink(self.path / f"{msg_id}.msg.json")
+        except FileNotFoundError:
+            return False
+        return True
+
+    def consume(self, msg_id: str) -> None:
+        for suffix in (".ack.json", ".rejected.json", ".msg.rejected"):
+            try:
+                os.unlink(self.path / f"{msg_id}{suffix}")
+            except (FileNotFoundError, IsADirectoryError, PermissionError):
+                pass
+
+    def leftovers(self) -> list[str]:
+        """IDs with an acknowledgement or rejection nobody has reported yet."""
+        try:
+            names = os.listdir(self.path)
+        except OSError:
+            return []
+        return sorted({m.group(1) for m in map(OUTCOME_FILE_RE.match, names) if m})
+
+
+# --- decisions -------------------------------------------------------------------
+
+def settled(files: Any, msg_id: str) -> Outcome | None:
+    """The outcome the reader has recorded for `msg_id`, or None while none has."""
+    status = files.ack(msg_id)
+    if status in DELIVERED:
+        return Outcome("delivered", status)
+    if status == "unknown":
+        return Outcome("unknown")
+    reason = files.rejected(msg_id)
+    if reason:
+        return Outcome("rejected", reason)
+    state = files.ledger_state(msg_id)
+    if state in DELIVERED:   # the ledger is written before the acknowledgement
+        return Outcome("delivered", state)
+    if state == "unknown":
+        return Outcome("unknown")
+    return None
+
+
+def await_outcome(files: Any, msg_id: str, timeout: float, *, clock: Callable[[], float],
+                  sleep: Callable[[float], None], interval: float) -> Outcome:
+    """Wait at most `timeout` for the reader's outcome. Past the bound, withdraw
+    an untaken message, or report a taken one without an acknowledgement; never
+    write it again. A settled outcome's files are consumed."""
+    deadline = clock() + timeout
+    while True:
+        found = settled(files, msg_id)
+        if found:
+            files.consume(msg_id)
+            return found
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        sleep(max(0.0, min(interval, remaining)))
+    if files.withdraw(msg_id):
+        return Outcome("withdrawn")
+    found = settled(files, msg_id)   # it may have landed as the bound ran out
+    if found:
+        files.consume(msg_id)
+        return found
+    return Outcome("taken")
+
+
+def recheck(files: Any, msg_id: str) -> Outcome | None:
+    """An earlier attempt's outcome from its acknowledgement or the ledger, the
+    message still waiting (None), or `taken` when neither says more."""
+    found = settled(files, msg_id)
+    if found:
+        files.consume(msg_id)
+        return found
+    return None if files.pending(msg_id) else Outcome("taken")
+
+
+def earlier_outcomes(files: Any, exclude: str | None = None) -> list[tuple[str, Outcome]]:
+    """Outcomes nobody reported yet (a late acknowledgement, `unknown` after a
+    restart, a rejection), consumed as they are returned."""
+    found = []
+    for msg_id in files.leftovers():
+        if msg_id == exclude:
+            continue
+        outcome = settled(files, msg_id)
+        if outcome:
+            found.append((msg_id, outcome))
+        files.consume(msg_id)
+    return found
+
+
+def describe(outcome: Outcome) -> str:
+    """The report for an outcome. `delivered` means Pi accepted it, never that
+    the work is done."""
+    if outcome.status == "delivered" and outcome.detail == "queued":
+        return ("delivered (queued): Pi runs it after the current turn, and it may still run "
+                "if that turn is aborted")
+    if outcome.status == "delivered":
+        return "delivered (started)"
+    if outcome.status == "unknown":
+        return "delivery unknown: Pi took it and restarted before acknowledging it; it is never resent"
+    if outcome.status == "rejected":
+        return f"rejected ({outcome.detail}); it was not delivered"
+    if outcome.status == "withdrawn":
+        return "unverified: Pi never took it, so it was withdrawn"
+    return "taken, no acknowledgement; it was not typed or sent again"
+
+
+# --- the readiness marker ------------------------------------------------------------
+
+def _instant(value: Any) -> dt.datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+
+
+def judge_marker(marker: Any, record: dict, *, alive: Callable[[int], bool],
+                 start_of: Callable[[int], str | None], pid_ns: str | None) -> tuple[str, str | None]:
+    """("ready", None) when the marker counts, else ("stale", why). It counts only
+    for a live process with the recorded start time, the record's Pi session ID
+    when the record has one, written after the session's last launch."""
+    if not isinstance(marker, dict) or marker.get("protocol") != PROTOCOL:
+        return "stale", "it is not a readiness marker of this protocol"
+    pid = marker.get("pid")
+    if type(pid) is not int or pid <= 0:
+        return "stale", "it names no process"
+    if not isinstance(marker.get("start_time"), str) or not marker["start_time"]:
+        return "stale", "it carries no process start time"
+    if marker.get("pid_ns") and pid_ns and marker["pid_ns"] != pid_ns:
+        return "stale", "its process is in another PID namespace and cannot be checked from here"
+    if not alive(pid):
+        return "stale", "its process is gone"
+    if start_of(pid) != marker["start_time"]:
+        return "stale", "its process start time differs (the process ID was reused)"
+    expected = record.get("pi_session_id")
+    if expected and marker.get("pi_session_id") != expected:
+        return "stale", "it names another Pi session"
+    written, launched = _instant(marker.get("written_at")), _instant(record.get("started_at"))
+    if not written or (launched and written.replace(microsecond=0) < launched):
+        return "stale", "it predates the session's last launch"
+    return "ready", None
+
+
+def read_marker(inbox: str | os.PathLike[str]) -> Any:
+    """The marker as written, or None when there is none."""
+    path = Path(inbox) / READY_MARKER
+    if not os.path.lexists(path):
+        return None
+    found = read_own_json(path)
+    return found if found is not None else {"unreadable": True}
+
+
+# --- writing a message ------------------------------------------------------------------
+
+def new_message_id(clock: Callable[[], float], token: Callable[[int], str] = secrets.token_hex) -> str:
+    return f"{int(clock() * 1000)}-{token(8)}"
+
+
+def write_message(inbox: str | os.PathLike[str], msg_id: str, text: str) -> Path:
+    """Write one message owner-only: a fresh temporary file, then a rename, so the
+    reader never sees a partial file. Refuses text over the 64 KiB cap."""
+    if not ID_RE.fullmatch(msg_id):
+        raise ValueError("invalid message ID")
+    body = json.dumps({"id": msg_id, "text": text, "deliver": "prompt"}).encode("utf-8")
+    if len(body) > MAX_BYTES:
+        raise RuntimeError("the message is larger than the Pi inbox's 64 KiB limit; nothing was written or typed")
+    inbox = Path(inbox)
+    temporary = inbox / f".{msg_id}.tmp"
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        try:
+            view = memoryview(body)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        target = inbox / f"{msg_id}.msg.json"
+        os.rename(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return target
