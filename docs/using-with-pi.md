@@ -260,7 +260,7 @@ lifecycle extension acknowledges it once Pi shows that it accepted the message.
 **Readiness.** In an interactive session, the extension writes `ready.json`
 into the inbox on `session_start`. The marker holds:
 
-- the process ID and its start time;
+- the process ID, its start time and its PID namespace;
 - the Pi session ID and the session file;
 - the time it was written.
 
@@ -277,6 +277,14 @@ only when all of these hold:
 - it was written after the session's last launch;
 - its reader refreshed it within the last 15 s. A reload that fails to load
   the extension leaves a marker that stops being refreshed.
+
+A session launched with the `openspec/` fence runs Pi in the fence's own PID
+namespace, so its marker names a process ID that only the fence knows. Nogging
+finds that process from the launching namespace, which sees the fence's
+processes under their host process IDs, and checks it there exactly as above.
+When no process of the fence has that ID, the marker is stale because its
+process is gone. A caller in another namespace that cannot see the fence, such
+as another fenced session, reports that the marker cannot be checked from there.
 
 Any other marker is reported as stale and ignored.
 
