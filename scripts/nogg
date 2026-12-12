@@ -5046,7 +5046,105 @@ def load_pi_spec(path):
                 f"string, got {value!r}")
     reject_reasoning_effort(spec, f"Pi launch spec {path}")
     reject_effort(spec, f"Pi launch spec {path}")
+    if "authority" in spec and spec["authority"] not in PI_AUTHORITIES:
+        raise RuntimeError(f"Pi launch spec {path}: authority {spec['authority']!r} must be one of "
+                           f"{', '.join(PI_AUTHORITIES)}; launch refused")
     return spec
+PI_AUTHORITIES = ("restricted", "trusted")
+def pi_launch_authority(profile_path, spec):
+    """The authority a Pi launch exports to its guard (pi-harness-parity Decision 2):
+    the spec's `authority` key, else `trusted` for the stock `trusted.pi.toml` in
+    the configured profile directory and `restricted` for any other spec, so an
+    unmarked custom spec (a `trusted.pi.toml` elsewhere included) fails closed."""
+    if spec.get("authority"):
+        return spec["authority"]
+    stock = ROOT / scfg("session_launch_profile_dir", ".nogging/launch-profiles") / "trusted.pi.toml"
+    try:
+        return "trusted" if Path(profile_path).resolve() == stock.resolve() else "restricted"
+    except OSError:
+        return "restricted"
+# Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
+# guard is required; a missing lifecycle or context extension only warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts")
+def pi_extension_snapshot(source_root, target):
+    """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
+    new owner-only directory `target`, each file read-only (0400), and return the
+    SHA-256 of each copied file. The directory stays owner-writable so cleanup
+    and `rm -r` can remove it; same-user files are never a boundary (Decision 13).
+    Refuses when the guard is missing or `target` exists; a failed copy leaves
+    no directory behind."""
+    source = Path(source_root) / ".pi/extensions"
+    if not (source / "nogging-guard.ts").is_file():
+        raise RuntimeError(f"the Pi guard is missing: {source / 'nogging-guard.ts'}; run Nogging update "
+                           f"to restore the installed payload; launch refused")
+    target = Path(target)
+    try:
+        target.mkdir(mode=0o700)
+    except OSError as exc:
+        raise RuntimeError(f"cannot create the Pi extension snapshot {target} ({exc.__class__.__name__}); "
+                           f"launch refused") from exc
+    try:
+        os.chmod(target, 0o700)    # mkdir's mode is masked by the umask
+        hashes = {}
+        for name in PI_OWN_EXTENSIONS:
+            if not (source / name).is_file():
+                continue
+            data = (source / name).read_bytes()
+            fd = os.open(target / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            os.chmod(target / name, 0o400)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+    except OSError as exc:
+        _remove_snapshot_dir(target)
+        raise RuntimeError(f"cannot write the Pi extension snapshot {target} ({exc.__class__.__name__}); "
+                           f"launch refused") from exc
+    return hashes
+def _remove_snapshot_dir(target):
+    """Remove a snapshot directory, never through a symlink; a NOTE on failure."""
+    target = Path(target)
+    try:
+        if target.is_symlink() or not target.is_dir():
+            return False
+        shutil.rmtree(target)
+        return True
+    except OSError as exc:
+        print(f"NOTE: could not remove the Pi extension snapshot {target} ({exc.__class__.__name__}); "
+              f"remove it by hand")
+        return False
+def remove_pi_extension_snapshot(record_path, rec):
+    """Delete a retiring record's launch snapshot. The path is derived from the
+    record file's own name, never read from the record: an agent that can write
+    the session store must not steer this delete (it runs outside any fence)."""
+    if rec.get("agent") != "pi":
+        return
+    record_path = Path(record_path)
+    if _remove_snapshot_dir(record_path.parent / f"{record_path.stem}.pi-extensions"):
+        rec["pi_extension_snapshot_removed_at"] = now()
+def parse_herdr_pi_integration(text):
+    """The path herdr reports for its installed Pi integration, else None. The
+    status line reads `pi: current (v9) (/path/herdr-agent-state.ts)`."""
+    for line in (text or "").splitlines():
+        found = re.fullmatch(r"pi:\s+(.+?)\s+\((/[^()]+)\)\s*", line.strip())
+        if found and not found.group(1).startswith("not installed"):
+            return found.group(2)
+    return None
+def pi_herdr_integration(binary="herdr"):
+    """herdr's Pi integration, only when `herdr integration status` reports it
+    installed and the file exists. Read-only; any failure reports None."""
+    try:
+        result = subprocess.run([binary, "integration", "status"], capture_output=True,
+                                text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    path = parse_herdr_pi_integration(result.stdout) if result.returncode == 0 else None
+    return path if path and Path(path).is_file() else None
+def pi_herdr_extension(backend_name, backend):
+    """herdr's Pi integration for a launch on `backend_name`: on herdr only, and
+    herdr is not even asked on any other backend (Decision 13)."""
+    if backend_name != "herdr":
+        return None
+    return pi_herdr_integration(getattr(backend, "binary", None) or "herdr")
 PI_EXTENSIONS_DIR = ".pi/nogging/extensions"
 def pi_extensions_errors(value, base):
     """Every defect of the `pi_extensions` config key, each naming the key, the
@@ -5218,6 +5316,10 @@ def validate_launch_contract(contract, argv, agent):
         raise RuntimeError("session-launch contract lacks Claude effort forwarding; run Nogging update")
     if "--pi-extension" in argv[1:] and "pi-extensions" not in contract["features"]:
         raise RuntimeError("session-launch contract lacks pi-extensions loading; run Nogging update")
+    # A wrapper predating Pi authority would drop the authority, the snapshot
+    # and the MCP and tool flags, and start Pi unrestricted; refuse it.
+    if agent == "pi" and "pi-authority" not in contract["features"]:
+        raise RuntimeError("session-launch contract lacks Pi authority enforcement; run Nogging update")
     options = contract.get("options")
     if not isinstance(options, dict):
         raise RuntimeError("session-launch contract has no option schema; run Nogging update")
@@ -5296,7 +5398,7 @@ def session_helper_diagnostics():
     for flag in ("--agent", "--settings", "--prompt", "--cwd", "--bead",
                  "--sandbox", "--approval", "--network", "--readonly-root",
                  "--provider", "--model", "--reasoning-effort", "--effort", "--mode", "--session-id", "--resume", "--remote-control",
-                 "--pi-extension"):
+                 "--pi-extension", "--authority", "--pi-snapshot", "--pi-herdr-integration"):
         argv += [flag, "probe"]
     argv += ["--read-only", "--instructions-only", "--no-commands", "--continue"]
     try:
@@ -7777,7 +7879,7 @@ def session_launch_profile_line(profile_label, prompt_path):
 launch_profile_line = session_launch_profile_line
 
 
-def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=None, *, role=None, agent=None, profile=None, full_access=False):
+def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=None, *, role=None, agent=None, profile=None, full_access=False, pi_authority=None):
     """Return NOTE lines for launch output."""
     if role_or_agent in ("planning", "lead", "orchestrator", "loop") or str(role_or_agent).startswith("specialist:"):
         r = role_or_agent if role is None else role
@@ -7797,6 +7899,15 @@ def session_launch_notes(role_or_agent, agent_or_profile=None, profile_label=Non
     if r == "loop" and norm_agent == "codex" and p == "restricted":
         notes.append("NOTE: a restricted Codex loop run has no command tools: it cannot read the checkout, "
                      "so it reports only from its prompt; use authority trusted or Claude to inspect files")
+    # Pi has no approval prompts: a restricted Pi works unattended inside the
+    # guard's denies (pi-harness-parity Decision 2), so no notice promises any.
+    if norm_agent == "pi" and (pi_authority or p) == "restricted":
+        notes.append("NOTE: restricted Pi has no approval prompts: once kicked off it works unattended, the guard "
+                     "denies push, pull requests and remote sync, and there is no OS isolation; it hands over a "
+                     "committed, unpushed branch (pass --full-access for a Lead that pushes)")
+        if r == "loop":
+            notes.append("NOTE: a restricted Pi loop run has only the read, grep, find and ls tools and no MCP: "
+                         "it reads the checkout but runs no command and writes nothing; use authority trusted to act")
     return notes
 
 
@@ -8320,6 +8431,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
     restricted_codex_loop = bool(loop) and agent == "codex" and loop["authority"] == "restricted"
     if restricted_codex_loop:
         read_only = True
+    # A restricted Pi loop run gets the read-only tools and no MCP, matching
+    # Codex's no-commands read-only run (pi-harness-parity Decision 2).
+    if bool(loop) and agent == "pi" and loop["authority"] == "restricted":
+        read_only = True
     role_meta, role_slug = normalize_role(role)
     planning_launch_authority(role_meta, agent, profile, full_access)
     unwritable = read_only_launch_path(role_meta, ignore_usage_gate)
@@ -8440,6 +8555,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if bead:
         inner += ["--bead", bead]
     claude_session_id = None
+    pi_authority = pi_herdr_path = pi_snapshot_hashes = None
     if agent == "claude":
         if resume:
             inner += ["--resume", resume]
@@ -8532,25 +8648,27 @@ def _session_launch(role, bead, cwd, read_only, owner,
         if resume:
             inner += ["--resume", resume]
     else:  # pi: no per-session permissions file and no sandbox/approval/
-           # network spec — the floor is the always-on guard extension
-           # (`.pi/extensions/nogging-guard.ts`), which reads
-           # `.nogging/locks/openspec.readonly` directly at tool-call time.
-           # That means, unlike Codex, this branch passes nothing extra for
-           # the openspec/ write boundary (openspec_readonly is not consulted
-           # here) and never constructs a flag that would disable or bypass
-           # the guard for either authority level. The wrapper explicitly
-           # loads it and refuses startup if the payload is missing.
-        floor_file = Path(workdir) / ".pi/extensions/nogging-guard.ts"
-        if not floor_file.is_file() and not allocate_planning:
-            print(f"warning: {floor_file} is absent — the Nogging command floor for "
-                  f"Pi is missing; the wrapper will refuse startup. Restore the "
-                  f"installed payload.", file=sys.stderr)
+           # network spec — the floor and the authority are the always-on guard
+           # extension (`.pi/extensions/nogging-guard.ts`), which reads
+           # `.nogging/locks/openspec.readonly` directly at tool-call time and
+           # the authority the wrapper exports. Nothing here disables or
+           # bypasses it at either level. The wrapper loads it, with the
+           # lifecycle extension, from a read-only launch snapshot of this
+           # checkout's copy, written below once the session name is known.
+        if not (ROOT / ".pi/extensions/nogging-guard.ts").is_file():
+            raise RuntimeError(f"the Pi guard is missing: {ROOT / '.pi/extensions/nogging-guard.ts'}; "
+                               f"run Nogging update to restore the installed payload; launch refused")
         effective_settings_path = None
-        inner += ["--agent", "pi"]
+        pi_authority = pi_launch_authority(profile_path, pi_spec)
+        inner += ["--agent", "pi", "--authority", pi_authority,
+                  "--pi-snapshot", str(sdir / f"{name}.pi-extensions")]
         if "provider" in pi_spec:
             inner += ["--provider", pi_spec["provider"]]
         for extension in pi_extensions:
             inner += ["--pi-extension", extension]
+        pi_herdr_path = pi_herdr_extension(backend_name, selected_backend)
+        if pi_herdr_path:
+            inner += ["--pi-herdr-integration", pi_herdr_path]
         if selected_model is not None:
             inner += ["--model", selected_model]
     if read_only: inner.append("--read-only")
@@ -8573,6 +8691,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
             effective_path = sdir / f"{name}.settings.json"
             effective_settings_path = str(effective_path)
             inner[inner.index("--settings") + 1] = effective_settings_path
+        if agent == "pi":
+            inner[inner.index("--pi-snapshot") + 1] = str(sdir / f"{name}.pi-extensions")
     live = tmux_sessions()
     for _, rec in session_records():
         if is_orchestrator:
@@ -8601,9 +8721,31 @@ def _session_launch(role, bead, cwd, read_only, owner,
             json.loads(rec_path.read_text()).get("state") in SESSION_TERMINAL_STATES)
         if not prior_terminal:
             raise RuntimeError(f"session {name} already exists; refusing to reuse or overwrite it")
-    prepared_ref = (selected_backend.prepare(name, workdir)
-                    if hasattr(selected_backend, "prepare") else None)
     data_dir(sdir)
+    if agent == "pi":
+        # The session loads Nogging's extensions from this snapshot, so an edit
+        # to `.pi/extensions/` in a worktree changes nothing for it (Decision 13).
+        # Taken before the backend is prepared, so a failed copy leaks no pane.
+        pi_snapshot_hashes = pi_extension_snapshot(ROOT, sdir / f"{name}.pi-extensions")
+    pi_inbox = None
+    if agent == "pi":
+        # The session's private inbox (pi-harness-parity Decision 7), refused
+        # before the backend is prepared. Only a lifecycle extension that
+        # declares the inbox protocol reads it; the record says so, and an
+        # older payload keeps the pane path.
+        inbox_mod = pi_inbox_module()
+        try:
+            pi_inbox = inbox_mod.ensure_inbox(inbox_mod.inbox_dir(rec_path, name))
+        except BaseException:
+            _remove_snapshot_dir(sdir / f"{name}.pi-extensions")
+            raise
+    try:
+        prepared_ref = (selected_backend.prepare(name, workdir)
+                        if hasattr(selected_backend, "prepare") else None)
+    except BaseException:
+        if agent == "pi":
+            _remove_snapshot_dir(sdir / f"{name}.pi-extensions")
+        raise
     if agent == "claude":
         effective_path.write_text(json.dumps(settings_out, indent=2) + "\n")
     record = {
@@ -8663,6 +8805,17 @@ def _session_launch(role, bead, cwd, read_only, owner,
     }
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
+    if agent == "pi":
+        record["pi_authority"] = pi_authority
+        record["pi_extension_snapshot"] = {"path": str(sdir / f"{name}.pi-extensions"),
+                                           "sha256": pi_snapshot_hashes}
+        record["pi_herdr_integration"] = pi_herdr_path
+    if pi_inbox:
+        # The protocol of the lifecycle extension the session loads: the snapshot copy.
+        protocol = pi_inbox_module().lifecycle_protocol(
+            workdir, extension=sdir / f"{name}.pi-extensions" / "nogging-lifecycle.ts")
+        if protocol:
+            record["pi_inbox"] = protocol
     if route:
         record["routing"] = route["block"]
     # A table-less agent's tier is recorded without any table lookup to attribute.
@@ -8689,6 +8842,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
             "NOGG_OPENSPEC_FENCE": str(int(openspec_readonly)),
             "NOGG_STARTUP_LOG": str(log_path),
             "NOGG_PID_RECEIPT": str(identity_receipt) if backend_name == "tmux" else "",
+            **({"NOGG_PI_INBOX": str(pi_inbox)} if pi_inbox else {}),
         }, inner, session_log_capture(log_path))
         write_session(rec_path, record)
         pid = (record["backend_ref"].get("session_pid")
@@ -8762,11 +8916,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if route:
         print(f"  {routing_line(route['block'])}")
     print(session_launch_profile_line(profile_label, prompt_path))
-    for note in session_launch_notes(role_meta, agent, profile_label, profile=profile, full_access=full_access):
+    for note in session_launch_notes(role_meta, agent, profile_label, profile=profile, full_access=full_access,
+                                     pi_authority=pi_authority):
         print(note)
     if route and route["block"]["mode"] == "off-list":
         print(f"NOTE: {agent} is not on the {route['block']['role']} routing list; launched without routing")
-    if ((role_meta == "lead" or role_meta.startswith("specialist:")) and not (
+    if agent != "pi" and ((role_meta == "lead" or role_meta.startswith("specialist:")) and not (
             profile or prompt or full_access)) or (
             is_planning and agent == "claude" and not (profile or full_access)):
         print(f"⚠ {name} launched in restricted/manual mode — it will not act "
@@ -8851,17 +9006,31 @@ def _codex_capabilities(spec):
         "rebase_without_operator": ("unknown", "the broker socket from inside Codex's sandbox is not established"),
         "in_process_specialists": ("unknown", "Nogging dispatches no Codex subagent; `multi_agent` is untested here"),
     }
-def _pi_capabilities():
-    """A Pi launch resolves a provider and model only: no sandbox, no approval spec.
-    What it does require is the guard, and the wrapper refuses to start without it."""
+PI_ISOLATION = ("none: Pi runs without OS isolation under every profile, by decision (no network or "
+                "filesystem sandbox); for OS isolation use Codex's restricted level or a VM or container "
+                "around the whole host")
+def _pi_capabilities(authority):
+    """Pi's answers follow its authority (pi-harness-parity Decisions 2, 13 and 20).
+    Each is `(answer, reason, enforced_by)`: `guard` for the guard extension's
+    denies, `launch` for a launch flag or refusal, `nothing` where no control
+    decides it. No answer rests on OS isolation, because Pi has none."""
     if not (ROOT / ".pi/extensions/nogging-guard.ts").is_file():
-        return {name: ("no", "the Pi guard is missing, so a launch refuses to start") for name in CAPABILITIES}
-    open_host = ("yes", "Pi has no sandbox; only the guard's command floor applies, at every authority level")
+        return {name: ("no", "the Pi guard is missing, so a launch refuses to start", "launch")
+                for name in CAPABILITIES}
+    if authority == "restricted":
+        push = ("no", "the guard denies git push under restricted authority", "guard")
+        pull_request = ("no", "the guard denies gh under restricted authority", "guard")
+        dolt = ("yes", "the local server through bd; the guard denies remote sync (bd sync, "
+                       "bd dolt push/pull/clone, dolt push/pull/remote)", "guard")
+    else:
+        push = ("yes", "trusted authority: the guard allows a plain git push", "nothing")
+        pull_request = ("yes", "trusted authority: the guard allows gh", "nothing")
+        dolt = ("yes", "trusted authority: the guard allows bd, remote sync included", "nothing")
     return {
-        "launch_child_sessions": _host_launch_capability(),
-        "reach_dolt": open_host, "push": open_host, "open_pull_request": open_host,
-        "rebase_without_operator": _rebase_capability(),
-        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent"),
+        "launch_child_sessions": (*_host_launch_capability(), "nothing"),
+        "reach_dolt": dolt, "push": push, "open_pull_request": pull_request,
+        "rebase_without_operator": (*_rebase_capability(), "nothing"),
+        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent", "nothing"),
     }
 def session_capabilities(agent=None, profile=None, as_json=False):
     """What a Lead of this agent and authority can do, derived from what launch
@@ -8874,21 +9043,27 @@ def session_capabilities(agent=None, profile=None, as_json=False):
     elif agent == "codex":
         found = _codex_capabilities(load_codex_spec(profile_path))
     elif agent == "pi":
-        load_pi_spec(profile_path)
-        found = _pi_capabilities()
+        found = _pi_capabilities(pi_launch_authority(profile_path, load_pi_spec(profile_path)))
     else:
         load_antigravity_spec(profile_path)
         found = {}
-    if found.get("push", ("unknown",))[0] == "no":
+    # A pull request needs a pushed branch; an answer that is already `no` keeps
+    # its own, more direct reason.
+    if found.get("push", ("unknown",))[0] == "no" and found.get("open_pull_request", ("unknown",))[0] != "no":
         found["open_pull_request"] = ("no", "it cannot push a branch")
-    table = {name: dict(zip(("answer", "reason"), found.get(name, ("unknown", f"not derived for {agent}"))))
+    table = {name: dict(zip(("answer", "reason", "enforced_by"),
+                            found.get(name, ("unknown", f"not derived for {agent}"))))
              for name in CAPABILITIES}
+    extra = {"os_isolation": PI_ISOLATION} if agent == "pi" else {}
     if as_json:
-        print(json.dumps({"agent": agent, "profile": profile_label, "capabilities": table}, indent=2))
+        print(json.dumps({"agent": agent, "profile": profile_label, "capabilities": table, **extra}, indent=2))
         return
     print(f"{agent} / {profile_label}")
     for name, row in table.items():
-        print(f"  {name:<24} {row['answer']:<8} {row['reason']}")
+        enforced = f" (enforced by: {row['enforced_by']})" if "enforced_by" in row else ""
+        print(f"  {name:<24} {row['answer']:<8} {row['reason']}{enforced}")
+    if extra:
+        print(f"  {'os_isolation':<24} {PI_ISOLATION}")
 def reconciled_state(rec, live):
     """The state to report: an active record whose backend session has vanished is
     `failed` (a crash), not the stale value on disk."""
@@ -9091,6 +9266,16 @@ def _remove_effective_settings(rec):
     if esp and Path(esp).exists():
         Path(esp).unlink()
         rec["effective_settings_removed_at"] = now()
+def _remove_pi_inbox(path, rec):
+    """Delete a retiring Pi session's inbox: its messages, acknowledgements and ledger."""
+    if rec.get("agent") != "pi":
+        return
+    try:
+        inbox = pi_inbox_module().inbox_dir(path, rec.get("name") or Path(path).stem)
+    except RuntimeError:
+        return   # not a session name: nothing outside the sessions directory is removed
+    if inbox.is_dir() and not inbox.is_symlink():
+        shutil.rmtree(inbox, ignore_errors=True)
 def session_reap():
     """Move every session record in an active state (`starting`/`running`/`idle`)
     whose backend session no longer exists to the terminal `failed` state, so a
@@ -9155,6 +9340,8 @@ def session_cleanup(name, reap=False):
         release_planning_lock(session_record=rec)
         _archive_log(rec)
         _remove_effective_settings(rec)
+        _remove_pi_inbox(path, rec)
+        remove_pi_extension_snapshot(path, rec)
         transition(path, rec, "retired", retired_at=now())
         print(f"retired {nm}")
     if not name:
@@ -10861,10 +11048,112 @@ def _deliver_pane_locked(name, agent, message, *, mode="send", timing=None, base
     if not legacy:
         _forget_typed(name, message)
 
-def _session_send_locked(name, message, agent, verify, timing, attempt=None, hold_when_working=False):
+PI_INBOX_POLL_SECONDS = 0.2
+
+def _pi_inbox_state(name):
+    """`(inbox, record, state, why)`: a Pi session's inbox, and whether its
+    readiness marker counts (`ready`), is `absent`, or is `stale` and why."""
+    path, rec = load_session(name)
+    mod = pi_inbox_module()
+    inbox = mod.inbox_dir(path, name)
+    marker = mod.read_marker(inbox)
+    if marker is None:
+        return inbox, rec, "absent", None
+    state, why = mod.judge_marker(marker, rec, alive=pid_alive, start_of=process_start,
+                                  pid_ns=pid_namespace(), parent_of=mod.process_parent,
+                                  age=mod.marker_age(inbox))
+    return inbox, rec, state, why
+
+class _PiNotDelivered(RuntimeError):
+    """The inbox shows the message never reached Pi (withdrawn or rejected)."""
+
+def _pi_inbox_outcome(name, msg_id, outcome, bound, attempt=None):
+    """The report for a delivered message; raises for every other outcome. A
+    message that never reached Pi retracts the kickoff attempt, so a later
+    kickoff may send it fresh; a taken one stays unverified and is never resent."""
+    mod = pi_inbox_module()
+    if outcome.status == "delivered":
+        return mod.describe(outcome)
+    if outcome.status in ("withdrawn", "rejected") and attempt:
+        attempt.retract()
+    what = {"withdrawn": f"Pi did not take message {msg_id} within {bound:g}s",
+            "taken": f"Pi took message {msg_id} but did not acknowledge it within {bound:g}s",
+            "rejected": f"Pi rejected message {msg_id}",
+            "unknown": f"message {msg_id}"}[outcome.status]
+    error = _PiNotDelivered if outcome.status in ("withdrawn", "rejected") else RuntimeError
+    raise error(f"{name}: {what}: {mod.describe(outcome)}. Nothing was typed into the pane; "
+                f"inspect it with `nogg session watch {name}` or `nogg session log {name}`")
+
+def _pi_inbox_deliver_locked(name, message, timing, attempt=None, required=False):
+    """Deliver through the Pi session's inbox when its readiness marker counts.
+
+    Returns the report once Pi acknowledged the message, or None when the pane
+    path applies (no marker, or a stale one, which is reported). `required`
+    refuses instead of returning None. Message text goes only into the inbox
+    file, never into the log, the events file, the record or an error."""
+    mod = pi_inbox_module()
+    inbox, _rec, state, why = _pi_inbox_state(name)
+    if state != "ready":
+        if state == "stale":
+            print(f"{name}: Pi's readiness marker is stale ({why}); it was ignored", file=sys.stderr)
+        if required:
+            raise RuntimeError(f"{name}: Pi has no current readiness marker ({why or 'none was written'}); "
+                               "nothing was written, typed or keyed")
+        return None
+    mod.ensure_inbox(inbox)
+    files = mod.InboxFiles(inbox)
+    for earlier, outcome in mod.earlier_outcomes(files):
+        print(f"{name}: earlier message {earlier}: {mod.describe(outcome)}", file=sys.stderr)
+    msg_id = mod.new_message_id(time.time)
+    if attempt:
+        attempt.record["pi_message_id"] = msg_id
+        attempt.begin()
+    bound = timing["session_delivery_timeout_seconds"]
+    try:
+        mod.write_message(inbox, msg_id, message, wait=bound)
+    except Exception:
+        if attempt:
+            attempt.retract()
+        raise
+    outcome = mod.await_outcome(files, msg_id, bound, clock=time.monotonic, sleep=time.sleep,
+                                interval=PI_INBOX_POLL_SECONDS,
+                                on_interrupt_withdrawn=attempt.retract if attempt else None)
+    return _pi_inbox_outcome(name, msg_id, outcome, bound, attempt)
+
+def _await_pi_ready(name, timing):
+    """Wait, bounded by the startup timeout, until a Pi session's readiness
+    marker counts. Writes, types and keys nothing; a timeout names what is missing."""
+    timeout = timing["session_startup_timeout_seconds"]
+    interval = timing["session_submit_verify_delay_seconds"] or PI_INBOX_POLL_SECONDS
+    deadline = time.monotonic() + timeout
+    noted = time.monotonic()
+    while True:
+        path, _rec = _require_running(name)
+        _inbox, _rec, state, why = _pi_inbox_state(name)
+        if state == "ready":
+            _record_input_ready(path, "pi-marker", max(deadline, time.monotonic() + interval))
+            return
+        missing = "no readiness marker yet" if state == "absent" else f"its readiness marker is stale ({why})"
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"{name}: Pi was not ready for input within {timeout:g}s ({missing}); nothing was "
+                f"written, typed or keyed. Inspect it with `nogg session log {name}` or "
+                f"`nogg session watch {name}`")
+        if time.monotonic() - noted >= READINESS_NOTE_SECONDS:
+            print(f"{name}: waiting for Pi to be ready for input: {missing}", file=sys.stderr)
+            noted = time.monotonic()
+        time.sleep(min(interval, remaining))
+
+def _session_send_locked(name, message, agent, verify, timing, attempt=None, hold_when_working=False,
+                         pi_inbox_required=False):
     if agent == "codex" and _codex_queue_deliver_locked(
             name, load_session(name)[1], message, timing, attempt) == "submitted":
         return "codex queue"
+    if agent == "pi":
+        delivered = _pi_inbox_deliver_locked(name, message, timing, attempt, required=pi_inbox_required)
+        if delivered:
+            return f"pi inbox: {delivered}"
     if agent == "pi" or _is_legacy_mock():
         if attempt:
             attempt.begin()
@@ -10872,7 +11161,7 @@ def _session_send_locked(name, message, agent, verify, timing, attempt=None, hol
         _submit_pane_input(name, agent)
         if verify:
             _verify_submitted(name, agent, message, timing=timing)
-        return "pane"
+        return "pane unverified" if agent == "pi" else "pane"
     _deliver_pane_locked(name, agent, message, timing=timing, attempt=attempt,
                          hold_when_working=hold_when_working)
     return "pane"
@@ -10986,6 +11275,14 @@ def codex_delivery_module():
     sys.dont_write_bytecode = True
     import session_codex_delivery
     return session_codex_delivery
+def pi_inbox_module():
+    """Load the Pi inbox decisions from scripts/lib beside this script."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    import session_pi_inbox
+    return session_pi_inbox
 def _codex_rollout_path(thread_id, cwd):
     """The rollout file whose own session_meta names exactly this thread and cwd."""
     for path in _codex_rollout_files():
@@ -11108,9 +11405,11 @@ def session_send(name, message, verify=False, hold_when_working=False):
         await_antigravity_first_turn(name)
     _send_serialized(name, message, verify, hold_when_working=hold_when_working)
 
-def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False):
+def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False,
+                     pi_inbox_required=False):
     """The delivery half of `session_send`: take the delivery lock and send.
-    Callers have already established readiness (once per operation)."""
+    Callers have already established readiness (once per operation). Returns
+    the route the message took."""
     if not tmux_has_session(name):
         raise RuntimeError(f"{name} has no live tmux session; cannot send")
     timing = validate_session_timing_config()
@@ -11118,8 +11417,17 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
     with _locked_delivery(name, deadline):
         _, rec = _require_running(name)
         agent = rec.get("agent") or "claude"
-        route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working)
-    print(f"sent to {name} (codex queue)" if route == "codex queue" else f"sent to {name}")
+        route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working,
+                                     pi_inbox_required)
+    if route == "codex queue":
+        print(f"sent to {name} (codex queue)")
+    elif route.startswith("pi inbox: "):
+        print(f"sent to {name}: {route[len('pi inbox: '):]}")
+    elif route == "pane unverified":
+        print(f"sent to {name} (unverified)")
+    else:
+        print(f"sent to {name}")
+    return route
 
 def _clear_composer(name, agent, timing=None):
     """Erase the composer with single, paced keys until it reads empty: Ctrl-U
@@ -11179,6 +11487,10 @@ def session_nudge(name, message=None):
         if agent == "pi":
             if not message:
                 print(f"{name}: nothing to nudge (the prompt cannot be positively identified); nothing was submitted — pass --message \"<instruction>\" to send an explicit instruction")
+                return
+            delivered = _pi_inbox_deliver_locked(name, message, timing)
+            if delivered:
+                print(f"nudged {name}: {delivered}")
                 return
             session_action(name, "send_keys", "ctrl+u")
             session_action(name, "send_text", message)
@@ -11314,6 +11626,8 @@ def _kickoff_evidence_locked(name, agent, message, prior, timing):
         receipt, snapshot = _scan_codex_receipt(snapshot, message)
         if receipt:
             return {"receipt": receipt["identity"]}
+    if agent == "pi" and prior.get("pi_message_id"):
+        return _pi_kickoff_evidence(name, prior, timing)
     if agent == "pi" or _is_legacy_mock():
         raise _kickoff_unverified_error(name, status, "no evidence of its submission can be read for this session")
     state = _delivery_composer_state(name, agent, message)
@@ -11345,17 +11659,45 @@ def _kickoff_evidence_locked(name, agent, message, prior, timing):
                 _submit_pane_input(name, agent)
                 retried = True
 
+def _pi_kickoff_evidence(name, prior, timing):
+    """An earlier Pi kickoff's outcome, read from its acknowledgement or the
+    inbox ledger. A message still waiting untaken gets the delivery bound; it is
+    never written again. Raises `_PiNotDelivered` when it never reached Pi."""
+    mod = pi_inbox_module()
+    path, _rec = load_session(name)
+    files = mod.InboxFiles(mod.inbox_dir(path, name))
+    msg_id = prior["pi_message_id"]
+    outcome = mod.recheck(files, msg_id)
+    if outcome is None:
+        outcome = mod.await_outcome(
+            files, msg_id, timing["session_delivery_timeout_seconds"], clock=time.monotonic,
+            sleep=time.sleep, interval=PI_INBOX_POLL_SECONDS,
+            # Withdrawn, it never reached Pi: the next kickoff starts fresh.
+            on_interrupt_withdrawn=lambda: _write_kickoff_delivery(name, None))
+    if outcome.status == "delivered":
+        return {"pi_ack": outcome.detail}
+    if outcome.status in ("withdrawn", "rejected"):
+        raise _PiNotDelivered(f"{name}: the earlier kickoff never reached Pi: message {msg_id} "
+                              f"{mod.describe(outcome)}; run `session kickoff {name}` again to send it")
+    raise _kickoff_unverified_error(name, prior.get("status"), f"Pi reports message {msg_id} as "
+                                    f"{mod.describe(outcome)}")
+
 def _recheck_kickoff(name, rec, message, prior, timing):
     attempt = _KickoffAttempt(name, rec, message, record=prior)
     try:
         with _locked_delivery(name, time.monotonic() + timing["session_delivery_timeout_seconds"]):
             extra = _kickoff_evidence_locked(name, rec.get("agent") or "claude", message, prior, timing)
+    except _PiNotDelivered:
+        _write_kickoff_delivery(name, None)   # nothing reached Pi: the next kickoff starts fresh
+        raise
     except Exception:
         if prior.get("status") == "pending":
             attempt.finish("unverified")
         raise
     attempt.finish("submitted", **extra)
-    print(f"{name}: kickoff delivery confirmed; nothing was typed or queued again")
+    shown = f" ({pi_inbox_module().describe(pi_inbox_module().Outcome('delivered', extra['pi_ack']))})" \
+        if extra.get("pi_ack") else ""
+    print(f"{name}: kickoff delivery confirmed{shown}; nothing was typed or queued again")
 
 def session_kickoff(name, message=None, change=None):
     """Deliver one kickoff, once the runtime positively shows a ready composer.
@@ -11411,22 +11753,28 @@ def session_kickoff(name, message=None, change=None):
         if prior:
             _recheck_kickoff(name, rec, message, prior, timing)
             return "delivered"
+        # A Pi whose lifecycle extension reads the inbox is ready once its marker
+        # counts, and its kickoff then goes only through the inbox.
+        pi_inbox = rec.get("agent") == "pi" and bool(rec.get("pi_inbox"))
+        if pi_inbox:
+            _await_pi_ready(name, timing)
         await_session_input_ready(name)
         _, rec = _require_running(name)   # the session may have ended while we waited
         attempt = _KickoffAttempt(name, rec, message)
         try:
-            _session_kickoff(name, message, attempt)
+            route = _session_kickoff(name, message, attempt, pi_inbox_required=pi_inbox)
         except Exception:
             if attempt.begun:
                 attempt.finish("unverified")
             raise
-        attempt.finish("submitted")
+        ack = re.search(r"delivered \((started|queued)\)", route if isinstance(route, str) else "")
+        attempt.finish("submitted", **({"pi_ack": ack.group(1)} if ack else {}))
         return "delivered"
 
-def _session_kickoff(name, message, attempt):
+def _session_kickoff(name, message, attempt, pi_inbox_required=False):
     """Deliver the already-composed kickoff through the verified send path
     (readiness was established once by the caller)."""
-    _send_serialized(name, message, attempt=attempt)
+    return _send_serialized(name, message, attempt=attempt, pi_inbox_required=pi_inbox_required)
 
 def _kickoff_message(name, rec, message=None):
     """The exact first instruction for `rec`, refusing an unscoped session."""
@@ -14105,6 +14453,18 @@ def run_quiet_deny_rules(rec=None):
         except (OSError, ValueError, AttributeError) as exc:
             raise RuntimeError(f"run-quiet: cannot read this session's deny rules ({exc.__class__.__name__}); "
                                "refusing") from exc
+        rules += [r for r in deny if isinstance(r, str) and r not in rules]
+    elif (rec or {}).get("agent") == "pi" and rec.get("pi_authority") != "trusted":
+        # Pi has no settings file: a restricted Pi session (or one recorded
+        # without an authority) gets the restricted profile's denies, as its
+        # guard does (pi-harness-parity Decision 2).
+        try:
+            profile, _ = resolve_launch_file("restricted", "session_launch_profile_dir",
+                                             ".nogging/launch-profiles", ".json")
+            deny = (json.loads(Path(profile).read_text()).get("permissions") or {}).get("deny") or []
+        except (OSError, ValueError, AttributeError, RuntimeError) as exc:
+            raise RuntimeError(f"run-quiet: cannot read the restricted profile's deny rules for this Pi session "
+                               f"({exc.__class__.__name__}); refusing") from exc
         rules += [r for r in deny if isinstance(r, str) and r not in rules]
     return [(rule, m.group(1).split()) for rule in rules if (m := BASH_RULE_RE.match(rule))]
 def run_quiet_denied(argv, rules, depth=0):

@@ -155,6 +155,30 @@ check "the floor applies with session rules too" has "$rules_out" "sudo x | Bash
 check "an allowed command passes the session rules" has "$rules_out" "git status | None | None"
 check "unreadable session deny rules fail closed" has "$rules_out" "unreadable | refused"
 
+# Pi has no settings file: a restricted Pi record (or one without an authority)
+# gets the restricted profile's denies, so `run-quiet -- git push` cannot carry a
+# push past the Pi guard; a trusted Pi keeps the floor alone.
+mkdir -p "$fixture/.nogging/launch-profiles"
+cp "$here/../.nogging/launch-profiles/restricted.json" "$fixture/.nogging/launch-profiles/"
+pi_out=$(NOGGING_ROOT="$fixture" python3 - "$nogg" <<'PY'
+import sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("nogg_rq_pi", sys.argv[1]).load_module()
+for label, rec in (("restricted", {"agent": "pi", "pi_authority": "restricted", "effective_settings_path": None}),
+                   ("unset", {"agent": "pi", "effective_settings_path": None}),
+                   ("trusted", {"agent": "pi", "pi_authority": "trusted", "effective_settings_path": None})):
+    rules = m.run_quiet_deny_rules(rec)
+    for argv in (["git", "push", "origin", "HEAD"], ["gh", "pr", "create"], ["bd", "dolt", "push"], ["git", "status"]):
+        print(label, "|", " ".join(argv), "|", m.run_quiet_denied(argv, rules))
+PY
+)
+check "run-quiet refuses a restricted Pi's git push" has "$pi_out" "restricted | git push origin HEAD | Bash(git push"
+check "run-quiet refuses a restricted Pi's gh" has "$pi_out" "restricted | gh pr create | Bash(gh:*)"
+check "run-quiet refuses a restricted Pi's Beads sync" has "$pi_out" "restricted | bd dolt push | Bash(bd dolt push:*)"
+check "run-quiet lets a restricted Pi run git status" has "$pi_out" "restricted | git status | None"
+check "run-quiet treats a Pi record without an authority as restricted" has "$pi_out" "unset | git push origin HEAD | Bash(git push"
+check "run-quiet lets a trusted Pi push" has "$pi_out" "trusted | git push origin HEAD | None"
+
 # The session is found in the canonical store too (a Lead runs in a linked
 # worktree) and taken by name: its rules only ever restrict.
 mkdir -p "$work/store-local" "$work/store-canonical"

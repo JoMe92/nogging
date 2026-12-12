@@ -389,6 +389,14 @@ Delivery is verified by default for Claude, Codex, and Antigravity:
   the submit delay; otherwise, unverified outcomes fail non-zero without false
   success confirmations. `--verify` remains accepted syntax.
 
+How each agent receives the message and how delivery is proved:
+
+| Agent | Delivery | Proof |
+| --- | --- | --- |
+| Claude, Antigravity | typed into the pane's composer, then one Enter | the composer empties, or the backend turns working |
+| Codex | `codex queue` on the session's exact thread, else the pane | a fresh submission receipt in the thread's rollout |
+| Pi | written into the session's private inbox, which the lifecycle extension reads | its acknowledgement: `delivered (started)`, or `delivered (queued)` behind a running turn. Without a readiness marker, Pi uses the pane and reports `unverified`. See [Delivery](using-with-pi.md#delivery-the-sessions-inbox) |
+
 ### Starting execution: `session kickoff`
 
 ```bash

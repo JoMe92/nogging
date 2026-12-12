@@ -49,7 +49,7 @@ copied verbatim on every `init`/`update`:
 | --- | --- |
 | `.pi/prompts/{plan,discovery-review,sync-now}.md` | The **workflow prompts** — Pi reads `.pi/prompts/*.md` directly from the repository (confirmed from source: `resource-loader.js` resolves `<repo>/.pi/prompts` literally), so — unlike Codex — **no symlink helper is needed**. |
 | `.pi/extensions/nogging-guard.ts` | The **guard extension**: Pi's project-local floor, since Pi ships no native sandbox or execution-policy mechanism of its own. See *The guard extension* below. |
-| `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`. See *The lifecycle extension* below. |
+| `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`, and reads the session's inbox so `kickoff`, `send` and `nudge --message` are acknowledged. See *The lifecycle extension* and *Delivery* below. |
 | `.pi/extensions/nogging-context.ts` | The **context extension**: primes the session with `bd prime` and gives it the `.claude/rules/` path rules, as Claude's SessionStart hook and rules do. See *Session context* below. |
 | `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage` and `web-fetch`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
 
@@ -59,13 +59,42 @@ A user's own `.pi/settings.json` or other `.pi/*` content is never touched.
 
 `scripts/nogg session launch --agent pi` resolves `restricted`
 (default) / `trusted` (`--full-access`) against
-`.nogging/launch-profiles/{restricted,trusted}.pi.toml`. Unlike Claude and
-Codex, **the two levels are not a sandbox split** — Pi has none to split:
+`.nogging/launch-profiles/{restricted,trusted}.pi.toml`. The launch exports
+the level to the guard as `NOGG_SESSION_AUTHORITY`, and `--read-only` as
+`NOGG_SESSION_READ_ONLY=1`. Unlike Claude and Codex, **the two levels are not
+a sandbox split** — Pi has none to split. They differ in what the guard
+denies and in the launch flags:
 
-| Level | Selected by | Guard extension | Network / filesystem sandbox | Launch prompt |
-| --- | --- | --- | --- | --- |
-| **restricted** | default | active | **none** | default (no autonomous claim) |
-| **trusted** | `--full-access` | active (never disabled) | **none** | autonomous |
+| Level | Selected by | Guard denies | Launch flags | MCP | Network / filesystem sandbox | Launch prompt |
+| --- | --- | --- | --- | --- | --- | --- |
+| **restricted** | default | the floor, the OpenSpec boundary, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`), inline interpreter code, Git outside its local subcommands, and every tool but Pi's built-ins (MCP tools included) | `--no-extensions`, `--no-mcp` | off | **none** | default (no autonomous claim) |
+| **trusted** | `--full-access` | the floor and the OpenSpec boundary | `--no-extensions`, `--extension builtin:mcp` | the operator's servers | **none** | autonomous |
+| **read-only** (either level) | `--read-only` | every tool but `read`, `grep`, `find` and `ls` | `--tools read,grep,find,ls`, `--no-mcp` | off | **none** | as selected |
+| **restricted loop run** | a scheduled loop with authority `restricted` | as read-only | as read-only | off | **none** | loop |
+
+A restricted Pi Lead therefore never pushes and never opens a pull request: it
+commits locally and ends with `./scripts/nogg session signal done "branch
+<name> committed, not pushed"`. Pi has no approval prompts, so a restricted
+session works unattended within these denies once kicked off; the launch
+notice says so. A supervised session that carries no authority value is
+treated as restricted. A custom `.pi.toml` may set `authority = "restricted"`
+or `"trusted"`; without that key only `trusted.pi.toml` is trusted. `nogg
+session capabilities --agent pi` reports each answer with the control that
+enforces it (the guard, a launch flag, or nothing).
+
+**Only listed extensions load.** Every supervised launch passes
+`--no-extensions` and then one `--extension` per extension it means to load:
+the guard, the lifecycle and the context extension from a snapshot the launch copies from
+the checkout that runs `scripts/nogg` into the session's state directory
+(`<session>.pi-extensions/`, owner-only, files read-only, each file's SHA-256
+in the record as `pi_extension_snapshot`); the extensions enabled in
+`pi_extensions`; and herdr's own Pi integration, only on the herdr backend
+when `herdr integration status` reports it installed. Personal and project
+extensions, packages and replacement MCP extensions do not load, so editing
+`.pi/extensions/` in a worktree changes nothing for the session running
+there. A flag Pi cannot honour (`--continue`, `--session-id`, `--resume`,
+`--sandbox`, `--settings` and the like) refuses the launch instead of being
+dropped.
 
 **Tiers under routing.** Pi has no model-selection table entries, so
 `--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
@@ -77,16 +106,17 @@ without such an entry refuses and names routing. See
 
 Both `.pi.toml` files may optionally name a `provider`/`model` pair to forward
 to `pi --provider`/`pi --model`; neither key is required. **Read this
-honestly:** for `claude` and `codex`, `restricted` denies outbound network and
-enforces a filesystem/approval sandbox. For `pi`, `restricted` enforces only
-the command floor and the `openspec/` write boundary — there is no network or
-filesystem isolation at either level, because Pi's own built-in tools run
-shell commands and file writes with the full permissions of the `pi` process,
-and nothing in this bridge can restrict that further short of an external
-container (a genuine option, but a new infra dependency this repo does not
-otherwise need — left to the operator, not managed by Nogging). Treat a Pi
-session's `restricted` level as weaker than the same word for Claude or
-Codex.
+honestly:** Pi runs without OS isolation under every profile. That is a
+Product Owner decision of 2026-12-11, not a pending item: no network or
+filesystem sandbox is built for Pi, now or later. Pi's own built-in tools run
+shell commands and file writes with the full permissions of the `pi` process.
+`restricted` reaches Claude's restricted level — the command floor, the
+`openspec/` write boundary, the mount fence and the guard's restricted denies
+— and not Codex's, which adds a network-off filesystem sandbox. The restricted
+denies are guard rules on Pi's shell tool, not an operating-system boundary: a
+script the agent writes and runs through another interpreter is not seen. An
+operator who needs OS isolation uses Codex's `restricted` level, or runs the
+whole host inside a VM or container of their own.
 
 ## Enabling optional extensions — `pi_extensions`
 
@@ -100,7 +130,7 @@ List their names in `.nogging/config.json`:
 Every `session launch --agent pi` then passes
 `--extension <working directory>/.pi/nogging/extensions/<name>/index.ts` to Pi
 after the guard (and the lifecycle extension), in the order you listed, resolved
-from the session's working directory like the guard. They load beside the guard
+from the session's working directory. They load beside the guard
 and cannot replace or disable it. The session record stores
 `pi_extensions`, and the launch output prints `pi-extensions=<names>`. A value
 that is not an array of unique kebab-case names, or a name without an
@@ -144,6 +174,134 @@ A missing file only warns at launch: observability never blocks a session, and
 `watch` then falls back to herdr's status or the pane (`unknown` when neither
 exists). On herdr, `agent_status` joins the evidence, so a Pi session is
 classified on tmux and herdr alike.
+
+## Delivery: the session's inbox
+
+Typing into Pi's pane cannot be verified, because Nogging cannot read Pi's
+composer. So `session kickoff`, `session send` and `session nudge --message`
+hand a message to a supervised Pi through the session's own inbox. The
+lifecycle extension acknowledges it once Pi shows that it accepted the message.
+
+**The inbox.**
+
+- It is the directory `<name>.pi-inbox/`, beside the session record in the
+  canonical session state, mode 0700.
+- `session launch` creates it and passes its path as `NOGG_PI_INBOX`.
+- It records `pi_inbox` when the lifecycle extension it loads speaks the inbox
+  protocol.
+- `session cleanup` removes it with the retired record.
+
+**Readiness.** In an interactive session, the extension writes `ready.json`
+into the inbox on `session_start`. The marker holds:
+
+- the process ID and its start time;
+- the Pi session ID and the session file;
+- the time it was written.
+
+The marker is removed when Pi quits. A `/reload` or a session switch rewrites it
+in place, and the extension's poll refreshes its time every second. It counts
+only when all of these hold:
+
+- its process is alive and has the recorded start time;
+- that process is the session's own Pi: it descends from the process the
+  launch recorded. A second Pi started in another window of the session's
+  terminal also inherits the inbox path, but it neither counts nor takes over
+  a live reader's inbox;
+- its session ID is the record's, once the record carries one;
+- it was written after the session's last launch;
+- its reader refreshed it within the last 15 s. A reload that fails to load
+  the extension leaves a marker that stops being refreshed.
+
+Any other marker is reported as stale and ignored.
+
+**Writing and taking a message.**
+
+- `nogg` writes each message as one `<id>.msg.json` file, mode 0600, at most
+  64 KiB: a temporary file, then a rename.
+- The extension watches the inbox, with a 1 s poll as a fallback.
+- It takes only a regular file of its own user that is not group- or
+  world-writable, at most 64 KiB, and opens it without following links.
+- It claims each message by renaming it, so two readers cannot both take it.
+- It submits the message as a user message, one at a time. Pi's own events
+  then decide the acknowledgement:
+  - `queued` when Pi's input path queues the message behind a running turn;
+  - `started` when Pi starts a run for it;
+  - `unknown` when Pi shows neither within 10 s, for instance because it
+    refused the prompt for missing credentials or no selected model.
+- The message reaches Pi as plain text: a slash command in it, such as
+  `/compact`, is not run as a command.
+- Each message carries an expiry shortly after its sender's delivery bound. A
+  message whose sender died without withdrawing it is rejected as expired,
+  never delivered late. An interrupted command (Ctrl-C) withdraws its message
+  itself.
+- A malformed or unsafe file is moved aside with its reason and never
+  delivered.
+
+**What the commands report.**
+
+| Outcome | Report |
+| --- | --- |
+| Pi started a run for the message | `delivered (started)` |
+| The message waits behind a running turn | `delivered (queued)`: it runs after that turn, and may still run if the turn is aborted |
+| Pi never took the message within the delivery bound (`session_delivery_timeout_seconds`) | The message is withdrawn and the command fails `unverified` |
+| Pi took the message but did not acknowledge it in time | `taken, no acknowledgement`, and the message is never typed or sent again |
+| Pi took the message but showed neither a queued message nor a run | `delivery unknown`, and the message is never sent again |
+| The extension rejected the file | `rejected` with the reason |
+
+`delivered` means Pi accepted the message, never that the work is done.
+
+**Kickoff.**
+
+- A kickoff first waits, within `session_startup_timeout_seconds`, for a
+  marker that counts, and then uses only the inbox. A stale marker never makes
+  it type into the pane.
+- A repeated kickoff reads the earlier attempt's acknowledgement or the
+  extension's ledger. A confirmed kickoff is never sent again.
+- A kickoff whose message never reached Pi can be sent again.
+
+**Exactly once.** The extension keeps a ledger of the message IDs it took. If Pi
+crashes after taking a message and before acknowledging it, the restarted
+extension marks that message `delivery unknown` and never submits it again.
+The next delivery report names any outcome that arrived after its command
+stopped waiting.
+
+**Without a marker.** An older payload, a missing lifecycle extension or a
+stale marker means the pane path runs as before: the message is typed into the
+pane and the command says `unverified`. A bare `nudge` with no `--message`
+still refuses, because Pi has no pending composer text.
+
+**Security.**
+
+- The inbox adds no capability. Only the session's own user can write to it,
+  and that user could already type into the pane. That is the boundary: the
+  inbox protects a session from other users, not from another process of the
+  same user.
+- Within that boundary, the guard extension keeps Pi's own tools out. It
+  refuses a write or edit into any `*.pi-inbox` directory or the session
+  state, a shell command that names an inbox or `NOGG_PI_INBOX`, and one that
+  writes into `.nogging/state/sessions/`. Reading the session state stays
+  allowed. This stops an agent's accidental or naive write; it is no defence
+  against a determined same-user process.
+- `NOGG_PI_INBOX` stays in the environment of Pi's shell commands. Pi passes
+  its whole environment to the bash tool and reloads extensions without a
+  module cache, so the extension could not drop the variable and still find
+  its inbox after a `/reload`. The path also follows from `NOGG_SESSION_ROOT`
+  and `NOGG_SESSION_NAME`, which the session's own `nogg` commands need.
+- An acknowledgement counts only once the extension has taken the message and
+  its ledger records the same outcome. A file planted beside a waiting
+  message proves nothing, and that message is withdrawn as `unverified`.
+- Only one reader holds an inbox: the extension takes an exclusive reader
+  lock before it opens the inbox.
+- The extension reads nothing outside its own inbox and follows no links.
+- Pi's RPC mode is never attached to a pane session, so the inbox is the
+  session's only reader.
+- Nogging writes message text only into the message file, never into the
+  record, the events file, an error or a report. Pi itself shows the submitted
+  message in its terminal, so the session log, which captures that terminal,
+  holds it as it always did for typed text.
+
+Dispatch, loops and session wake are unchanged: the dispatcher still delivers
+through the same send path, with verification, and no event type was added.
 
 ## Session context — `.pi/extensions/nogging-context.ts`
 
@@ -204,11 +362,42 @@ uses since Pi has no execpolicy-style file. `nogging-guard.ts`:
   Paths are normalized from the checkout root, including nested cwd, `..`,
   absolute paths and existing symlinks. Standalone Pi defaults to execution;
   an explicitly authorized manual planning process needs
-  `NOGG_SESSION_ROLE=planning` in addition to `plan-begin`.
+  `NOGG_SESSION_ROLE=planning` in addition to `plan-begin`;
+- denies a write or edit into a Pi inbox (`*.pi-inbox`) or the session state
+  (`.nogging/state/sessions/`, or the directory beside this session's own
+  inbox), resolved through links, and a shell command that names an inbox or
+  `NOGG_PI_INBOX`, or names the session state together with a write. Reads of
+  the session state stay allowed (see
+  [Delivery](#delivery-the-sessions-inbox)).
+
+Under `restricted` authority, or in a supervised session without an authority
+value, it also denies the Bash denies of `restricted.json`, the other spellings
+of the same acts (`git send-pack`, `git subtree push`, `git-push` by path,
+`nogg pr open`, Dolt's `dolt_push` procedures), inline interpreter code
+(`python3 -c`, `node -e`, a program read from stdin, awk's `system()`,
+`make --eval`), a program name it cannot read (`$GH`, a glob or brace
+expansion), and any tool but Pi's built-ins, MCP tools included. Git runs only
+its local subcommands, and `git -c` only identity and output settings, so an
+alias or a configured command defined on the command line, in `GIT_CONFIG_*` or
+in a configuration file is refused. With `NOGG_SESSION_READ_ONLY=1` it allows
+only the `read`, `grep`, `find` and `ls` tools. It reads the shell text the way a shell would, keeping quoted text and
+heredoc bodies as data: a command is matched after `;`, `&&`, `||`, `|`, `&`,
+inside `$( )`, backquotes and `<( )`, behind redirections, after `env`,
+`command`, `timeout`, `coproc`, `nogg run-quiet --` and similar wrappers, Git's
+global options and `find -exec`, and in the text a shell runs (`sh -c`, a
+here-string, a heredoc or a pipe into `bash`). `nogg run-quiet` applies the same
+denies itself for a restricted Pi record. Each refusal names the allowed way
+forward; `git push` and `gh` name committing locally and signalling done with an
+unpushed branch. A command hidden from the text is not seen: a script or module
+the agent writes and runs by name (`python3 x.py`, `bash x.sh`), a Makefile
+target or an npm script, a Git hook, or a program's own code. Those files are
+in the worktree, so they show in the diff the Lead hands over.
 
 It is active at **both** authority levels, always — nothing this bridge
-passes to `pi` suppresses or bypasses it, and `trusted` only changes the
-launch prompt, never the guard. The matching logic
+passes to `pi` suppresses or bypasses it, and `trusted` changes only the
+launch prompt and lifts the restricted denies, never the floor or the write
+boundary. Standalone Pi (`NOGG_SESSION_NAME` unset) keeps the floor and the
+boundary only. The matching logic
 (`matchesFloor`, `isUnderOpenspec`, `openspecBoundaryOpen`) is exercised
 directly, without a live `pi` process, by `scripts/pi-guard.test.sh`.
 
@@ -269,10 +458,12 @@ are reported back to the Lead Agent as discoveries.
 - **herdr backend.** Pi can run with `--backend herdr`. It passed a live run
   on 2026-10-27: launch on herdr, kickoff, a complete Bead with PR, and log
   capture — including reading logs split by rotation (#304).
-- **No native sandbox, at either authority level.** See *Launch authority
+- **No OS isolation, under any profile, by decision.** See *Launch authority
   levels* above — this is the load-bearing limitation of running Nogging
   under Pi and is stated here plainly rather than assumed away: `restricted`
-  for Pi is floor-only, not network- or filesystem-isolated.
+  for Pi denies what Claude's restricted profile denies, through guard rules,
+  but is not network- or filesystem-isolated. No sandbox is planned; use
+  Codex's `restricted` level or your own VM or container for OS isolation.
 - **No Pi CI job** — there is none, and none is needed: the mechanical CI
   subset (`invariants`, `acceptance`) is already agent-neutral.
 
@@ -291,9 +482,11 @@ The per-runtime notes that `AGENTS.md` points here for.
   session, reports `agent_start`, `agent_settled`, prompts and shutdown through
   `session emit` (never `agent_end`), so `session watch` classifies Pi; it is
   inert outside a supervised session and a missing file only warns. Pi's `restricted`
-  authority level is **floor-only**: unlike Claude and Codex, there is no
-  network or filesystem sandbox at either authority level — the guard
-  extension and the `openspec/` write boundary are the only enforcement.
+  authority level adds the restricted denies (push, remote Git and Dolt sync, `gh`,
+  `git config`, `chmod -R`, `curl`, `wget`) and turns MCP off; unlike Codex,
+  there is no network or filesystem sandbox at either authority level, by
+  decision — the guard extension, the launch flags and the mount fence are the
+  only enforcement.
 - **Specialists.** Pi has no in-process subagent mechanism. A specialist run
   is a **separate supervised session**:
   `scripts/nogg session launch --agent pi --role specialist:<type>

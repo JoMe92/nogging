@@ -686,9 +686,19 @@ root="$work/pi-full"; make_root "$root"
 export NOGGING_ROOT="$root"
 export TMUX_STUB_DIR="$work/pi-full-tmux"; mkdir -p "$TMUX_STUB_DIR"
 export BD_KNOWN="SPEC-pia"
+# Without the guard there is nothing to snapshot: the launch refuses before any
+# record, log or tmux session exists (pi-harness-parity Decision 13).
+if "$nogg" session launch --role lead --bead SPEC-pia --agent pi --full-access >"$out" 2>&1; then
+  echo "FAIL - pi-full: a launch without the guard was accepted"; fail=1
+fi
+check "pi-full: a missing guard refuses the launch, naming the guard extension" ".pi/extensions/nogging-guard.ts"
+[[ -z "$(ls -A "$root/.nogging/state/sessions" 2>/dev/null)" ]] && ! grep -qF "new-session" "$TMUX_STUB_DIR/calls.log" 2>/dev/null \
+  && echo "ok   - pi-full: the refusal leaves no record and no tmux session" \
+  || { echo "FAIL - pi-full: a refused launch left side effects"; fail=1; }
+mkdir -p "$root/.pi/extensions"
+cp "$here/../.pi/extensions/nogging-guard.ts" "$root/.pi/extensions/"
 "$nogg" session launch --role lead --bead SPEC-pia --agent pi --full-access >"$out" 2>&1 \
   || { echo "FAIL - pi-full: launch errored"; cat "$out"; fail=1; }
-check "pi-full: missing-floor warning names the guard extension" ".pi/extensions/nogging-guard.ts"
 name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
 rec="$root/.nogging/state/sessions/$name.json"
 [[ "$(record "$rec" agent)" == "pi" ]] \
@@ -710,6 +720,42 @@ check "pi-full: session list shows pi in the AGENT column" "  pi  "
 unset NOGGING_ROOT
 
 # ===========================================================================
+# Scenario: a Pi launch creates the session's owner-only inbox and passes its
+# path; only a lifecycle extension that declares the inbox protocol gets the
+# inbox path for kickoff (TASK-PIH-006)
+# ===========================================================================
+# The pi-full launch above ran without a lifecycle extension: an older payload.
+older_rec="$(ls "$work"/pi-full/.nogging/state/sessions/*.json | grep -v '\.settings\.json$')"
+[[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("pi_inbox"))' "$older_rec")" == "None" ]] \
+  && echo "ok   - pi-inbox: an older payload (no inbox protocol) records no pi_inbox" \
+  || { echo "FAIL - pi-inbox: pi_inbox recorded without a declaring lifecycle extension"; fail=1; }
+root="$work/pi-inbox"; make_root "$root"
+mkdir -p "$root/.pi/extensions"
+cp "$here/../.pi/extensions/nogging-guard.ts" "$here/../.pi/extensions/nogging-lifecycle.ts" "$root/.pi/extensions/"
+export NOGGING_ROOT="$root"
+export TMUX_STUB_DIR="$work/pi-inbox-tmux"; mkdir -p "$TMUX_STUB_DIR"
+export BD_KNOWN="SPEC-pic"
+"$nogg" session launch --role lead --bead SPEC-pic --agent pi --full-access >"$out" 2>&1 \
+  || { echo "FAIL - pi-inbox: launch errored"; cat "$out"; fail=1; }
+name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
+rec="$root/.nogging/state/sessions/$name.json"
+inbox="$root/.nogging/state/sessions/$name.pi-inbox"
+[[ "$(record "$rec" pi_inbox)" == "1" ]] \
+  && echo "ok   - pi-inbox: the record names the inbox protocol" \
+  || { echo "FAIL - pi-inbox: pi_inbox is $(record "$rec" pi_inbox)"; fail=1; }
+[[ -d $inbox && ! -L $inbox && "$(stat -c %a "$inbox")" == "700" ]] \
+  && echo "ok   - pi-inbox: the inbox exists owner-only beside the record" \
+  || { echo "FAIL - pi-inbox: inbox missing or not 0700"; ls -ld "$inbox"; fail=1; }
+cp "$TMUX_STUB_DIR/calls.log" "$out"
+check "pi-inbox: the session environment carries the inbox path" "NOGG_PI_INBOX=$inbox"
+"$nogg" session stop "$name" >/dev/null 2>&1 || true
+"$nogg" session cleanup "$name" >/dev/null 2>&1 || true
+[[ ! -e $inbox ]] \
+  && echo "ok   - pi-inbox: cleanup removes the retired session's inbox" \
+  || { echo "FAIL - pi-inbox: the inbox survived cleanup"; fail=1; }
+unset NOGGING_ROOT
+
+# ===========================================================================
 # Scenario: the wrapper execs `pi` with the mapped flags, and never a flag
 # that would suppress or bypass the always-on guard extension
 # ===========================================================================
@@ -728,7 +774,9 @@ check "pi-wrap: forwards --provider"                           "<--provider> <an
 check "pi-wrap: forwards --model"                              "<--model> <claude-x>"
 check "pi-wrap: appends the prompt via --append-system-prompt" "<--append-system-prompt>"
 refute "pi-wrap: never passes --no-approve"     "no-approve"
-refute "pi-wrap: never passes --no-extensions"  "no-extensions"
+# Decision 13: discovered and configured extensions are off, and the guard still
+# loads, because explicit --extension paths load after --no-extensions.
+check "pi-wrap: loads only the listed extensions, the guard first" "<--approve> <--no-extensions> <--extension> <$work/pi-full/.pi/extensions/nogging-guard.ts>"
 
 # A missing lifecycle extension is a warning: observability never blocks a launch.
 : >"$PI_ARGV_LOG"

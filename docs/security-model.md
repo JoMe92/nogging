@@ -73,10 +73,20 @@ sessions cannot mutate loop definitions or host state.
   sandbox runs without a prompt, and one matching an `allow` rule in the user's
   `$CODEX_HOME/rules/` leaves the sandbox without one. A restricted scheduled-loop
   run therefore starts with no command tools and a read-only sandbox.
-- **Pi:** neither restricted nor trusted mode has a filesystem or network
-  sandbox. The project guard extension enforces only the command floor and the
-  OpenSpec boundary. Supervised Pi explicitly loads the extension with run-scoped approval; no standing trust change is required. Treat Pi
-  restricted mode as materially weaker than Claude or Codex restricted mode.
+- **Pi:** Pi runs without OS isolation under every profile. This is a Product
+  Owner decision of 2026-12-11, not a pending item: no filesystem or network
+  sandbox is built or planned. Restricted Pi reaches Claude's restricted level,
+  not Codex's: the guard extension enforces the command floor, the OpenSpec
+  boundary and the Bash denies of the `restricted` profile (`git push`,
+  `git remote`, `git config`, Beads and Dolt remote sync, `gh`, `chmod -R`,
+  `curl`, `wget`) plus a ban on MCP tools. The launch passes `--no-mcp` and
+  `--no-extensions`, and loads the guard from a read-only launch snapshot.
+  These are guard rules on Pi's own tools, not an operating-system boundary: a
+  script the agent writes and runs through another interpreter is not seen.
+  Supervised Pi loads the extension with run-scoped approval; no standing trust
+  change is required. An operator who needs OS isolation uses Codex's
+  `restricted` level, or runs the whole host inside a VM or container of their
+  own.
 
 - **Antigravity (experimental):** the guard keeps the command floor and the
   OpenSpec boundary but there is no validated filesystem or network sandbox.
@@ -128,10 +138,11 @@ fence and the hooks are the boundaries.
 | Claude `orchestrator` | The `orchestrator` profile: `bypassPermissions`, an empty deny list, the floor and the OpenSpec boundary lifted. | The orchestrator prompt and the takeover rules only. | The one documented exception. It is host-level automation under the user's account. |
 | Codex `restricted` | `restricted.codex.toml` (workspace-write sandbox, network off, approval `on-request`) and `.codex/rules/nogging.rules`. | The Codex OS sandbox for files and network; the execution-policy rules for the floor. | No rule denies `git push` or `gh`; the network-off sandbox is what makes them fail. The rules load only after Codex trusts the `.codex/` layer, and a user rule under `$CODEX_HOME/rules/` can leave the sandbox without a prompt. |
 | Codex `trusted` | `trusted.codex.toml` (workspace-write, approval `never`, network on) and the same rules file. | The Codex sandbox for files; the rules for the floor. | Network is on, so the floor does not stop an equivalent action through another executable. |
-| Pi `restricted` and `trusted` | `.pi/extensions/nogging-guard.ts` only. | The guard extension's command matchers and OpenSpec boundary. | Pi has no sandbox. Restricted is floor-only and no stronger than trusted for commands: `gh` and `git push` are not denied. |
+| Pi `restricted` | `.pi/extensions/nogging-guard.ts`, loaded from a read-only launch snapshot, with the authority the launch exports (`NOGG_SESSION_AUTHORITY`). It denies the floor, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`), other spellings of the same acts (`git send-pack`, `git subtree push`, `git-push` by path, `nogg pr open`), inline interpreter code (`python3 -c`, `node -e`, stdin programs, awk `system()`), a program name it cannot read, Git subcommands outside its local ones and command-naming `git -c` settings or `GIT_CONFIG_*`, and every tool but Pi's built-ins (MCP tools included), reading redirections, substitutions, wrappers including `nogg run-quiet --` and the text a shell runs; `scripts/floor-parity.test.sh` keeps the list in step with `restricted.json`, and `nogg run-quiet` applies the same denies for a restricted Pi record. A supervised session without an authority value is treated as restricted. | The guard's matchers on Pi's tools, the launch flags (`--no-extensions`, `--no-mcp`; for read-only and loop sessions `--tools read,grep,find,ls`) and the OpenSpec mount fence. | No OS isolation, by decision: no network or filesystem sandbox, so it is weaker than Codex `restricted`. The denies are guard rules, not an operating-system boundary; a command hidden in a script or module the agent writes and runs by name, a Makefile target, an npm script, a Git hook or a program's own code is not seen (those files show in the diff). For OS isolation use Codex `restricted` or a VM or container around the whole host. |
+| Pi `trusted` | The same guard and snapshot with `NOGG_SESSION_AUTHORITY=trusted`. | The guard's floor and OpenSpec boundary; `--no-extensions` with the built-in MCP extension loaded explicitly. | A trusted session can push and open pull requests by design. No OS isolation, by decision. |
 | Antigravity `restricted` and `trusted` | `scripts/hooks/agy-guard`. | The guard hook's matchers; restricted forces an approval prompt for allowed calls. | No validated filesystem or network sandbox. `gh` and a plain `git push` are not denied (only a forced push is). |
 
-The "offline, hands over an unpushed branch" rule is enforced by a `gh`, `git push`, `curl`, `wget` and `WebFetch` deny only for Claude `restricted`. Pi, Antigravity and Codex `restricted` do not deny `gh` or `git push`: Codex relies on its network-off sandbox, and Pi and Antigravity rely on the prompt and on review.
+The "offline, hands over an unpushed branch" rule is enforced by a `gh`, `git push`, `curl`, `wget` and `WebFetch` deny for Claude `restricted`, and by the guard's matching denies for Pi `restricted`. Antigravity and Codex `restricted` do not deny `gh` or `git push`: Codex relies on its network-off sandbox, and Antigravity relies on the prompt and on review.
 
 The command floor is one list for every runtime: `rm -rf`, `rm -fr`,
 `rm -Rf`, `rm -fR`, `rm -r -f`, `rm -f -r`, `rm --recursive --force`, `sudo`,
@@ -381,8 +392,8 @@ that logs in to its own host.
 
 A `restricted` Claude or Codex session cannot write the main checkout's
 `.nogging/state/`, because its sandbox does not reach that path, so it cannot forge a
-consent either. A `restricted` Pi session has no sandbox and relies on the guard
-extension and the rules above.
+consent either. A `restricted` Pi session has no sandbox, by decision, and relies on
+the guard extension and the rules above.
 
 The consented service (`nogg dashboard service enable`, see
 [Dashboard](dashboard.md#service)) serves only what the operator typed at a login
