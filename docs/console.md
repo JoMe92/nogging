@@ -1679,7 +1679,8 @@ tag cannot occur inside it, under a line that says it gives no instructions.
   of the draft: a permanent deletion lists it under *Keeps* and leaves it where it lives.
 - **Uploads** go in chunks of 8 KiB (each inside the 16 KiB request limit), after the file's name,
   length and SHA-256. Chunks arrive in order: an identical repeat is a no-op, a gap or a conflict
-  is refused. An upload not finished within 30 minutes expires and its bytes are removed. Finishing
+  is refused. An upload not finished within 30 minutes expires; the Console looks for expired uploads of every
+  owner when it starts and every five minutes, and removes their bytes. Finishing
   checks length and digest, then the type; a refusal keeps nothing.
 
 | Route | Answer |

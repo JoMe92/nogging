@@ -92,6 +92,16 @@ class SourceReaderTest(unittest.TestCase):
         scrubbed = ps.read_source(self.git, self.commit, "notes/plan.md", scrub=lambda s: s.replace("rm -rf", "***"))
         self.assertIn("***", scrubbed["text"])
 
+    def test_the_text_is_scrubbed_before_it_is_clipped(self):
+        saved = ps.LIMITS["text_chars"]
+        ps.LIMITS["text_chars"] = 16  # cuts "2: line 2" after "2: lin"
+        try:
+            out = ps.read_source(self.git, self.commit, "docs/guide.md", 1, 3, scrub=lambda s: s.replace("line 2", "[x]"))
+        finally:
+            ps.LIMITS["text_chars"] = saved
+        self.assertEqual(out["text"], "1: line 1\n2: [x]")
+        self.assertTrue(out["clipped"])
+
     def test_no_commit_means_no_read(self):
         with self.assertRaises(ps.Refused):
             ps.read_source(self.git, "", "docs/guide.md")

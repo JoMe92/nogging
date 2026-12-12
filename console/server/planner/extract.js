@@ -18,7 +18,7 @@ export const LIMITS = Object.freeze({
   nameChars: 120,
   imageSide: 16_384,
   imagePixels: 50_000_000,
-  pdfInflateBytes: 32 * 1024 * 1024,
+  pdfInflateBytes: 8 * 1024 * 1024, // every stream of one PDF together
   pdfStreams: 4000,
 });
 
@@ -134,24 +134,44 @@ export function stripPng(bytes) {
   return { bytes: Buffer.concat(kept), width, height };
 }
 
-/** A JPEG walked segment by segment up to its scan, without Exif, XMP, ICC, comments or other APPn. */
+/**
+ * A JPEG walked marker by marker to its end, without Exif, XMP, ICC, comments or other APPn: also
+ * between the scans of a progressive image, where a segment can follow entropy-coded data. Only
+ * the scans' data is copied as it is; anything after EOI is dropped.
+ */
 export function stripJpeg(bytes) {
+  const damaged = () => new Unsupported('image_invalid', 'that JPEG is damaged');
   const kept = [bytes.subarray(0, 2)];
   let at = 2;
   let width = 0;
   let height = 0;
+  let scanned = false;
   for (;;) {
-    if (at + 4 > bytes.length || bytes[at] !== 0xff) throw new Unsupported('image_invalid', 'that JPEG is damaged');
+    if (scanned) {
+      // Entropy-coded data up to the next marker: FF00 is a stuffed byte, FFD0-FFD7 a restart,
+      // FFFF fill; any other FFxx ends the scan.
+      let i = at;
+      while (i < bytes.length - 1) {
+        if (bytes[i] !== 0xff) { i += 1; continue; }
+        const next = bytes[i + 1];
+        if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) { i += 2; continue; }
+        if (next === 0xff) { i += 1; continue; }
+        break;
+      }
+      if (i >= bytes.length - 1) throw damaged();
+      kept.push(bytes.subarray(at, i));
+      at = i;
+      if (bytes[at + 1] === 0xd9) { kept.push(bytes.subarray(at, at + 2)); break; } // EOI: the rest is dropped
+    }
+    if (at + 4 > bytes.length || bytes[at] !== 0xff) throw damaged();
     const marker = bytes[at + 1];
     if (marker === 0xff) { at += 1; continue; } // fill byte
-    if (marker === 0xd9 || marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
-      throw new Unsupported('image_invalid', 'that JPEG is damaged');
-    }
+    if (marker === 0xd9 || marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0x00) throw damaged();
     const length = bytes.readUInt16BE(at + 2);
-    if (length < 2 || at + 2 + length > bytes.length) throw new Unsupported('image_invalid', 'that JPEG is damaged');
+    if (length < 2 || at + 2 + length > bytes.length) throw damaged();
     const segment = bytes.subarray(at, at + 2 + length);
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-      if (length < 8) throw new Unsupported('image_invalid', 'that JPEG is damaged');
+      if (length < 8) throw damaged();
       height = segment.readUInt16BE(5);
       width = segment.readUInt16BE(7);
     }
@@ -159,11 +179,10 @@ export function stripJpeg(bytes) {
     const metadata = (marker >= 0xe1 && marker <= 0xef && marker !== 0xee) || marker === 0xfe;
     if (!metadata) kept.push(segment);
     at += 2 + length;
-    if (marker === 0xda) break; // start of scan: the rest is image data up to EOI
+    if (marker === 0xda) scanned = true; // a scan's data follows
   }
-  if (bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) throw new Unsupported('image_invalid', 'that JPEG is damaged');
+  if (!scanned) throw damaged();
   checkSize(width, height);
-  kept.push(bytes.subarray(at));
   return { bytes: Buffer.concat(kept), width, height };
 }
 
@@ -231,6 +250,9 @@ export function contentText(source) {
   return out.split('\n').map((line) => line.replace(/[^\t\x20-\x7e\xa0-\xff]/g, '').trim()).filter(Boolean).join('\n');
 }
 
+/** How far before a stream its dictionary is looked for. */
+export const DICT_WINDOW = 2048;
+
 /** The inert text of a PDF: no action, script, form, embedded file or encryption; never rendered. */
 export function pdfText(bytes) {
   const raw = bytes.toString('latin1');
@@ -238,6 +260,7 @@ export function pdfText(bytes) {
   if (name) throw new Unsupported('active_content', `that PDF holds active or protected content (/${name}); print it to a plain PDF or attach its text`);
   let inflated = 0;
   let streams = 0;
+  let kept = 0;
   const texts = [];
   const pattern = /stream\r?\n/g;
   let found;
@@ -247,7 +270,10 @@ export function pdfText(bytes) {
     const start = found.index + found[0].length;
     const end = raw.indexOf('endstream', start);
     if (end < 0) break;
-    const dict = raw.slice(Math.max(0, raw.lastIndexOf('obj', found.index)), found.index);
+    // The stream's dictionary: looked for in a fixed window before it, never the whole file, so
+    // the cost stays linear in the file however many streams it has.
+    const window = raw.slice(Math.max(0, found.index - DICT_WINDOW), found.index);
+    const dict = window.slice(Math.max(0, window.lastIndexOf('obj')));
     pattern.lastIndex = end + 9;
     if (/\/Subtype\s*\/Image/.test(dict)) continue;
     let body = bytes.subarray(start, end);
@@ -264,7 +290,12 @@ export function pdfText(bytes) {
     // A name can hide inside a compressed object stream.
     const hidden = activeName(decoded);
     if (hidden) throw new Unsupported('active_content', `that PDF holds active or protected content (/${hidden}); print it to a plain PDF or attach its text`);
-    if (/\bBT\b/.test(decoded)) texts.push(contentText(decoded));
+    // Enough text is kept already: later streams are still checked for active names, not decoded.
+    if (kept <= LIMITS.textBytes && /\bBT\b/.test(decoded)) {
+      const text = contentText(decoded);
+      kept += text.length;
+      texts.push(text);
+    }
   }
   const pages = Math.min(10_000, (raw.match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length);
   return { ...clip(cleanText(texts.filter(Boolean).join('\n\n'))), pages };

@@ -175,6 +175,22 @@ export function createContext(state, { chats, now = Date.now, extractFile = extr
   const uploadView = (meta) => ({ upload: meta.id, name: meta.name, size: meta.size, received: meta.received, next: meta.next, chunk_bytes: LIMITS.chunkBytes, expires_at: meta.expires_at });
 
   return {
+    /**
+     * Every owner's expired uploads, whether or not anyone opens the draft again: run on a timer.
+     * A draft that cannot be locked (deleted meanwhile, damaged) is left for its next touch.
+     * @returns {number} the uploads removed
+     */
+    sweep() {
+      let removed = 0;
+      for (const owner of namesIn(state.path('owners')).filter((name) => OPAQUE_ID.test(name))) {
+        for (const chat of namesIn(state.path('owners', owner, 'chats')).filter((name) => OPAQUE_ID.test(name))) {
+          if (!ids(owner, chat, 'uploads').length) continue;
+          try { removed += chats.locked(owner, chat, () => expire(owner, chat)); } catch { /* next touch */ }
+        }
+      }
+      return removed;
+    },
+
     /** The chat's attachments, oldest first, and the limits the owner sees. */
     list(owner, chat) {
       return chats.locked(owner, chat, () => {
