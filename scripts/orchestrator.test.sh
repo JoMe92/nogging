@@ -23,6 +23,10 @@ source "$here/lib/test-env.sh"
 if [[ -f "$here/lib/orchestrator_selection_test.py" ]]; then
   python3 "$here/lib/orchestrator_selection_test.py"
 fi
+# The pure authority per runtime and role (TASK-DRO-003; source-only likewise).
+if [[ -f "$here/lib/orchestrator_authority_test.py" ]]; then
+  python3 "$here/lib/orchestrator_authority_test.py"
+fi
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)
