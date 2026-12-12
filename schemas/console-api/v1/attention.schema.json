@@ -137,7 +137,17 @@
         "since",
         "title",
         "detail",
-        "target"
+        "target",
+        "group",
+        "source",
+        "risk",
+        "instance",
+        "observation",
+        "impact",
+        "explanation",
+        "recommendation",
+        "affected",
+        "resolution"
       ],
       "properties": {
         "kind": {
@@ -180,43 +190,138 @@
           ]
         },
         "target": {
-          "oneOf": [
-            {
-              "type": "object",
-              "required": [
-                "kind",
-                "href"
-              ],
-              "properties": {
-                "kind": {
-                  "const": "console"
-                },
-                "href": {
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "required": [
-                "kind",
-                "href"
-              ],
-              "properties": {
-                "kind": {
-                  "const": "pull_request"
-                },
-                "href": {
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false
-            }
+          "$ref": "#/$defs/target"
+        },
+        "group": {
+          "enum": [
+            "decision",
+            "review",
+            "problem",
+            "watch"
           ]
+        },
+        "source": {
+          "enum": [
+            "sessions",
+            "tickets",
+            "beads",
+            "acceptance",
+            "sync",
+            "ci"
+          ]
+        },
+        "risk": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "instance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observation": {
+          "type": "string"
+        },
+        "impact": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "recommendation": {
+          "type": "string"
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "href"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "href": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "resolution": {
+          "type": "object",
+          "required": [
+            "label",
+            "target",
+            "instruction"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "target": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/target"
+                }
+              ]
+            },
+            "instruction": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
+    },
+    "target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "href"
+          ],
+          "properties": {
+            "kind": {
+              "const": "console"
+            },
+            "href": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "href"
+          ],
+          "properties": {
+            "kind": {
+              "const": "pull_request"
+            },
+            "href": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }
