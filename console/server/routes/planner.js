@@ -101,7 +101,7 @@ export default {
   methods: ['GET', 'HEAD', 'POST'],
   match: (pathname) => plannerRoute(pathname),
   /** @param {import('../server.js').RouteContext} ctx */
-  handle(ctx) {
+  async handle(ctx) {
     const refuse = (status, code, message, extra = {}, headers = {}) =>
       ctx.sendJson(status, { error: { code, message }, ...extra }, headers);
     const { kind, id } = ctx.params;
@@ -148,7 +148,7 @@ export default {
           const stop = limited('enrol', session, 'too many enrolments from this login');
           if (stop) return stop;
           limiterFor(ctx.deps, 'enrol', now).fail(session);
-          const made = owners.enrol(body.label);
+          const made = await owners.enrol(body.label);
           return ctx.sendJson(201, { enrolled: true, device: made.device }, setKey(made));
         }
         case 'pair': {
@@ -156,7 +156,7 @@ export default {
           const stop = limited('pair', session, 'too many failed pairing codes');
           if (stop) return stop;
           try {
-            const made = owners.redeemPairCode(body.code, body.label);
+            const made = await owners.redeemPairCode(body.code, body.label);
             return ctx.sendJson(201, { enrolled: true, device: made.device }, setKey(made));
           } catch (error) {
             if (error instanceof OwnerRefused && error.code === 'bad_code') limiterFor(ctx.deps, 'pair', now).fail(session);
@@ -185,7 +185,7 @@ export default {
         case 'devices':
           return ctx.sendJson(200, { devices: owners.devices(identity) });
         case 'revoke': {
-          const revoked = owners.revoke(identity, id);
+          const revoked = await owners.revoke(identity, id);
           const headers = revoked.id === identity.device ? { 'Set-Cookie': ownerCookieHeader(port, null) } : {};
           return ctx.sendJson(200, { device: revoked }, headers);
         }

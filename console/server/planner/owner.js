@@ -13,18 +13,25 @@
 // - A device is revoked by an enrolled device of the same owner: its lookup file is removed and
 //   its entry marked, so the key stops working at once and is never accepted again.
 //
+// An owner record changes only under `owners/<owner>.lock` (store.js withFileLock), so two
+// Console processes sharing one state folder lose no device entry. An owner with no active
+// device and no draft, untouched for OWNER_GRACE_MS, is removed when enrolment would otherwise be
+// refused at MAX_OWNER_DIRS; an owner that holds a draft is always kept.
+//
 // `planner/audit.jsonl` records each act with an allow-list of fields: the act, the time and
 // short owner and device ids. It never holds a key, a code, a label or a draft title.
-import { closeSync, constants, fstatSync, openSync, writeSync } from 'node:fs';
+import { closeSync, rmSync, constants, fstatSync, openSync, writeSync } from 'node:fs';
 import { randomBytes, randomInt } from 'node:crypto';
 import {
-  LOOKUP, OPAQUE_ID, PlannerUnavailable, createDoc, namesIn, newId, readDoc, removeDoc, writeDoc, lookupOf,
+  LOOKUP, OPAQUE_ID, PlannerUnavailable, createDoc, withFileLock, namesIn, newId, readDoc, removeDoc, writeDoc, lookupOf,
 } from './store.js';
 
 export const PAIR_TTL_MS = 5 * 60_000;
 export const MAX_OWNERS = 16;
 /** Owner directories kept at most, active or not: enrolment reads each one to count the active. */
 export const MAX_OWNER_DIRS = 256;
+/** How long an owner with no active device and no draft is kept before it may be pruned. */
+export const OWNER_GRACE_MS = 24 * 60 * 60_000;
 export const MAX_ACTIVE_DEVICES = 8;
 export const MAX_DEVICE_ENTRIES = 32;
 export const MAX_PENDING_CODES = 64;
@@ -89,6 +96,16 @@ export function createOwners(state, { now = Date.now } = {}) {
     return doc;
   }
 
+  /** Run `fn(record)` on the owner's current record under its lock; null record when it is gone. */
+  function locked(owner, fn) {
+    return withFileLock(state.path('owners', `${owner}.lock`), () => fn(readOwner(owner))).catch((error) => {
+      if (error instanceof PlannerUnavailable && error.code === 'busy') {
+        throw new OwnerRefused(409, 'busy', 'this owner is being changed on another device; try again');
+      }
+      throw error;
+    });
+  }
+
   function addDevice(record, label, pairedBy) {
     const key = randomBytes(32).toString('base64url');
     const lookup = lookupOf(project, key);
@@ -104,11 +121,39 @@ export function createOwners(state, { now = Date.now } = {}) {
       if (at < 0) break;
       record.devices.splice(at, 1);
     }
-    writeDoc(ownerPath(record.owner), record);
+    try {
+      writeDoc(ownerPath(record.owner), record);
+    } catch (error) {
+      removeDoc(state.path('devices', `${lookup}.json`));
+      throw error;
+    }
     return { owner: record.owner, device, key };
   }
 
   const active = (record) => record.devices.filter((d) => !d.revoked_at);
+  const hasDraft = (owner) => namesIn(state.path('owners', owner, 'drafts')).some((name) => /^[0-9a-f]{32}\.json$/.test(name));
+  const lastTouch = (record) => Math.max(
+    Date.parse(record.created_at) || 0,
+    ...record.devices.map((d) => Math.max(Date.parse(d.created_at) || 0, Date.parse(d.revoked_at) || 0)),
+  );
+
+  /** Remove empty owners past the grace period; returns how many went. Never one with a draft. */
+  async function prune(names) {
+    let removed = 0;
+    for (const name of names) {
+      let record = null;
+      try { record = readOwner(name); } catch { continue; } // unreadable: never guessed empty
+      if (!record || active(record).length > 0 || hasDraft(name) || now() - lastTouch(record) < OWNER_GRACE_MS) continue;
+      const gone = await locked(name, (current) => {
+        // Judged again under the lock: a device paired meanwhile keeps the owner.
+        if (!current || active(current).length > 0 || hasDraft(name) || now() - lastTouch(current) < OWNER_GRACE_MS) return false;
+        rmSync(state.path('owners', name), { recursive: true, force: true });
+        return true;
+      }).catch(() => false);
+      if (gone) removed += 1;
+    }
+    return removed;
+  }
 
   return {
     /**
@@ -128,10 +173,12 @@ export function createOwners(state, { now = Date.now } = {}) {
     },
 
     /** Enrol a new owner with this one device. @returns {{owner: string, device: string, key: string}} */
-    enrol(label) {
+    async enrol(label) {
       // Only an owner with an active device counts: one whose last device was revoked or lost its
       // cookie holds no slot, so a lost browser never uses up the limit for good.
-      const owners = namesIn(state.path('owners')).filter((name) => OPAQUE_ID.test(name));
+      const listOwners = () => namesIn(state.path('owners')).filter((name) => OPAQUE_ID.test(name));
+      let owners = listOwners();
+      if (owners.length >= MAX_OWNER_DIRS && (await prune(owners)) > 0) owners = listOwners();
       if (owners.length >= MAX_OWNER_DIRS) throw new OwnerRefused(409, 'owner_limit', 'this project has too many owner records');
       let live = 0;
       for (const name of owners) {
@@ -189,7 +236,7 @@ export function createOwners(state, { now = Date.now } = {}) {
      * before anything is judged, so a code works once even when it has expired or fails.
      * @returns {{owner: string, device: string, key: string}}
      */
-    redeemPairCode(typed, label) {
+    async redeemPairCode(typed, label) {
       const code = normalizeCode(typed);
       const refused = () => {
         audit(state, 'pair-refused', null, now);
@@ -204,12 +251,14 @@ export function createOwners(state, { now = Date.now } = {}) {
         doc = null;
       }
       if (!removeDoc(path) || !doc || !(doc.expires_at > now())) throw refused();
-      const record = readOwner(doc.owner);
-      if (!record || !active(record).some((d) => d.id === doc.by_device)) throw refused();
-      if (active(record).length >= MAX_ACTIVE_DEVICES) {
-        throw new OwnerRefused(409, 'device_limit', `an owner pairs at most ${MAX_ACTIVE_DEVICES} devices`);
-      }
-      const made = addDevice(record, cleanLabel(label), doc.by_device);
+      if (!OPAQUE_ID.test(doc.owner ?? '')) throw refused();
+      const made = await locked(doc.owner, (record) => {
+        if (!record || !active(record).some((d) => d.id === doc.by_device)) throw refused();
+        if (active(record).length >= MAX_ACTIVE_DEVICES) {
+          throw new OwnerRefused(409, 'device_limit', `an owner pairs at most ${MAX_ACTIVE_DEVICES} devices`);
+        }
+        return addDevice(record, cleanLabel(label), doc.by_device);
+      });
       audit(state, 'pair', { owner: made.owner, device: made.device }, now);
       return made;
     },
@@ -225,21 +274,24 @@ export function createOwners(state, { now = Date.now } = {}) {
     },
 
     /** Revoke one device of this owner (the calling device included). */
-    revoke(identity, deviceId) {
+    async revoke(identity, deviceId) {
       if (typeof deviceId !== 'string' || !OPAQUE_ID.test(deviceId)) throw new OwnerRefused(400, 'bad_device', 'not a device id');
-      const record = readOwner(identity.owner);
-      if (!record) throw new OwnerRefused(403, 'owner_required', 'this device is not enrolled');
-      const entry = record.devices.find((d) => d.id === deviceId);
-      if (!entry) throw new OwnerRefused(404, 'unknown_device', 'this owner has no such device');
-      if (entry.revoked_at) return { id: entry.id, revoked_at: entry.revoked_at };
-      // The lookup goes first: once it is gone the key is refused, whatever happens next.
-      removeDoc(state.path('devices', `${entry.lookup}.json`));
-      entry.revoked_at = iso();
-      writeDoc(ownerPath(record.owner), record);
-      audit(state, 'revoke', { owner: identity.owner, device: identity.device, target: entry.id }, now);
-      return { id: entry.id, revoked_at: entry.revoked_at };
+      return locked(identity.owner, (record) => revokeIn(record, identity, deviceId));
     },
   };
+
+  function revokeIn(record, identity, deviceId) {
+    if (!record) throw new OwnerRefused(403, 'owner_required', 'this device is not enrolled');
+    const entry = record.devices.find((d) => d.id === deviceId);
+    if (!entry) throw new OwnerRefused(404, 'unknown_device', 'this owner has no such device');
+    if (entry.revoked_at) return { id: entry.id, revoked_at: entry.revoked_at };
+    // The lookup goes first: once it is gone the key is refused, whatever happens next.
+    removeDoc(state.path('devices', `${entry.lookup}.json`));
+    entry.revoked_at = iso();
+    writeDoc(ownerPath(record.owner), record);
+    audit(state, 'revoke', { owner: identity.owner, device: identity.device, target: entry.id }, now);
+    return { id: entry.id, revoked_at: entry.revoked_at };
+  }
 }
 
 /** Append one audit line: an allow-list of fields, short ids only. A failure to record is not fatal. */

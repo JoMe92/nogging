@@ -4,14 +4,17 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PlannerUnavailable, STATE_VERSION, openPlannerState, projectIdOf } from '../server/planner/store.js';
+import {
+  PlannerUnavailable, STATE_VERSION, createDoc, openPlannerState, projectIdOf, withFileLock, writeDoc,
+} from '../server/planner/store.js';
+import { spawnSync } from 'node:child_process';
 import { DraftRefused, TITLE_MAX, cleanTitle, createDrafts } from '../server/planner/drafts.js';
 import {
-  MAX_ACTIVE_DEVICES, MAX_OWNERS, OwnerRefused, PAIR_TTL_MS, cleanLabel, createOwners, normalizeCode,
+  MAX_ACTIVE_DEVICES, MAX_OWNERS, MAX_OWNER_DIRS, OWNER_GRACE_MS, OwnerRefused, PAIR_TTL_MS, cleanLabel, createOwners, normalizeCode,
 } from '../server/planner/owner.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
@@ -116,11 +119,11 @@ test('state of another project is refused', () => {
   assert.throws(() => openPlannerState({ stateDir: one.stateDir, root: '' }), (e) => e.code === 'planner_unavailable');
 });
 
-test('an enrolled owner sees only its own drafts; a second owner starts empty', () => {
+test('an enrolled owner sees only its own drafts; a second owner starts empty', async () => {
   const where = project();
   const { owners, drafts } = stores(where);
-  const a = owners.enrol('Laptop');
-  const b = owners.enrol('Phone');
+  const a = await owners.enrol('Laptop');
+  const b = await owners.enrol('Phone');
   assert.notEqual(a.owner, b.owner);
   assert.deepEqual(owners.identify(a.key), { owner: a.owner, device: a.device });
   const mine = drafts.create(a.owner, { title: 'Mine' });
@@ -128,9 +131,9 @@ test('an enrolled owner sees only its own drafts; a second owner starts empty', 
   assert.throws(() => drafts.get(b.owner, mine.id), (e) => e.code === 'unknown_draft');
 });
 
-test('malformed keys, codes and device ids never reach the file system', () => {
+test('malformed keys, codes and device ids never reach the file system', async () => {
   const { owners } = stores(project());
-  const { owner } = owners.enrol();
+  const { owner } = await owners.enrol();
   for (const key of ['', 'x', '../../secret', 'a'.repeat(44), null, {}, `${'a'.repeat(42)}/`]) {
     assert.equal(owners.identify(key), null, String(key));
   }
@@ -139,13 +142,13 @@ test('malformed keys, codes and device ids never reach the file system', () => {
   }
   assert.equal(normalizeCode('abcde-fghjk'), 'ABCDEFGHJK');
   for (const id of ['../x', 'A'.repeat(32)]) {
-    assert.throws(() => owners.revoke({ owner, device: 'x' }, id), (e) => e.code === 'bad_device');
+    await assert.rejects(() => owners.revoke({ owner, device: 'x' }, id), (e) => e.code === 'bad_device');
   }
 });
 
-test('a device lookup that is a link is refused; a key of another project matches nothing', () => {
+test('a device lookup that is a link is refused; a key of another project matches nothing', async () => {
   const { state, owners } = stores(project());
-  const a = owners.enrol();
+  const a = await owners.enrol();
   assert.equal(stores(project()).owners.identify(a.key), null);
   const [name] = readdirSync(state.path('devices'));
   rmSync(state.path('devices', name));
@@ -153,51 +156,51 @@ test('a device lookup that is a link is refused; a key of another project matche
   assert.throws(() => owners.identify(a.key), (e) => e.code === 'state_unsafe');
 });
 
-test('pairing: a single-use, short-lived code; revocation ends a key at once', () => {
+test('pairing: a single-use, short-lived code; revocation ends a key at once', async () => {
   let now = NOW;
   const { state, owners } = stores(project(), () => now);
-  const first = owners.enrol('Laptop');
+  const first = await owners.enrol('Laptop');
   const { code } = owners.createPairCode(first);
-  const second = owners.redeemPairCode(code.toLowerCase(), 'Phone');
+  const second = await owners.redeemPairCode(code.toLowerCase(), 'Phone');
   assert.equal(second.owner, first.owner);
-  assert.throws(() => owners.redeemPairCode(code, 'Again'), (e) => e instanceof OwnerRefused && e.code === 'bad_code', 'single use');
+  await assert.rejects(() => owners.redeemPairCode(code, 'Again'), (e) => e instanceof OwnerRefused && e.code === 'bad_code', 'single use');
   const late = owners.createPairCode(first).code;
   now += PAIR_TTL_MS;
-  assert.throws(() => owners.redeemPairCode(late), (e) => e.code === 'bad_code', 'expired');
-  assert.throws(() => owners.redeemPairCode(late), (e) => e.code === 'bad_code', 'an expired code is gone too');
+  await assert.rejects(() => owners.redeemPairCode(late), (e) => e.code === 'bad_code', 'expired');
+  await assert.rejects(() => owners.redeemPairCode(late), (e) => e.code === 'bad_code', 'an expired code is gone too');
   const older = owners.createPairCode(first).code;
   const newer = owners.createPairCode(first).code;
-  assert.throws(() => owners.redeemPairCode(older), (e) => e.code === 'bad_code', 'a new code supersedes the earlier one');
-  owners.redeemPairCode(newer, 'Tablet');
+  await assert.rejects(() => owners.redeemPairCode(older), (e) => e.code === 'bad_code', 'a new code supersedes the earlier one');
+  await owners.redeemPairCode(newer, 'Tablet');
   assert.equal(owners.devices(first).filter((d) => !d.revoked_at).length, 3);
-  owners.revoke(first, second.device);
+  await owners.revoke(first, second.device);
   assert.equal(owners.identify(second.key), null);
   assert.ok(owners.identify(first.key));
   // A code made by a device that is revoked before it is used does not pair.
   const orphan = owners.createPairCode(owners.identify(first.key)).code;
-  owners.revoke(first, first.device);
-  assert.throws(() => owners.redeemPairCode(orphan), (e) => e.code === 'bad_code');
+  await owners.revoke(first, first.device);
+  await assert.rejects(() => owners.redeemPairCode(orphan), (e) => e.code === 'bad_code');
   assert.equal(readdirSync(state.path('pairing')).length, 0);
 });
 
-test('limits: active devices per owner and label text', () => {
+test('limits: active devices per owner and label text', async () => {
   const { owners } = stores(project());
-  const first = owners.enrol();
-  for (let i = 1; i < MAX_ACTIVE_DEVICES; i += 1) owners.redeemPairCode(owners.createPairCode(first).code);
+  const first = await owners.enrol();
+  for (let i = 1; i < MAX_ACTIVE_DEVICES; i += 1) await owners.redeemPairCode(owners.createPairCode(first).code);
   assert.throws(() => owners.createPairCode(first), (e) => e.code === 'device_limit');
   assert.equal(cleanLabel('\u0000Phone\u2028 of mine '), 'Phone of mine');
   assert.equal(cleanLabel(''), 'Device');
   assert.equal(cleanLabel('x'.repeat(200)).length, 60);
 });
 
-test('redaction: no key, code, label or title is in the audit or the device list', () => {
+test('redaction: no key, code, label or title is in the audit or the device list', async () => {
   const { state, owners, drafts } = stores(project());
-  const first = owners.enrol('Secret laptop name');
+  const first = await owners.enrol('Secret laptop name');
   const { code } = owners.createPairCode(first);
-  const second = owners.redeemPairCode(code, 'Phone');
+  const second = await owners.redeemPairCode(code, 'Phone');
   drafts.create(first.owner, { title: 'private roadmap thoughts' });
-  owners.revoke(first, second.device);
-  assert.throws(() => owners.redeemPairCode('ZZZZZ-ZZZZZ'));
+  await owners.revoke(first, second.device);
+  await assert.rejects(() => owners.redeemPairCode('ZZZZZ-ZZZZZ'));
   const audit = readFileSync(state.path('audit.jsonl'), 'utf8');
   const acts = audit.trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(acts.map((a) => a.act), ['enrol', 'pair-code', 'pair', 'revoke', 'pair-refused']);
@@ -235,17 +238,17 @@ test('policy: planner POSTs need an Origin and JSON; the cookie is HttpOnly, Str
   assert.match(ownerCookieHeader(7480, null), /^nogg-owner-7480=; Max-Age=0;/);
 });
 
-test('an owner cannot revoke another owner\'s device; the owner limit counts active owners only', () => {
+test('an owner cannot revoke another owner\'s device; the owner limit counts active owners only', async () => {
   const { owners } = stores(project());
-  const a = owners.enrol();
-  const b = owners.enrol();
-  assert.throws(() => owners.revoke(a, b.device), (e) => e.code === 'unknown_device' && e.status === 404);
+  const a = await owners.enrol();
+  const b = await owners.enrol();
+  await assert.rejects(() => owners.revoke(a, b.device), (e) => e.code === 'unknown_device' && e.status === 404);
   assert.ok(owners.identify(b.key));
-  for (let i = 2; i < MAX_OWNERS; i += 1) owners.enrol();
-  assert.throws(() => owners.enrol(), (e) => e.code === 'owner_limit');
+  for (let i = 2; i < MAX_OWNERS; i += 1) await owners.enrol();
+  await assert.rejects(() => owners.enrol(), (e) => e.code === 'owner_limit');
   // An owner whose last device is revoked holds no slot.
-  owners.revoke(b, b.device);
-  assert.ok(owners.enrol());
+  await owners.revoke(b, b.device);
+  assert.ok(await owners.enrol());
 });
 
 test('a linked directory on the way to a draft is refused, not followed', () => {
@@ -263,7 +266,7 @@ test('a linked directory on the way to a draft is refused, not followed', () => 
   assert.throws(() => drafts.get(OWNER, 'c'.repeat(32)), (e) => e.code === 'state_unsafe');
 });
 
-test('a create with a request id is made once; a repeat returns the same draft', () => {
+test('a create with a request id is made once; a repeat returns the same draft', async () => {
   const { drafts } = stores(project());
   const id = '0f0e0d0c-0b0a-4908-8706-050403020100';
   const first = drafts.create(OWNER, { title: 'Once', requestId: id });
@@ -587,12 +590,81 @@ test('the planner contract: the examples and the real answers conform to the sch
   }
   // What the stores give the routes is held to the same contract.
   const { owners, drafts } = stores(project());
-  const first = owners.enrol('Laptop');
-  owners.redeemPairCode(owners.createPairCode(first).code, 'Phone');
+  const first = await owners.enrol('Laptop');
+  await owners.redeemPairCode(owners.createPairCode(first).code, 'Phone');
   const draft = drafts.create(first.owner, { title: 'Contract' });
   conforms(schema.$defs.one_draft, { draft }, schema.$defs, 'draft');
   conforms(schema.$defs.draft_list, drafts.list(first.owner), schema.$defs, 'list');
   conforms(schema.$defs.devices, { devices: owners.devices(first) }, schema.$defs, 'devices');
   const { displayCode } = await import('../server/planner/owner.js');
   conforms(schema.$defs.pair_code.properties.code, displayCode(owners.createPairCode(first).code), schema.$defs, 'code');
+});
+
+// TASK-SRF-004: the bounded lock, pruning of empty owners and whole creates.
+test('a stale lock is taken over by exactly one of two contenders', async () => {
+  const { stateDir } = project();
+  const lock = join(stateDir, 'x.lock');
+  const dead = spawnSync(process.execPath, ['-e', '']).pid; // a pid that has exited
+  writeDoc(lock, { pid: dead, at: new Date(NOW).toISOString() });
+  let inside = 0;
+  let most = 0;
+  const run = () => withFileLock(lock, async () => {
+    inside += 1;
+    most = Math.max(most, inside);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    inside -= 1;
+    return true;
+  });
+  assert.deepEqual(await Promise.all([run(), run()]), [true, true]);
+  assert.equal(most, 1, 'never two holders at once');
+  assert.ok(!existsSync(lock) && !existsSync(`${lock}.taking`), 'nothing left behind');
+});
+
+test('a takeover claimed by another process is waited for, and the wait is bounded', async () => {
+  const { stateDir } = project();
+  const lock = join(stateDir, 'y.lock');
+  writeDoc(lock, { pid: spawnSync(process.execPath, ['-e', '']).pid, at: new Date(NOW).toISOString() });
+  writeDoc(`${lock}.taking`, { pid: process.pid, at: new Date().toISOString() });
+  const started = Date.now();
+  await assert.rejects(withFileLock(lock, () => true, { waitMs: 60 }), (e) => e instanceof PlannerUnavailable && e.code === 'busy');
+  assert.ok(Date.now() - started < 1000);
+  assert.ok(existsSync(lock), 'the lock is not removed without the claim');
+});
+
+test('a failed create leaves no file under its name', () => {
+  const { stateDir } = project();
+  const path = join(stateDir, 'doc.json');
+  assert.throws(() => createDoc(path, { a: 1 }, { write: () => { throw new Error('disk full'); } }), /disk full/);
+  assert.deepEqual(readdirSync(stateDir), []);
+  assert.equal(createDoc(path, { a: 1 }), true);
+  assert.equal(createDoc(path, { a: 2 }), false);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).a, 1);
+});
+
+/** Fill the owner folders up to MAX_OWNER_DIRS with owners that have no active device. */
+function fillWithEmptyOwners(state, createdAt) {
+  state.ensure('owners');
+  const names = [];
+  for (let i = 0; i < MAX_OWNER_DIRS; i += 1) {
+    const owner = `e${i.toString(16).padStart(31, '0')}`;
+    state.ensure('owners', owner);
+    writeDoc(state.path('owners', owner, 'owner.json'), {
+      owner, project: state.project, created_at: createdAt, devices: [{ id: 'd'.repeat(32), revoked_at: createdAt }],
+    });
+    names.push(owner);
+  }
+  return names;
+}
+
+test('empty owners are pruned at the folder limit only after the grace period, never one with a draft', async () => {
+  let now = NOW;
+  const { state, owners, drafts } = stores(project(), () => now);
+  const names = fillWithEmptyOwners(state, new Date(NOW).toISOString());
+  drafts.create(names[0], { title: 'Kept' });
+  await assert.rejects(() => owners.enrol(), (e) => e.code === 'owner_limit', 'within the grace period');
+  now = NOW + OWNER_GRACE_MS + 1;
+  const made = await owners.enrol();
+  assert.ok(made.key);
+  const left = readdirSync(state.path('owners')).filter((n) => /^[0-9a-f]{32}$/.test(n));
+  assert.deepEqual(left.sort(), [names[0], made.owner].sort(), 'only the owner with a draft and the new one');
 });

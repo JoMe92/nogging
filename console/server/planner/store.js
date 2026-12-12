@@ -14,7 +14,7 @@
 // repositories never answers there.
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
+  closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDir } from '../secret.js';
@@ -130,25 +130,101 @@ export function writeDoc(path, doc) {
 }
 
 /**
- * Write a document that must not exist yet (a lookup file): exclusive create, never a link.
+ * Write a document that must not exist yet (a lookup file, a lock): the whole text goes to a
+ * random temporary name first and is then hard-linked under its name, which fails when the name
+ * is taken. A failed write therefore leaves no file under the name, never a half-written one.
  * Returns false when the name is taken.
  */
-export function createDoc(path, doc) {
+export function createDoc(path, doc, { write = writeSync } = {}) {
   const text = JSON.stringify({ v: STATE_VERSION, ...doc });
-  let fd;
+  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  // eslint-disable-next-line no-bitwise
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    // eslint-disable-next-line no-bitwise
-    fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  } catch (error) {
-    if (error.code === 'EEXIST') return false;
-    throw error;
-  }
-  try {
-    writeSync(fd, text);
+    try {
+      write(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    try {
+      linkSync(temporary, path);
+    } catch (error) {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    }
+    return true;
   } finally {
-    closeSync(fd);
+    try { unlinkSync(temporary); } catch { /* already gone */ }
   }
-  return true;
+}
+
+export const LOCK_WAIT_MS = 2_000;
+export const LOCK_STALE_MS = 30_000;
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/**
+ * Run `fn` while holding the lock file `lock` (design Decision 4). The lock is a whole document
+ * (createDoc) naming its process. A lock whose process is gone, or older than `staleMs`, is stale;
+ * its takeover is claimed in one atomic step, the exclusive create of `<lock>.taking` that only one
+ * process can make, and the claimant removes the lock only when it is still the very file judged
+ * stale.
+ * The wait is bounded by `waitMs` and yields to the event loop between tries; past it the call
+ * rejects with PlannerUnavailable code `busy`. `fn` may be async.
+ * @template T
+ * @param {string} lock
+ * @param {() => T | Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export async function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
+  const until = Date.now() + waitMs;
+  const taking = `${lock}.taking`;
+  for (;;) {
+    if (createDoc(lock, { pid: process.pid, at: new Date().toISOString() })) break;
+    let held = null;
+    let stat = null;
+    try {
+      stat = lstatSync(lock);
+      held = readDoc(lock);
+    } catch { /* gone or unreadable: judged by its age below */ }
+    if (stat) {
+      const age = Date.now() - stat.mtimeMs;
+      const stale = age > staleMs || (held && Number.isInteger(held.pid) && !processAlive(held.pid));
+      if (stale && takeOver(lock, taking, stat.ino, staleMs)) continue;
+    }
+    if (Date.now() >= until) throw new PlannerUnavailable('busy', 'the planner state is being changed elsewhere; try again');
+    await pause(5 + Math.floor(Math.random() * 15));
+  }
+  try {
+    return await fn();
+  } finally {
+    removeDoc(lock);
+  }
+}
+
+/** Remove the stale lock `ino` when this process wins the claim; true when it did. */
+function takeOver(lock, taking, ino, staleMs) {
+  if (!createDoc(taking, { pid: process.pid, at: new Date().toISOString() })) {
+    // A claimant that died halfway leaves its claim behind; an old one is cleared.
+    try { if (Date.now() - lstatSync(taking).mtimeMs > staleMs) removeDoc(taking); } catch { /* gone */ }
+    return false;
+  }
+  try {
+    return lstatSync(lock).ino === ino && removeDoc(lock);
+  } catch {
+    return false;
+  } finally {
+    removeDoc(taking);
+  }
 }
 
 /** Remove a file; true when this call removed it (of two racing removals only one wins). */
