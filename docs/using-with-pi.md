@@ -51,7 +51,7 @@ copied verbatim on every `init`/`update`:
 | `.pi/extensions/nogging-guard.ts` | The **guard extension**: Pi's project-local floor, since Pi ships no native sandbox or execution-policy mechanism of its own. See *The guard extension* below. |
 | `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`. See *The lifecycle extension* below. |
 | `.pi/extensions/nogging-context.ts` | The **context extension**: primes the session with `bd prime` and gives it the `.claude/rules/` path rules, as Claude's SessionStart hook and rules do. See *Session context* below. |
-| `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
+| `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage` and `web-fetch`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
 
 A user's own `.pi/settings.json` or other `.pi/*` content is never touched.
 
@@ -302,7 +302,8 @@ The per-runtime notes that `AGENTS.md` points here for.
   separate session is overkill, the Lead Agent does the work inline under the
   same constraints.
 - **Optional extensions.** Opt-in features such as the `glm-usage` quota footer
-  live under `.pi/nogging/`; see [Pi extensions](pi-extensions.md).
+  and the trusted-only `web_fetch` tool (`web-fetch`) live under `.pi/nogging/`;
+  see [Pi extensions](pi-extensions.md).
 - **Operator entry points.** `.pi/prompts/{plan,discovery-review,sync-now}.md`
   (same persona and steps as the Claude commands and Codex prompts). Pi reads
   `.pi/prompts/` directly from the repository — no symlink helper is needed
@@ -314,7 +315,7 @@ The per-runtime notes that `AGENTS.md` points here for.
 
 ## See also
 
-- [Pi extensions](pi-extensions.md) — the optional extensions home and the `glm-usage` quota footer.
+- [Pi extensions](pi-extensions.md) — the optional extensions home, the `glm-usage` quota footer and the `web-fetch` tool.
 - `AGENTS.md` — the canonical, tool-neutral instruction file (its *Tool notes*
   section has the Claude-vs-Codex-vs-Pi summary).
 - [Operating model](operating-model.md) — roles, the delegation model, session supervision.

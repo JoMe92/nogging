@@ -1,9 +1,10 @@
 # Pi extensions
 
-Nogging ships a small home for optional **Pi extensions** and one extension
-that uses it, `glm-usage`, which shows your Z.ai (GLM) coding-plan quota in
-Pi's footer. This page is for operators who run Pi, and for anyone who wants to
-write another extension. For the rest of the Pi setup see
+Nogging ships a small home for optional **Pi extensions** and two extensions
+that use it: `glm-usage`, which shows your Z.ai (GLM) coding-plan quota in Pi's
+footer, and `web-fetch`, which gives a trusted Pi session a bounded `web_fetch`
+tool. This page is for operators who run Pi, and for anyone who wants to write
+another extension. For the rest of the Pi setup see
 [Using Nogging with Pi](using-with-pi.md).
 
 Nothing on this page loads by default. An extension runs only after you enable
@@ -196,6 +197,82 @@ the same file; see [Usage limits](https://jome92.github.io/nogging/usage-limits/
 
 **Scope.** Only the Z.ai Global provider (`zai`) is supported. The China coding
 plan and other Pi providers are out of scope.
+
+## `web-fetch`
+
+`web-fetch` registers one tool, `web_fetch`, that reads a public web page or
+text resource and returns it as text. It is Pi's counterpart of Claude's
+`WebFetch`, with fixed limits and an address check on every hop. Nogging's
+own repository enables it in its tracked `.nogging/config.json`; in your
+repository it loads only when you list it in `pi_extensions`.
+
+**Who gets the tool.** Only a supervised session that is `trusted`, not
+read-only and not a loop. The launcher tells the extension through
+`NOGG_SESSION_AUTHORITY`, `NOGG_SESSION_READ_ONLY` and `NOGG_SESSION_ROLE`.
+Restricted authority, read-only, a loop role, or a missing or unknown authority
+registers nothing, which matches Claude's restricted `WebFetch` deny. A
+standalone Pi has no Nogging authority to check, so a personal `pi-ext install
+web-fetch` registers nothing either. The guard refuses an extension tool in a
+restricted or read-only session anyway, so the two checks back each other up.
+
+**Parameters.** `url`, an `http` or `https` URL, and an optional `max_chars`,
+the most characters of text to return (default 50 000).
+
+**What it reaches.** For each request and each redirect hop, the extension:
+
+1. Refuses any scheme other than `http` and `https`, and a URL that carries
+   user credentials.
+2. Resolves the host once, and refuses it if any answer is a loopback,
+   private (RFC 1918), link-local, carrier-grade NAT (100.64.0.0/10),
+   unique-local IPv6 (fc00::/7), multicast, unspecified, cloud-metadata (such
+   as 169.254.169.254, 100.100.100.200 or fd00:ec2::254) or reserved address.
+   An IPv6 address that embeds an IPv4 one (IPv4-mapped, NAT64, 6to4) is
+   judged by the IPv4 address. IP literals, including spellings such as
+   `http://2130706433/`, are checked without DNS.
+3. Connects only to the answers it checked: the request's DNS lookup is
+   pinned to them, so a name that resolves differently a moment later cannot
+   redirect the connection. TLS still verifies the certificate for the name.
+
+It follows at most five redirects, checking each one as above. A refused hop
+stops the call with a message naming the URL, the address and the range.
+
+**Limits.** 20 seconds for the whole call, all hops and the body included.
+At most 2 MiB of body, counted both as received and after decompression
+(gzip, deflate and br), so neither a compressed bomb nor a stream that
+decompresses to nothing gets past the cap. A longer body is cut at 2 MiB and
+the result says so, as it does when `max_chars` cuts the text. The HTML
+reduction is linear in the page size, so a hostile page cannot stall the
+session after the body is read.
+
+**Content.** `text/html` (and `application/xhtml+xml`) is reduced to
+readable text: scripts, styles, comments, `noscript`, `template` and `svg`
+content are dropped, block elements start new lines, list items get `- `,
+and entities are decoded. Other `text/*` types and JSON (`application/json`
+and `+json` types) are returned as they are. Every other type is refused, and
+so is a response without a content type. A non-2xx status is a failure that
+names the status.
+
+**No credentials.** Each request sends only `User-Agent`, `Accept` and
+`Accept-Encoding`. No cookie is stored or sent, no `Authorization` header is
+added, and each request uses its own HTTP agent, which reads no proxy
+setting from the environment, so proxy credentials are never used either.
+
+**Result.** The tool returns the final URL and content type on the first line
+(with any cut noted), a blank line, then the text. A refusal or failure is a
+failed tool result carrying the reason.
+
+**What the address check does not cover.** It knows address ranges, not your
+network. It does not know the delivery host's own public address or a
+one-to-one NAT back to it, an internal network numbered outside the private
+ranges, or a DNS64 resolver with its own prefix, which can embed a private
+IPv4 address in a global IPv6 one. If one of these applies to your host, do not
+enable `web-fetch` there. The authority check reads the launcher's
+environment, so like the guard it is a session rule, not an operating-system
+boundary.
+
+The rules live in `extensions/web-fetch/policy.ts`, which does no I/O, and
+the request loop in `fetch.ts`, which takes the resolver and transport as
+dependencies so the tests run with no network.
 
 ## The undocumented endpoint
 

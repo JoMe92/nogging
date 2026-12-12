@@ -16,6 +16,13 @@ and GitHub Releases for that history.
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
   prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
   result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
+- A trusted Pi session can read web pages: the opt-in `.pi/nogging/extensions/web-fetch/`
+  extension registers `web_fetch {url, max_chars?}` only when the session is trusted, writable
+  and not a loop. It fetches `http`/`https` only, refuses loopback, private, link-local, CGNAT,
+  unique-local, multicast, unspecified and cloud-metadata addresses on every hop (at most five
+  redirects), connects to the address it checked, stops at 20 s or 2 MiB, reduces HTML to text,
+  refuses non-text types and sends no cookie, authorization or proxy credentials. This
+  repository enables it in `pi_extensions`. (SPEC-ba9w)
 
 ## [3.10.1] - 2026-12-12
 
