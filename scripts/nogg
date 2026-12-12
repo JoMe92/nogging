@@ -4538,16 +4538,58 @@ def model_selection_entry(table, agent, tier, overrides=None):
         return {"agent": agent, "tier": tier, "model": entry["model"], "model_source": "table",
                 "table_model": None, "effort": table_effort, "effort_source": None,
                 "table_effort": table_effort}
+    if agent == "pi":
+        # The order's first row, which a launch takes when its credential is ready,
+        # with the order and every row (pi-harness-parity Decision 19); no probe.
+        rules = tier_overrides_module()
+        override = rules.pi_override_for(overrides, tier)
+        order, order_source = rules.pi_order(entry, override)
+        chosen = rules.pi_selection(entry, override, fixed=(order_source, order[0]))
+        return {"agent": agent, "tier": tier, "provider": chosen["provider"], "model": chosen["model"],
+                "model_source": chosen["model_source"],
+                "table_model": chosen["table_model"] if chosen["model_source"] == "project" else None,
+                "effort": chosen["effort"], "effort_source": chosen["effort_source"],
+                "table_effort": chosen["table_effort"], "order": order, "order_source": order_source,
+                "rows": [{"provider": provider, "model": row["model"], "effort": row["effort"],
+                          "source": row["source"]}
+                         for provider, row in rules.pi_rows(entry, override).items()]}
     applied = tier_overrides_module().apply_override(
         entry, tier_overrides_module().override_for(overrides, tier, agent))
-    found = {"agent": agent, "tier": tier, "model": applied["model"],
-             "model_source": applied["model_source"],
-             "table_model": applied["table_model"] if applied["model_source"] == "project" else None,
-             "effort": applied["effort"], "effort_source": applied["effort_source"],
-             "table_effort": applied["table_effort"]}
-    if agent == "pi":
-        found["provider"] = entry["provider"]
-    return found
+    return {"agent": agent, "tier": tier, "model": applied["model"],
+            "model_source": applied["model_source"],
+            "table_model": applied["table_model"] if applied["model_source"] == "project" else None,
+            "effort": applied["effort"], "effort_source": applied["effort_source"],
+            "table_effort": applied["table_effort"]}
+def pi_auth_checks_enabled():
+    """Whether the read-only views (`nogg models --agent pi`, `doctor`) may run
+    `pi auth check`; `PI_NOGG_AUTH_CHECK=0` turns them off. A launch's provider
+    walk always checks."""
+    return str(os.environ.get("PI_NOGG_AUTH_CHECK", "1")).strip().lower() not in ("0", "false", "no", "off")
+def pi_provider_now(entry, cache):
+    """`{provider, state, skipped}`: the provider a Pi tier launch would use now and
+    its readiness, from `pi auth check --no-refresh` (a view never refreshes a
+    sign-in); `provider` is None when none is ready. None when checks are off."""
+    if not pi_auth_checks_enabled():
+        return None
+    skipped = []
+    for provider in entry["order"]:
+        if provider not in cache:
+            cache[provider] = pi_auth_state(provider, refresh=False)
+        state = cache[provider]
+        if state == "ready" or len(entry["order"]) == 1:
+            return {"provider": provider, "state": state, "skipped": skipped}
+        skipped.append({"provider": provider, "state": state})
+    return {"provider": None, "state": None, "skipped": skipped}
+def pi_provider_now_line(now):
+    if now is None:
+        return "  now: not checked (PI_NOGG_AUTH_CHECK=0)"
+    skipped = ", ".join(f"{item['provider']}: {item['state']}" for item in now["skipped"])
+    if now["provider"] is None:
+        return f"  now: no provider is ready ({skipped}); a launch refuses"
+    line = f"  now: {now['provider']}, {now['state']}"
+    if len(now["skipped"]) == 0 and now["state"] != "ready":
+        line += " (the only provider: a launch takes it without a check)"
+    return line + (f"; skipped {skipped}" if skipped else "")
 def model_routes(agent, tier):
     """Routing entries that override `agent` at `tier` with their own `models`
     selection, for the `models` cross-reference. A missing or invalid routing file
@@ -4589,6 +4631,11 @@ def models_cmd(action, agent, tier, as_json, path=None):
     entries = [model_selection_entry(table, a, t, overrides) for t in tiers for a in agents]
     if agent and tier:
         routes = model_routes(agent, tier)
+    if agent == "pi":
+        # `--agent pi` also names the provider a launch would use now.
+        states = {}
+        for e in entries:
+            e["now"] = pi_provider_now(e, states)
     if as_json:
         if agent and tier:
             print(json.dumps({**entries[0], "routes": routes}, indent=2))
@@ -4608,9 +4655,15 @@ def models_cmd(action, agent, tier, as_json, path=None):
             effort += f" (project; table {e['table_effort']})"
         model = e["model"]
         if e["model_source"] == "project":
-            model += f" (project; table {e['table_model']})"
+            model += f" (project; table {e['table_model']})" if e["table_model"] else " (project)"
         provider = f"provider={e['provider']} " if e.get("provider") else ""
         print(f"{e['tier']:<9} {e['agent']:<12} {provider}model={model}{effort}")
+        if e["agent"] == "pi":
+            print(f"  order: {', '.join(e['order'])} ({e['order_source']})")
+            for row in e["rows"]:
+                print(f"  row {row['provider']}: model={row['model']} effort={row['effort']} ({row['source']})")
+            if "now" in e:
+                print(pi_provider_now_line(e["now"]))
     for route in (routes if agent and tier else ()):
         print(f"  route {route['role']}#{route['index']} overrides {agent} {tier}: "
               f"model={route['model'] or '(table)'} effort={route['effort'] or '(table)'} "
@@ -5013,6 +5066,70 @@ def model_selection_notes():
             if model not in listed:
                 notes.append(f"model-selection: {agent} {tier} model {model} is not listed by "
                              f"{source}; it may be retired - revise the table in a planning session")
+    return notes
+def pi_provider_uses(table, overrides):
+    """provider -> what may use it: `(tier, fallbacks)` for each tier order naming it
+    (the providers after it), `("rows", None)` for a project row outside every order,
+    and `("routing", "<role>#<n>")` for a routed Pi entry naming it."""
+    rules = tier_overrides_module()
+    uses = {}
+    for tier in MODEL_SELECTION_TIERS:
+        override = rules.pi_override_for(overrides, tier)
+        order, _ = rules.pi_order(table["agents"]["pi"][tier], override)
+        for index, provider in enumerate(order):
+            uses.setdefault(provider, []).append((tier, order[index + 1:]))
+        for provider in (override.get("rows") or {}):
+            uses.setdefault(provider, [])
+    try:
+        routing, errors = load_agent_routing()
+    except RuntimeError:
+        routing, errors = {}, ["unreadable"]
+    for role, items in ({} if errors else routing or {}).items():
+        for index, item in enumerate(items, 1):
+            if item.get("agent") != "pi":
+                continue
+            named = [selection.get("provider") for selection in (item.get("models") or {}).values()]
+            named += [record.get("provider") for record in item.get("allow") or ()]
+            for provider in dict.fromkeys(p for p in named if p):
+                uses.setdefault(provider, []).append(("routing", f"{role}#{index}"))
+    return uses
+def pi_provider_credential_notes():
+    """Doctor NOTEs, never FAILs, for every provider a Pi tier may use (the default
+    rows, the project order and rows, routed Pi entries) whose `pi auth check
+    --no-refresh` is not `ready`, naming the provider, its state, the tiers that fall
+    back meanwhile and the fix (pi-harness-parity Decision 19). Only Pi's state word
+    is read; nothing else it prints is shown. Quiet without `pi` on PATH, with
+    `PI_NOGG_AUTH_CHECK=0`, and when the table or the overrides are unusable
+    (model_selection_notes and the order checks report those)."""
+    if not pi_auth_checks_enabled() or shutil.which("pi") is None:
+        return []
+    try:
+        table = load_model_selection()
+    except RuntimeError:
+        return []
+    overrides = CFG.get("tier_overrides", {})
+    if ("pi" not in table["agents"] or tier_overrides_errors(overrides)
+            or tier_override_order_errors(table, overrides)):
+        return []
+    notes = []
+    for provider, uses in sorted(pi_provider_uses(table, overrides).items()):
+        state = pi_auth_state(provider, refresh=False)
+        if state == "ready":
+            continue
+        parts = []
+        falls = [(tier, rest) for tier, rest in uses if tier in MODEL_SELECTION_TIERS and rest]
+        alone = [tier for tier, rest in uses if tier in MODEL_SELECTION_TIERS and not rest]
+        routed = [where for tier, where in uses if tier == "routing"]
+        parts += [f"tier {tier} falls back to {', '.join(rest)} meanwhile" for tier, rest in falls]
+        if alone:
+            parts.append(f"tier{'s' if len(alone) > 1 else ''} {', '.join(alone)} "
+                         f"{'have' if len(alone) > 1 else 'has'} no other provider to fall back to")
+        if routed:
+            parts.append(f"routed Pi entr{'ies' if len(routed) > 1 else 'y'} {', '.join(routed)} name{'' if len(routed) > 1 else 's'} it")
+        if not uses:
+            parts.append("only a project row names it")
+        notes.append(f"pi provider {provider} is {state}: " + "; ".join(parts)
+                     + f"; to register it, {pi_provider_fix(provider)}")
     return notes
 def require_launch_tier(tier):
     if tier not in MODEL_SELECTION_TIERS:
@@ -6508,7 +6625,7 @@ def console_routing_data(api, records, signals):
     try:
         table = load_model_selection()
         overrides = CFG.get("tier_overrides", {})
-        if not tier_overrides_errors(overrides):
+        if not tier_overrides_errors(overrides) and not tier_override_order_errors(table, overrides):
             entries = [model_selection_entry(table, agent, tier, overrides)
                        for agent in model_selection_agents(table) for tier in MODEL_SELECTION_TIERS]
     except RuntimeError:
@@ -14827,6 +14944,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(supervised_launch_permission_notes())
     notes.extend(local_permission_audit_notes())
     notes.extend(model_selection_notes())
+    notes.extend(pi_provider_credential_notes())
     notes.extend(model_review_notes())
     notes.extend(host_state_notes())
     notes.extend(blocked_running_sessions_notes())

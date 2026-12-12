@@ -23,6 +23,8 @@ template="$repo_root/templates/model-selection.json"
 work=$(mktemp -d)
 out=$(mktemp)
 trap 'rm -f "$out"; rm -rf "$work"' EXIT
+# No view runs the real `pi auth check`; the provider cases below stub it.
+export PI_NOGG_AUTH_CHECK=0
 
 fail=0
 ok() { echo "ok   - $1"; }
@@ -156,6 +158,61 @@ cfg["tier_overrides"] = {"routine": {"pi": {"providers": ["openai", "zai"],
 json.dump(cfg, open(sys.argv[1], "w"))' "$r/.nogging/config.json"
 if models "$r" check >"$out" 2>&1; then ok "Any provider can be added by a row: models check accepts it"
 else bad "Any provider can be added by a row: refused by models check"; fi
+
+# `nogg models --agent pi` names the order, the rows and the provider a launch would use now.
+mkdir -p "$work/stub"
+cat >"$work/stub/pi" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$PI_AUTH_LOG"
+for pair in ${PI_AUTH_STATES:-}; do [[ "${pair%%=*}" == "$4" ]] && { echo "${pair#*=}"; exit 0; }; done
+echo not_ready; exit 1
+STUB
+chmod +x "$work/stub/pi"
+r="$work/pi-now"; make_root "$r"
+python3 -c 'import json, sys
+cfg = json.load(open(sys.argv[1]))
+cfg["tier_overrides"] = {"complex": {"pi": {"providers": ["anthropic", "zai"],
+                                            "rows": {"anthropic": {"model": "claude-opus-5-5", "effort": "high"}}}}}
+json.dump(cfg, open(sys.argv[1], "w"))' "$r/.nogging/config.json"
+export PI_AUTH_LOG="$work/pi-auth.log"; : >"$PI_AUTH_LOG"
+if PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=1 PI_AUTH_STATES="anthropic=not_ready zai=ready" \
+   models "$r" --agent pi --tier complex >"$out" 2>&1 \
+   && grep -qx "complex   pi           provider=anthropic model=claude-opus-5-5 (project; table claude-opus-5-5) effort=high (project; table xhigh)" "$out" \
+   && grep -qx "  order: anthropic, zai (project)" "$out" \
+   && grep -qx "  row anthropic: model=claude-opus-5-5 effort=high (project)" "$out" \
+   && grep -qx "  row openai-codex: model=gpt-6.1-sol effort=low (table)" "$out" \
+   && grep -qx "  now: zai, ready; skipped anthropic: not_ready" "$out" \
+   && ! grep -q -- "--credentials" "$PI_AUTH_LOG" && grep -c -- "--no-refresh" "$PI_AUTH_LOG" | grep -qx 2; then
+  ok "nogg models --agent pi names the order, the rows and the provider in effect"
+else bad "nogg models --agent pi names the provider in effect"; cat "$PI_AUTH_LOG"; fi
+if PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=1 PI_AUTH_STATES="anthropic=ready" \
+   models "$r" --agent pi --tier complex --json >"$out" 2>&1 && python3 -c '
+import json, sys
+e = json.load(open(sys.argv[1]))
+assert e["now"] == {"provider": "anthropic", "state": "ready", "skipped": []}, e
+assert (e["order"], e["order_source"]) == (["anthropic", "zai"], "project"), e
+' "$out"; then ok "a registered provider shows as the one in effect in the JSON lookup"
+else bad "the JSON lookup names the provider in effect"; fi
+: >"$PI_AUTH_LOG"
+if PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=1 NOGGING_ROOT="$r" "$nogg" api routing >"$out" 2>&1 && python3 -c '
+import json, sys
+cell = json.load(open(sys.argv[1]))["data"]["models"]["pi"]["complex"]
+assert (cell["provider"], cell["order"], cell["order_source"]) == ("anthropic", ["anthropic", "zai"], "project"), cell
+assert cell["rows"]["anthropic"] == {"model": "claude-opus-5-5", "effort": "high", "source": "project"}, cell
+assert cell["rows"]["zai"] == {"model": "glm-5.3", "effort": "high", "source": "table"}, cell
+' "$out" && [[ ! -s "$PI_AUTH_LOG" ]]; then ok "the models answer of nogg api carries the rows and the order and probes nothing"
+else bad "the models answer carries the rows and the order"; fi
+
+# This repository's own provider order passes `models check`.
+if NOGGING_ROOT="$repo_root" "$nogg" models check >"$out" 2>&1 && python3 -c '
+import json, sys
+pi = {t: a.get("pi") for t, a in json.load(open(sys.argv[1]))["tier_overrides"].items()}
+assert pi["complex"]["providers"] == ["anthropic", "zai"], pi
+assert pi["complex"]["rows"]["anthropic"]["effort"] == "high", pi
+assert pi["standard"]["providers"] == ["openai-codex", "zai"], pi
+assert pi.get("routine") is None, pi
+' "$repo_root/.nogging/config.json"; then ok "this repository's provider order passes models check"
+else bad "this repository's provider order"; fi
 
 # A consumer's table predating Pi stays valid; a Pi lookup names the merge.
 r="$work/pre-pi"; make_root "$r"; mutate "$r" 'del t["agents"]["pi"]'
