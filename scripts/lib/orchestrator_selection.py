@@ -1,8 +1,11 @@
 """The orchestrator's runtime selection (dual-runtime-orchestrator, design Decision 2).
 
 Pure decisions with the facts passed in: which agent and control a `start` or a `run`
-uses, and the canonical versioned state that records it with one checkpoint slot per
-selection. The only file this module touches is the state file itself.
+uses, the canonical versioned state that records it with one checkpoint slot per
+selection, whether the exact repository and configuration-layer trust a runtime needs is
+in place, and whether a start may proceed while an orchestrator may still be live. The
+only file this module touches is the state file itself; scripts/nogg collects every
+other fact (configuration texts, PATH, service and lock state) and passes it in.
 
 Nothing here logs in, trusts a folder or a hook, or writes a user-global file.
 """
@@ -11,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +30,9 @@ DEFAULT_CONTROL = {"claude": "native", "codex": "happier"}
 # selected, preflighted and refused here until its host-access profile and supervisor
 # land (TASK-DRO-003, TASK-DRO-004, TASK-DRO-005), which widen this tuple.
 LAUNCHABLE = (("claude", "native"),)
+UNIT_LIVE = ("active", "activating", "deactivating", "reloading", "refreshing")
+UNIT_DOWN = ("inactive", "failed")
+LOCK_FREE = ("free",)
 
 
 class Refused(Exception):
@@ -195,3 +202,226 @@ def write_state(path: Path, state: dict) -> None:
         pass
     finally:
         os.close(dir_fd)
+
+
+# --- exact trust ---------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Trust:
+    """What the configuration says about one runtime's trust of the repository.
+    status: trusted | untrusted | ancestor-only | missing | unknown."""
+    status: str
+    detail: str
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "trusted"
+
+
+def _ancestors(repo: str, keys) -> list[str]:
+    return sorted(key for key in keys
+                  if isinstance(key, str) and key != repo
+                  and (key == "/" or repo.startswith(key.rstrip("/") + "/")))
+
+
+def claude_trust(claude_json: str | None, repo: str, source: str = "~/.claude.json") -> Trust:
+    """The workspace-trust entry Claude Code keeps for exactly `repo`."""
+    if claude_json is None:
+        return Trust("missing", f"{source} does not exist")
+    try:
+        data = json.loads(claude_json)
+    except ValueError:
+        return Trust("unknown", f"{source} is not valid JSON")
+    projects = data.get("projects") if isinstance(data, dict) else None
+    projects = projects if isinstance(projects, dict) else {}
+    entry = projects.get(repo)
+    if isinstance(entry, dict):
+        if entry.get("hasTrustDialogAccepted") is True:
+            return Trust("trusted", f"{source} records {repo} as trusted")
+        return Trust("untrusted", f"{source} records {repo} without an accepted trust dialog")
+    parents = [key for key in _ancestors(repo, projects)
+               if isinstance(projects[key], dict) and projects[key].get("hasTrustDialogAccepted") is True]
+    if parents:
+        return Trust("ancestor-only", f"{source} trusts only the parent directory {parents[-1]}, "
+                                      f"not {repo} itself")
+    return Trust("missing", f"{source} has no entry for {repo}")
+
+
+def _parse_toml(text: str):
+    try:
+        import tomllib
+    except ImportError:            # Python < 3.11: the trust cannot be observed
+        return None, "cannot be read by this Python (tomllib needs Python 3.11 or newer)"
+    try:
+        return tomllib.loads(text), None
+    except (tomllib.TOMLDecodeError, ValueError) as exc:
+        return None, f"is not valid TOML ({exc})"
+
+
+def _snake(event: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()
+
+
+def hook_keys(hooks_path: str, hooks_json: str) -> list[str]:
+    """The trust key Codex gives each hook handler of one hooks.json:
+    `<path>:<event in snake case>:<group index>:<handler index>`."""
+    doc = json.loads(hooks_json)
+    events = doc.get("hooks") if isinstance(doc, dict) else None
+    if not isinstance(events, dict):
+        raise ValueError("has no `hooks` object")
+    keys = []
+    for event, groups in events.items():
+        if not isinstance(groups, list):
+            raise ValueError(f"has no list of groups for {event}")
+        for group_index, group in enumerate(groups):
+            handlers = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(handlers, list):
+                raise ValueError(f"has no list of hooks in {event} group {group_index}")
+            keys.extend(f"{hooks_path}:{_snake(event)}:{group_index}:{index}"
+                        for index in range(len(handlers)))
+    return keys
+
+
+def codex_trust(config_toml: str | None, repo: str, hook_files=(),
+                source: str = "~/.codex/config.toml") -> Trust:
+    """Whether Codex's user configuration trusts exactly `repo` and every hook handler
+    of the hook files Codex loads for it. `hook_files` holds `(path, text)` pairs, text
+    None for a file that does not exist. A trusted parent directory does not count, and
+    nothing that cannot be read counts as trust.
+
+    Codex stores a hash with each hook's trust and compares it itself; that hash cannot
+    be recomputed without running Codex, so a hook changed after it was trusted is not
+    caught here (TASK-DRO-008's live run is the check)."""
+    if config_toml is None:
+        return Trust("missing", f"{source} does not exist")
+    data, problem = _parse_toml(config_toml)
+    if problem:
+        return Trust("unknown", f"{source} {problem}")
+    projects = data.get("projects")
+    projects = projects if isinstance(projects, dict) else {}
+    entry = projects.get(repo)
+    if isinstance(entry, dict):
+        if entry.get("trust_level") != "trusted":
+            return Trust("untrusted", f"{source} sets trust_level {entry.get('trust_level')!r} "
+                                      f"for {repo}")
+    else:
+        parents = [key for key in _ancestors(repo, projects)
+                   if isinstance(projects[key], dict) and projects[key].get("trust_level") == "trusted"]
+        if parents:
+            return Trust("ancestor-only", f"{source} trusts only the parent directory {parents[-1]}, "
+                                          f"not {repo} itself")
+        return Trust("missing", f"{source} has no projects entry for {repo}")
+    states = (data.get("hooks") or {}).get("state") if isinstance(data.get("hooks"), dict) else None
+    states = states if isinstance(states, dict) else {}
+    untrusted = []
+    for path, text in hook_files:
+        if text is None:
+            continue
+        try:
+            keys = hook_keys(path, text)
+        except ValueError as exc:
+            return Trust("unknown", f"{path} cannot be read ({exc})")
+        for key in keys:
+            state = states.get(key)
+            if (not isinstance(state, dict) or not isinstance(state.get("trusted_hash"), str)
+                    or not state["trusted_hash"] or state.get("enabled") is False):
+                untrusted.append(key)
+    if untrusted:
+        shown = ", ".join(untrusted[:3]) + (f" and {len(untrusted) - 3} more" if len(untrusted) > 3 else "")
+        return Trust("missing", f"{source} trusts {repo} but not {len(untrusted)} of its hook "
+                                f"handler(s): {shown}")
+    return Trust("trusted", f"{source} trusts {repo} and every hook handler it loads")
+
+
+def trust_blocks(selection: Selection, trust: Trust) -> bool:
+    """Codex, natively or through Happier, starts only on verified exact trust. Claude
+    keeps its existing rule: only an exact entry without an accepted dialog refuses."""
+    if selection.agent == "codex":
+        return not trust.ok
+    return trust.status == "untrusted"
+
+
+@dataclass(frozen=True)
+class Facts:
+    """The prerequisites of one selection, observed without running any runtime."""
+    repo: str
+    on_path: dict
+    trust: Trust
+    codex_auth: bool = False
+    happier_auth: bool = False
+
+
+def prerequisite_problems(selection: Selection, facts: Facts) -> list[str]:
+    """Every unmet prerequisite of `selection`, each with the operator's remedy."""
+    problems = []
+    if not facts.on_path.get(selection.agent):
+        problems.append(f"the `{selection.agent}` CLI is not on PATH: install it and sign in yourself")
+    if selection.agent == "codex" and not facts.codex_auth:
+        problems.append("Codex is not signed in (no auth.json in its CODEX_HOME): run `codex login` yourself")
+    if selection.control == "happier":
+        if not facts.on_path.get("happier"):
+            problems.append("the `happier` CLI is not on PATH: install Happier yourself, "
+                            "or choose --control native")
+        elif not facts.happier_auth:
+            problems.append("Happier is not signed in (no access key for its active server): run "
+                            "`happier auth login` yourself, or choose --control native")
+    if trust_blocks(selection, facts.trust):
+        if selection.agent == "codex":
+            problems.append(
+                f"Codex trust for {facts.repo} is {facts.trust.status}: {facts.trust.detail}. Prepare "
+                f"it yourself before an unattended start: run `codex` in {facts.repo}, trust the folder "
+                f"and its hooks when Codex asks, exit, and retry. Nogging never trusts a folder or a "
+                f"hook for you, and Happier is not started to do it")
+        else:
+            problems.append(
+                f"{facts.repo} is not a trusted Claude workspace ({facts.trust.detail}); an interactive "
+                f"orchestrator session would hang on the trust dialog. Run `claude` once there and "
+                f"accept the prompt yourself, then retry")
+    return problems
+
+
+# --- may another orchestrator be live? -----------------------------------------
+
+@dataclass(frozen=True)
+class Liveness:
+    """unit: `systemctl --user is-active` (or `unknown`); lock: the canonical lock's
+    classified state and whether it is stale; owner: None with no singleton tmux
+    session, `unknown` for one without a record, else the agent its record names."""
+    unit: str
+    lock: str
+    lock_stale: bool
+    owner: str | None
+
+
+def live_reasons(live: Liveness, unit_name: str, session_name: str) -> list[str]:
+    reasons = []
+    if live.unit in UNIT_LIVE:
+        reasons.append(f"the service {unit_name} is {live.unit}")
+    elif live.unit not in UNIT_DOWN:
+        reasons.append(f"the state of the service {unit_name} is unknown ({live.unit})")
+    if live.lock not in LOCK_FREE and not live.lock_stale:
+        reasons.append(f"the orchestrator lock is held ({live.lock})")
+    if live.owner == "unknown":
+        reasons.append(f"the tmux session {session_name} exists without an orchestrator record "
+                       f"(unknown ownership)")
+    elif live.owner:
+        reasons.append(f"the tmux session {session_name} runs a {live.owner} orchestrator")
+    return reasons
+
+
+def start_decision(requested: Selection, current: Selection, live: Liveness,
+                   unit_name: str, session_name: str) -> str:
+    """`start` when nothing may be live, `already` for the same healthy selection, else
+    a refusal before the selection, a checkpoint or a process changes."""
+    reasons = live_reasons(live, unit_name, session_name)
+    if not reasons:
+        return "start"
+    if (requested == current and live.unit == "active"
+            and live.owner in (None, requested.agent)):
+        return "already"
+    raise Refused(
+        f"refusing to start {requested}: an orchestrator may still be live ({'; '.join(reasons)}); "
+        f"the saved selection {current} is unchanged. Stop it first with "
+        f"`scripts/nogg orchestrator stop`, check that `scripts/nogg orchestrator status` shows no "
+        f"live session and a free lock (reconcile an unknown session yourself), then run "
+        f"`scripts/nogg orchestrator start {requested.args()}` again")
