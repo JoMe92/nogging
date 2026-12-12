@@ -225,7 +225,7 @@ test('The menu moves without a drag', () => {
   }
 });
 
-test('A forbidden choice of the menu is unavailable, reachable by keyboard and says why', () => {
+test('A forbidden choice of the menu is disabled and says why', () => {
   const controls = controlsFor(order());
   const menu = moveMenu({ name: 'gamma' }, controls);
   const join = buttonLabelled(menu, 'Join step 1');
