@@ -170,8 +170,15 @@ on request when a link was refused. It never reads the Console secret or a code 
 never writes the service record or unit by hand. Every such act is recorded and shown by
 `./scripts/nogg console service status`. The dashboard rules above are unchanged.
 
-## Not in this version
+## Choosing the runtime
 
-There is no Codex or Pi orchestrator pendant in v1 — the always-on,
-phone-reachable requirement is Claude Code only. A Codex/Pi orchestrator is a
-recorded follow-up.
+The orchestrator runs on Claude (native, the default) or on Codex, natively or through Happier.
+Select and start one with `scripts/nogg orchestrator start --agent claude|codex [--control
+native|happier]`; the choice is saved in `.nogging/state/orchestrator.json` and kept across
+updates. `scripts/nogg orchestrator status` (and `--json`) shows the selection, its exact-trust
+preflight, the authority the live record actually holds (Claude: FULL-ACCESS; Codex:
+HOST-ACCESS with the command floor retained), the conversation and remote IDs, readiness, and
+whether exact resume is verified for that selection; `session list`, `doctor` and `recover` show
+the same line. Exact resume is verified for Claude/native and Codex/native; an established
+Codex/happier conversation is not resumed yet (`docs/using-with-codex.md` *Recovery*). The Codex
+entry point is `.codex/prompts/orchestrate.md`; it reads the same persona.

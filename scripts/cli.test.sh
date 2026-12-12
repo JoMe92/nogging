@@ -467,6 +467,12 @@ if command -v npm >/dev/null 2>&1; then
     check "packed no-Pi init succeeds" [ "$rc" -eq 0 ]
     check "packed no-Pi init leaves routing absent" test ! -e "$np/repo/.nogging/agent-routing.json"
     check "packed no-Pi init leaves personal config unchanged" [ "$personal_before" = "$(personal_hash)" ]
+    # TASK-DRO-006: an init without systemd stays inert, and the Claude/native orchestrator reads
+    # its status with no `happier` (and no systemd) on PATH.
+    check "packed no-systemd init writes no unit and no orchestrator state" \
+      bash -c '[ -z "$(find "$1" -name "*.service" -not -path "*/.git/*" -not -path "*/node_modules/*" | head -1)" ] && [ ! -e "$1/.nogging/state/orchestrator.json" ]' _ "$np/repo"
+    check "packed Claude/native status runs without happier on PATH" \
+      env HOME="$np/home" PATH="$np_path" bash -c '! command -v happier >/dev/null && cd "$1" && ./scripts/nogg orchestrator status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"selection\"][\"control\"] == \"native\" and d[\"selection\"][\"agent\"] == \"claude\" and d[\"schema_version\"] == 1, d"' _ "$np/repo"
     rc=0; ( cd "$np/repo" && HOME="$np/home" PATH="$np_path" node "$pkg/bin/cli.js" update --no-beads --no-systemd >"$np/update.out" 2>&1 ) || rc=$?
     check "packed no-Pi update succeeds" [ "$rc" -eq 0 ]
     check "packed no-Pi update leaves routing absent" test ! -e "$np/repo/.nogging/agent-routing.json"
@@ -881,6 +887,41 @@ PY
       [ -z "$(find "$packrepo" -name '*.nogging-new' -not -path '*/.git/*' | head -1)" ]
     check "packed update keeps the brief hooks at one each" brief_entries_installed 1
 
+    # TASK-DRO-006, "Upgrade preserves a stopped Codex selection": the package ships the Codex
+    # orchestrator payload, and update and remove keep a saved Codex/happier selection, its
+    # checkpoint and a stopped record byte for byte and start nothing.
+    for shipped in .codex/prompts/orchestrate.md .nogging/launch-profiles/orchestrator.codex.toml \
+                   .nogging/launch-prompts/orchestrator.md scripts/lib/orchestrator_status.py \
+                   schemas/orchestrator-status/v1/status.schema.json; do
+      check "packed install ships $shipped" test -f "$packrepo/$shipped"
+    done
+    python3 - "$packrepo" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "scripts/lib"))
+import orchestrator_recovery as r, orchestrator_selection as s
+sel = s.Selection("codex", "happier")
+state = s.with_selection(None, sel, "2026-12-12T10:00:00Z", "operator")
+cp = r.make_checkpoint(sel, "00000000-0000-4000-8000-0000000000e1", True, "nogg-orchestrator-x",
+                       str(root), "2026-12-12T10:00:01Z", remote_session_id="remote-e1")
+s.write_state(root / ".nogging/state/orchestrator.json", r.with_checkpoint(state, sel, cp))
+PY
+    mkdir -p "$packrepo/.nogging/state/sessions"
+    printf '%s\n' '{"name":"nogg-orchestrator-x","role":"orchestrator","agent":"codex","control":"happier","state":"stopped","exit_reason":"stopped by operator","codex_thread_id":"00000000-0000-4000-8000-0000000000e1"}' \
+      >"$packrepo/.nogging/state/sessions/nogg-orchestrator-x.json"
+    selection_hash() { ( cd "$packrepo/.nogging/state" && sha256sum orchestrator.json sessions/nogg-orchestrator-x.json ); }
+    selection_before=$(selection_hash)
+    # Nothing the update runs may start a service or a runtime: stubs on PATH record every call.
+    # Reading state (`is-enabled`, `list-sessions`, `show-user`) and Codex's own bounded trust and
+    # sandbox probes are not starts; any other call is.
+    started() { grep -vE '^(systemctl --user (is-enabled|is-active)|loginctl show-user|tmux( -[A-Za-z] [A-Za-z0-9_-]+)* (list-sessions|has-session)|codex (app-server|sandbox --help))' "$stubs/calls.log" || true; }
+    stubs="$work/dro-stubs"; mkdir -p "$stubs"; : >"$stubs/calls.log"
+    for tool in systemctl loginctl tmux claude codex happier; do
+      printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls.log"\nexit 1\n' "$tool" "$stubs" >"$stubs/$tool"
+      chmod +x "$stubs/$tool"
+    done
+
     # A "next release": same package with changed upstream content.
     pkg2="$pack/package-next"; cp -r "$pkg" "$pkg2"
     printf '\n# upstream next release\n' >> "$pkg2/.codex/rules/nogging.rules"
@@ -895,8 +936,15 @@ PY
     config_before=$(sha256sum < "$packrepo/.nogging/config.json")
     printf '\n# upstream next release\n' >> "$pkg2/scripts/lib/agent_routing.py"
     rc=0
-    upd_out=$( cd "$packrepo" && node "$pkg2/bin/cli.js" update --no-systemd 2>&1 ) || rc=$?
+    printf '\n# local customisation\n' >> "$packrepo/.codex/prompts/orchestrate.md"
+    printf '\n# upstream next release\n' >> "$pkg2/.codex/prompts/orchestrate.md"
+    upd_out=$( cd "$packrepo" && PATH="$stubs:$PATH" node "$pkg2/bin/cli.js" update --no-systemd 2>&1 ) || rc=$?
     check "packed update over a modified file exits 0" [ "$rc" -eq 0 ]
+    check "a stopped Codex selection, its checkpoint and its record survive the update" \
+      [ "$selection_before" = "$(selection_hash)" ]
+    check "the update started no service and no runtime" test -z "$(started)"
+    check "a locally modified Codex entry point is kept, upstream beside it" \
+      bash -c 'grep -qF "local customisation" "$1/.codex/prompts/orchestrate.md" && [ -f "$1/.codex/prompts/orchestrate.md.nogging-new" ]' _ "$packrepo"
     check "packed update keeps a config without agent_routing_file unchanged" \
       [ "$config_before" = "$(sha256sum < "$packrepo/.nogging/config.json")" ]
     check "packed update leaves the routing file unchanged" \
@@ -943,6 +991,9 @@ PY
     rc=0
     ( cd "$packrepo" && node "$pkg2/bin/cli.js" remove >/dev/null 2>&1 ) || rc=$?
     check "packed remove exits 0" [ "$rc" -eq 0 ]
+    check "remove keeps the selection, the checkpoint and the stopped record" \
+      [ "$selection_before" = "$(selection_hash)" ]
+    check "remove started no service and no runtime" test -z "$(started)"
     check "remove deletes the installed manifest" test ! -e "$manifest"
     check "remove keeps user hooks and skills" user_content_kept "user-first user-last"
     check "remove takes the brief hooks away" brief_entries_installed 0
