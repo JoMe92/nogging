@@ -10,7 +10,9 @@
 
 **Structure for a team of agents.**
 
-Nogging is a spec-driven, multi-agent workflow for AI coding agents such as Claude Code, Codex, Pi and Antigravity (experimental). A Planning Agent writes the approved plan in OpenSpec, a Lead Agent executes it as Beads tasks with Git evidence, and a sync mirrors that evidence back into the plan; the command and installed state are named `nogg`.
+Plan a change with a coding agent, give each task a clear owner, and review the commits and checks behind the result. Nogging connects OpenSpec, Beads and Git so you can pick up work across sessions. It supports Claude Code, Codex and Pi; Antigravity is experimental. The command and installed state are named `nogg`.
+
+For example, ask for a sample app's empty search results to show “No results found”. Agree that a search with no matches displays that message, then review the plan, assigned task and test evidence before deciding whether to accept the result.
 
 > Nogging is a **public release**. Read the [safety warning](#safety-warning)
 > and the [security and threat model](docs/security-model.md) before you enable
@@ -27,31 +29,20 @@ Nogging is a spec-driven, multi-agent workflow for AI coding agents such as Clau
 
 ## How it compares
 
-Nogging builds on OpenSpec and Beads rather than competing with them.
-
-| Alternative | What it gives you | What Nogging adds |
-| --- | --- | --- |
-| [spec-kit](https://github.com/github/spec-kit) | Spec-driven chat commands from `/speckit-specify` to `/speckit-implement` | Role and write boundaries, durable task ownership, Git evidence |
-| [OpenSpec](https://github.com/Fission-AI/OpenSpec) alone | Per-change proposal, specs, design and `tasks.md` | Tasks become claimable Beads; evidence is mirrored back |
-| [Beads](https://github.com/gastownhall/beads) alone | A Dolt-backed dependency-graph tracker for agents | The approved-spec side and the planning/execution split |
-| [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) | Specialists with their own context and tool allowlist | A plan, claims, worktrees and Codex/Pi support; Nogging ships six subagents itself |
-
-Sources and detail: [docs/comparison.md](docs/comparison.md).
+Nogging builds on OpenSpec and Beads rather than replacing them. For sourced comparisons and their review date, see [docs/comparison.md](docs/comparison.md).
 
 ## Quick Guide
 
-From nothing to a closed first Bead. Each step links to its details below.
+Try the empty-search example in a sample repository, without enabling background services. These are illustrated steps, not a pre-existing demo or test result.
 
-1. Install the toolchain and Nogging on a fresh machine, pinned to a release: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.1/scripts/bootstrap | bash` ([details](#install)).
-2. Check that the machine is ready: `./scripts/nogg doctor` ([details](#install)).
-3. Plan a change with the Planning Agent: `/plan` in Claude Code ([details](#plan-a-change)).
-4. Find the work the plan created: `bd ready` ([details](#launch-a-lead)).
-5. Launch a Lead Agent on one Bead: `./scripts/nogg session launch --role lead --bead <id>` ([details](#launch-a-lead)).
-6. Watch it work: `./scripts/nogg session list`, then `./scripts/nogg session log <name> --follow` ([details](#watch-and-steer-sessions)).
-7. Review the pull request, then mirror the evidence back: `./scripts/nogg sync --now` ([details](#close-out)).
-8. Triage what the Lead discovered: `/discovery-review` ([details](#close-out)).
-
-![From zero to a running repo: install the required and optional components, install Nogging into the repository with an exact pinned tag, verify the machine with nogg doctor, optionally enable background sync, then work the plan / materialize / execute / mirror loop](docs/brand/nogging-quick-start.png)
+1. Install on a fresh machine: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.10.1/scripts/bootstrap | bash` ([details](#install)); choose no background services. Alternatively use the pinned `init --no-systemd` below.
+2. Run `./scripts/nogg doctor`; resolve missing prerequisites before proceeding ([details](#install)). Ensure the repository has a reachable `origin` with a `develop` branch before planning.
+3. In Claude Code run `/plan`, request the empty-search message and criterion above, and review and approve the plan ([details](#plan-a-change)).
+4. Run `bd ready` and `bd show <id>`; choose the task implementing and testing that criterion ([details](#launch-a-lead)).
+5. Launch `./scripts/nogg session launch --role lead --bead <id>`, then start it with `./scripts/nogg session kickoff <name>` ([details](#launch-a-lead)).
+6. Watch with `./scripts/nogg session list` and `./scripts/nogg session log <name> --follow`. If the check fails, ask the Lead to investigate; do not accept a failing result ([details](#watch-and-steer-sessions)).
+7. Review the commits and passing check evidence. Restricted Leads hand off committed work without pushing; a trusted Lead can open a PR. Decide whether to accept the result, then run `./scripts/nogg sync --now` ([details](#close-out)).
+8. Triage discoveries with `/discovery-review` ([details](#close-out)).
 
 ## Install
 
@@ -105,7 +96,9 @@ The full reference is in [docs/installation.md](docs/installation.md).
 
 ### Plan a change
 
-In Claude Code, run `/plan`. Without it, start the supervised planner, which
+For the sample app, ask the planner to show “No results found” when a search has no matches, and to include a check for that behavior. Review and approve the plan before execution.
+
+Before any worktree command, use a Git repository with a reachable `origin` remote and a `develop` branch on that remote; the worktree is based on updated `origin/develop`. In Claude Code, run `/plan`. Without it, start the supervised planner, which
 gets its own worktree, stays idle until kickoff and takes the canonical planning
 lock itself:
 
@@ -136,13 +129,14 @@ cd <main checkout>
 ### Launch a Lead
 
 `bd ready` lists the unblocked Beads and `bd show <id>` shows one. Launch a
-Lead on a Bead with restricted authority:
+Lead on the chosen empty-search Bead with restricted authority:
 
 ```bash
 ./scripts/nogg session launch --role lead --bead <id>
+./scripts/nogg session kickoff <name>
 ```
 
-Full access removes that restriction. Read the
+Replace `<name>` with the launched session name. Full access removes that restriction. Read the
 [security and threat model](docs/security-model.md) first; only then add
 `--full-access` on a host and repository you trust:
 
@@ -200,12 +194,10 @@ The Lead commits in coherent steps, each with the `[<ID>]` token in the
 subject, tests with `nogg test changed|commit|bead` (the full suite is CI's job;
 [test policy](docs/testing-policy.md)), then `bd close <id>` and
 `./scripts/nogg task-done <id>`, and leaves the evidence note listing every
-commit on the Bead. You review the pull request, run `./scripts/nogg sync --now` (or rely on the
+commit on the Bead. A restricted Lead commits and hands the branch back without pushing; the operator handles delivery. A trusted Lead may push and open a pull request. Review the empty-search change and its check evidence; if the check fails, request a fix instead of accepting it. You decide whether to accept, then run `./scripts/nogg sync --now` (or rely on the
 timer, enabled with `systemctl --user enable --now nogg-sync.timer`), triage
 discoveries with `/discovery-review`, and archive the change when
 `./scripts/nogg doctor` reports it ready. Acceptance is a signed human report.
-
-![Working with it day to day: a worked example that reads OpenSpec and Beads, plans a change in a locked planning worktree, implements one Bead in a supervised session, and lets the sync timer mirror the closed work back into OpenSpec as evidence](docs/brand/nogging-daily-workflow.png)
 
 ## FAQ
 
@@ -297,10 +289,6 @@ accepted until a signed acceptance report has been committed, produced by
 running [docs/acceptance.md](docs/acceptance.md) and filled in from
 [docs/acceptance-report-template.md](docs/acceptance-report-template.md). The
 mechanical subset of that runbook runs unattended in the `checks` CI job.
-
-![Who talks to whom: Product Owner, the Planning Agent and Main Worker personas, six advisory specialists, and the sync timer, connected through OpenSpec, Beads and Git](docs/brand/nogging-communication-model.png)
-
-![What runs on top of what: four callers — the Product Owner, an agent session, the sync timer, and Git hooks — reach the single scripts/nogg CLI, which shells out to OpenSpec, Beads, Git, Dolt, tmux, herdr, and systemd and stores state in openspec/, .beads/, .git/, and .nogging/](docs/brand/nogging-tool-map.png)
 
 Go deeper in [Vision and architecture](docs/vision-and-architecture.md).
 
