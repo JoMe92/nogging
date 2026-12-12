@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import socket
 import shlex
 import struct
@@ -20,6 +21,30 @@ def _namespace_links(pid):
 def _console_unit(pid):
     """The Console unit process `pid` runs in, or None (isolated for testing)."""
     return console_service_unit(pid)
+
+
+def _parent_pid(pid):
+    """The parent of process `pid`, from /proc (isolated for testing)."""
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("PPid:"):
+            return int(line.split()[1])
+    raise ValueError(f"no PPid in /proc/{pid}/status")
+
+
+def _user_manager_pid():
+    """The systemd user manager that runs this Console process: its first ancestor outside
+    the Console unit (a child cannot leave the unit's cgroup), or None when none is found."""
+    pid = "self"
+    for _ in range(64):
+        try:
+            pid = _parent_pid(pid)
+        except (OSError, ValueError):
+            return None
+        if pid <= 0:
+            return None
+        if _console_unit(pid) is None:
+            return pid
+    return None
 
 
 def _confined_caller():
@@ -61,13 +86,19 @@ def server_namespace(config, socket_dir=None):
         caller_pid_ns, caller_mnt_ns = _namespace_links("self")
     except (OSError, ValueError):
         return {"class": "unknown", "pid": pid}
+    if server_pid_ns == caller_pid_ns and _console_unit("self") is not None:
+        # The Console service has a mount namespace of its own (ProtectSystem=strict), which
+        # a server it started shares. From inside it the host's server is the one in the user
+        # manager's mount namespace; any other is confined and ends with the unit.
+        manager = _user_manager_pid()
+        try:
+            manager_mnt_ns = _namespace_links(manager)[1] if manager is not None else None
+        except (OSError, ValueError):
+            manager_mnt_ns = None
+        if manager_mnt_ns is None:
+            return {"class": "unknown", "pid": pid}
+        return {"class": "host" if server_mnt_ns == manager_mnt_ns else "sandboxed", "pid": pid}
     same = server_pid_ns == caller_pid_ns and server_mnt_ns == caller_mnt_ns
-    if not same and server_pid_ns == caller_pid_ns:
-        # The Console service has a mount namespace of its own (ProtectSystem=strict): from
-        # inside it a server outside the unit is the host's, and one inside it is confined.
-        unit = _console_unit("self")
-        if unit is not None and _console_unit(pid) != unit:
-            return {"class": "host", "pid": pid}
     return {"class": "host" if same else "sandboxed", "pid": pid}
 
 
