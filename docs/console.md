@@ -1610,7 +1610,7 @@ message, so a reload does not lose it.
 
 On a draft's page, **Keep, export or delete** offers **Export as JSON** and **Delete permanently…**,
 which first shows the preview in words (*Deletes 4 messages, 1 attachment, the Pi session of this
-chat. Keeps 1 fork and the 2 project records it refers to (SPEC-ab12, docs/a.md:1-3) and
+chat. Keeps 1 fork and the 2 project records it refers to (SPEC-abc, docs/a.md:1-3) and
 tickets, plans and audit records made from it.*) and deletes only on a second
 press. The draft list's **Retention** panel sets the owner's `archived_days` for every paired device.
 
