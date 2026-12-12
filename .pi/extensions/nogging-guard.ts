@@ -8,8 +8,9 @@
  * the Nogging command-floor patterns, or a write/edit under `openspec/`
  * while the write boundary is closed. Under restricted authority (or a
  * supervised session without one) it also denies the Bash denies of
- * `.nogging/launch-profiles/restricted.json` and MCP tools, and in a
- * read-only session the bash, write and edit tools. These are guard rules on
+ * `.nogging/launch-profiles/restricted.json` (and other spellings of the same
+ * acts) and MCP tools, and in a read-only session every tool but read, grep,
+ * find and ls. These are guard rules on
  * Pi's tools, not an operating-system boundary. Supervised launches load this
  * extension from a launch snapshot; project discovery in standalone Pi
  * requires run approval.
@@ -114,10 +115,16 @@ const BEADS_LOCALLY =
 	"keep Beads changes local (`bd update`, `bd close` reach the local server); a trusted session or the operator syncs the remote";
 
 // The Bash denies of .nogging/launch-profiles/restricted.json, one rule per
-// entry. scripts/floor-parity.test.sh reads that file and proves the guard
-// refuses each, so the two lists cannot drift.
-const RESTRICTED_RULES: Array<{ name: string; words: string[]; flag?: RegExp; advice: string }> = [
+// entry, plus other spellings of the same acts (a push without `git push`, a
+// pull request through `nogg pr open`). scripts/floor-parity.test.sh reads
+// restricted.json and proves the guard refuses each entry, so the lists
+// cannot drift. `test` replaces the subcommand words when a rule needs more.
+type Rule = { name: string; words: string[]; flag?: RegExp; test?: (words: string[], at: number) => boolean; advice: string };
+const RESTRICTED_RULES: Rule[] = [
 	{ name: "git push", words: ["git", "push"], advice: COMMIT_LOCALLY },
+	{ name: "git push", words: ["git", "send-pack"], advice: COMMIT_LOCALLY },
+	{ name: "git push", words: ["git", "subtree", "push"], advice: COMMIT_LOCALLY },
+	{ name: "git -c alias", words: ["git"], test: (words, at) => gitCommandLineAlias(words, at), advice: "run the Git subcommand by its own name; a command-line alias or --config-env could name any command" },
 	{ name: "git remote", words: ["git", "remote"], advice: "work with the remotes as configured; if the task needs a remote change, signal blocked naming it" },
 	{ name: "git config", words: ["git", "config"], advice: "pass a one-off value with `git -c <key>=<value> <command>`; a configuration change is operator work" },
 	{ name: "bd sync", words: ["bd", "sync"], advice: BEADS_LOCALLY },
@@ -128,6 +135,7 @@ const RESTRICTED_RULES: Array<{ name: string; words: string[]; flag?: RegExp; ad
 	{ name: "dolt pull", words: ["dolt", "pull"], advice: BEADS_LOCALLY },
 	{ name: "dolt remote", words: ["dolt", "remote"], advice: BEADS_LOCALLY },
 	{ name: "gh", words: ["gh"], advice: `open no pull request; ${COMMIT_LOCALLY}` },
+	{ name: "nogg pr open", words: ["nogg", "pr", "open"], advice: `open no pull request; ${COMMIT_LOCALLY}` },
 	{ name: "chmod -R", words: ["chmod"], flag: /^(-[a-zA-Z]*R[a-zA-Z]*|--recursive)$/, advice: "change modes file by file, without -R, on files you created" },
 	{ name: "systemctl", words: ["systemctl"], advice: FLOOR_ADVICE_DEFAULT },
 	{ name: "chown", words: ["chown"], advice: FLOOR_ADVICE_DEFAULT },
@@ -139,24 +147,167 @@ const RESTRICTED_RULES: Array<{ name: string; words: string[]; flag?: RegExp; ad
 // position, because their own option values cannot be told from a program.
 const WRAPPERS = new Set(["env", "command", "builtin", "exec", "nohup", "time", "nice", "ionice", "timeout",
 	"stdbuf", "xargs", "setsid", "flock", "watch", "doas", "sudo", "eval", "then", "do", "else", "elif", "if",
-	"while", "until", "!", "sh", "bash", "zsh", "dash", "ksh", "fish"]);
-// `find ... -exec <command>`: a command position anywhere in the words.
-const EXEC_OPTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+	"while", "until", "!", "{", "coproc", "script", "unbuffer", "strace", "ltrace", "parallel", "npx", "uvx",
+	"bunx", "pnpm", "yarn", "busybox", "chrt", "taskset", "unshare", "nsenter", "systemd-run", "ssh", "chroot",
+	"valgrind", "source", ".", "sh", "bash", "zsh", "dash", "ksh", "fish"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
+// Wrappers that take the command as one string (`script -c 'git push'`, `watch 'gh pr list'`, `env -S`).
+const STRING_RUNNERS = new Set(["script", "watch", "flock", "parallel", "su", "runuser", "ssh", "env"]);
+// Programs that run what they read: a shell, `source` and `.`.
+const CODE_READERS = new Set([...SHELLS, "source", "."]);
+// Interpreters whose inline code may start a command from a string literal.
+const INTERPRETERS = /^(python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun|lua)$/;
+// `find ... -exec <command>`, `function f { ...`: a command position anywhere in the words.
+const EXEC_OPTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "{"]);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+// Git's global options that take the next word as their value.
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
+const MAX_DEPTH = 6;
 
 function program(word: string): string {
 	return word.slice(word.lastIndexOf("/") + 1);
 }
 
-/** The words of each simple command: split at `;`, `&&`, `||`, `|`, `&`, a newline, `$(`, backquotes,
- * parentheses and braces, with quotes and backslash escapes removed. Deliberately over-inclusive. */
-export function shellCommands(command: string): string[][] {
-	const text = command.replace(/\\\n/g, " ").replace(/\\(.)/g, "$1").replace(/["']/g, "");
-	return text.split(/\|\||&&|\$\(|[;&|\n()`{}]/).map((s) => s.trim().split(/\s+/).filter(Boolean)).filter((w) => w.length);
+// The text of `$( ... )` from `start` (just after the `$(`) and the index after its `)`.
+function substitution(text: string, start: number): [string, number] {
+	let depth = 1, quote = "";
+	for (let j = start; j < text.length; j++) {
+		const c = text[j];
+		if (quote) {
+			if (c === "\\" && quote === '"') j++;
+			else if (c === quote) quote = "";
+		} else if (c === "\\") j++;
+		else if (c === "'" || c === '"') quote = c;
+		else if (c === "(") depth++;
+		else if (c === ")" && --depth === 0) return [text.slice(start, j), j + 1];
+	}
+	return [text.slice(start), text.length];
 }
 
-// Where a program may start: after leading assignments, and anywhere after a
-// wrapper at a command position or an `-exec`-style option.
+// The text of a backquoted command from `start` (just after the backquote) and the index after it.
+function backquoted(text: string, start: number): [string, number] {
+	let j = start;
+	while (j < text.length && text[j] !== "`") j += text[j] === "\\" ? 2 : 1;
+	return [text.slice(start, j), j + 1];
+}
+
+// Every `$( ... )` and backquoted command inside text that is otherwise data.
+function substitutionsIn(text: string): string[] {
+	const out: string[] = [];
+	for (let i = 0; i < text.length; i++) {
+		if (text[i] === "\\") i++;
+		else if (text[i] === "$" && text[i + 1] === "(") { const [inner, next] = substitution(text, i + 2); out.push(inner); i = next - 1; }
+		else if (text[i] === "`") { const [inner, next] = backquoted(text, i + 1); out.push(inner); i = next - 1; }
+	}
+	return out;
+}
+
+type Command = { words: string[]; feeds: string[] };
+
+// Split shell text into simple commands of literal words. Quoted text stays one
+// word; `$( )`, backquotes and process substitutions are parsed as commands of
+// their own; redirections are dropped, while a here-string or heredoc body is
+// kept as what the command reads. Not a full shell parser: deliberately
+// over-inclusive where it cannot tell.
+function lexCommands(text: string, nested: (inner: string) => void): Command[] {
+	const commands: Command[] = [];
+	let cmd: Command = { words: [], feeds: [] };
+	let word = "", inWord = false, quoted = false;
+	let target: "" | "drop" | "herestring" | "heredoc" = "", strip = false;
+	const heredocs: Array<{ delim: string; quoted: boolean; strip: boolean; cmd: Command }> = [];
+	const endWord = () => {
+		if (inWord) {
+			if (target === "herestring") cmd.feeds.push(word);
+			else if (target === "heredoc") heredocs.push({ delim: word, quoted, strip, cmd });
+			else if (target !== "drop") cmd.words.push(word);
+			target = "";
+		}
+		word = ""; inWord = false; quoted = false;
+	};
+	const endCommand = () => {
+		endWord();
+		if (cmd.words.length || cmd.feeds.length) commands.push(cmd);
+		cmd = { words: [], feeds: [] };
+	};
+	let i = 0;
+	while (i < text.length) {
+		const c = text[i], rest = text.slice(i, i + 4);
+		if (c === "\\") {
+			if (text[i + 1] !== "\n") { word += text[i + 1] ?? ""; inWord = true; }
+			i += 2;
+		} else if (c === "'" || (c === "$" && text[i + 1] === "'")) {
+			const start = c === "$" ? i + 2 : i + 1;
+			const end = text.indexOf("'", start);
+			const body = text.slice(start, end < 0 ? text.length : end);
+			word += c === "$" && body.includes("\\") ? "$'...'" : body;
+			inWord = quoted = true;
+			i = end < 0 ? text.length : end + 1;
+		} else if (c === '"') {
+			let j = i + 1;
+			while (j < text.length && text[j] !== '"') {
+				if (text[j] === "\\") { word += text[j + 1] ?? ""; j += 2; }
+				else if (text[j] === "$" && text[j + 1] === "(") { const [inner, next] = substitution(text, j + 2); nested(inner); word += "$(...)"; j = next; }
+				else if (text[j] === "`") { const [inner, next] = backquoted(text, j + 1); nested(inner); word += "$(...)"; j = next; }
+				else word += text[j++];
+			}
+			inWord = quoted = true;
+			i = j + 1;
+		} else if ((c === "$" || c === "<" || c === ">") && text[i + 1] === "(") {
+			const [inner, next] = substitution(text, i + 2);
+			nested(inner);
+			if (c === "$") { word += "$(...)"; inWord = true; }
+			else cmd.feeds.push(inner);   // `source <(...)` runs what it prints
+			i = next;
+		} else if (c === "`") {
+			const [inner, next] = backquoted(text, i + 1);
+			nested(inner);
+			word += "$(...)";
+			inWord = true;
+			i = next;
+		} else if (c === "#" && !inWord) {
+			const nl = text.indexOf("\n", i);
+			i = nl < 0 ? text.length : nl;
+		} else if (/^(<<<|<<-|<<|&>>|&>|>>|>&|<&|<>|>\||>|<)/.test(rest)) {
+			const op = /^(<<<|<<-|<<|&>>|&>|>>|>&|<&|<>|>\||>|<)/.exec(rest)![1];
+			if (inWord && /^\d+$/.test(word)) { word = ""; inWord = false; }   // the descriptor number
+			endWord();
+			target = op === "<<<" ? "herestring" : op.startsWith("<<") ? "heredoc" : "drop";
+			strip = op === "<<-";
+			i += op.length;
+		} else if (/^(\|\||&&|\|&|[;&|\n()])/.test(rest)) {
+			const sep = /^(\|\||&&|\|&|[;&|\n()])/.exec(rest)![1];
+			endCommand();
+			i += sep.length;
+			if (sep === "\n" && heredocs.length) {
+				for (const h of heredocs.splice(0)) {
+					const lines: string[] = [];
+					while (i < text.length) {
+						const nl = text.indexOf("\n", i);
+						const line = text.slice(i, nl < 0 ? text.length : nl);
+						i = nl < 0 ? text.length : nl + 1;
+						if ((h.strip ? line.replace(/^\t+/, "") : line) === h.delim) break;
+						lines.push(line);
+					}
+					h.cmd.feeds.push(lines.join("\n"));
+					if (!h.quoted) substitutionsIn(lines.join("\n")).forEach(nested);
+				}
+			}
+		} else if (c === " " || c === "\t") {
+			endWord();
+			i++;
+		} else {
+			word += c;
+			inWord = true;
+			i++;
+		}
+	}
+	endCommand();
+	return commands;
+}
+
+// Where a program may start: after leading assignments, anywhere after a
+// wrapper at a command position, after `nogg run-quiet`, or after an
+// `-exec`-style option.
 function commandPositions(words: string[]): number[] {
 	let first = 0;
 	while (first < words.length && ASSIGNMENT.test(words[first])) first++;
@@ -165,14 +316,71 @@ function commandPositions(words: string[]): number[] {
 	for (let i = first; i < words.length; i++) {
 		const position = i === first || scanning;
 		if (position) out.push(i);
-		if ((position && WRAPPERS.has(program(words[i]))) || EXEC_OPTIONS.has(words[i])) scanning = true;
+		const name = program(words[i]);
+		// `command -v gh` only looks the program up.
+		const lookup = name === "command" && /^-[vV]$/.test(words[i + 1] ?? "");
+		if ((position && !lookup && (WRAPPERS.has(name) || (name === "nogg" && words[i + 1] === "run-quiet")))
+			|| EXEC_OPTIONS.has(words[i])) scanning = true;
 	}
 	return out;
 }
 
-// The words that may be the subcommand at `from`: the first non-option word,
-// and the one after it when an option without `=` may have taken it as a value.
-function subcommandCandidates(words: string[], from: number): number[] {
+/** The words of each simple command in `command`, including those of the text a
+ * shell (`-c`, a here-string, a heredoc, a pipe into it) or `eval` runs. */
+export function shellCommands(command: string, depth = 0): string[][] {
+	const out: string[][] = [];
+	if (typeof command !== "string" || depth > MAX_DEPTH) return out;
+	const nested = (inner: string) => out.push(...shellCommands(inner, depth + 1));
+	// Text whose output or words may run as code: the text itself, and each of
+	// its commands' arguments read as a command (`echo git push | bash`).
+	const code = (inner: string) => {
+		nested(inner);
+		for (const { words } of lexCommands(inner, () => undefined)) nested(words.slice(1).join(" "));
+	};
+	const commands = lexCommands(command, nested);
+	let stdinShell = false;
+	for (const { words, feeds } of commands) {
+		out.push(words);
+		let stringRunner = false;
+		for (const at of commandPositions(words)) {
+			const name = program(words[at]);
+			if (stringRunner && /\s/.test(words[at])) nested(words[at]);
+			if (STRING_RUNNERS.has(name)) stringRunner = true;
+			if (name === "eval") nested(words.slice(at + 1).join(" "));
+			if (name === "alias") for (const w of words.slice(at + 1)) nested(w.slice(w.indexOf("=") + 1));
+			// Inline interpreter code: each string literal may be a command line.
+			if (INTERPRETERS.test(name)) {
+				for (const w of words.slice(at + 1)) for (const m of w.matchAll(/(["'`])((?:\\.|(?!\1).)*)\1/g)) nested(m[2]);
+			}
+			if (!CODE_READERS.has(name)) continue;
+			feeds.forEach(code);
+			if (!SHELLS.has(name)) continue;
+			const flag = words.findIndex((w, j) => j > at && /^-[A-Za-z]*c[A-Za-z]*$/.test(w));
+			if (flag > 0 && flag + 1 < words.length) nested(words[flag + 1]);
+			else if (words.slice(at + 1).every((w) => w.startsWith("-")) || words.includes("-s")) stdinShell = true;
+		}
+	}
+	// `echo 'git push' | bash`: a shell reading its input runs any text in the command.
+	if (stdinShell) {
+		for (const { words, feeds } of commands) {
+			words.filter((w) => /\s/.test(w)).forEach(nested);
+			nested(words.slice(1).join(" "));
+			feeds.forEach(code);
+		}
+	}
+	return out;
+}
+
+// The words that may be the subcommand at `from`. For Git, its global options
+// and their values are skipped exactly. For other programs: the first
+// non-option word, and the one after it when an option without `=` may have
+// taken it as a value.
+function subcommandCandidates(words: string[], from: number, name: string): number[] {
+	if (name === "git") {
+		let i = from;
+		while (i < words.length && words[i].startsWith("-")) i += GIT_VALUE_OPTIONS.has(words[i]) ? 2 : 1;
+		return i < words.length ? [i] : [];
+	}
 	const out: number[] = [];
 	let maybeValue = false;
 	for (let i = from; i < words.length; i++) {
@@ -184,17 +392,38 @@ function subcommandCandidates(words: string[], from: number): number[] {
 	return out;
 }
 
-function ruleMatches(words: string[], at: number, rule: (typeof RESTRICTED_RULES)[number]): boolean {
-	if (program(words[at]) !== rule.words[0]) return false;
+// `git -c alias.<x>=...` or `--config-env`, before the subcommand.
+function gitCommandLineAlias(words: string[], at: number): boolean {
+	for (let i = at + 1; i < words.length && words[i].startsWith("-"); i += GIT_VALUE_OPTIONS.has(words[i]) ? 2 : 1) {
+		if (/^-calias\./i.test(words[i]) || words[i].startsWith("--config-env")) return true;
+		if (words[i] === "-c" && /^alias\./i.test(words[i + 1] ?? "")) return true;
+	}
+	return false;
+}
+
+// A word holding an expansion (`$g`, `$(echo push)`) cannot be read here, so it
+// may stand for any program or subcommand.
+function unreadable(word: string): boolean {
+	return word.includes("$");
+}
+
+function ruleMatches(words: string[], at: number, rule: Rule): boolean {
+	const name = program(words[at]);
+	if (name !== rule.words[0] && !(unreadable(words[at]) && rule.words.length > 1 && !rule.test)) return false;
+	if (rule.test) return rule.test(words, at);
 	if (rule.flag && !words.slice(at + 1).some((w) => rule.flag!.test(w))) return false;
 	const rest = (from: number, depth: number): boolean => depth === rule.words.length
-		|| subcommandCandidates(words, from).some((i) => words[i] === rule.words[depth] && rest(i + 1, depth + 1));
+		|| subcommandCandidates(words, from, depth === 1 ? name : "")
+			.some((i) => (words[i] === rule.words[depth] || unreadable(words[i])) && rest(i + 1, depth + 1));
 	return rest(at + 1, 1);
 }
 
 /** The restricted.json Bash deny a command meets at a command position, else undefined. */
 export function matchesRestricted(command: string): string | undefined {
 	if (typeof command !== "string") return undefined;
+	// Dolt's SQL procedures sync a remote too (`bd sql "call dolt_push(...)"`).
+	const sql = /\bdolt_(push|pull|clone|remote)\s*\(/i.exec(command);
+	if (sql) return { push: "dolt push", pull: "dolt pull", clone: "bd dolt clone", remote: "dolt remote" }[sql[1].toLowerCase()];
 	for (const words of shellCommands(command)) {
 		for (const at of commandPositions(words)) {
 			const rule = RESTRICTED_RULES.find((r) => ruleMatches(words, at, r));
@@ -221,9 +450,12 @@ export function shellRefusal(command: string, env: Env = process.env): string | 
 const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
 
 /** A tool this session may not call at all: bash, write and edit when read-only; MCP tools when restricted or read-only. */
+const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+
 export function toolRefusal(toolName: string, env: Env = process.env): string | undefined {
 	const readOnly = readOnlySession(env);
-	if (readOnly && ["bash", "write", "edit"].includes(toolName)) {
+	// An allowlist: a tool registered by an extension is refused too.
+	if (readOnly && !READ_ONLY_TOOLS.has(toolName)) {
 		return `Nogging read-only session refuses the ${toolName} tool; allowed instead: read, grep, find and ls, and report what you found in your reply`;
 	}
 	if ((readOnly || sessionAuthority(env) === "restricted")

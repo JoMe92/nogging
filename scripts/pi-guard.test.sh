@@ -152,16 +152,30 @@ const STANDALONE = {};
   const spellings = (cmd) => [cmd, `cd src && ${cmd}`, `true; ${cmd}`, `false || ${cmd}`, `env GIT_TRACE=1 ${cmd}`,
     `env -u HOME ${cmd}`, `FOO=bar ${cmd}`, `(${cmd})`, `echo "$(${cmd})"`, `\`${cmd}\``, `command ${cmd}`,
     `bash -c '${cmd}'`, `sh -c "cd x && ${cmd}"`, `nice -n 5 ${cmd}`, `echo ok | ${cmd}`, `${cmd} &`,
-    `if true; then ${cmd}; fi`, `find . -exec ${cmd} \\;`];
+    `if true; then ${cmd}; fi`, `find . -exec ${cmd} \\;`, `${cmd}>/dev/null`, `>/tmp/out ${cmd}`, `2>&1 ${cmd}`,
+    `</dev/null ${cmd}`, `coproc ${cmd}`, `strace -f ${cmd}`, `echo '${cmd}' | bash`, `bash <<<'${cmd}'`,
+    `./scripts/nogg run-quiet -- ${cmd}`, `bash <<EOF\n${cmd}\nEOF`, `f() { ${cmd}; }`];
   const commands = {
-    "git push": ["git push origin HEAD", "git push", "git -C ../lead push", "git -c push.default=current push", "/usr/bin/git push", "\\git push"],
+    "git push": ["git push origin HEAD", "git push", "git -C ../lead push", "git -c push.default=current push", "/usr/bin/git push", "\\git push",
+      "git --no-pager -C x push", "git send-pack origin HEAD", "git subtree push --prefix x origin main"],
+    "git -c alias": ["git -c alias.ship=push ship origin HEAD", "git -calias.p=push p", "git --config-env=alias.p=X p"],
     "git remote": ["git remote add up x", "git remote -v"],
     "git config": ["git config user.name x", "git --no-pager config --list"],
     "bd sync": ["bd sync", "bd --json sync"],
     "bd dolt push": ["bd dolt push"], "bd dolt pull": ["bd dolt pull", "bd --db x dolt pull"], "bd dolt clone": ["bd dolt clone x"],
     "dolt push": ["dolt push origin main"], "dolt pull": ["dolt pull"], "dolt remote": ["dolt remote add x y"],
     "gh": ["gh pr create --fill", "gh api repos"], "chmod -R": ["chmod -R 755 x", "chmod -fR 755 x", "chmod --recursive 755 x"],
+    "nogg pr open": ["./scripts/nogg pr open --plan x", "nogg pr open --plan x"],
   };
+  // Spellings that hide the command in text a shell, an interpreter or an alias runs.
+  for (const cmd of ["git $'push'", "git -c alias.x='!gh pr create' x", "cat <<EOF | bash\ngit push\nEOF",
+    "echo git push | sh", "source <(echo git push)", "g=git; $g push", "git $(echo push) origin", "git `echo push`",
+    "alias p='git push'; p", "env -S 'git push'", "watch 'gh pr list'", "script -c 'gh pr create' /dev/null",
+    "x=$(git push)", "echo \"$(gh pr create)\"", "unbuffer gh pr create", "npx gh pr create", "parallel ::: 'git push'",
+    "python3 -c 'import os; os.system(\"git push\")'", "bd sql \"call dolt_push('origin', 'main')\"",
+    "dolt sql -q \"CALL DOLT_PULL('origin')\""]) {
+    check(`restricted: refuses ${JSON.stringify(cmd)}`, typeof matchesRestricted(cmd) === "string");
+  }
   for (const [name, list] of Object.entries(commands)) {
     for (const base of list) {
       const missed = spellings(base).filter((cmd) => matchesRestricted(cmd) !== name);
@@ -182,7 +196,16 @@ const STANDALONE = {};
   for (const cmd of ["git commit -m 'git push later'", "grep -rn 'git push' docs", "echo gh pr create",
     "git log --grep push", "git pushx", "bd dolt status", "bd show SPEC-x", "dolt sql -q 'select 1'",
     "chmod 644 x", "chmod -r x", "git -c user.name=x commit -m msg", "git fetch origin", "ghost --help",
-    "cat docs/gh.md", "./scripts/nogg session signal done 'branch x committed, not pushed'"]) {
+    "cat docs/gh.md", "./scripts/nogg session signal done 'branch x committed, not pushed'",
+    // Git's global options are skipped exactly, so a later word is not taken for the subcommand.
+    "git --no-pager log --grep push", "git -p grep -n push", "git --no-pager diff --stat push",
+    "git --no-pager log --format=%s -- config", "git push-to-checkout",
+    // Quoted text and heredoc bodies are data, not commands.
+    'git commit -m "fix(gh): x"', "bd update X --append-notes \"progress: done (git push left to operator)\"",
+    "grep -E 'push|gh' file", "command -v gh", "timeout 300 grep -rn 'git push' docs", "rg 'gh pr' docs | head",
+    "printf '%s\\n' 'git push' > notes.txt", "echo 'gh pr create' >> x.md", "sed -n 's/git push/x/p' f",
+    "cat <<'EOF' > doc.md\nrun git push\ngh pr create later\nEOF", "awk '/gh/ {print}' f",
+    "./scripts/nogg run-quiet -- ./scripts/nogg test commit", "python3 -c 'print(1)'"]) {
     check(`restricted: allows ${JSON.stringify(cmd)}`, shellRefusal(cmd, RESTRICTED) === undefined);
   }
 
@@ -196,8 +219,9 @@ const STANDALONE = {};
   check("Standalone Pi is unchanged: the floor still applies", typeof shellRefusal("rm -rf build", STANDALONE) === "string");
   check("Standalone Pi reads as standalone", sessionAuthority(STANDALONE) === "standalone");
 
-  // Read-only blocks bash, write and edit; MCP tools are off when restricted or read-only.
+  // Read-only allows read, grep, find and ls only; MCP tools are off when restricted or read-only.
   const READ_ONLY = { ...TRUSTED, NOGG_SESSION_READ_ONLY: "1" };
+  check("read-only refuses a tool an extension registered", toolRefusal("herdr_report", READ_ONLY)?.includes("read, grep, find and ls"));
   for (const tool of ["bash", "write", "edit"]) {
     check(`read-only blocks ${tool}`, toolRefusal(tool, READ_ONLY)?.includes("read, grep, find and ls"));
     check(`a writable session keeps ${tool}`, toolRefusal(tool, RESTRICTED) === undefined);
