@@ -44,7 +44,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Persist turn IDs, model identity, cursor and pending acknowledgements. Restore after an offline gap, replay a bounded snapshot and fork from a selected turn. Support export, retention, archive, deletion and orphan cleanup without deleting formal evidence.
   Tests: small (duplicate IDs, cursor gap, stale edit and tombstone). Medium (exact resume, lost acknowledgement, fork and deletion of private attachments). Check: console/test/planner-recovery.test.js, scripts/console-planner-recovery.test.sh.
 
-- [ ] TASK-NCW-010 [complex] [security] [~810 loc] Attach selected project evidence and files to an idea.
+- [x] TASK-NCW-010 [complex] [security] [~810 loc] Attach selected project evidence and files to an idea.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Provide a project chooser for tracked source excerpts, changes, Beads and discoveries with revision labels. Ingest bounded text, Markdown, inert PDF text and validated raster images with previews, removal and visible model limitations. Isolate extraction and reject active or unsupported content.
   Tests: small (type and size validation, symlinks, prompt injection and unsupported media). Medium (upload, strip metadata, choose source range, remove and expire attachments). Check: console/test/planner-context.test.js, scripts/console-planner-context.test.sh.
 
