@@ -158,6 +158,12 @@ cfg["tier_overrides"] = {"routine": {"pi": {"providers": ["openai", "zai"],
 json.dump(cfg, open(sys.argv[1], "w"))' "$r/.nogging/config.json"
 if models "$r" check >"$out" 2>&1; then ok "Any provider can be added by a row: models check accepts it"
 else bad "Any provider can be added by a row: refused by models check"; fi
+# A row the table lacks has no table value to name: its model and effort read `(project)`.
+if models "$r" --agent pi --tier routine >"$out" 2>&1 \
+   && grep -qx "routine   pi           provider=openai model=gpt-6 (project) effort=low (project)" "$out" \
+   && ! grep -q "None" "$out"; then
+  ok "a project row for a provider without a table row shows (project), not table None"
+else bad "a project row for a provider without a table row: display"; cat "$out"; fi
 
 # `nogg models --agent pi` names the order, the rows and the provider a launch would use now.
 mkdir -p "$work/stub"
@@ -203,16 +209,54 @@ assert cell["rows"]["zai"] == {"model": "glm-5.3", "effort": "high", "source": "
 ' "$out" && [[ ! -s "$PI_AUTH_LOG" ]]; then ok "the models answer of nogg api carries the rows and the order and probes nothing"
 else bad "the models answer carries the rows and the order"; fi
 
-# This repository's own provider order passes `models check`.
+# This repository's own provider order passes `models check` (PO decision 2026-12-12, revised):
+# OpenAI through the ChatGPT sign-in (openai-codex) first for routine and standard with Terra,
+# Anthropic first for complex with Sol behind it; the openai API provider is in no order or row,
+# and Astra is in no tier.
 if NOGGING_ROOT="$repo_root" "$nogg" models check >"$out" 2>&1 && python3 -c '
 import json, sys
 pi = {t: a.get("pi") for t, a in json.load(open(sys.argv[1]))["tier_overrides"].items()}
-assert pi["complex"]["providers"] == ["anthropic", "zai"], pi
-assert pi["complex"]["rows"]["anthropic"]["effort"] == "high", pi
-assert pi["standard"]["providers"] == ["openai-codex", "zai"], pi
-assert pi.get("routine") is None, pi
+assert pi["routine"]["providers"] == ["openai-codex", "anthropic", "zai"], pi
+assert pi["standard"]["providers"] == ["openai-codex", "anthropic", "zai"], pi
+assert pi["complex"]["providers"] == ["anthropic", "openai-codex", "zai"], pi
+assert pi["routine"]["rows"] == {"openai-codex": {"model": "gpt-6.1-terra", "effort": "low"}}, pi
+assert pi["standard"]["rows"] == {"openai-codex": {"model": "gpt-6.1-terra", "effort": "medium"}}, pi
+assert pi["complex"]["rows"] == {"anthropic": {"model": "claude-opus-5-5", "effort": "high"},
+                                 "openai-codex": {"model": "gpt-6.2-sol", "effort": "low"}}, pi
+assert all("openai" not in e["providers"] and "openai" not in e["rows"] for e in pi.values()), pi
+assert "gpt-6.3-astra" not in json.dumps(pi), pi
 ' "$repo_root/.nogging/config.json"; then ok "this repository's provider order passes models check"
 else bad "this repository's provider order"; fi
+# With openai-codex and anthropic registered, routine and standard launch on openai-codex and
+# complex on anthropic; no tier has an openai row, and the anthropic and zai rows keep their values.
+if PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=1 PI_AUTH_STATES="openai-codex=ready anthropic=ready" \
+   NOGGING_ROOT="$repo_root" "$nogg" models --agent pi --json >"$out" 2>&1 && python3 -c '
+import json, sys
+entries = {e["tier"]: e for e in json.load(open(sys.argv[1]))["entries"]}
+want = {"routine": ("openai-codex", "gpt-6.1-terra", "low"),
+        "standard": ("openai-codex", "gpt-6.1-terra", "medium"),
+        "complex": ("anthropic", "claude-opus-5-5", "high")}
+for tier, (provider, model, effort) in want.items():
+    e = entries[tier]
+    assert (e["provider"], e["model"], e["effort"]) == (provider, model, effort), e
+    assert e["now"] == {"provider": provider, "state": "ready", "skipped": []}, e
+rows = {t: {r["provider"]: (r["model"], r["effort"], r["source"]) for r in e["rows"]}
+        for t, e in entries.items()}
+assert all("openai" not in r for r in rows.values()), rows
+assert rows["complex"]["openai-codex"] == ("gpt-6.2-sol", "low", "project"), rows
+assert {t: {p: v for p, v in r.items() if p in ("anthropic", "zai")} for t, r in rows.items()} == {
+    "routine": {"zai": ("glm-5.3-flash", "low", "table"), "anthropic": ("claude-sonnet-5-5", "low", "table")},
+    "standard": {"zai": ("glm-5.3-flash", "medium", "table"), "anthropic": ("claude-sonnet-5-5", "high", "table")},
+    "complex": {"zai": ("glm-5.3", "high", "table"), "anthropic": ("claude-opus-5-5", "high", "project")}}
+' "$out"; then ok "this repository launches routine and standard on openai-codex and complex on anthropic"
+else bad "this repository's Pi tiers with openai-codex and anthropic ready"; cat "$out"; fi
+# Without the Anthropic sign-in, complex falls back to Sol on openai-codex.
+if PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=1 PI_AUTH_STATES="openai-codex=ready" \
+   NOGGING_ROOT="$repo_root" "$nogg" models --agent pi --tier complex >"$out" 2>&1 \
+   && grep -qx "  row openai-codex: model=gpt-6.2-sol effort=low (project)" "$out" \
+   && grep -qx "  now: openai-codex, ready; skipped anthropic: not_ready" "$out"; then
+  ok "complex falls back to gpt-6.2-sol on openai-codex when anthropic is not ready"
+else bad "complex falls back to openai-codex"; cat "$out"; fi
 
 # A consumer's table predating Pi stays valid; a Pi lookup names the merge.
 r="$work/pre-pi"; make_root "$r"; mutate "$r" 'del t["agents"]["pi"]'
