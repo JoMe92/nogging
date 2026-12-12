@@ -19,12 +19,16 @@
 //   GET  /api/v1/planner/drafts/<id>              one draft
 //   POST /api/v1/planner/drafts/<id>/rename       {title, version}
 //   POST /api/v1/planner/drafts/<id>/archive      {archived, version}
+//   GET  /api/v1/planner/chat                     the planning chat's models, efforts and tools (TASK-NCW-008)
+//   POST /api/v1/planner/drafts/<id>/turn         {request, message, provider, model, thinking}  an NDJSON stream
+//   POST /api/v1/planner/drafts/<id>/turn/cancel  {request}      stop that turn (planner/chat-route.js)
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
 import { secretsFor } from './actions.js';
 import { OPAQUE_ID, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
+import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
 
 export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
@@ -57,18 +61,20 @@ export function plannerRoute(pathname) {
   const rest = pathname.slice(PREFIX.length);
   const fixed = {
     owner: 'owner', 'owner/enrol': 'enrol', 'owner/pair-code': 'pair-code', 'owner/pair': 'pair',
-    'owner/devices': 'devices', drafts: 'drafts',
+    'owner/devices': 'devices', drafts: 'drafts', chat: 'chat',
   };
   if (fixed[rest]) return { kind: fixed[rest] };
   let m = /^owner\/devices\/([0-9a-f]{32})\/revoke$/.exec(rest);
   if (m) return { kind: 'revoke', id: m[1] };
   m = /^drafts\/([0-9a-f]{32})(?:\/(rename|archive))?$/.exec(rest);
   if (m) return { kind: m[2] ? m[2] : 'draft', id: m[1] };
+  m = /^drafts\/([0-9a-f]{32})\/turn(\/cancel)?$/.exec(rest);
+  if (m) return { kind: m[2] ? 'cancel' : 'turn', id: m[1] };
   return null;
 }
 
-const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive']);
-const GETS = new Set(['owner', 'devices', 'drafts', 'draft']);
+const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel']);
+const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat']);
 
 function bodyOf(ctx) {
   if (!ctx.body || ctx.body.length === 0) return {};
@@ -191,6 +197,17 @@ export default {
           return ctx.sendJson(200, { draft: drafts.rename(identity.owner, id, { title: body.title, version: body.version }) });
         case 'archive':
           return ctx.sendJson(200, { draft: drafts.setArchived(identity.owner, id, { archived: body.archived, version: body.version }) });
+        case 'chat':
+          return chatCapabilities(ctx.deps).then((caps) => ctx.sendJson(200, caps),
+            () => refuse(503, 'unavailable', 'the planning chat cannot say what it offers right now'));
+        case 'turn':
+          drafts.get(identity.owner, id); // another owner's draft, or none: unknown_draft
+          return streamTurn(ctx, { owner: identity.owner, chat: id, body, refuse });
+        case 'cancel': {
+          const stopped = turnsFor(ctx.deps).cancel({ owner: identity.owner, chat: id, request: body.request });
+          return stopped ? ctx.sendJson(202, { cancelled: true })
+            : refuse(404, 'no_turn', 'no turn of yours with that request runs in this chat');
+        }
         default:
           return refuse(404, 'not_found', 'nothing is served here');
       }

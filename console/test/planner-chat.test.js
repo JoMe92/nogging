@@ -2,7 +2,8 @@
 // request checks. Medium: nogg-client's
 // `plannerTurn` and the turn manager against a fake `scripts/nogg` that speaks the turn protocol:
 // the message on stdin and never in argv, split lines, cancel, a closed stream, a child that dies,
-// the hard stop, and the grant written for the message's digest and gone afterwards.
+// the hard stop, and the grant written for the message's digest and gone afterwards; and the routes on
+// a real server (owner only, NDJSON stream, cancel, disconnect, limits).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -10,7 +11,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLANNER_VERBS, createNoggClient } from '../server/nogg-client.js';
-import { ALLOWED_FIELDS, ChatRefused, browserEvent, createChatTurns, turnFields } from '../server/planner/chat.js';
+import { ALLOWED_FIELDS, ChatRefused, MESSAGE_MAX_BYTES, browserEvent, createChatTurns, turnFields } from '../server/planner/chat.js';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import plannerRoute from '../server/routes/planner.js';
+import { openPlannerState } from '../server/planner/store.js';
+import { createOwners } from '../server/planner/owner.js';
+import { createDrafts } from '../server/planner/drafts.js';
 
 const dirs = [];
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -30,7 +37,9 @@ test('only known events and fields reach the browser', () => {
 test('a turn request is checked before anything runs', () => {
   const ok = { request: 'req-0001', message: 'hi', provider: 'zai', model: 'glm-5.3', thinking: 'high' };
   assert.deepEqual(turnFields(ok, OFFERED), ok);
-  const cases = [[{ request: 'x' }, 'bad_request'], [{ message: '' }, 'bad_request'], [{ message: 'x'.repeat(16385) }, 'too_large'],
+  assert.ok(turnFields({ ...ok, message: 'x'.repeat(MESSAGE_MAX_BYTES) }, OFFERED), 'at the byte limit');
+  const cases = [[{ request: 'x' }, 'bad_request'], [{ message: '' }, 'bad_request'], [{ message: 'x'.repeat(MESSAGE_MAX_BYTES + 1) }, 'too_large'],
+    [{ message: 'ü'.repeat(MESSAGE_MAX_BYTES / 2 + 1) }, 'too_large'],
     [{ model: 'gpt-6' }, 'model_unavailable'], [{ model: '--tools=bash' }, 'bad_request'], [{ thinking: 'ultra' }, 'bad_request']];
   for (const [change, code] of cases) {
     assert.throws(() => turnFields({ ...ok, ...change }, OFFERED), (e) => e instanceof ChatRefused && e.code === code, JSON.stringify(change));
@@ -187,4 +196,165 @@ test('an owner runs at most two turns at once', () => {
   turns.start({ owner: 'o2', chat: 'c'.repeat(32), fields, sessionHash: 'h' }, { onEvent() {}, onEnd() {} });
   assert.throws(() => turns.start({ owner: '', chat: 'd'.repeat(32), fields, sessionHash: 'h' }, { onEvent() {}, onEnd() {} }), { code: 'owner_required' });
   assert.equal(turns.running, 3);
+});
+
+// --- medium: the routes on a real server, with a fake turn runner in place of nogg ---
+
+const SECRET = Buffer.alloc(32, 9);
+const CAPS = { runtime: 'pi', available: true, reason: null, models: [{ provider: 'zai', model: 'glm-5.3', effort: 'high', state: 'ready' }],
+  efforts: ['low', 'high'], tools: ['project_list', 'project_read', 'project_search'] };
+
+function fakeNogg(caps = CAPS) {
+  const turns = [];
+  return {
+    turns,
+    plannerCapabilities: async () => caps,
+    plannerTurn({ grant, message }, { onEvent, onEnd }) {
+      const turn = { grant, message, onEvent, onEnd, cancelled: 0 };
+      turns.push(turn);
+      const handle = { cancel() { turn.cancelled += 1; onEvent({ api_version: 1, event: 'done', status: 'cancelled', text: 'part' }); onEnd(null); } };
+      handle.stop = handle.cancel;
+      return handle;
+    },
+  };
+}
+
+async function chatServer(nogg) {
+  const root = mkdtempSync(join(tmpdir(), 'nogg-planner-chat-root-'));
+  dirs.push(root);
+  const stateDir = join(root, '.nogging', 'state', 'console');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const state = openPlannerState({ stateDir, root });
+  const owners = createOwners(state);
+  const mine = owners.enrol('Laptop');
+  const theirs = owners.enrol('Other');
+  const drafts = createDrafts(state);
+  const draft = drafts.create(mine.owner, { title: 'Idea' });
+  const foreign = drafts.create(theirs.owner, { title: 'Not yours' });
+  const sessionCheck = { check: () => ({ ok: true, session: { id: 'session-1' } }) };
+  const server = createConsoleServer({
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute],
+    deps: { stateDir, root, secrets: { current: () => SECRET }, nogg, streamHeartbeatMs: 50 },
+  });
+  const { port } = await server.listen();
+  after(() => server.close());
+  const origin = `http://127.0.0.1:${port}`;
+  const cookieOf = (made) => `nogg-owner-${port}=${made.key}`;
+  const call = (method, path, { body, cookie = cookieOf(mine), signal } = {}) => fetch(`${origin}${path}`, {
+    method, signal,
+    headers: { ...(cookie ? { cookie } : {}), ...(method === 'POST' ? { origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, 'session-1') } : {}) },
+    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+  });
+  return { call, draft, foreign, theirs: cookieOf(theirs) };
+}
+
+const lines = (text) => text.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
+const TURN = { request: 'req-00000001', message: 'Compare two queues', provider: 'zai', model: 'glm-5.3', thinking: 'high' };
+const tick = () => new Promise((r) => setTimeout(r, 20));
+
+test('routes: only the owner of a draft starts its turn, and the stream is NDJSON of browser events', async () => {
+  const nogg = fakeNogg();
+  const { call, draft, foreign, theirs } = await chatServer(nogg);
+  assert.equal((await call('GET', '/api/v1/planner/chat', { cookie: null })).status, 403, 'a login alone sees no chat');
+  assert.deepEqual(await (await call('GET', '/api/v1/planner/chat')).json(), CAPS);
+  const notMine = await call('POST', `/api/v1/planner/drafts/${foreign.id}/turn`, { body: TURN });
+  assert.equal((await notMine.json()).error.code, 'unknown_draft');
+  const noCookie = await call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: TURN, cookie: null });
+  assert.equal(noCookie.status, 403);
+  const wrongModel = await call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: { ...TURN, model: 'gpt-6' } });
+  assert.equal((await wrongModel.json()).error.code, 'model_unavailable');
+  assert.equal(nogg.turns.length, 0, 'no refused request reached nogg');
+
+  const answer = call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: TURN });
+  while (!nogg.turns.length) await tick();
+  const [turn] = nogg.turns;
+  assert.equal(turn.message, TURN.message);
+  turn.onEvent({ api_version: 1, event: 'started', request: TURN.request, model: { provider: 'zai', id: 'glm-5.3' }, thinking: 'high' });
+  turn.onEvent({ api_version: 1, event: 'tool', name: 'project_read', state: 'running', args: { path: '/etc/passwd' } });
+  turn.onEvent({ api_version: 1, event: 'raw', frame: {} });
+  turn.onEvent({ api_version: 1, event: 'delta', text: '<b>Hi</b> ' });
+  turn.onEvent({ api_version: 1, event: 'done', status: 'completed', text: '<b>Hi</b>' });
+  turn.onEnd(null);
+  const response = await answer;
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /application\/x-ndjson/);
+  const events = lines(await response.text());
+  assert.deepEqual(events.map((e) => e.event), ['started', 'tool', 'delta', 'done']);
+  assert.deepEqual(events[1], { event: 'tool', name: 'project_read', state: 'running' });
+  assert.equal(events[2].text, '<b>Hi</b> ');
+  // Another owner cannot stop a turn; a finished turn is no longer there to stop.
+  assert.equal((await call('POST', `/api/v1/planner/drafts/${draft.id}/turn/cancel`, { body: { request: TURN.request }, cookie: theirs })).status, 404);
+});
+
+test('routes: cancel stops the owner\'s turn, and a closed stream cancels it too', async () => {
+  const nogg = fakeNogg();
+  const { call, draft } = await chatServer(nogg);
+  const answer = call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: TURN });
+  while (!nogg.turns.length) await tick();
+  const busy = await call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: { ...TURN, request: 'req-00000002' } });
+  assert.equal((await busy.json()).error.code, 'turn_running');
+  const stopped = await call('POST', `/api/v1/planner/drafts/${draft.id}/turn/cancel`, { body: { request: TURN.request } });
+  assert.equal(stopped.status, 202);
+  const events = lines(await (await answer).text());
+  assert.deepEqual(events.at(-1), { event: 'done', status: 'cancelled', text: 'part' });
+
+  const abort = new AbortController();
+  const gone = call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: { ...TURN, request: 'req-00000003' }, signal: abort.signal });
+  while (nogg.turns.length < 2) await tick();
+  await (await gone).body.getReader().read().catch(() => {});
+  abort.abort();
+  for (let i = 0; i < 50 && !nogg.turns[1].cancelled; i += 1) await tick();
+  assert.equal(nogg.turns[1].cancelled, 1, 'the browser went away: the turn is cancelled');
+});
+
+test('routes: an unavailable chat and an oversized body are refused before nogg runs', async () => {
+  const nogg = fakeNogg({ ...CAPS, available: false, reason: 'the planning chat is off on this host' });
+  const { call, draft } = await chatServer(nogg);
+  const off = await call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: TURN });
+  assert.deepEqual([off.status, (await off.json()).error.code], [503, 'unavailable']);
+  const big = await call('POST', `/api/v1/planner/drafts/${draft.id}/turn`, { body: { ...TURN, message: 'x'.repeat(17 * 1024) } });
+  assert.equal(big.status, 413);
+  assert.equal(nogg.turns.length, 0);
+});
+
+// --- the contract: schemas/console-api/v1/planner-chat.schema.json ---
+
+function conforms(schema, value, defs, where = '$') {
+  if (schema.$ref) return conforms(defs[schema.$ref.replace('#/$defs/', '')], value, defs, where);
+  if (schema.oneOf) {
+    const fits = schema.oneOf.filter((option) => { try { return conforms(option, value, defs, where); } catch { return false; } });
+    assert.equal(fits.length, 1, `${where} fits ${fits.length} of the oneOf options`);
+    return true;
+  }
+  if (schema.enum) assert.ok(schema.enum.includes(value), `${where}: ${JSON.stringify(value)} is not in the enum`);
+  const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
+  const types = [schema.type ?? []].flat();
+  if (types.length) assert.ok(types.includes(type) || (types.includes('number') && type === 'integer'), `${where} is ${type}`);
+  if (schema.pattern) assert.match(value, new RegExp(schema.pattern), where);
+  if (schema.maxLength && typeof value === 'string') assert.ok([...value].length <= schema.maxLength, where);
+  if (type === 'object') {
+    for (const key of schema.required ?? []) assert.ok(key in value, `${where}.${key} is required`);
+    for (const [key, item] of Object.entries(value)) {
+      if (schema.properties?.[key]) conforms(schema.properties[key], item, defs, `${where}.${key}`);
+      else assert.notEqual(schema.additionalProperties, false, `${where}.${key} is not in the contract`);
+    }
+  }
+  if (type === 'array' && schema.items) value.forEach((item, i) => conforms(schema.items, item, defs, `${where}[${i}]`));
+  return true;
+}
+
+test('the chat contract: its examples, the browser events and the event fields agree', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-chat.schema.json', import.meta.url), 'utf8'));
+  for (const name of ['capabilities', 'turn_event', 'cancelled']) {
+    const examples = schema.$defs[name].examples ?? [];
+    assert.ok(examples.length > 0, `${name} has an example`);
+    for (const value of examples) conforms(schema, value, schema.$defs, name);
+  }
+  conforms(schema, CAPS, schema.$defs, 'CAPS');
+  // Every field the Console passes on is in the contract, and nothing more.
+  for (const [type, fields] of Object.entries(ALLOWED_FIELDS)) {
+    assert.deepEqual([...fields, 'event'].sort(), Object.keys(schema.$defs[type].properties).sort(), type);
+  }
+  const shown = browserEvent({ api_version: 1, event: 'done', status: 'failed', code: 'timeout', message: 'too long', extra: 1 });
+  conforms(schema, shown, schema.$defs, 'done');
 });

@@ -1,0 +1,481 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Console planning chat",
+  "description": "The planning chat's Console routes (console-product-workspace TASK-NCW-008): GET /api/v1/planner/chat answers `capabilities`, POST /api/v1/planner/drafts/<id>/turn streams one `turn_event` per line (NDJSON; a blank line is a keepalive), POST .../turn/cancel answers `cancelled`, and a refusal before the stream is the planner contract's `error`. `nogg planner turn` prints the same events with an `api_version` field beside them; the Console passes on only the fields below. No event carries a tool's arguments or result, hidden reasoning, a path, a credential or a raw provider frame.",
+  "$defs": {
+    "model_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model",
+        "effort",
+        "state"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "effort": {
+          "enum": [
+            "off",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "not_ready",
+            "invalid",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime",
+        "available",
+        "reason",
+        "models",
+        "efforts",
+        "tools"
+      ],
+      "properties": {
+        "runtime": {
+          "enum": [
+            "pi"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model_row"
+          }
+        },
+        "efforts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 16
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "project_list",
+              "project_read",
+              "project_search"
+            ]
+          }
+        },
+        "authority": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "message_chars": {
+              "type": "integer"
+            },
+            "turn_seconds": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "runtime": "pi",
+          "available": true,
+          "reason": null,
+          "version": "1.10.0",
+          "models": [
+            {
+              "provider": "zai",
+              "model": "glm-5.3",
+              "effort": "high",
+              "state": "ready"
+            }
+          ],
+          "efforts": [
+            "off",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "tools": [
+            "project_list",
+            "project_read",
+            "project_search"
+          ],
+          "authority": "read-only: no command, write, planning lock, Bead or agent message",
+          "limits": {
+            "message_chars": 16384,
+            "turn_seconds": 600
+          }
+        },
+        {
+          "runtime": "pi",
+          "available": false,
+          "reason": "the planning chat is off on this host; set console.planner_chat to true in .nogging/config.json",
+          "version": "1.10.0",
+          "models": [],
+          "efforts": [
+            "off",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "tools": [
+            "project_list",
+            "project_read",
+            "project_search"
+          ]
+        }
+      ]
+    },
+    "started": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "request",
+        "model"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "started"
+          ]
+        },
+        "request": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "thinking": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "id"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        }
+      }
+    },
+    "delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "text"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "delta"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "name",
+        "state"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "tool"
+          ]
+        },
+        "name": {
+          "enum": [
+            "project_list",
+            "project_read",
+            "project_search"
+          ]
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed"
+          ]
+        }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "retry"
+          ]
+        },
+        "attempt": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "tokens"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "usage"
+          ]
+        },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "output": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "total": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "cost": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "context_percent": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "done": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "status"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "done"
+          ]
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "cancelled",
+            "failed",
+            "refused"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 262144
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 300
+        }
+      }
+    },
+    "turn_event": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/started"
+        },
+        {
+          "$ref": "#/$defs/delta"
+        },
+        {
+          "$ref": "#/$defs/tool"
+        },
+        {
+          "$ref": "#/$defs/retry"
+        },
+        {
+          "$ref": "#/$defs/usage"
+        },
+        {
+          "$ref": "#/$defs/done"
+        }
+      ],
+      "examples": [
+        {
+          "event": "started",
+          "request": "t0123456789abcdef01234567",
+          "model": {
+            "provider": "zai",
+            "id": "glm-5.3",
+            "name": "GLM 5.3"
+          },
+          "thinking": "high"
+        },
+        {
+          "event": "tool",
+          "name": "project_read",
+          "state": "running"
+        },
+        {
+          "event": "delta",
+          "text": "Two options fit. "
+        },
+        {
+          "event": "retry",
+          "attempt": 1,
+          "max": 3
+        },
+        {
+          "event": "usage",
+          "tokens": {
+            "input": 1200,
+            "output": 310,
+            "total": 1510
+          },
+          "cost": null,
+          "context_percent": 2
+        },
+        {
+          "event": "done",
+          "status": "completed",
+          "text": "Two options fit. …"
+        },
+        {
+          "event": "done",
+          "status": "refused",
+          "code": "unsafe_tool",
+          "message": "Pi named a tool planning does not offer"
+        }
+      ]
+    },
+    "cancelled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cancelled"
+      ],
+      "properties": {
+        "cancelled": {
+          "enum": [
+            true
+          ]
+        }
+      },
+      "examples": [
+        {
+          "cancelled": true
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/capabilities"
+    },
+    {
+      "$ref": "#/$defs/turn_event"
+    },
+    {
+      "$ref": "#/$defs/cancelled"
+    }
+  ]
+}

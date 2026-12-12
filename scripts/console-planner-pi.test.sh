@@ -301,7 +301,10 @@ import json,sys
 d=json.loads(sys.argv[1])["data"]
 assert d["available"] and d["tools"]==["project_list","project_read","project_search"], d
 assert [(m["provider"], m["model"]) for m in d["models"]][0] == ("zai", "glm-5.3"), d
-' "$caps"
+schema = json.load(open(sys.argv[2]))["$defs"]
+assert set(d) <= set(schema["capabilities"]["properties"]), set(d) - set(schema["capabilities"]["properties"])
+assert all(set(m) == set(schema["model_row"]["properties"]) for m in d["models"]), d["models"]
+' "$caps" "$root/schemas/console-api/v1/planner-chat.schema.json"
 echo "ok   - nogg planner capabilities names the models, efforts and read-only tools"
 
 # The readers extension, loaded by Node itself: tracked files at the pinned commit only.

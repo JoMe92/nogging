@@ -16,7 +16,8 @@ import { removeGrant, writeGrant } from '../grants.js';
 
 export const GRANT_ACTION = 'planner.turn';
 export const MAX_TURNS_PER_OWNER = 2;
-export const MESSAGE_MAX_CHARS = 16 * 1024;
+/** A message's UTF-8 bytes: the Console's 16 KiB request limit must hold it with its fields. */
+export const MESSAGE_MAX_BYTES = 15 * 1024;
 const CHAT_ID = /^[0-9a-f]{32}$/;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -55,7 +56,7 @@ export function turnFields(body, offered) {
   const { request, message, provider, model, thinking } = body ?? {};
   if (typeof request !== 'string' || !REQUEST_ID.test(request)) throw new ChatRefused(400, 'bad_request', 'a request id is 8 to 64 letters, digits, - or _');
   if (typeof message !== 'string' || !message.trim()) throw new ChatRefused(400, 'bad_request', 'a message is non-empty text');
-  if (message.length > MESSAGE_MAX_CHARS) throw new ChatRefused(413, 'too_large', `a message is at most ${MESSAGE_MAX_CHARS} characters`);
+  if (Buffer.byteLength(message, 'utf8') > MESSAGE_MAX_BYTES) throw new ChatRefused(413, 'too_large', `a message is at most ${MESSAGE_MAX_BYTES} bytes`);
   if (typeof provider !== 'string' || !PROVIDER_ID.test(provider) || typeof model !== 'string' || !MODEL_ID.test(model)) {
     throw new ChatRefused(400, 'bad_request', 'a model is a provider and a model id');
   }
