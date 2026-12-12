@@ -21,7 +21,7 @@ export const API_VERSION = 1;
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
 export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer']);
-export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn']);
+export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source']);
 
 /**
  * A planning turn's limits: one event line, and the hard stop of a turn whose `nogg` outlives
@@ -276,6 +276,22 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   }
 
   /**
+   * The planning chooser's source reader (TASK-NCW-010): `nogg planner source --path <p>
+   * [--start <n> --count <m>]`, a directory or numbered lines of one tracked file at HEAD. The
+   * path is passed as one argument after its flag, never through a shell.
+   * @param {{path?: string, start?: number, count?: number}} query
+   */
+  function plannerSource({ path = '', start, count } = {}) {
+    if (typeof path !== 'string' || path.length > 300 || /[\0-\x1f]/.test(path) || path.startsWith('-')) {
+      return Promise.reject(new NoggError('bad_path', 'only a plain path inside the project can be read'));
+    }
+    const args = ['--path', path];
+    if (Number.isInteger(start) && start >= 1) args.push('--start', String(start));
+    if (Number.isInteger(count) && count >= 1) args.push('--count', String(Math.min(count, 400)));
+    return run('planner', 'source', args, { anyVersion: false, inheritStdin: false, ...settings });
+  }
+
+  /**
    * One planning turn: `nogg planner turn --grant <id>` with `message` as the first line of its
    * standard input. Every event line goes to `onEvent` (each carries `api_version`); `onEnd` runs
    * once, with null after the `done` event or a NoggError. `cancel()` asks the turn to stop (Pi is
@@ -374,7 +390,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return data;
   }
 
-  return { call, ticket, stream, checkVersion, plannerCapabilities, plannerTurn };
+  return { call, ticket, stream, checkVersion, plannerCapabilities, plannerTurn, plannerSource };
 }
 
 /**

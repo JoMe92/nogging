@@ -355,3 +355,12 @@ test('attached text past the message budget is cut, and what does not fit waits 
   assert.deepEqual(states(), ['sent', 'sent', 'ready']); // b was cut to fit, c waits
   assert.match(context.take(OWNER, chat, 'request-2'), /name="c.md"/);
 });
+
+test('the source reader is one more planner verb, and a path that could be a flag never starts it', async () => {
+  const { PLANNER_VERBS, createNoggClient } = await import('../server/nogg-client.js');
+  assert.ok(PLANNER_VERBS.includes('source'));
+  const client = createNoggClient({ root: '/nonexistent-console-root' });
+  for (const path of ['--grant', '-x', 'a\nb', 'x'.repeat(301), 7]) {
+    await assert.rejects(client.plannerSource({ path }), { code: 'bad_path' }, String(path));
+  }
+});

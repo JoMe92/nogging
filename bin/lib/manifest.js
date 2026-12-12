@@ -41,6 +41,7 @@ module.exports = {
     'scripts/lib/console_api_usage.py',
     'scripts/lib/planner_pi.py',
     'scripts/lib/planner_pi_readers.ts',
+    'scripts/lib/planner_source.py',
     'scripts/lib/console_roadmap_plan.py',
     'scripts/lib/console_queue.py',
     'scripts/lib/console_decision.py',
