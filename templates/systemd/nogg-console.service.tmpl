@@ -27,6 +27,8 @@ PrivateTmp=no
 CacheDirectory=nogging
 CacheDirectoryMode=0700
 ReadWritePaths="{{WORKTREES}}" /tmp -%E/herdr
+# The Dolt server is the host's: no bd the Console runs may start one inside the unit.
+Environment=BEADS_DOLT_AUTO_START=0
 ExecStart="{{WORKDIR}}/scripts/nogg" console service run
 Restart=always
 RestartSec=5

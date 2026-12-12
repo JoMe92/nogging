@@ -554,8 +554,12 @@ directory writable, and every other repository in it as well: with the checkout 
 `~/src/nogging`, all of `~/src` is writable. Put the checkout in a directory of its own (for
 example `~/src/nogging/nogging`) to keep the others out. A parent that would cancel the
 confinement is refused: `nogg console service enable` will not render the unit when the
-checkout sits directly in `/` (which voids `ProtectSystem`) or directly in your home directory
-or a directory that holds it (which voids `ProtectHome`), and `nogg init` warns of it.
+checkout sits directly in `/` (which voids `ProtectSystem`), directly in your home directory or
+a directory that holds it (which voids `ProtectHome`), or where its parent is, holds or lies in
+`~/.config` (or `$XDG_CONFIG_HOME`, which holds your user units), `~/.local` (the `~/.local/bin`
+on the unit's `PATH`) or `~/.ssh`; `nogg init` warns of the same. The home directory is checked
+both as `HOME` says and as your passwd entry gives it, which is the one systemd's `ProtectHome=`
+and `%h` follow.
 
 Two tools the Console runs keep their state in the home directory. `gh` reads its token and
 settings from `~/.config/gh`; the Console's calls only read (with `GH_NO_UPDATE_NOTIFIER=1`), and
@@ -563,7 +567,11 @@ anything that writes there, `~/.cache/gh` or `~/.local/state/gh` (`gh auth login
 `gh config set`, an extension install, `gh api --cache`) fails inside the unit, so run it from
 your own shell. `bd` writes the Beads database through the shared Dolt server, which the host
 runs outside the unit, and the `.beads/` files in the checkout, which are writable; its telemetry
-in `~/.beads/eventsData` is read-only there and dropped, without failing the command.
+in `~/.beads/eventsData` is read-only there and dropped, without failing the command. No `bd`
+the Console runs may start a Dolt server: every `nogg ticket`, `nogg api`, `nogg roadmap` and
+evidence call sets `BEADS_DOLT_AUTO_START=0` for itself and the `nogg session launch` it runs,
+and the unit sets it too (`Environment=BEADS_DOLT_AUTO_START=0`), so a call that forgets it still
+cannot start one inside the unit.
 
 A launch from the Console uses the tmux or herdr session server that runs on the host, and
 the agent runs in that server, outside the confinement. It never starts a server itself: a

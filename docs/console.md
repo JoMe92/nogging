@@ -696,8 +696,8 @@ worktrees beside it), nogg's cache, `/tmp` and `~/.config/herdr`. It narrows mis
 boundary: the shared session server and `systemd-run --user` still reach everything you can,
 and every repository beside the checkout is writable too; see
 [Security model](security-model.md#the-console). `service enable` refuses a checkout that sits
-directly in `/` or in your home directory, where the writable parent would cancel the
-confinement. `gh` commands that write their state (`gh auth login`) belong in your own shell. A ticket action launches its sessions on the
+directly in `/` or in your home directory, or in `~/.config`, `~/.local` or `~/.ssh`, where the
+writable parent would cancel the confinement. `gh` commands that write their state (`gh auth login`) belong in your own shell. A ticket action launches its sessions on the
 tmux or herdr server already running on the host and refuses when none runs: start one from
 your own shell, for example with the Orchestration Agent, and press again. Set up herdr after
 enabling the service? Run `nogg console service enable` again, so the unit sees its directory.

@@ -37,6 +37,7 @@ test('the unit restarts the Console whenever it ends, from the canonical checkou
   assert.match(text, /^PrivateTmp=no$/m);
   assert.match(text, /^CacheDirectory=nogging\nCacheDirectoryMode=0700$/m);
   assert.match(text, /^ReadWritePaths="\/home\/op\/src" \/tmp -%E\/herdr$/m);
+  assert.match(text, /^Environment=BEADS_DOLT_AUTO_START=0$/m);
   assert.match(text, /^WorkingDirectory=\/home\/op\/src\/nogging$/m);
   assert.match(text, /^ExecStart="\/home\/op\/src\/nogging\/scripts\/nogg" console service run$/m);
   assert.match(text, /^\[Install\]\nWantedBy=default\.target$/m);
@@ -55,20 +56,34 @@ test('the unit escapes % and refuses what a unit file cannot carry', () => {
 test('the unit is refused when the writable parent would void the confinement', () => {
   // The checkout's parent is writable (worktrees are its siblings): directly in / it voids
   // ProtectSystem, directly in the home directory or a directory holding it, ProtectHome.
+  const env = { HOME: '/home/op' };
   for (const workdir of ['/repo', '/home/op/repo', '/home/repo']) {
-    assert.throws(() => renderUnit({ name: 'repo', workdir, home: '/home/op' }), ServiceRefused, workdir);
+    assert.throws(() => renderUnit({ name: 'repo', workdir, env, passwd: null }), ServiceRefused, workdir);
   }
-  assert.throws(() => renderUnit({ name: 'repo', workdir: '/home/op/repo', home: '/home/op/' }), ServiceRefused);
+  assert.throws(() => renderUnit({ name: 'repo', workdir: '/home/op/repo', env: { HOME: '/home/op/' }, passwd: null }), ServiceRefused);
   for (const workdir of ['/home/op/src/repo', '/home/opx/repo', '/srv/repo']) {
-    assert.match(renderUnit({ name: 'repo', workdir, home: '/home/op' }), /^ProtectHome=read-only$/m, workdir);
+    assert.match(renderUnit({ name: 'repo', workdir, env, passwd: null }), /^ProtectHome=read-only$/m, workdir);
   }
+  // In, or holding, the directories that hold user units, PATH binaries or keys.
+  for (const workdir of ['/home/op/.config/repo', '/home/op/.local/repo', '/home/op/.local/share/repo',
+    '/home/op/.ssh/repo', '/home/op/.config/systemd/repo']) {
+    assert.match(writableParentProblem(workdir, env, null), /would make \/home\/op\/\.(config|local|ssh) writable/, workdir);
+  }
+  assert.match(writableParentProblem('/srv/cfg/repo', { ...env, XDG_CONFIG_HOME: '/srv/cfg' }, null), /\/srv\/cfg writable/);
+  assert.match(writableParentProblem('/srv/repo', { ...env, XDG_CONFIG_HOME: '/srv/x/cfg' }, null), /\/srv\/x\/cfg writable/);
+  assert.equal(writableParentProblem('/home/op/.configs/repo', env, null), null);
+  // systemd follows the passwd entry's home, whatever HOME says.
+  assert.match(writableParentProblem('/home/pw/repo', { HOME: '/home/op' }, '/home/pw'), /home directory/);
+  assert.match(writableParentProblem('/home/pw/.config/repo', {}, '/home/pw'), /\.config writable/);
+  assert.equal(writableParentProblem('/home/pw/src/repo', { HOME: '/home/op' }, '/home/pw'), null);
+  assert.throws(() => renderUnit({ name: 'repo', workdir: '/home/pw/repo', env, passwd: '/home/pw' }), ServiceRefused);
   // A symlink is judged by what systemd resolves: the directory the unit names.
   const dir = mkdtempSync(join(tmpdir(), 'nogg-unit-'));
   try {
     mkdirSync(join(dir, 'home', 'src'), { recursive: true });
     symlinkSync(join(dir, 'home'), join(dir, 'link'));
-    assert.match(writableParentProblem(join(dir, 'link', 'repo'), join(dir, 'home')), /home directory/);
-    assert.equal(writableParentProblem(join(dir, 'link', 'src', 'repo'), join(dir, 'home')), null);
+    assert.match(writableParentProblem(join(dir, 'link', 'repo'), { HOME: join(dir, 'home') }, null), /home directory/);
+    assert.equal(writableParentProblem(join(dir, 'link', 'src', 'repo'), { HOME: join(dir, 'home') }, null), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -85,10 +100,15 @@ test('the installer renders unit values and judges the parent as the Console doe
     try { cli = installer.unitValue(value, 'checkout path'); } catch { cli = 'refused'; }
     assert.equal(cli, console, JSON.stringify(value));
   }
-  for (const [workdir, home] of [['/repo', '/home/op'], ['/home/op/repo', '/home/op'], ['/home/repo', '/home/op'],
-    ['/home/op/src/repo', '/home/op'], ['/srv/repo', undefined]]) {
-    assert.equal(installer.writableParentProblem(workdir, home), writableParentProblem(workdir, home), workdir);
+  const cases = [['/repo', { HOME: '/home/op' }], ['/home/op/repo', { HOME: '/home/op' }], ['/home/repo', { HOME: '/home/op' }],
+    ['/home/op/src/repo', { HOME: '/home/op' }], ['/srv/repo', {}], ['/home/op/.config/repo', { HOME: '/home/op' }],
+    ['/home/op/.local/share/repo', { HOME: '/home/op' }], ['/home/op/.ssh/repo', { HOME: '/home/op' }],
+    ['/srv/cfg/repo', { XDG_CONFIG_HOME: '/srv/cfg' }], ['/home/pw/repo', { HOME: '/home/op' }, '/home/pw']];
+  for (const [workdir, env, passwd = null] of cases) {
+    assert.equal(installer.writableParentProblem(workdir, env, passwd), writableParentProblem(workdir, env, passwd), workdir);
   }
+  // By default both take the passwd entry's home.
+  assert.equal(installer.writableParentProblem('/srv/repo', {}), writableParentProblem('/srv/repo', {}));
   // Every installer unit gets the same values: a newline or a quote is refused, % escaped.
   const ctx = { slug: 's', repoName: 'r' };
   assert.equal(installer.render('WorkingDirectory={{WORKDIR}}\nReadWritePaths="{{WORKTREES}}"', { ...ctx, targetRoot: '/srv/a%b/r' }),
@@ -155,7 +175,7 @@ exit 0
 
 /** A temporary checkout with stub nogg and stub systemctl, and the environment that finds them. */
 function host(caller) {
-  const made = makeRoot({});
+  const made = makeRoot({}, { nested: true });
   const stateDir = join(made.root, 'state', 'console');
   const bin = join(made.root, 'bin');
   const systemd = join(made.root, 'systemd-stub');
@@ -172,10 +192,10 @@ function host(caller) {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     STUB_SYSTEMCTL_DIR: systemd,
-    XDG_CONFIG_HOME: join(made.root, 'config'),
+    XDG_CONFIG_HOME: join(made.base, 'config'),
   };
   const unit = unitName(made.root);
-  const unitPath = join(made.root, 'config', 'systemd', 'user', unit);
+  const unitPath = join(made.base, 'config', 'systemd', 'user', unit);
   const systemctlCalls = () => (existsSync(join(systemd, 'calls.log'))
     ? readFileSync(join(systemd, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []);
   const nothingDone = () => {

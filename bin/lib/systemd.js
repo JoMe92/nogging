@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const manifest = require('./manifest');
@@ -18,9 +19,20 @@ function unitValue(text, what) {
   return text.replace(/%/g, '%%');
 }
 
+// The home directory of this user's passwd entry, which systemd's ProtectHome= and %h follow.
+function passwdHome() {
+  try {
+    return os.userInfo().homedir || null;
+  } catch {
+    return null;
+  }
+}
+
 // Why ReadWritePaths= on the checkout's parent would void the Console unit's confinement, or
-// null: as console/server/service.js writableParentProblem(), which refuses to enable it.
-function writableParentProblem(workdir, home) {
+// null: as console/server/service.js writableParentProblem(), which refuses to enable it (`/`,
+// a directory that is or holds a home directory, or one that is, holds or lies in ~/.config,
+// $XDG_CONFIG_HOME, ~/.local or ~/.ssh, for the environment's home and the passwd entry's).
+function writableParentProblem(workdir, env = {}, passwd = passwdHome()) {
   const real = (p) => {
     try {
       return fs.realpathSync(p);
@@ -28,12 +40,20 @@ function writableParentProblem(workdir, home) {
       return path.resolve(p);
     }
   };
+  const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
   const parent = real(path.dirname(path.resolve(workdir)));
   if (parent === '/') return `the checkout ${workdir} sits directly in /, so the unit would make the whole file system writable`;
-  if (home && path.isAbsolute(home)) {
-    const own = real(home);
-    if (own === parent || own.startsWith(parent.endsWith('/') ? parent : `${parent}/`)) {
+  const homes = [...new Set([env.HOME, passwd].filter((home) => home && path.isAbsolute(home)).map(real))];
+  for (const home of homes) {
+    if (within(home, parent)) {
       return `the checkout ${workdir} sits directly in ${parent}, which holds your home directory, so the unit would make your home directory writable`;
+    }
+  }
+  const sensitive = homes.flatMap((home) => ['.config', '.local', '.ssh'].map((name) => path.join(home, name)));
+  if (env.XDG_CONFIG_HOME && path.isAbsolute(env.XDG_CONFIG_HOME)) sensitive.push(env.XDG_CONFIG_HOME);
+  for (const dir of [...new Set(sensitive.map(real))]) {
+    if (within(parent, dir) || within(dir, parent)) {
+      return `the checkout ${workdir} sits in ${parent}, so the unit would make ${dir} writable`;
     }
   }
   return null;
@@ -59,7 +79,7 @@ function renderSystemd(ctx) {
   const written = [];
   for (const item of manifest.systemd) {
     const tmpl = fs.readFileSync(path.join(ctx.pkgRoot, item.from), 'utf8');
-    const problem = tmpl.includes('{{WORKTREES}}') && writableParentProblem(ctx.targetRoot, process.env.HOME);
+    const problem = tmpl.includes('{{WORKTREES}}') && writableParentProblem(ctx.targetRoot, process.env);
     if (problem) {
       ctx.warnings.push(`the Console unit cannot be confined: ${problem}; \`nogg console service enable\` refuses this checkout: move it one directory down, for example into ~/src/`);
     }
