@@ -5,7 +5,7 @@
 .planner-draft, .planner-device { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .planner-draft-title { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .planner-draft-age { color: var(--text-2); }
-.planner-search, .planner-pair, .planner-rename { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
-.planner-search .ds-field, .planner-pair .ds-field, .planner-rename .ds-field { flex: 1 1 16rem; min-width: 0; }
+.planner-search, .planner-pair, .planner-rename, .planner-retention { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
+.planner-search .ds-field, .planner-pair .ds-field, .planner-rename .ds-field, .planner-retention .ds-field { flex: 1 1 16rem; min-width: 0; }
 .planner-note { color: var(--text-2); }
 .planner-code { font-size: var(--type-4); }

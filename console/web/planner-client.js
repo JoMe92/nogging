@@ -23,6 +23,15 @@ export const REFUSAL_TEXT = Object.freeze({
   state_too_new: 'The planner state was written by a newer Console. Update this one to read it.',
   state_unsafe: 'The planner state on the host is not private, so nothing is shown. Ask the operator to check it.',
   login_required: 'Your login has ended. Log in again with a new link from `nogg console login`.',
+  request_mismatch: 'That message was already sent with other text. Reload the chat and send it again.',
+  turn_running: 'A reply is still being written. Stop it or wait for it first.',
+  turn_unknown: 'The last reply was interrupted and may have finished. Resolve it before you send again.',
+  nothing_unresolved: 'That reply needs nothing more.',
+  model_pinned: 'This chat continues with the model it started with. Fork it to use another model.',
+  chat_full: 'This chat holds the most messages it can. Fork it to continue.',
+  preview_stale: 'The chat changed since the preview. Check the new preview before deleting.',
+  deleted: 'This chat was deleted permanently.',
+  busy: 'This chat is being changed on another device. Try again in a moment.',
 });
 
 /**
@@ -85,6 +94,19 @@ export function plannerClient(fetchFn) {
     get: (id) => get(draft(id)),
     rename: (id, title, version) => post(`${draft(id)}/rename`, { title, version }),
     archive: (id, archived, version) => post(`${draft(id)}/archive`, { archived, version }),
+    // The conversation and its lifetime (TASK-NCW-009).
+    conversation: (id, { since = null, before = null } = {}) => {
+      const query = since !== null ? `?since=${Number(since)}` : before !== null ? `?before=${Number(before)}` : '';
+      return get(`${draft(id)}/conversation${query}`);
+    },
+    resolve: (id, request, revision) => post(`${draft(id)}/resolve`, { request, revision }),
+    /** `requestId` makes a retry of the same fork return the draft it made, not a second one. */
+    fork: (id, seq, revision, requestId) => post(`${draft(id)}/fork`, { seq, revision, request_id: requestId }),
+    exportHref: (id) => `${BASE}${draft(id)}/export`,
+    deletion: (id) => get(`${draft(id)}/deletion`),
+    remove: (id, confirm) => post(`${draft(id)}/delete`, { confirm }),
+    retention: () => get('/retention'),
+    setRetention: (days) => post('/retention', { archived_days: days }),
   };
 }
 
