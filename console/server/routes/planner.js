@@ -228,6 +228,7 @@ export default {
             owner: identity.owner, chat: id, body, refuse,
             ledger: conversation.turnLedger(chats, identity.owner, id, {
               now, maxBytes: MESSAGE_MAX_BYTES, attach: (request) => attachments.take(identity.owner, id, request),
+              unattach: (request) => attachments.untake(identity.owner, id, request),
             }),
           });
         case 'cancel': {
