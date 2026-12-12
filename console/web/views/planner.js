@@ -9,6 +9,8 @@ import {
   button, emptyState, errorState, field, input, loadingState, notice, pageHeading, panel, row, time,
 } from '../components.js';
 import { deviceLabel, plannerClient } from '../planner-client.js';
+import { readJson } from '../ticket-read.js';
+import { mountChat } from './planner-chat-panel.js';
 
 const PRIVATE_NOTE = 'Drafts are private to you and your paired devices. They create no ticket and take no planning lock.';
 
@@ -112,7 +114,19 @@ registerView('planner', {
       rename: async (title) => { const r = await api.rename(params.id, title, state.draft.version); note(r); if (!r.ok && r.body?.draft) state.draft = r.body.draft; paintDraft(r.ok ? r.body.draft : state.draft); },
       archive: async (draft) => { const r = await api.archive(draft.id, !draft.archived, draft.version); note(r); if (!r.ok && r.body?.draft) state.draft = r.body.draft; paintDraft(r.ok ? r.body.draft : state.draft); },
     };
-    const paintDraft = (draft) => { state.draft = draft; show(draftNodes({ draft, problem: state.problem }, draftOn)); };
+    // The chat lives in one node per draft, appended after every repaint, so a rename keeps an
+    // answer streaming and the composer's unsent text (TASK-NCW-008).
+    let chat = null;
+    const chatFor = (draft) => {
+      if (chat?.draftId !== draft.id) {
+        chat?.mounted.leave();
+        const host = el('div', { class: 'planner-chat' });
+        const readUsage = async () => (await readJson('/api/v1/usage')).body?.data ?? null;
+        chat = { draftId: draft.id, host, mounted: mountChat(host, { api, draftId: draft.id, readUsage }) };
+      }
+      return chat.host;
+    };
+    const paintDraft = (draft) => { state.draft = draft; show([...draftNodes({ draft, problem: state.problem }, draftOn), chatFor(draft)]); };
 
     const listOn = {
       search: (q) => { state.query = q; paintList(); },
@@ -152,7 +166,7 @@ registerView('planner', {
 
     container.append(pageHeading('Planner'), loadingState());
     start();
-    leaveCurrent = () => { closed = true; };
+    leaveCurrent = () => { closed = true; chat?.mounted.leave(); };
   },
   leave() {
     leaveCurrent();

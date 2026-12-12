@@ -88,6 +88,9 @@ and the Console never writes it. See [Console](console.md#releasing-a-plan).
 | `console.max_leads` | integer | `5` | The most live Lead sessions of the checkout a release lets run at once, whoever launched them, from 1 to 5. A release starts Leads only into the room left under it. Any other value (0, 6, a string, a boolean) makes `nogg ticket release` refuse with `bad_config`, and `nogg api tickets` lists it in `settings_invalid`. |
 | `console.lead_access` | string | `default` | `default` launches each released Lead with the configured default profile (normally restricted: it asks before commands and cannot push, so its Bead gets no pull request by itself); `full-access` adds `--full-access`. Any other value counts as `default`. |
 | `console.planning_access` | string | `default` | The same choice for the planner that "Hand to planner" starts. With `full-access`, whoever can write a ticket steers a session that acts without asking; see [Security model](security-model.md#console-actions). |
+| `console.planner_chat` | boolean | `false` | Turns on the Console's read-only planning chat with Pi (`nogg planner`). Off, `nogg planner capabilities` reports the chat unavailable and every `nogg planner turn` is refused with `unavailable`. Only `true` turns it on. |
+| `console.planner_turn_seconds` | integer | `600` | The longest one planning turn may run before it is aborted as `timeout`, from 1 to 3600; any other value means the default. |
+| `console.planner_idle_seconds` | integer | `120` | How long a planning turn may go without a record from Pi before it is aborted as `timeout`, from 1 to 3600; any other value means the default. |
 
 ## Models
 

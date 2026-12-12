@@ -211,6 +211,42 @@ under `refused`) refuses the whole call and stores nothing. The items go to
 gets one note per call. One JSON envelope like `nogg api` (exit 0 with `data`, 1 with `error`).
 See [Console](console.md#results).
 
+## planner
+
+**Purpose.** The Console's read-only planning chat with Pi (console-product-workspace). The Console
+runs it; nothing else may start a turn.
+
+**Common forms.**
+
+```bash
+./scripts/nogg planner capabilities
+./scripts/nogg planner turn --grant <id>      # the message arrives on standard input
+```
+
+`capabilities` only reads: whether the chat works on this host (`console.planner_chat`, Pi 1.4.0 or
+newer, the readers file), the models of the `complex` tier's Pi rows with their efforts and sign-in
+state (`pi auth check --no-refresh`, off with `PI_NOGG_AUTH_CHECK=0`), the three read-only tools and
+the limits. One JSON envelope like `nogg api`.
+
+`turn` takes the Console's single-use grant (action `planner.turn`) naming the chat, the request,
+the provider, model and effort and the SHA-256 of the message; the message itself is the first line
+of standard input (`{"message": "..."}`, at most 16384 characters), never an argument. Any other
+caller, a used, expired or foreign grant, a message that is not the granted one or a model outside
+the tier is refused before Pi starts. A turn starts one dedicated Pi child in RPC mode, outside every
+checkout, with no extensions, skills, prompt templates, context files, MCP or built-in tools, only
+the three project readers (`project_list`, `project_read`, `project_search`: tracked text of the
+canonical checkout at its current commit, private paths refused) and only the selected provider's
+credential variable. It prints one JSON event per line, each with `api_version`: `started` (the model
+Pi proved it runs), `delta` (sanitised text), `tool` (a reader's name and `running`, `done` or
+`failed`; never its arguments or result), `retry`, `usage` and last one `done` with `status`
+`completed`, `cancelled`, `failed` or `refused` and a `code` for the last three (`unsafe_tool`,
+`model_mismatch`, `timeout`, `runtime_exited`, `not_allowed`, `bad_grant`, `unavailable` ...). A line
+`{"type":"cancel"}` on standard input, or its end, cancels the turn: Pi is aborted, its partial text
+kept, and the child's whole process group stopped. Nothing a model says is ever run, written or sent:
+the turn makes no Beads call, takes no lock, writes no file outside the chat's private Pi session
+(`.nogging/state/console/planner-pi/<chat>/`, `0700`) and messages no agent. The exit status is 0
+whenever a `done` was printed.
+
 ## roadmap
 
 **Purpose.** Record the conflicts that the Roadmap's order of work shows: two changes that must not
