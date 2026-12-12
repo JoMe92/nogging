@@ -188,6 +188,10 @@ test('TASK-SRF-005: a full record refuses ask and revise with a code and stays b
   assert.ok(before.length <= GROWTH_LIMIT_BYTES);
   assert.throws(() => interviews.revise(OWNER, draft, { question: first, text: LONG, reason: LONG, version: view.version }), refused('interview_full'));
   assert.deepEqual(readFileSync(file), before);
+  // Answering a deferred question grows the record too: refused, nothing written.
+  const deferred = view.questions[1].id;
+  assert.throws(() => interviews.answer(OWNER, draft, { question: deferred, text: LONG, reason: LONG, version: view.version }), refused('interview_full'));
+  assert.deepEqual(readFileSync(file), before);
   // Moving on still works.
   let v = interviews.setMode(OWNER, draft, { mode: 'prepare', version: view.version });
   v = interviews.revise(OWNER, draft, { question: first, reopen: true, version: v.version });
@@ -299,6 +303,8 @@ test('TASK-SRF-005 routes: fill a record to the cap, then switch mode, skip and 
   assert.deepEqual([full.error.status, full.error.body.error.code], [409, 'interview_full']);
   const r = await laptop.post(`${base}/revise`, { question: first, text: LONG, reason: LONG, version: view.version });
   assert.deepEqual([r.status, r.body.error.code], [409, 'interview_full']);
+  const a = await laptop.post(`${base}/answer`, { question: view.questions[1].id, text: LONG, reason: LONG, version: view.version });
+  assert.deepEqual([a.status, a.body.error.code], [409, 'interview_full']);
   let v = (await laptop.post(`${base}/mode`, { mode: 'design', version: view.version })).body.interview;
   assert.equal(v.mode, 'design');
   v = (await laptop.post(`${base}/revise`, { question: first, reopen: true, version: v.version })).body.interview;

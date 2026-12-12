@@ -122,7 +122,7 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
     apply(doc);
     doc.version += 1;
     if (grows && sizeOf(doc) > GROWTH_LIMIT_BYTES) {
-      throw new InterviewRefused(409, 'interview_full', 'the interview record is full: switch the mode, leave a question for later or reopen one, but ask or revise no more');
+      throw new InterviewRefused(409, 'interview_full', 'the interview record is full: switch the mode, leave a question for later or reopen one, but ask, answer or revise no more');
     }
     state.ensure('owners', owner, 'interviews');
     writeDoc(docPath(owner, id), doc);
@@ -203,7 +203,7 @@ export function createInterviews(state, drafts, { now = Date.now, language = DEF
       const q = questionOf(doc, body.question);
       if (q.status !== 'open' && q.status !== 'deferred') throw new InterviewRefused(409, 'already_answered', 'this question has an answer; revise it instead');
       decide(doc, q, answerOf(q, body), body.supersede);
-    }),
+    }, { grows: true }),
 
     /** Decide later: the question stays open and nothing is recorded for it. */
     skip: (owner, id, body) => change(owner, id, body, (doc) => {
