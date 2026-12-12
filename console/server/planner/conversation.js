@@ -434,6 +434,23 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
       });
     },
 
+    /**
+     * Run `fn` under the chat's lock (TASK-NCW-010: its attachments share it). `fn` gets the
+     * chat's formal-record links, `links()`, and `setLinks(list)`, which records them in the head:
+     * a deletion lists them as kept and its preview changes with them.
+     */
+    locked(owner, chat, fn) {
+      check(owner, chat);
+      return withLock(owner, chat, () => fn({
+        links: () => readHead(owner, chat).links ?? [],
+        setLinks: (links) => {
+          const head = readHead(owner, chat);
+          head.links = links;
+          saveHead(owner, chat, head);
+        },
+      }));
+    },
+
     /** What a permanent deletion removes and keeps; its `confirm` value authorises exactly that. */
     deletionPreview(owner, chat) {
       return withLock(owner, chat, () => previewOf(owner, chat));
