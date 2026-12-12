@@ -643,6 +643,7 @@ JSON
       orc="$work/orc-packed"; mkdir -p "$orc/repo" "$orc/bin" "$orc/sysd" "$orc/tmux" "$orc/home"
       git -C "$orc/repo" init -q
       cp "$rt/bin/bd" "$rt/bin/claude" "$rt/bin/codex" "$orc/bin/"
+      ln -s "$(command -v node)" "$orc/bin/node"   # node may live outside the restricted PATH
       cat > "$orc/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 d="${SYSTEMCTL_STATE_DIR:?}"; printf '%s\n' "$*" >>"$d/calls.log"; [ "${1:-}" = --user ] && shift
@@ -673,7 +674,8 @@ STUB
       chmod +x "$orc/bin/"*
       orc_path="$orc/bin:$(dirname "$(command -v python3)"):/usr/bin:/bin"
       check "packed orchestrator flow runs on a PATH without happier" env PATH="$orc_path" bash -c '! command -v happier >/dev/null'
-      ( cd "$orc/repo" && HOME="$orc/home" PATH="$orc_path" node "$pkg/bin/cli.js" init --no-beads --no-systemd >/dev/null 2>&1 )
+      rc=0; ( cd "$orc/repo" && HOME="$orc/home" PATH="$orc_path" node "$pkg/bin/cli.js" init --no-beads --no-systemd >"$orc/init.out" 2>&1 ) || rc=$?
+      check "packed orchestrator install succeeds" [ "$rc" -eq 0 ]
       orc_root=$(cd "$orc/repo" && pwd -P)
       printf '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' "$orc_root" > "$orc/home/.claude.json"
       mkdir -p "$orc/repo/systemd"
