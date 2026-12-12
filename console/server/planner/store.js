@@ -1,9 +1,11 @@
 // The private planner state (console-product-workspace design §3): files under
 // `<console_state_dir>/planner/`, which is the canonical checkout's private state, never Git.
 // Every directory is 0700 and every file 0600 of this user, written under a random temporary
-// name and renamed into place, never through a link. A file is read only when it is a regular
-// file of this user with no group or other access and at most MAX_FILE_BYTES; anything else is
-// refused, never repaired.
+// name and renamed into place, never through a link. A file is read only through a descriptor
+// opened without following a link, when it is a regular file of this user with no group or other
+// access and at most MAX_FILE_BYTES; anything else is refused, never repaired. A directory on the
+// way must be a real directory of this user (a link is refused); one with a looser mode is
+// tightened to 0700 as the Console's other private directories are.
 //
 // The state carries a version: STATE_VERSION. A reader refuses a document whose `v` is newer,
 // so an older Console fails closed on newer data instead of misreading it. The directory is
@@ -12,7 +14,7 @@
 // repositories never answers there.
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  closeSync, constants, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
+  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDir } from '../secret.js';
@@ -64,22 +66,32 @@ export function lookupOf(project, value) {
  * @param {string} path
  */
 export function readDoc(path) {
-  let stat;
+  let fd;
   try {
-    stat = lstatSync(path);
+    // eslint-disable-next-line no-bitwise
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (error.code === 'ENOENT') return null;
+    if (error.code === 'ELOOP') throw new PlannerUnavailable('state_unsafe', 'a planner state entry is a link');
     throw new PlannerUnavailable('planner_unavailable', 'the planner state cannot be read');
   }
-  if (!stat.isFile()) throw new PlannerUnavailable('state_unsafe', 'a planner state entry is not a regular file');
-  if ((stat.mode & 0o077) !== 0) throw new PlannerUnavailable('state_unsafe', 'a planner state file is readable by others');
-  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
-    throw new PlannerUnavailable('state_unsafe', 'a planner state file belongs to another user');
+  let text;
+  try {
+    // The checks run on the open file, so nothing can be swapped in between.
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new PlannerUnavailable('state_unsafe', 'a planner state entry is not a regular file');
+    if ((stat.mode & 0o077) !== 0) throw new PlannerUnavailable('state_unsafe', 'a planner state file is readable by others');
+    if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
+      throw new PlannerUnavailable('state_unsafe', 'a planner state file belongs to another user');
+    }
+    if (stat.size > MAX_FILE_BYTES) throw new PlannerUnavailable('state_corrupt', 'a planner state file is too large');
+    text = readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
   }
-  if (stat.size > MAX_FILE_BYTES) throw new PlannerUnavailable('state_corrupt', 'a planner state file is too large');
   let doc;
   try {
-    doc = JSON.parse(readFileSync(path, 'utf8'));
+    doc = JSON.parse(text);
   } catch {
     throw new PlannerUnavailable('state_corrupt', 'a planner state file is not JSON');
   }
@@ -105,11 +117,11 @@ export function writeDoc(path, doc) {
   // eslint-disable-next-line no-bitwise
   const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    writeSync(fd, text);
-  } finally {
-    closeSync(fd);
-  }
-  try {
+    try {
+      writeSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temporary, path);
   } catch (error) {
     try { unlinkSync(temporary); } catch { /* already gone */ }
@@ -149,13 +161,18 @@ export function removeDoc(path) {
   }
 }
 
-/** The names of a private directory, or [] when it does not exist yet. */
+/** The names of a private directory, or [] when it does not exist yet. A link or a file there is refused. */
 export function namesIn(dir) {
+  let stat;
   try {
-    return readdirSync(dir);
+    stat = lstatSync(dir);
   } catch {
     return [];
   }
+  if (!stat.isDirectory() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+    throw new PlannerUnavailable('state_unsafe', 'a planner state directory is not a private directory');
+  }
+  return readdirSync(dir);
 }
 
 /**
@@ -183,7 +200,25 @@ export function openPlannerState({ stateDir, root }) {
   if (!bound || bound.project !== project) {
     throw new PlannerUnavailable('project_mismatch', 'this planner state belongs to another project');
   }
-  const path = (...parts) => join(dir, ...parts);
+  // Every directory between the planner directory and an entry must be a real directory of this
+  // user: a link anywhere on the way is refused, not followed. A missing one is fine (nothing is
+  // there yet); ensure() creates it.
+  const path = (...parts) => {
+    let at = dir;
+    for (const part of parts.slice(0, -1)) {
+      at = join(at, part);
+      let stat;
+      try {
+        stat = lstatSync(at);
+      } catch {
+        break;
+      }
+      if (!stat.isDirectory() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+        throw new PlannerUnavailable('state_unsafe', 'a planner state directory is not a private directory');
+      }
+    }
+    return join(dir, ...parts);
+  };
   const ensure = (...parts) => {
     let at = dir;
     for (const part of parts) {

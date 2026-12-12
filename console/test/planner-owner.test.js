@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { PlannerUnavailable, STATE_VERSION, openPlannerState, projectIdOf } from '../server/planner/store.js';
 import { DraftRefused, TITLE_MAX, cleanTitle, createDrafts } from '../server/planner/drafts.js';
 import {
-  MAX_ACTIVE_DEVICES, OwnerRefused, PAIR_TTL_MS, cleanLabel, createOwners, normalizeCode,
+  MAX_ACTIVE_DEVICES, MAX_OWNERS, OwnerRefused, PAIR_TTL_MS, cleanLabel, createOwners, normalizeCode,
 } from '../server/planner/owner.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
@@ -235,6 +235,46 @@ test('policy: planner POSTs need an Origin and JSON; the cookie is HttpOnly, Str
   assert.match(ownerCookieHeader(7480, null), /^nogg-owner-7480=; Max-Age=0;/);
 });
 
+test('an owner cannot revoke another owner\'s device; the owner limit counts active owners only', () => {
+  const { owners } = stores(project());
+  const a = owners.enrol();
+  const b = owners.enrol();
+  assert.throws(() => owners.revoke(a, b.device), (e) => e.code === 'unknown_device' && e.status === 404);
+  assert.ok(owners.identify(b.key));
+  for (let i = 2; i < MAX_OWNERS; i += 1) owners.enrol();
+  assert.throws(() => owners.enrol(), (e) => e.code === 'owner_limit');
+  // An owner whose last device is revoked holds no slot.
+  owners.revoke(b, b.device);
+  assert.ok(owners.enrol());
+});
+
+test('a linked directory on the way to a draft is refused, not followed', () => {
+  const { state, drafts } = stores(project());
+  drafts.create(OWNER, { title: 'Real' });
+  const elsewhere = tempDir('nogg-planner-elsewhere-');
+  const draftsDir = state.path('owners', OWNER, 'drafts');
+  rmSync(draftsDir, { recursive: true });
+  symlinkSync(elsewhere, draftsDir);
+  assert.throws(() => drafts.list(OWNER), (e) => e.code === 'state_unsafe');
+  assert.throws(() => drafts.get(OWNER, 'c'.repeat(32)), (e) => e.code === 'state_unsafe');
+  rmSync(draftsDir);
+  rmSync(state.path('owners', OWNER), { recursive: true });
+  symlinkSync(elsewhere, state.path('owners', OWNER));
+  assert.throws(() => drafts.get(OWNER, 'c'.repeat(32)), (e) => e.code === 'state_unsafe');
+});
+
+test('a create with a request id is made once; a repeat returns the same draft', () => {
+  const { drafts } = stores(project());
+  const id = '0f0e0d0c-0b0a-4908-8706-050403020100';
+  const first = drafts.create(OWNER, { title: 'Once', requestId: id });
+  assert.deepEqual(drafts.byRequest(OWNER, id), first);
+  assert.deepEqual(drafts.create(OWNER, { title: 'Once', requestId: id }), first);
+  assert.equal(drafts.list(OWNER).total, 1);
+  assert.throws(() => drafts.create(OWNER, { title: 'Other', requestId: id }), (e) => e.code === 'request_mismatch');
+  assert.equal(drafts.byRequest(OTHER, id), null, 'a request id is per owner');
+  for (const bad of ['../x', 'ABC', 7]) assert.throws(() => drafts.create(OWNER, { requestId: bad }), (e) => e.code === 'bad_request');
+});
+
 // --- medium: the routes on a real server -------------------------------------------------------
 
 const SECRET = Buffer.alloc(32, 9);
@@ -373,6 +413,53 @@ test('routes: too many failed pairing codes are refused for a while', async () =
   assert.equal(limited.status, 429);
   now += 61_000;
   assert.equal((await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' })).status, 401);
+});
+
+test('routes: keys of two owners are refused; a key under another port\'s name is read and handed back', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const a = device(port, 'session-a');
+  const b = device(port, 'session-b');
+  await a.post('/api/v1/planner/owner/enrol', {});
+  await b.post('/api/v1/planner/owner/enrol', {});
+  const both = device(port, 'session-both');
+  both.cookie = `${a.cookie}; ${b.cookie.replace(`nogg-owner-${port}`, 'nogg-owner-1')}`;
+  const ambiguous = await both.get('/api/v1/planner/drafts');
+  assert.equal(ambiguous.status, 409);
+  assert.equal(ambiguous.body.error.code, 'owner_ambiguous');
+
+  const created = await a.post('/api/v1/planner/drafts', { title: 'Before the move' });
+  const moved = device(port, 'session-a');
+  moved.cookie = a.cookie.replace(`nogg-owner-${port}=`, 'nogg-owner-7480=');
+  const origin = `http://127.0.0.1:${port}`;
+  const answer = await fetch(`${origin}/api/v1/planner/drafts`, { headers: { 'x-test-session': 'session-a', cookie: moved.cookie } });
+  assert.equal(answer.status, 200, 'a key of the old port still opens the drafts');
+  assert.equal((await answer.json()).drafts[0].id, created.body.draft.id);
+  const set = answer.headers.getSetCookie();
+  assert.ok(set.some((line) => line.startsWith(`nogg-owner-${port}=${a.cookie.split('=')[1]};`)), 'handed back under this port');
+  assert.ok(set.some((line) => line.startsWith('nogg-owner-7480=; Max-Age=0;')), 'the old name is forgotten');
+});
+
+test('routes: a repeated create is answered once; enrolment is limited per login', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const requestId = '11111111-2222-4333-8444-555555555555';
+  const first = await laptop.post('/api/v1/planner/drafts', { title: 'Once', request_id: requestId });
+  const again = await laptop.post('/api/v1/planner/drafts', { title: 'Once', request_id: requestId });
+  assert.deepEqual([first.status, again.status], [201, 200]);
+  assert.equal(again.body.draft.id, first.body.draft.id);
+  // One login enrols at most three owners an hour, however its cookies are cleared in between.
+  const greedy = device(port, 'session-greedy');
+  for (let i = 0; i < 3; i += 1) {
+    greedy.cookie = null;
+    assert.equal((await greedy.post('/api/v1/planner/owner/enrol', {})).status, 201);
+  }
+  greedy.cookie = null;
+  const stopped = await greedy.post('/api/v1/planner/owner/enrol', {});
+  assert.equal(stopped.status, 429);
+  assert.equal(stopped.body.error.code, 'too_many_attempts');
 });
 
 // --- small: the browser client and the Planner page builders -------------------------------------

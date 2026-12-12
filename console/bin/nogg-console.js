@@ -214,7 +214,8 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
     port,
     assets: loadAssets(WEB_DIR),
     sessionCheck: auth,
-    deps: { nogg, sessionsSource, live, auth, stateDir, root },
+    // The planner binds its private state to the canonical root `nogg api version` names.
+    deps: { nogg, sessionsSource, live, auth, stateDir, root: isAbsolute(version?.root ?? '') ? version.root : root },
   });
   let bound;
   try {

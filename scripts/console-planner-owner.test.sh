@@ -4,7 +4,8 @@
 # `nogg-console serve` process per repository on 127.0.0.1. curl plays the devices, each with its
 # own cookie jar and login. The cases: a second device signed in without a pairing grant cannot
 # list chats; a paired device resumes the same draft; a used or expired pairing code is refused;
-# a revoked device is refused; the key and the draft survive a restart of the server; and a key,
+# a revoked device is refused; the key and the draft survive a restart of the server, also on
+# another port; and a key,
 # or the whole planner state, carried to another repository opens nothing there. Offline; nothing
 # sleeps but the wait for the server's first line.
 set -euo pipefail
@@ -165,6 +166,23 @@ expect "$(call "$port" "$laptop" POST "/api/v1/planner/owner/devices/$phone_id/r
 expect "$(call "$port" "$phone" GET /api/v1/planner/drafts)" 403 "a revoked device"
 expect "$(call "$port" "$laptop" GET /api/v1/planner/drafts)" 200 "the revoking device"
 echo "ok   - planner owner: a revoked device is refused at once"
+
+# Another port: the browser still sends the old port's cookie name; it opens the drafts and is
+# handed back under the new name.
+stop_console
+start_console "$alpha" 0
+old_port="$port"
+port="$started"
+[[ "$port" != "$old_port" ]]
+login "$alpha" "$port" "$work/fresh.jar"
+grep -v '#HttpOnly_127.0.0.1.*nogg-console-' "$laptop" >"$work/moved.jar" || true
+grep 'nogg-console-' "$work/fresh.jar" >>"$work/moved.jar"
+mv "$work/moved.jar" "$laptop"
+got="$(call "$port" "$laptop" GET /api/v1/planner/drafts)"
+expect "$got" 200 "the laptop after the Console moved to another port"
+[[ "$(field "$got" 'd.drafts.map((x) => x.id).join()')" == "$draft" ]]
+grep -q "nogg-owner-$port" "$laptop"
+echo "ok   - planner owner: moving the Console to another port locks nobody out"
 
 # Another repository: the laptop's key under that Console's cookie name opens nothing.
 start_console "$beta" 0
