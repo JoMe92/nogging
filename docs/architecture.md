@@ -77,6 +77,16 @@ idempotent across re-runs through a stable `<!-- nogg:<id>:<closed_at> -->`
 event key; a later note amendment moves the timestamp and appends a fresh entry
 rather than rewriting history.
 
+A ticked checkbox records **closure**, not integration. Closure means the Bead
+is closed in Beads and its task line ticked, by `task-done` in the Lead's last
+commit or by this mirror, on the branch where that commit sits. **Integration**
+is that branch reaching `develop` through its pull request, and **release** is
+`develop` reaching `main`. They stay three separate facts: a tick on an
+unmerged branch does not claim the work is integrated, and the hook checks
+that verify a tick do not delay it until integration. Where a reader needs to
+know whether the progress it shows is trustworthy, it uses the progress reader,
+which reports reopened, missing and ambiguous Beads instead of trusting a box.
+
 ### Safe-state gate
 
 Before it takes the sync lock, `sync` classifies the repository with
@@ -140,7 +150,11 @@ itself stays single-shot and never sleeps or loops. Retry is safe because
 execution-log entries have stable event keys.
 
 The sync process sets its own narrowly scoped `NOGGING_WRITER=sync` commit
-environment, allowing the repository hook to accept only its execution mirror.
+environment, and before it commits it records the evidence it just staged
+(checkout, base commit, its own process and the staged blobs) under
+`.nogging/state/sync-commits/`. The installed `pre-commit` hook accepts a sync
+commit only from inside that run and only with exactly that evidence; the
+record is removed once the commit is made or refused (see *pre-commit* below).
 
 If a planner removes a task whose Bead is active, audit fails closed. The Bead
 is retained and reported as orphaned; nothing is deleted or silently closed.
@@ -396,11 +410,34 @@ to an execution agent of any tool. Three parts:
 lock present — run plan-end --force)`.
 
 **2. `pre-commit` (result invariant, Git).**
-`scripts/hooks/pre-commit` rejects a commit (exit `1`) whose staged paths match
-`^openspec/` unless `NOGGING_WRITER` is `planning` or `sync` — the two writers
-the boundary already trusts. This catches `openspec/` edits that bypassed
-layer 1. It is path-based, not content-based; it is local only, not run in CI;
-and `git commit --no-verify` skips it.
+`scripts/hooks/pre-commit` rejects a commit (exit `1`) that stages any path
+under `openspec/` (read without rename pairing or path quoting, so a rename out
+of `openspec/` counts) unless one of three verified cases holds. An environment
+string alone confers no authority: `NOGGING_WRITER` only names which check
+`nogg writer-check` runs.
+
+- **Planning writer** (`NOGGING_WRITER=planning`): no execution role
+  (`NOGG_SESSION_ROLE` unset or `planning`), no `openspec.readonly` sentinel, a
+  fresh, readable `planning.lock` under the canonical checkout, and the
+  committing checkout is the one `plan-begin` opened (the lock records it). A
+  supervised lock must also be owned by the live planning session the
+  environment names, and the commit made in that session's dedicated worktree;
+  a direct planner's lock must come from this host. These are the rules
+  `plan-begin` and `plan-end` apply. Lock presence never delegates to another
+  checkout, and a lock an older `plan-begin` took (naming no checkout) is
+  refused until `plan-end` and `plan-begin` run again.
+- **Sync writer** (`NOGGING_WRITER=sync`): the commit runs inside a live `nogg
+  sync` process of this checkout that holds a fresh sync lock and recorded the
+  evidence it staged, on the HEAD it recorded. The staged delta, code included,
+  must be exactly that evidence: an `execution-log.md` appended to (or created
+  with its generated header) and `tasks.md` checkbox flips of single-row tasks
+  that a closed Bead maps. Any other staged path or byte is refused.
+- **The task-done tick**: the one execution exception, unchanged
+  (`nogg task-tick-check`). A writer claim that fails its check falls through
+  to it, so a stray claim grants nothing.
+
+Every refusal leaves the index as it was. The check is local only, not run in
+CI, and `git commit --no-verify` skips it.
 
 **3. `commit-msg` (result invariant, Git).**
 `scripts/hooks/commit-msg` checks the subject line: Conventional Commit shape
@@ -425,7 +462,15 @@ only the subject line counts. `scripts/hooks/commit-msg.test.sh` (run by
 `scripts/test` and CI) covers the ID, the env exemption and the trailer
 exemption; the `twb-guard` section of `scripts/nogg.test.sh` covers the `PreToolUse` guard
 (openspec/ block, the sentinel, a stale planning lock, a path outside
-`openspec/`); `pre-commit` has no equivalent test.
+`openspec/`); `scripts/hooks/pre-commit.test.sh` covers the task-done tick and
+`scripts/hooks/pre-commit-writer.test.sh` the planning and sync writers through
+installed hooks.
+
+The two hooks answer different questions. `pre-commit` decides at commit time,
+from live state, whether *this* writer may change the plan now. `commit-msg`
+and the CI `invariants` job read only the commit object, so the
+`Nogging-Writer:` trailer stays their history marker: CI cannot prove that a
+planning lock was live when a past commit was made, and does not try to.
 
 `scripts/nogg`'s deterministic sync commit sets both: the
 `NOGGING_WRITER=sync` environment and a `Nogging-Writer: sync` trailer.
@@ -444,7 +489,7 @@ into the active hooks directory by `scripts/install-hooks`. Where
 | --- | --- | --- | --- |
 | Pre-edit boundary — sentinel + per-session read-only root | before the edit, tool-agnostically (Claude *and* Codex) | a launched execution session of any tool persisting a change under `openspec/changes/` or `openspec/specs/` outside a planning session | an edit by a process outside a launched session (a plain editor, `sed -i` in a bare shell), caught when committed |
 | `PreToolUse` guard | before the edit, Claude Code only | the same as a fast in-model signal, and a stale planning lock | Bash writes, non–Claude-Code edits, a missing `jq` |
-| `pre-commit` | before the commit | staged `openspec/` paths from an execution writer | `--no-verify` or an uninstalled hook: the commit lands Bead-less and visible to review |
+| `pre-commit` | before the commit | staged `openspec/` paths without verified planning ownership of this checkout, a running sync's exact evidence or the task-done tick | `--no-verify` or an uninstalled hook: the commit lands Bead-less and visible to review |
 | `commit-msg` | before the commit | an execution commit naming no real Beads ID | `--no-verify`: caught by the CI `invariants` job, then review |
 | CI `invariants` job | on every pull request | a non-conforming head branch, or any introduced non-merge commit that fails the `commit-msg` rule | a branch pushed with no PR yet; a deliberate history rewrite before review |
 
@@ -494,7 +539,9 @@ the branch, or the commit by SHA and subject.
   `.git/hooks/` and no Nogging hook runs. The CI
   `invariants` job is the authoritative backstop for branch and commit
   discipline in that case. Reconciling the two hook paths is a known open
-  item.
+  item. Without the hook nothing verifies writer authority at commit time:
+  `NOGGING_WRITER` is then as unchecked as it always was, and only review and
+  the CI trailer rule see the commit.
 - **Server-side, PR-only.** The `invariants` job runs on `pull_request`, so a
   branch pushed without an open PR is unchecked until one opens, and a commit
   made locally with only `NOGGING_WRITER` set and no trailer passes locally
