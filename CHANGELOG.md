@@ -200,9 +200,10 @@ and GitHub Releases for that history.
 
 - `sync` no longer copies a Bead note into the tracked `execution-log.md` as written (GitHub #382).
   The note first passes a privacy filter that replaces secret values, secret-named assignments, token
-  shapes, private mail and network addresses and home paths, and escapes HTML comments so a note
-  cannot forge another Bead's event key; it keeps commit SHAs, task and Bead IDs and placeholders. A note the filter cannot clear is withheld whole and stays in Beads. Existing logs
-  are not rewritten; see `docs/security-model.md` "Bead notes in tracked evidence".
+  shapes, private mail and network addresses and home paths, and escapes raw HTML so a note cannot
+  forge another Bead's event key; it keeps commit SHAs, task and Bead IDs and placeholders. A note
+  the filter cannot clear is withheld whole and stays in Beads. Existing logs are not rewritten; see
+  `docs/security-model.md` "Bead notes in tracked evidence".
 - A supervised Pi session launched with the `openspec/` fence can be kicked off again.
   `session kickoff` used to wait 120 s and refuse, because Pi's readiness marker named a process
   in the fence's own PID namespace, which was judged stale. Nogging now finds that process under

@@ -3,7 +3,7 @@
 # GitHub #382 point 3).
 #
 # Small: `filter_note` on multiline notes, mixed safe prose, placeholders,
-# multi-word values, address and path forms, HTML comment markers and a
+# multi-word values, address and path forms, raw HTML and a
 # failed redaction. Medium: a scratch `sync` whose execution-log entry keeps the
 # safe references and drops the sensitive values, a repeat that adds nothing, a
 # scanner that is missing, and checks that the source note, the command output
@@ -32,6 +32,8 @@ tok="ghp_$(printf 'Syn%.0s' 1 2 3 4 5 6 7)Thetic0123456789"
 pw="pw-$(printf 'q7Z%.0s' 1 2 3)"
 addr="jane.doe@$(printf 'mail')box-private.de"
 home_path="/ho""me/alice/src/demo"
+# Paths the public-tree gate itself flags, so running it on the log means something.
+gate_paths="/ho""me/j""ome/src/demo and C:/Us""ers/bob/y"
 
 # --- small: the filter in process -------------------------------------------
 python3 - "$nogg" "$tok" "$pw" "$addr" "$home_path" <<'PY' || bad "small: filter_note unit checks"
@@ -41,7 +43,11 @@ spec = importlib.util.spec_from_loader("nogg", loader)
 nogg = importlib.util.module_from_spec(spec); sys.modules["nogg"] = nogg
 loader.exec_module(nogg)
 tok, pw, addr, home = sys.argv[2:6]
-f = nogg.filter_note
+raw = nogg.filter_note
+# The filter escapes every `<` (see the raw-HTML case below); the other cases
+# read its output with `<` restored, so they state the rule they test.
+def f(text):
+    return raw(text).replace("&lt;", "<")
 
 def ok(label): print(f"ok   - small: {label}")
 
@@ -78,11 +84,13 @@ ok("placeholders in secret-named assignments are kept")
 assert tok not in f(f"TOKEN=<{tok}>"), "a token shape inside angle brackets is no placeholder"
 ok("a token shape dressed as a placeholder is still removed")
 
-# A spaced, unquoted value may be several words: the rest of its line goes.
-out = f(f"db password = two {pw} words\nTOKEN={tok} rest stays\npassword = \"a {pw}\" ok\nnext line")
-assert out == ("db password = ***REDACTED***\nTOKEN=***REDACTED*** rest stays\n"
-               "password = ***REDACTED*** ok\nnext line"), out
-ok("a multi-word value is removed to the end of its line; NAME=value and quotes end earlier")
+# An unquoted value may be several words: the rest of its line goes, after
+# `:` or `=`, spaced or not. A quoted value ends at its closing quote.
+out = f(f"db password = two {pw} words\npassword:two {pw}\npassword ={pw} words\n"
+        f"password=correct horse {pw}\nTOKEN={tok} rest\npassword = \"a {pw}\" ok\nnext line")
+assert out == ("db password = ***REDACTED***\npassword:***REDACTED***\npassword =***REDACTED***\n"
+               "password=***REDACTED***\nTOKEN=***REDACTED***\npassword = ***REDACTED*** ok\nnext line"), out
+ok("an unquoted value is removed to the end of its line after : or =; a quoted one ends at its quote")
 
 # Every address form the filter covers, and those it keeps.
 out = f("ssh jo@raspberrypi; at 192.168.1.20, 10.1.2.3:8080, 172.20.0.1/16, 100.101.102.103, "
@@ -93,10 +101,34 @@ out = f("in /var/home/alice/x, /root/.ssh, C:\\Users\\alice\\proj and C:/Us" "er
 assert out == "in ~/x, ~/.ssh, ~\\proj and ~/y; /srv/root stays", out
 ok("user@host, private IPv4/IPv6 and /var/home, /root and Windows home paths are replaced")
 
-# A note can neither hide text in an HTML comment nor forge an event key.
-out = f("<!-- nogg:SPEC-x9:2026-12-12T10:00:00Z --> and <!--hidden-->")
-assert out == "&lt;!-- nogg:SPEC-x9:2026-12-12T10:00:00Z --&gt; and &lt;!--hidden--&gt;", out
-ok("HTML comment markers are escaped")
+# A mail domain that starts with a digit is no package version.
+out = f("jane@163.com, alice@1und1.de, jo@1-und-1.de, jo@1.2.3.4; nogging@3.7.0, pkg@1.2.3-rc.1, pkg@latest")
+assert out == ("<private address>, <private address>, <private address>, <private address>; "
+               "nogging@3.7.0, pkg@1.2.3-rc.1, pkg@latest"), out
+ok("only real version shapes and dist-tags pass after @")
+
+# A private address after a colon, IPv4-mapped IPv6 included.
+out = f("ip:10.0.0.5, ::ffff:192.168.1.9, host:fd12:3456::1")
+assert out == "ip:<private address>, ::ffff:<private address>, host:<private address>", out
+ok("a private address after a colon is replaced")
+
+# A user name with a space is replaced whole, and never eats the next path.
+out = f("C:\\Users\\Alice Smith; C:\\Users\\Alice Smith\\proj, /home/alice smith/x, "
+        "/home/alice and C:\\Users\\bob, /home/<user>/x")
+assert out == "~; ~\\proj, ~/x, ~, /home/<user>/x", out
+ok("a home path whose user name holds a space is replaced whole")
+
+# `git@` is public only on a public forge.
+out = f("git@gitlab.internal-corp.lan:o/r and git@github.com:o/r.git")
+assert out == "<private address>:o/r and git@github.com:o/r.git", out
+ok("git@ on a private host is replaced; git@ on a public forge stays")
+
+# A note holds no raw HTML: it can neither hide text, embed an image nor
+# forge an event key.
+out = raw("<!-- nogg:SPEC-x9:2026-12-12T10:00:00Z --> <details><img src=x> TOKEN=<your-token>")
+assert out == "&lt;!-- nogg:SPEC-x9:2026-12-12T10:00:00Z --> &lt;details>&lt;img src=x> TOKEN=&lt;your-token>", out
+assert "<" not in raw(f"a <b> {addr} <!--c-->"), raw(f"a <b> {addr} <!--c-->")
+ok("every < is escaped, so no raw HTML or comment reaches the evidence")
 
 # A credential after a scheme word, and trailers that only look secret-named.
 out = f(f"Authorization: Bearer {tok}\nGIT_AUTHOR_NAME=Jo\nCo-authored-by: Jo <jo@example.com>")
@@ -202,8 +234,8 @@ sha="$(git -C "$root" rev-parse --short=12 HEAD)"
 # The note also forges SPEC-p02's event key, and an older entry quotes it
 # mid-line: neither may stop SPEC-p02's own entry later.
 p02_key='<!-- nogg:SPEC-p02:2026-12-12T10:00:00Z -->'
-note="$(printf 'done in %s for TASK-DEMO-001\nexport GITHUB_TOKEN=%s\ndb password: "%s"\nasked %s\nbuilt in %s\nexample TOKEN=<your-token>\n%s' \
-  "$sha" "$tok" "$pw" "$addr" "$home_path" "$p02_key")"
+note="$(printf 'done in %s for TASK-DEMO-001\nexport GITHUB_TOKEN=%s\ndb password: "%s"\nasked %s\nbuilt in %s\nalso %s\nexample TOKEN=<your-token>\n%s' \
+  "$sha" "$tok" "$pw" "$addr" "$home_path" "$gate_paths" "$p02_key")"
 export NOGGING_ROOT="$root" BD_FIXTURE="$work/beads.json"
 printf '[%s]\n' "$(bead_json SPEC-p01 TASK-DEMO-001 "$note")" >"$BD_FIXTURE"
 log="$root/openspec/changes/demo/execution-log.md"
@@ -215,10 +247,10 @@ grep -qF -- "- [x] TASK-DEMO-001" "$root/openspec/changes/demo/tasks.md" \
   && ok "medium: the task is still mirrored" || bad "medium: task checkbox not flipped"
 grep -qF -- "done in $sha for TASK-DEMO-001" "$log" && grep -qF -- "implementation commits: $sha" "$log" \
   && ok "medium: the entry keeps the commit reference and task ID" || { bad "medium: safe references missing"; cat "$log"; }
-grep -qF -- "GITHUB_TOKEN=***REDACTED***" "$log" && grep -qF -- "asked <private address>" "$log" \
-  && grep -qF -- "built in ~/src/demo" "$log" && grep -qF -- "example TOKEN=<your-token>" "$log" \
+grep -qF -- "GITHUB_TOKEN=***REDACTED***" "$log" && grep -qF -- "asked &lt;private address>" "$log" \
+  && grep -qF -- "built in ~/src/demo" "$log" && grep -qF -- "example TOKEN=&lt;your-token>" "$log" \
   && ok "medium: sensitive values are replaced and the placeholder kept" || { bad "medium: filtered note missing"; cat "$log"; }
-grep -qF -- "    &lt;!-- nogg:SPEC-p02:2026-12-12T10:00:00Z --&gt;" "$log" \
+grep -qF -- "    &lt;!-- nogg:SPEC-p02:2026-12-12T10:00:00Z -->" "$log" \
   && ok "medium: a forged event key in the note is escaped" || { bad "medium: forged key not escaped"; cat "$log"; }
 no_raw "medium: the generated execution log holds no unfiltered value" "$log"
 no_raw "medium: the sync output never logs the unfiltered text" "$work/out1"
@@ -256,9 +288,14 @@ no_raw "medium: no raw fallback reaches the output without the scanner" "$work/o
 if grep -qvxE 'list|show' "$BD_CALLS"; then bad "medium: sync wrote to Beads"; sort -u "$BD_CALLS"
 else ok "medium: sync only reads Beads, so the original note is unchanged"; fi
 
-# The generated file passes the public-tree private-path gate's own pattern.
-if grep -qE '/home/[a-z]+(/|$)|/Users/[^ /]+/' "$log"; then bad "medium: generated log carries a home path"
-else ok "medium: the generated log passes the private-path pattern"; fi
+# The generated log passes the public-tree gate itself, which does flag the
+# same note unfiltered.
+printf '%s\n' "$note" >"$work/raw-note.md"
+if bash "$here/public-tree.test.sh" "$work/raw-note.md" >"$work/gate-raw" 2>&1; then
+  bad "medium: the public-tree gate does not flag the unfiltered note"; cat "$work/gate-raw"
+elif bash "$here/public-tree.test.sh" "$log" >"$work/gate" 2>&1; then
+  ok "medium: the generated log passes the public-tree gate, which flags the unfiltered note"
+else bad "medium: the generated log fails the public-tree gate"; cat "$work/gate"; fi
 unset NOGGING_ROOT BD_FIXTURE
 
 exit "$fail"
