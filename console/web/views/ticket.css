@@ -44,3 +44,12 @@
 /* The review section: the note with its byte counter, where the result goes, the send-backs. */
 .ticket-review .ds-field { margin-bottom: var(--space-3); }
 .review-unsigned { margin-top: 0; }
+
+/* Where this stands: the stage in words, the timeline as a wrapping list, the next step. */
+.stage-now { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); }
+.stage-timeline { margin: 0 0 var(--space-3); padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.stage-step { color: var(--text-2); }
+.stage-current { color: var(--text); font-weight: var(--weight-bold); }
+.stage-skipped { text-decoration: line-through; text-decoration-thickness: 1px; }
+.stage-next { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
+.stage-unavailable summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; }
