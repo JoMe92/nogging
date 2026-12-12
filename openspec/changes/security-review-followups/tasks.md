@@ -8,7 +8,7 @@ wake or Antigravity behaviour. Use only synthetic secrets and addresses in tests
 
 ## 1. Commit hook and redaction
 
-- [ ] TASK-SRF-001 [standard] [security] [~40 loc: security fix below the range on purpose; one hook and its test, reviewed on its own] The shipped pre-commit hook refuses an execution commit that stages any OpenSpec path, whatever bytes its name holds.
+- [x] TASK-SRF-001 [standard] [security] [~40 loc: security fix below the range on purpose; one hook and its test, reviewed on its own] The shipped pre-commit hook refuses an execution commit that stages any OpenSpec path, whatever bytes its name holds.
   Follow the `write-boundary` requirement on exact staged paths. The hook reads the staged names in a form that does not quote or escape them, so non-ASCII, quote and newline names under `openspec/` are seen and refused, while a planning commit and the one verified checkbox tick pass as before. Check the other shipped hooks for the same path matching and fix any that has it. Reproduce first with a staged `openspec/` file named with a non-ASCII letter.
   Tests: medium (temporary repository with the shipped hook: a non-ASCII, a quoted and a newline `openspec/` name are each refused in an execution commit, and a planning commit and the verified tick pass). Check: scripts/hooks/pre-commit.test.sh.
 
