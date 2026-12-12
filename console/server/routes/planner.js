@@ -238,7 +238,7 @@ export function ownerCookies(header) {
  * under an old and a new port name) are one identity; keys of two owners are ambiguous, never a
  * choice, so a cookie planted by another page on the same host cannot switch the owner silently.
  */
-function identityOf(owners, header) {
+export function identityOf(owners, header) {
   let chosen = null;
   for (const [name, value] of ownerCookies(header)) {
     const identity = owners.identify(value);

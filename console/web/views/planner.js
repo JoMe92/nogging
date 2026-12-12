@@ -11,6 +11,7 @@ import {
 import { deviceLabel, plannerClient } from '../planner-client.js';
 import { readJson } from '../ticket-read.js';
 import { mountChat } from './planner-chat-panel.js';
+import { mountInterview } from './planner-interview-panel.js';
 
 const PRIVATE_NOTE = 'Drafts are private to you and your paired devices. They create no ticket and take no planning lock.';
 
@@ -122,7 +123,10 @@ registerView('planner', {
         chat?.mounted.leave();
         const host = el('div', { class: 'planner-chat' });
         const readUsage = async () => (await readJson('/api/v1/usage')).body?.data ?? null;
-        chat = { draftId: draft.id, host, mounted: mountChat(host, { api, draftId: draft.id, readUsage }) };
+        const mounted = mountChat(host, { api, draftId: draft.id, readUsage });
+        // The guided interview is optional and sits after the chat, never instead of it (TASK-NCW-011).
+        const interview = mountInterview(host, { api, draftId: draft.id });
+        chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); } } };
       }
       return chat.host;
     };
