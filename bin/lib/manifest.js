@@ -43,6 +43,7 @@ module.exports = {
     'scripts/lib/console_ticket_settings.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
+    'scripts/lib/bead_context.py',
     'scripts/lib/dashboard_cache.py',
     'scripts/lib/dashboard_graph.py',
     'scripts/lib/dashboard_metrics.py',
@@ -59,6 +60,7 @@ module.exports = {
     'scripts/lib/loop_cli.py',
     'scripts/lib/session_backend_tmux.py',
     'scripts/lib/session_backend_herdr.py',
+    'scripts/lib/pi_session.py',
     'scripts/lib/session_codex_delivery.py',
     'scripts/lib/session_pi_inbox.py',
     'scripts/lib/session_composer.py',
@@ -175,6 +177,7 @@ module.exports = {
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },
     { from: 'docs/test-control.md', to: 'docs/nogging/test-control.md' },
+    { from: 'docs/work-context.md', to: 'docs/nogging/work-context.md' },
     { from: 'docs/testing-policy.md', to: 'docs/nogging/testing-policy.md' },
   ],
 

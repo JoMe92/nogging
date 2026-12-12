@@ -500,7 +500,9 @@ case "$cmd" in
 esac
 exit 0
 STUB
-      for stub in claude codex agy pi; do printf '#!/usr/bin/env bash\nexit 0\n' > "$rt/bin/$stub"; done
+      for stub in claude codex agy; do printf '#!/usr/bin/env bash\nexit 0\n' > "$rt/bin/$stub"; done
+      # Pi 1.4.0 or newer lists --session-id, which every supervised Pi launch needs.
+      printf '#!/usr/bin/env bash\n[ "${1:-}" = --help ] && echo "  --session-id <id>"\nexit 0\n' > "$rt/bin/pi"
       chmod +x "$rt"/bin/*
       rt_nogg() { # <args...>: the installed CLI with stubbed bd, tmux and agent binaries
         ( cd "$packrepo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED -u TMUX -u TMUX_PANE \
