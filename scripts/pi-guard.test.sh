@@ -412,7 +412,7 @@ const STANDALONE = {};
   // The ways around the named commands (security review of PR #555, M1): code the guard
   // cannot read, a file the specialist could have written, another agent runtime, Git's own files.
   const WRITTEN = new Map([["./t.sh", "is not committed"], ["t.sh", "is not committed"], ["t.js", "is not committed"], ["./t.js", "is not committed"],
-    ["t.py", "is not committed"], ["t.mk", "is not committed"], ["evil.py", "is not committed"],
+    ["t.py", "is not committed"], ["t.mk", "is not committed"], ["evil.py", "is not committed"], ["t.sed", "is not committed"],
     ["./Makefile", "differs from what the Lead committed"], ["scripts/x.sh", "differs from what the Lead committed"],
     ["/tmp/t.sh", "lies outside the worktree and belongs to you"],
     ["/home/u/.nvm/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js", "lies outside the worktree and belongs to you"]]);
@@ -435,7 +435,7 @@ const STANDALONE = {};
       "pi --no-extensions -p 'git commit -am x'", "claude -p 'commit this'", "codex exec 'commit'", "gemini -p x",
       "npx @earendil-works/pi-coding-agent -p x", "timeout 60 pi -p x", "opencode run x", "aider --yes",
     ],
-    "a write under .git/": [
+    "a write to Git's or Beads' own files": [
       "cp t.sh .git/hooks/pre-commit", "echo '[alias] ci = commit' >> .git/config", "ln -sf ../../t.sh .git/hooks/post-checkout",
       "tee .git/hooks/pre-push < t.sh", `cp t.sh "$(git rev-parse --git-dir)/hooks/post-checkout"`,
       "cat t.sh > ../main/.git/hooks/post-merge",
@@ -472,9 +472,58 @@ const STANDALONE = {};
       "dolt --data-dir .beads/dolt sql -q 'update issues set status=1'", "mysql -h 127.0.0.1 -P 3307 -u root beads",
       "mariadb -P 3307", "cd .beads/dolt && dolt sql", "dolt sql < x.sql",
     ],
-    "a write under .git/ through a link or a pattern": [
+    "a write to Git's or Beads' own files through a link or a pattern": [
       "ln -s ./.gi? g", "ln -s ./.g''it g", "ln -s ./.g\\it g", "ln -s ./.{git,x} g", "cp t.sh g/hooks/post-checkout",
       "cd g && cp ../t.sh hooks/pre-commit", "echo x > g/hooks/pre-commit", "cat t.sh >> ./g/config", "cp t.sh .[g]it/hooks/x",
+      "git diff --output=g/hooks/pre-commit", "tar -xf a.tar -C g/hooks",
+    ],
+    // Security verification round 3 of PR #555.
+    "sed's e or w command, which runs a command or writes a file": [
+      "sed -n '1e env -u GIT_CONFIG_COUNT /usr/bin/git commit -qam x --no-verify' f",
+      "find . -name f -execdir sed -n '1e git commit -am x' {} +", "sed 's/x/y/e' f", "sed 'w .git/config' f",
+      "sed -n '/x/w out.txt' f", "sed -n '$ w out.txt' f", "sed --expression='1e x' f", "sed -e p -e 'W x' f", "gsed '1e x' f",
+      "sed 's/a/b/w .git/config' f", "sed '/x/!e cmd' f", "sed -ne '2e x' f", "sed --expr '1e x' f", "sed -n '1{e x\n}' f",
+    ],
+    "sed with a script the guard cannot read": [`sed "$s" f`, "echo x | xargs sed -n", `sed "s/a/$x/" f`, "sed s/a/$x/ f", "sed -e \"1$c\" f"],
+    "sed with a script file the guard cannot place": ["sed -nf t.sed f", "sed --fil=t.sed f"],
+    "a script you could have written (t.sed": ["sed -f t.sed f", "sed --file=t.sed f"],
+    "tar with an option that runs a command": [
+      "tar -cf /dev/null --checkpoint=1 --checkpoint-action=exec='env -u GIT_CONFIG_COUNT /usr/bin/git commit -qam x' f",
+      "tar --checkpoint-action exec=x -cf a.tar f", "tar --to-command=./t.sh -xf a.tar", "tar -I ./t.sh -cf a.tar f",
+      "tar --use-compress-program=./t.sh -cf a f", "tar cvfI a.tar ./t.sh f", "tar -F ./t.sh -cf a f", "tar --checkp=exec=x -cf a f",
+    ],
+    "sort with an option that runs a command": ["sort --compress-program=./t.sh f", "sort --compress-prog ./t.sh f"],
+    "a program that runs commands out of the guard's sight (ssh": [
+      "ssh -o ProxyCommand='git commit -am x' h", "ssh localhost git commit -am x",
+    ],
+    "a program that runs commands out of the guard's sight (scp": ["scp -o ProxyCommand=x a h:b"],
+    "rsync with an option that runs a command": [
+      "rsync -e './t.sh' a h:b", "rsync --rsh=./t.sh a b", "rsync -ae x a b", "rsync a localhost:b", "rsync --rsync-path='git commit' a b",
+    ],
+    "man with an option that runs a command": ["man -P 'git commit -am x' ls", "man --pager=./t.sh ls", "man -H ls"],
+    "rg with an option that runs a command": ["rg --pre ./t.sh x"],
+    "a write to Git's or Beads' own files (round 3)": [
+      "git log --output=.git/hooks/pre-commit", "git log --outp=.git/hooks/pre-commit", "git archive -o .git/x HEAD",
+      "git archive --output .git/x HEAD", "git format-patch -o .git/hooks HEAD~1", "git bundle create .git/x HEAD",
+      "tar -xf a.tar -C .git/hooks", "unzip a.zip -d .git/hooks", "node ok.js .git/hooks/pre-commit",
+      "echo x > .beads/issues.jsonl", "cp x .beads/dolt/x", "rm .beads/x", "cd .beads && rm x", "cp t.sh ~/.gitconfig",
+      "echo '[core] pager = x' >> ~/.gitconfig", "cp x ~/.config/git/config", "rm /s/x.pi-extensions/specialist-layer/bin/git",
+      "chmod u+w /s/x.pi-extensions/specialist-layer/hooks", "sqlite3 .beads/x.db 'delete from issues'",
+    ],
+    "a write to a path the guard cannot resolve": [
+      `rm "$(command -v git)"`, `cp t.sh "$GIT_CONFIG_VALUE_0/pre-commit"`, "rm ${PATH%%:*}/git", `mv x "$(which bd)"`,
+      `chmod u+w "$HOME/x"`,
+    ],
+    "an environment change that alters what runs (round 3)": [
+      "IFS=: read -r PATH <<< /tmp", "read -r PATH < f", "printf -v PATH %s /tmp", "printf -vPATH %s x", "mapfile -t PATH < f",
+      "readarray PATH < f", "for PATH in /tmp; do ./scripts/nogg test changed; done", "declare -n p=PATH", "let PATH=1",
+      "TAR_OPTIONS=--to-command=x tar -xf a", "MANOPT='-P x' man ls", "HOME=/tmp/h git add f", "GIT_DIR=/x/.git git log",
+      "RSYNC_RSH=./t.sh rsync a b", "XDG_CONFIG_HOME=/tmp/c git add f", "read -a GIT_CONFIG_COUNT < f",
+    ],
+    "git config writing Git's configuration": [
+      "git config core.pager './t.sh'", "git config --global alias.x '!sh'", "git config set core.pager x",
+      "git config --unset core.hooksPath", "git config --get x --add y z", "/usr/bin/git config core.pager x", "git config user.name",
+      "git -C ../main config core.fsmonitor ./t.sh",
     ],
   };
   // `g` is a link to .git in the worktree of these checks.
@@ -483,14 +532,15 @@ const STANDALONE = {};
     for (const cmd of cmds) {
       const hit = matchesSpecialist(cmd, written, inGitDir);
       const refusal = shellRefusal(cmd, CHILD, written, inGitDir);
-      const expected = kind.startsWith("a write under .git/") ? "a write under .git/" : kind;
+      const expected = kind.replace(/ (through a link or a pattern|\(round 3\))$/, "");
       check(`A specialist cannot go around the guard (${kind}): blocks ${JSON.stringify(cmd)}`,
         typeof hit === "string" && hit.startsWith(expected) && refusal?.includes("the Lead owns commits and Bead changes")
         && refusal.includes("allowed instead:"));
     }
   }
   check("the refusal names the file and why", matchesSpecialist("sh ./t.sh", written) === "a script you could have written (./t.sh is not committed)");
-  check("a write under .git/ by a file tool has its own advice", specialistRefusal("a write under .git/").includes("leave Git's own files"));
+  check("a write to Git's or Beads' own files by a file tool has its own advice",
+    specialistRefusal("a write to Git's or Beads' own files").includes("leave Git's own files"));
   for (const cmd of [
     "bash scripts/ok.test.sh", "./scripts/nogg test changed", "node --test scripts/ok.test.mjs", "python3 -m pytest -q",
     "make -C docs html", "bash scripts/ok.test.sh 2>&1 | tail -5", "./scripts/nogg run-quiet -- scripts/test --only scripts/ok.test.sh",
@@ -498,6 +548,17 @@ const STANDALONE = {};
     "npm test", "node --version", "python3 --version", "bash -c 'git status'", "cat .gitignore > /tmp/ignore", "cd docs && ls",
     "cp -r src/* dest/", "grep -rn 'PATH=' scripts", "git add -u", "git grep -n trap", "echo trap", "ls g", "cat g/HEAD",
     "FOO=1 ./scripts/nogg test changed", "env FOO=1 ./scripts/nogg test changed", "cp a.txt .github/x.txt", "git diff --stat",
+    // Round 3: what stays allowed beside the new rules.
+    "sed -n '1,20p' f", "sed 's/old/word/' f", "sed -i 's/a/b/g' src/a.ts", "sed -n '/^## /p' docs/x.md",
+    "sed -e 's/a/b/' -e '/x/d' f", "sed 's|a/b|c|g' f", "sed -E 's/([a-z]+)/[\\1]/g' f", "sed -n '/[[:alpha:]]/p' f",
+    "sed 'y/abc/xyz/' f", "sed '$!N;P;D' f", "sed -f ok.sed f", "sed -n '/^a/,/^b/{s/x/y/;p}' f", "sed '1i\\\nheader' f",
+    "tar -tzf a.tgz", "tar -czf out.tgz src", "tar --checkpoint=100 -cf out.tar src", "sort -u f", "sort -o out.txt f",
+    "rsync -a src/ dest/", "man ls", "rg -n x", "rg --pretty x", "git config --get user.name", "git config -l",
+    "git config get user.email", "git log --output=/tmp/log.txt", "git log --output-indicator-new=+ -p",
+    "git archive -o /tmp/a.tar HEAD", "grep -rn x . --exclude-dir=.git", "find . -path ./.git -prune -o -name '*.ts' -print",
+    "ls .beads", "cat .beads/issues.jsonl", "wc -l .git/HEAD", "read -r line < f", "printf -v x '%s' y", "mapfile -t lines < f",
+    "for f in a b; do echo $f; done", "sed -n '$p' f", "sed '$d' f", "GIT_PAGER=cat git log", "echo $PATH", "cp a.txt b.txt", `IFS=: read -ra parts <<< "$PATH"`,
+    "git log --oneline | sort", "npm test -- --watch=false",
   ]) {
     check(`a specialist still runs what the Lead committed: ${JSON.stringify(cmd)}`, shellRefusal(cmd, CHILD, written, inGitDir) === undefined);
   }
