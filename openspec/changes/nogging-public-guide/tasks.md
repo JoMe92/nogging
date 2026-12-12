@@ -10,7 +10,7 @@ a separate owner decision. Keep working copy and test data free of private conte
   Follow design §1. Check the latest stable tag, document a dated capability and source table for maintainers, then use one sample change in the introduction, Quick Guide and everyday flow. Preserve banner, order, safety, anchors, GitHub pins, prerequisites and restricted versus trusted outcomes. Check comparison claims and diagram accuracy. Record the tag and reviewed anchors in the evidence note.
   Tests: none (documentation only, verify the pinned commands and anchors with the existing checks and manual read-through). Check: scripts/release-pins.test.sh, scripts/package-publication.test.sh, scripts/security-docs.test.sh.
 
-- [ ] TASK-NPG-002 [standard] [~0 loc: navigation and guides only] Lead owners, operators, newcomers and contributors through the same documented example.
+- [x] TASK-NPG-002 [standard] [~0 loc: navigation and guides only] Lead owners, operators, newcomers and contributors through the same documented example.
   Follow design §2. Align docs/README.md, Getting started, First change, guides and relevant glossary and recovery links. Add expected outputs, one failure and recovery, Console actions with CLI alternatives, permissions and support boundaries. Preserve the six sections, durable links and copied-doc reachability. Verify each path from a fresh reader's perspective.
   Tests: none (documentation only, follow the four routes manually and check offline targets). Check: scripts/docs-site.test.sh, scripts/runtime-guidance-docs.test.sh, scripts/security-docs.test.sh, scripts/package-manifest.test.sh.
 
