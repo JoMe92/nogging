@@ -8907,7 +8907,6 @@ def console_ticket_queue(api, args, grant, via, records, now_fn):
 
 
 CONSOLE_RESPONSES = ".nogging/state/console/responses"
-RESPONSES_SCANNED = 50          # receipts of one launch read per question read
 RESPONSES_KEEP_DAYS = 30        # an answer is swept this long after its last change
 RESPONSES_SWEPT = 200           # files looked at per sweep
 
@@ -8938,6 +8937,12 @@ def console_question(api, name, signals, *, task=True):
     rec = dict(found[0])
     if (rec.get("agent") or "claude") == "pi" and not rec.get("pi_inbox"):
         rec["control"] = rec.get("control") or "pane-unverified"   # no verified transport: read-only
+    if (rec.get("agent") or "claude") == "codex" and rec.get("control") != "happier":
+        substrate, _ref = backend_for_name(name)
+        capabilities = substrate.capabilities
+        if (not getattr(capabilities, "capture_attributes", False)
+                or not getattr(capabilities, "send_text_from_stdin", False)):
+            rec["control"] = rec.get("control") or "pane-unverified"   # free answers need stdin-safe pane input
     live = reconciled_state(rec, tmux_sessions()) == "running"
     events = signals.read_events(session_events_path(name))
     view = cd.question_view(rec, events, live=live, task=_question_task(rec.get("bead_id")) if task else None)
@@ -8946,8 +8951,9 @@ def console_question(api, name, signals, *, task=True):
     question = view["question"]
     if question:
         clean = lambda text, limit: api.clean(text, redact, signals.scrub_secrets, limit=limit) or ""
-        question.update(text=clean(question["text"], 300),
-                        options=[clean(option, cd.OPTION_CHARS) for option in question["options"]])
+        question["text"] = clean(question["text"], 300)
+        question["options"] = [clean(option, cd.OPTION_CHARS)
+                                for option in cd.parse_options(question["text"])]
         if any(not option for option in question["options"]):
             question["options"] = []
     return rec, events, view
@@ -8962,8 +8968,10 @@ def console_latest_receipt(directory, view):
     if not directory.is_dir() or directory.is_symlink():
         return None
     prefix = cd.launch_key(view["session"], view["instance"])
-    newest = None
-    for path in sorted(directory.glob(f"{prefix}*.json"))[:RESPONSES_SCANNED]:
+    newest, newest_at = None, None
+    for path in directory.iterdir():
+        if not path.name.startswith(prefix) or path.suffix != ".json":
+            continue
         issue = path.name[:-len(".json")]
         if not store.ISSUE.fullmatch(issue):
             continue
@@ -8971,21 +8979,49 @@ def console_latest_receipt(directory, view):
             doc = store.read(directory, issue)
         except store.StoreError:
             continue
+        try:
+            attempted_at = parse_iso(doc.get("attempted_at"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if attempted_at.tzinfo is None:
+            continue
         if (doc.get("session") == view["session"] and doc.get("instance") == view["instance"]
-                and (newest is None or str(doc.get("attempted_at")) > str(newest.get("attempted_at")))):
-            newest = doc
+                and (newest_at is None or attempted_at > newest_at)):
+            newest, newest_at = doc, attempted_at
     return newest
 
 
 def console_sweep_receipts(directory, now_fn):
-    """Remove receipts and locks unchanged for RESPONSES_KEEP_DAYS; bounded, best effort."""
+    """Remove old receipts under their issue lock; retain lock inodes and bound the scan."""
+    import itertools
     import stat as stat_module
     cutoff = now_fn().timestamp() - RESPONSES_KEEP_DAYS * 86400
-    for path in sorted(directory.iterdir())[:RESPONSES_SWEPT]:
+    for path in itertools.islice(directory.iterdir(), RESPONSES_SWEPT):
         try:
             info = path.lstat()
-            if stat_module.S_ISREG(info.st_mode) and info.st_mtime < cutoff and path.suffix in (".json", ".lock"):
-                path.unlink()
+            if not stat_module.S_ISREG(info.st_mode) or info.st_mtime >= cutoff:
+                continue
+            if path.suffix != ".json":
+                continue
+            import console_receipts as store
+            issue = path.name[:-len(".json")]
+            if not store.ISSUE.fullmatch(issue):
+                continue
+            lock_path = directory / f"{issue}.lock"
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                current = path.lstat()
+                opened = os.fstat(fd)
+                if (stat_module.S_ISREG(current.st_mode) and current.st_mtime < cutoff
+                        and (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino)
+                        and stat_module.S_ISREG(opened.st_mode)):
+                    path.unlink()
+            finally:
+                os.close(fd)
         except OSError:
             continue
 
@@ -9122,7 +9158,8 @@ def console_ticket_answer(api, args, grant, via, now_fn):
             try:
                 with redirect_stdout(io.StringIO()):
                     route = _send_serialized(name, message, verify=True, attempt=attempt,
-                                             hold_when_working=True, pi_inbox_required=pi_inbox)
+                                             hold_when_working=True, pi_inbox_required=pi_inbox,
+                                             codex_queue=(kind == "option"))
             except cd.Refused:
                 raise
             except Exception as exc:
@@ -14774,8 +14811,8 @@ def _await_pi_ready(name, timing):
         time.sleep(min(interval, remaining))
 
 def _session_send_locked(name, message, agent, verify, timing, attempt=None, hold_when_working=False,
-                         pi_inbox_required=False):
-    if agent == "codex" and _codex_queue_deliver_locked(
+                         pi_inbox_required=False, codex_queue=True):
+    if agent == "codex" and codex_queue and _codex_queue_deliver_locked(
             name, load_session(name)[1], message, timing, attempt) == "submitted":
         return "codex queue"
     if agent == "pi":
@@ -15089,7 +15126,7 @@ def session_send(name, message, verify=False, hold_when_working=False):
     _send_serialized(name, message, verify, hold_when_working=hold_when_working)
 
 def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False,
-                     pi_inbox_required=False):
+                     pi_inbox_required=False, codex_queue=True):
     """The delivery half of `session_send`: take the delivery lock and send.
     Callers have already established readiness (once per operation). Returns
     the route the message took."""
@@ -15106,7 +15143,7 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
             route = happier_send(name, rec, message, timing)
         else:
             route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working,
-                                         pi_inbox_required)
+                                         pi_inbox_required, codex_queue)
     if route == "codex queue":
         print(f"sent to {name} (codex queue)")
     elif route.startswith("pi inbox: "):

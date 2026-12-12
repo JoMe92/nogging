@@ -46,6 +46,7 @@ class BackendError(RuntimeError):
 @dataclass(frozen=True)
 class Capabilities:
     capture_attributes: bool = False
+    send_text_from_stdin: bool = False
     read_only_attach: bool = False
     agent_status: bool = False
 
