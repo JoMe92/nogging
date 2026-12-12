@@ -46,6 +46,7 @@ prefix, so a page that has not moved keeps its own look.
 | Time | `time` | a `<time>` with `datetime` and `title`, text from the time helpers of the session page |
 | Freshness and priority | `freshness`, `freshnessState`, `priority` | a mark and words, never colour alone: "Updated 2 min ago", "Stale, updated …", "Out of date, updated …"; High, Medium or Low priority with a shape. Fresh within 5 minutes, stale within an hour |
 | Row | `row` | a list item with the shared density and a 44 px minimum; `selected` adds the selection role and `aria-current` |
+| Toolbar and status row | `toolbar`, `statusRow` | a labelled row of the controls of one page (`role="toolbar"`) and one row of short facts under it (how fresh, how often it reads, what it covers; `role="status"`, a stale row in the warning colour). The Agents, Session, Usage and Settings pages use them. The words of the activity views (current activity against a historical signal, "Pause live updates" as display-only, Refresh as secondary, what a request limits) come from `console/web/activity-model.js` |
 | Next action | `nextAction` | one framed region per page: a title, a line that says what the action changes and the primary button |
 | Actionable message | `actionable` | a notice that says what happened, why, and what to do next, with an optional command and buttons; warning and danger are announced at once |
 | States | `emptyState`, `loadingState`, `errorState` | a heading, a line of text and an optional command; `dom.js` re-exports `emptyState` |

@@ -298,3 +298,18 @@ time.ds-time { text-decoration: underline dotted; text-underline-offset: var(--s
 .ds-auth-busy { display: flex; align-items: center; gap: var(--space-3); color: var(--text-2); }
 .ds-spinner { width: var(--space-5); height: var(--space-5); border: 3px solid var(--border); border-top-color: var(--accent); border-radius: var(--radius-pill); animation: ds-spin var(--motion-spin) linear infinite; }
 .ds-specimen > .ds-rows { flex: 1 1 20rem; margin: 0; }
+
+/* ---- toolbar and status row: the controls and the freshness of one page, in two rows ---- */
+.ds-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.ds-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-4);
+  color: var(--text-2);
+  font-size: var(--type-2);
+}
+.ds-status-item { min-width: 0; overflow-wrap: anywhere; }
+.ds-status-row-stale { color: var(--warning-text); }
+.display-note { margin: 0 0 var(--space-2); }
