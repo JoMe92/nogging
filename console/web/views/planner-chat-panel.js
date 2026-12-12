@@ -13,6 +13,11 @@
 // so a resend from a second tab is the same turn. An interrupted answer is *unknown* until the
 // owner resolves it; a finished answer can be forked into a new draft. The unsent text survives a
 // reload of the tab.
+//
+// Clients (TASK-NCW-012): when the host offers Claude Code beside Pi, the panel lets the owner pick
+// the client; an unavailable one shows why and Pi stays usable. A chat keeps the client and model it
+// started with: choosing another one offers a fork, which first shows the model, the transcript it
+// carries and the possible charges, and forks only when the owner confirms that preview.
 import { el, clear } from '../dom.js';
 import { button, field, notice, panel, select, setField, textarea } from '../components.js';
 import { MESSAGE_MAX_BYTES, announce, canRetry, interrupted, messageBytes, newTurn, quotaText, reduceTurn } from '../planner-chat.js';
@@ -23,28 +28,81 @@ export const FOLLOW_MS = 2000;
 
 export const AUTHORITY_NOTE = 'The planner reads the project at its current commit and can change nothing: no command, file, ticket, Bead, planning lock or agent message.';
 
-/** The model and effort choices, or the reason the chat cannot run here. */
-export function controlsNodes({ caps, choice, quota }, on) {
+export const CLIENT_LABELS = Object.freeze({ pi: 'Pi', claude: 'Claude Code' });
+const clientLabel = (runtime) => CLIENT_LABELS[runtime] ?? runtime ?? 'Pi';
+
+/** The planning clients of a capabilities answer: its `clients`, or Pi alone from an older Console. */
+export function clientsOf(caps) {
+  if (!caps) return [];
+  return Array.isArray(caps.clients) && caps.clients.length ? caps.clients : [{ ...caps, runtime: caps.runtime ?? 'pi' }];
+}
+
+/** The first model of `client` to choose: a ready one if there is one. */
+export function firstChoice(client) {
+  const first = client?.models?.find((m) => m.state === 'ready') ?? client?.models?.[0];
+  return first ? { runtime: client.runtime ?? 'pi', provider: first.provider, model: first.model, thinking: first.effort } : null;
+}
+
+/** Whether `choice` is another client or model than the one the chat is pinned to. */
+export function leavesPin(pinned, choice) {
+  if (!pinned?.provider || !choice) return false;
+  return (pinned.runtime ?? 'pi') !== (choice.runtime ?? 'pi') || pinned.provider !== choice.provider || pinned.model !== choice.model;
+}
+
+/** What a fork into another client carries and may cost, and the owner's two answers. */
+export function consentNodes(preview, on) {
+  const to = `${clientLabel(preview.to?.runtime)} ${preview.to?.model ?? ''}`.trim();
+  return notice({ kind: 'warning', title: `Fork this chat into ${to}?` },
+    el('p', null, `Model: ${to} (${preview.to?.provider ?? 'unknown provider'}), instead of ${clientLabel(preview.from?.runtime)} ${preview.from?.model ?? ''}.`),
+    el('p', null, `Context: ${preview.transfer?.turns ?? 0} earlier turns (${preview.transfer?.bytes ?? 0} bytes) go to it as quoted text with your first message.`),
+    el('p', null, `Charges: ${preview.charges ?? 'not known'}`),
+    ...(preview.notes ?? []).map((note) => el('p', { class: 'planner-chat-meta' }, note)),
+    el('div', { class: 'ds-actions' },
+      button({ label: 'Fork and continue there', variant: 'primary', on: { click: () => on.confirmFork() } }),
+      button({ label: 'Keep this chat', variant: 'quiet', on: { click: () => on.cancelFork() } })));
+}
+
+/** The client, model and effort choices, or the reason the chat or the chosen client cannot run here. */
+export function controlsNodes({ caps, choice, quota, pinned = null, consent = null }, on) {
   if (!caps) return [el('p', { class: 'planner-chat-meta' }, 'Reading what the planner offers…')];
   if (!caps.available) {
     return [notice({ kind: 'info', title: 'The planning chat is not available here' }, el('p', null, caps.reason ?? 'It is off on this host.'))];
   }
-  const models = select({
+  const clients = clientsOf(caps);
+  const client = clients.find((c) => c.runtime === (choice?.runtime ?? 'pi')) ?? clients[0];
+  const row = [];
+  if (clients.length > 1) {
+    row.push(field({ id: 'planner-chat-client', label: 'Client', control: select({
+      name: 'client', value: client.runtime,
+      options: clients.map((c) => ({ value: c.runtime, label: `${clientLabel(c.runtime)}${c.available ? '' : ' (unavailable)'}` })),
+      on: { change: (event) => on.client?.(event.target.value) },
+    }) }));
+  }
+  if (!client.available || !choice) {
+    return [el('div', { class: 'planner-chat-controls' }, ...row),
+      notice({ kind: 'info', title: `${clientLabel(client.runtime)} is not available here` }, el('p', null, client.reason ?? 'It offers no model on this host.'))];
+  }
+  row.push(field({ id: 'planner-chat-model', label: 'Model', control: select({
     name: 'model', value: `${choice.provider}/${choice.model}`,
-    options: caps.models.map((m) => ({ value: `${m.provider}/${m.model}`, label: `${m.model} (${m.provider}${m.state === 'ready' ? '' : `, ${m.state.replace('_', ' ')}`})` })),
+    options: client.models.map((m) => ({ value: `${m.provider}/${m.model}`, label: `${m.model} (${m.provider}${m.state === 'ready' ? '' : `, ${m.state.replace('_', ' ')}`})` })),
     on: { change: (event) => on.model(event.target.value) },
-  });
-  const efforts = select({
+  }) }));
+  row.push(field({ id: 'planner-chat-effort', label: 'Effort', control: select({
     name: 'effort', value: choice.thinking,
-    options: caps.efforts.map((level) => ({ value: level, label: level })),
+    options: client.efforts.map((level) => ({ value: level, label: level })),
     on: { change: (event) => on.effort(event.target.value) },
-  });
-  return [
-    el('div', { class: 'planner-chat-controls' },
-      field({ id: 'planner-chat-model', label: 'Model', control: models }),
-      field({ id: 'planner-chat-effort', label: 'Effort', control: efforts })),
-    el('p', { class: 'planner-chat-meta' }, `Pi quota: ${quota ?? 'not read yet'}. Tools: ${caps.tools.join(', ')} (read only).`),
-  ];
+  }) }));
+  const nodes = [el('div', { class: 'planner-chat-controls' }, ...row)];
+  nodes.push(el('p', { class: 'planner-chat-meta' }, client.runtime === 'pi'
+    ? `Pi quota: ${quota ?? 'not read yet'}. Tools: ${client.tools.join(', ')} (read only).`
+    : `Charges: ${client.charges ?? 'not known'} Tools: none; ${clientLabel(client.runtime)} sees only what you write.`));
+  for (const mode of (client.modes ?? []).filter((m) => !m.available)) nodes.push(el('p', { class: 'planner-chat-meta' }, `Not offered: ${mode.reason}`));
+  if (consent) nodes.push(consentNodes(consent, on));
+  else if (leavesPin(pinned, choice)) {
+    nodes.push(el('p', { class: 'planner-chat-meta' }, `This chat continues with ${clientLabel(pinned.runtime)} ${pinned.model}; another client or model continues in a fork.`),
+      el('div', { class: 'ds-actions' }, button({ label: `Fork into ${clientLabel(choice.runtime)} ${choice.model}`, variant: 'secondary', on: { click: () => on.forkInto?.() } })));
+  }
+  return nodes;
 }
 
 /** One turn in the transcript: the owner's message and the planner's answer as plain text. */
@@ -104,7 +162,8 @@ export function chatPanel(on) {
  * @returns {{leave: () => void}}
  */
 export function mountChat(container, { api, draftId, readUsage = async () => null, storage = sessionStore(), onForked = openDraft }) {
-  const state = { caps: null, choice: null, quota: null, turns: [], active: null, abort: null, closed: false, copy: null, timer: null };
+  const state = { caps: null, choice: null, quota: null, turns: [], active: null, abort: null, closed: false, copy: null, timer: null,
+    pinApplied: false, consent: null };
   const view = chatPanel({ send: (text) => send(text), stop: () => stop() });
   container.append(view.node);
   const keeper = composerKeeper(storage, draftId);
@@ -113,11 +172,13 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
 
   const paintControls = () => {
     clear(view.controls);
-    view.controls.append(...controlsNodes(state, {
-      model: (value) => { const [provider, ...rest] = value.split('/'); state.choice = { ...state.choice, provider, model: rest.join('/') }; },
+    view.controls.append(...controlsNodes({ ...state, pinned: state.copy?.chat ?? null }, {
+      client: (runtime) => { state.choice = firstChoice(clientsOf(state.caps).find((c) => c.runtime === runtime)) ?? { runtime }; state.consent = null; paintControls(); },
+      model: (value) => { const [provider, ...rest] = value.split('/'); state.choice = { ...state.choice, provider, model: rest.join('/') }; state.consent = null; paintControls(); },
       effort: (value) => { state.choice = { ...state.choice, thinking: value }; },
+      forkInto: () => forkInto(), confirmFork: () => forkInto(state.consent), cancelFork: () => { state.consent = null; paintControls(); },
     }));
-    const off = !state.caps?.available;
+    const off = !chosenAvailable();
     view.message.disabled = off;
     view.send.disabled = off || Boolean(state.active);
   };
@@ -128,8 +189,11 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
     const last = state.turns.at(-1);
     view.status.textContent = last ? announce(last) : '';
     view.stop.disabled = !state.active;
-    view.send.disabled = !state.caps?.available || Boolean(state.active);
+    view.send.disabled = !chosenAvailable() || Boolean(state.active);
   };
+  /** Whether the chosen client can answer here. */
+  const chosenAvailable = () => Boolean(state.caps?.available && state.choice?.provider
+    && clientsOf(state.caps).find((c) => c.runtime === (state.choice.runtime ?? 'pi'))?.available);
   const update = (index, change) => {
     state.turns[index] = change(state.turns[index]);
     paintTurns();
@@ -154,14 +218,30 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
     if (!state.active && state.copy.chat.active) state.timer = setTimeout(refresh, FOLLOW_MS);
   }
 
-  /** A chat continues with the model it started with; another one is a fork. */
+  /** A chat opens with the client and model it started with; choosing another one offers a fork. */
   function pinModel() {
-    const { provider, model } = state.copy?.chat ?? {};
-    if (!provider || !state.choice || (state.choice.provider === provider && state.choice.model === model)) return;
-    if (state.caps?.models?.some((m) => m.provider === provider && m.model === model)) {
-      state.choice = { ...state.choice, provider, model };
+    const { runtime, provider, model, thinking } = state.copy?.chat ?? {};
+    if (state.pinApplied || !provider || !state.caps) return;
+    state.pinApplied = true;
+    const client = clientsOf(state.caps).find((c) => c.runtime === (runtime ?? 'pi'));
+    if (client?.models?.some((m) => m.provider === provider && m.model === model)) {
+      state.choice = { runtime: runtime ?? 'pi', provider, model, thinking: thinking ?? state.choice?.thinking };
       paintControls();
     }
+  }
+
+  /** Fork from the newest finished answer into the chosen client: first the preview, then with its consent. */
+  async function forkInto(preview = null) {
+    const turn = [...state.turns].reverse().find(canFork);
+    if (!turn) { say('Nothing here can be carried over yet; start a new chat for this client.'); return; }
+    const { runtime = 'pi', provider, model } = state.choice ?? {};
+    state.forkRequest = preview ? state.forkRequest : newUuid();
+    const r = await api.fork(draftId, turn.seq, state.copy?.chat.revision, state.forkRequest,
+      { client: { runtime, provider, model }, consent: preview?.consent });
+    if (r.ok) { state.consent = null; onForked(r.body.draft.id); return; }
+    state.consent = r.code === 'consent_required' && !preview ? r.body.preview : null;
+    if (!state.consent) say(r.text);
+    paintControls();
   }
 
   async function resolve(turn) {
@@ -183,7 +263,11 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
   }
 
   async function send(text) {
-    if (state.active || !state.caps?.available || !text.trim() || messageBytes(text) > MESSAGE_MAX_BYTES) return;
+    if (state.active || !chosenAvailable() || !text.trim() || messageBytes(text) > MESSAGE_MAX_BYTES) return;
+    if (leavesPin(state.copy?.chat, state.choice) && state.copy?.chat?.turns > 0) {
+      say('This chat continues with the client and model it started with; fork it to use another one.');
+      return;
+    }
     const turn = newTurn(requestFor(draftId, seenTurns(state.copy, state.turns), text), text);
     keeper.write(text); // until the Console has it
     state.turns.push(turn);
@@ -218,8 +302,7 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
     await refresh();
     const caps = await api.chat();
     state.caps = caps.ok ? caps.body : { available: false, reason: caps.text };
-    const first = state.caps.models?.find((m) => m.state === 'ready') ?? state.caps.models?.[0];
-    if (first) state.choice = { provider: first.provider, model: first.model, thinking: first.effort };
+    state.choice = firstChoice(clientsOf(state.caps).find((c) => c.available) ?? clientsOf(state.caps)[0]);
     pinModel();
     state.quota = quotaText(await readUsage());
     if (!state.closed) paintControls();

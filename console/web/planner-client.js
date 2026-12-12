@@ -40,7 +40,8 @@ export const REFUSAL_TEXT = Object.freeze({
   request_mismatch: 'That message was already sent with other text. Reload the chat and send it again.',
   turn_unknown: 'The last reply was interrupted and may have finished. Resolve it before you send again.',
   nothing_unresolved: 'That reply needs nothing more.',
-  model_pinned: 'This chat continues with the model it started with. Fork it to use another model.',
+  model_pinned: 'This chat continues with the client and model it started with. Fork it to use another one.',
+  consent_required: 'Confirm the model, the context it carries and the possible charges before forking.',
   chat_full: 'This chat holds the most messages it can. Fork it to continue.',
   preview_stale: 'The chat changed since the preview. Check the new preview before deleting.',
   deleted: 'This chat was deleted permanently.',
@@ -155,7 +156,10 @@ export function plannerClient(fetchFn) {
     },
     resolve: (id, request, revision) => post(`${draft(id)}/resolve`, { request, revision }),
     /** `requestId` makes a retry of the same fork return the draft it made, not a second one. */
-    fork: (id, seq, revision, requestId) => post(`${draft(id)}/fork`, { seq, revision, request_id: requestId }),
+    /** With `client` it forks into another client or model: first a preview, then with its `consent`. */
+    fork: (id, seq, revision, requestId, { client, consent } = {}) => post(`${draft(id)}/fork`, {
+      seq, revision, request_id: requestId, ...(client ? { client } : {}), ...(consent ? { consent } : {}),
+    }),
     exportHref: (id) => `${BASE}${draft(id)}/export`,
     deletion: (id) => get(`${draft(id)}/deletion`),
     remove: (id, confirm) => post(`${draft(id)}/delete`, { confirm }),
