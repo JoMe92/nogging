@@ -514,5 +514,92 @@ class ResumeMarkerTests(unittest.TestCase):
         self.assertFalse(sig.resume_covers(None, self.SEEN, None), "no marker covers nothing")
 
 
+class ReplacementTests(unittest.TestCase):
+    """TASK-LCF-002: a replacement pull request is proven only by its exact identity."""
+    HEAD = "8" * 40
+
+    def done(self, reason, kind="done", at="2026-12-12T16:00:00Z"):
+        return {"kind": kind, "reason": reason, "at": at, "seq": 0}
+
+    def row(self, **fields):
+        row = {"number": 602, "url": "https://github.com/o/r/pull/602", "isCrossRepository": False,
+               "baseRefName": "develop", "headRefOid": self.HEAD, "state": "OPEN",
+               "title": "feat(console): responsive navigation [SPEC-p8wi]"}
+        row.update(fields)
+        return row
+
+    def test_the_hint_is_the_one_pull_request_the_done_names(self):
+        self.assertEqual(602, sig.replacement_hint(self.done("PR #602 open, CI green (supersedes #600)")))
+        self.assertEqual(616, sig.replacement_hint(self.done("PR #616 open, CI green; supersedes #609")))
+        self.assertEqual(615, sig.replacement_hint(self.done("PR #615 open; PR #615 is green")))
+        for reason in ("PR #602 open, supersedes PR #600", "pushed, see #602", "PR 602 open", "", "PR #12345678"):
+            with self.subTest(reason=reason):
+                self.assertIsNone(sig.replacement_hint(self.done(reason)))
+
+    def test_a_later_blocker_or_an_older_instance_gives_no_hint(self):
+        self.assertIsNone(sig.replacement_hint(self.done("PR #602 open", kind="blocked")))
+        self.assertIsNone(sig.replacement_hint(None))
+        self.assertIsNone(sig.replacement_hint({"kind": "done", "reason": None}))
+        started = "2026-12-12T16:30:00+00:00"
+        self.assertIsNone(sig.replacement_hint(self.done("PR #602 open"), started))
+        self.assertIsNone(sig.replacement_hint(self.done("PR #602 open", at="soon"), started))
+        self.assertEqual(602, sig.replacement_hint(self.done("PR #602 open", at="2026-12-12T17:00:00Z"), started))
+
+    def test_the_exact_candidate_is_accepted_open_or_merged(self):
+        self.assertIsNone(sig.replacement_refusal(self.row(), 602, self.HEAD, "SPEC-p8wi"))
+        self.assertIsNone(sig.replacement_refusal(self.row(state="MERGED"), 602, self.HEAD, "SPEC-p8wi"))
+        self.assertIsNone(sig.replacement_refusal(self.row(title="feat: navigation"), 602, self.HEAD, "SPEC-p8wi"))
+
+    def test_any_other_identity_is_refused(self):
+        cases = {
+            "another number": (self.row(number=600), "another pull request"),
+            "untrusted link": (self.row(url="http://github.com/o/r/pull/602"), "link"),
+            "link to another": (self.row(url="https://github.com/o/r/pull/6020"), "link"),
+            "fork": (self.row(isCrossRepository=True), "fork"),
+            "unknown origin": (self.row(isCrossRepository=None), "fork"),
+            "wrong base": (self.row(baseRefName="main"), "target develop"),
+            "new head": (self.row(headRefOid="9" * 40), "current head"),
+            "short head": (self.row(headRefOid=self.HEAD[:12]), "current head"),
+            "closed": (self.row(state="CLOSED"), "closed without a merge"),
+            "unknown state": (self.row(state=None), "state is unknown"),
+            "unrelated Bead": (self.row(title="fix: other [SPEC-zzzz]"), "other work"),
+            "two Beads": (self.row(title="fix [SPEC-p8wi] [SPEC-zzzz]"), "other work"),
+            "no title": (self.row(title=None), "other work"),
+        }
+        for name, (row, words) in cases.items():
+            with self.subTest(name):
+                self.assertIn(words, sig.replacement_refusal(row, 602, self.HEAD, "SPEC-p8wi"))
+        self.assertIn("another", sig.replacement_refusal(None, 602, self.HEAD, "SPEC-p8wi"))
+        self.assertIn("current head", sig.replacement_refusal(self.row(headRefOid="HEAD"), 602, "HEAD", "SPEC-p8wi"))
+
+    def observation(self, **fields):
+        obs = {"pr_number": 602, "pr_state": "OPEN", "head_sha": self.HEAD,
+               "delivery": {"pr": 602, "head": self.HEAD}}
+        obs.update(fields)
+        return obs
+
+    def test_a_delivery_is_proven_for_its_candidate_head_and_age(self):
+        self.assertTrue(sig.delivered(self.observation(), self.HEAD, 602, 30, 1800))
+        self.assertFalse(sig.delivered(self.observation(), self.HEAD, 602, 1801, 1800), "stale cache")
+        self.assertFalse(sig.delivered(self.observation(), self.HEAD, 602, None, 1800), "unreadable age")
+        self.assertFalse(sig.delivered(self.observation(), self.HEAD, 602, -5, 1800), "future observation")
+        self.assertTrue(sig.delivered(self.observation(pr_state="MERGED"), self.HEAD, 602, 99999, 1800))
+        self.assertFalse(sig.delivered(self.observation(pr_state="CLOSED"), self.HEAD, 602, 1, 1800))
+        self.assertFalse(sig.delivered(self.observation(), "9" * 40, 602, 1, 1800), "a new local head")
+        self.assertFalse(sig.delivered(self.observation(), self.HEAD, 603, 1, 1800), "another candidate")
+        self.assertFalse(sig.delivered(self.observation(delivery=None), self.HEAD, 602, 1, 1800), "unverified")
+        self.assertFalse(sig.delivered(self.observation(pr_number=600), self.HEAD, 602, 1, 1800))
+        self.assertFalse(sig.delivered({"status": "unknown", "candidate": 602}, self.HEAD, 602, 1, 1800))
+
+    def test_only_the_unpushed_gap_is_removed(self):
+        self.assertEqual(["dirty", "no-signal"], sig.without_unpushed(["dirty", "unpushed", "no-signal"], True))
+        self.assertEqual(["unpushed"], sig.without_unpushed(["unpushed"], False))
+        self.assertIsNone(sig.without_unpushed(None, True))
+
+    def test_the_grammar_is_the_console_evidence_grammar(self):
+        source = MODULE.with_name("console_api_evidence.py").read_text()
+        self.assertIn(f're.compile(r"{sig.PR_REF.pattern}")', source)
+
+
 if __name__ == "__main__":
     unittest.main()
