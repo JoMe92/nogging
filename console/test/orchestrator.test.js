@@ -70,7 +70,7 @@ exit 0
 `;
 
 function host(caller) {
-  const made = makeRoot({});
+  const made = makeRoot({}, { nested: true });
   const stateDir = join(made.root, 'state', 'console');
   const bin = join(made.root, 'bin');
   const systemd = join(made.root, 'systemd-stub');
@@ -83,12 +83,12 @@ function host(caller) {
     caller: envelope(who),
   }));
   script(caller);
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_SYSTEMCTL_DIR: systemd, XDG_CONFIG_HOME: join(made.root, 'config') };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_SYSTEMCTL_DIR: systemd, XDG_CONFIG_HOME: join(made.base, 'config') };
   const unit = unitName(made.root);
   const systemctlCalls = () => (existsSync(join(systemd, 'calls.log'))
     ? readFileSync(join(systemd, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []);
   const codes = () => (existsSync(join(stateDir, 'login-codes')) ? readdirSync(join(stateDir, 'login-codes')) : []);
-  return { ...made, stateDir, env, unit, unitPath: join(made.root, 'config', 'systemd', 'user', unit), script, systemctlCalls, codes };
+  return { ...made, stateDir, env, unit, unitPath: join(made.base, 'config', 'systemd', 'user', unit), script, systemctlCalls, codes };
 }
 
 function io(h, { isTTY = false, now = () => T0 } = {}) {

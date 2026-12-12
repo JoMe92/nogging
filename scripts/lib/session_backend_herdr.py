@@ -14,7 +14,8 @@ import sys
 import time
 import uuid
 
-from session_backend import BackendError, Capabilities, KEYS, safe_session_name
+from session_backend import (BackendError, Capabilities, CONSOLE_SERVER_REFUSAL, KEYS,
+                             console_service_unit, safe_session_name)
 
 
 def process_start(pid):
@@ -224,6 +225,12 @@ class HerdrBackend:
             if not self._running():
                 raise BackendError("herdr server is down; " + self._HOST_START)
             return self._owned_server()
+        # The Console service uses a running server and never starts one: a server started
+        # there would run under its confinement and end with the unit.
+        if console_service_unit() is not None:
+            if not self._running():
+                raise BackendError(CONSOLE_SERVER_REFUSAL.format(server=f"herdr server --session {self.session}"))
+            return self._owned_server()
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         config_path = self.state / "config.toml"
         receipt = self.state / "server.json"
@@ -267,6 +274,9 @@ class HerdrBackend:
         """Host-side idempotent server recovery, without creating a pane/record."""
         if os.environ.get("NOGG_OPENSPEC_FENCED") == "1":
             raise BackendError("herdr server start is host-only; run it from an unsandboxed shell")
+        if console_service_unit() is not None:
+            raise BackendError("herdr server start is host-only; the Console service cannot start it, "
+                               "run it from your own shell")
         return self._ensure_server()
 
     def prepare(self, name, cwd):

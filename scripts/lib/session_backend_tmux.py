@@ -2,18 +2,55 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import socket
 import shlex
 import struct
 import uuid
 
-from session_backend import BackendError, Capabilities, KEYS, safe_session_name
+from session_backend import (BackendError, Capabilities, CONSOLE_SERVER_REFUSAL, KEYS,
+                             console_service_unit, safe_session_name)
 
 
 def _namespace_links(pid):
     """Return PID and mount namespace links for a visible process."""
     return (os.readlink(f"/proc/{pid}/ns/pid"),
             os.readlink(f"/proc/{pid}/ns/mnt"))
+
+
+def _console_unit(pid):
+    """The Console unit process `pid` runs in, or None (isolated for testing)."""
+    return console_service_unit(pid)
+
+
+def _parent_pid(pid):
+    """The parent of process `pid`, from /proc (isolated for testing)."""
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("PPid:"):
+            return int(line.split()[1])
+    raise ValueError(f"no PPid in /proc/{pid}/status")
+
+
+def _user_manager_pid():
+    """The systemd user manager that runs this Console process: its first ancestor outside
+    the Console unit (a child cannot leave the unit's cgroup), or None when none is found."""
+    pid = "self"
+    for _ in range(64):
+        try:
+            pid = _parent_pid(pid)
+        except (OSError, ValueError):
+            return None
+        if pid <= 0:
+            return None
+        if _console_unit(pid) is None:
+            return pid
+    return None
+
+
+def _confined_caller():
+    """Whether this process must never start the tmux server: an OpenSpec-fenced sandbox,
+    or the Console service, whose confinement and lifetime a server started there shares."""
+    return os.environ.get("NOGG_OPENSPEC_FENCED") == "1" or _console_unit("self") is not None
 
 
 def server_namespace(config, socket_dir=None):
@@ -49,6 +86,18 @@ def server_namespace(config, socket_dir=None):
         caller_pid_ns, caller_mnt_ns = _namespace_links("self")
     except (OSError, ValueError):
         return {"class": "unknown", "pid": pid}
+    if server_pid_ns == caller_pid_ns and _console_unit("self") is not None:
+        # The Console service has a mount namespace of its own (ProtectSystem=strict), which
+        # a server it started shares. From inside it the host's server is the one in the user
+        # manager's mount namespace; any other is confined and ends with the unit.
+        manager = _user_manager_pid()
+        try:
+            manager_mnt_ns = _namespace_links(manager)[1] if manager is not None else None
+        except (OSError, ValueError):
+            manager_mnt_ns = None
+        if manager_mnt_ns is None:
+            return {"class": "unknown", "pid": pid}
+        return {"class": "host" if server_mnt_ns == manager_mnt_ns else "sandboxed", "pid": pid}
     same = server_pid_ns == caller_pid_ns and server_mnt_ns == caller_mnt_ns
     return {"class": "host" if same else "sandboxed", "pid": pid}
 
@@ -72,7 +121,8 @@ class TmuxBackend:
 
     @staticmethod
     def _fenced_prefix():
-        return ("-N",) if os.environ.get("NOGG_OPENSPEC_FENCED") == "1" else ()
+        # -N: a command that finds no server fails instead of starting one in this process.
+        return ("-N",) if _confined_caller() else ()
 
     def command(self, *args, check=True, stdin=None):
         argv = (self.binary, "-L", self.socket, *self._fenced_prefix(), *args)
@@ -81,28 +131,27 @@ class TmuxBackend:
         return self._run(*argv, check=check, input=stdin)
 
     def prepare(self, name, cwd):
-        """Check fenced callers can use the host server before any record is written."""
+        """Check fenced callers and the Console service can use the host server before any
+        record is written: neither may start it."""
         if safe_session_name(name) != name:
             raise BackendError("tmux session name is not backend-safe")
-        if os.environ.get("NOGG_OPENSPEC_FENCED") != "1":
+        if not _confined_caller():
             return {"name": name, "socket": self.socket}
+        if os.environ.get("NOGG_OPENSPEC_FENCED") == "1":
+            refusal = (f"tmux server -L {self.socket} is not running; a sandboxed session "
+                       "cannot start it, because it would end with this session; launch "
+                       "from an unsandboxed shell (the operator or the Orchestration Agent)")
+        else:
+            refusal = CONSOLE_SERVER_REFUSAL.format(server=f"tmux server -L {self.socket}")
         try:
             result = self.command("list-sessions", check=False)
         except OSError as exc:
-            raise BackendError(
-                f"tmux server -L {self.socket} is not running; a sandboxed session "
-                "cannot start it, because it would end with this session; launch "
-                f"from an unsandboxed shell (the operator or the Orchestration Agent): {exc}"
-            ) from exc
+            raise BackendError(f"{refusal}: {exc}") from exc
         if getattr(result, "returncode", 1) != 0:
             stderr = (getattr(result, "stderr", "") or "").strip()
             reason = (f": {stderr}" if stderr and "no server running" not in stderr.lower()
                       else "")
-            raise BackendError(
-                f"tmux server -L {self.socket} is not running; a sandboxed session "
-                "cannot start it, because it would end with this session; launch "
-                f"from an unsandboxed shell (the operator or the Orchestration Agent){reason}"
-            )
+            raise BackendError(f"{refusal}{reason}")
         return {"name": name, "socket": self.socket}
 
     @staticmethod

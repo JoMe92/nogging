@@ -334,6 +334,8 @@ check "the console unit runs the recorded service from the checkout" \
   grep -qx "ExecStart=\"$repo/scripts/nogg\" console service run" "$csvc"
 check "the console unit restarts the Console whenever it ends" grep -qx "Restart=always" "$csvc"
 check "the console unit works from the checkout" grep -qx "WorkingDirectory=$repo" "$csvc"
+check "the console unit can write the worktrees beside the checkout" \
+  grep -qx "ReadWritePaths=\"$(dirname "$repo")\" /tmp -%E/herdr" "$csvc"
 if command -v systemd-analyze >/dev/null 2>&1; then
   cverify=$(systemd-analyze --user verify "$csvc" 2>&1) || true
   check "the rendered console unit passes systemd-analyze" test -z "$cverify"
@@ -342,6 +344,13 @@ fi
 console_out=$( cd "$work" && mkdir -p unitsteps && cd unitsteps && git init -q && node "$cli" init --no-beads 2>&1 ) || true
 check "init names the units it suggests" grep -q "nogg-sync-unitsteps.timer" <<<"$console_out"
 check "init suggests nothing for the console unit" bash -c '! grep -qi "console" <<<"$1"' _ "$console_out"
+# Worktrees are the checkout's siblings, so the unit makes its parent writable: directly in the
+# home directory that voids ProtectHome, which init warns of (and `service enable` refuses).
+check "init does not warn of the console unit for a checkout one directory down" \
+  bash -c '! grep -q "would make your home directory writable" <<<"$1"' _ "$console_out"
+home_out=$( cd "$work" && mkdir -p homerepo && cd homerepo && git init -q && HOME="$work" node "$cli" init --no-beads --no-hooks 2>&1 ) || true
+check "init warns when the console unit would make the home directory writable" \
+  grep -q "would make your home directory writable" <<<"$home_out"
 check "init installs the Console" test -f "$repo/console/bin/nogg-console.js"
 check "init installs the Console shell" test -f "$repo/console/web/index.html"
 check "init installs the Console guide" test -f "$repo/docs/nogging/console.md"

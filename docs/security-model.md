@@ -559,6 +559,61 @@ an enforcement boundary against agents sharing the operator's user account. File
 record checks and the service cgroup check do not prevent that user from changing the
 record or unit outside the gated command.
 
+**The service's file system is confined, which narrows mistakes but stops no attacker.** The
+unit runs with `NoNewPrivileges=yes`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`,
+`ProtectSystem=strict` and `ProtectHome=read-only`, and everything the Console starts inherits
+them: a `nogg ticket` call, its `nogg session launch`, `git` and `bd`. Only what the Console and
+its ticket actions write stays writable: the directory that holds the canonical checkout (the
+checkout with its `.nogging/` state and locks, and the planner worktrees allocated beside it),
+nogg's cache (`CacheDirectory=nogging`, mode `0700`: usage reservations and the pull request
+cache), `/tmp`, and `~/.config/herdr` when it exists at start. `/tmp` is the host's
+(`PrivateTmp=no`), because the shared tmux server's socket lives in `/tmp/tmux-<uid>/`.
+
+A Console process that has been compromised can still write anywhere you can, by three routes
+this confinement does not close:
+
+- **The shared session server.** The Console connects to the tmux or herdr server that runs
+  outside the unit, and that server runs what it is told with your full rights: `tmux run-shell`,
+  a new window or a pane command can write your shell rc files, `~/.ssh`, your user units or
+  `~/.local/bin`. The confinement test shows this route on purpose: a pane it launches from
+  inside the emulated unit writes the home directory the unit cannot.
+- **The session bus.** The unit reaches your user manager over D-Bus, so `systemd-run --user`
+  or `systemctl --user` starts a process outside the unit, unconfined.
+- **The writable directories.** The checkout's parent stays writable, and code written there
+  (hooks, `scripts/`, a sibling repository) runs later outside the unit.
+
+Because the worktrees are the checkout's siblings, the unit makes the checkout's whole parent
+directory writable, and every other repository in it as well: with the checkout at
+`~/src/nogging`, all of `~/src` is writable. Put the checkout in a directory of its own (for
+example `~/src/nogging/nogging`) to keep the others out. A parent that would cancel the
+confinement is refused: `nogg console service enable` will not render the unit when the
+checkout sits directly in `/` (which voids `ProtectSystem`), directly in your home directory or
+a directory that holds it (which voids `ProtectHome`), or where its parent is, holds or lies in
+`~/.config` (or `$XDG_CONFIG_HOME`, which holds your user units), `~/.local` (the `~/.local/bin`
+on the unit's `PATH`) or `~/.ssh`; `nogg init` warns of the same. The home directory is checked
+both as `HOME` says and as your passwd entry gives it, which is the one systemd's `ProtectHome=`
+and `%h` follow.
+
+Two tools the Console runs keep their state in the home directory. `gh` reads its token and
+settings from `~/.config/gh`; the Console's calls only read (with `GH_NO_UPDATE_NOTIFIER=1`), and
+anything that writes there, `~/.cache/gh` or `~/.local/state/gh` (`gh auth login` or `refresh`,
+`gh config set`, an extension install, `gh api --cache`) fails inside the unit, so run it from
+your own shell. `bd` writes the Beads database through the shared Dolt server, which the host
+runs outside the unit, and the `.beads/` files in the checkout, which are writable; its telemetry
+in `~/.beads/eventsData` is read-only there and dropped, without failing the command. No `bd`
+the Console runs may start a Dolt server: every `nogg ticket`, `nogg api`, `nogg roadmap` and
+evidence call sets `BEADS_DOLT_AUTO_START=0` for itself and the `nogg session launch` it runs,
+and the unit sets it too (`Environment=BEADS_DOLT_AUTO_START=0`), so a call that forgets it still
+cannot start one inside the unit.
+
+A launch from the Console uses the tmux or herdr session server that runs on the host, and
+the agent runs in that server, outside the confinement. It never starts a server itself: a
+server started there would run confined and end with the next service restart, taking every
+session on it down. With no server running, `nogg session launch` (and so a ticket action)
+refuses before it writes a record and says to start the server from your own shell. The
+Console process is recognised by its cgroup, `nogg-console-<slug>.service`, which a child
+cannot leave, and the host's tmux server by its mount namespace, which is the user manager's.
+
 **The Orchestration Agent may open the Console (accepted trade-off).** The Product Owner
 decided on 2026-12-10 that the Orchestration Agent may start and configure the Console
 itself, so they can ask for it on the phone. Before, every act that opens the Console to a
