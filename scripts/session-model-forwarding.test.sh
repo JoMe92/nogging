@@ -44,6 +44,8 @@ for rt in claude codex pi; do
   cat >"$work/bin/$rt" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys
+if sys.argv[1:] == ["--help"]:   # the Pi 1.4.0 check of a Pi launch
+    print("  --session-id <id>"); sys.exit(0)
 with open(os.environ["RUNTIME_ARGV"], "w") as f:
     json.dump({"bin": os.path.basename(sys.argv[0]), "argv": sys.argv[1:]}, f)
 STUB
