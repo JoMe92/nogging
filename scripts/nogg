@@ -3777,6 +3777,14 @@ SESSION_TERMINAL_STATES = {"stopped", "failed", "retired"}
 # Environment variable names whose values must never reach the metadata record,
 # the tmux scrollback, or the log. Matched case-insensitively as substrings.
 SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH", re.I)
+# Names that match a secret pattern but hold no credential, compared whole and
+# case-insensitively (for a dotted `-c` key, its last segment). Their values are
+# ordinary words: NOGG_SESSION_AUTHORITY is `restricted` or `trusted`, so
+# scrubbing it blanks that word in every excerpt and signal. GIT_AUTHOR_EMAIL
+# stays scrubbed: an address is no credential, but it is private.
+NON_SECRET_NAMES = frozenset({"NOGG_SESSION_AUTHORITY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_DATE"})
+def non_secret_name(name):
+    return name.strip().rsplit(".", 1)[-1].upper() in NON_SECRET_NAMES
 # A dotted-key `= value` assignment whose key is secret-named, as it would
 # appear inside a `-c key=value` agent config override on the recorded
 # command line. The value (quoted or bare) is scrubbed even when it is a
@@ -4242,10 +4250,13 @@ def session_log_capture(log_path):
         int(scfg("session_log_rotation_depth", 3)))
 def secret_values():
     return [v for k, v in os.environ.items()
-            if v and len(v) >= 4 and SECRET_NAME_RE.search(k)]
+            if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
+def _redact_assignment(m):
+    if non_secret_name(m.group(1).split("=", 1)[0]): return m.group(0)
+    return m.group(1) + "***REDACTED***"
 def redact(text):
     for v in secret_values(): text = text.replace(v, "***REDACTED***")
-    return _SECRET_ASSIGN_RE.sub(lambda m: m.group(1) + "***REDACTED***", text)
+    return _SECRET_ASSIGN_RE.sub(_redact_assignment, text)
 def redact_argv(argv): return [redact(a) for a in argv]
 def owner_identity(explicit=None):
     user = explicit or os.environ.get("SUDO_USER") or getpass.getuser()
@@ -16251,7 +16262,9 @@ def run_quiet_denied(argv, rules, depth=0):
                     for j, (arg, word) in enumerate(zip(tail, pattern))):
                 return rule
     return None
-SECRET_NAME_RE = re.compile(r"(?i)(token|secret|passw(or)?d|api[_-]?key|credential|auth)")
+# Its own name: this file is one module, and a second SECRET_NAME_RE here would
+# replace the session redactor's pattern above (and drop its `_KEY`).
+RUN_QUIET_SECRET_NAME_RE = re.compile(r"(?i)(token|secret|passw(or)?d|api[_-]?key|credential|auth)")
 SECRET_VALUE_RE = re.compile(r"(?i)\b(bearer|basic|token)\s+\S+|\b(gh[pousr]_|github_pat_|glpat-|xox[abpr]-|sk-)[A-Za-z0-9_-]+")
 def run_quiet_shown(argv):
     """The command as printed in the summary, with credential-looking values
@@ -16265,9 +16278,9 @@ def run_quiet_shown(argv):
             hide_next = False
             continue
         name, eq, value = arg.partition("=")
-        if eq and value and SECRET_NAME_RE.search(name):
+        if eq and value and RUN_QUIET_SECRET_NAME_RE.search(name) and not non_secret_name(name):
             arg = f"{name}=***"
-        elif arg.startswith("--") and not eq and SECRET_NAME_RE.search(arg):
+        elif arg.startswith("--") and not eq and RUN_QUIET_SECRET_NAME_RE.search(arg):
             hide_next = True
         arg = SECRET_VALUE_RE.sub(lambda m: (m.group(1) + " ***") if m.group(1) else "***", arg)
         shown.append(arg)

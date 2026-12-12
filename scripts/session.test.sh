@@ -413,6 +413,34 @@ PY
 [[ "$out2" == "claude --key ***REDACTED*** --go" ]] \
   && echo "ok   - secret: redact() replaces a secret-named env value in argv" \
   || { echo "FAIL - secret: redact() did not scrub ($out2)"; fail=1; }
+# Regression (SPEC-klaz): a known non-secret AUTH name, NOGG_SESSION_AUTHORITY,
+# keeps its value, so the word `restricted` survives in an excerpt or a signal,
+# while a real AUTH- or _KEY-named secret is still scrubbed.
+auth_out=$(python3 - "$repo_root/scripts/nogg" <<'PY'
+import os, sys
+from importlib.machinery import SourceFileLoader
+os.environ["NOGG_SESSION_AUTHORITY"] = "restricted"
+os.environ["GH_AUTH_TOKEN"] = "zzz-auth-token-value"
+os.environ["ZZZ_SERVICE_KEY"] = "zzz-service-key-value"
+m = SourceFileLoader("sf_klaz", sys.argv[1]).load_module()
+print(m.redact("signal: a restricted session"))
+print(m.redact("NOGG_SESSION_AUTHORITY=restricted codex -c shell_environment_policy.set.NOGG_SESSION_AUTHORITY=trusted"))
+print(m.redact("use zzz-auth-token-value and zzz-service-key-value"))
+print(m.redact("codex -c model_providers.x.auth_token=sk-abc --cd ."))
+PY
+)
+[[ "$(sed -n 1p <<<"$auth_out")" == "signal: a restricted session" ]] \
+  && echo "ok   - secret: NOGG_SESSION_AUTHORITY's value is not treated as a secret" \
+  || { echo "FAIL - secret: the authority word was redacted ($auth_out)"; fail=1; }
+[[ "$(sed -n 2p <<<"$auth_out")" == "NOGG_SESSION_AUTHORITY=restricted codex -c shell_environment_policy.set.NOGG_SESSION_AUTHORITY=trusted" ]] \
+  && echo "ok   - secret: an exempt NAME=value assignment is left intact" \
+  || { echo "FAIL - secret: an exempt assignment was redacted ($auth_out)"; fail=1; }
+[[ "$(sed -n 3p <<<"$auth_out")" == "use ***REDACTED*** and ***REDACTED***" ]] \
+  && echo "ok   - secret: AUTH- and _KEY-named env values are still scrubbed" \
+  || { echo "FAIL - secret: a real secret survived beside the exemption ($auth_out)"; fail=1; }
+[[ "$(sed -n 4p <<<"$auth_out")" == "codex -c model_providers.x.auth_token=***REDACTED*** --cd ." ]] \
+  && echo "ok   - secret: a secret-named assignment is still scrubbed beside the exemption" \
+  || { echo "FAIL - secret: auth_token assignment survived ($auth_out)"; fail=1; }
 unset NOGGING_ROOT ANTHROPIC_API_KEY GH_TOKEN
 
 # ===========================================================================
