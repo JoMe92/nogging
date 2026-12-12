@@ -918,6 +918,7 @@ PY
     check "packed remove exits 0" [ "$rc" -eq 0 ]
     check "remove deletes the installed manifest" test ! -e "$manifest"
     check "remove keeps user hooks and skills" user_content_kept "user-first user-last"
+    check "remove takes the brief hooks away" brief_entries_installed 0
     check "remove deletes the installed nogging skills" test ! -e "$packrepo/.agents/skills/nogging-plan/SKILL.md"
     # remove deletes files, as for every verbatim tree; empty directories may remain.
     check "remove deletes the Pi extension home" \

@@ -32,7 +32,7 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 
 | Path | Behaviour |
 | --- | --- |
-| `.codex/hooks.json` | **Preserved, never clobbered.** If `bd init` wrote it (the `SessionStart` / `UserPromptSubmit` / `PreCompact` / `PostCompact` → `bd codex-hook` entries), those entries are kept exactly. Nogging adds no hook of its own; `mergeCodex` is an append-only merge seam for a future need. |
+| `.codex/hooks.json` | **Preserved, never clobbered.** If `bd init` wrote it (the `SessionStart` / `UserPromptSubmit` / `PreCompact` / `PostCompact` → `bd codex-hook` entries), those entries are kept exactly. Nogging appends one `SessionStart` entry of its own, once: `./scripts/nogg bead context --hook codex`, which hands a supervised session its Bead brief at start, resume and compaction ([the work context](work-context.md#the-brief-arrives-by-itself)). Without a `bd`-written file it creates one holding only that entry, and a later `bd setup codex` keeps it. Codex runs the file only with `[features] hooks = true` in `.codex/config.toml`, which `bd init` writes. `remove` takes the Nogging entry away again. |
 | `.codex/rules/nogging.rules` | The **execpolicy command floor** (shipped verbatim, refreshed on every `init`/`update`). |
 | `.codex/prompts/{plan,discovery-review,sync-now}.md` | The **workflow prompts** — Codex-format equivalents of the Claude `.claude/commands/` files. |
 

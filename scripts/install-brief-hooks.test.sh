@@ -3,8 +3,8 @@
 # `update` merge the `SessionStart` entries that run `nogg bead context --hook claude`
 # and `--hook codex` (agent-work-context TASK-AWC-003) into a target's
 # `.claude/settings.json` and `.codex/hooks.json` exactly once, next to the entries
-# `bd` and the operator wrote. The shipped entries are this repository's own, which
-# scripts/bead-context-hooks.test.sh runs.
+# `bd` and the operator wrote, and `remove` takes only them away again. The shipped
+# entries are this repository's own, which scripts/bead-context-hooks.test.sh runs.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,6 +22,7 @@ const path = require('path');
 const root = process.argv[2];
 const install = require(path.join(root, 'bin/lib/install'));
 const merge = require(path.join(root, 'bin/lib/merge'));
+const { removeInstallation } = require(path.join(root, 'bin/lib/remove'));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'nogging-brief-hooks-'));
 let count = 0;
 let fails = 0;
@@ -66,6 +67,13 @@ function merged(dir, opts = {}) {
   merge.mergeClaudeSettings(ctx);
   merge.mergeCodex(ctx);
   return ctx;
+}
+
+// How many hooks of `event` in `data` run the brief hook of `runtime`.
+function briefHooks(data, event, runtime) {
+  return ((data.hooks && data.hooks[event]) || [])
+    .flatMap((entry) => entry.hooks || [])
+    .filter((hook) => merge.namesBriefHook(hook.command || '', runtime)).length;
 }
 
 function ownEntry(rel, runtime) {
@@ -146,6 +154,36 @@ try {
     assert.deepStrictEqual(ctx.log.entries.filter((e) => e.path === CODEX).map((e) => e.action), ['create']);
   });
 
+  check('remove takes only the brief hooks away', () => {
+    const shared = { matcher: 'startup', hooks: [{ type: 'command', command: 'echo mine' }] };
+    const dir = repo({ [CLAUDE]: { hooks: { SessionStart: [BD_PRIME] } }, [CODEX]: BD_CODEX });
+    merged(dir);
+    // An operator who put their own hook into Nogging's Codex entry keeps it.
+    const codex = json(dir, CODEX);
+    codex.hooks.SessionStart[1].hooks.push(shared.hooks[0]);
+    fs.writeFileSync(path.join(dir, CODEX), JSON.stringify(codex, null, 2) + '\n');
+    const ctx = install.makeContext({ targetRoot: dir });
+    removeInstallation(ctx);
+    assert.deepStrictEqual(json(dir, CLAUDE).hooks.SessionStart, [BD_PRIME]);
+    assert.deepStrictEqual(json(dir, CLAUDE).hooks.PreToolUse, []);
+    assert.deepStrictEqual(json(dir, CODEX).hooks.SessionStart,
+      [BD_CODEX.hooks.SessionStart[0], { ...CODEX_BRIEF, hooks: [shared.hooks[0]] }]);
+    assert.deepStrictEqual(json(dir, CODEX).hooks.UserPromptSubmit, BD_CODEX.hooks.UserPromptSubmit);
+    assert.strictEqual(briefHooks(json(dir, CLAUDE), 'SessionStart', 'claude'), 0);
+    assert.strictEqual(briefHooks(json(dir, CODEX), 'SessionStart', 'codex'), 0);
+    const removed = ctx.log.entries.filter((e) => e.action === 'remove').map((e) => e.path);
+    for (const what of ['Nogging Claude guard', 'Nogging Claude brief hook', 'Nogging Codex brief hook']) {
+      assert.ok(removed.includes(what), what);
+    }
+  });
+
+  check('remove in a dry run leaves both files as they are', () => {
+    const dir = repo();
+    merged(dir);
+    const before = [read(dir, CLAUDE), read(dir, CODEX)];
+    removeInstallation(install.makeContext({ targetRoot: dir, dryRun: true }));
+    assert.deepStrictEqual([read(dir, CLAUDE), read(dir, CODEX)], before);
+  });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
