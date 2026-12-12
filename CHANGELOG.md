@@ -124,6 +124,13 @@ and GitHub Releases for that history.
   refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
   without control, bidi or zero-width characters, between untrusted-content markers that carry a
   random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
+- `nogg session capabilities --json` carries `schema_version: 2`: every answer names the control
+  that enforces it (`enforced_by`: `profile`, `sandbox`, `guard`, `launch` or `none`), a new
+  `isolation` answer reads `yes` only behind Codex's sandbox and `no` for Claude Code and Pi, and
+  `effective_authority` gives the profile, read-only, the command floor and the `openspec/` fence;
+  every earlier key stays. The new `nogg api capabilities` serves the same answer for every agent,
+  and the Console's Agents page ends with "What each agent may do". Missing isolation is reported,
+  never enforced. See `docs/agent-capabilities.md`. (SPEC-yt8v)
 - A Pi session can run Claude and GPT models, or any provider Pi supports: each Pi tier of the
   model-selection table gains `anthropic` and `openai-codex` rows beside its `zai` default, and
   `tier_overrides.<tier>.pi.providers` orders them while `.rows.<provider>` adds or replaces a
@@ -174,6 +181,12 @@ and GitHub Releases for that history.
 
 ### Fixed
 
+- A supervised Pi session launched with the `openspec/` fence can be kicked off again.
+  `session kickoff` used to wait 120 s and refuse, because Pi's readiness marker named a process
+  in the fence's own PID namespace, which was judged stale. Nogging now finds that process under
+  its host process ID and checks it like any other. A marker whose process is gone stays stale.
+  The same check now lets a fenced Pi prove which session it opened, and a resume sees a live
+  fenced Pi that already holds the session.
 - The docs no longer name Pi 0.85.0 as the validated version (it is 1.4.0), no longer say a Pi
   session's turn state is read from the pane, and `AGENTS.md` no longer calls Pi's `restricted`
   level floor-only.

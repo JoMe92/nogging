@@ -413,6 +413,34 @@ PY
 [[ "$out2" == "claude --key ***REDACTED*** --go" ]] \
   && echo "ok   - secret: redact() replaces a secret-named env value in argv" \
   || { echo "FAIL - secret: redact() did not scrub ($out2)"; fail=1; }
+# Regression (SPEC-klaz): a known non-secret AUTH name, NOGG_SESSION_AUTHORITY,
+# keeps its value, so the word `restricted` survives in an excerpt or a signal,
+# while a real AUTH- or _KEY-named secret is still scrubbed.
+auth_out=$(python3 - "$repo_root/scripts/nogg" <<'PY'
+import os, sys
+from importlib.machinery import SourceFileLoader
+os.environ["NOGG_SESSION_AUTHORITY"] = "restricted"
+os.environ["GH_AUTH_TOKEN"] = "zzz-auth-token-value"
+os.environ["ZZZ_SERVICE_KEY"] = "zzz-service-key-value"
+m = SourceFileLoader("sf_klaz", sys.argv[1]).load_module()
+print(m.redact("signal: a restricted session"))
+print(m.redact("NOGG_SESSION_AUTHORITY=restricted codex -c shell_environment_policy.set.NOGG_SESSION_AUTHORITY=trusted"))
+print(m.redact("use zzz-auth-token-value and zzz-service-key-value"))
+print(m.redact("codex -c model_providers.x.auth_token=sk-abc --cd ."))
+PY
+)
+[[ "$(sed -n 1p <<<"$auth_out")" == "signal: a restricted session" ]] \
+  && echo "ok   - secret: NOGG_SESSION_AUTHORITY's value is not treated as a secret" \
+  || { echo "FAIL - secret: the authority word was redacted ($auth_out)"; fail=1; }
+[[ "$(sed -n 2p <<<"$auth_out")" == "NOGG_SESSION_AUTHORITY=restricted codex -c shell_environment_policy.set.NOGG_SESSION_AUTHORITY=trusted" ]] \
+  && echo "ok   - secret: an exempt NAME=value assignment is left intact" \
+  || { echo "FAIL - secret: an exempt assignment was redacted ($auth_out)"; fail=1; }
+[[ "$(sed -n 3p <<<"$auth_out")" == "use ***REDACTED*** and ***REDACTED***" ]] \
+  && echo "ok   - secret: AUTH- and _KEY-named env values are still scrubbed" \
+  || { echo "FAIL - secret: a real secret survived beside the exemption ($auth_out)"; fail=1; }
+[[ "$(sed -n 4p <<<"$auth_out")" == "codex -c model_providers.x.auth_token=***REDACTED*** --cd ." ]] \
+  && echo "ok   - secret: a secret-named assignment is still scrubbed beside the exemption" \
+  || { echo "FAIL - secret: auth_token assignment survived ($auth_out)"; fail=1; }
 unset NOGGING_ROOT ANTHROPIC_API_KEY GH_TOKEN
 
 # ===========================================================================
@@ -756,6 +784,37 @@ check "pi-inbox: the session environment carries the inbox path" "NOGG_PI_INBOX=
 [[ ! -e $inbox ]] \
   && echo "ok   - pi-inbox: cleanup removes the retired session's inbox" \
   || { echo "FAIL - pi-inbox: the inbox survived cleanup"; fail=1; }
+unset NOGGING_ROOT
+
+# ===========================================================================
+# Scenario: missing isolation is reported, not enforced — a restricted Pi Lead
+# launches, and its capabilities read isolation `no` enforced by `none`
+# (pi-primary-runtime TASK-PPR-001, design Decision 3)
+# ===========================================================================
+root="$work/pi-noiso"; make_root "$root"
+mkdir -p "$root/.pi/extensions"
+cp "$here/../.pi/extensions/nogging-guard.ts" "$root/.pi/extensions/"
+export NOGGING_ROOT="$root"
+export TMUX_STUB_DIR="$work/pi-noiso-tmux"; mkdir -p "$TMUX_STUB_DIR"
+export BD_KNOWN="SPEC-pid"
+"$nogg" session launch --role lead --bead SPEC-pid --agent pi >"$out" 2>&1 \
+  && echo "ok   - pi-noiso: a restricted Pi Lead launches without OS isolation" \
+  || { echo "FAIL - pi-noiso: the restricted launch was refused"; cat "$out"; fail=1; }
+name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
+[[ -n "$name" && "$(record "$root/.nogging/state/sessions/$name.json" profile)" == "restricted" ]] \
+  && echo "ok   - pi-noiso: the session record is the restricted profile's" \
+  || { echo "FAIL - pi-noiso: no restricted record ($name)"; fail=1; }
+"$nogg" session capabilities --agent pi --json >"$out" 2>&1
+python3 - "$out" <<'PY' && echo "ok   - pi-noiso: its capabilities read isolation no, enforced by none" \
+  || { echo "FAIL - pi-noiso: capabilities"; cat "$out"; fail=1; }
+import json, sys
+doc = json.load(open(sys.argv[1]))
+isolation = doc["capabilities"]["isolation"]
+assert doc["profile"] == "restricted" and doc["schema_version"] == 2, doc
+assert (isolation["answer"], isolation["enforced_by"]) == ("no", "none"), isolation
+PY
+"$nogg" session stop "$name" >/dev/null 2>&1 || true
+"$nogg" session cleanup "$name" >/dev/null 2>&1 || true
 unset NOGGING_ROOT
 
 # ===========================================================================

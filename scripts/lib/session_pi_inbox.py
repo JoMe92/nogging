@@ -336,6 +336,39 @@ def descends_from(pid: int, ancestor: int, parent_of: Callable[[int], int | None
     return False
 
 
+def locate_in_namespace(pid: int, ns: str, proc: str | os.PathLike[str] = "/proc") -> int | None:
+    """The PID this /proc shows for the process that is `pid` inside PID
+    namespace `ns`, or None when no such process is visible from here.
+
+    A PID namespace's processes stay visible, under other PIDs, from every
+    ancestor namespace: a Pi inside the OpenSpec fence's own namespace is seen
+    by the host under its host PID. A process's `NSpid` line lists its PID in
+    each namespace from this /proc's down to its own, so the last entry is the
+    PID it reports for itself in its marker."""
+    root, wanted = Path(proc), str(pid)
+    try:
+        entries = os.scandir(root)
+    except OSError:
+        return None
+    with entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                if os.readlink(root / entry.name / "ns" / "pid") != ns:
+                    continue
+                status = (root / entry.name / "status").read_text()
+            except (OSError, UnicodeDecodeError):
+                continue
+            for line in status.splitlines():
+                if line.startswith("NSpid:"):
+                    ids = line.split()[1:]
+                    if ids and ids[-1] == wanted:
+                        return int(entry.name)
+                    break
+    return None
+
+
 def marker_age(inbox: str | os.PathLike[str], now: Callable[[], float] = time.time) -> float | None:
     """Seconds since the reader last refreshed the marker, or None without one."""
     try:
@@ -347,13 +380,21 @@ def marker_age(inbox: str | os.PathLike[str], now: Callable[[], float] = time.ti
 def judge_marker(marker: Any, record: dict, *, alive: Callable[[int], bool],
                  start_of: Callable[[int], str | None], pid_ns: str | None,
                  parent_of: Callable[[int], int | None] | None = None,
-                 age: float | None = None) -> tuple[str, str | None]:
+                 age: float | None = None,
+                 locate: Callable[[int, str], int | None] | None = None) -> tuple[str, str | None]:
     """("ready", None) when the marker counts, else ("stale", why). It counts only
     for a live process with the recorded start time that is the session's own
     process (it descends from the recorded session process when `parent_of` is
     given), the record's Pi session ID when the record has one, written after
     the session's last launch and refreshed by its reader within the last
-    HEARTBEAT_STALE_SECONDS (when `age` is given)."""
+    HEARTBEAT_STALE_SECONDS (when `age` is given).
+
+    A marker written in another PID namespace (an OpenSpec-fenced Pi writes its
+    fence's) is checked through `locate`, which maps its PID to the one this
+    namespace sees, and then exactly as one written here. When `locate` finds
+    no such process and the session was launched from this namespace, whose
+    descendants it can all see, the process is gone; otherwise it cannot be
+    checked from here."""
     if not isinstance(marker, dict) or marker.get("protocol") != PROTOCOL:
         return "stale", "it is not a readiness marker of this protocol"
     pid = marker.get("pid")
@@ -362,7 +403,12 @@ def judge_marker(marker: Any, record: dict, *, alive: Callable[[int], bool],
     if not isinstance(marker.get("start_time"), str) or not marker["start_time"]:
         return "stale", "it carries no process start time"
     if marker.get("pid_ns") and pid_ns and marker["pid_ns"] != pid_ns:
-        return "stale", "its process is in another PID namespace and cannot be checked from here"
+        here = locate(pid, marker["pid_ns"]) if locate else None
+        if here is None:
+            if locate and record.get("session_pid_ns") == pid_ns:
+                return "stale", "its process is gone (nothing in its PID namespace has its process ID)"
+            return "stale", "its process is in another PID namespace and cannot be checked from here"
+        pid = here
     if not alive(pid):
         return "stale", "its process is gone"
     if start_of(pid) != marker["start_time"]:

@@ -229,7 +229,10 @@ product decision.
   sync, no destructive shell, no extra directories. The wrapper sets no shell
   trace and takes no token as an argument; the recorded `command` and the log
   are run through a redactor that removes the values of secret-bearing
-  environment variables.
+  environment variables. A name counts as secret-bearing when it contains a
+  token, secret, password, key, credential or auth word. The exceptions are
+  `NOGG_SESSION_AUTHORITY`, `GIT_AUTHOR_NAME` and `GIT_AUTHOR_DATE`, which
+  hold no credential, so a word such as `restricted` stays readable.
 - **No autonomous claiming.** `session launch` issues no `bd` mutation (its
   only `bd` call is a read-only `bd show` to confirm the Bead exists). The
   appended system prompt (`.nogging/launch-prompts/no-autonomous-claim.md`) states that

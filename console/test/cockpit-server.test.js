@@ -91,3 +91,19 @@ test('The attention route answers the verb through the shared read, and only rea
   }
   assert.deepEqual(calls(), ['api delivery', 'api attention'], 'a write method starts no process');
 });
+
+test('The capabilities route reads `nogg api capabilities` once for many requests, and only reads are routed', async () => {
+  const { get, calls } = await start();
+  const first = await get('/api/v1/capabilities');
+  assert.equal(first.status, 200);
+  const body = JSON.parse(first.body);
+  assert.equal(body.error, null);
+  assert.deepEqual(body.data.agents.map((entry) => entry.agent), ['claude', 'codex', 'pi', 'antigravity']);
+  await get('/api/v1/capabilities');
+  assert.equal((await get('/api/v1/capabilities', 'HEAD')).status, 200);
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    const refused = await get('/api/v1/capabilities', method, { 'Content-Length': '0' });
+    assert.ok([403, 404, 405].includes(refused.status), `${method} → ${refused.status}`);
+  }
+  assert.deepEqual(calls().filter((call) => call === 'api capabilities'), ['api capabilities'], 'one process for every request');
+});

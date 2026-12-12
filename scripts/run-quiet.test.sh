@@ -57,7 +57,7 @@ quiet deflog -- false
 quiet nodash touch "$work/nodash-ran"
 mkdir -p "$work/floor-target"
 quiet floor -- rm -rf "$work/floor-target"
-quiet masked -- env GH_TOKEN=ghp_examplevalue123 API_KEY=plain false
+quiet masked -- env GH_TOKEN=ghp_examplevalue123 API_KEY=plain NOGG_SESSION_AUTHORITY=trusted false
 
 # Signal forwarding: signal the bridge itself once the command runs. The exec
 # shim restores a default SIGINT, which a non-interactive shell's `&` ignores.
@@ -212,6 +212,7 @@ o=$(out masked)
 check "a secret-named NAME=value is masked" has "$o" "'GH_TOKEN=***'"
 check "a known token prefix never reaches the summary" lacks "$o" "ghp_examplevalue123"
 check "an API_KEY value is masked" has "$o" "'API_KEY=***'"
+check "a known non-secret AUTH name keeps its value (SPEC-klaz)" has "$o" " NOGG_SESSION_AUTHORITY=trusted "
 
 if [[ $fail -ne 0 ]]; then
   echo "run-quiet checks failed" >&2

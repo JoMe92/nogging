@@ -318,6 +318,21 @@ class Owners(unittest.TestCase):
                                     herdr_agents=(), alive=alive, start_of=start_of, pid_ns="pid:[2]")
         self.assertIsNone(found)
 
+    # SPEC-vomy: an OpenSpec-fenced Pi is PID 3 of its fence's namespace pid:[9]
+    # and 4242 seen from here (pid:[1]).
+    def fenced(self, seen):
+        return ps.concurrent_owner(SID, records=(), markers=[("m", marker(pid=3) | {"pid_ns": "pid:[9]"})],
+                                   herdr_agents=(), alive=alive, start_of=start_of, pid_ns="pid:[1]",
+                                   locate=lambda pid, ns: seen.get((pid, ns)))
+
+    def test_resume_refuses_a_live_fenced_marker(self):
+        self.assertIn("Pi process 3", self.fenced({(3, "pid:[9]"): 4242}))
+
+    def test_a_fenced_marker_whose_process_is_gone_or_reused_is_no_owner(self):
+        self.assertIsNone(self.fenced({}))
+        self.assertIsNone(self.fenced({(3, "pid:[9]"): 4343}), "4343 has another start time")
+        self.assertIsNone(self.fenced({(3, "pid:[9]"): 999}), "999 is not running")
+
 
 class Identity(unittest.TestCase):
     record = {"pi_session_id": SID, "started_at": "2026-12-12T09:00:00+00:00"}
@@ -343,6 +358,19 @@ class Identity(unittest.TestCase):
         verdict = ps.marker_identity(dict(marker(), pid_ns="pid:[1]"), self.record, alive=alive,
                                      start_of=start_of, pid_ns="pid:[2]")[0]
         self.assertEqual(verdict, "absent")
+
+    def test_a_fenced_marker_proves_its_identity_through_its_host_pid(self):
+        fenced = dict(marker(pid=3, file="/s/a.jsonl"), pid_ns="pid:[9]")
+        def identity(seen):
+            return ps.marker_identity(fenced, self.record, alive=alive, start_of=start_of, pid_ns="pid:[1]",
+                                      locate=lambda pid, ns: seen.get((pid, ns)))
+        self.assertEqual(identity({(3, "pid:[9]"): 4242}), ("match", "/s/a.jsonl"))
+        self.assertEqual(identity({})[0], "absent", "a fenced Pi no longer running proves nothing")
+        self.assertEqual(identity({(3, "pid:[9]"): 4343})[0], "absent", "nor one whose PID was reused")
+        unfenced = ps.marker_identity(marker(file="/s/a.jsonl") | {"pid_ns": "pid:[1]"}, self.record,
+                                      alive=alive, start_of=start_of, pid_ns="pid:[1]",
+                                      locate=lambda pid, ns: self.fail("a marker of this namespace was located"))
+        self.assertEqual(unfenced, ("match", "/s/a.jsonl"))
 
     def test_a_resumed_session_that_opens_another_id(self):
         verdict, detail = self.identity(marker(sid=OTHER))

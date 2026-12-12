@@ -186,3 +186,44 @@ test('A hidden tab reads nothing', async () => {
   assert.ok(reads >= 1);
   feed.stop();
 });
+
+// ---- the capability lines of the Agents page (TASK-PPR-001) ----------------------------------
+
+const { agentsNodes, capabilitiesSection } = await import('../web/views/agents.js');
+const { capabilityLines, isolationText } = await import('../web/capabilities-model.js');
+const capabilities = () => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'capabilities.json'), 'utf8')).data;
+
+test('The Console says where isolation is missing', () => {
+  const lines = capabilityLines(capabilities());
+  assert.deepEqual(lines.map((line) => line.agent), ['claude', 'codex', 'pi', 'antigravity']);
+  const pi = lines.find((line) => line.agent === 'pi');
+  assert.equal(pi.isolation, 'Pi runs without OS isolation; its limits come from the guard and the launcher.');
+  assert.deepEqual(pi.gaps.map((gap) => [gap.name, gap.answer, gap.control]),
+    [['push', 'no', 'the guard'], ['open_pull_request', 'no', 'the guard'], ['in_process_specialists', 'unknown', 'nothing']]);
+  const claude = lines.find((line) => line.agent === 'claude');
+  assert.match(claude.isolation, /^Claude Code runs without OS isolation; its limits come from the permission profile and the launcher\.$/);
+  const codex = lines.find((line) => line.agent === 'codex');
+  assert.equal(codex.isolation, 'Codex runs inside an OS boundary, enforced by the OS sandbox.');
+  assert.ok(codex.gaps.every((gap) => gap.control === 'the OS sandbox' || gap.control === 'nothing'));
+  const agy = lines.find((line) => line.agent === 'antigravity');
+  assert.equal(agy.isolation, null);
+  assert.match(agy.error, /not readable/);
+  assert.equal(isolationText('X', { answer: 'maybe' }), 'Whether X runs inside an OS boundary is not known.');
+  assert.equal(isolationText('X', { answer: 'no', limited_by: ['root', 'none'] }), 'X runs without OS isolation.');
+});
+
+test('The Agents page shows each agent\'s line, and says when the answer is unavailable', () => {
+  const sessions = { groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [] };
+  const answer = { fetched_at: '2026-12-11T11:59:30Z', stale: false, live: false, data: sessions, error: null, loops: { loops: [] } };
+  const text = textOf(agentsNodes({ ...answer, capabilities: capabilities() }, NOW));
+  assert.match(text, /What each agent may do/);
+  assert.match(text, /Pi runs without OS isolation; its limits come from the guard/);
+  assert.match(text, /Push: no, enforced by the guard/);
+  assert.match(text, /never enforced/);
+  assert.doesNotMatch(textOf(agentsNodes(answer, NOW)), /What each agent may do/, 'nothing before the first read');
+  assert.match(textOf(capabilitiesSection(null)), /The agent capabilities are not available/);
+  const hostile = capabilities();
+  hostile.agents[2].capabilities.push.reason = '<img src=x onerror=alert(1)>';
+  hostile.agents[2].profile = '<img src=x>';
+  assert.equal(findAll(capabilitiesSection(hostile), (n) => n.tag === 'img').length, 0, 'every string stays text');
+});

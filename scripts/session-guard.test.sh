@@ -213,6 +213,66 @@ python3 -c "import json, sys; assert json.loads(sys.argv[1])['os_isolation'].sta
 pi_trusted=$(caps --agent pi --profile trusted)
 expect "Trusted capabilities are unchanged: push" yes "$(answer "$pi_trusted" push)"
 expect "Trusted capabilities are unchanged: open pull request" yes "$(answer "$pi_trusted" open_pull_request)"
+# The version-2 contract (pi-primary-runtime TASK-PPR-001, design Decisions 2 and 3):
+# every answer names its control, isolation is `yes` only behind an OS boundary,
+# and the version-1 keys stay.
+python3 - "$claude_restricted" "$claude_trusted" "$restricted" "$trusted" "$pi_restricted" "$pi_trusted" <<'V2' \
+  && ok "Every answer names what enforces it: Claude, Codex and Pi, restricted and trusted" || bad "capability contract v2"
+import json, sys
+names = ("claude/restricted", "claude/trusted", "codex/restricted", "codex/trusted", "pi/restricted", "pi/trusted")
+docs = dict(zip(names, (json.loads(text) for text in sys.argv[1:])))
+v1 = ("launch_child_sessions", "reach_dolt", "push", "open_pull_request", "rebase_without_operator",
+      "in_process_specialists")
+for name, doc in docs.items():
+    agent, profile = name.split("/")
+    assert doc["schema_version"] == 2, name
+    assert doc["agent"] == agent and doc["profile"] == profile, name
+    assert set(v1) < set(doc["capabilities"]), f"{name}: a version-1 answer is gone"
+    for key, row in doc["capabilities"].items():
+        assert {"answer", "reason", "enforced_by"} <= set(row), f"{name} {key}: {row}"
+        assert row["answer"] in ("yes", "no", "unknown"), f"{name} {key}"
+        assert row["enforced_by"] in ("profile", "sandbox", "guard", "launch", "none"), f"{name} {key}"
+    authority = doc["effective_authority"]
+    assert authority["profile"] == profile and authority["read_only"] is False, f"{name}: {authority}"
+    assert (authority["command_floor"], authority["openspec_fence"]) == ("on", "on"), f"{name}: {authority}"
+    assert ("authority" in authority) == (agent == "pi"), f"{name}: {authority}"
+    # Isolation is never claimed without an OS boundary.
+    isolation = doc["capabilities"]["isolation"]
+    expected = ("yes", "sandbox") if agent == "codex" else ("no", "none")
+    assert (isolation["answer"], isolation["enforced_by"]) == expected, f"{name}: {isolation}"
+    assert isolation["limited_by"] and set(isolation["limited_by"]) <= {"profile", "sandbox", "guard", "launch"}
+assert docs["pi/restricted"]["capabilities"]["push"]["enforced_by"] == "guard"
+assert docs["claude/restricted"]["capabilities"]["push"]["enforced_by"] == "profile"
+assert docs["codex/restricted"]["capabilities"]["push"]["enforced_by"] == "sandbox"
+assert "guard" in docs["pi/restricted"]["capabilities"]["isolation"]["limited_by"]
+assert docs["pi/trusted"]["effective_authority"]["authority"] == "trusted"
+assert docs["pi/restricted"]["os_isolation"].startswith("none"), "the version-1 Pi key stays"
+assert "os_isolation" not in docs["claude/trusted"]
+V2
+agy=$(caps --agent antigravity --profile restricted)
+python3 - "$agy" <<'AGY' && ok "Antigravity's answers stay unknown, as derived before" || bad "antigravity capabilities: $agy"
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["schema_version"] == 2
+assert {row["answer"] for row in doc["capabilities"].values()} == {"unknown"}, doc
+assert {row["enforced_by"] for row in doc["capabilities"].values()} == {"none"}, doc
+AGY
+# A danger-full-access Codex profile has no OS boundary, so it claims none.
+printf 'sandbox = "danger-full-access"\nask_for_approval = "never"\nnetwork_access = true\n' >"$work/open.codex.toml"
+open_codex=$(caps --agent codex --profile "$work/open.codex.toml")
+expect "Codex without a sandbox claims no isolation" no "$(field "$open_codex" isolation answer)"
+# The launch and `session capabilities` share one floor-and-fence rule.
+python3 - "$nogg" <<'FENCE' && ok "only an orchestrator profile lifts the floor or the fence" || bad "launch_floor_and_fence"
+import sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("sf_floor_fence", sys.argv[1]).load_module()
+lifted = {"nogging_floor": False, "nogging_openspec_readonly": False}
+assert m.launch_floor_and_fence("orchestrator", lifted) == (True, False)
+assert m.launch_floor_and_fence("lead", lifted) == (False, True)
+assert m.launch_floor_and_fence("specialist:architect", lifted) == (False, True)
+assert m.launch_floor_and_fence("planning", None) == (False, False)
+assert m.launch_floor_and_fence("orchestrator", None) == (False, True)
+FENCE
 # The authority a Pi spec resolves to, in process: a marked spec decides, an
 # unmarked one is trusted only as the stock trusted.pi.toml, an unknown value is refused.
 mkdir -p "$work/elsewhere"

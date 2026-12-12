@@ -3646,6 +3646,11 @@ class Adapter:
     # (the pane has no scrollback), so `limit` counts only with the idle composer
     # showing and no working marker. Codex-only.
     limit_idle_only: bool = False
+    # A limit line is stale once a newer turn follows it: a line matching
+    # `limit_newer_turn`, or a second `prompt` line (a submitted prompt above the
+    # composer). Claude-only.
+    limit_newer_turn: list = field(default_factory=list)
+    prompt: list = field(default_factory=list)
     idle: list = field(default_factory=list)
     # Checked only when `idle` would otherwise be reported (Claude-only — no
     # equivalent permission-mode status line exists for Codex).
@@ -3663,7 +3668,14 @@ CLAUDE_ADAPTER = Adapter(
     working=_pats(r"esc to interrupt"),
     waiting_bg=_pats(r"\d+ shells?( still running)?", r"\d+ monitors?"),
     needs_input=_pats(r"Do you want to proceed", r"Allow this", r"❯ 1\. Yes"),
-    limit=_pats(r"usage limit reached", r"rate limit", flags=re.I),
+    # `⎿  You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)` (Claude Code,
+    # 2026-12-12); the weekly and model limits share the wording. Anchored to the
+    # start of the line as Claude prints it, so a diff or a command quoting the
+    # wording does not hide the dialog it sits in.
+    limit=_pats(r"usage limit reached", r"rate limit", r"^\s*(?:⎿\s+)?You(?:'|’)ve hit your (?:[\w-]+ )*limit\b",
+                flags=re.I),
+    limit_newer_turn=_pats(r"^\s*[●⏺]\s", r"esc to interrupt"),
+    prompt=_pats(r"^\s*❯"),
     idle=_pats(r"❯\s*$"),
     manual_mode=_pats(r"⏸ manual mode on"),
 )
@@ -3706,21 +3718,44 @@ _CLASSIFY_ORDER = (
     ("working", "working"), ("waiting_bg", "waiting_background"),
     ("idle", "idle"),
 )
+def _kept_lines(pane_text, adapter):
+    """The last ~15 lines of a pane (never full scrollback) without benign chrome."""
+    lines = (pane_text or "").splitlines()[-15:]
+    return [ln for ln in lines if not any(p.search(ln) for p in adapter.ignore)]
+def _live_limit_index(kept, adapter):
+    """Index of the limit line that decides `limit`, or None: the last one, and
+    only while no newer turn follows it."""
+    hits = [i for i, ln in enumerate(kept) if any(p.search(ln) for p in adapter.limit)]
+    if not hits:
+        return None
+    after = kept[hits[-1] + 1:]
+    if any(p.search(ln) for ln in after for p in adapter.limit_newer_turn):
+        return None
+    if adapter.prompt and sum(1 for ln in after if any(p.search(ln) for p in adapter.prompt)) > 1:
+        return None
+    return hits[-1]
+def limit_text(pane_text, adapter):
+    """The pane's live limit line with the two after it (a reset clause wrapped at a
+    narrow width), or None when the pane shows no live limit."""
+    kept = _kept_lines(pane_text, adapter)
+    index = _live_limit_index(kept, adapter)
+    return None if index is None else " ".join(ln.strip() for ln in kept[index:index + 3])
 def classify(pane_text, adapter):
     """Classify `pane_text` (a captured tmux pane) under `adapter`.
 
     Reads only the last ~15 lines (never full scrollback), strips lines
     matching `adapter.ignore` first, then checks states in the fixed
-    precedence order above. An `idle` hit is narrowed to
+    precedence order above. A limit line counts only while no newer turn
+    follows it. An `idle` hit is narrowed to
     `awaiting_manual_approval` when `adapter.manual_mode` also matches one of
     the kept lines (Claude-only: `CODEX_ADAPTER.manual_mode` is empty, so
     this never fires for Codex). Returns `unknown` when nothing matches."""
-    lines = (pane_text or "").splitlines()[-15:]
-    kept = [ln for ln in lines
-            if not any(p.search(ln) for p in adapter.ignore)]
+    kept = _kept_lines(pane_text, adapter)
     for attr, state in _CLASSIFY_ORDER:
         patterns = getattr(adapter, attr)
         if patterns and any(p.search(ln) for ln in kept for p in patterns):
+            if state == "limit" and _live_limit_index(kept, adapter) is None:
+                continue
             if state == "limit" and adapter.limit_idle_only and (
                     not any(p.search(ln) for ln in kept for p in adapter.idle)
                     or any(p.search(ln) for ln in kept for p in adapter.working)):
@@ -3742,6 +3777,14 @@ SESSION_TERMINAL_STATES = {"stopped", "failed", "retired"}
 # Environment variable names whose values must never reach the metadata record,
 # the tmux scrollback, or the log. Matched case-insensitively as substrings.
 SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH", re.I)
+# Names that match a secret pattern but hold no credential, compared whole and
+# case-insensitively (for a dotted `-c` key, its last segment). Their values are
+# ordinary words: NOGG_SESSION_AUTHORITY is `restricted` or `trusted`, so
+# scrubbing it blanks that word in every excerpt and signal. GIT_AUTHOR_EMAIL
+# stays scrubbed: an address is no credential, but it is private.
+NON_SECRET_NAMES = frozenset({"NOGG_SESSION_AUTHORITY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_DATE"})
+def non_secret_name(name):
+    return name.strip().rsplit(".", 1)[-1].upper() in NON_SECRET_NAMES
 # A dotted-key `= value` assignment whose key is secret-named, as it would
 # appear inside a `-c key=value` agent config override on the recorded
 # command line. The value (quoted or bare) is scrubbed even when it is a
@@ -4207,10 +4250,13 @@ def session_log_capture(log_path):
         int(scfg("session_log_rotation_depth", 3)))
 def secret_values():
     return [v for k, v in os.environ.items()
-            if v and len(v) >= 4 and SECRET_NAME_RE.search(k)]
+            if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
+def _redact_assignment(m):
+    if non_secret_name(m.group(1).split("=", 1)[0]): return m.group(0)
+    return m.group(1) + "***REDACTED***"
 def redact(text):
     for v in secret_values(): text = text.replace(v, "***REDACTED***")
-    return _SECRET_ASSIGN_RE.sub(lambda m: m.group(1) + "***REDACTED***", text)
+    return _SECRET_ASSIGN_RE.sub(_redact_assignment, text)
 def redact_argv(argv): return [redact(a) for a in argv]
 def owner_identity(explicit=None):
     user = explicit or os.environ.get("SUDO_USER") or getpass.getuser()
@@ -7532,6 +7578,16 @@ def console_routing_data(api, records, signals):
         location=str(location), default_harness=default_harness,
         default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
         records=records, redact=redact, scrub_secrets=signals.scrub_secrets, settings_beads=settings_beads)
+def console_capabilities_data(signals):
+    """`nogg api capabilities` (TASK-PPR-001): the version-2 capability answer of every agent
+    under the configured default profile, from the derivation `session capabilities` prints."""
+    import console_api_capabilities as capabilities
+    try:
+        default_agent = resolve_agent(None)
+    except RuntimeError:
+        default_agent = "claude"
+    return capabilities.capabilities_data(lambda agent: capability_answer(agent, None), default_agent=default_agent,
+                                          redact=redact, scrub_secrets=signals.scrub_secrets, root=str(ROOT))
 def console_ticket_sources(api, records, signals, now_fn):
     """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
     ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
@@ -8627,6 +8683,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
                                  redact, signals.scrub_secrets, now_fn, last_output=console_last_output)
     elif verb == "routing":
         data = console_routing_data(api, records, signals)
+    elif verb == "capabilities":
+        data = console_capabilities_data(signals)
     elif verb in ("tickets", "ticket", "roadmap"):
         import console_api_tickets as tickets
         if verb == "ticket" and not name:
@@ -9544,7 +9602,8 @@ def pi_launch_session(resume, workdir, kickoff):
                    sorted(store.glob(f"*{mod.INBOX_SUFFIX}/{mod.READY_MARKER}"))] if store.is_dir() else []
         owner = mod.concurrent_owner(resume, records=records, markers=markers,
                                      herdr_agents=pi_herdr_agents(records), alive=pid_alive,
-                                     start_of=process_start, file=str(path), pid_ns=pid_namespace())
+                                     start_of=process_start, file=str(path), pid_ns=pid_namespace(),
+                                     locate=pi_inbox_module().locate_in_namespace)
     except mod.PiSessionError as exc:
         raise RuntimeError(str(exc)) from None
     if owner:
@@ -9904,6 +9963,21 @@ def routing_line(block):
     return "; ".join([line] + [f"skipped #{item['index']} {item['agent']}/{item['backend']}: "
                                f"{item['reason']} ({item['detail']})" for item in block["skipped"]])
 
+def launch_floor_and_fence(role_meta, source_settings):
+    """`(floor_lifted, openspec_readonly)` for a launch of this role. Execution roles
+    stay fenced even while another session plans; the wrapper enters the Linux mount
+    boundary before dispatching any tool. The command-floor / openspec-boundary lift
+    is the orchestrator's alone: the `nogging_floor` / `nogging_openspec_readonly`
+    profile keys are honoured ONLY for --role orchestrator. For every other role they
+    are ignored, so a lead or specialist session pointed at the `orchestrator` profile
+    still runs floored and openspec/-fenced. Shared by the launch and the effective
+    authority `session capabilities` reports."""
+    floor_lifted, openspec_readonly = False, role_meta != "planning"
+    if role_meta == "orchestrator" and isinstance(source_settings, dict):
+        floor_lifted = source_settings.get("nogging_floor") is False
+        if source_settings.get("nogging_openspec_readonly") is False:
+            openspec_readonly = False
+    return floor_lifted, openspec_readonly
 def _session_launch(role, bead, cwd, read_only, owner,
                    profile=None, prompt=None, full_access=False, agent=None,
                    resume=None, kickoff=False, planning_id=None, description=None,
@@ -10004,11 +10078,6 @@ def _session_launch(role, bead, cwd, read_only, owner,
         raise RuntimeError("--bead is required for every execution role (optional for planning and orchestrator)")
     if loop and agent not in ("claude", "codex", "pi", "antigravity"):
         raise RuntimeError(f"loop launch refused: unsupported agent {agent!r}")
-    # Execution roles remain fenced even while another session plans.
-    # The wrapper enters the Linux mount boundary before dispatching any tool.
-    openspec_readonly = (
-        not is_planning
-    )
     # Resolve and validate the launch profile / prompt before anything about a
     # session exists on disk or in tmux.
     profile_path, profile_label, prompt_path = resolved_launch_pair(
@@ -10018,6 +10087,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
         raise RuntimeError("--role orchestrator is Claude Code only in this version")
     launch_spec = load_launch_spec(agent, profile_path)
     source_settings = launch_spec if agent == "claude" else None
+    floor_lifted, openspec_readonly = launch_floor_and_fence(role_meta, source_settings)
     codex_spec = launch_spec if agent == "codex" else None
     pi_spec = launch_spec if agent == "pi" else None
     agy_spec = launch_spec if agent == "antigravity" else None
@@ -10064,17 +10134,6 @@ def _session_launch(role, bead, cwd, read_only, owner,
         if "requested_provider" in pi_prior:
             pi_provider = pi_prior["requested_provider"]
             pi_provider_source = pi_prior.get("requested_provider_source")
-    # The command-floor / openspec-boundary lift is the orchestrator's alone: the
-    # `nogging_floor` / `nogging_openspec_readonly` profile keys are honoured
-    # ONLY for --role orchestrator. For every other role they are ignored — the
-    # floor is unioned and openspec/ fenced exactly as before — so a lead or
-    # specialist session pointed at the `orchestrator` profile still runs floored
-    # and openspec/-fenced.
-    floor_lifted = False
-    if is_orchestrator and isinstance(source_settings, dict):
-        floor_lifted = source_settings.get("nogging_floor") is False
-        if source_settings.get("nogging_openspec_readonly") is False:
-            openspec_readonly = False
     records, grants = routed["bead"] if routed else launch_bead_state(
         bead, agent_state, is_planning, lead=role_meta == "lead")
     # Usage admission is the last refusal before helper negotiation, worktree,
@@ -10521,7 +10580,15 @@ def _session_launch(role, bead, cwd, read_only, owner,
     return name
 
 CAPABILITIES = ("launch_child_sessions", "reach_dolt", "push", "open_pull_request",
-                "rebase_without_operator", "in_process_specialists")
+                "rebase_without_operator", "in_process_specialists", "isolation")
+# The capability contract (pi-primary-runtime design Decision 2): version 2 adds
+# `schema_version`, `enforced_by` on every answer, the `isolation` answer and the
+# effective authority, and keeps every version-1 key.
+CAPABILITY_SCHEMA_VERSION = 2
+# What an answer names as its control: a runtime permission file, an OS boundary
+# the runtime applies, a same-user extension or hook, a flag or refusal of the
+# launcher, or nothing.
+CAPABILITY_CONTROLS = ("profile", "sandbox", "guard", "launch", "none")
 def _claude_rule_matches(rule, command):
     match = re.fullmatch(r"Bash\((.*)\)", rule) if isinstance(rule, str) else None
     if not match:
@@ -10532,25 +10599,39 @@ def _claude_rule_matches(rule, command):
     return command.startswith(pattern[:-1]) if pattern.endswith("*") else command == pattern
 def _claude_permission(settings, command):
     """`no` for a deny rule, `yes` for bypass or an allow rule, and `unknown` for
-    anything else, which another settings layer or a person may still decide."""
+    anything else, which another settings layer or a person may still decide. The
+    permission profile decides each of them."""
     permissions = settings.get("permissions") or {}
     if any(_claude_rule_matches(rule, command) for rule in permissions.get("deny") or []):
-        return "no", "the profile denies it"
+        return "no", "the profile denies it", "profile"
     if permissions.get("defaultMode") == "bypassPermissions":
-        return "yes", "the profile bypasses permission prompts"
+        return "yes", "the profile bypasses permission prompts", "profile"
     if any(_claude_rule_matches(rule, command) for rule in permissions.get("allow") or []):
-        return "yes", "the profile allows it"
-    return "unknown", "no rule in the profile decides it; it may need approval"
+        return "yes", "the profile allows it", "profile"
+    return "unknown", "no rule in the profile decides it; it may need approval", "profile"
 def _rebase_capability():
     """Every supervised runtime enters the fence through this helper, whose broker
     runs a fenced session's rebase; the wrapper refuses to start without it."""
     if (ROOT / "scripts/openspec-sandbox").is_file():
-        return "yes", "the sandbox broker rebases a clean worktree"
-    return "unknown", "scripts/openspec-sandbox is missing, so no broker is proven"
+        return "yes", "the sandbox broker rebases a clean worktree", "launch"
+    return "unknown", "scripts/openspec-sandbox is missing, so no broker is proven", "none"
 def _host_launch_capability():
-    """A launch from an unsandboxed session writes what this process can write."""
+    """A launch from an unsandboxed session writes what this process can write; a
+    read-only state path makes the launch refuse before any side effect."""
     unwritable = read_only_launch_path("lead")
-    return ("no", f"{unwritable} is read-only here") if unwritable else ("yes", "every launch state path is writable")
+    return (("no", f"{unwritable} is read-only here", "launch") if unwritable
+            else ("yes", "every launch state path is writable", "none"))
+# Isolation (design Decision 3): `yes` only where an OS boundary limits the agent
+# process. The fourth item, `limited_by`, names what limits a session instead.
+CLAUDE_ISOLATION = ("no", "Claude Code runs without OS isolation under every profile, by decision; its limits "
+                          "are the permission profile with the command floor, and the launch's openspec/ fence",
+                    "none", ["profile", "launch"])
+PI_ISOLATION = ("none: Pi runs without OS isolation under every profile, by decision (no network or "
+                "filesystem sandbox); for OS isolation use Codex's restricted level or a VM or container "
+                "around the whole host")
+PI_ISOLATION_ANSWER = ("no", "Pi runs without OS isolation under every profile, by decision; its limits come "
+                             "from the guard extension with the command floor, and the launch's openspec/ fence",
+                       "none", ["guard", "launch"])
 def _claude_capabilities(settings):
     settings = merge_floor(merge_signal_permission(merge_supervised_launch_permissions(settings, "lead")))
     specialists = sorted((ROOT / ".claude/agents").glob("*.md"))
@@ -10562,55 +10643,65 @@ def _claude_capabilities(settings):
         "open_pull_request": _claude_permission(settings, "gh pr create"),
         "launch_child_sessions": _host_launch_capability() if launch[0] == "yes" else launch,
         "rebase_without_operator": _rebase_capability() if rebase[0] == "yes" else rebase,
-        "in_process_specialists": (("yes", f"{len(specialists)} agents in .claude/agents") if specialists
-                                   else ("no", "no agent file in .claude/agents")),
+        "in_process_specialists": (("yes", f"{len(specialists)} agents in .claude/agents", "none") if specialists
+                                   else ("no", "no agent file in .claude/agents", "none")),
+        "isolation": CLAUDE_ISOLATION,
     }
 def _codex_capabilities(spec):
     sandbox, network = spec["sandbox"], spec["network_access"]
-    offline = ("no", "the sandbox has no network")
-    online = ("yes", "the sandbox allows the network")
+    sandboxed = sandbox != "danger-full-access"
+    control = "sandbox" if sandboxed else "profile"
+    offline = ("no", "the sandbox has no network", control)
+    online = ("yes", "the sandbox allows the network", control)
     outside = [path for path in launch_state_paths("lead") if ROOT not in (Path(path), *Path(path).parents)]
-    if sandbox == "danger-full-access":
-        launch = ("yes", "no filesystem sandbox")
+    if not sandboxed:
+        launch = ("yes", "no filesystem sandbox", "none")
     elif sandbox == "read-only" or outside:
-        launch = ("no", f"{outside[0]} is outside the sandbox's writable roots" if outside else "read-only sandbox")
+        launch = ("no", f"{outside[0]} is outside the sandbox's writable roots" if outside else "read-only sandbox",
+                  "sandbox")
     else:
         # Writable paths are necessary, not sufficient: the backend socket from
         # inside this sandbox is not something launch resolves.
-        launch = ("unknown", "the state paths are writable; the backend socket from this sandbox is not established")
+        launch = ("unknown", "the state paths are writable; the backend socket from this sandbox is not established",
+                  "sandbox")
     return {
         "launch_child_sessions": launch,
         "reach_dolt": online if network else offline,
         "push": online if network and sandbox != "read-only" else offline,
         "open_pull_request": online if network and sandbox != "read-only" else offline,
-        "rebase_without_operator": ("unknown", "the broker socket from inside Codex's sandbox is not established"),
-        "in_process_specialists": ("unknown", "Nogging dispatches no Codex subagent; `multi_agent` is untested here"),
+        "rebase_without_operator": ("unknown", "the broker socket from inside Codex's sandbox is not established",
+                                    "sandbox"),
+        "in_process_specialists": ("unknown", "Nogging dispatches no Codex subagent; `multi_agent` is untested here",
+                                   "none"),
+        "isolation": (("yes", f"Codex's {sandbox} sandbox is an OS boundary around every command Codex runs",
+                       "sandbox", ["sandbox", "launch"]) if sandboxed
+                      else ("no", "the danger-full-access sandbox applies no OS boundary", "none",
+                            ["profile", "launch"])),
     }
-PI_ISOLATION = ("none: Pi runs without OS isolation under every profile, by decision (no network or "
-                "filesystem sandbox); for OS isolation use Codex's restricted level or a VM or container "
-                "around the whole host")
 def _pi_capabilities(authority):
     """Pi's answers follow its authority (pi-harness-parity Decisions 2, 13 and 20).
     Each is `(answer, reason, enforced_by)`: `guard` for the guard extension's
-    denies, `launch` for a launch flag or refusal, `nothing` where no control
+    denies, `launch` for a launch flag or refusal, `none` where no control
     decides it. No answer rests on OS isolation, because Pi has none."""
     if not (ROOT / ".pi/extensions/nogging-guard.ts").is_file():
-        return {name: ("no", "the Pi guard is missing, so a launch refuses to start", "launch")
-                for name in CAPABILITIES}
+        refused = {name: ("no", "the Pi guard is missing, so a launch refuses to start", "launch")
+                   for name in CAPABILITIES if name != "isolation"}
+        return {**refused, "isolation": PI_ISOLATION_ANSWER}
     if authority == "restricted":
         push = ("no", "the guard denies git push under restricted authority", "guard")
         pull_request = ("no", "the guard denies gh under restricted authority", "guard")
         dolt = ("yes", "the local server through bd; the guard denies remote sync (bd sync, "
                        "bd dolt push/pull/clone, dolt push/pull/remote)", "guard")
     else:
-        push = ("yes", "trusted authority: the guard allows a plain git push", "nothing")
-        pull_request = ("yes", "trusted authority: the guard allows gh", "nothing")
-        dolt = ("yes", "trusted authority: the guard allows bd, remote sync included", "nothing")
+        push = ("yes", "trusted authority: the guard allows a plain git push", "none")
+        pull_request = ("yes", "trusted authority: the guard allows gh", "none")
+        dolt = ("yes", "trusted authority: the guard allows bd, remote sync included", "none")
     return {
-        "launch_child_sessions": (*_host_launch_capability(), "nothing"),
+        "launch_child_sessions": _host_launch_capability(),
         "reach_dolt": dolt, "push": push, "open_pull_request": pull_request,
-        "rebase_without_operator": (*_rebase_capability(), "nothing"),
+        "rebase_without_operator": _rebase_capability(),
         "in_process_specialists": _pi_specialists_capability(),
+        "isolation": PI_ISOLATION_ANSWER,
     }
 def _pi_specialists_capability():
     """In-process specialists for a Pi Lead: the specialists extension a launch
@@ -10625,38 +10716,65 @@ def _pi_specialists_capability():
     reason = (f"{len(available)} available of {len(roster)} roster entries in {PI_ROSTER_DIR}, run as bounded "
               f"child Pi processes by the specialist tool of .pi/extensions/nogging-specialists.ts")
     return ("yes", reason + (f"; {withheld}" if withheld else ""), "launch")
-def session_capabilities(agent=None, profile=None, as_json=False):
-    """What a Lead of this agent and authority can do, derived from what launch
-    resolves (session-wake design Decision 11). `unknown` means it cannot be
-    established here, and a caller treats it as no."""
+def lead_effective_authority(agent, profile_label, spec, pi_authority=None):
+    """The authority a Lead launched with this profile runs under, as the launch
+    resolves it: the profile label, whether its tools are read-only, the command
+    floor and the `openspec/` fence (`launch_floor_and_fence`), and for Pi the
+    guard's authority."""
+    floor_lifted, openspec_readonly = launch_floor_and_fence("lead", spec if agent == "claude" else None)
+    authority = {"profile": profile_label,
+                 "read_only": agent == "codex" and spec.get("sandbox") == "read-only",
+                 "command_floor": "lifted" if floor_lifted else "on",
+                 "openspec_fence": "on" if openspec_readonly else "off"}
+    if agent == "pi":
+        authority["authority"] = pi_authority
+    return authority
+def capability_answer(agent=None, profile=None):
+    """The version-2 capability answer of a Lead of this agent and authority, derived
+    from what launch resolves (session-wake design Decision 11, pi-primary-runtime
+    Decision 2). `unknown` means it cannot be established here, and a caller treats it
+    as no. Shared by `session capabilities` and `nogg api capabilities`."""
     agent = resolve_agent(agent)
     profile_path, profile_label, _ = resolved_launch_pair(profile, None, False, agent)
+    spec, pi_authority = {}, None
     if agent == "claude":
-        found = _claude_capabilities(load_profile_settings(profile_path))
+        spec = load_profile_settings(profile_path)
+        found = _claude_capabilities(spec)
     elif agent == "codex":
-        found = _codex_capabilities(load_codex_spec(profile_path))
+        spec = load_codex_spec(profile_path)
+        found = _codex_capabilities(spec)
     elif agent == "pi":
-        found = _pi_capabilities(pi_launch_authority(profile_path, load_pi_spec(profile_path)))
+        pi_authority = pi_launch_authority(profile_path, load_pi_spec(profile_path))
+        found = _pi_capabilities(pi_authority)
     else:
         load_antigravity_spec(profile_path)
         found = {}
     # A pull request needs a pushed branch; an answer that is already `no` keeps
     # its own, more direct reason.
-    if found.get("push", ("unknown",))[0] == "no" and found.get("open_pull_request", ("unknown",))[0] != "no":
-        found["open_pull_request"] = ("no", "it cannot push a branch")
-    table = {name: dict(zip(("answer", "reason", "enforced_by"),
-                            found.get(name, ("unknown", f"not derived for {agent}"))))
+    push = found.get("push", ("unknown",))
+    if push[0] == "no" and found.get("open_pull_request", ("unknown",))[0] != "no":
+        found["open_pull_request"] = ("no", "it cannot push a branch", push[2])
+    # A 3-item answer has no `limited_by`; only the isolation answer names one.
+    table = {name: dict(zip(("answer", "reason", "enforced_by", "limited_by"),
+                            found.get(name, ("unknown", f"not derived for {agent}", "none"))))
              for name in CAPABILITIES}
-    extra = {"os_isolation": PI_ISOLATION} if agent == "pi" else {}
+    answer = {"schema_version": CAPABILITY_SCHEMA_VERSION, "agent": agent, "profile": profile_label,
+              "capabilities": table,
+              "effective_authority": lead_effective_authority(agent, profile_label, spec, pi_authority)}
+    if agent == "pi":
+        answer["os_isolation"] = PI_ISOLATION
+    return answer
+def session_capabilities(agent=None, profile=None, as_json=False):
+    """What a Lead of this agent and authority can do (`capability_answer`)."""
+    answer = capability_answer(agent, profile)
     if as_json:
-        print(json.dumps({"agent": agent, "profile": profile_label, "capabilities": table, **extra}, indent=2))
+        print(json.dumps(answer, indent=2))
         return
-    print(f"{agent} / {profile_label}")
-    for name, row in table.items():
-        enforced = f" (enforced by: {row['enforced_by']})" if "enforced_by" in row else ""
-        print(f"  {name:<24} {row['answer']:<8} {row['reason']}{enforced}")
-    if extra:
-        print(f"  {'os_isolation':<24} {PI_ISOLATION}")
+    print(f"{answer['agent']} / {answer['profile']}")
+    for name, row in answer["capabilities"].items():
+        print(f"  {name:<24} {row['answer']:<8} {row['reason']} (enforced by: {row['enforced_by']})")
+    if "os_isolation" in answer:
+        print(f"  {'os_isolation':<24} {answer['os_isolation']}")
 def reconciled_state(rec, live):
     """The state to report: an active record whose backend session has vanished is
     `failed` (a crash), not the stale value on disk."""
@@ -11615,13 +11733,51 @@ def _local_moment(stamp):
         return dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone()
     except (ValueError, OverflowError, OSError):
         return None
-def classify_session_detail(rec, live=None):
+def _limit_sighting_path(name): return session_store(name) / f"{name}.limit.json"
+def _claude_limit_reset(name, source, event, pane, events, moment, keep):
+    """(until, at) of a Claude limit: a hook's from its own excerpt (or, without one,
+    the screen's limit line) at its own timestamp, a screen's from its first sighting.
+    Never another clock time on the screen, never the host's zone when the message
+    names one. Only a `keep` caller stores the sighting; any other reads it."""
+    signals = signals_module()
+    text = limit_text(pane, CLAUDE_ADAPTER)
+    if source == "event" and event:
+        observed = _local_moment(event.get("timestamp"))
+        until = signals.reset_instant(event.get("excerpt"), observed) or signals.reset_instant(text, observed)
+        return until, event.get("timestamp")
+    if text is None:
+        return None, None
+    path = _limit_sighting_path(name)
+    try:
+        previous = json.loads(pause_module().read_regular(path, 4096))
+    except (OSError, ValueError, RecursionError):
+        previous = None
+    sighting = signals.limit_sighting(previous, text, moment or dt.datetime.now(dt.timezone.utc), events)
+    if keep and sighting is not previous:
+        try:
+            atomic_json_state(path, sighting)
+        except OSError:
+            pass   # unkept, the next check anchors anew; the state itself still stands
+    return sighting["until"], sighting["observed_at"]
+def _drop_limit_sighting(name, pane):
+    """A captured screen without a live limit ends the limit its sighting was for, so
+    the same text seen later is a new one. An empty capture proves nothing."""
+    if (pane or "").strip() and limit_text(pane, CLAUDE_ADAPTER) is None:
+        try:
+            _limit_sighting_path(name).unlink(missing_ok=True)
+        except OSError:
+            pass
+def classify_session_detail(rec, live=None, moment=None, keep=False):
     """One-shot state classification with one evidence order for every agent: a
     fresh structured event, then a Codex rollout turn state, then herdr
     `agent_status`, then the pane adapter keyed off the recorded agent. Returns `{"state", "source", "pane", "excerpt"}`. An
     `idle` or stale `needs_input` yields to live evidence, and `unknown` stays
     `unknown`: no source may infer completion. A `limit` also carries `until`
-    (its reset time, or None) and `at` (the Codex error's own timestamp)."""
+    (its absolute reset time, or None) and `at` (the moment its error was seen: the
+    Codex error's or the Claude hook event's own timestamp, or a Claude screen's first
+    sighting). `moment` is the check's time, injected by tests; `keep` is for the
+    observers that track a limit over time (dispatch, `watch`), the only callers that
+    write its first sighting."""
     name = rec.get("name")
     live = tmux_sessions() if live is None else live
     if name not in live:
@@ -11653,7 +11809,11 @@ def classify_session_detail(rec, live=None):
         until = resolve_clock_time(error["message"], _local_moment(at))
     elif source != "event":
         excerpt = None
-    if state == "limit" and source != "rollout":
+    if agent == "claude" and state == "limit":
+        until, at = _claude_limit_reset(name, source, event, pane, events, moment, keep)
+    elif agent == "claude" and keep:
+        _drop_limit_sighting(name, pane)
+    elif state == "limit" and source != "rollout":
         until = resolve_clock_time(pane)
     # The time of the event that decided the state, so a signal older than it does not
     # override it. A turn end that only closes the turn which signalled is not newer evidence.
@@ -11662,10 +11822,10 @@ def classify_session_detail(rec, live=None):
         evidence_at = None
     return {"state": state, "source": source, "pane": pane, "excerpt": excerpt, "until": until, "at": at,
             "evidence_at": evidence_at}
-def classify_session(rec, live=None):
+def classify_session(rec, live=None, keep=False):
     """`(state, pane_text)` of `classify_session_detail`; `pane_text` is the real
     pane capture whichever source decided the state."""
-    detail = classify_session_detail(rec, live)
+    detail = classify_session_detail(rec, live, keep=keep)
     return detail["state"], detail["pane"]
 def _watch_targets(names):
     if names:
@@ -11708,11 +11868,12 @@ def watch_poll_once(tracked, stall_secs, fmt):
             continue
         if rec.get("state") in SESSION_ACTIVE_STATES and name in live:
             running.append(rec)
-        state, pane = classify_session(rec, live)
+        state, pane = classify_session(rec, live, keep=True)
         prev = st.get("state")
         if state != prev:
             fields = {}
-            detail = classify_session_detail(rec, live) if state in ("idle", "waiting_background", "limit") else {}
+            detail = (classify_session_detail(rec, live, keep=True)
+                      if state in ("idle", "waiting_background", "limit") else {})
             if detail.get("excerpt"):
                 fields["excerpt"] = detail["excerpt"]
             if state == "limit":
@@ -12659,7 +12820,7 @@ def _pi_inbox_state(name):
         return inbox, rec, "absent", None
     state, why = mod.judge_marker(marker, rec, alive=pid_alive, start_of=process_start,
                                   pid_ns=pid_namespace(), parent_of=mod.process_parent,
-                                  age=mod.marker_age(inbox))
+                                  age=mod.marker_age(inbox), locate=mod.locate_in_namespace)
     return inbox, rec, state, why
 
 class _PiNotDelivered(RuntimeError):
@@ -12775,7 +12936,8 @@ def pi_record_reported_file(name, path, rec):
     mod = pi_session_module()
     verdict, detail = mod.marker_identity(mod.read_owned_json(mod.marker_path(path, name)), rec,
                                           alive=pid_alive, start_of=process_start,
-                                          pid_ns=pid_namespace())
+                                          pid_ns=pid_namespace(),
+                                          locate=pi_inbox_module().locate_in_namespace)
     if verdict == "match" and detail and not rec.get("pi_session_file"):
         with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
             fcntl.flock(lifecycle, fcntl.LOCK_EX)
@@ -13966,7 +14128,7 @@ def _dispatch_evidence(rec, live, issues, live_beads, dry_run):
     if name not in live:
         return {"state": "gone", "bead_status": bead_status, "started_at": rec.get("started_at"),
                 "exit_reason": rec.get("exit_reason"), "superseded": bead in live_beads}
-    detail = classify_session_detail(rec, live)
+    detail = classify_session_detail(rec, live, keep=not dry_run)
     state = "gone" if detail["state"] == "ended" else detail["state"]
     events = signals.read_events(session_events_path(name))
     _, last = signals.latest_state(events)
@@ -16156,7 +16318,9 @@ def run_quiet_denied(argv, rules, depth=0):
                     for j, (arg, word) in enumerate(zip(tail, pattern))):
                 return rule
     return None
-SECRET_NAME_RE = re.compile(r"(?i)(token|secret|passw(or)?d|api[_-]?key|credential|auth)")
+# Its own name: this file is one module, and a second SECRET_NAME_RE here would
+# replace the session redactor's pattern above (and drop its `_KEY`).
+RUN_QUIET_SECRET_NAME_RE = re.compile(r"(?i)(token|secret|passw(or)?d|api[_-]?key|credential|auth)")
 SECRET_VALUE_RE = re.compile(r"(?i)\b(bearer|basic|token)\s+\S+|\b(gh[pousr]_|github_pat_|glpat-|xox[abpr]-|sk-)[A-Za-z0-9_-]+")
 def run_quiet_shown(argv):
     """The command as printed in the summary, with credential-looking values
@@ -16170,9 +16334,9 @@ def run_quiet_shown(argv):
             hide_next = False
             continue
         name, eq, value = arg.partition("=")
-        if eq and value and SECRET_NAME_RE.search(name):
+        if eq and value and RUN_QUIET_SECRET_NAME_RE.search(name) and not non_secret_name(name):
             arg = f"{name}=***"
-        elif arg.startswith("--") and not eq and SECRET_NAME_RE.search(arg):
+        elif arg.startswith("--") and not eq and RUN_QUIET_SECRET_NAME_RE.search(arg):
             hide_next = True
         arg = SECRET_VALUE_RE.sub(lambda m: (m.group(1) + " ***") if m.group(1) else "***", arg)
         shown.append(arg)
@@ -17294,7 +17458,7 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing",
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
                                                   "graph", "health"):
         sys.exit(2)

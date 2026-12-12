@@ -559,6 +559,21 @@ in the event. `scripts/nogg session resume-when-ready <name>` waits out that
 timestamp (never a tight poll loop) and sends a resume instruction once the
 limit clears — no operator action required.
 
+For a Claude Code session the reset time comes from the limit message itself,
+for example `You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)`. The
+message is read from the `StopFailure` hook's `rate_limit` error or, without
+one, from the screen. Only the `resets …` clause counts, so another clock time
+on the screen (`done 1:44 AM`) is ignored. The reset is read in the zone the
+message names, never in the host's zone. It is anchored to the moment the error
+was seen: the hook event's own time, or the first dispatcher or `watch` check
+that saw the screen at its limit. That first sighting is kept in
+`<session>.limit.json` beside the session record and dropped once a screen shows
+no live limit. A check after the reset therefore does not push the instant to the
+next day, and a reset after midnight lands on the next day. A 5-hour limit resets
+at most five hours after its error, so a reset already past when it is first seen
+stays in the past. A limit line with a newer turn below it, or one scrolled off
+the screen, does not count as a limit.
+
 **Switching models does not clear this.** A usage limit observed in
 production is account-wide, not per-model: picking a cheaper or faster model
 does not bypass it (confirmed twice in production).

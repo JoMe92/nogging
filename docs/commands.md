@@ -1438,9 +1438,21 @@ runtime, so a Codex child inside a Claude session cannot speak for it.
 ### session capabilities
 
 Report what a Lead of an agent and authority can do: launch child sessions, reach
-Dolt, push, open a pull request, rebase without an operator, and run in-process
-specialists. Every answer is derived from what `session launch` resolves, and one
-that cannot be established reads `unknown`, which a caller treats as no.
+Dolt, push, open a pull request, rebase without an operator, run in-process
+specialists, and run inside an OS isolation boundary. Every answer is derived from
+what `session launch` resolves, and one that cannot be established reads `unknown`,
+which a caller treats as no. Each answer names the control that enforces it
+(`enforced_by`: `profile`, `sandbox`, `guard`, `launch` or `none`). `isolation`
+reads `yes` only for Codex with a workspace or read-only sandbox; Claude Code and
+Pi read `no`, and the answer's `limited_by` names what limits them instead. A
+missing isolation is reported, never enforced: no launch is refused for it (see
+[agent capabilities](agent-capabilities.md)).
+
+The JSON carries `schema_version: 2`, keeps every version-1 key (`agent`,
+`profile`, `capabilities`, and for Pi `os_isolation`) and adds
+`effective_authority`: the profile label, `read_only`, `command_floor` (`on` or
+`lifted`), `openspec_fence` (`on` or `off`) and, for Pi, the guard's `authority`.
+Antigravity's answers are not derived and read `unknown`.
 
 ```bash
 ./scripts/nogg session capabilities --agent codex --profile trusted

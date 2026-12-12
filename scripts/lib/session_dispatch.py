@@ -15,8 +15,10 @@ which no action may depend:
     signal          {"kind", "reason", "at"}
     turn_error      {"at", "error"} when the last turn ended in a non-limit error
     turn, excerpt   the last event's timestamp and its excerpt
-    pane_excerpt, switch_prompt, limit_until, limit_source, limit_at   from the pane or
-                    the rollout; `limit_at` is a Codex limit error's own timestamp
+    pane_excerpt, switch_prompt, limit_until, limit_source, limit_at   from the pane, the
+                    rollout or the event; `limit_at` is when the limit error was seen: a
+                    Codex error's or a Claude hook event's own time, or a Claude screen's
+                    first sighting
     silent_seconds  age of the session log
     kicked_off, started_at, exit_reason, superseded, worktree_record
 """

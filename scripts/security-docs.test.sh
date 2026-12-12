@@ -58,3 +58,19 @@ done
 grep -Fq 'do not deny `gh` or `git push`' "$guide" || fail "the security guide says which restricted runtimes do not deny gh and push"
 grep -Fq 'under Claude, no GitHub CLI' "$prompt" || fail "the restricted prompt scopes the GitHub CLI denial to Claude"
 printf 'ok   - permission rule sets documented, restricted hand-off stated\n'
+# Missing isolation is reported, not enforced (pi-primary-runtime TASK-PPR-001): the three pages
+# say that Claude Code and Pi have no OS isolation by decision, what limits them instead, and the
+# way to OS isolation. Their wording is the contract.
+grep -Fq '### OS isolation is reported, never enforced' "$guide" || fail "the security guide has the isolation section"
+grep -Fq 'Claude Code and Pi have **no OS isolation by decision**' "$guide" || fail "the security guide says Claude and Pi have no OS isolation"
+for page in docs/security-model.md docs/agent-capabilities.md docs/pi-primary.md; do
+  text="$(tr '\n' ' ' <"$root/$page" | tr -s ' ')"
+  [[ "$text" == *"OS isolation under every profile"* || "$text" == *"no OS isolation by decision"* ]] \
+    || fail "$page says there is no OS isolation under every profile"
+  [[ "$text" == *"Codex's \`restricted\` level"* && "$text" == *"VM or container of their own"* ]] \
+    || fail "$page names Codex's restricted level or an operator VM or container as the way to OS isolation"
+  [[ "$text" == *"refuses a launch"* || "$text" == *"refuse a launch"* ]] \
+    || fail "$page says no launch is refused for missing isolation"
+  [[ "$text" == *guard* ]] || fail "$page says what limits Pi instead"
+done
+printf 'ok   - missing isolation is reported, never enforced, on the three pages\n'
