@@ -293,6 +293,39 @@ def turn_started(events: list[dict[str, Any]]) -> str | None:
     return None
 
 
+def resume_covers(marker: Any, anchor: Any, started: Any, until: Any = None) -> bool:
+    """Whether the resume `marker` records already answered the limit first seen at
+    `anchor` (an aware ISO stamp) with its reset at `until`. It answered the same
+    limit, any one seen before it went out, and any one whose reset had passed by
+    then: a limit that began after a resume resets after it. Past those, a limit seen
+    after it is a new one only once a turn has started since that resume, the resumed
+    turn that hit the limit again; without one it is the old screen seen anew, its
+    sighting dropped by a redraw. `started` is the newest `turn_start`, None for a
+    session that records none (Codex). What cannot be read covers: no resume may
+    depend on it, so a second one never goes out on a guess."""
+    if marker is None:
+        return False
+    if not isinstance(marker, dict):
+        return True
+    sent, seen = _moment(marker.get("sent_at")), _moment(anchor)
+    if sent is None or seen is None or marker.get("anchor") == anchor or seen <= sent:
+        return True
+    reset = _moment(until) if until else None
+    if reset is not None and reset <= sent:
+        return True
+    if started is None:
+        return False
+    turn = _moment(started)
+    return turn is None or turn <= sent
+
+
+def resume_claim(marker: Any, anchor: Any, started: Any, moment: datetime, until: Any = None) -> dict[str, Any] | None:
+    """The marker a resume of the limit seen at `anchor` writes before it is sent, or
+    None when `marker` shows that limit already resumed (`resume_covers`)."""
+    if resume_covers(marker, anchor, started, until):
+        return None
+    return {"anchor": anchor, "sent_at": moment.astimezone(timezone.utc).replace(microsecond=0).isoformat()}
+
 def read_events(path: str | os.PathLike[str], limit: int = EVENTS_ROTATE_BYTES) -> list[dict[str, Any]]:
     """Parsed events from the end of a per-session file; junk lines are skipped. The
     file is the session's to replace and an operator's `doctor` reads it, so anything

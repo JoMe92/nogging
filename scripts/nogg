@@ -13927,15 +13927,84 @@ def session_resume_when_ready(name, message=None, poll_interval=60):
             time.sleep(max(0.0, min(wait, poll_interval)) if wait > poll_interval else max(0.0, wait))
         else:
             time.sleep(poll_interval)
-    resume_step(name, message)
-    print(f"resumed {name}")
-def resume_step(name, message=None):
-    """The non-blocking half of a resume, once the limit is over: dismiss a residual
-    "switch model?" prompt without acting on it, because Escape cancels the prompt
-    and leaves the current model selected, then send the resume instruction."""
-    if _SWITCH_MODEL_RE.search(session_pane_text(name)):
-        session_action(name, "send_keys", "escape")
-    session_send(name, message or DEFAULT_RESUME_MESSAGE, verify=True)
+    outcome = resume_step(name, message)
+    print(f"resumed {name}" if outcome == RESUMED else f"{name}: {outcome}")
+RESUME_LOCK_SECONDS = 10
+RESUMED = "resumed"
+# What `resume_step` reports when it sent nothing. A held resume stays due; any other
+# outcome answers the limit, so a resumer that gets it does not try again.
+RESUME_HELD = "held"
+def _resume_marker_path(name): return session_store(name) / f"{name}.resume.json"
+@contextmanager
+def _resume_marker_lock(name):
+    """Serialize one session's resume claim across processes: two dispatch passes, or
+    a pass and `resume-when-ready`. A busy lock times out with nothing sent."""
+    with (session_store(name) / f"{name}.resume.lock").open("a") as lock:
+        acquire_bounded_flock(lock, time.monotonic() + RESUME_LOCK_SECONDS)
+        yield
+def _read_resume_marker(name):
+    """The durable record of the last resume sent, None when there is none. One that
+    cannot be read is `{}`, which covers every limit: no second resume on a guess."""
+    try:
+        return json.loads(pause_module().read_regular(_resume_marker_path(name), 4096))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError):
+        return {}
+def _claim_resume(name, anchor, until, events, moment):
+    """Write the marker for the limit first seen at `anchor` before its resume goes
+    out, or return None when a resume already answered that limit."""
+    with _resume_marker_lock(name):
+        claim = signals_module().resume_claim(_read_resume_marker(name), anchor,
+                                              signals_module().turn_started(events), moment, until)
+        if claim is not None:
+            atomic_json_state(_resume_marker_path(name), claim)
+        return claim
+def _release_resume(name, claim):
+    """Drop this resume's own claim after a send that provably submitted nothing, so a
+    later resumer may still answer the limit. Any other marker stays."""
+    with _resume_marker_lock(name):
+        if _read_resume_marker(name) == claim:
+            _resume_marker_path(name).unlink(missing_ok=True)
+def _resume_refusal(rec, events):
+    """Why a session must not be resumed whatever its screen shows, or None: it was
+    stopped on purpose, or it signalled `done`."""
+    if rec.get("state") not in SESSION_ACTIVE_STATES:
+        return f"the session is {rec.get('state')}"
+    if (signals_module().current_signal(events) or {}).get("event") == "done":
+        return "the session signalled done"
+    return None
+def resume_step(name, message=None, anchor=None, moment=None):
+    """The non-blocking half of a resume, once the limit is over, exactly once per
+    limit. The state is proved at the send, never assumed: a session that works or
+    waits on another prompt is held, and a stopped or `done` one is refused. The
+    durable marker is claimed before anything is typed, so a second resumer of the
+    same limit sends nothing (`resume_covers`). A residual "switch model?" prompt is
+    dismissed without acting on it, because Escape cancels the prompt and leaves the
+    current model selected; then the resume instruction is sent. Returns RESUMED,
+    RESUME_HELD with the state, or why the limit needs no resume."""
+    moment = moment or dt.datetime.now(dt.timezone.utc)
+    _, rec = load_session(name)
+    events = signals_module().read_events(session_events_path(name))
+    refusal = _resume_refusal(rec, events)
+    if refusal:
+        return f"{refusal}; nothing was sent"
+    detail = classify_session_detail(rec, moment=moment, keep=True)
+    state, switch = detail["state"], bool(_SWITCH_MODEL_RE.search(detail["pane"] or ""))
+    if state not in ("limit", "idle", "waiting_background") and not (state == "needs_input" and switch):
+        return f"{RESUME_HELD}: the session is {state}"
+    claim = _claim_resume(name, anchor or detail["at"] or dispatch_module().iso(moment), detail["until"], events, moment)
+    if claim is None:
+        return "already resumed; nothing was sent"
+    try:
+        if switch:
+            session_action(name, "send_keys", "escape")
+        session_send(name, message or DEFAULT_RESUME_MESSAGE, verify=True)
+    except (Exception, SystemExit) as exc:
+        if any(token in str(exc) for token in WAKE_NOT_SENT):
+            _release_resume(name, claim)
+        raise
+    return RESUMED
 # --- session dispatch: deterministic follow-ups, no model -------------------
 # One level-triggered pass (design Decisions 6 and 7): gather facts cheaply and
 # tolerantly, let the pure decide() choose, run what it chose. Events are hints and
@@ -14140,7 +14209,12 @@ def _dispatch_run(action, fact, memory, queue, moment):
             return "held"
         session_send(name, action["text"], verify=True)
     elif kind == "resume":
-        resume_step(name)
+        outcome = resume_step(name, anchor=action.get("anchor"), moment=moment)
+        if outcome.startswith(RESUME_HELD):
+            return "held"
+        if outcome != RESUMED:
+            module.record(memory, action, moment)
+            return f"skipped: {outcome}"
     elif kind == "retire":
         session_stop(name, "retire-merged")
         session_cleanup(name)

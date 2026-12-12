@@ -206,6 +206,133 @@ PY
   [[ $rc -eq 0 ]] || fail=1
 done
 
+# ===========================================================================
+# SPEC-k3kx: a limit is resumed exactly once. The send proves the state, refuses a
+# stopped or `done` session, and claims the durable per-limit marker every resumer
+# (dispatch, `resume-when-ready`) shares. The pane, liveness and the send are injected.
+# ===========================================================================
+root="$work/resume-once"; make_obs_root "$root"
+out=$(NOGGING_ROOT="$root" TZ=UTC python3 - "$nogg" <<'PY' 2>&1
+import datetime as dt, json, sys, threading, time
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("sf_sob_resume", sys.argv[1]).load_module()
+panes, live, sent = {}, set(), []
+m.session_pane_text = lambda name, escapes=False: panes.get(name, "")
+m.tmux_sessions = lambda: set(live)
+m._herdr_status = lambda rec: None
+failing = {}
+def send(name, message, verify=False, hold_when_working=False):
+    if name in failing:
+        raise RuntimeError(failing.pop(name))
+    time.sleep(0.05)   # a slow send widens any race between two resumers
+    sent.append(name)
+m.session_send = send
+m.session_action = lambda name, action, *args, **kwargs: sent.append(f"{name}:{action}:{args[0] if args else ''}")
+store = m.sessions_dir(); store.mkdir(parents=True, exist_ok=True)
+composer = "─" * 40 + "\n❯ \n" + "─" * 40 + "\n"
+LIMIT = "  ⎿  You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)\n" + composer
+def at(stamp): return dt.datetime.fromisoformat(stamp)
+def session(name, state="running", events=(), pane=LIMIT):
+    (store / f"{name}.json").write_text(json.dumps({"name": name, "bead_id": "SPEC-x", "role": "lead",
+                                                    "agent": "claude", "state": state}))
+    live.add(name)
+    panes[name] = pane
+    with m.session_events_path(name).open("w") as fh:
+        for row in events:
+            fh.write(json.dumps({"schema": 2, "session": name, **row}) + "\n")
+def event(name, **row):
+    with m.session_events_path(name).open("a") as fh:
+        fh.write(json.dumps({"schema": 2, "session": name, **row}) + "\n")
+def sighted(name, check):
+    return m.classify_session_detail(m.load_session(name)[1], moment=at(check), keep=True)["at"]
+failed = []
+def expect(desc, want, got):
+    print(("ok   - " if want == got else "FAIL - ") + desc + ("" if want == got else f": expected {want!r}, got {got!r}"))
+    want == got or failed.append(desc)
+
+HIT = "You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)"
+def limited(text=HIT, start="2026-12-12T01:00:06+00:00", error="2026-12-12T01:00:07+00:00"):
+    return ({"event": "turn_start", "timestamp": start},
+            {"event": "turn_error", "error": "rate_limit", "excerpt": text, "timestamp": error})
+
+session("s-a", events=limited())
+anchor = sighted("s-a", "2026-12-12T01:00:30+00:00")
+expect("the hook's error anchors the limit", "2026-12-12T01:00:07+00:00", anchor)
+action = {"type": "resume", "session": "s-a", "reason": "limit-over", "anchor": anchor, "key": f"s-a|resume|{anchor}"}
+memory = {"sessions": {"s-a": {}}}
+expect("dispatch resumes the limit after its reset",
+       "done", m._dispatch_run(action, {}, memory, {}, at("2026-12-12T02:11:00+00:00")))
+expect("the marker names the limit and the send", {"anchor": anchor, "sent_at": "2026-12-12T02:11:00+00:00"},
+       json.loads(m._resume_marker_path("s-a").read_text()))
+expect("resume-when-ready on the same stale screen sends nothing", "already resumed; nothing was sent",
+       m.resume_step("s-a", moment=at("2026-12-12T02:12:00+00:00")))
+expect("a second dispatch pass spends the action and sends nothing", "skipped: already resumed; nothing was sent",
+       m._dispatch_run(action, {}, {"sessions": {"s-a": {}}}, {}, at("2026-12-12T02:13:00+00:00")))
+for row in limited("You've hit your 5-hour limit · resets 7:30am (Europe/Berlin)",
+                   "2026-12-12T02:21:05+00:00", "2026-12-12T02:21:10+00:00"):
+    event("s-a", **row)
+expect("a new limit after the resumed turn gets its own resume", "resumed",
+       m.resume_step("s-a", "2026-12-12T02:21:10+00:00", moment=at("2026-12-12T06:31:00+00:00")))
+expect("and only one", "already resumed; nothing was sent", m.resume_step("s-a", moment=at("2026-12-12T06:32:00+00:00")))
+expect("two sends in all, one per limit", ["s-a", "s-a"], sent)
+
+session("s-pane", events=())
+sighted("s-pane", "2026-12-12T01:00:30+00:00")
+expect("a screen-only limit is resumed", "resumed", m.resume_step("s-pane", moment=at("2026-12-12T02:11:00+00:00")))
+panes["s-pane"] = "  ⎿  You've hit your 5-hour limit · resets\n" + composer
+sighted("s-pane", "2026-12-12T02:14:00+00:00")
+panes["s-pane"] = LIMIT
+expect("a partial redraw re-anchored the old screen", "2026-12-12T02:14:00+00:00", sighted("s-pane", "2026-12-12T02:20:00+00:00"))
+expect("the old screen seen anew is the old limit, its reset passed by the resume",
+       "already resumed; nothing was sent", m.resume_step("s-pane", moment=at("2026-12-12T02:20:00+00:00")))
+expect("one send to it", 1, sent.count("s-pane"))
+
+session("s-b", events=limited())
+results = []
+racers = [threading.Thread(target=lambda: results.append(m.resume_step("s-b", moment=at("2026-12-12T02:11:00+00:00"))))
+          for _ in range(2)]
+for racer in racers: racer.start()
+for racer in racers: racer.join()
+expect("two resumers at once send once", ["already resumed; nothing was sent", "resumed"], sorted(results))
+expect("the race sent one message", 1, sent.count("s-b"))
+
+session("s-work", events=(*limited(), {"event": "turn_start", "timestamp": "2026-12-12T01:30:00+00:00"}),
+        pane="  ⎿  " + HIT + "\n❯ go on\n✶ Working… (esc to interrupt)\n")
+expect("a working session is held", "held: the session is working", m.resume_step("s-work", moment=at("2026-12-12T02:11:00+00:00")))
+session("s-stop", state="stopped")
+expect("a stopped session is refused", "the session is stopped; nothing was sent",
+       m.resume_step("s-stop", moment=at("2026-12-12T02:11:00+00:00")))
+session("s-done", events=({"event": "done", "excerpt": "PR #9 open", "timestamp": "2026-12-12T01:00:05+00:00"},
+                          {"event": "turn_error", "error": "rate_limit", "excerpt": HIT, "timestamp": "2026-12-12T01:00:07+00:00"}))
+expect("a session that signalled done is refused", "the session signalled done; nothing was sent",
+       m.resume_step("s-done", moment=at("2026-12-12T02:11:00+00:00")))
+expect("none of them got a resume or a marker", [False, False, False],
+       [m._resume_marker_path(name).exists() for name in ("s-work", "s-stop", "s-done")])
+
+session("s-fail", events=limited())
+failing["s-fail"] = "s-fail: composer is other; nothing was typed or submitted"
+try:
+    m.resume_step("s-fail", moment=at("2026-12-12T02:11:00+00:00"))
+    expect("a refused send raises", True, False)
+except RuntimeError:
+    expect("a send that submitted nothing gives its claim back", False, m._resume_marker_path("s-fail").exists())
+expect("so a later resumer still answers the limit", "resumed", m.resume_step("s-fail", moment=at("2026-12-12T02:12:00+00:00")))
+failing["s-fail"] = "verification failed after submit"
+for row in limited("You've hit your 5-hour limit · resets 9:30am (Europe/Berlin)",
+                   "2026-12-12T02:12:05+00:00", "2026-12-12T02:12:10+00:00"):
+    event("s-fail", **row)
+try:
+    m.resume_step("s-fail", moment=at("2026-12-12T08:31:00+00:00"))
+except RuntimeError:
+    pass
+expect("a send that may have landed keeps its claim", "already resumed; nothing was sent",
+       m.resume_step("s-fail", moment=at("2026-12-12T08:32:00+00:00")))
+sys.exit(1 if failed else 0)
+PY
+) && rc=0 || rc=$?
+printf '%s\n' "$out"
+[[ $rc -eq 0 ]] || fail=1
+
 root="$work/watch-working"; make_obs_root "$root"
 export NOGGING_ROOT="$root"
 export TMUX_STUB_DIR="$work/watch-working-tmux"; mkdir -p "$TMUX_STUB_DIR"
