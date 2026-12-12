@@ -36,7 +36,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Implement owner-scoped draft list, new, rename, search and archive with authenticated reads and named grants. Add owner pairing and revocation without changing existing login privileges. Bind private state to the canonical project and enforce limits.
   Tests: small (ownership, state version, malformed IDs and redaction). Medium (pair, revoke, replay expired code, cross-repository access and restart). Check: console/test/planner-owner.test.js, scripts/console-planner-owner.test.sh.
 
-- [ ] TASK-NCW-008 [complex] [security] [~950 loc] Have a streamed read-only planning conversation with Pi.
+- [x] TASK-NCW-008 [complex] [security] [~950 loc] Have a streamed read-only planning conversation with Pi.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Host a dedicated restricted Pi RPC adapter behind nogg. Register only scoped readers and model completion, no implicit extensions. Show available model, effort, quota and running tool name. Build streaming, cancel and retry with sanitised text and no model control over actions.
   Tests: small (frame decoder, capability refusal and unsafe tool requests). Medium (fake Pi child, split frames, cancel, timeout, browser disconnect and child cleanup). Check: console/test/planner-chat.test.js, scripts/console-planner-pi.test.sh.
 
