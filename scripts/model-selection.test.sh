@@ -209,16 +209,41 @@ assert cell["rows"]["zai"] == {"model": "glm-5.3", "effort": "high", "source": "
 ' "$out" && [[ ! -s "$PI_AUTH_LOG" ]]; then ok "the models answer of nogg api carries the rows and the order and probes nothing"
 else bad "the models answer carries the rows and the order"; fi
 
-# This repository's own provider order passes `models check`.
+# This repository's own provider order passes `models check` (PO decision 2026-12-12): OpenAI
+# first in every tier, Terra for routine and standard, Sol for complex; Astra is in no tier.
 if NOGGING_ROOT="$repo_root" "$nogg" models check >"$out" 2>&1 && python3 -c '
 import json, sys
 pi = {t: a.get("pi") for t, a in json.load(open(sys.argv[1]))["tier_overrides"].items()}
-assert pi["complex"]["providers"] == ["anthropic", "zai"], pi
-assert pi["complex"]["rows"]["anthropic"]["effort"] == "high", pi
-assert pi["standard"]["providers"] == ["openai-codex", "zai"], pi
-assert pi.get("routine") is None, pi
+for tier in ("routine", "standard", "complex"):
+    assert pi[tier]["providers"] == ["openai", "anthropic", "zai"], (tier, pi)
+assert pi["routine"]["rows"] == {"openai": {"model": "gpt-6.1-terra", "effort": "low"}}, pi
+assert pi["standard"]["rows"] == {"openai": {"model": "gpt-6.1-terra", "effort": "medium"}}, pi
+assert pi["complex"]["rows"] == {"openai": {"model": "gpt-6.2-sol", "effort": "low"},
+                                 "anthropic": {"model": "claude-opus-5-5", "effort": "high"}}, pi
+assert "gpt-6.3-astra" not in json.dumps(pi), pi
 ' "$repo_root/.nogging/config.json"; then ok "this repository's provider order passes models check"
 else bad "this repository's provider order"; fi
+# With openai registered, every tier of this repository launches on it; the anthropic and zai rows
+# keep their values.
+if PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=1 PI_AUTH_STATES="openai=ready" \
+   NOGGING_ROOT="$repo_root" "$nogg" models --agent pi --json >"$out" 2>&1 && python3 -c '
+import json, sys
+entries = {e["tier"]: e for e in json.load(open(sys.argv[1]))["entries"]}
+want = {"routine": ("gpt-6.1-terra", "low"), "standard": ("gpt-6.1-terra", "medium"),
+        "complex": ("gpt-6.2-sol", "low")}
+for tier, (model, effort) in want.items():
+    e = entries[tier]
+    assert (e["provider"], e["model"], e["effort"]) == ("openai", model, effort), e
+    assert e["now"] == {"provider": "openai", "state": "ready", "skipped": []}, e
+    rows = {row["provider"]: (row["model"], row["effort"], row["source"]) for row in e["rows"]}
+    assert rows["openai"] == (model, effort, "project"), rows
+assert {t: {p: v for p, v in ((r["provider"], (r["model"], r["effort"], r["source"])) for r in e["rows"])
+            if p in ("anthropic", "zai")} for t, e in entries.items()} == {
+    "routine": {"zai": ("glm-5.3-flash", "low", "table"), "anthropic": ("claude-sonnet-5-5", "low", "table")},
+    "standard": {"zai": ("glm-5.3-flash", "medium", "table"), "anthropic": ("claude-sonnet-5-5", "high", "table")},
+    "complex": {"zai": ("glm-5.3", "high", "table"), "anthropic": ("claude-opus-5-5", "high", "project")}}
+' "$out"; then ok "this repository launches every Pi tier on openai when it is ready"
+else bad "this repository launches every Pi tier on openai"; cat "$out"; fi
 
 # A consumer's table predating Pi stays valid; a Pi lookup names the merge.
 r="$work/pre-pi"; make_root "$r"; mutate "$r" 'del t["agents"]["pi"]'
