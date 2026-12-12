@@ -344,6 +344,24 @@ for command in (m.session_send, m.session_kickoff):
           interrupted and w.messages_left() == [] and "kickoff_delivery" not in w.record()
           and w.untouched_pane(), (interrupted, w.messages_left(), w.record().get("kickoff_delivery")))
 
+# A forged acknowledgement beside a waiting message proves nothing.
+w = World(mode="never")
+def forge(_now, world=w):
+    for name in world.messages_left():
+        world.ext.write(name.replace(".msg.json", ".ack.json"), {"id": name.split(".")[0], "status": "started"})
+w.clock.hooks.append(forge)
+(r, out, err) = w.run(m.session_send, SECRET)
+check("A forged acknowledgement while the message waits is not delivery",
+      r[0] == "error" and "withdrawn" in r[1] and "delivered" not in out and w.messages_left() == []
+      and w.untouched_pane(), (r, out))
+
+# A record whose name leaves the sessions directory removes nothing outside it.
+victim = work / "victim.pi-inbox"
+victim.mkdir()
+(victim / "keep").write_text("x")
+m._remove_pi_inbox(work / "sessions" / "x.json", {"agent": "pi", "name": "../victim"})
+check("A traversing session name removes no inbox outside the sessions directory", (victim / "keep").exists())
+
 # A message is never delivered twice.
 w = World(mode="silent")
 (r, out, err) = w.run(m.session_send, SECRET)

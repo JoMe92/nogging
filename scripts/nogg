@@ -9109,7 +9109,10 @@ def _remove_pi_inbox(path, rec):
     """Delete a retiring Pi session's inbox: its messages, acknowledgements and ledger."""
     if rec.get("agent") != "pi":
         return
-    inbox = pi_inbox_module().inbox_dir(path, rec.get("name") or Path(path).stem)
+    try:
+        inbox = pi_inbox_module().inbox_dir(path, rec.get("name") or Path(path).stem)
+    except RuntimeError:
+        return   # not a session name: nothing outside the sessions directory is removed
     if inbox.is_dir() and not inbox.is_symlink():
         shutil.rmtree(inbox, ignore_errors=True)
 def session_reap():

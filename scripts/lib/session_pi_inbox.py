@@ -36,6 +36,11 @@ LIFECYCLE_PATH = Path(".pi/extensions/nogging-lifecycle.ts")
 PROTOCOL_RE = re.compile(r"^export const INBOX_PROTOCOL = (\d+);$", re.M)
 ID_RE = re.compile(r"^\d{1,20}-[0-9a-f]{8,64}$")
 OUTCOME_FILE_RE = re.compile(r"^(\d{1,20}-[0-9a-f]{8,64})\.(ack|rejected)\.json$")
+# The one shape session names take (session_backend.safe_session_name): no
+# separator, no dot, so an inbox path never leaves the sessions directory.
+SESSION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,200}$")
+# The extension refuses an expiry further ahead than this (INBOX_MAX_HORIZON_MS).
+MAX_EXPIRY_SECONDS = 600.0
 DELIVERED = ("started", "queued")
 # A message outlives its sender's wait by this much before the reader refuses
 # it as expired, should the sender die without withdrawing it.
@@ -58,7 +63,10 @@ class Outcome(NamedTuple):
 # --- launch ------------------------------------------------------------------
 
 def inbox_dir(record_path: str | os.PathLike[str], name: str) -> Path:
-    """A session's inbox sits beside its record in the canonical session state."""
+    """A session's inbox sits beside its record in the canonical session state.
+    A name that is not a session name (a separator, `..`) is refused."""
+    if not isinstance(name, str) or not SESSION_NAME_RE.fullmatch(name):
+        raise RuntimeError("not a valid session name for a Pi inbox; nothing was read, written or removed")
     return Path(record_path).parent / f"{name}{INBOX_SUFFIX}"
 
 
@@ -81,13 +89,22 @@ def ensure_inbox(path: str | os.PathLike[str]) -> Path:
         os.mkdir(path, 0o700)
     except FileExistsError:
         pass
-    st = os.lstat(path)
-    if not stat.S_ISDIR(st.st_mode):
-        raise RuntimeError(f"the Pi inbox {path.name} is not a directory")
-    if st.st_uid != os.getuid():
-        raise RuntimeError(f"the Pi inbox {path.name} belongs to another user")
-    if stat.S_IMODE(st.st_mode) & 0o077:
-        os.chmod(path, 0o700)
+    # Checked and tightened through a descriptor opened without following a
+    # link, so a link swapped in after the check is never chmodded.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        raise RuntimeError(f"the Pi inbox {path.name} is not a directory") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode):
+            raise RuntimeError(f"the Pi inbox {path.name} is not a directory")
+        if st.st_uid != os.getuid():
+            raise RuntimeError(f"the Pi inbox {path.name} belongs to another user")
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
     return path
 
 
@@ -103,7 +120,7 @@ def read_own_json(path: str | os.PathLike[str], limit: int = SMALL_FILE_BYTES) -
     try:
         st = os.fstat(fd)
         if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
-                or st.st_mode & 0o022 or st.st_size > limit):
+                or st.st_mode & 0o022 or st.st_nlink != 1 or st.st_size > limit):
             return None
         data = os.read(fd, limit + 1)
     except OSError:
@@ -129,9 +146,16 @@ class InboxFiles:
         return found if isinstance(found, dict) else None
 
     def ack(self, msg_id: str) -> str | None:
+        """The acknowledged status, counted only when the reader has taken the
+        message (it no longer waits) and its ledger records the same status:
+        an acknowledgement planted beside a waiting message proves nothing."""
         found = self._record(f"{msg_id}.ack.json")
         status = (found or {}).get("status")
-        return status if status in (*DELIVERED, "unknown") and found.get("id") == msg_id else None
+        if status not in (*DELIVERED, "unknown") or found.get("id") != msg_id:
+            return None
+        if self.pending(msg_id) or self.ledger_state(msg_id) != status:
+            return None
+        return status
 
     def rejected(self, msg_id: str) -> str | None:
         found = self._record(f"{msg_id}.rejected.json")
@@ -383,7 +407,8 @@ def write_message(inbox: str | os.PathLike[str], msg_id: str, text: str, *,
         raise ValueError("invalid message ID")
     message: dict[str, Any] = {"id": msg_id, "text": text, "deliver": "prompt"}
     if wait is not None:
-        message["expires_at"] = int((now() + wait + EXPIRY_MARGIN_SECONDS) * 1000)
+        ahead = min(wait + EXPIRY_MARGIN_SECONDS, MAX_EXPIRY_SECONDS - EXPIRY_MARGIN_SECONDS)
+        message["expires_at"] = int((now() + ahead) * 1000)
     body = json.dumps(message, ensure_ascii=False).encode("utf-8")
     if len(body) > MAX_BYTES:
         raise RuntimeError("the message is larger than the Pi inbox's 64 KiB limit; nothing was written or typed")

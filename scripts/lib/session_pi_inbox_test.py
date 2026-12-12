@@ -262,6 +262,9 @@ class Files(unittest.TestCase):
         path = inbox.write_message(self.dir, ID, "bounded", wait=15, now=lambda: 1000.0)
         expected = int((1000.0 + 15 + inbox.EXPIRY_MARGIN_SECONDS) * 1000)
         self.assertEqual(json.loads(path.read_text())["expires_at"], expected)
+        long = inbox.write_message(self.dir, "2-0123456789abcdef", "a long bound", wait=3600, now=lambda: 1000.0)
+        self.assertLess(json.loads(long.read_text())["expires_at"], (1000.0 + inbox.MAX_EXPIRY_SECONDS) * 1000,
+                        "never beyond the horizon the extension accepts")
 
     def test_non_ascii_text_is_measured_as_written(self):
         text = "ü" * 30000   # 60,000 bytes as UTF-8; six times that as JSON escapes
@@ -290,11 +293,16 @@ class Files(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not a directory"):
             inbox.ensure_inbox(link)
 
+    def own(self, name, data):
+        path = self.dir / name
+        path.write_text(json.dumps(data))
+        os.chmod(path, 0o600)
+        return path
+
     def test_only_owner_only_regular_files_are_read(self):
         files = inbox.InboxFiles(self.dir)
-        ack = self.dir / f"{ID}.ack.json"
-        ack.write_text(json.dumps({"id": ID, "status": "started"}))
-        os.chmod(ack, 0o600)
+        self.own("ledger.json", {"version": 1, "entries": [{"id": ID, "state": "started"}]})
+        ack = self.own(f"{ID}.ack.json", {"id": ID, "status": "started"})
         self.assertEqual(files.ack(ID), "started")
         os.chmod(ack, 0o666)
         self.assertIsNone(files.ack(ID), "a world-writable acknowledgement is not evidence")
@@ -303,6 +311,33 @@ class Files(unittest.TestCase):
         ack.unlink()
         ack.symlink_to(target)
         self.assertIsNone(files.ack(ID), "a linked acknowledgement is not followed")
+        ack.unlink()
+        os.link(target, ack)
+        os.chmod(ack, 0o600)
+        self.assertIsNone(files.ack(ID), "a hard-linked acknowledgement is not evidence")
+
+    def test_a_forged_acknowledgement_while_the_message_waits_proves_nothing(self):
+        files = inbox.InboxFiles(self.dir)
+        inbox.write_message(self.dir, ID, "still waiting", wait=15)
+        self.own(f"{ID}.ack.json", {"id": ID, "status": "started"})
+        self.own("ledger.json", {"version": 1, "entries": [{"id": ID, "state": "started"}]})
+        self.assertIsNone(files.ack(ID), "the message has not been taken")
+        clock = Clock()
+        self.assertEqual(inbox.await_outcome(files, ID, 2, clock=clock, sleep=clock.sleep, interval=0.5),
+                         inbox.Outcome("withdrawn"), "it is withdrawn, never reported delivered")
+        # Taken, but the ledger says otherwise: still no evidence.
+        self.own("ledger.json", {"version": 1, "entries": [{"id": ID, "state": "taken"}]})
+        self.assertIsNone(files.ack(ID))
+        self.own("ledger.json", {"version": 1, "entries": [{"id": ID, "state": "started"}]})
+        self.assertEqual(files.ack(ID), "started", "taken and recorded in the ledger: it counts")
+
+    def test_a_traversing_session_name_is_refused(self):
+        record = self.dir.parent / "sessions" / "w.json"
+        self.assertEqual(inbox.inbox_dir(record, "sf-lead-spec-x-20261212t101010-ab12"),
+                         record.parent / "sf-lead-spec-x-20261212t101010-ab12.pi-inbox")
+        for name in ("../victim", "a/b", "..", ".hidden", "", "W", None):
+            with self.assertRaisesRegex(RuntimeError, "not a valid session name"):
+                inbox.inbox_dir(record, name)
 
     def test_withdraw_and_claim_cannot_both_succeed(self):
         files = inbox.InboxFiles(self.dir)
