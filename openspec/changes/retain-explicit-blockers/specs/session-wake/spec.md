@@ -4,7 +4,7 @@
 
 A queue item SHALL exist only for a decision: `blocked`, `needs_input` (after
 120 seconds), `crashed`, `stuck`, `ci_stuck`, `ci_timeout`, `conflict`, `error`,
-`stalled`, `ready_for_review`, `planner_finished` or `resumed` (the summary after a
+`stalled`, `ready_for_review`, `planner_finished`, `done_no_pr` or `resumed` (the summary after a
 pause). Items SHALL be re-evaluated on
 every pass and SHALL be dropped when their condition clears before delivery.
 For an explicit Lead blocker the clearance rules below SHALL apply.
@@ -67,7 +67,58 @@ clear upon recovery. Assistant text alone SHALL NOT count as an explicit signal.
 - **WHEN** a Lead stops after enqueue and a replacement on the same Bead signals done
 - **THEN** the original report remains eligible and no command is sent to the stopped Lead
 
-#### Scenario: Explicit recovery keeps the digest quiet
+#### Scenario: Explicit recovery removes the blocker
 
 - **WHEN** the same Lead signals done after blocked before delivery and has a clean tree without a PR
-- **THEN** its pending blocker clears and no completion wake is created
+- **THEN** its pending blocker clears and only the normal completion report remains
+
+#### Scenario: An explicitly requested final report has no pull request
+
+- **WHEN** an eligible Lead signals done with a short result and checks confirm no PR
+- **THEN** dispatch SHALL queue one non-urgent done_no_pr report with the sanitized reason and log reference
+- **AND** a later turn, stop or restart alone SHALL NOT discard that queued report
+- **AND** verified delivery SHALL suppress repeated completion reports for that signal
+
+#### Scenario: A PR supersedes a pending report
+
+- **WHEN** the same work acquires a PR before delivery
+- **THEN** the pending no-PR report SHALL yield to normal PR handling with an auditable reason
+
+#### Scenario: Plain text stays local
+
+- **WHEN** only a lifecycle excerpt or Pi inbox acknowledgement contains the word done
+- **THEN** it SHALL NOT create a completion report
+
+### Requirement: The dispatcher's state is local, auditable and inspectable
+
+The dispatcher SHALL keep `state.json`, `queue.json` and an append-only
+`dispatch.jsonl` under `.nogging/state/dispatch/` in the main checkout. State files
+SHALL be written atomically and SHALL survive a restart. The audit log SHALL record
+each action with its reason and SHALL be rotated at 1 MiB to 3 generations, and
+SHALL contain no secret. `nogg session inbox [--json]` SHALL show the pending items,
+last deliveries and recent actions, SHALL be read-only and SHALL be allowed in every
+session. `doctor` SHALL report, without failing, a disabled or stale dispatcher (a stale one only where a timer is installed), the
+queue depth, the oldest item's age, and a session that exhausted its budget.
+
+#### Scenario: A restart loses nothing
+
+- **WHEN** the host restarts with two queued items
+- **THEN** the next pass delivers them and does not repeat actions already recorded
+
+#### Scenario: Doctor shows a silent dispatcher
+
+- **WHEN** dispatch is on and the timer is installed but no pass has run for 5 minutes
+- **THEN** `doctor` prints a WARN naming the last pass time
+
+
+#### Scenario: A pending item disappears before delivery
+
+- **WHEN** recovery or a superseding signal removes an undelivered item
+- **THEN** the audit SHALL identify the item key, disposition and actual cause of removal
+- **AND** the original worker text alone SHALL NOT serve as the cause
+
+#### Scenario: A delivered decision subsequently clears
+
+- **WHEN** a verified digest covered an item and its condition later clears
+- **THEN** the audit SHALL distinguish that clearance from an unsent drop using the item key and delivery evidence
+- **AND** a hold, failed or unverified send SHALL NOT count as delivery

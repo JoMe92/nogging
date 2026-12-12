@@ -9,16 +9,20 @@ delivery or evidence of resolution. This can affect any supervised Lead.
 
 - Correct premature clearance of explicit Lead blockers, including a follow-up turn
   between dispatch passes. Preserve the existing quiet periods and verified delivery.
-- Keep ordinary worker text local and clean completions without a PR silent.
+- Preserve the explicit completion report shipped in PR #577. Keep plain text local.
+- Explain the actual cause when a pending or delivered decision leaves the queue.
+- Avoid false completion blockers for valid standalone and follow-up Beads, as
+  observed in SPEC-540h and SPEC-sc3r.
 - Preserve automatic recovery for inferred conditions. No extra model calls or polling.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `session-wake` defines positive evidence that resolves an explicit blocker.
+- `session-wake` defines resolution, audit evidence and existing completion reports.
+- `beads-sync` distinguishes valid non-task closure from damaged mappings.
 
 ## Impact
 
 Dispatch evidence, queue reconciliation, tests and operator documentation. No new
-message channel, configuration, Pi inbox protocol or changes to task mapping.
+message channel, configuration, Pi inbox protocol or automatic relabeling. Includes task-done and its broker.
