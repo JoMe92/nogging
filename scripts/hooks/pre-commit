@@ -4,10 +4,13 @@ set -euo pipefail
 # Keep staged names as NUL-delimited records. Quoting or line splitting can
 # hide a name whose bytes include non-ASCII, quotes or newlines.
 has_openspec=false
+tickable_openspec=true
 while IFS= read -r -d '' path; do
-  if [[ "$path" == openspec/* ]]; then
+  if [[ "$path" =~ ^[Oo][Pp][Ee][Nn][Ss][Pp][Ee][Cc](/|$) ]]; then
     has_openspec=true
-    break
+    if [[ "$path" != openspec/* ]]; then
+      tickable_openspec=false
+    fi
   fi
 done < <(git -c core.quotePath=false diff --cached --name-only --no-renames -z)
 [[ "$has_openspec" == true ]] || exit 0
@@ -28,7 +31,8 @@ fi
 # generated, staged and recorded for this checkout. `task-tick-check` rechecks
 # the staged result against HEAD, the recorded tick and the tracker, and
 # refuses every other OpenSpec delta (repair-lead-completion).
-if [[ -x "$nogg" ]] && NOGGING_ROOT="$top" "$nogg" task-tick-check; then
+if [[ "$tickable_openspec" == true && -x "$nogg" ]] \
+  && NOGGING_ROOT="$top" "$nogg" task-tick-check; then
   exit 0
 fi
 echo "Nogging: only planning or sync commits may modify openspec/." >&2
