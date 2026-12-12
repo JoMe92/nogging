@@ -573,3 +573,62 @@ test('an upload the owner abandons expires on the server, and its bytes go with 
   assert.deepEqual([late.status, late.body.error.code], [404, 'unknown_upload']);
 });
 
+// ---- the contract: schemas/console-api/v1/planner-context.schema.json --------------------------
+
+/** The subset of JSON Schema the contract uses (the same reading as planner-recovery.test.js). */
+function conforms(schema, value, defs, where = '$') {
+  if (schema.$ref) return conforms(defs[schema.$ref.replace('#/$defs/', '')], value, defs, where);
+  if (schema.oneOf) {
+    const fits = schema.oneOf.filter((option) => { try { conforms(option, value, defs, where); return true; } catch { return false; } });
+    assert.equal(fits.length, 1, `${where} fits ${fits.length} of the oneOf options`);
+    return true;
+  }
+  if (schema.enum) assert.ok(schema.enum.includes(value), `${where}: ${value} is not in the enum`);
+  const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
+  if (schema.type) assert.ok(schema.type === type, `${where} is ${type}, not ${schema.type}`);
+  if (schema.pattern) assert.match(value, new RegExp(schema.pattern), where);
+  if (schema.format === 'date-time') assert.ok(Number.isFinite(Date.parse(value)), `${where} is a time`);
+  if (Number.isInteger(schema.minimum)) assert.ok(value >= schema.minimum, where);
+  if (type === 'object') {
+    for (const key of schema.required ?? []) assert.ok(key in value, `${where}.${key} is required`);
+    for (const [key, item] of Object.entries(value)) {
+      if (schema.properties?.[key]) conforms(schema.properties[key], item, defs, `${where}.${key}`);
+      else assert.notEqual(schema.additionalProperties, false, `${where}.${key} is not in the contract`);
+    }
+  }
+  if (type === 'array' && schema.items) value.forEach((item, i) => conforms(schema.items, item, defs, `${where}[${i}]`));
+  return true;
+}
+
+test('the attachment contract: the examples and the real answers conform to the schema', async () => {
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-context.schema.json', import.meta.url), 'utf8'));
+  const { $defs: defs } = schema;
+  for (const name of ['context', 'upload', 'attachment_made', 'removed', 'choices_records', 'choices_source']) {
+    assert.ok(defs[name].examples?.length > 0, `${name} has an example`);
+    for (const value of defs[name].examples) conforms(defs[name], value, defs, name);
+  }
+  const root = scratch();
+  const stateDir = join(root, 'state');
+  mkdirSync(stateDir, { mode: 0o700 });
+  const port = await startServer({ root, stateDir }, { nogg: fakeNogg() });
+  const laptop = device(port, 'session-contract');
+  await laptop.post('/owner/enrol', { label: 'Laptop' });
+  const { body: { draft } } = await laptop.post('/drafts', { title: 'Contract' });
+  const base = `/drafts/${draft.id}`;
+  const bytes = Buffer.from('# Notes\nfine');
+  const begun = await laptop.post(`${base}/context/upload`, { request: 'contract-upload', name: 'notes.md', size: bytes.length, sha256: sha(bytes) });
+  conforms(defs.upload, begun.body, defs, 'upload');
+  conforms(defs.upload, (await laptop.post(`${base}/context/upload/${begun.body.upload}`, { index: 0, data: bytes.toString('base64') })).body, defs, 'chunk');
+  conforms(defs.attachment_made, (await laptop.post(`${base}/context/upload/${begun.body.upload}/finish`, {})).body, defs, 'finish');
+  conforms(defs.attachment_made, (await laptop.post(`${base}/context/reference`, { kind: 'discovery', id: 'SPEC-cd34' })).body, defs, 'reference');
+  const listed = (await laptop.get(`${base}/context`)).body;
+  conforms(defs.context, listed, defs, 'context');
+  for (const kind of ['bead', 'change', 'discovery']) conforms(defs.choices_records, (await laptop.get(`${base}/context/choices?kind=${kind}`)).body, defs, kind);
+  conforms(defs.choices_source, (await laptop.get(`${base}/context/choices?kind=source&path=`)).body, defs, 'tree');
+  conforms(defs.choices_source, (await laptop.get(`${base}/context/choices?kind=source&path=docs/a.md`)).body, defs, 'blob');
+  conforms(defs.removed, (await laptop.post(`${base}/context/${listed.attachments[0].id}/remove`, {})).body, defs, 'removed');
+  const conversation = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-conversation.schema.json', import.meta.url), 'utf8'));
+  const deletion = (await laptop.get(`${base}/deletion`)).body;
+  assert.equal(deletion.preview.formal_records_kept.length, 1);
+  conforms(conversation.$defs.deletion, deletion, conversation.$defs, 'deletion');
+});
