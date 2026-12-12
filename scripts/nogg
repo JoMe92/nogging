@@ -17674,9 +17674,6 @@ def orchestrator_delivery_diagnostics(moment=None):
     return warnings, notes
 
 def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
-    with startup_progress("doctor"):
-        return doctor_checks(audit, with_recover, with_sandbox, refuse_task_format)
-def doctor_checks(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
     # sentinel and no planning lock). An install whose repo has core.hooksPath
@@ -19531,8 +19528,10 @@ def main():
     elif args.command == "orchestrator": orchestrator_cmd(args)
     elif args.command == "pause": pause_cmd(args)
     elif args.command == "resume": resume_cmd()
-    else: doctor(args.command == "audit", getattr(args, "recover", False), getattr(args, "sandbox", False),
-                 refuse_task_format=args.command == "validate")
+    else:
+        with startup_progress(args.command):
+            doctor(args.command == "audit", getattr(args, "recover", False), getattr(args, "sandbox", False),
+                   refuse_task_format=args.command == "validate")
 def session_cmd(args):
     if args.session_command == "herdr-server":
         try:
