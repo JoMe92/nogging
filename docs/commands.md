@@ -1484,6 +1484,8 @@ The JSON carries `schema_version: 2`, keeps every version-1 key (`agent`,
 `profile`, `capabilities`, and for Pi `os_isolation`) and adds
 `effective_authority`: the profile label, `read_only`, `command_floor` (`on` or
 `lifted`), `openspec_fence` (`on` or `off`) and, for Pi, the guard's `authority`.
+A profile a Lead cannot launch under (Codex host access, `danger-full-access`) answers
+`no` everywhere, enforced by `launch`, with `launch: refused` and the `refusal`.
 Antigravity's answers are not derived and read `unknown`.
 
 ```bash

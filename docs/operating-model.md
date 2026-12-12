@@ -759,8 +759,11 @@ so the Orchestration Agent runs with full command access and `openspec/`
 writable. Any other role (`lead`, `specialist:*`) that selects the same profile
 still gets the floor unioned in and `openspec/` fenced; the keys are ignored for
 it. A session that actually ran with the floor lifted is recorded (`floor_lifted:
-true`) and shown by `session list` / `doctor` as `FULL-ACCESS`. The profile is
-Claude-only — there is no `orchestrator.codex.toml` / `.pi.toml`. This is a
+true`) and shown by `session list` / `doctor` as `FULL-ACCESS`. Its Codex
+sibling, `orchestrator.codex.toml`, is narrower: host execution, no approvals and
+network for `--role orchestrator` alone, with every loaded execpolicy rule
+retained (`floor_lifted: false`), shown as `HOST-ACCESS (command floor
+retained)`; any other role selecting it is refused. There is no `.pi.toml`. This is a
 deliberate, narrow reversal of "no profile can lift the floor", scoped to the
 one role that was never meant to be fenced; the safeguards for it are visibility
 (the session list, the append-only log, the durable record) and the
@@ -781,14 +784,14 @@ From any plain SSH shell (no `TERM`, no tmux client needed). This table is parti
 
 | Command | What it does |
 | --- | --- |
-| `session list` | every managed session with Bead, role, age, working dir, owner, state, backend (`BACKEND` column), agent status (`AGENT_STATUS` column for herdr), the launch profile it runs under (`restricted` renders as `-`, a floor-lifted orchestrator as `FULL-ACCESS`), and the requested model with its source (`launch`, `profile`, or `runtime-default` when none was set) plus `tier=<tier>` for a `--tier` launch; reconciles each record against live backend sessions (tmux or herdr) and reports a vanished `running` session as `failed` (or with unknown liveness if the backend tool fails). Read-only, never attaches. |
+| `session list` | every managed session with Bead, role, age, working dir, owner, state, backend (`BACKEND` column), agent status (`AGENT_STATUS` column for herdr), the launch profile it runs under (`restricted` renders as `-`, a floor-lifted Claude orchestrator as `FULL-ACCESS`, the Codex orchestrator as `HOST-ACCESS (command floor retained)`), and the requested model with its source (`launch`, `profile`, or `runtime-default` when none was set) plus `tier=<tier>` for a `--tier` launch; reconciles each record against live backend sessions (tmux or herdr) and reports a vanished `running` session as `failed` (or with unknown liveness if the backend tool fails). Read-only, never attaches. |
 | `session attach <name> [--read-only]` | attach the terminal to a session (`-r` blocks input; on herdr, read-only attach is refused with a pointer to `session log --follow`). The only command that attaches. |
 | `session log <name> [--follow]` | print or tail the append-only log without attaching. |
 | `session stop <name> [--reason <text>]` | interrupt the agent, terminate the backend session after the grace period, record `stopped` with `ended_at`/`exit_reason`. Idempotent. |
 | `session reap` | move every active-state record whose backend session is gone to `failed` (a live one is untouched), so `cleanup` can retire it. |
 | `session cleanup [<name>] [--reap]` | remove a lingering backend session, archive-rotate the log (including rotated `.1..N` files), retire the record. **Refuses** a `starting`/`running`/`idle` record — stop or `--reap` it first. Stops the shared tmux server only when its own listing succeeds and is empty. |
 | `orchestrator run` | the idempotent supervisor the systemd unit runs: acquire the orchestrator lock, adopt or start the `nogg-orchestrator-<slug>` session (pinned to tmux; `claude --continue` when a prior conversation exists), block until it exits, release the lock, exit non-zero. Takes `--force` to reclaim a stale lock. |
-| `orchestrator status` | the unit's enabled/active state, whether user lingering is on, the lock holder, and the live `FULL-ACCESS` session with its last log lines. Read-only. |
+| `orchestrator status` | the unit's enabled/active state, whether user lingering is on, the lock holder, and the live session with its agent, authority label (`FULL-ACCESS` for Claude, `HOST-ACCESS (command floor retained)` for Codex), model and last log lines. Read-only. |
 | `orchestrator stop` \| `restart [--supervisor-only]` | stop-and-disable the unit (ending the session and releasing the lock; idempotent), or restart it (terminating the live session to relaunch Claude with updated prompt/settings while resuming transcript; `--supervisor-only` restarts the supervisor without ending the tmux session). |
 
 ### Relationship to Task-tool specialists

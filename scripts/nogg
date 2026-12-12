@@ -5989,6 +5989,9 @@ def load_codex_spec(path):
             f"not one of {CODEX_REASONING_EFFORTS}; launch refused")
     reject_effort(spec, f"Codex launch spec {path}")
     reject_thinking(spec, f"Codex launch spec {path}")
+    problem = orchestrator_authority_module().codex_spec_problem(spec, f"Codex launch spec {path}")
+    if problem:
+        raise RuntimeError(f"{problem}; launch refused")
     return spec
 def load_pi_spec(path):
     """Read a `.pi.toml` launch fragment: the OPTIONAL flat keys `authority`,
@@ -10047,12 +10050,64 @@ def launch_floor_and_fence(role_meta, source_settings):
     are ignored, so a lead or specialist session pointed at the `orchestrator` profile
     still runs floored and openspec/-fenced. Shared by the launch and the effective
     authority `session capabilities` reports."""
-    floor_lifted, openspec_readonly = False, role_meta != "planning"
-    if role_meta == "orchestrator" and isinstance(source_settings, dict):
-        floor_lifted = source_settings.get("nogging_floor") is False
-        if source_settings.get("nogging_openspec_readonly") is False:
-            openspec_readonly = False
-    return floor_lifted, openspec_readonly
+    authority = orchestrator_authority_module().resolve(role_meta, "claude", source_settings)
+    return authority.floor_lifted, authority.openspec_readonly
+def orchestrator_authority_module():
+    dispatch_module()                  # puts scripts/lib on sys.path
+    import orchestrator_authority
+    return orchestrator_authority
+def codex_execpolicy_decision(rule_files, tokens):
+    """`forbidden` or `allowed` as the installed Codex's own matcher decides `tokens`
+    over exactly `rule_files`, or None when the check cannot run or answer. It only
+    evaluates the files; it starts no agent and changes nothing."""
+    argv = ["codex", "execpolicy", "check"]
+    for path in rule_files:
+        argv += ["--rules", path]
+    try:
+        res = run(*argv, "--", *tokens, check=False, timeout=30)
+        doc = json.loads(res.stdout) if res.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    return "forbidden" if doc.get("decision") == "forbidden" else "allowed"
+def codex_rule_evidence(workdir):
+    """The execpolicy evidence of a host-access launch, gathered before any side
+    effect and changing nothing: the rule files Codex loads for `workdir` (its
+    `.codex/rules/` and the user's `$CODEX_HOME/rules/`), each hashed; Codex's exact
+    trust of `workdir`, without which it does not load the repository's rules; and
+    every floor spelling checked with Codex's own matcher over those files."""
+    mod = orchestrator_authority_module()
+    files = []
+    for rules in (Path(workdir) / ".codex/rules", codex_home() / "rules"):
+        for path in sorted(rules.glob("*.rules")) if rules.is_dir() else []:
+            try:
+                files.append((str(path), hashlib.sha256(path.read_bytes()).hexdigest()))
+            except OSError:
+                files.append((str(path), None))
+    trust = orchestrator_trust(orchestrator_selection_module().Selection("codex", "native"),
+                               str(Path(workdir).resolve()))
+    paths = [path for path, digest in files if digest]
+    checks = None
+    if paths and tool_on_path("codex"):
+        checks = [(tokens, expected, codex_execpolicy_decision(paths, tokens))
+                  for tokens, expected in mod.floor_probes(FLOOR_COMMANDS, FLOOR_FORK_BOMB)]
+    return mod.rule_status(files, trust.status, checks, "codex execpolicy check")
+def launch_authority_record(authority, agent, profile_label, profile_path, codex_spec, rules):
+    """The `authority` block of an orchestrator record: its label, whether the floor
+    is lifted or retained, the profile it came from, and for Codex the effective
+    policy and the rule evidence."""
+    try:
+        digest = hashlib.sha256(Path(profile_path).read_bytes()).hexdigest()
+    except OSError:
+        digest = None
+    block = {"label": authority.label, "host_access": authority.host_access,
+             "command_floor": "lifted" if authority.floor_lifted else "retained",
+             "provenance": {"profile": profile_label, "path": str(profile_path), "sha256": digest}}
+    if agent == "codex":
+        block.update(sandbox=codex_spec["sandbox"], approval=codex_spec["ask_for_approval"],
+                     network="on" if codex_spec["network_access"] else "off", rules=rules)
+    return block
 def _session_launch(role, bead, cwd, read_only, owner,
                    profile=None, prompt=None, full_access=False, agent=None,
                    resume=None, kickoff=False, planning_id=None, description=None,
@@ -10157,12 +10212,21 @@ def _session_launch(role, bead, cwd, read_only, owner,
     # session exists on disk or in tmux.
     profile_path, profile_label, prompt_path = resolved_launch_pair(
         profile, prompt, full_access, agent)
-    # Every launch spec is validated here, before a session exists.
-    if is_orchestrator and agent != "claude":
-        raise RuntimeError("--role orchestrator is Claude Code only in this version")
+    # Every launch spec is validated here, before a session exists. The authority
+    # rule refuses an orchestrator of another runtime, and Codex host access for any
+    # role but the orchestrator, here too (dual-runtime-orchestrator Decision 3).
+    authority_mod = orchestrator_authority_module()
+    if is_orchestrator and agent not in authority_mod.ORCHESTRATOR_AGENTS:
+        raise RuntimeError(f"launch refused: --role orchestrator supports Claude Code and Codex only; "
+                           f"{agent} has no orchestrator profile in this version")
     launch_spec = load_launch_spec(agent, profile_path)
     source_settings = launch_spec if agent == "claude" else None
-    floor_lifted, openspec_readonly = launch_floor_and_fence(role_meta, source_settings)
+    try:
+        launch_authority = authority_mod.resolve(
+            role_meta, agent, launch_spec if agent in ("claude", "codex") else None)
+    except authority_mod.Refused as exc:
+        raise RuntimeError(f"launch refused: {exc}") from None
+    floor_lifted, openspec_readonly = launch_authority.floor_lifted, launch_authority.openspec_readonly
     codex_spec = launch_spec if agent == "codex" else None
     pi_spec = launch_spec if agent == "pi" else None
     agy_spec = launch_spec if agent == "antigravity" else None
@@ -10278,6 +10342,21 @@ def _session_launch(role, bead, cwd, read_only, owner,
            # from the working tree. That floor file ships with `codex-onboarding`;
            # warn (do not fail) when it is not present yet.
         floor_file = Path(workdir) / ".codex/rules/nogging.rules"
+        if launch_authority.host_access and not floor_file.is_file():
+            # HOST-ACCESS claims the command floor retained: without the floor
+            # file there is nothing to retain, so the launch refuses.
+            raise RuntimeError(f"launch refused: {floor_file} is absent, so a host-access Codex "
+                               f"orchestrator would run without its command floor; restore it "
+                               f"with Nogging update")
+        codex_rules = codex_rule_evidence(workdir) if launch_authority.host_access else None
+        if codex_rules and codex_rules["loaded"] != "verified":
+            # HOST-ACCESS is granted only with its floor verified, never on trust.
+            raise RuntimeError(
+                "launch refused: host access needs its command floor verified before launch, and "
+                "it is not:\n" + "\n".join(f"  - {problem}" for problem in
+                                            codex_rules["verification"]["problems"])
+                + "\nPrepare the repository's Codex trust yourself (see docs/using-with-codex.md) "
+                  "or fix the rule files; nothing was changed")
         if not floor_file.is_file() and not allocate_planning:
             print(f"warning: {floor_file} is absent — the Nogging command floor for "
                   f"Codex is not in place for this session (it ships with the "
@@ -10493,6 +10572,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
         "usage_segment_id": str(uuid.uuid4()), "usage_started_at": usage_now(),
         "usage_boot_id": boot_id(), "usage_monotonic_start_ms": monotonic_ms(),
     }
+    if is_orchestrator:
+        record["authority"] = launch_authority_record(
+            launch_authority, agent, profile_label, profile_path, codex_spec,
+            codex_rules if agent == "codex" else None)
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
     if pi_session:
@@ -10824,6 +10907,16 @@ def capability_answer(agent=None, profile=None):
     else:
         load_antigravity_spec(profile_path)
         found = {}
+    # The launch's own authority rule decides first: a profile a Lead cannot launch
+    # under (Codex host access) answers `no` everywhere, enforced by the launch.
+    try:
+        orchestrator_authority_module().resolve("lead", agent, spec if agent in ("claude", "codex") else None)
+        refusal = None
+    except orchestrator_authority_module().Refused as exc:
+        refusal = str(exc)
+        found = {name: ("no", f"a Lead launch under this profile is refused: {refusal}", "launch")
+                 for name in CAPABILITIES}
+        found["isolation"] = found["isolation"] + (["launch"],)
     # A pull request needs a pushed branch; an answer that is already `no` keeps
     # its own, more direct reason.
     push = found.get("push", ("unknown",))
@@ -10836,6 +10929,9 @@ def capability_answer(agent=None, profile=None):
     answer = {"schema_version": CAPABILITY_SCHEMA_VERSION, "agent": agent, "profile": profile_label,
               "capabilities": table,
               "effective_authority": lead_effective_authority(agent, profile_label, spec, pi_authority)}
+    if refusal:
+        answer["effective_authority"]["launch"] = "refused"
+        answer["effective_authority"]["refusal"] = refusal
     if agent == "pi":
         answer["os_isolation"] = PI_ISOLATION
     return answer
@@ -10973,8 +11069,9 @@ def _profile_display(rec):
     otherwise the restricted default (or an unset record from before this column
     existed) shows as `-`, and anything else shows its name or the basename of
     the supplied path."""
-    if rec.get("floor_lifted"):
-        return "FULL-ACCESS"
+    label = orchestrator_authority_module().record_label(rec)
+    if label:
+        return label
     p = rec.get("profile")
     return p if (p and p != "restricted") else "-"
 def _model_display(rec):
@@ -15278,8 +15375,10 @@ def orchestrator_status():
     if not live:
         print("  session: no live orchestrator session"); return
     _, rec = live
-    print(f"  session: {rec.get('name')} FULL-ACCESS "
+    label = orchestrator_authority_module().record_label(rec) or _profile_display(rec)
+    print(f"  session: {rec.get('name')} {_agent_display(rec)} {label} "
           f"{reconciled_state(rec, tmux_sessions())} (started {rec.get('started_at')})")
+    print(f"  model:   {_model_display(rec)}")
     lp = Path(rec.get("log_path") or "")
     if lp.exists():
         print("  last log lines:")
@@ -16451,7 +16550,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     except RuntimeError as exc:
         notes.append(f"canonical repository state unavailable; OpenSpec authorization denied: {exc}")
     # The always-on Orchestration Agent: report the service state, linger, and
-    # whether a FULL-ACCESS orchestrator session is live. Its absence or
+    # the authority label of a live orchestrator session. Its absence or
     # inactivity is never a failure (it is opt-in, like the Codex/Pi paths);
     # only a service that is enabled while user lingering is off rates a NOTE.
     orch_unit = orchestrator_unit()
@@ -16464,14 +16563,17 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         enabled = _systemctl("is-enabled", orch_unit).stdout.strip()
         active = _systemctl("is-active", orch_unit).stdout.strip() or "inactive"
         linger = _linger_on()
-        live = orchestrator_live_session() is not None
+        live_session = orchestrator_live_session()
+        live = live_session is not None
+        live_label = live and (orchestrator_authority_module().record_label(live_session[1])
+                               or _profile_display(live_session[1]))
         if enabled in ("", "not-found"):
             notes.append(f"orchestrator service {orch_unit} not installed "
                          f"(optional — run the printed `systemctl --user enable --now` line to use it)")
         else:
             notes.append(f"orchestrator service {orch_unit}: {enabled}, {active}; "
                          f"linger {'on' if linger else 'off'}; "
-                         f"{'a FULL-ACCESS session is live' if live else 'no live session'}")
+                         f"{f'a {live_label} session is live' if live else 'no live session'}")
             if enabled == "enabled" and not linger:
                 notes.append("orchestrator service is enabled but user lingering is off — "
                              "it will not start at boot without a login; run "

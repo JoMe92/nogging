@@ -257,10 +257,26 @@ assert doc["schema_version"] == 2
 assert {row["answer"] for row in doc["capabilities"].values()} == {"unknown"}, doc
 assert {row["enforced_by"] for row in doc["capabilities"].values()} == {"none"}, doc
 AGY
-# A danger-full-access Codex profile has no OS boundary, so it claims none.
+# A danger-full-access Codex profile has no OS boundary, so it claims none; and a
+# Lead cannot launch under it at all (dual-runtime-orchestrator Decision 3), so
+# every answer is `no`, enforced by the launch, as the launch itself decides.
 printf 'sandbox = "danger-full-access"\nask_for_approval = "never"\nnetwork_access = true\n' >"$work/open.codex.toml"
 open_codex=$(caps --agent codex --profile "$work/open.codex.toml")
 expect "Codex without a sandbox claims no isolation" no "$(field "$open_codex" isolation answer)"
+python3 - "$open_codex" <<'HOST' && ok "a host-access Codex profile answers as the refused Lead launch it is" || bad "host-access capabilities: $open_codex"
+import json, sys
+doc = json.loads(sys.argv[1])
+rows = doc["capabilities"].values()
+assert {row["answer"] for row in rows} == {"no"} and {row["enforced_by"] for row in rows} == {"launch"}, doc
+assert all("a Lead launch under this profile is refused" in row["reason"] for row in rows), doc
+assert doc["capabilities"]["isolation"]["limited_by"] == ["launch"], doc
+authority = doc["effective_authority"]
+assert authority["launch"] == "refused" and "only --role orchestrator" in authority["refusal"], authority
+HOST
+for profile in restricted trusted; do
+  [[ "$(field "$(caps --agent codex --profile "$profile")" push enforced_by)" != launch ]] \
+    && ok "codex/$profile stays a launchable Lead profile" || bad "codex/$profile reported refused"
+done
 # The launch and `session capabilities` share one floor-and-fence rule.
 python3 - "$nogg" <<'FENCE' && ok "only an orchestrator profile lifts the floor or the fence" || bad "launch_floor_and_fence"
 import sys
