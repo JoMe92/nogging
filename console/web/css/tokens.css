@@ -105,6 +105,12 @@
   --row-pad: var(--space-3);
   --row-gap: var(--space-3);
   --measure: 40rem;
+  --rail-width: 216px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --bottom-bar: calc(var(--target) + var(--space-2) + var(--safe-bottom));
+  --z-bar: 20;
+  --z-scrim: 30;
+  --z-drawer: 40;
 }
 
 /* Density: comfortable is the default, compact trims row padding and gaps only. A target stays
