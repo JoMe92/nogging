@@ -1568,18 +1568,23 @@ over) and replaces whole files atomically.
   chat takes no new message (`409 turn_unknown`) until the owner resolves it; resolving keeps the
   partial text as *abandoned*. A late event of that reply changes nothing.
 - **Cursor.** Each change takes the next event number. A reader that names its cursor gets the turns
-  changed since; one whose cursor is older than the last 200 changes, or ahead, gets the snapshot
+  changed since; one whose cursor is older than the last 200 changes, or ahead, or behind by more
+  turns than a snapshot holds, gets the snapshot
   (`reset: true`): the newest 60 turns and whether older ones exist (page back with `before`).
 - **Fork.** Copies the turns up to the chosen one into a new draft with a new provider session; its
-  first message replays at most 12 KiB of that transcript, quoted as data ahead of the owner's
+  first message replays at most 12 KiB of that transcript (whole turns, each line after a turn's first
+  indented so no reply reads as an owner's line), quoted as data ahead of the owner's
   message and within its 15 KiB, until a reply completes. The source is not changed.
-- **Export** is the chat as JSON (title, model, turns) without owner, device or provider session.
+- **Export** is the chat as JSON (title, model, turns) without owner, device or provider session; it
+  holds at most 8 MiB of turn text, and `truncated: true` says that later turns were left out.
 - **Delete** is permanent and needs the `confirm` value of its preview, which lists what goes (turns,
   attachments, the provider session) and what stays (forks, formal records such as tickets,
   plans and audit lines). It leaves a tombstone, so a stale tab cannot recreate the chat (`410
   deleted`), until the provider session is forgotten: its directory under `planner-pi/` is removed
   with the chat (a link there is removed, not followed), and a removal that failed is retried by
   the sweep.
+- **A reply a crash left running** blocks neither a deletion nor the retention: both reconcile it
+  to *unknown* first; only a reply this Console really runs refuses them (`409 turn_running`).
 - **Retention.** With `archived_days` set, archived drafts unchanged for that long are deleted the
   same way. The sweep that applies it also removes chat directories without a draft, temporary files
   older than an hour and locks of dead processes; it runs at most once an hour per owner, on a
