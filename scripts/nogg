@@ -14910,10 +14910,11 @@ def resume_cmd():
     print(f"nothing was paused{f'; removed the unusable pause.json ({problem})' if problem else ''}")
 # --- orchestrator: the always-on supervisor ------------------------------
 # `orchestrator run` is the idempotent process the systemd user service starts.
-# The thing kept alive is a normal supervised Claude session (a durable record,
-# an append-only log, listed by `session list`) — not a bespoke daemon. `status`
-# / `stop` / `restart` drive the service so the operator does not fight the
-# generic `session` commands.
+# The thing kept alive is a normal supervised session of the selected runtime (a
+# durable record, an append-only log, listed by `session list`) — not a bespoke
+# daemon. `start` records the selection and starts the service; `status` / `stop`
+# / `restart` drive it so the operator does not fight the generic `session`
+# commands.
 def orchestrator_slug(): return slugify(ORCHESTRATOR_HOME.name)
 def orchestrator_session_name():
     return session_backend_module().safe_session_name(f"nogg-orchestrator-{orchestrator_slug()}")
@@ -14949,21 +14950,6 @@ def is_inside_orchestrator_session():
     except Exception:
         pass
     return False
-def claude_project_trusted(workdir):
-    """Whether `~/.claude.json` records `hasTrustDialogAccepted` for `workdir`.
-    The orchestrator tmux pane is an interactive Claude session, which blocks on
-    the workspace-trust dialog for an untrusted directory, so the supervisor
-    refuses rather than hang. None when the file is missing or unreadable
-    (treated as unknown, not a hard failure)."""
-    p = Path.home() / ".claude.json"
-    if not p.is_file():
-        return None
-    try:
-        data = json.loads(p.read_text())
-    except (ValueError, OSError):
-        return None
-    entry = (data.get("projects") or {}).get(str(Path(workdir).resolve()))
-    return bool(entry.get("hasTrustDialogAccepted")) if isinstance(entry, dict) else None
 def _systemctl(*args):
     return run("systemctl", "--user", *args, check=False)
 def _linger_on():
@@ -14979,6 +14965,201 @@ def orchestrator_live_session():
                 and reconciled_state(rec, live) in SESSION_ACTIVE_STATES):
             return path, rec
     return None
+# --- orchestrator selection: which runtime the service supervises ----------
+# dual-runtime-orchestrator design Decision 2. The pure decisions live in
+# scripts/lib/orchestrator_selection.py; this side only collects the facts
+# (configuration texts, PATH, service and lock state) and never writes a
+# user-global file, logs in or trusts anything.
+def orchestrator_selection_module():
+    dispatch_module()                  # puts scripts/lib on sys.path
+    import orchestrator_selection
+    return orchestrator_selection
+def orchestrator_state_path():
+    return ORCHESTRATOR_HOME / ".nogging/state/orchestrator.json"
+def orchestrator_saved_state():
+    """`(state, saved selection)` of the canonical state; both None without one. A
+    corrupt or unknown-version state is refused, never replaced by a Claude guess."""
+    module = orchestrator_selection_module()
+    path = orchestrator_state_path()
+    state, problem = module.read_state(path)
+    if problem:
+        raise RuntimeError(module.state_refusal(path, problem))
+    return state, module.saved_selection(state)
+def _read_config_text(path):
+    """`(text, None)`, `(None, None)` for a missing file, `(None, problem)` otherwise."""
+    try:
+        return path.read_text(encoding="utf-8"), None
+    except FileNotFoundError:
+        return None, None
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"{path} is unreadable ({getattr(exc, 'strerror', None) or exc})"
+def orchestrator_trust(selection, repo):
+    """The runtime's own record of trust for exactly `repo`, read and never changed."""
+    module = orchestrator_selection_module()
+    if selection.agent == "claude":
+        path = Path.home() / ".claude.json"
+        text, problem = _read_config_text(path)
+        return module.Trust("unknown", problem) if problem else module.claude_trust(text, repo, str(path))
+    config = codex_home() / "config.toml"
+    text, problem = _read_config_text(config)
+    if problem:
+        return module.Trust("unknown", problem)
+    hook_files = []
+    for hooks in (Path(repo) / ".codex/hooks.json", codex_home() / "hooks.json"):
+        hooks_text, hooks_problem = _read_config_text(hooks)
+        if hooks_problem:
+            return module.Trust("unknown", hooks_problem)
+        hook_files.append((str(hooks.resolve()), hooks_text))
+    return module.codex_trust(text, repo, hook_files, str(config))
+def _happier_signed_in():
+    """Whether Happier's active server has an access key; its value is never read."""
+    home = Path(os.environ.get("HAPPIER_HOME_DIR") or (Path.home() / ".happier"))
+    try:
+        server = json.loads((home / "settings.json").read_text()).get("activeServerId")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not isinstance(server, str) or not server or "/" in server or server in (".", ".."):
+        return False
+    key = home / "servers" / server / "access.key"
+    try:
+        return key.is_file() and key.stat().st_size > 0
+    except OSError:
+        return False
+def orchestrator_preflight(selection):
+    """Refuse `selection` before any lock, selection change or spawn when a runtime,
+    authentication, remote-control or trust prerequisite is unmet. Read-only: nothing
+    here runs a runtime, logs in or writes configuration."""
+    module = orchestrator_selection_module()
+    repo = str(ORCHESTRATOR_HOME.resolve())
+    facts = module.Facts(
+        repo=repo, on_path={name: tool_on_path(name) for name in ("claude", "codex", "happier")},
+        trust=orchestrator_trust(selection, repo),
+        codex_auth=selection.agent == "codex" and (codex_home() / "auth.json").is_file(),
+        happier_auth=selection.control == "happier" and _happier_signed_in())
+    problems = module.prerequisite_problems(selection, facts)
+    if problems:
+        raise RuntimeError(f"refusing the {selection} orchestrator; nothing was changed:\n"
+                           + "\n".join(f"  - {problem}" for problem in problems))
+    return facts
+def orchestrator_liveness():
+    """What may still be live: the service, the canonical lock and the singleton."""
+    module = orchestrator_selection_module()
+    unit = _systemctl("is-active", orchestrator_unit()).stdout.strip()
+    lock = classify_orchestrator_lock()
+    owner = None
+    name = orchestrator_session_name()
+    substrate = session_backend("tmux")
+    try:                               # a failed query is no proof the session is gone
+        present = substrate.exists(name)
+        gone = not present and substrate.proves_gone(name)
+    except OSError:
+        present = gone = False
+    if present:
+        rec_path = orchestrator_sessions_dir() / f"{name}.json"
+        try:
+            rec = json.loads(rec_path.read_text())
+        except (OSError, ValueError):
+            rec = None
+        owner = (rec.get("agent") or "unknown") if isinstance(rec, dict) and rec.get(
+            "role") == "orchestrator" else "unknown"
+    elif not gone:
+        owner = "unobservable"
+    return module.Liveness(unit=unit if unit in module.UNIT_LIVE + module.UNIT_DOWN else "unknown",
+                           lock=lock.state, lock_stale=lock.stale, owner=owner)
+@contextmanager
+def _orchestrator_start_lock():
+    """One `orchestrator start` at a time; a second one refuses instead of waiting."""
+    with (data_dir(ORCHESTRATOR_LOCKS) / "orchestrator-start.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError("another `orchestrator start` is running for this repository; "
+                               "nothing was changed: wait for it, then check "
+                               "`scripts/nogg orchestrator status`") from None
+        yield
+def orchestrator_unit_install_step():
+    """The systemctl step that installs or re-enables the rendered unit, or None
+    when it is enabled; refuses, before any change, when it cannot be enabled."""
+    unit = orchestrator_unit()
+    res = _systemctl("is-enabled", unit)
+    enabled = res.stdout.strip()
+    if not enabled and res.returncode and res.stderr.strip():
+        raise RuntimeError(f"systemctl --user cannot answer for {unit} ({res.stderr.strip()}); nothing "
+                           f"was changed. The orchestrator needs a reachable systemd user manager")
+    if enabled in ("enabled", "enabled-runtime"):
+        return None
+    if enabled in ("masked", "masked-runtime"):
+        raise RuntimeError(f"the orchestrator unit {unit} is masked; nothing was changed. Unmask it "
+                           f"yourself (`systemctl --user unmask {unit}`) if you mean to run it, then retry")
+    if enabled in ("", "not-found"):
+        rendered = ORCHESTRATOR_HOME / "systemd" / unit
+        if not rendered.is_file():
+            raise RuntimeError(
+                f"the orchestrator unit {unit} is neither installed nor rendered at {rendered}; "
+                f"nothing was changed. Render it with `npx github:JoMe92/nogging#<tag> update` "
+                f"(an installation without --no-systemd), then retry")
+        return ["enable", str(rendered)]
+    return ["enable", unit]
+def orchestrator_start(agent=None, control=None):
+    """Record the operator's runtime selection in the canonical state and start the
+    service that supervises it (design Decision 2). Every refusal comes before the
+    selection, a checkpoint, a lock holder or a process changes."""
+    module = orchestrator_selection_module()
+    if not tool_on_path("systemctl"):
+        raise RuntimeError("systemctl is not available; the orchestrator runs only as a systemd user "
+                           "service. Nothing was changed")
+    _state, saved = orchestrator_saved_state()
+    try:
+        selection = module.resolve(agent, control, saved)
+    except module.Refused as exc:
+        raise RuntimeError(str(exc)) from None
+    orchestrator_preflight(selection)
+    orchestrator_unit_install_step()   # refuses an unusable unit before the lock
+    unit, name = orchestrator_unit(), orchestrator_session_name()
+    with _orchestrator_start_lock():
+        install = orchestrator_unit_install_step()
+        state, saved_now = orchestrator_saved_state()
+        if saved_now != saved:
+            raise RuntimeError("the saved orchestrator selection changed during this start; nothing "
+                               "was changed: run `scripts/nogg orchestrator start` again")
+        current = saved or module.LEGACY
+        try:
+            decision = module.start_decision(selection, current, orchestrator_liveness(), unit, name)
+        except module.Refused as exc:
+            raise RuntimeError(str(exc)) from None
+        if decision == "already":
+            if install:                # running but not enabled: it would not come back
+                for step in (install, ["daemon-reload"]):
+                    res = _systemctl(*step)
+                    if res.returncode:
+                        raise RuntimeError(f"`systemctl --user {' '.join(step)}` failed: "
+                                           f"{res.stderr.strip() or res.stdout.strip()}")
+                print(f"orchestrator: {selection} is already running ({unit}); re-enabled the unit")
+                return
+            print(f"orchestrator: {selection} is already running ({unit}); nothing was changed")
+            return
+        refusal = module.launch_refusal(selection)
+        if refusal:
+            raise RuntimeError(refusal)
+        path = orchestrator_state_path()
+        module.write_state(path, module.with_selection(state, selection, now(), "operator"))
+        for step in ([install] if install else []) + [["daemon-reload"], ["start", unit]]:
+            res = _systemctl(*step)
+            if res.returncode:
+                raise RuntimeError(
+                    f"`systemctl --user {' '.join(step)}` failed: "
+                    f"{res.stderr.strip() or res.stdout.strip() or f'exit {res.returncode}'}. The "
+                    f"selection {selection} is recorded in {path}; fix the service, then run "
+                    f"`scripts/nogg orchestrator start` again")
+    print(f"orchestrator: started {selection} ({unit}); selection recorded in {path}")
+    if tool_on_path("loginctl") and not _linger_on():
+        print(f"NOTE: user lingering is off, so the service will not start at boot without a login; "
+              f"enable it yourself if you want that: `loginctl enable-linger {getpass.getuser()}`")
+def orchestrator_selection():
+    """The selection `run`, a full restart and service recovery use: the saved one, or
+    Claude/native when there is none."""
+    _state, saved = orchestrator_saved_state()
+    return saved or orchestrator_selection_module().LEGACY
 def orchestrator_run(force=False):
     """Acquire the lock; adopt a live orchestrator tmux session or start one
     (`claude --resume <id>` of this orchestrator's own last recorded
@@ -14989,9 +15170,19 @@ def orchestrator_run(force=False):
     unit."""
     if ROOT != ORCHESTRATOR_HOME:
         raise RuntimeError(f"orchestrator run must be invoked from the main checkout: {ORCHESTRATOR_HOME}")
+    selection = orchestrator_selection()
+    refusal = orchestrator_selection_module().launch_refusal(selection)
+    if refusal:
+        raise RuntimeError(f"orchestrator run: {refusal}")
+    name = orchestrator_session_name()
+    # A cold start (and cold service recovery) is preflighted before the lock, the
+    # identity change and any spawn; adopting a live session recreates no trust.
+    preflighted = False
+    if not tmux_has_session(name, "tmux"):
+        orchestrator_preflight(selection)
+        preflighted = True
     def _term(_signum, _frame): raise SystemExit(1)
     signal.signal(signal.SIGTERM, _term)
-    name = orchestrator_session_name()
     workdir = str(ROOT)
     set_persona_identity(ROOT, "orchestrator")
     acquire_orchestrator_lock(force)
@@ -15026,13 +15217,8 @@ def orchestrator_run(force=False):
             session_action(name, "wire_log", session_log_capture(log_path), check=False)
         else:
             session_reap()
-            if claude_project_trusted(workdir) is False:
-                raise RuntimeError(
-                    f"{workdir} is not a trusted Claude workspace — an interactive "
-                    f"orchestrator session would hang on the trust dialog. Run `claude` "
-                    f"once here and accept the prompt (or set "
-                    f"projects['{workdir}'].hasTrustDialogAccepted in ~/.claude.json), "
-                    f"then retry.")
+            if not preflighted:
+                orchestrator_preflight(selection)
             prior_rec_path = sessions_dir() / f"{name}.json"
             prior_session_id = None
             if prior_rec_path.exists():
@@ -15071,6 +15257,12 @@ def orchestrator_status():
     print(f"  active:  {active}")
     print(f"  linger:  {'on' if _linger_on() else 'off'}")
     print(f"  tmux server: {tmux_server_namespace()['class']}")
+    module = orchestrator_selection_module()
+    state, problem = module.read_state(orchestrator_state_path())
+    saved = module.saved_selection(state)
+    print(f"  selection: {saved}" if saved else
+          f"  selection: unusable state ({orchestrator_state_path()} {problem})" if problem else
+          f"  selection: {module.LEGACY} (none saved)")
     path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
     if not path.exists():
         print("  lock:    free")
@@ -15123,6 +15315,12 @@ def orchestrator_restart(supervisor_only=False):
                            "(terminating the session would abort before restart completes); "
                            "run 'scripts/nogg orchestrator restart' from an external shell")
     unit = orchestrator_unit()
+    # The supervisor that comes back reads the canonical selection: refuse a state or
+    # selection it would refuse, before the working one is stopped.
+    selection = orchestrator_selection()
+    refusal = orchestrator_selection_module().launch_refusal(selection)
+    if refusal:
+        raise RuntimeError(f"orchestrator restart: {refusal}")
     if supervisor_only:
         res = _systemctl("restart", unit)
         if res.returncode:
@@ -15130,6 +15328,8 @@ def orchestrator_restart(supervisor_only=False):
                                f"{res.stderr.strip() or res.stdout.strip()}")
         print(f"orchestrator: restarted ({unit})")
         return
+    # A full restart cold-starts the runtime: preflight it before anything stops.
+    orchestrator_preflight(selection)
     _systemctl("stop", unit)
     terminate_orchestrator_session("restarted by operator")
     res = _systemctl("start", unit)
@@ -15139,6 +15339,7 @@ def orchestrator_restart(supervisor_only=False):
     print(f"orchestrator: restarted ({unit})")
 def orchestrator_cmd(args):
     if args.orchestrator_command == "run": orchestrator_run(args.force)
+    elif args.orchestrator_command == "start": orchestrator_start(args.agent, args.control)
     elif args.orchestrator_command == "status": orchestrator_status()
     elif args.orchestrator_command == "stop": orchestrator_stop()
     elif args.orchestrator_command == "restart": orchestrator_restart(supervisor_only=args.supervisor_only)
@@ -17535,6 +17736,11 @@ def main():
     orun = orcsub.add_parser("run")
     orun.add_argument("--force", action="store_true",
                       help="reclaim a stale orchestrator lock (verify it is stale first)")
+    ostart = orcsub.add_parser("start", help="record the runtime selection and start the service")
+    ostart.add_argument("--agent", choices=("claude", "codex"),
+                        help="the orchestrator runtime (default: the saved one, else claude)")
+    ostart.add_argument("--control", choices=("native", "happier"),
+                        help="native, or happier for Codex (default: the agent's own default)")
     orcsub.add_parser("status")
     orcsub.add_parser("stop")
     ores = orcsub.add_parser("restart")
