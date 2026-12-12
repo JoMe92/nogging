@@ -102,7 +102,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
 
 ## 5. Workspace Delivery
 
-- [ ] TASK-NCW-023 [standard] [~690 loc] Triage decisions in one actionable Inbox.
+- [x] TASK-NCW-023 [standard] [~690 loc] Triage decisions in one actionable Inbox.
   Follow design §6–7 and the workspace-delivery requirement with the same title. Group existing facts by owner decision, review, operational problem and watch. Provide age, source, impact, explanation, recommendation, affected work and contextual action. Link CI, quota, discoveries and credentials to safe resolution paths. Keep deferred and superseded history distinct from resolution.
   Tests: small (dedupe, age, severity, stale sources and history). Medium (phone deep link, defer, restore and reconcile a resolved fact). Check: console/test/workspace-inbox.test.js, scripts/lib/console_api_attention_test.py.
 
