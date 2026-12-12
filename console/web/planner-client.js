@@ -104,6 +104,10 @@ export function plannerClient(fetchFn) {
         headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf, Accept: 'application/x-ndjson' },
         body: JSON.stringify(fields),
       });
+      // A request the chat recorded already (TASK-NCW-009): its turns as JSON, nothing streams.
+      if (response.status === 200 && /^application\/json/.test(response.headers?.get?.('content-type') ?? '')) {
+        return { ok: true, repeat: true, body: await response.json() };
+      }
       if (response.status !== 200 || !response.body) return answer(response);
       const splitter = createLineSplitter();
       const reader = response.body.getReader();

@@ -604,6 +604,15 @@ test('the browser client reads the conversation by cursor and deletes only with 
   assert.equal(gone.text, REFUSAL_TEXT.preview_stale);
   assert.equal(client.exportHref(id), `/api/v1/planner/drafts/${id}/export`);
   for (const code of ['request_mismatch', 'turn_unknown', 'model_pinned', 'deleted', 'busy']) assert.ok(REFUSAL_TEXT[code], code);
+
+  // A turn the chat recorded already answers JSON, not a stream: no event is fed, the record is returned.
+  const repeat = plannerClient(async (url) => (url === '/api/v1/csrf'
+    ? { status: 200, json: async () => ({ token: 't'.repeat(43) }) }
+    : { status: 200, headers: new Headers({ 'content-type': 'application/json; charset=utf-8' }), body: {}, json: async () => ({ repeat: true, chat: {}, turns: [] }) }));
+  const events = [];
+  const answer = await repeat.turn(id, { request: 'req-00000001', message: 'Hi' }, (e) => events.push(e));
+  assert.deepEqual(answer, { ok: true, repeat: true, body: { repeat: true, chat: {}, turns: [] } });
+  assert.deepEqual(events, []);
 });
 
 test('the lifetime panel names what a deletion removes and keeps before it asks', async () => {
@@ -745,4 +754,65 @@ test('two tabs resend the same message after a restart: one turn, and the provid
   after.turns[1].onEvent({ event: 'done', status: 'completed', text: 'Forked.' });
   after.turns[1].onEnd(null);
   await (await forked).text();
+});
+
+test('the chat panel opens with the record, resolves an unknown answer, forks a finished one and resends as one turn', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { mountChat } = await import('../web/views/planner-chat-panel.js');
+  const chat = 'c'.repeat(32);
+  const head = { chat, revision: 2, cursor: 3, turns: 4, runtime: 'pi', provider: 'zai', model: 'glm-5.3', thinking: 'high',
+    forked_from: null, active: null, unresolved: 'req-00000002', replay_pending: false };
+  const turn = (seq, request, author, status, text) => ({ seq, request, author, status, text, truncated: false,
+    model: author === 'planner' ? { provider: 'zai', model: 'glm-5.3', thinking: 'high' } : null, tools: [], usage: null, code: null, changed: seq });
+  const recorded = [turn(1, 'req-00000001', 'owner', 'completed', 'Hi'), turn(2, 'req-00000001', 'planner', 'completed', 'Hello.'),
+    turn(3, 'req-00000002', 'owner', 'completed', 'Plan it'), turn(4, 'req-00000002', 'planner', 'unknown', 'Step')];
+  const calls = [];
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  storage.setItem(`nogg-planner-unsent-${chat}`, 'half a thought');
+  const forked = [];
+  const api = {
+    chat: async () => ({ ok: true, body: { available: true, models: [{ provider: 'other', model: 'm1', effort: 'low', state: 'ready' }, { provider: 'zai', model: 'glm-5.3', effort: 'high', state: 'ready' }], efforts: ['low', 'high'], tools: [] } }),
+    conversation: async (id, options) => { calls.push(['conversation', options]); return { ok: true, body: options.since != null ? { reset: false, chat: head, turns: [] } : { reset: true, chat: head, turns: recorded, more_before: false } }; },
+    resolve: async (id, request, revision) => {
+      calls.push(['resolve', request, revision]);
+      return { ok: true, body: { reset: true, chat: { ...head, revision: 3, unresolved: null }, turns: [...recorded.slice(0, 3), { ...recorded[3], status: 'abandoned' }] } };
+    },
+    fork: async (id, seq, revision, key) => { calls.push(['fork', seq, revision, key]); return { ok: true, body: { draft: { id: 'f'.repeat(32) } } }; },
+    turn: async (id, fields) => { calls.push(['turn', fields]); return { ok: true, repeat: true, body: { repeat: true, chat: head, turns: [] } }; },
+    cancel: async () => ({ ok: true }),
+  };
+  const host = document.createElement('div');
+  const mounted = mountChat(host, { api, draftId: chat, storage, onForked: (id) => forked.push(id) });
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert.match(textOf(host), /Hello\./);
+  assert.match(textOf(host), /may have finished/);
+  assert.equal(find(host, (n) => n.tag === 'textarea').value, 'half a thought', 'the unsent text came back');
+  const model = find(host, (n) => n.tag === 'select' && n.attrs.name === 'model');
+  const chosen = findAll(model, (n) => n.tag === 'option' && 'selected' in n.attrs);
+  assert.deepEqual(chosen.map((n) => n.attrs.value), ['zai/glm-5.3'], 'the chat\'s pinned model is chosen');
+  const click = (label) => find(host, (n) => n.tag === 'button' && textOf(n) === label).listeners.click.forEach((fn) => fn());
+  assert.equal(findAll(host, (n) => n.tag === 'button' && textOf(n) === 'Retry').length, 0, 'an unknown answer is resolved first');
+  click('Resolve');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls.find((c) => c[0] === 'resolve'), ['resolve', 'req-00000002', 2]);
+  assert.match(textOf(host), /partial text is kept/);
+  click('Fork from here');
+  await new Promise((r) => setTimeout(r, 5));
+  const asked = calls.find((c) => c[0] === 'fork');
+  assert.deepEqual(asked.slice(1, 3), [2, 3]);
+  assert.match(asked[3], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual(forked, ['f'.repeat(32)]);
+
+  const textarea = find(host, (n) => n.tag === 'textarea');
+  textarea.value = 'Go on';
+  textarea.listeners.keydown.forEach((fn) => fn({ key: 'Enter', preventDefault() {} }));
+  await new Promise((r) => setTimeout(r, 5));
+  const sent = calls.find((c) => c[0] === 'turn')[1];
+  assert.equal(sent.request, requestFor(chat, 4, 'Go on'), 'a second tab sending the same derives the same id');
+  assert.equal(sent.provider, 'zai');
+  assert.equal(store.size, 0, 'the Console has the message: nothing is kept');
+  assert.deepEqual(calls.at(-1), ['conversation', { since: 3 }], 'after a repeat the record is read again');
+  assert.equal(findAll(host, (n) => n.tag === 'li').length, 2, 'a repeat adds no turn of its own');
+  mounted.leave();
 });

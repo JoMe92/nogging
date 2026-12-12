@@ -66,7 +66,8 @@ export function fromRecorded(recorded) {
         model: turn.model?.model ? { id: turn.model.model, name: turn.model.model } : null, thinking: turn.model?.thinking ?? null,
         usage: turn.usage ? { tokens: turn.usage.tokens ?? null, cost: turn.usage.cost ?? null, contextPercent: turn.usage.context_percent ?? null } : null,
         tool: (turn.tools ?? []).find((t) => t.state === 'running')?.name ?? null,
-        error: turn.status === 'unknown' ? 'The answer was interrupted and may have finished.' : null,
+        error: turn.status === 'unknown' ? 'The answer was interrupted and may have finished. Resolve it to send again.'
+          : turn.status === 'abandoned' ? 'The answer was interrupted; its partial text is kept.' : null,
       });
     }
     byRequest.set(turn.request, row);
@@ -82,6 +83,20 @@ export function applyConversation(copy, answer) {
   const recorded = answer.reset ? new Map() : new Map(copy?.recorded ?? []);
   for (const turn of answer.turns ?? []) recorded.set(turn.seq, turn);
   return { chat: answer.chat, recorded, moreBefore: answer.reset ? Boolean(answer.more_before) : Boolean(copy?.moreBefore) };
+}
+
+/** A lower-case version 4 UUID from `random` bytes, for a fork's idempotency key (no crypto.randomUUID on http). */
+export function newUuid(random = () => globalThis.crypto.getRandomValues(new Uint8Array(16))) {
+  const b = random();
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** How many turns a sender has seen: the chat's count, or what it shows when it has not read it yet. */
+export function seenTurns(copy, shown) {
+  return Math.max(copy?.chat?.turns ?? 0, 2 * shown.length);
 }
 
 /** Whether a turn can be the point a fork starts from: a finished reply. */
