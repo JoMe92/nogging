@@ -8687,7 +8687,7 @@ def console_planner_host(planner, klass, claim):
         sessions_dir=str(state / "planner-pi"), readers=str(Path(__file__).resolve().parent / "lib/planner_pi_readers.ts"),
         env=dict(os.environ), key_variables=PI_PROVIDER_KEY_VARIABLES, make_cwd=make_cwd,
         remove_cwd=lambda path: shutil.rmtree(path, ignore_errors=True), spawn=spawn,
-        ensure_private_dir=private_dir, git=shutil.which("git") or "git", scrub=scrub,
+        ensure_private_dir=private_dir, git=shutil.which("git") or "git", scrub=scrub, handle_sigterm=True,
         limits=planner.Limits(turn_seconds=planner_seconds(console, "planner_turn_seconds", 600),
                               idle_seconds=planner_seconds(console, "planner_idle_seconds", 120)))
 def planner_seconds(console, key, default):
