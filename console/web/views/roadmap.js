@@ -14,7 +14,6 @@ import { badge, button, card, chip, emptyState, notice, pageHeading } from '../c
 import { browserDeps, runAction } from '../actions.js';
 import { PROGRESS_SCOPE, blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
-import { taskNote } from '../task-note.js';
 import {
   ORDER_NOTE, createMover, moveChoices, moveContext, orderModel, targetCheck, targetLabel,
 } from '../roadmap-order.js';
@@ -50,6 +49,15 @@ function frontierBlock(change) {
     frontier.waiting.length
       ? el('ul', { class: 'roadmap-waiting' }, frontier.waiting.map((entry) =>
         el('li', null, beadLink(entry.id), ' waits for ', linkList(entry.blockers))))
+      : null);
+}
+
+/** Why a task is not plainly closed or open: one line of text with the candidate Beads to inspect as links. */
+export function taskNote(line) {
+  if (!line.note) return null;
+  return el('p', { class: line.unresolved ? 'task-note task-unresolved' : 'task-note' }, line.note,
+    line.candidates.length
+      ? [' Inspect: ', ...line.candidates.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(id, 80))])]
       : null);
 }
 

@@ -22,7 +22,7 @@ import {
   button, card, chip, emptyState, field, notice, pageHeading, setBusy, setField, textarea,
 } from '../components.js';
 import { PROGRESS_SCOPE, plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
-import { taskNote } from '../task-note.js';
+import { taskNote } from './roadmap.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
