@@ -1395,8 +1395,7 @@ downgrade never misreads newer data.
 Every route needs the login. Every `POST` also needs an `Origin` of the Console, a JSON body and the
 session's `X-Nogg-Csrf` token; every route below `owner/devices` and `drafts` also needs the owner
 cookie, and takes the owner only from it. The shapes are in
-[`schemas/console-api/v1/planner.schema.json`](../schemas/console-api/v1/planner.schema.json), with an
-example in [`examples/planner.json`](../schemas/console-api/v1/examples/planner.json).
+`schemas/console-api/v1/planner.schema.json`, with an example in each definition.
 
 | Route | Answer |
 | --- | --- |
