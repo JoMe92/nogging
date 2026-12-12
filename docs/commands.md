@@ -1426,7 +1426,8 @@ which a caller treats as no. Each answer names the control that enforces it
 (`enforced_by`: `profile`, `sandbox`, `guard`, `launch` or `none`). `isolation`
 reads `yes` only for Codex with a workspace or read-only sandbox; Claude Code and
 Pi read `no`, and the answer's `limited_by` names what limits them instead. A
-missing isolation is reported, never enforced: no launch is refused for it.
+missing isolation is reported, never enforced: no launch is refused for it (see
+[agent capabilities](agent-capabilities.md)).
 
 The JSON carries `schema_version: 2`, keeps every version-1 key (`agent`,
 `profile`, `capabilities`, and for Pi `os_isolation`) and adds

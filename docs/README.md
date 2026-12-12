@@ -30,6 +30,8 @@ documentation site is available at <https://jome92.github.io/nogging/>.
 | [Using Nogging with Codex](using-with-codex.md) | Run Nogging workflows from OpenAI Codex |
 | [Using Nogging with Pi](using-with-pi.md) | Run Nogging workflows from Pi |
 | [Pi extensions](pi-extensions.md) | Optional Pi extensions, including the `glm-usage` Z.ai quota footer |
+| [Pi as the primary runtime](pi-primary.md) | Prefer Pi for Lead and specialist work, and what that means for isolation |
+| [Agent capabilities](agent-capabilities.md) | What a Lead of each runtime may do, what enforces it, and where OS isolation exists |
 | [Using Nogging with Antigravity](using-with-antigravity.md) | Experimental Antigravity integration |
 | [Running work in sessions](running-work-in-sessions.md) | Start, monitor, and steer supervised agent sessions |
 | [Using Nogging with herdr](using-with-herdr.md) | Experimental herdr session backend |

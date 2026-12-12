@@ -81,7 +81,8 @@ treated as restricted. A custom `.pi.toml` may set `authority = "restricted"`
 or `"trusted"`; without that key only `trusted.pi.toml` is trusted. `nogg
 session capabilities --agent pi` reports each answer with the control that
 enforces it (the guard, a launch flag, or `none`), and reads `isolation` as `no`:
-Pi runs without OS isolation under every profile, by decision.
+Pi runs without OS isolation under every profile, by decision (see [agent
+capabilities](agent-capabilities.md) and [Pi as the primary runtime](pi-primary.md)).
 
 **Only listed extensions load.** Every supervised launch passes
 `--no-extensions` and then one `--extension` per extension it means to load:
