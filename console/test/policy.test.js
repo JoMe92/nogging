@@ -14,6 +14,14 @@ test('the expected Host is the literal address and port, IPv6 bracketed', () => 
   assert.equal(expectedHost('fd00::5', 80), '[fd00::5]:80');
 });
 
+test('link-local zone is excluded from expected Host and Origin', () => {
+  const host = expectedHost('fe80::1%eth0', 7480);
+  assert.equal(host, '[fe80::1]:7480');
+  assert.equal(checkHostAndOrigin({ host, origin: 'http://[fe80::1]:7480' }, host).ok, true);
+  assert.equal(checkHostAndOrigin({ host: '[fe80::1%eth0]:7480' }, host).status, 421);
+  assert.equal(checkHostAndOrigin({ host, origin: 'http://[fe80::1%eth0]:7480' }, host).status, 403);
+});
+
 test('Host rules: only the bound address and port, exactly', () => {
   assert.deepEqual(checkHostAndOrigin({ host: HOST }, HOST), { ok: true });
   for (const host of ['evil.example:7480', 'localhost:7480', '127.0.0.1', '127.0.0.1:7481', '127.0.0.1:7480.', ' 127.0.0.1:7480']) {

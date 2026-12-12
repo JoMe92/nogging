@@ -196,6 +196,9 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
       return 1;
     }
     admitted = permitted.gate;
+    if (!allowed.loopback) {
+      out('WARNING: this is plain HTTP; anyone who can read this network can read the pages. Prefer a Tailscale address.');
+    }
   }
   let auth;
   try {

@@ -213,6 +213,7 @@ test('the gate admits an orchestrator network bind; a bind that never opens is n
     assert.equal(got.status, 1);
     assert.match(got.err.join('\n'), /cannot listen on fd4e:6f67:6769:6e67::7/);
     assert.doesNotMatch(got.err.join('\n'), /refusing/);
+    assert.match(got.out.join('\n'), /WARNING: this is plain HTTP/);
     assert.deepEqual(auditLines(h.stateDir), []);
   } finally {
     h.remove();
