@@ -55,9 +55,13 @@ _TOKEN_RULES = (
 # shipped standalone, so it cannot import them, and the two must stay in step.
 SECRET_NAME_RE = re.compile(
     r"TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH", re.I)
-_SECRET_ASSIGN_RE = re.compile(
-    r"([\w.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH)[\w.-]*\s*=\s*)"
-    r"(\"[^\"]*\"|'[^']*'|\S+)", re.I)
+# The `name=value` rule is linear: the name is one whole run of name characters
+# and the secret-name test runs on it in code (see `redact_assignments` in
+# scripts/nogg, TASK-SRF-002). A run over the bound counts as secret.
+SECRET_ASSIGN_MAX_NAME = 256
+_SECRET_PASS_SEGMENT_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:pass|pwd|passphrase)$", re.I)
+_ASSIGN_HEAD_RE = re.compile(r"(?<![\w.-])([\w.-]+)\s*=\s*")
+_ASSIGN_VALUE_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
 # Secret-pattern names that hold no credential (NOGG_SESSION_AUTHORITY is
 # `restricted` or `trusted`); compared whole, case-insensitively, on the last
 # dotted segment of a key.
@@ -73,11 +77,34 @@ def secret_values():
             if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
 
 
+def secret_assign_name(name):
+    return (len(name) > SECRET_ASSIGN_MAX_NAME or bool(SECRET_NAME_RE.search(name))
+            or bool(_SECRET_PASS_SEGMENT_RE.search(name)))
+
+
+def redact_assignments(text, marker):
+    """The host's `redact_assignments`, kept in step."""
+    out, pos, scan = [], 0, 0
+    while True:
+        head = _ASSIGN_HEAD_RE.search(text, scan)
+        if not head:
+            break
+        scan = head.end()
+        name = head.group(1)
+        if not secret_assign_name(name) or non_secret_name(name):
+            continue
+        value = _ASSIGN_VALUE_RE.match(text, scan)
+        if value:
+            out += (text[pos:scan], marker)
+            pos = scan = value.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def secret_assignment(line):
     """True when `line` holds a `NAME=value` whose name is secret-named and not
     one of NON_SECRET_NAMES."""
-    return any(not non_secret_name(m.group(1).split("=", 1)[0])
-               for m in _SECRET_ASSIGN_RE.finditer(line))
+    return redact_assignments(line, "\0") != line
 
 
 def _fail(message: str) -> ValueError:

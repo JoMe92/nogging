@@ -75,7 +75,7 @@ ok("a multiline note keeps its order and commit SHAs and loses every sensitive v
 safe = ("TASK-CCW-001 [SPEC-vu08] fixed in a1b2c3d; see PR #382 and https://github.com/o/r/pull/1.\n"
         "Fixture identity test@example.com, bot 1+app[bot]@users.noreply.github.com, "
         "noreply@anthropic.com; Test-Integrity: none; Nogging-Writer: sync.\n"
-        "Pushed to git@github.com:o/r.git, installed nogging@3.7.0 and pkg@latest, served on 127.0.0.1.")
+        "Pushed to git@github.com:o/r.git, installed nogging@3.7.0 and @scope/tool@latest, served on 127.0.0.1.")
 assert f(safe) == safe, f(safe)
 ok("safe prose, task and Bead IDs, URLs, example and noreply addresses are unchanged")
 
@@ -104,10 +104,22 @@ assert out == "in ~/x, ~/.ssh, ~\\proj and ~/y; /srv/root stays", out
 ok("user@host, private IPv4/IPv6 and /var/home, /root and Windows home paths are replaced")
 
 # A mail domain that starts with a digit is no package version.
-out = f("jane@163.com, alice@1und1.de, jo@1-und-1.de, jo@1.2.3.4; nogging@3.7.0, pkg@1.2.3-rc.1, pkg@latest")
+out = f("jane@163.com, alice@1und1.de, jo@1-und-1.de, jo@1.2.3.4; nogging@3.7.0, pkg@1.2.3-rc.1, @scope/tool@latest")
 assert out == ("<private address>, <private address>, <private address>, <private address>; "
-               "nogging@3.7.0, pkg@1.2.3-rc.1, pkg@latest"), out
-ok("only real version shapes and dist-tags pass after @")
+               "nogging@3.7.0, pkg@1.2.3-rc.1, @scope/tool@latest"), out
+ok("only real version shapes and scoped dist-tags pass after @")
+
+# A bare word with a tag word is an address (TASK-SRF-002); a scoped tag and a
+# numeric version stay.
+out = f("ops@beta, jo@rc, x@latest, y@next; @scope/tool@beta, @a.b/c-d@canary, pkg@1.2.3")
+assert out == ("<private address>, <private address>, <private address>, <private address>; "
+               "@scope/tool@beta, @a.b/c-d@canary, pkg@1.2.3"), out
+ok("a bare dist-tag lookalike is replaced; a scoped tag and a numeric version are kept")
+
+# `pass` and `pwd` names are secret in a note pair; `bypass` is not.
+out = f("pass=hunter2\nDB_PWD=hunter2\nbypass=1")
+assert out == "pass=***REDACTED***\nDB_PWD=***REDACTED***\nbypass=1", out
+ok("the note filter redacts pass= and DB_PWD= and leaves bypass=")
 
 # A private address after a colon, IPv4-mapped IPv6 included.
 out = f("ip:10.0.0.5, ::ffff:192.168.1.9, host:fd12:3456::1")

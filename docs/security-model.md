@@ -1035,8 +1035,13 @@ beyond the CLI itself, and it replaces:
 - the value of this host's secret-named environment variables, wherever it
   appears;
 - the value of a secret-named assignment or pair (`TOKEN=…`, `api_key: …`,
-  `password = "…"`), unless the value is a placeholder such as `<your-token>`,
-  `${API_KEY}` or `***REDACTED***`. A quoted value ends at its closing quote;
+  `password = "…"`). Besides the long names, a `name=value` whose name is, or
+  ends in a segment that is, `pass`, `pwd` or `passphrase` (`DB_PWD=…`) counts;
+  `bypass=1` does not. The name is read as one run of name characters, so the
+  rule takes linear time on any text; a run over 256 characters counts as
+  secret whole (the same bound and rule are in `scripts/lib/loop_config.py` and
+  the log, command-line and excerpt redaction). The value is kept only if it
+  is a placeholder such as `<your-token>`, `${API_KEY}` or `***REDACTED***`. A quoted value ends at its closing quote;
   an unquoted value may be several words (`password=correct horse battery`,
   `token: two words`), so the rest of its line is replaced too;
 - PEM private-key blocks, `Bearer …` values, credentials inside a URL and
@@ -1045,9 +1050,12 @@ beyond the CLI itself, and it replaces:
 - mail addresses and `user@host`, written as `<private address>`, except
   example domains (`example.com`, `.example`, `.invalid`, `.test`,
   `localhost`), noreply addresses, `git@` on a public forge (GitHub, GitLab,
-  Bitbucket, Codeberg, Azure DevOps, sourcehut), and a package version or
-  dist-tag (`nogging@3.7.0`, `pkg@1.2.3-rc.1`, `pkg@latest`). A domain that
-  only starts with a digit (`163.com`) is still an address;
+  Bitbucket, Codeberg, Azure DevOps, sourcehut), a numeric package version
+  (`nogging@3.7.0`, `pkg@1.2.3-rc.1`) and a dist-tag on a scoped package name
+  (`@scope/tool@beta`). A bare word with a tag word (`ops@beta`, `jo@rc`,
+  `pkg@latest`) is replaced: a false redaction costs a word, a kept address
+  costs a private identity. A domain that only starts with a digit (`163.com`)
+  is still an address;
 - private network addresses, written as `<private address>`: IPv4 in
   `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` (carrier-grade
   NAT, Tailscale) and `169.254.0.0/16`, and IPv6 unique-local (`fc00::/7`) and

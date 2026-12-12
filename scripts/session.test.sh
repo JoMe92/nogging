@@ -881,6 +881,42 @@ PY
   || { echo "FAIL - redact-c: over-redacted a benign override ($red_out)"; fail=1; }
 
 # ===========================================================================
+# Scenario: the `name=value` rule is linear, knows the short password names and
+# both copies of it agree (TASK-SRF-002)
+# ===========================================================================
+if python3 - "$repo_root/scripts/nogg" "$repo_root/scripts/lib" <<'PY'
+import sys, time
+from importlib.machinery import SourceFileLoader
+sys.path.insert(0, sys.argv[2]); sys.dont_write_bytecode = True
+import loop_config
+m = SourceFileLoader("sf_srf2", sys.argv[1]).load_module()
+R = "***REDACTED***"
+copies = {"host": lambda t: m.redact(t),
+          "loop_config": lambda t: loop_config.redact_assignments(t, R)}
+for label, run in copies.items():
+    for blob in ("token" * 13108, "a" * 65536, "pass-" * 13108):
+        started = time.monotonic()
+        out = run(blob + "=hunter2 tail")
+        assert time.monotonic() - started < 1, (label, "slow")
+        assert "hunter2" not in out and out.endswith(R + " tail"), (label, out[-40:])
+    started = time.monotonic()
+    run("token" * 13108 + " no equals")
+    run("a=" + " " * 65536)
+    run(("x" * 255 + " ") * 300)
+    assert time.monotonic() - started < 1, (label, "slow without a value")
+    assert run("pass=hunter2 DB_PWD=hunter2 my.passphrase=hunter2") == f"pass={R} DB_PWD={R} my.passphrase={R}", label
+    assert run("bypass=1 compass=2 pass_file=3 passport=4") == "bypass=1 compass=2 pass_file=3 passport=4", label
+    assert run("a=--token=zz") == f"a=--token={R}", label
+    assert run("NOGG_SESSION_AUTHORITY=restricted") == "NOGG_SESSION_AUTHORITY=restricted", label
+shared = ("codex -c 'x.auth_token=\"sk-abc\"' --cd . DB_PWD=a pass = b bypass=1 API_KEY='q r' "
+          "ok=fine --password=zz tokenpass=1 PASSPHRASE=x GIT_AUTHOR_NAME=n")
+assert copies["host"](shared) == copies["loop_config"](shared), "the two copies disagree"
+assert loop_config.secret_assignment("DB_PWD=a") and not loop_config.secret_assignment("bypass=1")
+PY
+then echo "ok   - redact-rule: linear on a 64 KiB name run, pass/pwd names, bypass kept, copies agree"
+else echo "FAIL - redact-rule: the name=value rule"; fail=1; fi
+
+# ===========================================================================
 # Scenario: --role orchestrator launches Bead-less, FULL-ACCESS, floor lifted
 # (TASK-ORC-003 / TASK-ORC-004)
 # ===========================================================================
