@@ -18,7 +18,8 @@ and GitHub Releases for that history.
   result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
 - A trusted Pi session can read web pages: the opt-in `.pi/nogging/extensions/web-fetch/`
   extension registers `web_fetch {url, max_chars?}` only when the session is trusted, writable
-  and not a loop. It fetches `http`/`https` only, refuses loopback, private, link-local, CGNAT,
+  and not a loop. It fetches `http`/`https` on ports 80, 443, 8080 and 8443 only, never follows a
+  redirect from `https` to `http`, refuses loopback, private, link-local, CGNAT,
   unique-local, multicast, unspecified and cloud-metadata addresses on every hop (at most five
   redirects), connects to the address it checked, stops at 20 s or 2 MiB, reduces HTML to text,
   refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes

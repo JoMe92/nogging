@@ -67,11 +67,11 @@ test("an IP literal is checked without DNS, and a mixed answer is refused", asyn
 
 test("A redirect to loopback is refused at that hop", async () => {
   const n = net({ "public.example": [PUBLIC] }, {
-    "https://public.example/start": { status: 302, headers: { location: "http://127.0.0.1/" } },
+    "http://public.example/start": { status: 302, headers: { location: "http://127.0.0.1/" } },
   });
-  await assert.rejects(fetchPage("https://public.example/start", {}, n.deps), /http:\/\/127\.0\.0\.1\/ at redirect 1: 127\.0\.0\.1 is a loopback address/);
-  assert.deepEqual(n.requests.map((r) => r.url.href), ["https://public.example/start"]);
-  assert.deepEqual(n.closed, ["https://public.example/start"]);
+  await assert.rejects(fetchPage("http://public.example/start", {}, n.deps), /http:\/\/127\.0\.0\.1\/ at redirect 1: 127\.0\.0\.1 is a loopback address/);
+  assert.deepEqual(n.requests.map((r) => r.url.href), ["http://public.example/start"]);
+  assert.deepEqual(n.closed, ["http://public.example/start"]);
 });
 
 test("a redirect to a name that resolves privately is refused, and every hop is resolved again", async () => {
@@ -107,6 +107,11 @@ test("redirects: five are followed, the sixth is refused, relative and unsafe on
   for (const location of ["file:///etc/passwd", "ftp://a.example/x", "https://user:pw@a.example/"]) {
     const n = net({ "a.example": [PUBLIC] }, { "https://a.example/": { status: 308, headers: { location } } });
     await assert.rejects(fetchPage("https://a.example/", {}, n.deps), /refused the redirect 1/, location);
+  }
+  for (const [location, why] of [["http://a.example/plain", /from https down to http/], ["https://a.example:6379/", /port 6379 is not allowed/]] as const) {
+    const n = net({ "a.example": [PUBLIC] }, { "https://a.example/": { status: 302, headers: { location } } });
+    await assert.rejects(fetchPage("https://a.example/", {}, n.deps), why, location);
+    assert.deepEqual(n.requests.map((r) => r.url.href), ["https://a.example/"], `${location}: no request at the refused hop`);
   }
   const bare = net({ "a.example": [PUBLIC] }, { "https://a.example/": { status: 302 } });
   await assert.rejects(fetchPage("https://a.example/", {}, bare.deps), /HTTP 302 .* without a Location/);
@@ -211,11 +216,12 @@ test("no credentials are sent: fixed headers only, user info refused before any 
   assert.equal(n.lookups.length, 1);
 });
 
-test("schemes other than http and https are refused before any lookup", async () => {
+test("schemes other than http and https, and non-web ports, are refused before any lookup", async () => {
   const n = net({}, {});
   for (const raw of ["file:///etc/passwd", "ftp://a.example/", "gopher://a.example/"]) {
     await assert.rejects(fetchPage(raw, {}, n.deps), /only http and https/, raw);
   }
+  await assert.rejects(fetchPage("http://a.example:22/", {}, n.deps), /port 22 is not allowed/);
   assert.equal(n.lookups.length, 0);
 });
 

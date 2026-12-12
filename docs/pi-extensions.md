@@ -220,8 +220,10 @@ the most characters of text to return (default 50 000).
 
 **What it reaches.** For each request and each redirect hop, the extension:
 
-1. Refuses any scheme other than `http` and `https`, and a URL that carries
-   user credentials.
+1. Refuses any scheme other than `http` and `https`, a URL that carries user
+   credentials, and any port other than 80, 443, 8080 and 8443, so the tool
+   cannot probe other services on a public host. A redirect from `https` down
+   to `http` is refused too.
 2. Resolves the host once, and refuses it if any answer is a loopback,
    private (RFC 1918), link-local, carrier-grade NAT (100.64.0.0/10),
    unique-local IPv6 (fc00::/7), multicast, unspecified, cloud-metadata (such

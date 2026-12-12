@@ -16,7 +16,7 @@ import { isIP } from "node:net";
 import { pipeline, Readable } from "node:stream";
 import zlib from "node:zlib";
 import {
-  addressRefusal, checkUrl, contentKind, decodeBody, hostOf, htmlToText, limitChars, sanitizeText,
+  addressRefusal, checkUrl, contentKind, decodeBody, hostOf, htmlToText, limitChars, redirectRefusal, sanitizeText,
   DEFAULT_MAX_CHARS, MAX_BYTES, MAX_REDIRECTS, TIMEOUT_MS,
 } from "./policy.ts";
 
@@ -257,7 +257,8 @@ export async function fetchPage(rawUrl: string, options: { maxChars?: number; si
         if (!location) throw new Error(`web_fetch got HTTP ${res.status} from ${url.href} without a Location`);
         if (redirects >= MAX_REDIRECTS) throw new Refused(`web_fetch refused ${url.href}: more than ${MAX_REDIRECTS} redirects`);
         const next = checkUrl(location, url);
-        if ("refused" in next) throw new Refused(`web_fetch refused the redirect ${redirects + 1} from ${url.href}: ${next.refused}`);
+        const why = "refused" in next ? next.refused : redirectRefusal(url, next.url);
+        if (why || "refused" in next) throw new Refused(`web_fetch refused the redirect ${redirects + 1} from ${url.href}: ${why}`);
         url = next.url;
         continue;
       }

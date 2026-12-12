@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  addressRefusal, checkUrl, contentKind, decodeBody, decodeEntities, htmlToText, ipv6Groups, limitChars, sanitizeText,
+  addressRefusal, checkUrl, contentKind, decodeBody, decodeEntities, htmlToText, ipv6Groups, limitChars, redirectRefusal, sanitizeText,
   DEFAULT_MAX_CHARS, MAX_BYTES, MAX_REDIRECTS, TIMEOUT_MS,
 } from "./policy.ts";
 
@@ -75,6 +75,25 @@ test("only http and https URLs without credentials are accepted", () => {
   assert.match((checkUrl("https://token@example.com/") as { refused: string }).refused, /credentials/);
   assert.match((checkUrl("not a url") as { refused: string }).refused, /not a valid absolute URL/);
   assert.match((checkUrl("/relative") as { refused: string }).refused, /not a valid absolute URL/);
+});
+
+test("only the web ports 80, 443, 8080 and 8443 are fetched", () => {
+  for (const raw of ["http://a.example/", "http://a.example:80/", "https://a.example:443/", "http://a.example:443/",
+    "http://a.example:8080/", "https://a.example:8443/"]) {
+    assert.ok("url" in checkUrl(raw), raw);
+  }
+  for (const port of ["22", "25", "3000", "5432", "6379", "8000", "9200", "65535", "1"]) {
+    assert.match((checkUrl(`https://a.example:${port}/`) as { refused: string }).refused,
+      new RegExp(`port ${port} is not allowed; only ports 80, 443, 8080, 8443`), port);
+  }
+});
+
+test("a redirect from https down to http is refused, every other scheme pair passes", () => {
+  const u = (s: string) => new URL(s);
+  assert.match(redirectRefusal(u("https://a.example/"), u("http://a.example/")) as string, /from https down to http/);
+  assert.equal(redirectRefusal(u("http://a.example/"), u("https://a.example/")), undefined);
+  assert.equal(redirectRefusal(u("https://a.example/"), u("https://b.example/")), undefined);
+  assert.equal(redirectRefusal(u("http://a.example/"), u("http://b.example/")), undefined);
 });
 
 test("a redirect Location resolves against the current URL and is checked again", () => {

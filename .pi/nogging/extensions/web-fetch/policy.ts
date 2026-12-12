@@ -2,7 +2,8 @@
  * Nogging web-fetch policy: the pure rules of `web_fetch` (pi-harness-parity
  * Decision 9). No I/O happens here; fetch.ts applies these rules to every hop.
  *
- * - Only `http` and `https` URLs without user info are fetched.
+ * - Only `http` and `https` URLs without user info, on a web port, are fetched,
+ *   and a redirect never goes from `https` down to `http`.
  * - An address is refused unless it is public unicast: loopback, private
  *   (RFC 1918), link-local, carrier-grade NAT, unique-local IPv6, multicast,
  *   unspecified, cloud-metadata and reserved ranges never are. An IPv6 form that
@@ -17,6 +18,8 @@ export const TIMEOUT_MS = 20_000;
 export const MAX_BYTES = 2 * 1024 * 1024;
 export const MAX_REDIRECTS = 5;
 export const DEFAULT_MAX_CHARS = 50_000;
+// Web ports only, so the tool cannot probe other services on a public host.
+export const ALLOWED_PORTS: readonly number[] = [80, 443, 8080, 8443];
 
 export type Refusal =
   | "loopback"
@@ -123,7 +126,19 @@ export function checkUrl(raw: string, base?: URL): { url: URL } | { refused: str
     return { refused: "it carries user credentials; web_fetch sends none, so remove them from the URL" };
   }
   if (!hostOf(url)) return { refused: "it has no host" };
+  // The URL parser leaves `port` empty for the scheme's default port.
+  if (url.port && !ALLOWED_PORTS.includes(Number(url.port))) {
+    return { refused: `port ${url.port} is not allowed; only ports ${ALLOWED_PORTS.join(", ")} are fetched` };
+  }
   return { url };
+}
+
+/** Why a redirect from `from` to `to` is refused beyond `checkUrl`, or undefined. */
+export function redirectRefusal(from: URL, to: URL): string | undefined {
+  if (from.protocol === "https:" && to.protocol === "http:") {
+    return "it goes from https down to http; only https or same-scheme redirects are followed";
+  }
+  return undefined;
 }
 
 export type Content = { kind: "html" | "text" | "json"; mime: string; charset?: string } | { refused: string };
