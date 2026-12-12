@@ -12111,23 +12111,72 @@ def _session_checkout(rec):
     workdir = rec.get("working_dir")
     return workdir if workdir and Path(workdir).resolve() != ORCHESTRATOR_HOME.resolve() else None
 GUARD_GIT_TIMEOUT_SECONDS = 5
+DELIVERY_BASES = ("develop", "main")
 def session_git_facts(rec):
-    """`{"dirty", "upstream", "ahead"}` from local git only, or None when a fact
-    cannot be read. A branch allocated from `origin/develop` tracks it, so its own
-    pushed ref is compared first; a plain `git push` without -u then still counts."""
+    """`{"dirty", "upstream", "ahead", "branch"}` from local git only, or None when a
+    fact cannot be read. A branch allocated from `origin/develop` tracks it, so its own
+    pushed ref is compared first; a plain `git push` without -u then still counts. A
+    same-name ref a rebase left behind gives way to a configured remote feature branch
+    at exactly HEAD (`git push -u origin HEAD:<branch>-v2`). `branch` is the remote
+    branch that delivers the work, the one a pull request lookup searches."""
     workdir = _session_checkout(rec)
     if workdir is None:
-        return {"dirty": False, "upstream": True, "ahead": 0}
+        return {"dirty": False, "upstream": True, "ahead": 0, "branch": None}
     def git(*args):
         return run("git", "-C", workdir, *args, check=False, timeout=GUARD_GIT_TIMEOUT_SECONDS)
+    def oid(ref):
+        res = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        return res.stdout.strip() if res.returncode == 0 else None
     status, branch = git("status", "--porcelain"), git("branch", "--show-current")
     if status.returncode or branch.returncode or not branch.stdout.strip():
         return None
-    pushed = f"refs/remotes/origin/{branch.stdout.strip()}"
-    base = pushed if git("rev-parse", "--verify", "--quiet", pushed).returncode == 0 else "@{upstream}"
-    ahead = git("rev-list", "--count", f"{base}..HEAD")
+    local = branch.stdout.strip()
+    pushed, prefix = f"refs/remotes/origin/{local}", "refs/remotes/origin/"
+    tracking = git("for-each-ref", "--format=%(upstream)", f"refs/heads/{local}")
+    tracked = tracking.stdout.strip() if tracking.returncode == 0 else ""
+    feature = (tracked if tracked.startswith(prefix) and tracked != pushed
+               and tracked[len(prefix):] not in DELIVERY_BASES else None)
+    same = git("rev-parse", "--verify", "--quiet", pushed).returncode == 0
+    ahead = git("rev-list", "--count", f"{pushed if same else '@{upstream}'}..HEAD")
+    count = int(ahead.stdout.strip() or 0) if ahead.returncode == 0 else 0
+    delivery = feature[len(prefix):] if feature and not same else local
+    if same and count and feature and oid(feature) is not None and oid(feature) == oid("HEAD"):
+        count, delivery = 0, feature[len(prefix):]
     return {"dirty": bool(status.stdout.strip()), "upstream": ahead.returncode == 0,
-            "ahead": int(ahead.stdout.strip() or 0) if ahead.returncode == 0 else 0}
+            "ahead": count, "branch": delivery}
+def _replacement_candidate(rec, events, gaps):
+    """The pull request a lookup may verify for this Lead's exact head while local git
+    alone reports `unpushed`: the one its latest explicit `done` of this instance names.
+    None on the normal path, with a dirty tree and after a later blocker."""
+    if gaps is None or "unpushed" not in gaps or "dirty" in gaps:
+        return None
+    signals = signals_module()
+    return signals.replacement_hint(signals.latest_explicit(events), rec.get("started_at"))
+def _checkout_identity(rec):
+    """(HEAD, clean) of the session's checkout, read again from local git; (None, False)
+    when either cannot be read."""
+    checkout = _session_checkout(rec)
+    if checkout is None:
+        return None, False
+    head = run("git", "-C", checkout, "rev-parse", "HEAD", check=False, timeout=GUARD_GIT_TIMEOUT_SECONDS)
+    status = run("git", "-C", checkout, "status", "--porcelain", check=False, timeout=GUARD_GIT_TIMEOUT_SECONDS)
+    if head.returncode or status.returncode or not head.stdout.strip():
+        return None, False
+    return head.stdout.strip(), not status.stdout.strip()
+def _delivery_gaps(rec, gaps, events, observation, head=None):
+    """`gaps` less the false `unpushed` once `observation` verifies the replacement the
+    latest `done` names for exactly HEAD, which is read again first. Local only: the
+    stop guard passes the cached observation and never queries the provider."""
+    candidate = _replacement_candidate(rec, events, gaps)
+    if candidate is None or not isinstance(observation, dict):
+        return gaps
+    current, clean = _checkout_identity(rec)
+    if current is None or not clean or (head is not None and current != head):
+        return gaps
+    age = dispatch_module().seconds_since(observation.get("observed_at"), dt.datetime.now(dt.timezone.utc))
+    signals = signals_module()
+    return signals.without_unpushed(gaps, signals.delivered(observation, current, candidate, age,
+                                                            _checks_stale_seconds()))
 def session_stop_guard(name, payload):
     """The fixed continuation for a stop with gaps, or None to allow it. Any
     failure allows the stop: a broken check never traps a session."""
@@ -12139,6 +12188,7 @@ def session_stop_guard(name, payload):
             return None
         git = session_git_facts(rec)
         gaps = signals.completion_gaps(git, signals.this_turn(events)) if git is not None else []
+        gaps = _delivery_gaps(rec, gaps, events, _load_checks_cache(name).get("observation"))
         return signals.guard_message(gaps) if gaps else None
     except Exception:
         return None
@@ -12151,7 +12201,8 @@ def session_completion_check(as_json=False):
         _, rec = load_session(name)
         events = signals.read_events(session_events_path(name))
         git = session_git_facts(rec)
-        gaps = signals.completion_gaps(git, events)
+        gaps = _delivery_gaps(rec, signals.completion_gaps(git, events), events,
+                              _load_checks_cache(name).get("observation"))
         message = session_stop_guard(name, None)
     except Exception as exc:
         reason = redact(str(exc))
@@ -14186,8 +14237,9 @@ def _session_worktree_branch(rec):
     fails) — the caller then simply has no PR to check."""
     res = run("git", "-C", rec.get("working_dir") or ".", "branch", "--show-current", check=False)
     return res.stdout.strip() or None if res.returncode == 0 else None
-def _pr_state_for_branch(branch):
-    """All PR states, including merged/closed; lookup failure is unknown."""
+def _pr_state_for_branch(branch, head=None):
+    """All PR states, including merged/closed; lookup failure is unknown. `head` is
+    the checkout's HEAD when the delivery branch has no local ref of that name."""
     res = run("gh", "pr", "list", "--head", branch, "--base", "develop", "--state", "all",
               "--json", "state,statusCheckRollup,headRefOid", check=False)
     if res.returncode != 0:
@@ -14204,8 +14256,9 @@ def _pr_state_for_branch(branch):
         if len(rows) != 1:
             return None
         row = rows[0]
-        head = run("git", "rev-parse", "--verify", f"refs/heads/{branch}", check=False)
-        if head.returncode or not row.get("headRefOid") or head.stdout.strip() != row["headRefOid"]:
+        local = run("git", "rev-parse", "--verify", f"refs/heads/{branch}", check=False) if head is None else None
+        head = head if local is None else local.stdout.strip() if local.returncode == 0 else None
+        if not head or not row.get("headRefOid") or head != row["headRefOid"]:
             return None
         checks = row.get("statusCheckRollup")
         if not isinstance(checks, list):
@@ -14218,6 +14271,19 @@ def _pr_state_for_branch(branch):
     except (ValueError, TypeError, AttributeError):
         return None
 
+def _session_pr_state(rec):
+    """The delivery's pull request state for `session sweep`: a cached verified
+    replacement for exactly HEAD, else the delivery branch's own lookup."""
+    lookup = _delivery_lookup(rec)
+    if lookup["candidate"] is not None:
+        cached = _load_checks_cache(rec.get("name")).get("observation")
+        age = dispatch_module().seconds_since((cached or {}).get("observed_at"), dt.datetime.now(dt.timezone.utc))
+        if not signals_module().delivered(cached, lookup["head"], lookup["candidate"], age, _checks_stale_seconds()):
+            return None
+        if cached["pr_state"] == "MERGED" and cached.get("status") != "passing":
+            return "CHECKS_UNRESOLVED"
+        return cached["pr_state"]
+    return _pr_state_for_branch(lookup["branch"], head=lookup["head"]) if lookup["branch"] else None
 def _local_integration_verified(rec):
     """Verify an operator-recorded no-PR integration against local Git."""
     evidence = rec.get("integration_evidence")
@@ -14286,8 +14352,7 @@ def _sweep_state(rec, issues=None, pr_lookup=None):
         if pr_lookup is not None:
             pr_state = pr_lookup(rec)
         else:
-            branch = _session_worktree_branch(rec)
-            pr_state = _pr_state_for_branch(branch) if branch else None
+            pr_state = _session_pr_state(rec)
         if pr_state == "MERGED" or (pr_state == "ABSENT" and _local_integration_verified(rec)):
             return "change-complete"
         if pr_state is None or pr_state == "ABSENT":
@@ -14390,25 +14455,49 @@ def _latest_check_entries(rollup):
         elif _CHECK_RANK[_check_outcome(check)] > _CHECK_RANK[_check_outcome(held)]:
             newest[key] = check
     return list(newest.values())
-def _observe_checks(branch):
-    """One remote observation of the PR checks for `branch`. Any lookup or
-    decode failure yields status `unknown` with the reason; it never
-    produces a passing result."""
+PR_VIEW_FIELDS = "number,url,state,baseRefName,headRefOid,isCrossRepository,title"
+CHECK_FIELDS = "statusCheckRollup,mergeable,additions,deletions"
+def _observe_checks(branch, head=None, candidate=None, bead=None):
+    """One remote observation of the PR checks for `branch`, or with `candidate` of that
+    one replacement pull request, accepted only when it proves this Lead's exact `head`
+    (`replacement_refusal`). Any lookup or decode failure yields status `unknown` with
+    the reason; it never produces a passing result."""
     obs = {"observed_at": now(), "branch": branch}
+    if candidate is not None:
+        obs["candidate"] = candidate
+        res = run("gh", "pr", "view", str(candidate), "--json", f"{PR_VIEW_FIELDS},{CHECK_FIELDS}", check=False)
+        if res.returncode != 0:
+            return dict(obs, status="unknown", error="replacement pull request lookup failed")
+        try:
+            row = json.loads(res.stdout or "null")
+        except ValueError:
+            row = None
+        refusal = signals_module().replacement_refusal(row, candidate, head, bead)
+        if refusal:
+            return dict(obs, status="unknown", error=refusal)
+        return _checks_observation(dict(obs, delivery={"pr": candidate, "head": head}), row, head)
     if not branch:
         return dict(obs, status="unknown", error="session branch unknown")
     res = run("gh", "pr", "list", "--head", branch, "--base", "develop", "--state", "all",
-              "--json", "number,url,state,headRefOid,statusCheckRollup,mergeable,additions,deletions", check=False)
+              "--json", f"number,url,state,headRefOid,{CHECK_FIELDS}", check=False)
     if res.returncode != 0:
         return dict(obs, status="unknown", error="pull request lookup failed")
     try:
         rows = json.loads(res.stdout or "[]")
         if not isinstance(rows, list): raise ValueError
-        if not rows: return dict(obs, status="no-pr")
-        open_rows = [row for row in rows if row.get("state") == "OPEN"]
-        if len(open_rows) > 1 or (not open_rows and len(rows) != 1):
-            return dict(obs, status="unknown", error="ambiguous pull requests for branch")
-        row = (open_rows or rows)[0]
+    except ValueError:
+        return dict(obs, status="unknown", error="could not parse pull request checks")
+    if not rows: return dict(obs, status="no-pr")
+    open_rows = [row for row in rows if isinstance(row, dict) and row.get("state") == "OPEN"]
+    if len(open_rows) > 1 or (not open_rows and len(rows) != 1):
+        return dict(obs, status="unknown", error="ambiguous pull requests for branch")
+    if head is None:
+        local = run("git", "rev-parse", "--verify", f"refs/heads/{branch}", check=False)
+        head = local.stdout.strip() if local.returncode == 0 else None
+    return _checks_observation(obs, (open_rows or rows)[0], head)
+def _checks_observation(obs, row, local_head):
+    """The observation of one pull request row: its state, head and check fingerprint."""
+    try:
         head, rollup = row.get("headRefOid"), row.get("statusCheckRollup")
         if not isinstance(head, str) or not head or not isinstance(rollup, list):
             raise ValueError
@@ -14424,12 +14513,11 @@ def _observe_checks(branch):
     # The run/details URL identifies the run, so a re-run that fails again
     # gets a new fingerprint and is unchecked until acknowledged.
     digest = hashlib.sha256(json.dumps([head, entries]).encode()).hexdigest()[:16]
-    local = run("git", "rev-parse", "--verify", f"refs/heads/{branch}", check=False)
     return dict(obs, status=status, pr_number=row.get("number"), pr_url=row.get("url"),
                 pr_state=row.get("state"), head_sha=head, fingerprint=digest,
                 failed=failed, pending=pending, total=len(entries),
                 mergeable=row.get("mergeable"), additions=row.get("additions"), deletions=row.get("deletions"),
-                local_head=local.stdout.strip() if local.returncode == 0 else None)
+                local_head=local_head)
 def _checks_stale_seconds():
     return int(CFG.get("session_checks_stale_seconds", 1800))
 def _checks_summary(cache, now_ts=None):
@@ -14450,7 +14538,10 @@ def _checks_summary(cache, now_ts=None):
     if status == "no-pr":
         return f"checks no-pr{suffix}", stale
     ack = cache.get("ack") if isinstance(cache.get("ack"), dict) else {}
-    acked = ack.get("fingerprint") == obs.get("fingerprint")
+    # An acknowledgement covers the pull request it was given for and no other one;
+    # one recorded before it named its pull request never covers a replacement.
+    acked = ack.get("fingerprint") == obs.get("fingerprint") and (
+        ack.get("pr_number") == obs.get("pr_number") if "pr_number" in ack else not obs.get("delivery"))
     parts = [f"checks {status}", f"pr=#{obs.get('pr_number')}",
              f"head={str(obs.get('head_sha'))[:12]}", f"fingerprint={obs.get('fingerprint')}",
              "acknowledged" if acked else "unchecked"]
@@ -14464,9 +14555,27 @@ def session_sweep_checks(rec):
     acknowledgement unchanged (observation is never acknowledgement)."""
     name = rec.get("name")
     cache = _load_checks_cache(name)
-    cache["observation"] = _observe_checks(_session_worktree_branch(rec))
+    cache["observation"] = _observe_checks(**_delivery_lookup(rec))
     _write_checks_cache(name, cache)
     return _checks_summary(cache)[0]
+def _delivery_lookup(rec, events=None, git=..., gaps=..., head=...):
+    """What one observation looks up for a session: its delivery branch (the local
+    branch, or the configured remote feature branch at HEAD), or the replacement pull
+    request its latest `done` names while local git alone reports `unpushed`. A fact
+    the caller passes, even an unreadable None, is not read again."""
+    signals, checkout = signals_module(), _session_checkout(rec)
+    if events is None:
+        events = signals.read_events(session_events_path(rec.get("name")))
+    if git is ...:
+        git = session_git_facts(rec) if checkout else None
+    if gaps is ...:
+        gaps = signals.completion_gaps(git, events) if git is not None else None
+    if head is ...:
+        head = _checkout_identity(rec)[0] if checkout else None
+    branch = (git or {}).get("branch") or (_session_worktree_branch({"working_dir": checkout}) if checkout
+                                            else _session_worktree_branch(rec))
+    candidate = _replacement_candidate(rec, events, gaps) if head else None
+    return {"branch": branch, "head": head, "candidate": candidate, "bead": rec.get("bead_id")}
 def session_checks_ack(name, fingerprint=None):
     """Record an explicit operator acknowledgement of the cached observation.
     No remote call: it acknowledges exactly what was last observed."""
@@ -14479,7 +14588,7 @@ def session_checks_ack(name, fingerprint=None):
     if fingerprint is not None and fingerprint != obs["fingerprint"]:
         raise RuntimeError(f"{name}: fingerprint {fingerprint} does not match the cached "
                            f"observation {obs['fingerprint']}; re-run `session sweep --checks`")
-    cache["ack"] = {"fingerprint": obs["fingerprint"], "head_sha": obs.get("head_sha"),
+    cache["ack"] = {"fingerprint": obs["fingerprint"], "head_sha": obs.get("head_sha"), "pr_number": obs.get("pr_number"),
                     "status": obs.get("status"), "observed_at": obs.get("observed_at"),
                     "acknowledged_at": now(), "acknowledged_by": owner_identity()}
     _write_checks_cache(name, cache)
@@ -14767,25 +14876,34 @@ def _dispatch_issues(dry_run):
     if not dry_run:
         atomic_json_state(data_dir(dispatch_dir()) / "beads.json", {"fetched_at": time.time(), "issues": issues})
     return issues
-def _dispatch_checks(rec, head, waiting, dry_run):
+def _dispatch_checks(rec, head, waiting, dry_run, lookup=None):
     """The cached observation, refreshed only while the session waits on a pull
     request and at most every 120 s. A merged or closed one on this head is final, so
-    a retired-in-all-but-name session spends no `gh` call."""
+    a retired-in-all-but-name session spends no `gh` call. The cache stands only for
+    the lookup it answered: the same replacement candidate, or the same branch without
+    one, so a closed old pull request at this head is not final for its replacement."""
     name, module = rec["name"], dispatch_module()
     cache = _load_checks_cache(name)
     observation = cache.get("observation") if isinstance(cache.get("observation"), dict) else None
-    final = bool(observation and observation.get("pr_state") in ("MERGED", "CLOSED")
+    if lookup is None:
+        checkout = _session_checkout(rec)
+        lookup = {"branch": _session_worktree_branch({"working_dir": checkout}) if checkout else None,
+                  "head": head, "candidate": None, "bead": rec.get("bead_id")}
+    candidate = lookup.get("candidate")
+    same = bool(observation and observation.get("candidate") == candidate
+                and (candidate is not None or observation.get("branch") == lookup.get("branch")))
+    final = bool(same and observation.get("pr_state") in ("MERGED", "CLOSED")
                  and observation.get("head_sha") == head)
     if final:
         return observation
     if not waiting:
         return None
-    age = module.seconds_since(observation.get("observed_at"), dt.datetime.now(dt.timezone.utc)) if observation else None
-    if dry_run or (age is not None and 0 <= age < module.CHECKS_INTERVAL_SECONDS):
+    if dry_run:
+        return observation if same else None
+    age = module.seconds_since(observation.get("observed_at"), dt.datetime.now(dt.timezone.utc)) if same else None
+    if age is not None and 0 <= age < module.CHECKS_INTERVAL_SECONDS:
         return observation
-    checkout = _session_checkout(rec)
-    branch = _session_worktree_branch({"working_dir": checkout}) if checkout else None
-    cache["observation"] = _observe_checks(branch)
+    cache["observation"] = _observe_checks(**lookup)
     _write_checks_cache(name, cache)
     return cache["observation"]
 def _pane_tail(pane):
@@ -14810,8 +14928,13 @@ def _dispatch_evidence(rec, live, issues, live_beads, dry_run):
     revision = run("git", "-C", checkout, "rev-parse", "HEAD", check=False,
                    timeout=GUARD_GIT_TIMEOUT_SECONDS) if checkout else None
     head = revision.stdout.strip() if revision and revision.returncode == 0 else None
-    waiting = state in ("idle", "waiting_background") and gaps is not None and not {"dirty", "unpushed"} & set(gaps)
-    checks = _dispatch_checks(rec, head, waiting, dry_run)
+    settled = state in ("idle", "waiting_background") and gaps is not None
+    lookup = _delivery_lookup(rec, events, git, gaps, head) if checkout else None
+    candidate = (lookup or {}).get("candidate")
+    waiting = settled and (candidate is not None or not {"dirty", "unpushed"} & set(gaps))
+    checks = _dispatch_checks(rec, head, waiting, dry_run, lookup)
+    if candidate is not None:
+        gaps = _delivery_gaps(rec, gaps, events, checks, head)
     sweep = None
     if bead and issues is not None:
         status = (checks or {}).get("status")

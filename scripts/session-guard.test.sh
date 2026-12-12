@@ -143,6 +143,91 @@ expect "completion-check exits 0 without gaps" 0 "$check_rc"
 text=$(NOGG_SESSION_NAME=s-wt NOGG_SESSION_AGENT=claude "$nogg" session completion-check)
 [[ "$text" == *"no gaps"* ]] && ok "completion-check reads as text" || bad "text: $text"
 
+# --- TASK-LCF-002 (SPEC-p8wi): a rebased branch pushed under a second name -----------
+# The allocation tracks origin/develop; the rebase leaves origin/feat/nav stale.
+rb="$work/rb"
+git -C "$root" worktree add -q --track -b feat/nav "$rb" origin/develop
+printf '{"bead_id":"SPEC-p8wi","branch":"feat/nav","kind":"implementation","path":"%s","state":"allocated"}\n' "$rb" \
+  > "$root/.nogging/state/worktrees/implementation--spec-p8wi.json"
+write_record s-rb claude '"bead_id": "SPEC-p8wi", "started_at": "2026-10-30T00:00:00Z"'
+append s-rb turn_start
+echo one > "$rb/nav.txt"; git -C "$rb" add nav.txt; git -C "$rb" commit -qm "feat: nav [SPEC-p8wi]"
+git -C "$rb" push -q origin feat/nav
+NOGG_SESSION_NAME=s-rb NOGG_SESSION_AGENT=claude "$nogg" session signal done "PR #600 open" >/dev/null
+check s-rb
+expect "the original same-name push is delivered" "" "$(gaps)"
+git -C "$rb" reset -q --hard origin/develop
+echo two > "$rb/nav.txt"; git -C "$rb" add nav.txt; git -C "$rb" commit -qm "feat: nav, rebased [SPEC-p8wi]"
+check s-rb
+expect "a rebase that is not pushed is unpushed" unpushed "$(gaps)"
+git -C "$rb" push -q origin HEAD:feat/nav-v2
+check s-rb
+expect "a second name tracking nothing proves nothing locally" unpushed "$(gaps)"
+NOGG_SESSION_NAME=s-rb NOGG_SESSION_AGENT=claude "$nogg" session signal done \
+  "PR #602 open, CI green (supersedes #600)" >/dev/null
+check s-rb
+expect "two explicit reports without a verified observation keep the gap" unpushed "$(gaps)"
+observe() { # observe <pr> <age seconds> [state] [head]: a cached replacement observation
+  python3 - "$sessions/s-rb.checks.json" "$1" "$2" "${3:-OPEN}" "${4:-$(git -C "$rb" rev-parse HEAD)}" <<'PY'
+import json, sys
+from datetime import datetime, timedelta, timezone
+path, pr, age, state, head = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5]
+at = (datetime.now(timezone.utc) - timedelta(seconds=age)).replace(microsecond=0).isoformat()
+json.dump({"observation": {"observed_at": at, "branch": "feat/nav", "candidate": pr, "status": "passing",
+                           "pr_number": pr, "pr_state": state, "head_sha": head, "fingerprint": "f" * 16,
+                           "delivery": {"pr": pr, "head": head}}}, open(path, "w"))
+PY
+}
+observe 602 30
+check s-rb
+expect "a fresh verified replacement on this head removes the false gap" "" "$(gaps)"
+append s-rb turn_end; append s-rb turn_start
+out=$(stop s-rb '{"stop_hook_active":false}' claude)
+[[ "$(reason "$out")" != *"unpushed commits"* && "$(reason "$out")" == *"no completion signal"* ]] \
+  && ok "the stop guard reuses the cached verification and keeps the turn's own gap" || bad "guard: $out"
+observe 602 7200
+check s-rb
+expect "an aged observation proves nothing" unpushed,no-signal "$(gaps)"
+observe 602 7200 MERGED
+check s-rb
+expect "a merged replacement on this head stays final" no-signal "$(gaps)"
+observe 603 30
+check s-rb
+expect "a verification of another pull request does not count" unpushed,no-signal "$(gaps)"
+observe 602 30 CLOSED
+check s-rb
+expect "a closed replacement proves nothing" unpushed,no-signal "$(gaps)"
+observe 602 30 OPEN "$(git -C "$rb" rev-parse HEAD~1)"
+check s-rb
+expect "a verification of another head proves nothing" unpushed,no-signal "$(gaps)"
+observe 602 30
+NOGG_SESSION_NAME=s-rb NOGG_SESSION_AGENT=claude "$nogg" session signal blocked "review needs a decision" >/dev/null
+check s-rb
+expect "a later explicit blocker keeps the real state visible" unpushed "$(gaps)"
+NOGG_SESSION_NAME=s-rb NOGG_SESSION_AGENT=claude "$nogg" session signal done "PR #602 open" >/dev/null
+echo dirt > "$rb/dirt.txt"
+check s-rb
+expect "a dirty tree is never lost to a verification" dirty,unpushed "$(gaps)"
+rm "$rb/dirt.txt"; rm "$sessions/s-rb.checks.json"
+# The live cases (#602/#600, #615/#606, #616/#609): `git push -u origin HEAD:<name>-v2`.
+git -C "$rb" branch -q -u origin/feat/nav-v2
+check s-rb
+expect "a configured feature branch at exactly HEAD is delivered" "" "$(gaps)"
+python3 - "$nogg" "$sessions/s-rb.json" <<'PY' || bad "the delivery branch is the configured feature branch"
+import json, sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("nogg_facts", sys.argv[1]).load_module()
+facts = m.session_git_facts(json.load(open(sys.argv[2])))
+assert facts == {"dirty": False, "upstream": True, "ahead": 0, "branch": "feat/nav-v2"}, facts
+PY
+echo three > "$rb/later.txt"; git -C "$rb" add later.txt; git -C "$rb" commit -qm "fix: later [SPEC-p8wi]"
+check s-rb
+expect "a later local commit is unpushed again" unpushed "$(gaps)"
+git -C "$rb" reset -q --hard HEAD~1
+git -C "$rb" branch -q -u origin/develop
+check s-rb
+expect "a branch tracking origin/develop again is insufficient proof" unpushed "$(gaps)"
+
 # --- from a linked worktree: NOGGING_ROOT is unset in a real session, so the script's
 #     own copy resolves ROOT to the worktree, whose store is empty ---------------------
 mkdir -p "$wt/scripts/lib" "$wt/.nogging"

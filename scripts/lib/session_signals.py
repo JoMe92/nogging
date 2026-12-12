@@ -431,6 +431,71 @@ def completion_gaps(git: dict[str, Any] | None, events: list[dict[str, Any]]) ->
     return gaps
 
 
+# The pull request reference grammar of `console_api_evidence.PR_REF`, and a Bead token.
+PR_REF = re.compile(r"\bPR #(\d{1,7})\b")
+BEAD_REF = re.compile(r"\[([A-Za-z][A-Za-z0-9]*-[0-9a-z]+)\]")
+DELIVERY_BASE = "develop"
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def replacement_hint(explicit: dict[str, Any] | None, started_at: Any = None) -> int | None:
+    """The pull request a Lead's latest explicit `done` names with `PR #<n>`: only a hint
+    for a lookup, never proof. None for a later blocker, no reference, two different
+    references, or a signal older than this session instance. `#600` alone is prose:
+    in "PR #602 open (supersedes #600)" the hint is 602."""
+    if not isinstance(explicit, dict) or explicit.get("kind") != "done" or not isinstance(explicit.get("reason"), str):
+        return None
+    began, said = _moment(started_at), _moment(explicit.get("at"))
+    if began is not None and (said is None or said < began):
+        return None
+    numbers = {int(number) for number in PR_REF.findall(explicit["reason"])}
+    return numbers.pop() if len(numbers) == 1 else None
+
+
+def replacement_refusal(row: Any, candidate: int, head: Any, bead: Any) -> str | None:
+    """Why a provider row does not prove that pull request `candidate` delivers the exact
+    `head` of this Lead's Bead, or None when it does: the same number and repository,
+    an https link to it, base `develop`, the full head SHA, and open or merged. A title
+    that names Bead tokens must name this Bead alone."""
+    if not isinstance(row, dict) or row.get("number") != candidate or type(candidate) is not int:
+        return "the lookup returned another pull request"
+    url = row.get("url")
+    if not isinstance(url, str) or not re.fullmatch(rf"https://[^/\s]+/[^/\s]+/[^/\s]+/pull/{candidate}", url):
+        return "the pull request link is not trusted"
+    if row.get("isCrossRepository") is not False:
+        return "the pull request is from a fork or of unknown origin"
+    if row.get("baseRefName") != DELIVERY_BASE:
+        return f"the pull request does not target {DELIVERY_BASE}"
+    if not isinstance(head, str) or not _FULL_SHA.fullmatch(head) or row.get("headRefOid") != head:
+        return "the pull request does not carry the current head"
+    if row.get("state") not in ("OPEN", "MERGED"):
+        return "the pull request is closed without a merge" if row.get("state") == "CLOSED" else "the pull request state is unknown"
+    tokens = set(BEAD_REF.findall(row.get("title") or "")) if isinstance(row.get("title"), str) else None
+    if tokens is None or (tokens and tokens != {bead}):
+        return "the pull request names other work"
+    return None
+
+
+def delivered(observation: Any, head: Any, candidate: Any, age: float | None, max_age: float) -> bool:
+    """Whether a cached observation is a verified replacement for `candidate` carrying
+    `head` now. Open is fresh only within `max_age` seconds; merged is final."""
+    if not isinstance(observation, dict) or not isinstance(head, str) or type(candidate) is not int:
+        return False
+    proof = observation.get("delivery")
+    if not isinstance(proof, dict) or proof.get("pr") != candidate or proof.get("head") != head:
+        return False
+    if observation.get("pr_number") != candidate or observation.get("head_sha") != head:
+        return False
+    if observation.get("pr_state") == "MERGED":
+        return True
+    return observation.get("pr_state") == "OPEN" and age is not None and 0 <= age <= max_age
+
+
+def without_unpushed(gaps: list[str] | None, proven: bool) -> list[str] | None:
+    """`gaps` less only the false `unpushed` a verified delivery disproves."""
+    return [gap for gap in gaps if gap != "unpushed"] if gaps is not None and proven else gaps
+
+
 def guard_message(gaps: list[str]) -> str:
     """The fixed continuation text. It carries gap names only, never agent output."""
     return GUARD_MESSAGE.format(gaps=", ".join(GAP_TEXT[gap] for gap in gaps))
