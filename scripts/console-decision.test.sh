@@ -186,6 +186,39 @@ os.close(lock_fd)
 held.unlink()
 print("ok   - receipt sweep preserves a held lock")
 
+# A held per-receipt lock protects the receipt itself; after release the stale receipt can be swept.
+issue = "e" * 32
+receipt_path = responses / f"{issue}.json"
+receipt_path.write_text("{}")
+os.chmod(receipt_path, 0o600)
+os.utime(receipt_path, (old, old))
+receipt_lock = responses / f"{issue}.lock"
+lock_fd = os.open(receipt_lock, os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+m.console_sweep_receipts(responses, lambda: datetime.now(timezone.utc))
+assert receipt_path.exists(), "sweep removed a receipt while its issue lock was held"
+os.close(lock_fd)
+m.console_sweep_receipts(responses, lambda: datetime.now(timezone.utc))
+assert not receipt_path.exists(), "an unlocked stale receipt was not swept"
+print("ok   - receipt deletion is serialized by its issue lock")
+
+# The scan consumes at most the configured number of directory entries, not a fully sorted snapshot.
+bounded = work / "bounded-sweep"
+bounded.mkdir()
+bounded_paths = []
+for issue in ("1" * 32, "2" * 32):
+    path = bounded / f"{issue}.json"
+    path.write_text("{}")
+    os.utime(path, (old, old))
+    bounded_paths.append(path)
+first = next(bounded.iterdir())
+limit = m.RESPONSES_SWEPT
+m.RESPONSES_SWEPT = 1
+m.console_sweep_receipts(bounded, lambda: datetime.now(timezone.utc))
+m.RESPONSES_SWEPT = limit
+assert not first.exists() and sum(path.exists() for path in bounded_paths) == 1, bounded_paths
+print("ok   - receipt sweep bounds its directory scan")
+
 # A blocked Claude Lead: its question, options, task and the discussion link.
 session("lead-a")
 events("lead-a", ("turn_start", stamp(-10), None),

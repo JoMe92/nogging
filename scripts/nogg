@@ -8992,30 +8992,36 @@ def console_latest_receipt(directory, view):
 
 
 def console_sweep_receipts(directory, now_fn):
-    """Remove receipts and locks unchanged for RESPONSES_KEEP_DAYS; bounded, best effort."""
+    """Remove old receipts under their issue lock; retain lock inodes and bound the scan."""
+    import itertools
     import stat as stat_module
     cutoff = now_fn().timestamp() - RESPONSES_KEEP_DAYS * 86400
-    for path in sorted(directory.iterdir())[:RESPONSES_SWEPT]:
+    for path in itertools.islice(directory.iterdir(), RESPONSES_SWEPT):
         try:
             info = path.lstat()
             if not stat_module.S_ISREG(info.st_mode) or info.st_mtime >= cutoff:
                 continue
-            if path.suffix == ".json":
-                path.unlink()
-            elif path.suffix == ".lock":
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            if path.suffix != ".json":
+                continue
+            import console_receipts as store
+            issue = path.name[:-len(".json")]
+            if not store.ISSUE.fullmatch(issue):
+                continue
+            lock_path = directory / f"{issue}.lock"
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    os.close(fd)
                     continue
-                try:
-                    current = path.lstat()
-                    opened = os.fstat(fd)
-                    if (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino):
-                        path.unlink()
-                finally:
-                    os.close(fd)
+                current = path.lstat()
+                opened = os.fstat(fd)
+                if (stat_module.S_ISREG(current.st_mode) and current.st_mtime < cutoff
+                        and (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino)
+                        and stat_module.S_ISREG(opened.st_mode)):
+                    path.unlink()
+            finally:
+                os.close(fd)
         except OSError:
             continue
 
