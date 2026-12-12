@@ -104,6 +104,47 @@ the same reasons, to each Bead of a ticket's results, and the Console ticket sho
 [Console](console.md#results)). Unreachable Beads exits 3 and still prints the technical block
 from the run records.
 
+## Switching runtimes
+
+A Bead can move from one runtime to another, Pi to Codex to Claude Code, without moving a
+transcript. The facts travel in Beads and Git; the next Lead reads them from its brief.
+
+```bash
+./scripts/nogg bead handoff <id> --next "finish the parser"   # the holding Lead, or the operator
+./scripts/nogg session stop <name>                              # the old Lead ends
+./scripts/nogg session launch --role lead --agent codex --bead <id>   # the next one starts
+```
+
+`nogg bead handoff` appends one prose note to the Bead, headed `handoff:` with its time and
+writer, followed by six lines with fixed openers:
+
+| Line | What it says | From |
+| --- | --- | --- |
+| `owner:` | the holding session, its runtime and its host | the session record |
+| `git reference:` | the branch, the head and whether it is pushed (and a pull request, if one is known) | the check view's hand-off block |
+| `open criteria:` | each required `nogg test` stage that is not proven, with its reason, and an incomplete hand-off | [Checks](#checks) |
+| `evidence:` | the newest passing run of each stage, with the worktree state it tested (head, clean or how many paths differ) | the run records |
+| `failed attempts:` | the failing runs since the claim, and the blocking discoveries in the notes | the run records, the notes |
+| `next step:` | `--next`, else one derived from the open criteria | the writer, the check view |
+
+It is prose, one line per opener, never serialized data: a `--next` that is JSON is refused. The
+note goes to `bd update <id> --append-notes` as one argument, never through a shell. Only the Lead
+that holds the Bead, proven by its process ancestry, or the operator in a shell outside any
+session writes it; another Bead's Lead, a specialist or a session name that ancestry does not
+prove is refused, and nothing is written. The brief's section 8 shows the newest hand-off and
+section 10 its next step, so the next Lead starts there.
+
+**One writer at a time.** While the old Lead's backend session is live, `session launch --role
+lead --bead <id>` refuses the new one, naming the holder and `session stop <name>` (see [Failure
+recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer)). Stop it first.
+
+**A late commit.** If the earlier holder commits again after the hand-off, `nogg bead checks`
+flags it under the hand-off block: each commit carrying the Bead's token, made after the newest
+hand-off, on a branch other than the current holder's, reads "late commit from an earlier holder"
+with its short hash, branch and time. The holder's own branch and its remote copy, and `develop`
+and `main`, are left out. Only `nogg bead checks` reads this from the refs; the ticket view and the
+brief do not.
+
 ## What the brief cannot know
 
 The brief says what it cannot know, at its top as a `Gap:` line and in the section concerned:

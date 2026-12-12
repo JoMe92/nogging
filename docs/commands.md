@@ -161,6 +161,7 @@ the test runs and the next step, each with its source. It only reads.
 ./scripts/nogg bead context <id> --json
 ./scripts/nogg bead context <id> --section <name> [--full]
 ./scripts/nogg bead checks <id> [--json]
+./scripts/nogg bead handoff <id> [--next "<text>"]
 ```
 
 Any role or the operator. The text is capped at 16 KiB, and a cut section names the
@@ -170,7 +171,10 @@ said in the brief; when Beads is unreachable the brief says so, still prints the
 Git sections, and exits 3. `bead checks` says per `nogg test` stage whether a recorded run proves
 it on the Bead's current worktree state (`proven`, `stale` naming the changed files, `failed`,
 `missing` or `unknown`), and shows the hand-off and the human decision apart; a note never proves
-a stage. See [Work context](work-context.md).
+a stage, and a commit with the Bead's token on an earlier holder's branch after the newest
+hand-off is flagged as a late commit. `bead handoff` appends a prose `handoff:` note (owner, Git
+reference, open criteria, evidence, failed attempts, next step) so another runtime continues from
+the brief; only the holding Lead or the operator writes it. See [Work context](work-context.md).
 
 ## evidence
 
