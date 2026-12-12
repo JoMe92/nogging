@@ -268,6 +268,16 @@ test('a comparison for another plan or release commit is unavailable', () => {
   }
 });
 
+test('a comparison matches an abbreviated released commit by prefix', () => {
+  const shortRelease = OLD.slice(0, 12);
+  const t = compared(answer('changed', { paths: ['specs/board/spec.md'] }));
+  t.plan.release.plan_commit = shortRelease;
+  const view = planComparison(t);
+  assert.equal(view.status, 'changed');
+  assert.match(view.headline, /since it was released at dddddddddddd/);
+  assert.match(view.headline, /specs\/board\/spec\.md/);
+});
+
 test('a stale confirmation is refused by nogg and the dialog sends the commit it showed', async () => {
   // The dialog was read with the progress-only answer; a later tick moves develop. The handler
   // sends the commit the dialog showed, and the refusal from nogg starts nothing.

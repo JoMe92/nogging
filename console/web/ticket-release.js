@@ -105,6 +105,8 @@ const UNAVAILABLE = Object.freeze({
 export const COMPARISON_LIMIT = 'This compares the plan files only. It does not say whether the ready Beads, their '
   + 'dependencies, the Lead access or the routing changed: the lines below show those as they are now.';
 const COMMIT = /^[0-9a-f]{7,64}$/;
+const sameCommit = (a, b) => typeof a === 'string' && typeof b === 'string'
+  && COMMIT.test(a) && COMMIT.test(b) && (a.startsWith(b) || b.startsWith(a));
 const TASK = /^TASK-[A-Z0-9]+-\d+$/;
 const short = (value) => plainText(String(value), 64).slice(0, 12);
 const listed = (items, pattern, limit) => asArray(items).filter((item) => typeof item === 'string' && (!pattern || pattern.test(item)))
@@ -127,7 +129,7 @@ export function planComparison(ticket) {
   if (known && current !== null && current.startsWith(released)) return null;
   const raw = asObject(plan.comparison);
   const pairReported = typeof raw.plan_commit === 'string' || typeof raw.released_commit === 'string';
-  if (pairReported && (raw.plan_commit !== current || raw.released_commit !== released)) {
+  if (pairReported && (!sameCommit(raw.plan_commit, current) || !sameCommit(raw.released_commit, released))) {
     return { status: 'unavailable', reason: 'commit_mismatch',
       headline: 'The plan comparison does not match the commits shown and is unavailable.',
       next: 'Treat it as a changed plan: read the plan on develop before you confirm the current commit.' };
