@@ -38,7 +38,7 @@ wake or Antigravity behaviour. Use only synthetic secrets and addresses in tests
 
 ## 4. Build cache, answers and release comparison
 
-- [ ] TASK-SRF-007 [standard] [security] [~35 loc: security fix below the range on purpose; one script and its test, reviewed on its own] The docs-site build checks its cache directories again after creating them, and its test covers both cache mounts.
+- [x] TASK-SRF-007 [standard] [security] [~35 loc: security fix below the range on purpose; one script and its test, reviewed on its own] The docs-site build checks its cache directories again after creating them, and its test covers both cache mounts.
   Follow the `docs-site` requirement on the check after creation. After creating a missing cache directory or parent, check it again and refuse it if it is a link or not the user's own, before any container starts; never repair it. In the test, assert the screenshot toolchain mount as well as the gem mount, remove its temporary directory even when `TMPDIR` is set, and mark the versions URL override in the script as a test-only hook.
   Tests: medium (a directory swapped for another owner's or a link between the check and the creation is refused with the path named and the stub `docker` never runs; both mounts under the temporary cache root; no temporary directory left). Check: scripts/docs-site-build.test.sh.
 
