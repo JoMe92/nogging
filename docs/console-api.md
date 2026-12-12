@@ -344,7 +344,7 @@ the navigation shows. An item has:
 - `since`: when its fact began, or `null` when that is unknown (those sort last);
 - `title` and `detail`: plain text, `detail` or `null`;
 - `target`: `{"kind": "console", "href": "#/..."}`, a Console address;
-- for the Inbox (console-product-workspace TASK-NCW-023), derived from the kind and never stored:
+- for the Inbox, derived from the kind and never stored:
   `group` (`decision`, `review`, `problem` or `watch`), `source` (the section it came from), `risk`
   (`high`, `medium` or `low`), `impact`, `explanation` and `recommendation` (plain text),
   `affected` (`[{"label", "href"}]`: the ticket or Bead the report is about), `resolution`
