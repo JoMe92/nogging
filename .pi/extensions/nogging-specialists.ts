@@ -44,7 +44,7 @@
  */
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -233,6 +233,25 @@ export function layerDir(extensionDir = dirname(fileURLToPath(import.meta.url)))
 export function layerComplete(dir: string): boolean {
 	return ["bin/git", "bin/bd", "bin/dolt", "bin/mysql", "hooks/pre-commit", "hooks/reference-transaction"]
 		.every((file) => existsSync(join(dir, file)));
+}
+
+/** One digest of the guard and of every file, mode and link in the layer's bin/ and
+ * hooks/, or undefined when one cannot be read. */
+export function layerDigest(dir: string, guard: string): string | undefined {
+	try {
+		const hash = createHash("sha256").update(readFileSync(guard));
+		for (const sub of ["bin", "hooks"]) {
+			for (const name of readdirSync(join(dir, sub)).sort()) {
+				const file = join(dir, sub, name);
+				const stat = lstatSync(file);
+				hash.update(`\0${sub}/${name}\0${stat.mode}\0`);
+				if (stat.isFile()) hash.update(readFileSync(file));
+			}
+		}
+		return hash.digest("hex");
+	} catch {
+		return undefined;
+	}
 }
 
 /** The Git common directory of the repository at `cwd`, physical, or `none`. */
@@ -604,6 +623,11 @@ export function createSpecialistsExtension(options: SpecialistsOptions = {}) {
 		const running = new Map<string, { type: string; writer: boolean; stop: (s: Outcome["status"], signal?: string) => void }>();
 		let closed = false;
 		const roster = loadRoster(options.rosterDir ?? rosterDir(env, options.cwd ?? process.cwd()));
+		// The guard and the layer as the session found them, before any child ran:
+		// a child that changes either leaves every later child refused.
+		const guardPath = options.guardPath ?? defaultGuardPath();
+		const layerPath = options.layerDir ?? layerDir();
+		const baseline = layerDigest(layerPath, guardPath);
 		const { offered, withheld } = offeredEntries(roster, env);
 		const typeSchema: Record<string, unknown> = { type: "string", description: "The roster entry to run: one of the six Nogging specialists" };
 		if (offered.length) typeSchema.enum = offered.map((e) => e.type);
@@ -630,11 +654,14 @@ export function createSpecialistsExtension(options: SpecialistsOptions = {}) {
 				refuse(`the writing specialist ${writer.type} is already running in this worktree and at most one writing specialist runs at a time; wait for it, or run a read-only entry beside it`);
 			}
 			if (signal?.aborted) refuse("the call was aborted before the child started");
-			const guard = options.guardPath ?? defaultGuardPath();
+			const guard = guardPath;
 			if (!existsSync(guard)) refuse(`the Nogging guard is missing at ${guard}, and no child runs without it`);
-			const layer = options.layerDir ?? layerDir();
+			const layer = layerPath;
 			if (!layerComplete(layer)) {
 				refuse(`the specialist layer (Git hooks and the git, bd, dolt and mysql shims) is missing at ${layer}; no child runs without it. A supervised launch puts it in its snapshot`);
+			}
+			if (baseline === undefined || layerDigest(layer, guard) !== baseline) {
+				refuse(`the Nogging guard or the specialist layer at ${layer} changed since this session started, so no child runs; relaunch the session to take a fresh snapshot`);
 			}
 			const seen = state(cwd);
 			const parent = {

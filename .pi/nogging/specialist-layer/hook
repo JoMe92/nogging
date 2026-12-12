@@ -6,8 +6,9 @@
 # GIT_CONFIG_COUNT in its environment.
 #
 # In the Lead's repository (NOGG_SPECIALIST_GIT_COMMON_DIR) it refuses every
-# commit, and every change to a branch, tag, note, stash or replace ref even
-# under --no-verify (reference-transaction); the Lead's own hooks do not run.
+# commit, and every change to HEAD or to a branch, tag, note, stash or replace
+# ref even under --no-verify (reference-transaction): a switch, `symbolic-ref
+# HEAD` and a commit on a detached HEAD too. The Lead's own hooks do not run.
 # In any other repository, such as a test's temporary one, it runs that
 # repository's own hook, so the tests a specialist runs keep their hooks.
 # Without NOGG_SPECIALIST_GIT_COMMON_DIR every repository counts as the
@@ -35,8 +36,11 @@ if [ "$is_lead" = 1 ]; then
       refuse "git's $name step" ;;
     reference-transaction)
       [ "${1-}" = prepared ] || exit 0
+      # HEAD's old value is not always given: compare with what HEAD is now.
+      head=$(git symbolic-ref -q HEAD 2>/dev/null) && head=ref:$head || head=$(git rev-parse -q --verify HEAD 2>/dev/null)
       while read -r old new ref; do
         case $ref in
+          HEAD) [ "$new" = "$head" ] || refuse "a change to HEAD (a switch, a checkout or symbolic-ref)" ;;
           refs/heads/*|refs/tags/*|refs/notes/*|refs/stash|refs/replace/*)
             [ "$old" = "$new" ] || refuse "a change to $ref" ;;
         esac

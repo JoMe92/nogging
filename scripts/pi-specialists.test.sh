@@ -23,8 +23,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/lib/test-env.sh"
 work=$(mktemp -d)
-# The specialist layer in a launch snapshot is read-only; make it removable first.
-trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'rm -rf "$work"' EXIT
 
 fail=0
 ok() { echo "ok   - $1"; }
@@ -144,6 +143,7 @@ for r in "$lead" "$other"; do
   git init -q -b main "$r"
   git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
 done
+git -C "$lead" branch side
 # The other repository's own hook still runs, through the pinned one.
 mkdir -p "$other/.myhooks"
 printf '#!/bin/sh\ntouch "%s/own-hook-ran"\n' "$work" >"$other/.myhooks/pre-commit"
@@ -163,7 +163,8 @@ refused_in_layer() {   # <what> <command...>: refused, naming the Lead, and the 
   local what=$1; shift
   if out=$(in_layer "$@" 2>&1); then bad "$what ran: $out"
   elif [[ $out != *"the Lead owns commits and Bead changes"* ]]; then bad "$what: $out"
-  elif [[ $(git -C "$lead" rev-parse HEAD) != "$lead_head" || -n $(git -C "$lead" branch --list x) ]]; then bad "$what moved a ref"
+  elif [[ $(git -C "$lead" rev-parse HEAD) != "$lead_head" || -n $(git -C "$lead" branch --list x) \
+      || $(git -C "$lead" symbolic-ref -q HEAD) != refs/heads/main ]]; then bad "$what moved a ref"
   else ok "the layer refuses $what"
   fi
 }
@@ -173,15 +174,21 @@ refused_in_layer "a commit by git's absolute path with --no-verify" "$real_git" 
 refused_in_layer "update-ref by git's absolute path" "$real_git" -C "$lead" update-ref refs/heads/x HEAD
 refused_in_layer "a branch by an alias and git's absolute path" "$real_git" -C "$lead" -c alias.mk='branch x' mk
 refused_in_layer "a configuration write" git -C "$lead" config alias.ci commit
+refused_in_layer "symbolic-ref HEAD by git's absolute path" "$real_git" -C "$lead" symbolic-ref HEAD refs/heads/side
+refused_in_layer "a switch by git's absolute path" "$real_git" -C "$lead" switch -q side
+refused_in_layer "a detached checkout by git's absolute path" "$real_git" -C "$lead" checkout -q --detach
 refused_in_layer "bd close" bd close SPEC-1
 refused_in_layer "bd update with an option first" bd --json update SPEC-1 --status closed
 refused_in_layer "dolt sql" dolt --data-dir .beads/dolt sql -q 'select 1'
 refused_in_layer "mysql" mysql -h 127.0.0.1 -P 3307
+echo changed >"$lead/f" && git -C "$lead" add f 2>/dev/null; git -C "$lead" -c user.name=t -c user.email=t@example.invalid commit -qm f
+lead_head=$(git -C "$lead" rev-parse HEAD)
+echo edit >"$lead/f"
 if in_layer git -C "$lead" status --short >/dev/null && in_layer git -C "$lead" log -1 >/dev/null \
     && [[ $(in_layer git -C "$lead" config --get user.name 2>&1 || true) != *refused* ]] \
-    && in_layer git -C "$lead" checkout -q --detach && in_layer git -C "$lead" switch -q main \
-    && [[ ! -e "$work/planted-hook-ran" ]]; then
-  ok "the layer passes reads and a branch switch in the Lead's repository, and a hook planted in its .git/hooks never runs"
+    && in_layer git -C "$lead" restore f && [[ $(cat "$lead/f") == changed ]] \
+    && [[ $(git -C "$lead" symbolic-ref HEAD) == refs/heads/main ]] && [[ ! -e "$work/planted-hook-ran" ]]; then
+  ok "the layer passes reads and a file restore in the Lead's repository, HEAD stays put, and a hook planted in its .git/hooks never runs"
 else
   bad "reads or a switch in the Lead's repository under the layer"
 fi
@@ -197,8 +204,10 @@ if out=$(lead_dir="" in_layer git -C "$other" commit -q --allow-empty -m z 2>&1)
 else
   ok "without the Lead's repository named, every repository counts as the Lead's"
 fi
-[[ $(stat -c %a "$layer/bin" "$layer/hooks" "$layer/bin/git" "$layer/hooks/pre-commit" | tr '\n' ' ') == "500 500 500 500 " ]] \
-  && ok "the layer is read-only in the snapshot" || bad "layer modes: $(stat -c '%a %n' "$layer/bin" "$layer/hooks" "$layer/bin/git")"
+# Owner-only directories, as the rest of the snapshot, so any cleanup removes them.
+[[ $(stat -c %a "$layer/bin" "$layer/hooks" "$layer/bin/git" "$layer/hooks/pre-commit" | tr '\n' ' ') == "700 700 500 500 " ]] \
+  && ok "the layer's files are read-only in the snapshot" || bad "layer modes: $(stat -c '%a %n' "$layer/bin" "$layer/hooks" "$layer/bin/git")"
+rm -rf "$lsnap" && ok "a snapshot with the layer is removable" || bad "the layer snapshot cannot be removed"
 
 # --- 3. the launcher and the capability answer --------------------------------
 for _inherited in "${!HERDR_@}" "${!NOGG_@}" TMUX TMUX_PANE; do unset -v "$_inherited"; done
@@ -252,6 +261,8 @@ python3 - "$co/.nogging/config.json" <<'PY'
 import json, sys
 cfg = json.load(open(sys.argv[1]))
 for key in ("session_launch_profile", "session_launch_prompt", "pi_extensions"): cfg.pop(key, None)
+# No usage gate: the launches here must not depend on the Z.ai quota module.
+cfg["usage_gate"] = {"enabled": False}
 json.dump(cfg, open(sys.argv[1], "w"), indent=2)
 PY
 git -C "$co" init -q
@@ -267,6 +278,11 @@ launch() {
   local -a inner=() inner_env=()
   mapfile -d '' inner <"$work/inner"
   mapfile -d '' inner_env <"$work/inner-env"
+  # Not the openspec fence: it needs user namespaces, which CI lacks, and
+  # openspec-sandbox.test.sh covers it.
+  local -a kept=()
+  for pair in "${inner_env[@]}"; do [[ $pair == NOGG_OPENSPEC_FENCE=* ]] || kept+=("$pair"); done
+  inner_env=("${kept[@]}")
   env "${inner_env[@]}" "${inner[@]}" >/dev/null 2>"$work/err"
 }
 newest_record() { ls -t "$co"/.nogging/state/sessions/*.json | grep -v '\.settings\.json$' | head -1; }

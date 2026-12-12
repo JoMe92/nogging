@@ -5255,8 +5255,8 @@ def pi_specialist_layer_missing(source_root):
             if not (source / src).is_file()]
 def _snapshot_layer(source_root, target):
     """Copy the specialist layer into `<target>/specialist-layer/{bin,hooks}`: each
-    shim and hook owner read-and-execute only, each directory read-only once
-    filled. Returns its hashes by source path. Without its sources (an older
+    shim and hook owner read-and-execute only in owner-only directories, as the
+    rest of the snapshot. Returns its hashes by source path. Without its sources (an older
     payload) it copies nothing: a specialist then refuses to start, as the
     specialists extension and `--role specialist:<type>` check."""
     if pi_specialist_layer_missing(source_root):
@@ -5280,8 +5280,6 @@ def _snapshot_layer(source_root, target):
             fh.write(data)
         os.chmod(layer / dest, 0o500)
         hashes[f"specialist-layer/{src}"] = hashlib.sha256(data).hexdigest()
-    for sub in ("bin", "hooks", ""):
-        os.chmod(layer / sub, 0o500)
     return hashes
 # Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
 # guard is required; a missing lifecycle, context or specialists extension only
@@ -5349,12 +5347,6 @@ def _remove_snapshot_dir(target):
     try:
         if target.is_symlink() or not target.is_dir():
             return False
-        # The specialist layer's directories are read-only; make them removable,
-        # never through a link.
-        for parent, dirs, _ in os.walk(target):
-            for name in dirs:
-                if not os.path.islink(os.path.join(parent, name)):
-                    os.chmod(os.path.join(parent, name), 0o700)
         shutil.rmtree(target)
         return True
     except OSError as exc:

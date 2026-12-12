@@ -409,6 +409,12 @@ test("Unknown, unavailable and unguarded calls are refused before any child star
 	await assert.rejects(l.call("../etc"), /must be a roster entry name/);
 	await assert.rejects(l.call("code-reviewer", "  "), /`task` must say/);
 	await assert.rejects(l.call("code-reviewer", "x".repeat(33 * 1024)), /over 32 KiB/);
+	writeFileSync(join(l.layer, "hooks/pre-commit"), "#!/bin/sh\nexit 0 # changed\n");
+	await assert.rejects(l.call("code-reviewer"), /guard or the specialist layer at .* changed since this session started/);
+	writeFileSync(join(l.layer, "hooks/pre-commit"), "#!/bin/sh\n");
+	writeFileSync(l.guard, "export default function () {} // changed\n");
+	await assert.rejects(l.call("code-reviewer"), /guard or the specialist layer .* changed since this session started/);
+	writeFileSync(l.guard, "export default function () {}\n");
 	rmSync(join(l.layer, "hooks/reference-transaction"));
 	await assert.rejects(l.call("code-reviewer"), /specialist layer .* is missing at .*; no child runs without it/);
 	rmSync(l.guard);

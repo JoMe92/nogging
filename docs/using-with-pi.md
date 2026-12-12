@@ -601,8 +601,8 @@ Bead.
 
 **The structural layer.** The guard reads only what the specialist types. A
 script or test it runs is never read. So below the guard, a specialist runs
-with a layer from its launch snapshot (`specialist-layer/`, read-only and
-hashed in the session record):
+with a layer from its launch snapshot (`specialist-layer/`, its files
+read-only and hashed in the session record):
 
 - shims for `git`, `bd`, `dolt`, `mysql` and `mariadb` first on its `PATH`.
   In the Lead's repository the `git` shim refuses the same Git writes as the
@@ -610,9 +610,14 @@ hashed in the session record):
   always refused;
 - `core.hooksPath`, pinned through `GIT_CONFIG_COUNT` to a hook that refuses
   every commit step. In the `reference-transaction` phase it also refuses every
-  change to a branch, tag, note or stash ref. So a commit by Git's absolute
-  path, with `--no-verify` or through an alias still fails. A hook planted in
-  `.git/hooks` never runs, and `core.fsmonitor` is off.
+  change to HEAD and to a branch, tag, note or stash ref. So a commit by Git's
+  absolute path, with `--no-verify` or through an alias still fails, and so do a
+  branch switch, a detached checkout and `symbolic-ref HEAD`. Restoring a file
+  (`git restore`, `git checkout -- <path>`) works. A hook planted in
+  `.git/hooks` never runs, and `core.fsmonitor` is off;
+- a digest of the guard and of the layer, which the `specialist` tool takes when
+  the session starts. If a child changes either, every later child is refused
+  until the session is relaunched with a fresh snapshot.
 
 The layer is keyed to the Lead's repository, which
 `NOGG_SPECIALIST_GIT_COMMON_DIR` names. In any other repository, such as a

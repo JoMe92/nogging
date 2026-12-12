@@ -359,8 +359,8 @@ instruction. Neither stops a program that sets out to escape them. What remains:
   It can write files outside the worktree, such as `~/.gitconfig` or a shell
   startup file, and the Lead's or the operator's later commands read them.
   The pinned `core.hooksPath` outranks every Git configuration file, so such
-  a file cannot unpin the hook. The launch snapshot is read-only, but its
-  owner can make it writable again.
+  a file cannot unpin the hook. The launch snapshot's files are read-only,
+  but their owner can replace them.
 - **The network.** Neither layer limits network access.
 
 None of these gets work into the project without the Lead. A specialist
