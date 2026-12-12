@@ -7,13 +7,25 @@ import shlex
 import struct
 import uuid
 
-from session_backend import BackendError, Capabilities, KEYS, safe_session_name
+from session_backend import (BackendError, Capabilities, CONSOLE_SERVER_REFUSAL, KEYS,
+                             console_service_unit, safe_session_name)
 
 
 def _namespace_links(pid):
     """Return PID and mount namespace links for a visible process."""
     return (os.readlink(f"/proc/{pid}/ns/pid"),
             os.readlink(f"/proc/{pid}/ns/mnt"))
+
+
+def _console_unit(pid):
+    """The Console unit process `pid` runs in, or None (isolated for testing)."""
+    return console_service_unit(pid)
+
+
+def _confined_caller():
+    """Whether this process must never start the tmux server: an OpenSpec-fenced sandbox,
+    or the Console service, whose confinement and lifetime a server started there shares."""
+    return os.environ.get("NOGG_OPENSPEC_FENCED") == "1" or _console_unit("self") is not None
 
 
 def server_namespace(config, socket_dir=None):
@@ -50,6 +62,12 @@ def server_namespace(config, socket_dir=None):
     except (OSError, ValueError):
         return {"class": "unknown", "pid": pid}
     same = server_pid_ns == caller_pid_ns and server_mnt_ns == caller_mnt_ns
+    if not same and server_pid_ns == caller_pid_ns:
+        # The Console service has a mount namespace of its own (ProtectSystem=strict): from
+        # inside it a server outside the unit is the host's, and one inside it is confined.
+        unit = _console_unit("self")
+        if unit is not None and _console_unit(pid) != unit:
+            return {"class": "host", "pid": pid}
     return {"class": "host" if same else "sandboxed", "pid": pid}
 
 
@@ -72,7 +90,8 @@ class TmuxBackend:
 
     @staticmethod
     def _fenced_prefix():
-        return ("-N",) if os.environ.get("NOGG_OPENSPEC_FENCED") == "1" else ()
+        # -N: a command that finds no server fails instead of starting one in this process.
+        return ("-N",) if _confined_caller() else ()
 
     def command(self, *args, check=True, stdin=None):
         argv = (self.binary, "-L", self.socket, *self._fenced_prefix(), *args)
@@ -81,28 +100,27 @@ class TmuxBackend:
         return self._run(*argv, check=check, input=stdin)
 
     def prepare(self, name, cwd):
-        """Check fenced callers can use the host server before any record is written."""
+        """Check fenced callers and the Console service can use the host server before any
+        record is written: neither may start it."""
         if safe_session_name(name) != name:
             raise BackendError("tmux session name is not backend-safe")
-        if os.environ.get("NOGG_OPENSPEC_FENCED") != "1":
+        if not _confined_caller():
             return {"name": name, "socket": self.socket}
+        if os.environ.get("NOGG_OPENSPEC_FENCED") == "1":
+            refusal = (f"tmux server -L {self.socket} is not running; a sandboxed session "
+                       "cannot start it, because it would end with this session; launch "
+                       "from an unsandboxed shell (the operator or the Orchestration Agent)")
+        else:
+            refusal = CONSOLE_SERVER_REFUSAL.format(server=f"tmux server -L {self.socket}")
         try:
             result = self.command("list-sessions", check=False)
         except OSError as exc:
-            raise BackendError(
-                f"tmux server -L {self.socket} is not running; a sandboxed session "
-                "cannot start it, because it would end with this session; launch "
-                f"from an unsandboxed shell (the operator or the Orchestration Agent): {exc}"
-            ) from exc
+            raise BackendError(f"{refusal}: {exc}") from exc
         if getattr(result, "returncode", 1) != 0:
             stderr = (getattr(result, "stderr", "") or "").strip()
             reason = (f": {stderr}" if stderr and "no server running" not in stderr.lower()
                       else "")
-            raise BackendError(
-                f"tmux server -L {self.socket} is not running; a sandboxed session "
-                "cannot start it, because it would end with this session; launch "
-                f"from an unsandboxed shell (the operator or the Orchestration Agent){reason}"
-            )
+            raise BackendError(f"{refusal}{reason}")
         return {"name": name, "socket": self.socket}
 
     @staticmethod
