@@ -6,7 +6,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
 
 ## 1. Workspace Experience
 
-- [ ] TASK-NCW-001 [standard] [~650 loc] Establish the new visual language on the live reference page and login.
+- [x] TASK-NCW-001 [standard] [~650 loc] Establish the new visual language on the live reference page and login.
   Follow design §1 and the workspace-experience requirement with the same title. Extend token roles, themes and component states. Build reference examples of density, actions, freshness, keyboard focus and actionable messages. Migrate login as the first real screen. Publish a concise UI review skill with examples in docs/console-design-system.md.
   Tests: small (token contrast, focus and busy/error states). Medium (render both themes and login success and refusal). Check: console/test/tokens.test.js, console/test/design.test.js, console/test/login.test.js.
 
