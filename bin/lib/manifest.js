@@ -43,6 +43,7 @@ module.exports = {
     'scripts/lib/console_ticket_settings.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
+    'scripts/lib/bead_context.py',
     'scripts/lib/dashboard_cache.py',
     'scripts/lib/dashboard_graph.py',
     'scripts/lib/dashboard_metrics.py',
