@@ -27,6 +27,10 @@ fi
 if [[ -f "$here/lib/orchestrator_recovery_test.py" ]]; then
   python3 "$here/lib/orchestrator_recovery_test.py"
 fi
+# The pure Happier adapter: environment, attribution, readiness, stop verdict (TASK-DRO-005).
+if [[ -f "$here/lib/orchestrator_happier_test.py" ]]; then
+  python3 "$here/lib/orchestrator_happier_test.py"
+fi
 # The pure authority per runtime and role (TASK-DRO-003; source-only likewise).
 if [[ -f "$here/lib/orchestrator_authority_test.py" ]]; then
   python3 "$here/lib/orchestrator_authority_test.py"
