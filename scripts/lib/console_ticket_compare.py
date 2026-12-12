@@ -216,8 +216,9 @@ class GitTrees:
                         yield bytes(pending[:boundary])
                         del pending[:boundary + 1]
 
+        record_stream = records()
         try:
-            found = parse_entries(records(), self.limits.files)
+            found = parse_entries(record_stream, self.limits.files)
             left = deadline - self.clock()
             if left <= 0:
                 raise Unavailable("limit")
@@ -231,6 +232,7 @@ class GitTrees:
         except OSError:
             raise Unavailable("git_failed") from None
         finally:
+            record_stream.close()
             if process.poll() is None:
                 process.terminate()
                 try:
@@ -238,6 +240,7 @@ class GitTrees:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+            process.stdout.close()
 
     def blobs(self, oids: list[str], deadline: float) -> dict[str, bytes]:
         if not oids:

@@ -198,7 +198,8 @@ class History(unittest.TestCase):
                 (self.released, self.released, "../x", "plan_commit_unknown"),
                 ("f" * 40, self.released, "board-filters", "missing_object"),
                 (git(self.repo, "rev-parse", "HEAD^{tree}"), self.released, "board-filters", "missing_object"),
-                (self.released, self.released.replace(self.released[0], "0"), "board-filters", "missing_object")):
+                (self.released, ("0" if self.released[0] != "0" else "1") + self.released[1:],
+                 "board-filters", "missing_object")):
             with self.subTest(reason=reason, released=released):
                 doc = comparer.compare(change, released, current)
                 self.assertEqual((doc["status"], doc["reason"]), ("unavailable", reason))

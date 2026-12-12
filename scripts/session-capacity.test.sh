@@ -228,7 +228,7 @@ pid_b=$!
 wait "$pid_a"; rc_a=$?
 wait "$pid_b"; rc_b=$?
 set -e
-[[ "$rc_a:$rc_b" == 0:1 || "$rc_a:$rc_b" == 1:0 ]] && cat "$work/race-a.log" "$work/race-b.log" | grep -qF "session limit:" \
+[[ "$rc_a:$rc_b" == 0:1 || "$rc_a:$rc_b" == 1:0 ]] && grep -qF "session limit:" "$work/race-a.log" "$work/race-b.log" \
   && ok "two racing launches admit exactly one; the other gets the limit reason" \
   || { cat "$work/race-a.log" "$work/race-b.log" >"$out"; bad "race ($rc_a:$rc_b)"; }
 
