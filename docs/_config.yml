@@ -185,6 +185,12 @@ defaults:
       nav_order: 3
       description: Set up and run Nogging with the Pi coding agent - launch Pi sessions, configure models, and work through planned changes.
   - scope:
+      path: "pi-primary.md"
+    values:
+      parent: Guides
+      nav_order: 3.5
+      description: Prefer Pi for Lead and specialist work with a reversible routing preset.
+  - scope:
       path: "using-with-antigravity.md"
     values:
       parent: Guides

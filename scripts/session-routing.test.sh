@@ -185,13 +185,49 @@ new_root
 "$nogg" route preset pi-first >"$out" 2>&1 && ok "preset: preview succeeds" || bad "preset: preview succeeds"
 for role in lead specialist; do
   for tier in routine standard complex; do
-    said "preset: decision $role/$tier" "$role/$tier: codex"
+    said "preset: conditional $role/$tier" "$role/$tier: conditional"
   done
 done
+said "preset: known missing Pi" "#1 pi: model="
+said "preset: missing CLI skip" "known skip: binary-missing"
+said "preset: checks" "authority, backend, model and provider readiness, and usage admission"
+grep -q 'chosen:' "$out" && bad "preset: no chosen runtime" || ok "preset: no chosen runtime"
 said "preset: planning unrouted" "planning: unrouted"
 said "preset: orchestrator unrouted" "orchestrator: unrouted"
 [[ ! -e "$root/.nogging/agent-routing.json" ]] && ok "preset: preview does not write" || bad "preset: preview does not write"
-"$nogg" route preset pi-first --write >"$out" 2>&1 && ok "preset: install" || bad "preset: install"
+# Compare the exact read-only decision against the ordinary route over the same file.
+only_agents pi codex claude
+python3 - "$XDG_CACHE_HOME/nogging/usage/pi-zai.json" <<'PY'
+import datetime as dt, json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True)
+now = dt.datetime.now(dt.timezone.utc)
+window = {'used_percent': 100, 'resets_at': (now + dt.timedelta(hours=2)).isoformat()}
+p.write_text(json.dumps({'schema_version': 1, 'provider': 'zai', 'source': 'pi-extension',
+                         'observed_at': now.isoformat(), 'plan_level': 'pro',
+                         'windows': {'short': window, 'weekly': window}}))
+PY
+"$nogg" route preset pi-first --bead SPEC-route --tier standard >"$out" 2>&1 && ok "preset: exact preview" || bad "preset: exact preview"
+cp "$out" "$work/preset-preview"
+said "preset: Pi usage denied" "pi/tmux: usage-denied"
+[[ ! -e "$root/.nogging/agent-routing.json" ]] && ok "preset: exact preview does not write" || bad "preset: exact preview does not write"
+nothing_started "preset exact preview"
+cp "$repo_root/templates/agent-routing.pi-first.json" "$root/.nogging/agent-routing.json"
+"$nogg" route --role lead --bead SPEC-route --tier standard >"$work/route-preview" 2>&1
+python3 - "$work/preset-preview" "$work/route-preview" <<'PY' && ok "preset: exact decision matches route" || bad "preset: exact decision matches route"
+import sys
+preset, route = (open(p).read() for p in sys.argv[1:])
+lines = [line for line in route.splitlines() if line.startswith(('  chosen:', '  skipped:'))]
+assert any(line.startswith('  chosen:') for line in lines), route
+assert any('usage-denied' in line for line in lines), route
+for line in lines:
+    assert line in preset, line
+PY
+rm "$root/.nogging/agent-routing.json"
+only_agents codex claude
+"$nogg" route preset pi-first --write --bead SPEC-route --tier standard >"$out" 2>&1 && ok "preset: install" || bad "preset: install"
+said "preset: install includes exact preview" "lead/standard:"
+"$nogg" route preset remove >"$out" 2>&1 && [[ ! -e "$root/.nogging/agent-routing.json" ]] && ok "preset: unchanged preset removed" || bad "preset: unchanged preset removed"
+"$nogg" route preset pi-first --write >"$out" 2>&1 && ok "preset: reinstall" || bad "preset: reinstall"
 "$nogg" route check >"$out" 2>&1 && ok "preset: route check" || bad "preset: route check"
 launched "preset fallback" --full-access
 expect "preset fallback: Codex chosen" routing.chosen.agent '"codex"'

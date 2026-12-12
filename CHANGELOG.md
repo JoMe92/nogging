@@ -11,6 +11,7 @@ and GitHub Releases for that history.
 
 ### Added
 
+- A reversible Pi-first routing preset previews conditional or Bead-specific decisions and prefers Pi, then Codex and Claude, for Lead and specialist launches without changing the shipped default.
 - `doctor` checks Pi's prerequisites when `pi` is on `PATH`, as NOTEs that never change its exit
   status: a Pi older than 1.4.0, a Node that runs `pi` older than 22.19.0, a missing lifecycle,
   context or specialists extension, a project with no Pi trust decision (naming `/trust` and

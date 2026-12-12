@@ -6,11 +6,19 @@ selectable without Pi. Setting up Pi itself, its guard and its authority levels 
 
 ## Preferring Pi for a role
 
-`session launch` without `--agent` walks the routing file in order and starts the first runtime
-that is installed and admitted. Listing `pi` first for the `lead` or `specialist` role makes Pi
-the preferred runtime for that role. The routing file is `.nogging/agent-routing.json` unless the
-`agent_routing_file` key of `.nogging/config.json` names another.
-Removing `pi` from the front of the list is the way back. The shipped default agent stays Claude Code.
+Install Pi and configure its provider credentials as described in [Using Nogging with Pi](using-with-pi.md#prerequisites). Claude Code and Codex remain fully supported; install and configure whichever fallback runtimes you want to use.
+
+```sh
+./scripts/nogg route preset pi-first
+./scripts/nogg route preset pi-first --bead <id> --tier standard
+./scripts/nogg route preset pi-first --write
+```
+
+The first command prints the preset and a **conditional** preview for every Lead and specialist tier: entry order, table and override model/provider, and missing CLIs. It does not choose a runtime: authority, backend, model and provider readiness, and usage admission still need checking. With a real `--bead`, the preview uses the same read-only checks as `nogg route`; `--tier` narrows it. Neither preview reserves usage or writes a routing file.
+
+The last command installs the preset only if no routing file exists, validates it and refuses an existing file with a diff. The host-local path is `.nogging/agent-routing.json` unless `agent_routing_file` in `.nogging/config.json` names another. `session launch` without `--agent` tries Pi, Codex, then Claude for Lead and specialist roles, skipping an absent Pi with a recorded reason. Planning and the orchestrator are not routed by this preset; the shipped default agent remains Claude Code. The preset does not select a Pi provider; the model table and provider order do.
+
+To return in one step, run `./scripts/nogg route preset remove`. It removes only the unchanged preset, keeping and naming an edited file; alternatively edit the routing file by hand. `init` and `update` do not enable the preset or modify personal `~/.pi`, `~/.codex` or `~/.claude` configuration.
 
 ## What differs per runtime
 

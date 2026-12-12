@@ -51,6 +51,8 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
   [Agent capabilities by runtime](agent-capabilities.md) compares Pi with the
   other runtimes.
 
+To prefer Pi for Lead and specialist launches without changing the shipped default agent, see the [reversible Pi-first preset](pi-primary.md). It can preview the route before writing it and be removed with one command.
+
 ## What the installer places under `.pi/`
 
 `npx github:JoMe92/nogging#<tag> init` (or `update`) ships three directories,
