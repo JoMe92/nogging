@@ -34,4 +34,19 @@ API provider was used. No session was kicked off or asked to do work.
 | Off-list launch | pass | Pinned Codex, absent from the Claude/Pi list, previewed `off-list` and launched `sf-lead-rtg-3fc-20261212t121502-55e8` reporting `routing=lead off-list codex/tmux`. |
 | Session list visibility | pass | The list showed `route=#1` for the first probe and `route=#2 skipped=#1:operator-skip` and `route=#2 skipped=#1:usage-denied` for the corresponding probes. |
 
+## Boundaries and teardown
+
+The first attempt was blocked before launch: a fenced caller could not start a
+persistent tmux server. An operator supplied the private server before the live
+run. An earlier routed attempt with `--model` was refused because routed model
+names are agent-specific; the live routed launches instead used the scratch
+standard-tier provider override. Neither user trust settings nor logins were
+changed. The Codex probe was launched but not kicked off; its ability to work
+in the scratch workspace, including any operator trust prompt, was not tested.
+
+All four named probe sessions were stopped with `nogg session stop`; the final
+`session list` showed all four stopped. The private server, including its hold
+session, was then stopped with `tmux -L nogg-rtg008-scratch-20261212
+kill-server`. Scratch records and logs remain in the consumer for inspection.
+
 Signed-off-by:
