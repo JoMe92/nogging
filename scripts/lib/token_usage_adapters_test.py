@@ -495,12 +495,22 @@ class PiUsageSourceTests(unittest.TestCase):
     def test_a_pi_record_names_its_recorded_file(self):
         record = {'agent': 'pi', 'pi_session_id': PI_SESSION, 'pi_session_file': str(PI_FIXTURE)}
         self.assertEqual(nogg.usage_source_key(record), ('pi', PI_SESSION))
-        self.assertEqual(nogg.usage_source(record), {'runtime': 'pi', 'id': PI_SESSION, 'path': str(PI_FIXTURE)})
+        self.assertEqual(nogg.usage_source(record), {'runtime': 'pi', 'id': PI_SESSION, 'path': str(PI_FIXTURE),
+                                                     'follows': []})
+
+    def test_a_pi_record_reads_the_clones_it_followed(self):
+        """SPEC-p2qe: a fork or clone kept in the record is read beside its file."""
+        clone = '2d9a8b6c-4e3f-4a0b-9c5d-7e8f9a0b1c2d'
+        clone_file = str(PI_FIXTURE.parent / f'2026-12-12T10-20-00-000Z_{clone}.jsonl')
+        record = {'agent': 'pi', 'pi_session_id': PI_SESSION, 'pi_session_file': str(PI_FIXTURE),
+                  'pi_followed_sessions': [{'id': clone, 'file': clone_file}, {'id': 7}]}
+        self.assertEqual(nogg.usage_source(record)['follows'], [{'id': clone, 'path': clone_file}])
+        self.assertEqual(nogg.usage_source_ids(record), {PI_SESSION, clone})
 
     def test_a_pi_record_without_an_id_is_an_unsupported_source(self):
         record = {'agent': 'pi', 'working_dir': '/work/repo'}
         self.assertIsNone(nogg.usage_source_key(record))
-        self.assertEqual(nogg.usage_source(record), {'runtime': 'pi', 'id': None, 'path': None})
+        self.assertEqual(nogg.usage_source(record), {'runtime': 'pi', 'id': None, 'path': None, 'follows': []})
 
     def test_pi_tier_attribution_follows_the_table(self):
         table = {'tier': 'standard', 'model': 'glm-5.3', 'model_tier_source': 'table', 'effort': 'medium'}
