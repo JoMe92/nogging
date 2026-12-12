@@ -653,3 +653,24 @@ test('a deletion preview names the project records it keeps', async () => {
   const lines = previewLines({ turns: 2, attachments: 3, provider_session: 'pi', forks_kept: [], formal_records_kept: [{ kind: 'bead', id: 'SPEC-ab12', revision: 'open' }, { kind: 'source', id: 'a.md:1-2', revision: 'abc' }] });
   assert.equal(lines.stays, 'Keeps the 2 project records it refers to (SPEC-ab12, a.md:1-2) and tickets, plans and audit records made from it.');
 });
+
+test('a turn that never reached the model gives its attachments back; a crash leftover is cleaned', async () => {
+  const { turnLedger } = await import('../server/planner/conversation-route.js');
+  const { context, chats, chat, dir } = setup();
+  upload(context, chat, 'a.md', Buffer.from('alpha'));
+  const fields = { request: 'request-gone-1', message: 'Hi', ...MODEL };
+  const ledger = turnLedger(chats, OWNER, chat, { maxBytes: 15 * 1024, attach: (r) => context.take(OWNER, chat, r), unattach: (r) => context.untake(OWNER, chat, r) });
+  assert.match(ledger.begin(fields).message, /name="a.md"/);
+  assert.equal(context.list(OWNER, chat).attachments[0].state, 'sent');
+  ledger.event({ event: 'done', status: 'refused', code: 'unavailable' }); // refused before Pi started
+  assert.equal(context.list(OWNER, chat).attachments[0].state, 'ready');
+  const next = turnLedger(chats, OWNER, chat, { maxBytes: 15 * 1024, attach: (r) => context.take(OWNER, chat, r), unattach: (r) => context.untake(OWNER, chat, r) });
+  assert.match(next.begin({ ...fields, request: 'request-kept-2' }).message, /name="a.md"/);
+  next.event({ event: 'started', model: MODEL.model, thinking: 'medium' });
+  next.event({ event: 'done', status: 'failed', code: 'provider' }); // the model saw it: it stays sent
+  assert.equal(context.list(OWNER, chat).attachments[0].state, 'sent');
+  mkdirSync(join(dir, 'attachments', 'c'.repeat(32)), { mode: 0o700 });
+  writeFileSync(join(dir, 'attachments', 'c'.repeat(32), 'data.bin.123.tmp'), 'x', { mode: 0o600 });
+  assert.equal(context.list(OWNER, chat).attachments.length, 1);
+  assert.ok(!existsSync(join(dir, 'attachments', 'c'.repeat(32))));
+});

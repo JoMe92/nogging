@@ -225,8 +225,10 @@ export function withContext(message, replay, maxBytes) {
  * last event (the next read then reconciles it), `failed(code)` a start that failed after begin.
  * Recording never breaks the stream: a write that fails leaves the turn to the reconciliation.
  */
-export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recordEveryMs = RECORD_EVERY_MS, attach = null } = {}) {
+export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recordEveryMs = RECORD_EVERY_MS, attach = null, unattach = null } = {}) {
   let request = null;
+  let reached = false; // whether the model started on this turn
+  const giveBack = () => { if (!reached && unattach) try { unattach(request); } catch { /* left as sent */ } };
   let reply = { text: '', tools: [], usage: null, model: null };
   let last = 0;
   let done = false;
@@ -254,6 +256,7 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
       if (!request || done) return;
       switch (event.event) {
         case 'started':
+          reached = true;
           reply.model = Object.fromEntries(['model', 'thinking'].filter((k) => typeof event[k] === 'string').map((k) => [k, event[k]]));
           return write('running');
         case 'delta':
@@ -273,6 +276,7 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
           done = true;
           const status = ['completed', 'cancelled', 'failed', 'refused'].includes(event.status) ? event.status : 'failed';
           if (typeof event.text === 'string') reply.text = event.text;
+          if (status === 'failed' || status === 'refused' || status === 'cancelled') giveBack();
           return write(status, { code: event.code ?? undefined });
         }
         default:
@@ -288,6 +292,7 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
     failed(code) {
       if (!request || done) return;
       done = true;
+      giveBack();
       write('failed', { code });
     },
   };
