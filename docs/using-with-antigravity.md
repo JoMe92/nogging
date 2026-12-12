@@ -133,7 +133,7 @@ scripts/nogg session launch --agent agy --role specialist:<type> \
 Specialists never claim, re-status, close or commit; they never write OpenSpec.
 They return a structured result and discoveries to the Main Worker, who owns
 validation, evidence, closure and commits. Do isolated small slices inline
-when a separate session is unnecessary. The orchestrator remains Claude-only.
+when a separate session is unnecessary. The orchestrator runs on Claude or on Codex, never on Antigravity.
 
 ## Validation limits
 

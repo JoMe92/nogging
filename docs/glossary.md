@@ -10,7 +10,7 @@ command and want the short answer first. Terms are in the order you meet them.
 - **Planning Agent**: the agent that writes and validates an OpenSpec change in a planning session and is the only one allowed to edit `openspec/`; see [Operating model](operating-model.md).
 - **Lead Agent** and **Main Worker**: the agent that claims a Bead, implements it in its own worktree and closes it; the two names mean the same role; see [Operating model](operating-model.md#delegation-model-and-the-lead-agent-knowledge-path).
 - **specialist**: a narrow subagent (architect, UI/UX designer, backend or frontend engineer, code reviewer, test runner) that a Lead Agent delegates one isolated slice to; see [Operating model](operating-model.md#delegation-model-and-the-lead-agent-knowledge-path).
-- **Orchestration Agent**: the always-on, Claude-only session that drives Planning and Lead sessions through `nogg` and never signs acceptance; see [Operating model](operating-model.md#orchestration).
+- **Orchestration Agent**: the always-on session, on Claude or on Codex, that drives Planning and Lead sessions through `nogg` and never signs acceptance; see [Operating model](operating-model.md#orchestration).
 
 ## Work
 

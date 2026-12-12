@@ -1223,11 +1223,15 @@ supervisor is installed.
 
 ### orchestrator status
 
-Show the unit's state, whether user lingering is on, the lock holder and the
-live session.
+Show the unit's state, whether user lingering is on, the lock holder, the selection and its
+exact-trust preflight, and the live session: its authority label and retained-floor status, the
+conversation and Happier IDs, readiness, the exit reason, whether exact resume is verified for the
+selection, and where its usage is attributed (or `unknown`). `--json` prints the same as one
+versioned document (`schemas/orchestrator-status/v1/status.schema.json`, `schema_version` 1).
+`session list`, `doctor` and `recover` print the same line. Read-only.
 
 ```bash
-./scripts/nogg orchestrator status
+./scripts/nogg orchestrator status [--json]
 ```
 
 **Used by.** The operator.

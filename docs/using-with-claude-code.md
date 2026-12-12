@@ -182,7 +182,8 @@ claude --tier standard` to see the effective values. The
 
 ## The Orchestration Agent and Remote Control
 
-The Orchestration Agent is **Claude Code only** in this version. It is a
+The Orchestration Agent runs on Claude Code by default (Codex is the other
+selectable runtime, see [using with Codex](using-with-codex.md)). It is a
 separate always-on session, `nogg-orchestrator-<slug>`, kept alive by a systemd
 user service and launched with `--remote-control`, so it appears in the Claude
 app on your phone as a session you can read and type into, with no SSH.

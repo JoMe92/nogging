@@ -665,8 +665,8 @@ must be run from an external shell. The Orchestration
 Agent is pinned to tmux and always runs on tmux, even if `herdr` is configured as
 the repository's default session backend. It runs under the
 `orchestrator` profile with the command floor and the `openspec/` boundary
-lifted — `session list` and `doctor` show it as `FULL-ACCESS`. It is Claude-only
-and reachable from a phone through Remote Control. See
+lifted — `session list` and `doctor` show it as `FULL-ACCESS`. It runs on Claude or on Codex
+(`orchestrator start --agent claude|codex`); the Claude one is reachable from a phone through Remote Control. See
 `docs/operating-model.md` *Orchestration* for the persona and its
 orchestrate-only-by-default scope.
 
@@ -687,7 +687,7 @@ This table covers the session and orchestrator commands. The [full command refer
 | `session cleanup [<name>] [--reap]` | retire terminal records, archives all rotated logs; refuses a live one; stops shared tmux server only when completely empty |
 | `session herdr-server start` | idempotently verify or start dedicated host-namespace herdr server; host-only |
 | `orchestrator run [--force]` | the always-on supervisor the systemd unit runs; `--force` reclaims a stale lock |
-| `orchestrator status` | unit enabled/active state, linger on/off, the lock holder, the live session with its authority label (`FULL-ACCESS` or `HOST-ACCESS (command floor retained)`) and model |
+| `orchestrator status [--json]` | unit enabled/active state, linger on/off, the lock holder, the selection and its exact-trust preflight, the live session with its authority label (`FULL-ACCESS` or `HOST-ACCESS (command floor retained)`) and retained-floor status, its conversation and Happier IDs, readiness, whether exact resume is verified, usage attribution, and model; `--json` prints the versioned document of `schemas/orchestrator-status/v1` |
 | `orchestrator stop` \| `orchestrator restart [--supervisor-only]` | stop-and-disable the unit (idempotent), or restart it (terminating the live session to relaunch Claude with updated prompt/settings while resuming transcript; `--supervisor-only` retains the live session) |
 
 Config keys (`.nogging/config.json`): `session_agent` (`claude` |  `codex`,

@@ -11063,6 +11063,11 @@ def session_list():
               f"{record_backend_name(rec):<8}  "
               f"{_agent_status_display(rec, live):<12}  "
               f"{rec.get('working_dir','')}")
+        if rec.get("role") == "orchestrator":
+            try:
+                print(f"  orchestrator: {orchestrator_record_summary(rec)}")
+            except Exception as exc:       # a listing never fails on one record's diagnostics
+                print(f"  orchestrator: diagnostics unavailable ({exc})")
         for grant in rec.get("agent_state_grants", []):
             print(f"  agent-state:{grant['agent']} {grant['path']} source={grant['source']}")
         for root in rec.get("writable_roots") or []:
@@ -15182,10 +15187,10 @@ def _happier_signed_in():
         return key.is_file() and key.stat().st_size > 0
     except OSError:
         return False
-def orchestrator_preflight(selection):
-    """Refuse `selection` before any lock, selection change or spawn when a runtime,
-    authentication, remote-control or trust prerequisite is unmet. Read-only: nothing
-    here runs a runtime, logs in or writes configuration."""
+def orchestrator_preflight_report(selection):
+    """`(facts, problems)` of `selection`'s prerequisites: what `orchestrator start` checks
+    and `orchestrator status` shows. Read-only: nothing here runs a runtime, logs in or
+    writes configuration."""
     module = orchestrator_selection_module()
     repo = str(ORCHESTRATOR_HOME.resolve())
     facts = module.Facts(
@@ -15193,7 +15198,11 @@ def orchestrator_preflight(selection):
         trust=orchestrator_trust(selection, repo),
         codex_auth=selection.agent == "codex" and (codex_home() / "auth.json").is_file(),
         happier_auth=selection.control == "happier" and _happier_signed_in())
-    problems = module.prerequisite_problems(selection, facts)
+    return facts, module.prerequisite_problems(selection, facts)
+def orchestrator_preflight(selection):
+    """Refuse `selection` before any lock, selection change or spawn when a runtime,
+    authentication, remote-control or trust prerequisite is unmet."""
+    facts, problems = orchestrator_preflight_report(selection)
     if problems:
         raise RuntimeError(f"refusing the {selection} orchestrator; nothing was changed:\n"
                            + "\n".join(f"  - {problem}" for problem in problems))
@@ -15904,52 +15913,105 @@ def _orchestrator_checkpoint_from(selection, rec_path):
         print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
         return False
     return bool(checkpoint and checkpoint.get("established"))
-def orchestrator_status():
-    unit = orchestrator_unit()
-    enabled = _systemctl("is-enabled", unit).stdout.strip() or "not-installed"
-    active = _systemctl("is-active", unit).stdout.strip() or "unknown"
-    print(f"orchestrator unit: {unit}")
-    print(f"  enabled: {enabled}")
-    print(f"  active:  {active}")
-    print(f"  linger:  {'on' if _linger_on() else 'off'}")
-    print(f"  tmux server: {tmux_server_namespace()['class']}")
-    module = orchestrator_selection_module()
+def orchestrator_status_module():
+    orchestrator_selection_module()    # puts scripts/lib on sys.path
+    import orchestrator_status
+    return orchestrator_status
+def orchestrator_usage_block(rec, agent):
+    """Which exact runtime conversation a record's tokens belong to, or unknown. Read
+    through the record's own recorded ID only: nothing here borrows a conversation from
+    another session of the directory, and no figure is invented."""
+    key = usage_source_key(rec) if isinstance(rec, dict) else None
+    return orchestrator_status_module().usage_block(agent, key[1] if key else None)
+def orchestrator_status_document(live_detail=True):
+    """The versioned status document of the orchestrator: the selection (the saved one,
+    Claude/native without one, or Claude/native with the state named unusable), its
+    exact-trust preflight, the lock, and the live record's authority, IDs and readiness.
+    Read-only; with `live_detail` False the live Happier remote is not asked."""
+    module, status = orchestrator_selection_module(), orchestrator_status_module()
     state, problem = module.read_state(orchestrator_state_path())
     saved = module.saved_selection(state)
-    print(f"  selection: {saved}" if saved else
-          f"  selection: unusable state ({orchestrator_state_path()} {problem})" if problem else
-          f"  selection: {module.LEGACY} (none saved)")
-    path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
-    if not path.exists():
-        print("  lock:    free")
-    else:
-        cl = classify_orchestrator_lock(path=path)
-        info = cl.info
-        if cl.stale:
-            print(f"  lock:    stale (held by {info.get('host', '?')} pid {info.get('pid', '?')})")
-        else:
-            print(f"  lock:    held by {info.get('host', '?')} pid {info.get('pid', '?')} "
-                  f"(created {info.get('created_at', '?')})")
-    shown = saved or module.LEGACY
-    if not orchestrator_recovery_module().exact_resume_verified(shown):
-        print(f"  exact resume: not verified for {shown} (TASK-DRO-009): an established conversation "
-              f"is not resumed after a crash, restart, reboot or switch back")
-    unreconciled = orchestrator_unreconciled_stop()
-    if unreconciled:
-        print(f"  stop:    unverified; {unreconciled}")
+    source = "saved" if saved else "unusable" if problem else "default"
+    selection = saved or module.LEGACY
+    recovery = orchestrator_recovery_module()
+    session = None
     live = orchestrator_live_session()
-    if not live:
-        print("  session: no live orchestrator session"); return
-    _, rec = live
-    label = orchestrator_authority_module().record_label(rec) or _profile_display(rec)
-    print(f"  session: {rec.get('name')} {_agent_display(rec)} {label} "
-          f"{reconciled_state(rec, tmux_sessions())} (started {rec.get('started_at')})")
-    print(f"  model:   {_model_display(rec)}")
-    if rec.get("control") == "happier":
-        for line in happier_status_lines(rec):
-            print(line)
-    lp = Path(rec.get("log_path") or "")
-    if lp.exists():
+    if live:
+        rec = live[1]
+        wrapped = rec.get("control") == "happier"
+        if wrapped and live_detail:
+            rec = happier_attribute(rec)
+        if not saved:                  # a live legacy record is read as what it verifiably is
+            selection = recovery.record_selection(rec, orchestrator_claude_verified(rec)) or selection
+        agent = rec.get("agent") or "claude"
+        states = tmux_sessions()
+        session = {"record": rec, "state": reconciled_state(rec, states),
+                   "model": _model_display(rec), "profile": _profile_display(rec),
+                   "conversation_id": (rec.get("codex_thread_id") if agent == "codex"
+                                       else rec.get("claude_session_id")),
+                   "remote_session_id": rec.get("happier_session_id"),
+                   "link": orchestrator_happier_module().safe_link(rec.get("happier_link")),
+                   "readiness": (happier_readiness(rec) if wrapped and live_detail else
+                                 {"process": reconciled_state(rec, states),
+                                  "ready": reconciled_state(rec, states) == "running"})}
+    facts, prerequisites = orchestrator_preflight_report(selection)
+    path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
+    cl = classify_orchestrator_lock(path=path) if path.exists() else None
+    lock = ({"state": "free", "host": None, "pid": None, "created_at": None} if cl is None else
+            {"state": "stale" if cl.stale else "held", "host": cl.info.get("host"),
+             "pid": cl.info.get("pid"), "created_at": cl.info.get("created_at")})
+    unit = orchestrator_unit()
+    service = {"unit": unit, "enabled": _systemctl("is-enabled", unit).stdout.strip() or "not-installed",
+               "active": _systemctl("is-active", unit).stdout.strip() or "unknown", "linger": _linger_on()}
+    checkpoint = recovery.checkpoint_of(state, selection) if state else None
+    shown = session["record"] if session else None
+    return status.build(
+        selection=selection, source=source, problem=problem, service=service, lock=lock,
+        trust=facts.trust, prerequisites=prerequisites,
+        exact_resume=recovery.exact_resume_verified(selection), checkpoint=checkpoint,
+        stop_unreconciled=orchestrator_unreconciled_stop(), session=session,
+        usage=orchestrator_usage_block(shown, shown.get("agent") or "claude") if shown
+        else status.usage_block(selection.agent, None))
+def orchestrator_record_summary(rec):
+    """The one diagnostic line under an orchestrator record in `session list` and `recover`:
+    the selection the record describes, its trust preflight, authority, retained floor,
+    IDs, readiness and exit reason, and whether exact resume is verified for it. Built
+    from the record alone: a wrapped session's remote is not asked here."""
+    module, recovery, status = (orchestrator_selection_module(), orchestrator_recovery_module(),
+                                orchestrator_status_module())
+    selection = recovery.record_selection(rec, orchestrator_claude_verified(rec))
+    if selection is None:
+        return ("selection unknown (a record without an agent and without verified Claude identity is "
+                "not read as Claude/native); usage unknown")
+    state_text = reconciled_state(rec, tmux_sessions())
+    readiness = {"process": state_text,
+                 "ready": state_text == "running" if rec.get("control") != "happier" else None}
+    agent = rec.get("agent") or "claude"
+    session = {"record": rec, "state": state_text, "model": None, "profile": None,
+               "conversation_id": rec.get("codex_thread_id") if agent == "codex" else rec.get("claude_session_id"),
+               "remote_session_id": rec.get("happier_session_id"), "link": None, "readiness": readiness}
+    doc = status.build(
+        selection=selection, source="saved", problem=None, service={}, lock={},
+        trust=orchestrator_trust(selection, str(ORCHESTRATOR_HOME.resolve())), prerequisites=[],
+        exact_resume=recovery.exact_resume_verified(selection), checkpoint=None,
+        stop_unreconciled=None, session=session, usage=orchestrator_usage_block(rec, agent))
+    return status.summary(doc)
+def orchestrator_status(as_json=False):
+    doc = orchestrator_status_document()
+    if as_json:
+        print(json.dumps(doc, indent=2, sort_keys=True))
+        return
+    status = orchestrator_status_module()
+    print(f"orchestrator unit: {doc['service']['unit']}")
+    print(f"  enabled: {doc['service']['enabled']}")
+    print(f"  active:  {doc['service']['active']}")
+    print(f"  linger:  {'on' if doc['service']['linger'] else 'off'}")
+    print(f"  tmux server: {tmux_server_namespace()['class']}")
+    for line in status.lines(doc) + status.session_lines(doc):
+        print(line)
+    live = orchestrator_live_session()
+    lp = Path(live[1].get("log_path") or "") if live else None
+    if lp and lp.exists():
         print("  last log lines:")
         for ln in lp.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]:
             print(f"    {ln}")
@@ -16056,7 +16118,7 @@ def orchestrator_restart(supervisor_only=False):
 def orchestrator_cmd(args):
     if args.orchestrator_command == "run": orchestrator_run(args.force)
     elif args.orchestrator_command == "start": orchestrator_start(args.agent, args.control)
-    elif args.orchestrator_command == "status": orchestrator_status()
+    elif args.orchestrator_command == "status": orchestrator_status(args.json)
     elif args.orchestrator_command == "stop": orchestrator_stop()
     elif args.orchestrator_command == "restart": orchestrator_restart(supervisor_only=args.supervisor_only)
 def recover_base_branch():
@@ -16385,6 +16447,16 @@ def recover_scan():
         if srec.get("reason"):
             ls_lines.append(f"last tick skipped: {srec['reason']} ({humanize_age(srec.get('at'))})")
     section("Last sync", ls_lines)
+
+    # --- Orchestrator: the runtime, trust, authority and resume evidence ----
+    orch_lines = []
+    try:
+        if orchestrator_state_path().exists() or orchestrator_live_session():
+            orch_lines.append(orchestrator_status_module().summary(
+                orchestrator_status_document(live_detail=False)))
+    except Exception as exc:
+        orch_lines.append(f"orchestrator diagnostics could not run: {exc}")
+    section("Orchestrator", orch_lines)
 
     return sections, attention
 def launch_scope():
@@ -17197,6 +17269,11 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
                              f"`loginctl enable-linger {getpass.getuser()}`")
     else:
         notes.append("systemctl not available; orchestrator service state not checked")
+    try:
+        notes.append("orchestrator: " + orchestrator_status_module().summary(
+            orchestrator_status_document(live_detail=False)))
+    except Exception as exc:
+        notes.append(f"orchestrator diagnostics could not run: {exc}")
     # Cloud session visibility: informational only, like every other
     # environment-presence check above — never a FAIL, never changes the exit
     # code, and silent outside a cloud session (CLAUDE_CODE_REMOTE unset).
@@ -18460,7 +18537,8 @@ def main():
                         help="the orchestrator runtime (default: the saved one, else claude)")
     ostart.add_argument("--control", choices=("native", "happier"),
                         help="native, or happier for Codex (default: the agent's own default)")
-    orcsub.add_parser("status")
+    orcsub.add_parser("status").add_argument("--json", action="store_true",
+        help="print the versioned status document (schemas/orchestrator-status/v1)")
     orcsub.add_parser("stop")
     ores = orcsub.add_parser("restart")
     ores.add_argument("--supervisor-only", action="store_true",

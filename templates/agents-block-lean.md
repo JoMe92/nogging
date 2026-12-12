@@ -70,7 +70,8 @@ never makes `openspec/` writable for an execution role. The lock toggles a
 
 - **Product Owner** — the human: decides intent, approves plans and signs
   acceptance reports.
-- **Orchestration Agent** — always-on and orchestrate-only by default: drives
+- **Orchestration Agent** — always-on (Claude or Codex, per the operator's selection) and
+  orchestrate-only by default: drives
   Planning and Lead sessions through `scripts/nogg`, writes no `openspec/`
   file and no code outside an explicit `/orchestrate takeover`.
 - **Planning Agent** — writes `openspec/` and materializes Beads, only in its

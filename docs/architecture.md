@@ -289,6 +289,18 @@ independently; it still obeys every specialist boundary rule.
 
 ### The Orchestration Agent and the command floor
 
+The orchestrator is one role on two runtimes. The operator's selection (`agent` and `control`) is
+saved in `.nogging/state/orchestrator.json` together with one exact-conversation checkpoint per
+supported pair (`claude/native`, `codex/native`, `codex/happier`); `scripts/lib/orchestrator_selection.py`
+decides selection and exact trust, `orchestrator_authority.py` the per-runtime authority and its
+label, `orchestrator_recovery.py` resume and adoption, and `orchestrator_happier.py` the Happier
+adapter. `scripts/lib/orchestrator_status.py` is the diagnostic side, a pure function from the
+observed facts to one versioned document (`schemas/orchestrator-status/v1`) rendered as the text of
+`orchestrator status`, its `--json`, and the one line `session list`, `doctor` and `recover` print,
+so every surface reports the same selection, trust preflight, authority, retained floor, IDs,
+readiness and exact-resume state. `scripts/nogg` only observes (configuration, the record, the
+process) and passes the facts in. Package update and removal leave the state file untouched.
+
 The **Orchestration Agent** is a third supervised session persona, above
 Planning and the Lead Agent (see `docs/operating-model.md`). Mechanically it is
 an ordinary supervised session — a durable record, an append-only log, listed by

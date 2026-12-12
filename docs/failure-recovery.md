@@ -443,6 +443,28 @@ If the dedicated herdr server stops, crashes, or is killed:
      the failed check. Stop the unowned server manually with `herdr --session <ns> server stop`;
      Nogging never stops or kills an unowned herdr server itself.
 
+## Orchestrator runtime recovery
+
+`./scripts/nogg orchestrator status` (and `--json`), `session list`, `doctor` and `recover` print
+the same line for the orchestrator: selection (`claude/native`, `codex/native` or `codex/happier`),
+the exact-trust preflight, the authority and its retained floor, the conversation and Happier IDs,
+readiness and **whether exact resume is verified**. Read it before acting.
+
+| It says | Meaning and action |
+| --- | --- |
+| `exact resume verified` | Claude/native and Codex/native: after a crash, restart, reboot or switch back the service resumes the **exact** conversation named by that selection's checkpoint. It never picks the newest conversation of the directory. |
+| `exact resume not verified for codex/happier` | An established Codex/happier conversation **cannot yet be resumed**. The service refuses to start over it instead of guessing. Run `scripts/nogg orchestrator stop` (it verifies the owned process and remote session are gone), then either `orchestrator start --agent claude` or `--agent codex --control native` to continue on a verified runtime, or start Codex/happier afresh on purpose. The old conversation stays in Codex's own store and in Happier; nothing deletes it. |
+| `trust missing` / `untrusted` / `ancestor-only` / `unknown` | The preflight would refuse. Prepare exact trust yourself (`using-with-codex.md` *Trust setup*); Nogging never does. |
+| `floor unverified` | A Codex host-access record whose launch did not verify the execpolicy rules. Stop it, fix `.codex/rules/` or trust, and start again. |
+| `stop: unverified` | The last stop could not confirm the process or the remote session is gone. A start refuses; run `orchestrator stop` again once Happier answers. |
+| `selection unknown` in `session list` | A record without an agent field and without verified Claude identity is not read as Claude. Keep it as evidence; start a selection explicitly. |
+| `usage unknown` | No attributable usage source: not zero, and not another session's totals. |
+
+**Rollback.** To return to an older Nogging version, run `orchestrator stop`, verify with `status`
+that nothing is live, copy `.nogging/state/orchestrator.json` aside as a backup, select Claude/native
+with `orchestrator start --agent claude`, and only then run the older package's `update`. Never edit
+the state file while a supervisor is live.
+
 ## Orchestrator lock states and holder liveness
 
 The Orchestration Agent is protected by `.nogging/locks/orchestrator.lock`, which records

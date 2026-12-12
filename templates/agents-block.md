@@ -102,13 +102,17 @@ session's planning lock.
 A fourth persona above Planning and the Main Worker (**Product Owner →
 Orchestration Agent → {Planning, Lead} → Specialists**), run always-on as the
 single supervised `nogg-orchestrator-<slug>` session by a systemd user service and
-reachable from a phone via Remote Control. **Claude Code only** in this version.
+reachable from a phone via Remote Control when it runs on Claude Code. It runs on **Claude Code**
+or on **Codex** (natively or through Happier), as the operator selects with `scripts/nogg
+orchestrator start --agent {claude|codex}`; `orchestrator status`, `session list`, `doctor` and
+`recover` show the selection, trust preflight, authority and whether exact resume is verified.
 It is **orchestrate-only by default** — reads state and drives Planning and Lead
 sessions through `scripts/nogg`, writing no `openspec/` file and no code
-itself. The command floor and the `openspec/` boundary are lifted for it (the
-one documented exception, keyed to `--role orchestrator`); the discipline lives
-in `.nogging/launch-prompts/orchestrator.md`, and `session list` / `doctor`
-show it as `FULL-ACCESS`. It writes `openspec/` or code only under an explicit
+itself. For Claude the command floor and the `openspec/` boundary are lifted (the
+one documented exception, keyed to `--role orchestrator`; shown as `FULL-ACCESS`);
+Codex keeps every loaded execpolicy rule (`HOST-ACCESS (command floor retained)`) and reports a
+denied action to the operator. The discipline lives in
+`.nogging/launch-prompts/orchestrator.md`. It writes `openspec/` or code only under an explicit
 `/orchestrate takeover {plan|code}` instruction (one task, then back), and it
 never signs an acceptance report. See `docs/nogging/operating-model.md`.
 

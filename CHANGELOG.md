@@ -11,6 +11,15 @@ and GitHub Releases for that history.
 
 ### Added
 
+- Operators can see and install both orchestrator runtimes: `orchestrator status` (and its new
+  versioned `--json`, `schemas/orchestrator-status/v1`), `session list`, `doctor` and `recover` show
+  the selection, its exact-trust preflight, the authority and retained floor of the live record, the
+  conversation and Happier IDs, readiness and whether exact resume is verified for that selection
+  (not yet for an established Codex/happier conversation). Usage is source-attributed or reported
+  unknown, never zero. The package ships the Codex entry point `.codex/prompts/orchestrate.md` beside
+  the Codex profile and the shared persona; update and remove keep a saved selection, its checkpoints
+  and a stopped service and start nothing. `docs/using-with-codex.md` covers explicit trust setup,
+  a denied action escalated to the operator, and recovery.
 - A reversible Pi-first routing preset previews conditional or Bead-specific decisions and prefers Pi, then Codex and Claude, for Lead and specialist launches without changing the shipped default.
 - `doctor` checks Pi's prerequisites when `pi` is on `PATH`, as NOTEs that never change its exit
   status: a Pi older than 1.4.0, a Node that runs `pi` older than 22.19.0, a missing lifecycle,
