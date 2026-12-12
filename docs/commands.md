@@ -630,6 +630,15 @@ when a decision is needed.
 **Used by.** A Lead Agent before `bd ready` when resuming, and the operator
 after a crash or a tool switch.
 
+**Startup progress.** `recover`, `doctor` and `worktree implement` can wait on
+the tracker, Git or a fetch. At a terminal they print one status line on stderr
+before the first slow call, then name any phase that outlasts a second and
+repeat it with the elapsed time every ten seconds (a phase with a known timeout
+says so). stdout, exit codes and what the commands read or write do not change,
+and a piped run prints nothing extra. `NOGG_PROGRESS=1` forces the lines on,
+`NOGG_PROGRESS=0` or `NOGG_QUIET=1` turns them off. Run these commands as one
+blocking call and do not poll them.
+
 **Read more.** [Operating model](operating-model.md#resuming-an-interrupted-run)
 and [Failure recovery](failure-recovery.md).
 

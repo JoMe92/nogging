@@ -5,7 +5,7 @@ It intentionally contains no LLM call and makes no semantic product decision.
 """
 from __future__ import annotations
 
-import argparse, base64, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, subprocess, sys, tempfile, time, uuid
+import argparse, base64, contextlib, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, subprocess, sys, tempfile, time, uuid
 import urllib.parse, urllib.request
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
@@ -114,6 +114,34 @@ def run(*args, check=True, env=None, timeout=None, input=None):
     if check and result.returncode:
         raise ToolError(f"{' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
     return result
+# Startup progress (repair-operator-workflows decision 3, scripts/lib/startup_progress.py): the slow
+# human checks name their active phase on stderr before it blocks. Off for pipes and quiet runs.
+STARTUP_PROGRESS = None
+@contextlib.contextmanager
+def startup_progress(command):
+    global STARTUP_PROGRESS
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    import startup_progress as sp
+    previous = STARTUP_PROGRESS
+    if previous is None and sp.wanted(os.environ, sys.stderr):
+        STARTUP_PROGRESS = sp.StartupProgress(command)
+    try:
+        yield
+    finally:
+        if previous is None and STARTUP_PROGRESS is not None:
+            STARTUP_PROGRESS.close()
+            STARTUP_PROGRESS = None
+@contextlib.contextmanager
+def startup_phase(label, timeout=None):
+    """Name `label` as the active slow phase; a no-op outside a progress scope."""
+    if STARTUP_PROGRESS is None:
+        yield
+    else:
+        with STARTUP_PROGRESS.phase(label, timeout):
+            yield
 def read_only_message(path):
     """One explanation for a write that met a read-only file system: the path, the
     sandbox, and the next step. An `openspec/` path points to a discovery note."""
@@ -598,8 +626,9 @@ def implementation_worktree(bead_id, branch, location=None):
         raise RuntimeError("implementation branch must use a conventional <type>/<kebab-slug> form")
     if location and Path(location).expanduser().is_symlink():
         raise RuntimeError(f"implementation worktree path refused: {location} is a symlink; use a real directory")
-    fast_lane_branch_gate(bead_id, branch, claimed_bead(bead_id))
-    owner = bead_owners(strict=True).get(bead_id)
+    with startup_phase("checking the Bead claim and owner in the tracker"):
+        fast_lane_branch_gate(bead_id, branch, claimed_bead(bead_id))
+        owner = bead_owners(strict=True).get(bead_id)
     if owner:
         raise RuntimeError(f"implementation worktree refused: {bead_id} {owner[0]}")
     safe_id = re.sub(r"[^a-z0-9-]", "-", bead_id.lower())
@@ -616,7 +645,8 @@ def implementation_worktree(bead_id, branch, location=None):
             raise RuntimeError(f"implementation worktree path already exists: {location}")
         if branch_exists(branch):
             raise RuntimeError(f"implementation branch already exists: {branch}")
-        fetched = run("git", "fetch", "origin", "develop", check=False)
+        with startup_phase("fetching origin/develop"):
+            fetched = run("git", "fetch", "origin", "develop", check=False)
         if fetched.returncode:
             raise RuntimeError("could not update origin/develop before allocating an implementation worktree")
         base = resolve_ref("origin/develop")
@@ -625,7 +655,8 @@ def implementation_worktree(bead_id, branch, location=None):
         record = {"attempt": uuid.uuid4().hex, "bead_id": bead_id, "branch": branch, "created_at": now(),
                   "kind": "implementation", "path": str(location), "state": "allocating", "base_ref": base}
         write_worktree_record(record_path, record)
-        added = run("git", "worktree", "add", "-b", branch, str(location), base, check=False)
+        with startup_phase("adding the worktree"):
+            added = run("git", "worktree", "add", "-b", branch, str(location), base, check=False)
         if added.returncode:
             detail = added.stderr.strip() or added.stdout.strip() or f"exit {added.returncode}"
             # Undo only this attempt's own, unchanged reservation, and only when Git left nothing.
@@ -16823,6 +16854,7 @@ def recover_scan():
 
     # --- Locks ------------------------------------------------------------
     lock_lines = []
+    lock_phase = startup_phase("inspecting locks"); lock_phase.__enter__()
     for name, ttl in (("planning", CFG.get("planning_lock_ttl_seconds", 7200)),
                       ("sync", CFG.get("sync_lock_ttl_seconds", 120)),
                       ("orchestrator", orchestrator_lock_ttl())):
@@ -16867,11 +16899,14 @@ def recover_scan():
     local_lock_note = orchestrator_local_lock_note()
     if local_lock_note:
         section("Notes", [f"NOTE {local_lock_note}"])
+    lock_phase.__exit__(None, None, None)
 
-    issues = beads()
+    with startup_phase("reading Beads from the tracker"):
+        issues = beads()
     by_id = {str(issue_id(i)): i for i in issues}
 
     # --- LIMBO: committed but not closed --------------------------------
+    limbo_phase = startup_phase("scanning Git history and Bead owners"); limbo_phase.__enter__()
     base_name = recover_base_branch()
     base_ref = resolve_ref(base_name)
     rng = f"{base_ref}..HEAD" if base_ref else None
@@ -16892,6 +16927,7 @@ def recover_scan():
             if not quiet:
                 attention.append(f"LIMBO {token}")
     section("Committed but not closed", limbo_lines)
+    limbo_phase.__exit__(None, None, None)
 
     # --- in_progress Beads --------------------------------------------
     head_tokens = branch_commit_tokens()
@@ -16968,7 +17004,8 @@ def recover_scan():
     # --- Orphan Beads ------------------------------------------------
     orphan_lines = []
     try:
-        _, _, problems, _ = validate(fallback_ref=resolve_ref("develop"))
+        with startup_phase("checking the Beads and OpenSpec mapping"):
+            _, _, problems, _ = validate(fallback_ref=resolve_ref("develop"))
     except Exception as exc:
         problems = [f"validate() failed: {exc}"]
     for p in problems:
@@ -16978,9 +17015,10 @@ def recover_scan():
     section("Orphan Beads", orphan_lines)
 
     # --- Durable worktree records -------------------------------------
-    worktree_lines, worktree_attention = recorded_worktree_lines()
-    attention.extend(worktree_attention)
-    integrity_lines, integrity_attention = worktree_integrity_diagnostics()
+    with startup_phase("checking worktree records"):
+        worktree_lines, worktree_attention = recorded_worktree_lines()
+        attention.extend(worktree_attention)
+        integrity_lines, integrity_attention = worktree_integrity_diagnostics()
     worktree_lines.extend(integrity_lines)
     attention.extend(integrity_attention)
     section("Worktrees", worktree_lines)
@@ -16989,7 +17027,8 @@ def recover_scan():
     crashed_lines = []
     sdir = ROOT / scfg("session_state_dir", ".nogging/state/sessions")
     if sdir.is_dir():
-        live = tmux_sessions()
+        with startup_phase("checking sessions"):
+            live = tmux_sessions()
         for _, rec in session_records():
             if rec.get("state") in SESSION_ACTIVE_STATES and rec.get("name") not in live:
                 crashed_lines.append(f"{rec.get('name')} (bead {rec.get('bead_id')}, "
@@ -17064,7 +17103,8 @@ def recover():
     materialized-but-uncommitted change, or crashed session record is present.
     A Lead launched for a Bead is told to stay on it: `bd ready` is not its next
     step, and what it sees about other work is for the operator."""
-    sections, attention = recover_scan()
+    with startup_progress("recover"):
+        sections, attention = recover_scan()
     scope = launch_scope()
     for title, lines in sections:
         print(f"== {title} ==")
@@ -17634,6 +17674,9 @@ def orchestrator_delivery_diagnostics(moment=None):
     return warnings, notes
 
 def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
+    with startup_progress("doctor"):
+        return doctor_checks(audit, with_recover, with_sandbox, refuse_task_format)
+def doctor_checks(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
     # sentinel and no planning lock). An install whose repo has core.hooksPath
@@ -17651,7 +17694,8 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         warnings.append(tmux_warning)
     tasks, issues = {}, []
     try:
-        tasks, issues, problems, validation_warnings = validate()
+        with startup_phase("reading Beads and checking the OpenSpec mapping"):
+            tasks, issues, problems, validation_warnings = validate()
         warnings.extend(validation_warnings)
     except Exception as exc: problems = [str(exc)]
     checks.extend((p, False) for p in problems)
@@ -17676,7 +17720,8 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     checks.extend(pi_extensions_diagnostics())
     checks.extend(pi_provider_order_diagnostics())
     try:
-        loop_warnings, loop_notes = loop_health_diagnostics()
+        with startup_phase("checking loops, sessions and dispatch"):
+            loop_warnings, loop_notes = loop_health_diagnostics()
     except Exception as exc:
         loop_warnings, loop_notes = [], [f"loop health check unavailable: {exc}"]
     warnings.extend(loop_warnings)
@@ -17793,7 +17838,8 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         notes.append(codex_hook_line())
     # Sandbox diagnosis (NOTE-only, never raises): offline write-probes always,
     # SSH fetch and scripts/test only with --sandbox; a skip NOTE without codex.
-    notes.extend(codex_sandbox_diagnosis(ROOT, with_sandbox=with_sandbox))
+    with startup_phase("probing the Codex sandbox", timeout=30):
+        notes.extend(codex_sandbox_diagnosis(ROOT, with_sandbox=with_sandbox))
     notes.extend(test_storage_notes())
     agy_present = tool_on_path("agy")
     state_roots = CFG.get("agent_state_roots", {})
@@ -19469,7 +19515,9 @@ def main():
             route_cmd(args.action)
     elif args.command == "worktree":
         if args.worktree_command == "plan": planning_worktree(args.planning_id, args.description, args.path)
-        elif args.worktree_command == "implement": implementation_worktree(args.bead_id, args.branch, args.path)
+        elif args.worktree_command == "implement":
+            with startup_progress("worktree implement"):
+                implementation_worktree(args.bead_id, args.branch, args.path)
         elif args.worktree_command == "cleanup": cleanup_worktree(args.record)
         elif args.worktree_command == "rebase": worktree_rebase(args.record, "continue" if args.rebase_continue else "abort" if args.rebase_abort else "start", args.allow_live_session)
         elif args.worktree_command == "repair": worktree_repair(args.record, args.apply)
