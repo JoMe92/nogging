@@ -546,6 +546,22 @@ named `plan/<planning-id>/<description>`:
   change was archived does not start failing; never the literal `archive`).
   This is what makes the branch traceable to agreed intent. Any of the `<type>`
   values may front a change branch, e.g. `feat/dark-mode-toggle`.
+- A **task branch** is `<type>/task-<area>-<number>[-<description>]`, such as
+  `feat/task-gar-003-request-layer` for `TASK-GAR-003`. The task ID keeps its
+  original number width (`task-gar-3` does not name `TASK-GAR-003`), compound
+  areas such as `task-gar-api-004` are read with the same grammar as
+  `tasks.md`, and the optional kebab description lets parallel work on one task
+  use distinct branches. The ID must be exactly one `- [ ] TASK-…` row across
+  `openspec/changes/*/tasks.md` and `openspec/changes/archive/*/tasks.md`, so a
+  branch opened before its change was archived keeps pushing. An absent,
+  duplicated, prefix-only (`task-gar-00`) or ambiguous ID is refused, as are
+  prose mentions, fenced examples, symlinked paths and a row without a token
+  boundary. A change slug of the same name takes precedence. The check reads
+  repository files only, so CI and `pre-push` need no Beads server. A refusal
+  is corrected by naming the existing task, using the change slug, or using
+  `chore/<topic>`. `worktree implement` additionally requires the supplied
+  Bead's `openspec:task:` label to equal the branch's task and the task to be
+  live: an archived task never becomes available for a new allocation.
 - `chore/<topic>` covers work not scoped to a single change. `<topic>` is a
   free kebab slug and needs no `openspec/changes/` match. `plan` is reserved
   for an isolated planning worktree: both `<planning-id>` and `<description>`
