@@ -10,9 +10,20 @@
 #   - a Pi launch carries its authority (pi-harness-parity TASK-PIH-001): the
 #     exported authority and read-only values, the MCP and tool flags, only the
 #     listed extensions from a hashed launch snapshot, and a refusal for a flag
-#     Pi cannot honour.
+#     Pi cannot honour;
+#   - Pi tiers and thinking levels (pi-harness-parity TASK-PIH-004): a tier
+#     launch forwards provider, model and thinking; a project override, an
+#     explicit --effort and a profile `thinking` each set the level with its
+#     source; an unknown level, a `.pi.toml` effort key and a `thinking` key in
+#     another agent's profile are refused before side effects; a stale helper
+#     without `pi-thinking` is refused; an exact resume keeps the recorded
+#     selection.
 #
-# tmux, bd, claude, codex and pi are PATH-injected stubs; no real session or
+#   - Pi providers (pi-harness-parity TASK-PIH-011): with an order a tier launch
+#     takes the first provider `pi auth check` reports ready and records the
+#     skipped ones; an explicit provider/model skips the check; no ready provider
+#     and a listed provider without a row refuse before any side effect;
+# tmux, bd, claude, codex, pi and agy are PATH-injected stubs; no real session or
 # runtime is ever started.
 set -euo pipefail
 # A run from inside a supervised session must not inherit its session or backend.
@@ -52,12 +63,25 @@ if args[:1] == ["new-session"]:
         json.dump(dict(head[i + 1].split("=", 1) for i, a in enumerate(head) if a == "-e"), f)
 STUB
 # Each runtime stub records its exact argv and touches nothing else.
-for rt in claude codex pi; do
+# `pi auth check` answers from PI_AUTH_STATES ("provider=state ...", else not_ready)
+# and logs its argv to PI_AUTH_LOG; it never prints a credential, and the stub
+# fails loudly if one is asked for.
+for rt in claude codex pi agy; do
   cat >"$work/bin/$rt" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:] == ["--help"]:   # the Pi 1.4.0 check of a Pi launch
     print("  --session-id <id>"); sys.exit(0)
+if sys.argv[1:3] == ["auth", "check"]:
+    with open(os.environ["PI_AUTH_LOG"], "a") as f:
+        f.write(json.dumps(sys.argv[1:]) + "\n")
+    if "--credentials" in sys.argv:
+        print(os.environ.get("PI_SENTINEL_KEY", "")); sys.exit(3)
+    states = dict(item.split("=", 1) for item in os.environ.get("PI_AUTH_STATES", "").split())
+    state = states.get(sys.argv[sys.argv.index("--provider") + 1], "not_ready")
+    if state == "hang":
+        import time; time.sleep(30)
+    print(state); sys.exit({"ready": 0, "not_ready": 1}.get(state, 2))
 with open(os.environ["RUNTIME_ARGV"], "w") as f:
     json.dump({"bin": os.path.basename(sys.argv[0]), "argv": sys.argv[1:],
                "env": {k: os.environ.get(k) for k in ("NOGG_SESSION_AUTHORITY", "NOGG_SESSION_READ_ONLY")},
@@ -65,7 +89,8 @@ with open(os.environ["RUNTIME_ARGV"], "w") as f:
 STUB
 done
 chmod +x "$work/bin/"*
-export PATH="$work/bin:$PATH" RUNTIME_ARGV="$work/runtime.json" TMUX_ARGV="$work/tmux.json"
+export PATH="$work/bin:$PATH" RUNTIME_ARGV="$work/runtime.json" TMUX_ARGV="$work/tmux.json" \
+  PI_AUTH_LOG="$work/pi-auth.log"
 unset NOGG_OPENSPEC_FENCE NOGG_STARTUP_LOG
 
 fail=0
@@ -84,6 +109,7 @@ make_root() {
   : >"$r/.codex/rules/nogging.rules"
   git init -q "$r"
   cp -r "$repo_root/.nogging/launch-profiles" "$repo_root/.nogging/launch-prompts" "$r/.nogging/"
+  cp "$repo_root/templates/model-selection.json" "$r/.nogging/model-selection.json"
   copy_host_config "$repo_root/.nogging/config.json" "$r/.nogging/config.json"
   python3 - "$r/.nogging/config.json" "$r/.nogging/config.json" <<'PY'
 import json, sys
@@ -371,6 +397,210 @@ done
 refuse "--authority for Codex" --agent codex --authority trusted
 # A supervised session never loads the editable worktree guard.
 NOGG_SESSION_NAME=sf-lead-pi refuse "Pi: a supervised call without --pi-snapshot" --agent pi
+
+# --- Pi tiers and thinking levels (pi-harness-parity TASK-PIH-004) -----------
+# No Z.ai usage probe from a fixture launch.
+export PI_NOGG_USAGE_PROBE=0
+rm -f "$PI_AUTH_LOG"
+pi_launch "A Pi tier launch forwards provider, model and thinking" --tier complex && {
+  [[ ! -e "$PI_AUTH_LOG" ]] && grep -qF "pi provider=zai source=table" "$work/out" \
+    && ok "Without an order nothing changes: no credential check runs" || { bad "a check without an order"; cat "$work/out"; }
+  grep -qF "tier=complex provider=zai model=glm-5.3 effort=high" "$work/out" \
+    && ok "the Pi tier launch line names provider, model and level" || { bad "Pi tier launch line"; cat "$work/out"; }
+  pi_expect "A Pi tier launch forwards provider, model and thinking" \
+    '(argv[argv.index("--provider") + 1] == "zai" and argv[argv.index("--model") + 1] == "glm-5.3"
+      and argv[argv.index("--thinking") + 1] == "high" and argv.count("--thinking") == 1)'
+  pi_expect "the Pi tier launch records the selection with its sources" \
+    '(rec["selection_tier"], rec["selection_tier_effort"], rec["selection_tier_effort_source"],
+      rec["selection_tier_model_source"], rec["requested_model"], rec["requested_provider"],
+      rec["reasoning_effort"], rec["reasoning_effort_source"]) == (
+      "complex", "high", "table", "table", "glm-5.3", "zai", "high", "launch")'
+}
+
+# pi_override_root <python statement over `cfg`>: a fresh fixture root with an edited config.
+pi_override_root() {
+  n=$((n + 1)); root="$work/r$n"; make_root "$root"
+  python3 -c 'import json, sys
+cfg = json.load(open(sys.argv[1])); exec(sys.argv[2]); json.dump(cfg, open(sys.argv[1], "w"))' \
+    "$root/.nogging/config.json" "$1"
+}
+# pi_run <launch args...>: launch Pi in the prepared $root and run the wrapper argv.
+pi_run() {
+  rm -f "$TMUX_ARGV" "$RUNTIME_ARGV"
+  NOGGING_ROOT="$root" "$root/scripts/nogg" session launch --role lead --bead SPEC-mdl \
+    --cwd "$root" --agent pi "$@" >"$work/out" 2>&1 || { cat "$work/out"; return 1; }
+  python3 -c 'import json, sys; print("\0".join(json.load(open(sys.argv[1]))), end="")' "$TMUX_ARGV" >"$work/inner"
+  local -a inner=(); mapfile -d '' inner <"$work/inner"
+  "${inner[@]}" >/dev/null 2>"$work/err" || { cat "$work/err"; return 1; }
+  cp "$(ls -t "$root"/.nogging/state/sessions/*.json | grep -v '\.settings\.json$' | head -1)" "$work/rec.json"
+}
+pi_override_root 'cfg["tier_overrides"] = {"standard": {"pi": {"effort": "high"}}}'
+if pi_run --tier standard; then
+  pi_expect "A project override changes the Pi thinking level" \
+    '(argv[argv.index("--thinking") + 1] == "high" and argv[argv.index("--model") + 1] == "glm-5.3-flash"
+      and (rec["selection_tier_effort"], rec["selection_tier_effort_source"], rec["reasoning_effort_source"]) == ("high", "project", "project"))'
+else bad "A project override changes the Pi thinking level: launch failed"; fi
+
+pi_launch "A Pi effort becomes a thinking level" --effort high && pi_expect "A Pi effort becomes a thinking level" \
+  '(argv[argv.index("--thinking") + 1] == "high" and (rec["reasoning_effort"], rec["reasoning_effort_source"]) == ("high", "launch")
+    and "--provider" not in argv and rec["selection_tier"] is None)'
+
+pi_override_root 'pass'
+printf '%s\n' 'authority = "restricted"' 'thinking = "low"' >"$work/low.pi.toml"
+if pi_run --profile "$work/low.pi.toml"; then
+  pi_expect "A profile thinking level is used when no effort is given" \
+    'argv[argv.index("--thinking") + 1] == "low" and (rec["reasoning_effort"], rec["reasoning_effort_source"]) == ("low", "profile")'
+else bad "A profile thinking level is used when no effort is given: launch failed"; fi
+if pi_run --profile "$work/low.pi.toml" --effort max; then
+  pi_expect "an explicit --effort wins over the profile thinking level" \
+    'argv[argv.index("--thinking") + 1] == "max" and rec["reasoning_effort_source"] == "launch"'
+else bad "an explicit --effort wins over the profile thinking level: launch failed"; fi
+
+# pi_refused <label> <expected text> <launch args...>: refused before any side effect.
+pi_refused() {
+  local label="$1" expect="$2"; shift 2
+  n=$((n + 1)); local r="$work/r$n"; make_root "$r"; rm -f "$TMUX_ARGV"
+  if NOGGING_ROOT="$r" "$r/scripts/nogg" session launch --role lead --bead SPEC-mdl --cwd "$r" "$@" >"$work/out" 2>&1; then
+    bad "$label: accepted"; return
+  fi
+  if [[ ! -e "$TMUX_ARGV" ]] && ! ls "$r"/.nogging/state/sessions/*.json >/dev/null 2>&1 && grep -qF -- "$expect" "$work/out"; then
+    ok "$label"
+  else bad "$label"; cat "$work/out"; fi
+}
+pi_refused "An unknown Pi level is refused" \
+  "--effort: effort 'extreme' must be one of Pi's thinking levels off, minimal, low, medium, high, xhigh, max" \
+  --agent pi --effort extreme
+printf '%s\n' 'effort = "high"' >"$work/effort.pi.toml"
+pi_refused "an effort key in a .pi.toml is refused" "effort is not a Pi key; set Pi's thinking level with thinking" \
+  --agent pi --profile "$work/effort.pi.toml"
+printf '%s\n' 'thinking = "ultra"' >"$work/ultra.pi.toml"
+pi_refused "an unknown profile thinking level is refused" "thinking: effort 'ultra' must be one of Pi's thinking levels" \
+  --agent pi --profile "$work/ultra.pi.toml"
+printf '%s\n' 'sandbox = "workspace-write"' 'ask_for_approval = "on-request"' 'network_access = false' \
+  'thinking = "high"' >"$work/thinking.codex.toml"
+pi_refused "a thinking key in a Codex profile is refused" "thinking is Pi-only" \
+  --agent codex --profile "$work/thinking.codex.toml"
+pi_refused "an Antigravity effort is still refused" "--effort is Claude-, Codex- and Pi-only" --agent agy --effort high
+
+# A helper without the pi-thinking capability is refused, not given a level it would drop.
+stale_root="$work/stale-thinking"; make_root "$stale_root"
+sed -i 's/,"pi-thinking"//' "$stale_root/scripts/session-launch"
+rm -f "$TMUX_ARGV"
+if NOGGING_ROOT="$stale_root" "$stale_root/scripts/nogg" session launch --role lead --bead SPEC-mdl \
+  --cwd "$stale_root" --agent pi --effort low >"$work/out" 2>&1; then bad "a stale helper without pi-thinking: accepted"
+elif [[ ! -e "$TMUX_ARGV" ]] && grep -qF "lacks Pi thinking forwarding; run Nogging update" "$work/out"; then
+  ok "a helper without pi-thinking is refused before side effects"
+else bad "a stale helper without pi-thinking"; cat "$work/out"; fi
+
+refuse "--thinking for Claude" --thinking high
+refuse "an unsupported --thinking for Pi" --agent pi --thinking extreme
+"$wroot/scripts/session-launch" --agent pi --cwd "$wroot" --thinking minimal >/dev/null 2>&1
+python3 - "$RUNTIME_ARGV" <<'PY2' && ok "the wrapper forwards --thinking to Pi as its own argument" || bad "wrapper --thinking"
+import json, sys
+argv = json.load(open(sys.argv[1]))["argv"]
+assert argv[argv.index("--thinking") + 1] == "minimal" and argv.count("--thinking") == 1, argv
+PY2
+
+# An exact resume keeps the recorded selection: a later table edit changes nothing.
+r="$work/pi-resume"; make_root "$r"; mkdir -p "$r/.nogging/state/sessions"
+cat >"$r/.nogging/state/sessions/sf-lead-old.json" <<'JSON'
+{"name": "sf-lead-old", "bead_id": "SPEC-mdl", "role": "lead", "agent": "pi",
+ "pi_session_id": "0190f6a2-0000-7000-8000-000000000001", "selection_tier": "complex",
+ "selection_tier_effort": "high", "selection_tier_effort_source": "table",
+ "selection_tier_model_source": "table", "requested_model": "glm-5.3", "requested_provider": "zai",
+ "model_source": "launch"}
+JSON
+NOGGING_ROOT="$r" python3 - "$r/scripts/nogg" "$r/.nogging/model-selection.json" <<'PY2' \
+  && ok "a Pi resume keeps the recorded selection" || bad "a Pi resume keeps the recorded selection"
+import json, sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("pi_resume", sys.argv[1]).load_module()
+table = json.load(open(sys.argv[2]))
+table["agents"]["pi"]["complex"] = {"provider": "anthropic", "model": "claude-opus-5-5", "effort": "xhigh"}
+json.dump(table, open(sys.argv[2], "w"))
+sel = m.resolve_launch_tier("complex", "pi", resume="0190f6a2-0000-7000-8000-000000000001")
+assert (sel["provider"], sel["model"], sel["effort"], sel["effort_source"]) == ("zai", "glm-5.3", "high", "table"), sel
+assert m.pi_launch_provider({}, sel, None, "launch") == ("zai", "table")
+try:
+    m.resolve_launch_tier("standard", "pi", resume="0190f6a2-0000-7000-8000-000000000001")
+    raise SystemExit("a different tier was accepted")
+except RuntimeError as exc:
+    assert "pass --tier complex or drop --tier" in str(exc), exc
+PY2
+
+# --- Pi providers (pi-harness-parity TASK-PIH-011) ---------------------------
+# This repository's order for `complex` (design OQ6): anthropic at thinking high, then zai.
+order='cfg["tier_overrides"] = {"complex": {"pi": {"providers": ["anthropic", "zai"], "rows": {"anthropic": {"model": "claude-opus-5-5", "effort": "high"}}}}}'
+auth_log() { python3 -c 'import json, sys; print(json.dumps([json.loads(l) for l in open(sys.argv[1])]))' "$PI_AUTH_LOG" 2>/dev/null || echo '[]'; }
+pi_override_root "$order"; rm -f "$PI_AUTH_LOG"
+if PI_AUTH_STATES="anthropic=ready zai=ready" pi_run --tier complex; then
+  pi_expect "A Pi tier launch uses the first ready provider" \
+    '((argv[argv.index("--provider") + 1], argv[argv.index("--model") + 1], argv[argv.index("--thinking") + 1]) == (
+      "anthropic", "claude-opus-5-5", "high")
+     and (rec["requested_provider"], rec["requested_provider_source"], rec["skipped_providers"]) == ("anthropic", "project", [])
+     and (rec["selection_tier_effort"], rec["selection_tier_effort_source"], rec["selection_tier_model_source"]) == ("high", "project", "project"))'
+  [[ "$(auth_log)" == '[["auth", "check", "--provider", "anthropic"]]' ]] \
+    && ok "the walk asks Pi about the first provider only, refresh allowed and no credential requested" \
+    || bad "the walk's auth checks: $(auth_log)"
+else bad "A Pi tier launch uses the first ready provider: launch failed"; fi
+
+pi_override_root "$order"; rm -f "$PI_AUTH_LOG"
+if PI_AUTH_STATES="anthropic=not_ready zai=ready" pi_run --tier complex; then
+  pi_expect "Without credentials GLM stays the default: zai runs, anthropic is recorded as skipped" \
+    '((argv[argv.index("--provider") + 1], argv[argv.index("--model") + 1], argv[argv.index("--thinking") + 1]) == ("zai", "glm-5.3", "high")
+     and (rec["requested_provider"], rec["requested_provider_source"]) == ("zai", "project")
+     and rec["skipped_providers"] == [{"provider": "anthropic", "state": "not_ready"}])'
+  grep -qF "pi provider=zai source=project skipped=anthropic:not_ready" "$work/out" \
+    && ok "the launch line names zai in effect and anthropic skipped as not_ready" || { bad "fallback launch line"; cat "$work/out"; }
+else bad "Without credentials GLM stays the default: launch failed"; fi
+
+pi_override_root "$order"; rm -f "$PI_AUTH_LOG"
+if PI_AUTH_STATES="anthropic=not_ready" pi_run --tier complex --model anthropic/claude-sonnet-5-5; then
+  pi_expect "an explicit provider/model sets both and skips the check" \
+    '((argv[argv.index("--provider") + 1], argv[argv.index("--model") + 1]) == ("anthropic", "claude-sonnet-5-5")
+     and (rec["requested_provider"], rec["requested_provider_source"], rec["requested_model"]) == ("anthropic", "launch", "claude-sonnet-5-5"))'
+  [[ ! -e "$PI_AUTH_LOG" ]] && ok "an explicit provider/model runs no credential check" || bad "explicit provider/model checked: $(auth_log)"
+else bad "an explicit provider/model: launch failed"; fi
+
+# No ready provider: refused before any side effect, naming each state and fix, never a value.
+n=$((n + 1)); r="$work/r$n"; make_root "$r"; rm -f "$TMUX_ARGV" "$PI_AUTH_LOG"
+python3 -c 'import json, sys
+cfg = json.load(open(sys.argv[1])); exec(sys.argv[2]); json.dump(cfg, open(sys.argv[1], "w"))' "$r/.nogging/config.json" \
+  'cfg["tier_overrides"] = {"complex": {"pi": {"providers": ["anthropic", "openai-codex", "zai"]}}}'
+if PI_SENTINEL_KEY="sk-sentinel-0000" PI_AUTH_STATES="anthropic=not_ready openai-codex=invalid zai=maybe" \
+   NOGGING_ROOT="$r" timeout 60 "$r/scripts/nogg" session launch --role lead --bead SPEC-mdl --cwd "$r" \
+   --agent pi --tier complex >"$work/out" 2>&1; then bad "No ready provider refuses before side effects: accepted"
+elif [[ ! -e "$TMUX_ARGV" ]] && ! ls "$r"/.nogging/state/sessions/*.json >/dev/null 2>&1 \
+   && grep -qF "no provider of the Pi tier complex is ready: anthropic not_ready, openai-codex invalid, zai unknown" "$work/out" \
+   && grep -qF "anthropic: run /login anthropic in Pi, or set ANTHROPIC_API_KEY" "$work/out" \
+   && grep -qF "openai-codex: run /login openai-codex in Pi" "$work/out" \
+   && ! grep -qF "sk-sentinel" "$work/out" && ! grep -qF -- "--credentials" "$PI_AUTH_LOG"; then
+  ok "No ready provider refuses before side effects, naming each provider, its state and the fix"
+else bad "No ready provider refuses before side effects"; cat "$work/out"; fi
+
+# A check that does not answer within its bound is `unknown` (the bound shortened here).
+PI_AUTH_STATES="zai=hang anthropic=ready" NOGGING_ROOT="$root" python3 - "$root/scripts/nogg" <<'PY2' \
+  && ok "a hung pi auth check is unknown, an answered one is read from its state word" || bad "pi auth check bound"
+import sys, time
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("pi_auth", sys.argv[1]).load_module()
+m.PI_AUTH_CHECK_TIMEOUT = 0.5
+started = time.monotonic()
+assert m.pi_auth_state("zai") == "unknown"
+assert time.monotonic() - started < 5
+assert m.pi_auth_state("anthropic") == "ready" and m.pi_auth_state("openai") == "not_ready"
+PY2
+
+n=$((n + 1)); r="$work/r$n"; make_root "$r"; rm -f "$TMUX_ARGV" "$PI_AUTH_LOG"
+python3 -c 'import json, sys
+cfg = json.load(open(sys.argv[1])); cfg["tier_overrides"] = {"standard": {"pi": {"providers": ["openrouter", "zai"]}}}
+json.dump(cfg, open(sys.argv[1], "w"))' "$r/.nogging/config.json"
+if NOGGING_ROOT="$r" "$r/scripts/nogg" session launch --role lead --bead SPEC-mdl --cwd "$r" --agent pi --tier standard \
+   >"$work/out" 2>&1; then bad "A listed provider without a row: launch accepted"
+elif [[ ! -e "$TMUX_ARGV" && ! -e "$PI_AUTH_LOG" ]] && ! ls "$r"/.nogging/state/sessions/*.json >/dev/null 2>&1 \
+   && grep -qF "tier_overrides.standard.pi.providers: 'openrouter' has no row" "$work/out"; then
+  ok "A listed provider without a row is refused at launch before any side effect"
+else bad "A listed provider without a row at launch"; cat "$work/out"; fi
 
 if [[ $fail -ne 0 ]]; then echo "session model forwarding checks failed" >&2; exit 1; fi
 echo "all session model forwarding checks passed"

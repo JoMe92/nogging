@@ -34,6 +34,18 @@
       },
       "codex": {
         "standard": {"model": "gpt-6-luna-pro", "model_source": "project", "table_model": "gpt-6-luna", "effort": "medium", "effort_source": "table", "table_effort": "medium"}
+      },
+      "pi": {
+        "standard": {"provider": "zai", "model": "glm-5.3-flash", "model_source": "table", "effort": "high", "effort_source": "project", "table_effort": "medium",
+                     "order": ["zai"], "order_source": "table",
+                     "rows": {"zai": {"model": "glm-5.3-flash", "effort": "medium", "source": "table"},
+                              "anthropic": {"model": "claude-sonnet-5-5", "effort": "high", "source": "table"},
+                              "openai-codex": {"model": "gpt-6-luna", "effort": "medium", "source": "table"}}},
+        "complex": {"provider": "zai", "model": "glm-5.3", "model_source": "table", "effort": "high", "effort_source": "table", "table_effort": "high",
+                    "order": ["zai"], "order_source": "table",
+                    "rows": {"zai": {"model": "glm-5.3", "effort": "high", "source": "table"},
+                             "anthropic": {"model": "claude-opus-5-5", "effort": "xhigh", "source": "table"},
+                             "openai-codex": {"model": "gpt-6.1-sol", "effort": "low", "source": "table"}}}
       }
     },
     "pending_settings": [

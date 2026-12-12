@@ -156,10 +156,13 @@ write before either has pulled.
   floor; a second extension (`.pi/extensions/nogging-lifecycle.ts`) reports
   the session's turns to `session watch` and is inert outside a supervised
   session; `restricted` is floor-only (no network or filesystem sandbox at
-  either authority level, unlike Claude Code or Codex). Pi has no in-process
-  subagent mechanism: a specialist run is a separate supervised session,
-  `scripts/nogg session launch --agent pi --role specialist:<type>
-  --bead <id>`, under every specialist boundary rule. Operator entry points:
+  either authority level, unlike Claude Code or Codex). Pi delegates in
+  process, like Claude Code's Task tool: the `specialist` tool of
+  `.pi/extensions/nogging-specialists.ts` runs a `.claude/agents/<type>.md`
+  entry as a bounded child Pi process that the guard keeps out of commits and
+  Beads changes; a separate supervised session, `scripts/nogg session launch
+  --agent pi --role specialist:<type> --bead <id>`, gets that roster text in
+  its launch prompt. Either way every specialist boundary rule holds. Operator entry points:
   `.pi/prompts/{plan,discovery-review,sync-now}.md`. Run a long command in one
   shell call that waits for it, with a timeout that covers the run.
 

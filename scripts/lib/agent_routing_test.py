@@ -12,7 +12,8 @@ from agent_routing import (AGENTS, DEFAULT_ROUTING_PATH, ROLES, SCHEMA_VERSION,
                            SKIP_REASONS, RoutingFatal, evaluate_route, load_routing,
                            normalize_agent, pin_entry, routing_errors)
 
-EFFORTS = {"claude": ("low", "medium", "high"), "codex": ("none", "low", "medium", "high")}
+EFFORTS = {"claude": ("low", "medium", "high"), "codex": ("none", "low", "medium", "high"),
+           "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max")}
 TIERS = ("routine", "standard", "complex")
 
 
@@ -158,17 +159,51 @@ class RefusalTests(unittest.TestCase):
         self.error({"schema_version": 1, "roles": {"lead": [
             entry("claude", note="two\nlines")]}}, "roles.lead[0].note")
 
-    def test_pi_effort_refused(self):
+    def test_pi_effort_is_a_thinking_level(self):
+        self.assertEqual(errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("pi", models={"standard": {"model": "glm-5", "effort": "high"}})]}}), [])
+
+    def test_an_invalid_pi_level_is_refused_before_side_effects(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
-            entry("pi", models={"standard": {"model": "glm-5", "effort": "high"}})]}})
-        self.assertTrue(any("effort is allowed only for claude and codex" in e
+            entry("pi", models={"routine": {"effort": "ultra"}})]}})
+        self.assertTrue(any("roles.lead[0].models.routine.effort: 'ultra' is not one of "
+                            "off, minimal, low, medium, high, xhigh, max" in e
+                            for e in errs), "\n".join(errs))
+
+    def test_a_routed_pi_provider_is_accepted(self):
+        self.assertEqual(errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("pi", models={"complex": {"model": "claude-opus-5-5", "provider": "anthropic"}},
+                  allow=[{"model": "claude-opus-5-5", "provider": "anthropic"}, {"model": "glm-5.3"}])]}}), [])
+
+    def test_the_provider_key_is_refused_for_codex(self):
+        errs = errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("codex", models={"complex": {"model": "gpt-6-luna", "provider": "openai"}},
+                  allow=[{"model": "gpt-6-luna", "provider": "openai"}])]}})
+        self.assertTrue(any("roles.lead[0].models.complex.provider: not allowed for codex" in e
+                            for e in errs), "\n".join(errs))
+        self.assertTrue(any("roles.lead[0].allow[0].provider: not allowed for codex" in e
+                            for e in errs), "\n".join(errs))
+
+    def test_a_malformed_or_modelless_pi_provider_is_refused(self):
+        errs = errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("pi", models={"routine": {"effort": "low", "provider": "anthropic"},
+                                "complex": {"model": "m", "provider": "Anthropic"}})]}})
+        self.assertTrue(any("models.routine.provider: needs a model" in e for e in errs), "\n".join(errs))
+        self.assertTrue(any("models.complex.provider: must be a Pi provider ID" in e for e in errs),
+                        "\n".join(errs))
+
+    def test_a_routed_pi_selection_must_match_the_allowed_provider(self):
+        errs = errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("pi", models={"complex": {"model": "claude-opus-5-5", "provider": "openrouter"}},
+                  allow=[{"model": "claude-opus-5-5", "provider": "anthropic"}])]}})
+        self.assertTrue(any("models.complex.model: 'claude-opus-5-5' is outside the entry's allow list" in e
                             for e in errs), "\n".join(errs))
 
     def test_antigravity_effort_refused(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
             entry("agy", models={"standard": {"model": "gemini-3.8-flash-medium",
                                               "effort": "high"}})]}})
-        self.assertTrue(any("effort is allowed only for claude and codex" in e
+        self.assertTrue(any("effort is allowed only for claude, codex and pi" in e
                             for e in errs), "\n".join(errs))
 
     def test_unknown_agent_refused(self):
@@ -220,10 +255,12 @@ class RefusalTests(unittest.TestCase):
         self.error({"schema_version": 1, "roles": {"lead": [
             entry("codex", allow=[])]}}, "non-empty list")
 
-    def test_allow_efforts_only_for_claude_codex(self):
+    def test_allow_efforts_only_for_claude_codex_and_pi(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
-            entry("pi", allow=[{"model": "glm-5", "efforts": ["low"]}])]}})
+            entry("agy", allow=[{"model": "gemini-3.8-flash-low", "efforts": ["low"]}])]}})
         self.assertTrue(any("allow[0].efforts" in e for e in errs), "\n".join(errs))
+        self.assertEqual(errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("pi", allow=[{"model": "glm-5", "efforts": ["low", "max"]}])]}}), [])
 
     def test_allow_efforts_must_be_known_values(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
@@ -476,8 +513,8 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(sel["tier"])
         self.assertIsNone(sel["tier_effort"])
 
-    def test_pi_records_the_tier_with_a_null_tier_effort(self):
-        sel = self.chosen([entry("pi")], tier="standard")["selection"]
+    def test_an_agent_without_efforts_records_the_tier_with_a_null_tier_effort(self):
+        sel = self.chosen([entry("antigravity")], tier="standard")["selection"]
         self.assertEqual(sel["tier"], "standard")
         self.assertIsNone(sel["tier_effort"])
         self.assertIsNone(sel["effort"])
@@ -485,11 +522,20 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(sel["model"])
         self.assertEqual(sel["model_source"], "runtime-default")
 
-    def test_pi_takes_its_model_from_the_entry(self):
-        e = entry("pi", models={"standard": {"model": "glm-5"}})
-        sel = self.chosen([e], tier="standard")["selection"]
+    def test_pi_keeps_the_table_thinking_level_like_claude_and_codex(self):
+        sel = self.chosen([entry("pi")], tier="standard", probes=Probes(
+            selection=table_selection("glm-5.3-flash", "high", "project")))["selection"]
+        self.assertEqual((sel["model"], sel["effort"], sel["effort_source"]),
+                         ("glm-5.3-flash", "high", "project"))
+        self.assertEqual((sel["tier_effort"], sel["tier_effort_source"]), ("high", "project"))
+
+    def test_pi_takes_its_model_and_level_from_the_entry(self):
+        e = entry("pi", models={"standard": {"model": "glm-5", "effort": "low"}})
+        sel = self.chosen([e], tier="standard", probes=Probes(
+            selection=table_selection("glm-5.3-flash", "medium")))["selection"]
         self.assertEqual((sel["model"], sel["model_source"]), ("glm-5", "route"))
-        self.assertIsNone(sel["tier_effort"])
+        self.assertEqual((sel["effort"], sel["tier_effort"], sel["tier_effort_source"]),
+                         ("low", "low", "route"))
 
     def test_runtime_default_effort_is_named_for_claude_and_codex(self):
         sel = self.chosen([entry("claude")])["selection"]
@@ -565,6 +611,31 @@ class AllowTests(unittest.TestCase):
         self.assertEqual(reasons(decision), [(1, "model-not-allowed")])
         decision = route([e], explicit={"model": "gpt-6.1-sol", "effort": "low"})
         self.assertEqual(decision["chosen"]["selection"]["model"], "gpt-6.1-sol")
+
+    def test_a_pi_allow_item_with_a_provider_matches_only_that_provider(self):
+        allow = [{"model": "claude-opus-5-5", "provider": "anthropic"}]
+        def decide(provider, explicit=None):
+            probes = Probes(selection=lambda e, t: {"model": "claude-opus-5-5", "provider": provider,
+                                                    "profile_provider": None})
+            return route([entry("pi", allow=allow)], probes=probes, explicit=explicit)
+        self.assertEqual(decide("anthropic")["chosen"]["selection"]["provider"], "anthropic")
+        refused = decide("openrouter")
+        self.assertEqual(reasons(refused), [(1, "model-not-allowed")])
+        self.assertIn("provider openrouter", refused["skipped"][0]["detail"])
+        # An explicit `provider/model` names its provider itself.
+        chosen = decide(None, explicit={"model": "anthropic/claude-opus-5-5"})["chosen"]
+        self.assertEqual(chosen["selection"]["model"], "anthropic/claude-opus-5-5")
+
+    def test_a_routed_pi_provider_reaches_the_selection(self):
+        e = entry("pi", models={"complex": {"model": "claude-opus-5-5", "provider": "anthropic"}})
+        sel = route([e], tier="complex", probes=Probes(selection=lambda e, t: {
+            "model": "glm-5.3", "provider": "zai", "profile_provider": None}))["chosen"]["selection"]
+        self.assertEqual((sel["model"], sel["model_source"], sel["provider"]),
+                         ("claude-opus-5-5", "route", "anthropic"))
+        bare = entry("pi", models={"complex": {"model": "glm-5.3-highspeed"}})
+        sel = route([bare], tier="complex", probes=Probes(selection=lambda e, t: {
+            "model": "glm-5.3", "provider": "zai", "profile_provider": None}))["chosen"]["selection"]
+        self.assertEqual((sel["model"], sel["provider"]), ("glm-5.3-highspeed", None))
 
     def test_allow_runs_before_the_usage_gate(self):
         probes = Probes(selection=lambda e, t: {"model": "gpt-7"})

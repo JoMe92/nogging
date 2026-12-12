@@ -11,6 +11,28 @@ and GitHub Releases for that history.
 
 ### Added
 
+- A Pi Lead runs the six specialists in process, like Claude's Task tool: the new
+  `.pi/extensions/nogging-specialists.ts`, loaded by every supervised Pi launch, gives it a
+  `specialist` tool. The tool runs one of the six stock `.claude/agents/<type>.md` entries, read
+  from a read-only copy in the launch snapshot, as a child Pi in JSON print mode. The child has no
+  session, no MCP, only the guard and the entry's mapped tools, and the Lead's provider, model and
+  thinking level. At most two run at once and at most one of them writes; a read-only Lead offers
+  only the reviewers. Each child has a wall time (`pi_specialists.timeout_seconds`, default 1800)
+  and is killed on abort and on shutdown or `/reload`. It returns at most 64 KiB, between nonce
+  markers as untrusted data, with its usage and the commit and worktree state hash it started from.
+  The guard keeps every Pi specialist out of commits and Beads changes. That includes inline code,
+  a script the specialist could have written, another agent runtime, a trap or a program that
+  runs commands out of its sight, an option that runs a command (sed `e`, tar checkpoint actions,
+  `sort --compress-program`, `ssh`, `rsync -e`, `man -P`), environment changes such as `BASH_ENV`,
+  `LD_PRELOAD` or `PATH` (also through `read`, `printf -v` and `mapfile`), `git config` writes,
+  and writes to `.git/`, `.beads/`, the Git configuration or the launch snapshot, links resolved.
+  Below the guard, a read-only layer from the launch snapshot puts git, bd, dolt and mysql shims
+  first on the specialist's `PATH`. It also pins `core.hooksPath` to a hook that refuses commits,
+  ref changes and HEAD changes in the Lead's repository, even with `--no-verify`, and the tool
+  refuses every child once the guard or the layer changes. `docs/pi-extensions.md` lists what
+  remains without an OS sandbox. An
+  out-of-process Pi specialist session gets its roster text in its launch prompt, and `session
+  capabilities --agent pi` reports the specialists. (SPEC-hplr)
 - `nogg bead context <id>` prints a Bead's task brief for any runtime, read-only: the Bead and
   its holding session, the mapped task line, the design Decisions and requirements it cites as
   excerpts with path and line range, the non-goals, the dependencies and whether their commits
@@ -27,6 +49,16 @@ and GitHub Releases for that history.
   carry the same text, cut at 9 KiB. A session without a Bead gets nothing, and a failure is one
   line with exit 0. `--section` can now be repeated. See `docs/work-context.md` *The brief arrives
   by itself*. (SPEC-40tn)
+- `nogg bead checks <id> [--json]` says which `nogg test` stages a recorded run proves on the
+  Bead's current worktree state: `proven` (also after a docs-only change), `stale` naming the
+  relevant changed files, `failed`, `missing` or `unknown`, with the task's `Tests:` scenarios as
+  a checklist; the hand-off (committed, pushed, pull request, CI; "committed, not pushed" is
+  complete for a restricted session) and the human decision apart and read only; the time since
+  the claim, the Bead's tokens and "repeated failure". A note never proves a stage. Each
+  `nogg test` run record now holds the worktree `state` it tested (head, diff hash, untracked
+  hash; at most 2 s, else `unknown`). The brief's section 9 carries the summary, and `nogg api
+  ticket` and the Console ticket's results show the same view. See `docs/work-context.md`.
+  (SPEC-4aca)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
@@ -54,9 +86,30 @@ and GitHub Releases for that history.
   refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
   without control, bidi or zero-width characters, between untrusted-content markers that carry a
   random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
+- A Pi session can run Claude and GPT models, or any provider Pi supports: each Pi tier of the
+  model-selection table gains `anthropic` and `openai-codex` rows beside its `zai` default, and
+  `tier_overrides.<tier>.pi.providers` orders them while `.rows.<provider>` adds or replaces a
+  row. With two or more providers a `--tier` launch, or a routed Pi entry, takes the first one
+  `pi auth check` reports ready (10 s, never asking for the credential), records it with its
+  source and every skipped provider with its state, and refuses before any side effect when
+  none is ready; `--model <provider>/<model>` sets both and skips the check. Without an order
+  nothing changes. `nogg models --agent pi` names the provider in effect, the `nogg api` models
+  answer carries the rows and the order, a routed Pi entry may name `provider`, and `doctor`
+  notes a provider whose credential is not ready, never showing it (`PI_NOGG_AUTH_CHECK=0` turns
+  that check off). This repository orders `complex` as Anthropic then Z.ai and `standard` as
+  OpenAI Codex then Z.ai, so it keeps running on Z.ai until a credential is registered.
+  (SPEC-mxjz)
 
 ### Changed
 
+- Pi now takes part in tier selection like Claude and Codex, where `--tier` and `--effort`
+  used to refuse it. The model-selection table has a Pi entry per tier (`zai` with GLM 5.3 Flash
+  at `low` and `medium`, GLM 5.3 at `high`; `table_version` 2026-12-12), and `session launch
+  --agent pi --tier <tier>` forwards its provider, model and thinking level. `--effort` on Pi and a `.pi.toml` `thinking` key set Pi's thinking level
+  (`off` to `max`); `tier_overrides`, routing entries, `nogg models --agent pi` and the Console
+  models row accept Pi. An installed table without Pi entries stays valid; merge them from
+  `templates/model-selection.json`. The wrapper's new `pi-thinking` capability is required.
+  (SPEC-ysoa)
 - A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
   extension takes it once and acknowledges it, so `session kickoff`, `send` and `nudge --message`
   report `delivered (started)` or `delivered (queued)` and never type into Pi's pane on that path.

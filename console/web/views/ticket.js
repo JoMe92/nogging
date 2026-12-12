@@ -128,6 +128,24 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
   return section;
 }
 
+// The checks of one result (agent-work-context Decision 7): proof, hand-off and decision apart,
+// each with `nogg`'s own reason as text.
+function checksBlock(checks) {
+  if (!checks) return null;
+  return el('div', { class: 'result-checks', 'data-checks': '' },
+    el('ul', { class: 'related-list' }, checks.stages.map((stage) => el('li', { class: 'result-check', 'data-stage': stage.stage },
+      el('span', { class: 'plan-session' }, stage.label), ' ',
+      chip({ kind: 'ci', value: stage.tone, text: stage.status }), ' ',
+      el('span', { class: 'result-check-reason' }, stage.reason)))),
+    checks.scenarios.length
+      ? el('details', { class: 'result-scenarios' }, el('summary', null, `Scenarios to review (${checks.scenarios.length})`),
+        el('ul', null, checks.scenarios.map((name) => el('li', null, name))), el('p', { class: 'detail-none' }, checks.note))
+      : el('p', { class: 'detail-none' }, checks.note),
+    el('p', { class: 'result-handoff' }, chip({ kind: 'ci', value: checks.handoff.complete ? 'passing' : 'pending',
+      text: checks.handoff.label }), ' ', checks.handoff.reason),
+    el('p', { class: 'result-decision' }, `Human decision (read only): ${checks.decision}`));
+}
+
 function resultRow(row) {
   const pr = row.pr;
   return card({ tag: 'li', nested: true, class: 'task result-bead', 'data-bead': row.beadId },
@@ -144,7 +162,8 @@ function resultRow(row) {
     row.screenshots.length
       ? el('ul', { class: 'result-shots' }, row.screenshots.map((shot) =>
         el('li', null, el('img', { src: shot.src, alt: shot.alt, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }))))
-      : null);
+      : null,
+    checksBlock(row.checks));
 }
 
 /**

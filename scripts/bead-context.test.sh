@@ -92,10 +92,10 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
         {"bead_id": "SPEC-ctx", "branch": "feat/demo-brief", "kind": "implementation", "path": str(main)}))
     head = git(main, "rev-parse", "HEAD").strip()
     sys.path.insert(0, str(source / "scripts/lib"))
-    import testing_runs
+    import testing_runs, testing_state
     testing_runs.append_record(main / ".nogging/state/testing", testing_runs.build_record(
         stage="commit", trigger="stage", status="passed", exit_code=0, bead="SPEC-ctx", head=head,
-        at="2026-01-03T00:00:00+00:00"))
+        at="2026-01-03T00:00:00+00:00", state=testing_state.fingerprint(main)))
     sessions = main / ".nogging/state/sessions"
     sessions.mkdir(parents=True)
     (sessions / "lead-ctx.json").write_text(json.dumps(
@@ -136,7 +136,9 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
                      "Hard rule 1 (AGENTS.md:3): Never edit `openspec/`.",
                      "Newest progress: parser done; next: the renderer",
                      "Holding session: lead-ctx (running, codex, role lead) per .nogging/state/sessions/lead-ctx.json",
-                     "nogg test commit: passed at 2026-01-03T00:00:00+00:00 on the current head",
+                     "## 9. Checks — source: nogg bead checks SPEC-ctx (run records against the current worktree state)",
+                     "nogg test commit: proven, passed at 2026-01-03T00:00:00+00:00 on the current state",
+                     "nogg test changed: missing, no passing or failing nogg test changed run is recorded for SPEC-ctx",
                      "## 10. Next step — source: the newest progress: line\nthe renderer"):
         assert expected in out, (expected, out)
     assert "Gap:" not in out, out
