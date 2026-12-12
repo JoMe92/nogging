@@ -96,6 +96,7 @@ Each condition is judged after a settle of 60 seconds.
 | CI failing | Nudges with up to 5 failing check names | `ci_stuck`, once `max_ci_nudges` is spent |
 | Pull request conflicting | Nothing | `conflict`, at once, with the `worktree rebase` command |
 | CI passing | Nothing | `ready_for_review` |
+| `done` signal, no pull request | Nothing | `done_no_pr`, the sanitized result, until a digest carries it ([below](#a-final-report-without-a-pull-request)) |
 | `blocked` signal | Nothing, whatever the Lead does next | `blocked`, with the reason, until the same session signals `done` or a digest carries it ([below](#an-explicit-blocker-stands-until-it-is-answered)) |
 | The Bead is blocked | Nothing | `blocked`, at once, cleared when the Bead is no longer blocked |
 | A prompt waiting for over 120 seconds | Nothing, and it is never answered | `needs_input`, with a redacted excerpt |
@@ -192,6 +193,44 @@ state if it was delivered. Any other `blocked` row is treated as inferred. **Rol
 risk:** an older binary keys blockers to the head and drops them on a turn, so after a
 rollback a pending explicit blocker can be cleared without delivery again. Check
 `nogg session inbox` before you roll back.
+
+### A final report without a pull request
+
+Work that has nothing to merge (an audit, a report, a restricted Lead that commits and
+cannot push) ends with an explicit signal that carries the result:
+
+```bash
+./scripts/nogg session signal done "result: 3 findings, details in docs/audit.md; log: <session>"
+```
+
+Put the result and a safe evidence reference (a file, a Bead, a log) in the reason. It
+is cut to 300 characters, kept to one line and redacted of secrets and email addresses,
+so never put a secret in it. Only this command makes a report: the word "done" in a
+turn's text, a lifecycle excerpt or a Pi inbox acknowledgement does not. Free-form
+interim reporting stays outside this rule; the worker has no reply channel.
+
+When the Lead is idle and clean, and a pass reads no pull request for its branch, it
+queues one non-urgent `done_no_pr` item per signal occurrence. It follows the normal
+rules: it waits `normal_quiet` and batches with other items, waits for an idle
+orchestrator and obeys usage holds and rate limits. Like an explicit blocker it is
+keyed to the session instance and the signal, never to the head, and it stays pending
+through a later turn, a stop (then `historical`), a restart, missing evidence, a failed
+send and checks that could not be read. It ends when
+
+- a verified digest carried it: it is then not repeated and never reminded;
+- the same session signals again (`blocked` or a newer `done`), which replaces it; or
+- a pass reads a pull request for that work, which then takes over as `ready_for_review`,
+  `ci_stuck` and so on. The audit row names that cause.
+
+A Lead with no signal at all is still nudged to open a pull request or signal.
+
+To verify one by hand, signal in a test session and read the queue and the audit:
+
+```bash
+NOGG_SESSION_NAME=<lead> ./scripts/nogg session signal done "result: audit written; log: <lead>"
+./scripts/nogg session dispatch --once      # a pass; the report waits normal_quiet
+./scripts/nogg session inbox                # pending: done_no_pr <lead> ...; later "delivered"
+```
 
 ## The digest format
 

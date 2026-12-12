@@ -243,6 +243,24 @@ A missing file only warns at launch: observability never blocks a session, and
 exists). On herdr, `agent_status` joins the evidence, so a Pi session is
 classified on tmux and herdr alike.
 
+## Ending without a pull request
+
+A Pi Lead whose work has nothing to merge ends with one command, which is the only
+thing that tells the orchestrator the result:
+
+```bash
+./scripts/nogg session signal done "result: 3 findings in docs/audit.md; log: <session>"
+```
+
+The reason is the result plus a safe evidence reference, at most 300 characters on one
+line, with secrets and email addresses removed. The text of the turn, the lifecycle
+excerpt and an inbox acknowledgement are never read as a report. Dispatch queues one
+non-urgent `done_no_pr` item that survives a later turn, a stop and a restart until a
+verified digest carries it, a later signal of the session replaces it, or a pull request
+supersedes it. The Lead has no reply channel and gets no answer. To check it, run
+`./scripts/nogg session inbox` on the host; see
+[Session wake](session-wake.md#a-final-report-without-a-pull-request).
+
 ## Delivery: the session's inbox
 
 Typing into Pi's pane cannot be verified, because Nogging cannot read Pi's
