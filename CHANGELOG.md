@@ -20,6 +20,16 @@ and GitHub Releases for that history.
   carries `schema_version: 1`, and it says "no task mapping", "the plan changed after this Bead
   was created" and "Beads unreachable" (exit 3, the OpenSpec sections still printed). See
   `docs/work-context.md`. (SPEC-kkkc)
+- `nogg bead checks <id> [--json]` says which `nogg test` stages a recorded run proves on the
+  Bead's current worktree state: `proven` (also after a docs-only change), `stale` naming the
+  relevant changed files, `failed`, `missing` or `unknown`, with the task's `Tests:` scenarios as
+  a checklist; the hand-off (committed, pushed, pull request, CI; "committed, not pushed" is
+  complete for a restricted session) and the human decision apart and read only; the time since
+  the claim, the Bead's tokens and "repeated failure". A note never proves a stage. Each
+  `nogg test` run record now holds the worktree `state` it tested (head, diff hash, untracked
+  hash; at most 2 s, else `unknown`). The brief's section 9 carries the summary, and `nogg api
+  ticket` and the Console ticket's results show the same view. See `docs/work-context.md`.
+  (SPEC-4aca)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
