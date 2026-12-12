@@ -521,7 +521,10 @@ The service's unit starts `nogg console service run`, which serves only the addr
 `service enable` recorded in `.nogging/state/console/service.json`, a `0600` file in a
 `0700` directory, and refuses inside a supervised session or outside the unit's own
 cgroup. As for the dashboard, a same-user process can still write that file or start the
-unit.
+unit. The operator-only gate is a policy governing Nogging's own command path, not
+an enforcement boundary against agents sharing the operator's user account. File modes,
+record checks and the service cgroup check do not prevent that user from changing the
+record or unit outside the gated command.
 
 **The Orchestration Agent may open the Console (accepted trade-off).** The Product Owner
 decided on 2026-12-10 that the Orchestration Agent may start and configure the Console
