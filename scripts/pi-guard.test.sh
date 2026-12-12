@@ -48,7 +48,7 @@ try {
 }
 
 const { matchesFloor, floorRefusal, touchesConsoleState, writesSessionState, matchesRestricted, shellRefusal,
-  sessionAuthority, toolRefusal } = mod;
+  sessionAuthority, toolRefusal, matchesSpecialist, specialistRole } = mod;
 
 let fail = 0;
 function check(desc, cond) {
@@ -361,6 +361,57 @@ const STANDALONE = {};
       if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
     }
   }
+}
+
+// A specialist cannot commit or close the Bead (pi-harness-parity Decision 8):
+// the in-process child (NOGG_SPECIALIST_OF, no session name) and the
+// out-of-process specialist session alike, whatever the authority.
+{
+  const CHILD = { NOGG_SESSION_ROLE: "specialist:backend-engineer", NOGG_SPECIALIST_OF: "sf-lead-x", NOGG_SESSION_AUTHORITY: "trusted" };
+  const SESSION = { NOGG_SESSION_NAME: "sf-spec-architect-x", NOGG_SESSION_ROLE: "specialist:architect", NOGG_SESSION_AUTHORITY: "trusted" };
+  const LEAD = { NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_ROLE: "lead", NOGG_SESSION_AUTHORITY: "trusted" };
+  check("a specialist child reads as a specialist", specialistRole(CHILD) && specialistRole(SESSION) && !specialistRole(LEAD));
+  for (const cmd of [
+    "git commit -m x", "git commit --amend --no-edit", "git -C ../w commit -am x", "git push origin HEAD", "git merge main",
+    "git rebase -i HEAD~2", "git reset --soft HEAD~1", "git reset HEAD -- f", "git tag v1", "git cherry-pick abc", "git revert HEAD",
+    "git am < p.patch", "git stash", "git update-ref refs/heads/x HEAD", "git commit-tree HEAD^{tree} -m x", "git pull",
+    "git-commit -m x", "/usr/bin/git commit -m x", "env git commit -m x", "cd sub && git commit -m x", "git status; git commit -m x",
+    "bash -c 'git commit -m x'", "echo commit | xargs git", "git -c alias.ci=commit ci -m x", "git ci -m x",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci", "$GIT commit -m x",
+    "git branch -f main HEAD", "git branch -D topic", "git checkout -B main", "git switch -C main",
+    "bd close SPEC-1", "bd update SPEC-1 --status blocked", "bd update SPEC-1 --claim", "bd create --title x", "bd dep add a b",
+    "bd remember x", "bd --json close SPEC-1", "bd -C ../w close SPEC-1", "bd --weird show SPEC-1", "bd sql 'select 1'",
+    "./scripts/nogg task-done SPEC-1", "scripts/nogg session signal done x", "nogg pr open", "python3 scripts/nogg task-done SPEC-1",
+    "./scripts/nogg run-quiet -- git commit -m x", "./scripts/nogg run-quiet -- bd close SPEC-1", "./scripts/nogg --x test changed",
+  ]) {
+    const refusal = shellRefusal(cmd, CHILD);
+    check(`A specialist cannot commit or close the Bead: blocks ${JSON.stringify(cmd)}`,
+      typeof refusal === "string" && refusal.includes("the Lead owns commits and Bead changes") && refusal.includes("allowed instead:"));
+  }
+  check("the out-of-process specialist session is held too", shellRefusal("bd close SPEC-1", SESSION)?.includes("the Lead owns"));
+  check("the refusal names the act", matchesSpecialist("bd close SPEC-1") === "bd close" && matchesSpecialist("git commit -m x") === "git commit");
+  for (const cmd of [
+    "git status", "git diff HEAD", "git log --oneline -5", "git show HEAD", "git blame f", "git grep x", "git ls-files",
+    "git rev-parse HEAD", "git branch", "git branch -a", "git branch --show-current", "git checkout -- f", "git restore f",
+    "git add f", "git switch topic", "git worktree list",
+    "bd show SPEC-1", "bd show SPEC-1 --json", "bd --json show SPEC-1", "bd list --status open", "bd ready", "bd search guard",
+    "bd --db x.db list", "bd", "bd --version",
+    "./scripts/nogg test changed", "scripts/nogg test commit", "./scripts/nogg run-quiet -- scripts/test --only scripts/x.test.sh",
+    "./scripts/nogg validate", "./scripts/nogg doctor", "./scripts/nogg recover", "python3 scripts/nogg test changed",
+    "ls -la", "cat AGENTS.md", "npm test",
+  ]) {
+    check(`a specialist keeps the read ${JSON.stringify(cmd)}`, shellRefusal(cmd, CHILD) === undefined);
+  }
+  check("a Lead still commits and closes", shellRefusal("git commit -m x", LEAD) === undefined && shellRefusal("bd close SPEC-1", LEAD) === undefined);
+  check("a restricted specialist is refused as a specialist first",
+    shellRefusal("git push origin HEAD", { ...CHILD, NOGG_SESSION_AUTHORITY: "restricted" })?.includes("the Lead owns"));
+  check("a restricted specialist keeps the restricted denies", shellRefusal("gh pr list", { ...CHILD, NOGG_SESSION_AUTHORITY: "restricted" })?.includes("restricted authority"));
+  check("the floor still comes first", shellRefusal("sudo git commit", CHILD)?.startsWith("Nogging command floor refuses"));
+  // The `specialist` tool: its child runs under this guard, so restricted and read-only parents keep it.
+  check("restricted keeps the specialist tool", toolRefusal("specialist", { ...LEAD, NOGG_SESSION_AUTHORITY: "restricted" }) === undefined);
+  check("read-only keeps the specialist tool", toolRefusal("specialist", { ...LEAD, NOGG_SESSION_READ_ONLY: "1" }) === undefined);
+  check("a specialist never delegates", toolRefusal("specialist", CHILD)?.includes("never delegates"));
+  check("a specialist session never delegates", toolRefusal("specialist", SESSION)?.includes("never delegates"));
 }
 
 // Every refusal names the rule and an allowed way forward.

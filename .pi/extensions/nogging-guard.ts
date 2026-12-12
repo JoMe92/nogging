@@ -606,10 +606,117 @@ export function restrictedRefusal(hit: string): string {
 	return `Nogging restricted authority refuses "${hit}"; allowed instead: ${advice}`;
 }
 
-/** Why a shell command is refused in this session: the floor always, the restricted denies under restricted authority. */
+// --- Specialists (pi-harness-parity Decision 8) ------------------------------
+// A specialist (an in-process child of the `specialist` tool, or an
+// out-of-process `--role specialist:<type>` session) never commits or changes
+// Beads: the Lead owns both. Over-inclusive like the rest of the guard: Git
+// acts that make or move commits, any Git subcommand an alias could stand for,
+// every `bd` subcommand but four reads and every `nogg` subcommand but five.
+
+/** True in a specialist: the role says so, or the `specialist` tool started this child. */
+export function specialistRole(env: Env = process.env): boolean {
+	return (env.NOGG_SESSION_ROLE ?? "").startsWith("specialist:") || !!env.NOGG_SPECIALIST_OF;
+}
+
+const SPECIALIST_GIT_DENY = new Set(["commit", "commit-tree", "push", "send-pack", "http-push", "subtree", "merge",
+	"pull", "rebase", "reset", "tag", "mktag", "cherry-pick", "revert", "am", "update-ref", "stash", "notes", "replace"]);
+const BD_SPECIALIST_ALLOW = new Set(["show", "list", "ready", "search"]);
+const NOGG_SPECIALIST_ALLOW = new Set(["test", "run-quiet", "validate", "doctor", "recover"]);
+// bd's global options (bd --help): those that take the next word, and the switches.
+const BD_VALUE_OPTIONS = new Set(["--actor", "--db", "-C", "--directory", "--dolt-auto-commit"]);
+const BD_SWITCHES = new Set(["--global", "-h", "--help", "--ignore-schema-skew", "--json", "--profile", "-q", "--quiet",
+	"--readonly", "--sandbox", "-v", "--verbose", "-V", "--version"]);
+// `git branch -f|-d|-m|-c|-u ...` moves, deletes or copies a branch; `checkout -B` / `switch -C` reset one.
+const BRANCH_MOVES = /^(-[a-zA-Z]*[fdDmMcCu][a-zA-Z]*|--(force|delete|move|copy|set-upstream-to|unset-upstream|edit-description)(=.*)?)$/;
+const BRANCH_RESETS = /^(-[a-zA-Z]*[BC][a-zA-Z]*|--force-create(=.*)?)$/;
+
+const LEAD_OWNS = "the Lead owns commits and Bead changes";
+const SPECIALIST_ADVICE = "leave your changes uncommitted and name in your result what the Lead should commit, close or record; read with git status, diff, log or show, `bd show|list|ready|search`, and run `./scripts/nogg test|run-quiet|validate|doctor|recover`";
+
+// The index of bd's subcommand, "option" for an option the guard cannot place, or undefined for none.
+function bdSubcommand(words: string[], at: number): number | "option" | undefined {
+	let i = at + 1;
+	while (i < words.length && words[i].startsWith("-")) {
+		if (BD_VALUE_OPTIONS.has(words[i])) i += 2;
+		else if (BD_SWITCHES.has(words[i]) || /^--[a-z-]+=/.test(words[i])) i += 1;
+		else return "option";
+	}
+	return i < words.length ? i : undefined;
+}
+
+// Where `nogg` runs at this position: the program itself, or the script a Python interpreter runs.
+function noggAt(words: string[], at: number): number | undefined {
+	const name = program(words[at]);
+	if (name === "nogg") return at;
+	if (!/^python[0-9.]*$/.test(name)) return undefined;
+	const script = words.findIndex((w, j) => j > at && !w.startsWith("-"));
+	return script > 0 && program(words[script]) === "nogg" ? script : undefined;
+}
+
+function specialistHit(words: string[], at: number): string | undefined {
+	const name = program(words[at]);
+	if (name === "git") {
+		if (gitCommandLineAlias(words, at)) return "git -c alias";
+		const sub = subcommandCandidates(words, at + 1, "git")[0];
+		if (sub === undefined) return undefined;
+		const word = words[sub];
+		if (unreadable(word)) return "git with an expanded subcommand";
+		if (SPECIALIST_GIT_DENY.has(word)) return `git ${word}`;
+		if (!GIT_LOCAL.has(word)) return "git outside its local subcommands";
+		const flags = words.slice(sub + 1);
+		if (word === "branch" && flags.some((w) => BRANCH_MOVES.test(w))) return "git branch moving or deleting a branch";
+		if ((word === "checkout" || word === "switch") && flags.some((w) => BRANCH_RESETS.test(w))) return `git ${word} resetting a branch`;
+		return undefined;
+	}
+	if (name === "bd") {
+		const sub = bdSubcommand(words, at);
+		if (sub === undefined) return undefined;
+		if (sub === "option") return "bd with an option the guard cannot place";
+		if (unreadable(words[sub])) return "bd with an expanded subcommand";
+		return BD_SPECIALIST_ALLOW.has(words[sub]) ? undefined : `bd ${words[sub]}`;
+	}
+	const nogg = noggAt(words, at);
+	if (nogg !== undefined) {
+		// An option without `=` may have taken the first word as its value, so every candidate must be allowed.
+		for (const sub of subcommandCandidates(words, nogg + 1, "")) {
+			if (unreadable(words[sub])) return "nogg with an expanded subcommand";
+			if (!NOGG_SPECIALIST_ALLOW.has(words[sub])) return `nogg ${words[sub]}`;
+		}
+	}
+	return undefined;
+}
+
+/** The commit or Beads act a specialist's shell command reaches, else undefined. */
+export function matchesSpecialist(command: string): string | undefined {
+	if (typeof command !== "string") return undefined;
+	for (const { words: lexed } of shellCommandsWithFeeds(command)) {
+		if (gitConfigEnvironment(lexed)) return "GIT_CONFIG_* environment";
+		for (const at of namePositions(lexed)) if (expandedName(lexed[at])) return "an expanded command name";
+		const positions = commandPositions(lexed);
+		// `echo commit | xargs git`: xargs appends words the guard cannot read.
+		const words = positions.some((at) => /^(xargs|parallel)$/.test(program(lexed[at]))) ? [...lexed, "$stdin"] : lexed;
+		for (const at of positions) {
+			const hit = specialistHit(normalised(words, at), at);
+			if (hit) return hit;
+		}
+	}
+	return undefined;
+}
+
+export function specialistRefusal(hit: string): string {
+	const advice = SPECIAL_ADVICE[hit] ? `${SPECIAL_ADVICE[hit]}; and ${SPECIALIST_ADVICE}` : SPECIALIST_ADVICE;
+	return `Nogging specialist role refuses "${hit}": ${LEAD_OWNS}; allowed instead: ${advice}`;
+}
+
+/** Why a shell command is refused in this session: the floor always, a specialist's
+ * commit and Beads acts in a specialist, the restricted denies under restricted authority. */
 export function shellRefusal(command: string, env: Env = process.env): string | undefined {
 	const floor = matchesFloor(command);
 	if (floor) return floorRefusal(floor);
+	if (specialistRole(env)) {
+		const hit = matchesSpecialist(command);
+		if (hit) return specialistRefusal(hit);
+	}
 	if (sessionAuthority(env) !== "restricted") return undefined;
 	const hit = matchesRestricted(command);
 	return hit ? restrictedRefusal(hit) : undefined;
@@ -624,6 +731,14 @@ const BUILTIN_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", 
 
 export function toolRefusal(toolName: string, env: Env = process.env): string | undefined {
 	const readOnly = readOnlySession(env);
+	// The `specialist` tool runs a child Pi under this guard, with this session's
+	// authority and read-only setting (nogging-specialists.ts), so it is no way
+	// around them; a specialist itself never delegates.
+	if (toolName === "specialist") {
+		return specialistRole(env)
+			? "Nogging specialist role refuses the specialist tool: a specialist never delegates; allowed instead: do the work yourself, or say in your result that the Lead should ask another specialist"
+			: undefined;
+	}
 	// An allowlist: a tool registered by an extension is refused too.
 	if (readOnly && !READ_ONLY_TOOLS.has(toolName)) {
 		return `Nogging read-only session refuses the ${toolName} tool; allowed instead: read, grep, find and ls, and report what you found in your reply`;
@@ -643,7 +758,8 @@ export function toolRefusal(toolName: string, env: Env = process.env): string | 
 // A supervised session loads this file from its launch snapshot, so the CLI
 // helper comes from the checkout that launched it (NOGG_SESSION_ROOT).
 function helperPath(): string {
-	const root = process.env.NOGG_SESSION_NAME ? process.env.NOGG_SESSION_ROOT : undefined;
+	// A specialist child has no session name but loads the same snapshot.
+	const root = process.env.NOGG_SESSION_NAME || process.env.NOGG_SPECIALIST_OF ? process.env.NOGG_SESSION_ROOT : undefined;
 	if (root && existsSync(resolve(root, "scripts/nogg"))) return resolve(root, "scripts/nogg");
 	return resolve(dirname(fileURLToPath(import.meta.url)), "../../scripts/nogg");
 }
@@ -852,7 +968,9 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 		const reason = shellRefusal(command);
 		if (reason) {
 			const hit = matchesFloor(command);
+			const special = !hit && specialistRole() ? matchesSpecialist(command) : undefined;
 			if (ctx.hasUI) ctx.ui.notify(hit ? `Nogging floor blocked: ${hit}`
+				: special ? `Nogging specialist role blocked: ${special}`
 				: `Nogging restricted authority blocked: ${matchesRestricted(command)}`, "warning");
 			return { block: true, reason };
 		}

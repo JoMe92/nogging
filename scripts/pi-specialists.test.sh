@@ -6,6 +6,10 @@
 #    tool and names the Git state a child started from
 #    (scripts/pi-specialists.test.mjs, fake pi, ctx and spawner).
 #
+# 2. small (Node, the guard from a launch snapshot): a specialist child, which
+#    has no session name, reaches the CLI helper of the launching checkout, so
+#    it writes outside openspec/ and is refused inside it and at `git commit`.
+#
 # Offline: no real pi, bd, model or network. Like floor-parity.test.sh, the Node
 # step prints a SKIP line where node cannot strip types, and fails under CI.
 set -euo pipefail
@@ -41,6 +45,37 @@ else
   else
     cat "$work/node.out"
     bad "specialists extension tests failed"
+  fi
+fi
+
+# --- 2. the guard a child loads from the launch snapshot ------------------------
+if [[ ${strip[*]-} != none ]] && command -v node >/dev/null 2>&1; then
+  snap="$work/state/sessions/sf-lead-x.pi-extensions"
+  mkdir -p "$snap" "$work/repo/src"
+  cp "$root/.pi/extensions/nogging-guard.ts" "$snap/"
+  git -C "$work/repo" init -q
+  if out=$(cd "$work/repo" && NOGG_SESSION_ROOT="$root" NOGG_SESSION_ROLE=specialist:backend-engineer \
+      NOGG_SPECIALIST_OF=sf-lead-x NOGG_SESSION_AUTHORITY=trusted \
+      node ${strip[@]+"${strip[@]}"} --no-warnings --input-type=module - "$snap/nogging-guard.ts" "$work/repo" <<'NODE' 2>&1
+import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+let handler;
+mod.default({ on(_event, fn) { handler = fn; } });
+const ctx = { cwd: process.argv[3], hasUI: false };
+const write = await handler({ toolName: "write", input: { path: "src/x.ts", content: "x" } }, ctx);
+const spec = await handler({ toolName: "write", input: { path: "openspec/x.md", content: "x" } }, ctx);
+const commit = await handler({ toolName: "bash", input: { command: "git commit -am x" } }, ctx);
+const problems = [];
+if (write !== undefined) problems.push(`src/x.ts was refused: ${write.reason}`);
+if (!spec?.block) problems.push("openspec/x.md was allowed");
+if (!commit?.reason?.includes("the Lead owns commits")) problems.push(`git commit: ${JSON.stringify(commit)}`);
+console.log(problems.join("; "));
+process.exit(problems.length ? 1 : 0);
+NODE
+  ); then
+    ok "a specialist child's snapshot guard writes outside openspec/, refuses openspec/ and git commit"
+  else
+    bad "the snapshot guard in a specialist child: $out"
   fi
 fi
 
