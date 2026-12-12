@@ -525,7 +525,7 @@ supervised Lead without a known authority passes `restricted`.
   read-only entries, and its children get only `read`, `grep`, `find` and `ls`
   and stay read-only under their own guard.
 - Each child has a wall time, `pi_specialists.timeout_seconds` (default 1800;
-  see [Configuration](configuration.md)).
+  see [Configuration](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md)).
 - On the wall time or an abort, the child's process group gets SIGTERM, then
   SIGKILL 5 seconds later. On the session's shutdown, which includes `/reload`,
   every child of the runtime is killed at once.

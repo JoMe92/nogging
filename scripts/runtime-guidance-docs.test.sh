@@ -98,8 +98,8 @@ for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs
 # A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
 # and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
 # guidance still says Pi has no in-process subagent.
-require("AGENTS.md", "Codex and Antigravity have no in-process subagent", "Pi delegates in process",
-        "`.pi/extensions/nogging-specialists.ts`")
+require("AGENTS.md", "in Codex and Antigravity a specialist is a separate session",
+        "Pi delegates in process (the `specialist` tool)")
 require("templates/agents-block.md", "Pi delegates in process", "`.pi/extensions/nogging-specialists.ts`")
 require("docs/using-with-pi.md", "`specialist` tool", "`pi_specialists.timeout_seconds`",
         "names the Lead as the owner of commits and Bead changes")
