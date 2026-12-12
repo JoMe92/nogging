@@ -85,7 +85,8 @@ for raw in sys.stdin:
     if frame["type"] == "user":
         open(transcript, "a").write(json.dumps({"user": frame["message"]["content"]}) + "\n")
         out({"type": "system", "subtype": "init", "session_id": session, "model": "claude-sonnet-5-5" if mode == "wrongmodel" else model + "[1m]",
-             "tools": ["Bash", "Read"] if mode == "tools" else [], "mcp_servers": [], "plugins": [],
+             "tools": ["Bash", "Read"] if mode == "tools" else [], "mcp_servers": [],
+             "plugins": [{"name": "cc-plugin-privacy", "path": "builtin", "source": "cc-plugin-privacy@builtin"}],
              "permissionMode": "dontAsk", "claude_code_version": "2.1.346", "cwd": os.getcwd()})
         if mode == "normal":
             delta("Hello wor", split=True)

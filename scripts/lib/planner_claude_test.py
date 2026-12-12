@@ -101,12 +101,16 @@ class TranslatorTest(unittest.TestCase):
     def test_init_must_prove_scope_model_and_session(self):
         for extra, code in (({"tools": ["Read"]}, "unsafe_tool"), ({"tools": None}, "unsafe_tool"),
                             ({"mcp_servers": [{"name": "x", "status": "connected"}]}, "unsafe_tool"),
-                            ({"plugins": [{"name": "p"}]}, "unsafe_tool"),
+                            ({"plugins": [{"name": "p", "path": "/home/u/.claude/plugins/p"}]}, "unsafe_tool"),
+                            ({"plugins": [{"name": "b", "path": "builtin"}, {"name": "p"}]}, "unsafe_tool"),
+                            ({"plugins": "all"}, "unsafe_tool"),
                             ({"permissionMode": "bypassPermissions"}, "unsafe_tool"),
                             ({"session_id": "ffffffff-89ab-cdef-0123-456789abcdef"}, "session_mismatch"),
                             ({"model": "claude-sonnet-5-5"}, "model_mismatch"), ({"model": None}, "model_mismatch")):
             self.refused(pc.Translator(request()), init(**extra), code)
         self.assertTrue(pc.Translator(request()).handle(init(model="claude-opus-5-5[1m]")))
+        # The plugins Claude Code ships inside itself, as 2.1.346 reports them with no tool and no MCP server.
+        self.assertTrue(pc.Translator(request()).handle(init(plugins=[{"name": "cc-plugin-privacy", "path": "builtin"}])))
 
     def test_nothing_is_shown_before_the_proof(self):
         translator = pc.Translator(request())
