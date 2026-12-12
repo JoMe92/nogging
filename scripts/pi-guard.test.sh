@@ -47,7 +47,7 @@ try {
   process.exit(2);
 }
 
-const { matchesFloor, floorRefusal, touchesConsoleState, matchesRestricted, shellRefusal,
+const { matchesFloor, floorRefusal, touchesConsoleState, writesSessionState, matchesRestricted, shellRefusal,
   sessionAuthority, toolRefusal } = mod;
 
 let fail = 0;
@@ -139,6 +139,38 @@ blocked("git filter-branch", "git filter-branch --force");
   allows("a grep for the text", "grep", { pattern: ".nogging/state/console", path: "docs" });
   allows("a shell command on other state", "bash", { command: "ls .nogging/state/sessions" });
   allows("the Console command", "bash", { command: "./scripts/nogg console login" });
+  rmSync(checkout, { recursive: true, force: true });
+}
+
+// A Pi inbox and the session state are written only by Nogging (pi-harness-parity Decision 7).
+{
+  const { mkdtempSync, mkdirSync, rmSync, symlinkSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const checkout = mkdtempSync(join(tmpdir(), "pi-inbox-guard-"));
+  const sessions = join(checkout, ".nogging/state/sessions");
+  mkdirSync(join(sessions, "sf-lead-x.pi-inbox"), { recursive: true });
+  mkdirSync(join(checkout, "custom-state/sf-lead-y.pi-inbox"), { recursive: true });
+  symlinkSync(sessions, join(checkout, "alias"));
+  const saved = process.env.NOGG_PI_INBOX;
+  process.env.NOGG_PI_INBOX = join(checkout, "custom-state/sf-lead-y.pi-inbox");
+  const refuses = (desc, tool, input) => check(`Pi inbox: refuses ${desc}`, writesSessionState(tool, input, checkout) === true);
+  const allows = (desc, tool, input) => check(`Pi inbox: allows ${desc}`, writesSessionState(tool, input, checkout) === false);
+  refuses("The guard refuses a write into a Pi inbox", "write", { path: ".nogging/state/sessions/sf-lead-x.pi-inbox/1-0123456789abcdef.msg.json", content: "{}" });
+  refuses("a write of another session's record", "write", { path: join(sessions, "sf-lead-z.json"), content: "{}" });
+  refuses("an edit through a link to the sessions directory", "edit", { path: "alias/sf-lead-z.json", oldText: "a", newText: "b" });
+  refuses("a write into this session's own sessions directory, wherever it is", "write", { path: "custom-state/sf-lead-y.json", content: "{}" });
+  refuses("a shell write into an inbox", "bash", { command: "cat m > .nogging/state/sessions/sf-lead-x.pi-inbox/1-0123456789abcdef.msg.json" });
+  refuses("a shell command naming the inbox variable", "bash", { command: "cp m \"$NOGG_PI_INBOX/\"" });
+  refuses("a shell copy into the sessions directory", "bash", { command: "cp x.json .nogging/state/sessions/" });
+  refuses("a shell redirection into a record", "bash", { command: "echo '{}' >> .nogging/state/sessions/sf-lead-z.json" });
+  allows("a shell listing of the session state", "bash", { command: "ls .nogging/state/sessions" });
+  allows("a shell read with stderr redirected", "bash", { command: "cat .nogging/state/sessions/sf-lead-z.json 2>&1" });
+  allows("a read of a session record", "read", { path: ".nogging/state/sessions/sf-lead-z.json" });
+  allows("the send command", "bash", { command: "./scripts/nogg session send sf-lead-x 'keep going'" });
+  allows("the inbox tests", "bash", { command: "scripts/test --only scripts/pi-inbox.test.sh" });
+  allows("a write whose content names an inbox", "write", { path: "docs/using-with-pi.md", content: "the <name>.pi-inbox directory" });
+  if (saved === undefined) delete process.env.NOGG_PI_INBOX; else process.env.NOGG_PI_INBOX = saved;
   rmSync(checkout, { recursive: true, force: true });
 }
 

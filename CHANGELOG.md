@@ -19,6 +19,13 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
+  extension takes it once and acknowledges it, so `session kickoff`, `send` and `nudge --message`
+  report `delivered (started)` or `delivered (queued)` and never type into Pi's pane on that path.
+  Kickoff first waits until Pi writes its readiness marker. A message Pi never takes is withdrawn
+  and reported `unverified`; one it took without acknowledging is never sent again, even across a
+  crash. Without the marker (an older payload), the pane path runs as before and says
+  `unverified`. See `docs/using-with-pi.md` *Delivery*. (SPEC-i1l2)
 - A restricted Pi Lead no longer pushes: the Pi guard now denies what Claude's restricted profile
   denies (`git push`, `gh`, remote Git and Dolt sync, `git config`, `chmod -R`, `curl`, `wget`) and
   MCP tools, keyed by the authority the launch exports, and a supervised session without one is
