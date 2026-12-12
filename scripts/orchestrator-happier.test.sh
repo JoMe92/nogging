@@ -67,7 +67,7 @@ case "${1:-}" in
               if [[ -f "$d/rollout-target" ]]; then
                 python3 -c 'import json, sys
 open(sys.argv[1], "a").write(json.dumps({"type": "response_item", "payload": {"type": "message", "role": "user",
-    "content": [{"type": "input_text", "text": sys.argv[2]}]}}) + "\n")' "$(cat "$d/rollout-target")" "$4"
+    "content": [{"type": "input_text", "text": sys.argv[2]}]}}) + "\n")' "$(cat "$d/rollout-target")" "${@: -1}"
               fi
               cat "$d/send.json" ;;
     esac ;;
@@ -316,6 +316,40 @@ check "auth: no native fallback" "never logs in, switches account or falls back 
 remotes
 [[ ! -e "$state" ]] && ok "auth/version: no selection was recorded" || bad "auth/version: state written"
 
+# --- Happier unreachable at attribution and at stop ---------------------------
+# Never learned is not never registered: the stop is not verified, and the remote
+# session the launch registered meanwhile is still recognised by its host process.
+"$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 || { bad "lookup: start refused"; cat "$out"; }
+supervise lookup
+wait_for 10 running || bad "lookup: never running"
+wait_for 10 bash -c '[[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get(\"happier_lookup\"))" "$1")" == none-registered ]]' _ "$rec" \
+  || bad "lookup: the first answered lookup was not recorded"
+touch "$stub/timeout"
+lost="$(cat "$TMUX_STUB_DIR/child-$name")"
+remotes "$(remote lost-session "$lost" "$OTHER_THREAD")"     # registered, but unseen
+wait_for 10 bash -c '[[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get(\"happier_lookup\"))" "$1")" == failed ]]' _ "$rec" \
+  && ok "lookup: an unanswered lookup is recorded as failed, apart from none registered" || bad "lookup: $(cat "$rec")"
+"$nogg" orchestrator status >"$out" 2>&1
+check "lookup: status does not claim that nothing was registered" "remote lookup-failed (not ready)"
+"$nogg" orchestrator stop >"$out" 2>&1 && bad "lookup: the stop was reported complete" || true
+check "lookup: the stop is unknown, not complete" "the orchestrator stop is unknown, not verified"
+check "lookup: it says why" "Happier could not be asked whether this launch registered a remote session"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["remote_stop"]=="lookup-failed" and int(sys.argv[2]) in [i["pid"] for i in d["identities"]], d' \
+  "$evidence" "$lost" && ok "lookup: the evidence keeps the captured host process" || bad "lookup: evidence $(cat "$evidence")"
+wait_for 10 ended lookup || bad "lookup: the supervisor never exited"
+rm -f "$stub/timeout"
+"$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 && bad "lookup: a start went ahead" || true
+check "lookup: the unverified stop blocks a start" "the last orchestrator stop was unknown"
+rm -f "$evidence"           # an operator who skips the reconciliation
+"$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 && bad "lookup: a start ignored the lost session" || true
+check "lookup: the next start finds the lost session by its captured host process" "with unknown ownership: lost-session (host process $lost"
+before="$(launches)"
+"$nogg" orchestrator stop >"$out" 2>&1 || { bad "lookup: the reconciling stop refused"; cat "$out"; }
+grep -qxF lost-session "$stub/stopped" && [[ ! -f "$evidence" && "$(field "$rec" happier_session_id)" == lost-session ]] \
+  && ok "lookup: once Happier answers, the stop finds, stops and verifies the lost session" || bad "lookup: $(cat "$out")"
+[[ "$(launches)" == "$before" ]] && ok "lookup: no second agent at any point" || bad "lookup: a launch happened"
+remotes
+
 # --- The operator opens the correct Happier session --------------------------
 : >"$RUNTIME_CALLS"
 "$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 || bad "happier start: refused"
@@ -368,6 +402,21 @@ for message in "MESSAGE ONE" "MESSAGE TWO" "MESSAGE THREE"; do
   [[ "$count" == 1 ]] && ok "send: '$message' went out exactly once" || bad "send: '$message' went out $count times"
 done
 grep -q -- "--local-id" "$stub/send.argv" && ok "send: each send carries its own local ID" || bad "send: no local ID"
+printf '%s\n' "$rollout" >"$stub/rollout-target"
+"$nogg" session send "$name" "-x leading dash, not an option" >"$out" 2>&1 || { bad "dash: refused"; cat "$out"; }
+check "dash: a dash-leading message is delivered and received" "received by its Codex conversation"
+python3 - "$stub/send.argv" <<'PY' && ok "dash: every option precedes --, the session and message follow it" || bad "dash: argv"
+import sys
+sends = [s.split("\0") for s in open(sys.argv[1], "rb").read().decode().split("session\0send\0") if s]
+argv = sends[-1][:-1] if sends[-1][-1] == "" else sends[-1]
+assert argv[argv.index("--") + 1:] == ["owned-session", "-x leading dash, not an option"], argv
+assert "--json" in argv[:argv.index("--")] and "--local-id" in argv[:argv.index("--")], argv
+PY
+count="$(grep -c '^happier session send' "$stub/calls.log")"
+"$nogg" session send "$name" -- "--wait" >"$out" 2>&1 && bad "dash: a flag-shaped message was sent" || true
+check "dash: a message that is a Happier flag is refused" "is one of Happier's own flags"
+[[ "$(grep -c '^happier session send' "$stub/calls.log")" == "$count" ]] && ok "dash: nothing was sent for it" || bad "dash: it was sent"
+rm -f "$stub/rollout-target"
 sends="$(grep -c '^happier session send' "$stub/calls.log")"
 
 # --- Stop cannot verify a detached remote process -------------------------------

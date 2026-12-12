@@ -147,6 +147,34 @@ class AttributionTest(unittest.TestCase):
         self.assertIsNone(remote("a", 1).link)
         self.assertEqual(remote("a", 1, url="https://app.example/s/a").link, "https://app.example/s/a")
 
+    def test_a_link_never_carries_a_query_fragment_or_user_info(self):
+        self.assertEqual(remote("a", 1, url="https://op:pw@app.example:8443/s/a?attach=SECRET#key=SECRET").link,
+                         "https://app.example:8443/s/a")
+        for bad in ("http://app.example/s/a", "javascript:alert(1)", "https:///nohost", 7):
+            self.assertIsNone(h.safe_link(bad), bad)
+
+    def test_a_process_the_previous_launch_captured_is_unknown_ownership(self):
+        lost = remote("lost-session", 5151, thread=None)
+        operator = remote("operator-session", 999, thread=OTHER_THREAD)
+        found = h.unowned_runtimes([lost, operator], set(), REPO, None, None, previous_pids={5151})
+        self.assertEqual([r.id for r in found], ["lost-session"])
+        self.assertEqual(h.unowned_runtimes([lost], set(), REPO, None, None), [])
+        self.assertEqual(h.unowned_runtimes([lost], {5151}, REPO, None, None, previous_pids={5151}), [])
+
+
+class SendArgvTest(unittest.TestCase):
+    def test_options_come_before_the_terminator(self):
+        argv = h.send_argv("owned-session", "  -x a leading dash  ", "nogg-1")
+        self.assertEqual(argv, ["session", "send", "--json", "--local-id", "nogg-1", "--",
+                                "owned-session", "-x a leading dash"])
+
+    def test_a_message_that_is_a_happier_flag_is_refused(self):
+        for message in ("--wait", " --json ", "--model", "--", ""):
+            with self.assertRaises(ValueError):
+                h.send_argv("owned-session", message, "nogg-1")
+        with self.assertRaises(ValueError):
+            h.send_argv("-owned", "hello", "nogg-1")
+
 
 class ReadinessTest(unittest.TestCase):
     def test_the_three_facts_are_reported_apart(self):
@@ -173,6 +201,13 @@ class StopVerdictTest(unittest.TestCase):
 
     def test_a_launch_that_never_registered_needs_only_the_processes(self):
         self.assertTrue(h.stop_verdict(self.GONE, "not-registered", "not-registered").complete)
+
+    def test_an_unanswered_lookup_is_not_never_registered(self):
+        verdict = h.stop_verdict(self.GONE, "lookup-failed", "lookup-failed")
+        self.assertEqual(verdict.outcome, "unknown")
+        self.assertIn("could not be asked", " ".join(verdict.reasons))
+        alive = [(4200, "100", None), (4242, "101", "101")]
+        self.assertEqual(h.stop_verdict(alive, "lookup-failed", "lookup-failed").outcome, "partial")
 
     def test_a_stale_active_flag_is_not_a_survivor(self):
         verdict = h.stop_verdict(self.GONE, "stopped", "reachable")

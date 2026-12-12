@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 from dataclasses import dataclass, field
 
 # --- the child environment ---------------------------------------------------------
@@ -213,6 +214,21 @@ class Remote:
         return self.metadata.get("startedBy") == "daemon" or self.metadata.get("startedFromDaemon") is True
 
 
+def safe_link(value) -> str | None:
+    """An https link without user info, query or fragment, which can carry a secret
+    (an attach token, a key in a `#` fragment); anything else is no link."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(value.strip())
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not parts.hostname:
+        return None
+    host = parts.hostname + (f":{parts.port}" if parts.port else "")
+    return urllib.parse.urlunsplit(("https", host, parts.path, "", ""))
+
+
 def remote_of(session) -> Remote | None:
     """A session object of `session list` or `session status`, or None."""
     if not isinstance(session, dict):
@@ -222,8 +238,8 @@ def remote_of(session) -> Remote | None:
         return None
     metadata = session.get("metadata") if isinstance(session.get("metadata"), dict) else {}
     active = session.get("active")
-    link = next((session[key] for key in ("url", "link", "webUrl")
-                 if isinstance(session.get(key), str) and session[key].startswith("https://")), None)
+    link = next((safe_link(session[key]) for key in ("url", "link", "webUrl")
+                 if safe_link(session.get(key))), None)
     return Remote(sid, active if isinstance(active, bool) else None, metadata, link)
 
 
@@ -260,20 +276,24 @@ def attribute(remotes, owned_pids, workdir: str, host: str) -> Attribution:
 
 
 def unowned_runtimes(remotes, owned_pids, workdir: str, remote_id: str | None,
-                     thread: str | None) -> list[Remote]:
+                     thread: str | None, previous_pids=()) -> list[Remote]:
     """Active remote sessions that operate the orchestrator's recorded remote session or
     Codex conversation but run outside the owned tmux session (for example started by the
-    Happier daemon after a send to an inactive ID). They are unknown ownership: never
+    Happier daemon after a send to an inactive ID), or whose host process is one the
+    orchestrator's previous launch captured although its remote ID was never learned
+    (Happier was unreachable when it was looked up). They are unknown ownership: never
     adopted, never stopped by Nogging, and a new start waits until the operator reconciles
     them. A separate Happier session in the same directory is not one of them."""
-    owned_pids = set(owned_pids)
+    owned_pids, previous_pids = set(owned_pids), set(previous_pids) - set(owned_pids)
     found = []
     for remote in remotes:
         if remote.active is False:
             continue
         ours_by_id = remote_id is not None and remote.id == remote_id
         ours_by_thread = thread is not None and remote.thread == thread
-        if (ours_by_id or ours_by_thread) and remote.host_pid not in owned_pids:
+        ours_by_process = (remote.host_pid is not None and remote.host_pid in previous_pids
+                           and remote.metadata.get("path") in (None, workdir))
+        if (ours_by_id or ours_by_thread or ours_by_process) and remote.host_pid not in owned_pids:
             found.append(remote)
     return found
 
@@ -289,12 +309,37 @@ def unowned_refusal(found, socket: str = "nogging") -> str:
             f"status` and start again")
 
 
+# --- delivery: the argv of one send ------------------------------------------------
+
+# Happier reads these anywhere in its argv, even after `--`, so a message that is one of
+# them would set the flag instead of being sent.
+SEND_FLAGS = ("--json", "--wait", "--timeout", "--model", "--permission-mode", "--local-id", "--")
+
+
+def send_argv(remote_id: str, message: str, local_id: str) -> list[str]:
+    """`happier session send` with every option before `--` and the session and the
+    message after it, so a message with a leading dash is never read as an option.
+    Happier trims the message, so the trimmed text is what is sent and verified.
+    Happier has no stdin or file input for a message: it stays visible in this
+    process's argv to the same user."""
+    text = message.strip()
+    if not text:
+        raise ValueError("the message is empty")
+    if text in SEND_FLAGS:
+        raise ValueError(f"the message {text!r} is one of Happier's own flags, which it reads "
+                         f"anywhere in its argv; it would not be sent as text")
+    if remote_id.startswith("-") or local_id.startswith("-"):
+        raise ValueError("a session or local ID cannot start with a dash")
+    return ["session", "send", "--json", "--local-id", local_id, "--", remote_id, text]
+
+
 # --- readiness: three facts, reported apart ----------------------------------------
 
 def readiness(process: str, backend: str, remote: str) -> dict:
     """process: alive | gone | unknown; backend: ready (its Codex conversation is
     recorded and stored) | starting | unknown; remote: reachable | inactive |
-    unreachable | unknown | not-registered. Ready only when all three agree; a live
+    unreachable | unknown | not-registered | lookup-failed (Happier could not say whether
+    a remote session was registered). Ready only when all three agree; a live
     process never implies that Happier is reachable."""
     return {"process": process, "backend": backend, "remote": remote,
             "ready": process == "alive" and backend == "ready" and remote == "reachable"}
@@ -326,9 +371,11 @@ def stop_verdict(identities, remote_stop: str, remote_after: str) -> StopVerdict
     """Whether a stop is complete, from agreeing process and remote evidence.
 
     `identities`: `(pid, recorded start, current start or None)` of every captured owned
-    process; `remote_stop`: stopped | refused | timeout | not-registered (no remote
-    session was ever recorded); `remote_after`: the remote state afterwards (inactive |
-    reachable meaning still active | unknown | not-registered).
+    process; `remote_stop`: stopped | refused | timeout | not-registered (Happier was
+    asked and the launch registered no remote session) | lookup-failed (Happier could
+    not be asked, so a registered session may exist unseen); `remote_after`: the remote
+    state afterwards (inactive | reachable meaning still active | unknown |
+    not-registered | lookup-failed).
 
     Complete needs every captured identity gone and the owned remote session stopped and
     inactive. A surviving process is a partial stop. A remote that still flags itself
@@ -345,8 +392,12 @@ def stop_verdict(identities, remote_stop: str, remote_after: str) -> StopVerdict
     if unreadable:
         reasons.append("the start time of owned process(es) " + ", ".join(map(str, unreadable))
                        + " was never captured")
-    if remote_stop == "not-registered" and remote_after == "not-registered":
-        remote_ok = True     # the launch never registered a remote session: nothing to stop
+    if remote_stop == "lookup-failed" or remote_after == "lookup-failed":
+        remote_ok = False    # never learned: not the same as never registered
+        reasons.append("Happier could not be asked whether this launch registered a remote "
+                       "session, so one may still be active and reachable from a phone")
+    elif remote_stop == "not-registered" and remote_after == "not-registered":
+        remote_ok = True     # Happier says the launch registered no remote session
     else:
         remote_ok = remote_after == "inactive" and remote_stop in ("stopped", "refused", "not-registered")
         if remote_after == "reachable":

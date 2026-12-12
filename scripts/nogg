@@ -15255,14 +15255,16 @@ def orchestrator_happier_module():
     orchestrator_selection_module()    # puts scripts/lib on sys.path
     import orchestrator_happier
     return orchestrator_happier
-def happier_call(*args, kind, timeout=None):
-    """One `happier <args> --json` call, bounded, under the allowlisted environment."""
+def happier_call(*args, kind, timeout=None, json_flag=True):
+    """One `happier <args> --json` call, bounded, under the allowlisted environment
+    (`json_flag=False` when `args` already places `--json` before a `--`)."""
     module = orchestrator_happier_module()
     env, _removed = module.child_environment(dict(os.environ))
     env.pop(module.BACKEND_MODE[0], None)
     limit = float(timeout or scfg("orchestrator_happier_timeout_seconds", 15))
     try:
-        res = subprocess.run(["happier", *args, "--json"], capture_output=True, text=True,
+        res = subprocess.run(["happier", *args, *(["--json"] if json_flag else [])],
+                             capture_output=True, text=True,
                              timeout=limit, env=env, cwd=str(ORCHESTRATOR_HOME))
     except subprocess.TimeoutExpired:
         return module.read_answer(None, kind, timed_out=True)
@@ -15334,22 +15336,37 @@ def happier_attribute(rec):
     the Codex conversation that session names: from attributable evidence (the
     session's host process is a process of the owned tmux session, in this directory,
     on this host, started from the terminal), never the newest session of the path.
-    Returns the record, with the IDs once they are known."""
-    if rec.get("happier_session_id") or ROOT != ORCHESTRATOR_HOME or not rec.get("name"):
+    Returns the record, with the IDs once they are known.
+
+    Until then the record says how the last lookup went (`happier_lookup`): `failed`
+    when Happier could not be asked, `ambiguous`, or `none-registered`; and it keeps the
+    owned process identities, so a stop and the next start can still find a session
+    registered while Happier was unreachable. Only `none-registered` means that Happier
+    was asked and knows no session of this launch."""
+    if rec.get("happier_session_id") or not rec.get("name"):
         return rec
     module = orchestrator_happier_module()
+    rec_path = orchestrator_sessions_dir() / f"{rec['name']}.json"
+    owned = happier_owned_identities(rec)
+    captured = [{"pid": pid, "start": start} for pid, start in owned if start]
     remotes, answer = happier_remotes()
+    def note(lookup, **extra):
+        fields = {"happier_lookup": lookup, "happier_process_identities": captured, **extra}
+        if all(rec.get(key) == value for key, value in fields.items() if key != "happier_lookup_at"):
+            return rec
+        fields["happier_lookup_at"] = now()
+        return _merge_record_fields(rec_path, fields) if rec_path.exists() else {**rec, **fields}
     if remotes is None:
         print(f"WARN: {module.failure_text(answer, 'the remote session lookup')}", file=sys.stderr)
-        return rec
-    owned = happier_owned_identities(rec)
+        return note("failed", happier_lookup_code=answer.code)
     found = module.attribute(remotes, {pid for pid, _start in owned}, rec.get("working_dir") or "",
                              socket.gethostname())
     if found.status == "ambiguous":
         print("WARN: the owned Happier session cannot be told apart: " + "; ".join(found.reasons)
               + "; no remote ID was recorded", file=sys.stderr)
+        return note("ambiguous")
     if found.status != "owned":
-        return rec
+        return note("none-registered")
     thread = found.remote.thread
     try:
         thread = thread if str(uuid.UUID(thread)) == thread else None
@@ -15357,10 +15374,9 @@ def happier_attribute(rec):
         thread = None
     fields = {"happier_session_id": found.remote.id, "happier_host_pid": found.remote.host_pid,
               "happier_link": found.remote.link, "happier_attributed_at": now(),
-              "happier_process_identities": [{"pid": pid, "start": start} for pid, start in owned if start]}
+              "happier_lookup": "owned", "happier_process_identities": captured}
     if thread:
         fields["codex_thread_id"] = thread
-    rec_path = orchestrator_sessions_dir() / f"{rec['name']}.json"
     return _merge_record_fields(rec_path, fields) if rec_path.exists() else {**rec, **fields}
 def happier_version_problem():
     """Why the installed Happier is not the one this adapter is verified for, or None."""
@@ -15397,9 +15413,27 @@ def orchestrator_happier_preflight(live_rec=None):
                            f"{module.failure_text(answer, 'the session list')}")
     remote_id, thread = orchestrator_happier_checkpoint_ids()
     owned = {pid for pid, _start in happier_owned_identities(live_rec)} if live_rec else set()
-    found = module.unowned_runtimes(remotes, owned, str(ORCHESTRATOR_HOME), remote_id, thread)
+    found = module.unowned_runtimes(remotes, owned, str(ORCHESTRATOR_HOME), remote_id, thread,
+                                    orchestrator_happier_previous_pids())
     if found:
         raise RuntimeError(module.unowned_refusal(found, scfg("session_tmux_socket", "nogging")))
+def orchestrator_happier_previous_pids():
+    """The host processes the previous Codex/happier launch captured: from its record
+    and from an unverified stop's evidence, so a remote session it registered while
+    Happier was unreachable is still recognised as this orchestrator's."""
+    pids = set()
+    record = orchestrator_sessions_dir() / f"{orchestrator_session_name()}.json"
+    for path, key in ((record, "happier_process_identities"), (orchestrator_stop_evidence_path(), "identities")):
+        try:
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict) or (path == record and doc.get("control") != "happier"):
+            continue
+        for item in doc.get(key) or []:
+            if isinstance(item, dict) and type(item.get("pid")) is int:
+                pids.add(item["pid"])
+    return pids
 def orchestrator_stop_evidence_path():
     return ORCHESTRATOR_HOME / ".nogging/state/orchestrator-stop.json"
 def orchestrator_unreconciled_stop():
@@ -15426,7 +15460,9 @@ def happier_stop(rec, terminate_local):
     rec = happier_attribute(rec)
     identities = happier_owned_identities(rec)
     remote_id = rec.get("happier_session_id")
-    remote_stop = "not-registered"
+    # Never learned is not never registered: only Happier's own answer proves the latter.
+    unseen = "not-registered" if rec.get("happier_lookup") == "none-registered" else "lookup-failed"
+    remote_stop = unseen
     if remote_id:
         answer = happier_call("session", "stop", remote_id, kind="session_stop")
         remote_stop = ("stopped" if answer.ok and answer.data.get("stopped") is True else
@@ -15446,7 +15482,7 @@ def happier_stop(rec, terminate_local):
     deadline = time.monotonic() + grace
     while survivors() and time.monotonic() < deadline:
         time.sleep(0.2)
-    remote_after = "not-registered"
+    remote_after = unseen
     if remote_id:
         for attempt in range(int(scfg("orchestrator_happier_stop_checks", 3))):
             remote_after = module.remote_state(happier_call("session", "status", remote_id, kind="session_status"))
@@ -15481,7 +15517,8 @@ def happier_readiness(rec):
         "codex", thread, rec.get("working_dir") or str(ORCHESTRATOR_HOME)).status == "present" else "starting")
     remote_id = rec.get("happier_session_id")
     remote = (module.remote_state(happier_call("session", "status", remote_id, kind="session_status"))
-              if remote_id else "not-registered")
+              if remote_id else "not-registered" if rec.get("happier_lookup") == "none-registered"
+              else "lookup-failed")
     return module.readiness(process, backend, remote)
 def happier_status_lines(rec):
     """The Happier part of `orchestrator status` for a live Codex/happier record."""
@@ -15489,9 +15526,11 @@ def happier_status_lines(rec):
     facts = happier_readiness(rec)
     remote_id = rec.get("happier_session_id")
     lines = [f"  remote:  {remote_id} (open exactly this session in Happier)" if remote_id
-             else "  remote:  no Happier session registered yet"]
-    if rec.get("happier_link"):
-        lines.append(f"  link:    {rec['happier_link']}")
+             else "  remote:  no Happier session registered yet" if facts["remote"] == "not-registered"
+             else "  remote:  unknown: Happier could not be asked which session this launch registered"]
+    link = orchestrator_happier_module().safe_link(rec.get("happier_link"))
+    if link:
+        lines.append(f"  link:    {link}")
     lines.append(f"  codex conversation: {rec.get('codex_thread_id') or 'not recorded yet'}")
     lines.append(f"  readiness: process {facts['process']}, backend {facts['backend']}, "
                  f"remote {facts['remote']}" + (" (ready)" if facts["ready"] else " (not ready)"))
@@ -15506,6 +15545,11 @@ def happier_send(name, rec, message, timing):
     remote_id = rec.get("happier_session_id")
     if not remote_id:
         raise RuntimeError(f"{name}: its Happier session is not registered yet; nothing was sent")
+    try:                               # options before `--`, the message after it
+        argv = module.send_argv(remote_id, message, f"nogg-{uuid.uuid4()}")
+    except ValueError as exc:
+        raise RuntimeError(f"{name}: {exc}; nothing was sent") from None
+    message = argv[-1]                 # the trimmed text Happier delivers and Codex records
     state = module.remote_state(happier_call("session", "status", remote_id, kind="session_status"))
     if state != "reachable":
         raise RuntimeError(f"{name}: its Happier session {remote_id} is {state}; nothing was sent. Nogging "
@@ -15517,8 +15561,7 @@ def happier_send(name, rec, message, timing):
         if thread else None
     snapshot = (receipts.snapshot_source(found.detail, thread) if found and found.status == "present"
                 else {"unknown": "no recorded Codex conversation"})
-    answer = happier_call("session", "send", remote_id, message, "--local-id", f"nogg-{uuid.uuid4()}",
-                          kind="session_send")
+    answer = happier_call(*argv, kind="session_send", json_flag=False)
     if not answer.ok and module.failure_class(answer) != "transport":
         raise RuntimeError(f"{name}: {module.failure_text(answer, 'the message')}; nothing was delivered")
     deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
