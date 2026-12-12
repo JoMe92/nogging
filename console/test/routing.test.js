@@ -16,7 +16,7 @@ const EXAMPLE = JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api',
 test('the table model follows the example: a row per harness, a cell per tier', () => {
   const { tiers, rows } = modelTable(EXAMPLE.data.models);
   assert.deepEqual(tiers, ['routine', 'standard', 'complex']);
-  assert.deepEqual(rows.map((r) => r.harness), ['claude', 'codex']);
+  assert.deepEqual(rows.map((r) => r.harness), ['claude', 'codex', 'pi']);
   assert.equal(rows[0].cells[0], null, 'a tier the table lacks is empty, not invented');
   assert.equal(rows[0].cells[2].model, 'claude-opus-5-5');
   assert.equal(rows[0].cells[2].source, 'project');
@@ -27,12 +27,20 @@ test('the table model follows the example: a row per harness, a cell per tier', 
   assert.deepEqual(modelTable(null).rows, []);
 });
 
+test('The Console lists Pi: its cells name the provider and the thinking level', () => {
+  const pi = modelTable(EXAMPLE.data.models).rows.find((row) => row.harness === 'pi');
+  assert.equal(pi.cells[0], null);
+  assert.deepEqual([pi.cells[2].model, pi.cells[2].effort, pi.cells[2].sourceText], ['zai/glm-5.3', 'high', 'table']);
+  assert.deepEqual([pi.cells[1].model, pi.cells[1].sourceText], ['zai/glm-5.3-flash', 'project, table: medium']);
+  assert.equal(modelTable({ claude: { routine: { model: 'm', effort: 'low' } } }).rows[0].cells[0].model, 'm');
+});
+
 test('A project override is marked', () => {
   const both = modelTable({ claude: { complex: { model: 'm-x', effort: 'high', model_source: 'project', table_model: 'm-t', effort_source: 'project', table_effort: 'xhigh' } } });
   assert.deepEqual([both.rows[0].cells[2].source, both.rows[0].cells[2].sourceText], ['project', 'project, table: m-t · xhigh']);
   const model = modelTable({ codex: { standard: { model: 'm-x', effort: 'low', model_source: 'project', table_model: 'm-t', effort_source: 'table' } } });
   assert.equal(model.rows[0].cells[1].sourceText, 'project, table: m-t');
-  assert.match(overrideSummary(EXAMPLE.data.models), /^2 cells are set by a project override/);
+  assert.match(overrideSummary(EXAMPLE.data.models), /^3 cells are set by a project override/);
 });
 
 test('No override is said in words', () => {

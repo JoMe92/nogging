@@ -28,6 +28,8 @@
 #              only file trusted by name)
 #   provider   quoted string -> pi --provider <name>
 #   model      quoted string -> pi --model <pattern>
+#   thinking   one of off, minimal, low, medium, high, xhigh, max ->
+#              pi --thinking <level>; `--tier` and `--effort` take precedence
 #
 authority = "restricted"
 # provider = "anthropic"

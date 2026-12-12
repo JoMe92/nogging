@@ -170,7 +170,9 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
   `table_effort`. The values come from the model-selection table; a source is `project` when a
   `tier_overrides` entry in `.nogging/config.json` changed the table's value, else `table`. A cell
   whose model is overridden also carries `table_model`, the table's model; `table_effort` is the
-  table's effort. Empty when the table is missing or invalid; the rest of the document is unaffected.
+  table's effort. A Pi cell also carries `provider`, the Pi provider ID of its model, and its
+  effort is a Pi thinking level. Empty when the table is missing or invalid; the rest of the
+  document is unaffected.
 - No session is listed here: the `sessions` part is gone (a minor change of the schema, version 1).
   What a session uses is on its entry of `nogg api sessions` and `nogg api session`.
 - `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but

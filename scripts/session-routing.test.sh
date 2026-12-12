@@ -245,6 +245,25 @@ new_root
 launched model-table --agent claude --tier standard --full-access
 expect "no override: tier model source is the table" selection_tier_model_source '"table"'
 
+# --- a routed Pi lead takes Pi's tier entry (pi-harness-parity TASK-PIH-004) ---
+# No Z.ai usage probe: a stale snapshot stays unknown and is admitted with a warning.
+export PI_NOGG_USAGE_PROBE=0
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux"}]}}'
+launched routed-pi --tier standard
+has "routed Pi: the tier provider reaches Pi" "--provider zai"
+has "routed Pi: the tier model reaches Pi" "--model glm-5.3-flash"
+has "routed Pi: the tier thinking level reaches Pi" "--thinking medium"
+expect "routed Pi: tier effort source" selection_tier_effort_source '"table"'
+expect "routed Pi: requested provider" requested_provider '"zai"'
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux",
+  "models": {"standard": {"model": "glm-5.3-highspeed", "effort": "low"}}}]}}'
+launched routed-pi-model --tier standard
+has "routed Pi model: the entry's model reaches Pi" "--model glm-5.3-highspeed"
+has "routed Pi model: the entry's level reaches Pi" "--thinking low"
+expect "routed Pi model: tier effort source" selection_tier_effort_source '"route"'
+expect "routed Pi model: the profile's provider (none) is kept" requested_provider 'null'
+unset PI_NOGG_USAGE_PROBE
+
 # --- unrouted ----------------------------------------------------------------
 new_root
 launched unrouted --agent codex --full-access

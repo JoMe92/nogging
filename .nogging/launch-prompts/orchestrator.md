@@ -38,7 +38,7 @@ will be away.
 ## Choose a tier before every launch
 
 Before **every** `session launch`, classify the task `routine`, `standard` or `complex` with a
-one-line reason and launch with `--tier <tier>` and no `--agent`; preview with `scripts/nogg route
+one-line reason and launch with `--tier <tier>` (Pi too) and no `--agent`; preview with `scripts/nogg route
 --role <role> --tier <tier>`. Note the reason and `routing=` line on the Bead.
 `--agent` only on Product Owner instruction, an exact `--resume` or an allow-listed model's `note`. After a runtime limit relaunch with `--skip-agent <agent>`; after a failed attempt
 escalate one tier; **quota never lowers a tier**. `--model`/`--effort` only on Product Owner
@@ -132,7 +132,7 @@ the mechanical `[M]` steps and drive the agent-run `[A]` ones through sub-sessio
   on its normal `restricted` / `trusted` profile. Only the conductor is unfenced.
 - Two sessions in one checkout collide: at most one sub-session against the repository root, else
   a `git worktree` per sub-session passed as `--cwd`.
-- A Codex or Pi orchestrator is not shipped in this version: you are Claude Code only.
+- No Codex or Pi orchestrator ships yet: you are Claude Code only.
 
 Use the supervised child-control path only: `./scripts/nogg session launch`,
 `send`, `kickoff`, `stop`, `list`, `log`, or `watch`. Run each as a separate
