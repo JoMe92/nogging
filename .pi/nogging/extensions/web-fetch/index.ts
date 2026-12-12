@@ -5,11 +5,17 @@
  * The launcher exports the session's authority (Decision 2). The tool exists
  * only when that authority is `trusted`, the session is not read-only and its
  * role is not `loop`; anything else, a missing value included, registers
- * nothing, matching Claude's restricted `WebFetch` deny.
+ * nothing, matching Claude's restricted `WebFetch` deny. What a call may reach
+ * and read is decided by policy.ts, hop by hop, in fetch.ts.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { fetchPage } from "./fetch.ts";
+import type { FetchDeps } from "./fetch.ts";
+import { DEFAULT_MAX_CHARS, MAX_BYTES } from "./policy.ts";
 
 type Env = Record<string, string | undefined>;
+
+const REGISTRY = Symbol.for("nogging.web-fetch.active");
 
 /** Whether this session may have the web tool at all. Fails closed. */
 export function webFetchAllowed(env: Env): boolean {
@@ -20,11 +26,68 @@ export function webFetchAllowed(env: Env): boolean {
   return true;
 }
 
-export type Deps = { env?: Env };
+// Plain JSON Schema: Pi validates it without TypeBox, which an extension here cannot import.
+export const PARAMETERS = {
+  type: "object",
+  properties: {
+    url: { type: "string", description: "The http or https URL to read." },
+    max_chars: {
+      type: "integer",
+      minimum: 1,
+      maximum: MAX_BYTES,
+      description: `The most characters of text to return (default ${DEFAULT_MAX_CHARS}).`,
+    },
+  },
+  required: ["url"],
+  additionalProperties: false,
+};
+
+export type Deps = FetchDeps & { env?: Env };
 
 export function create(deps: Deps = {}) {
-  return function factory(_pi: ExtensionAPI): void {
+  return function factory(pi: ExtensionAPI): void {
     if (!webFetchAllowed(deps.env ?? process.env)) return;
+    // Enabled in pi_extensions and installed personally, the module loads twice; register once.
+    const registry = globalThis as any;
+    if (registry[REGISTRY]) return;
+    const token = {};
+    registry[REGISTRY] = token;
+    pi.on("session_shutdown", async () => {
+      if (registry[REGISTRY] === token) delete registry[REGISTRY];
+    });
+
+    pi.registerTool({
+      name: "web_fetch",
+      label: "Web fetch",
+      description:
+        "Read a public web page or text resource over http or https and return it as text. HTML is reduced to " +
+        "readable text; other text and JSON are returned as they are; any other content type is refused. Private, " +
+        "loopback, link-local and cloud-metadata addresses are refused, at most 5 redirects are followed, and a " +
+        `call stops after 20 s or 2 MiB. No cookies or credentials are sent. Returns at most max_chars characters (default ${DEFAULT_MAX_CHARS}).`,
+      promptSnippet: "web_fetch: read a public http(s) page as text",
+      parameters: PARAMETERS as any,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined) {
+        const page = await fetchPage(String(params?.url ?? ""), { maxChars: params?.max_chars, signal }, deps);
+        const notes = [
+          page.truncatedBytes ? "body cut at 2 MiB" : "",
+          page.truncatedChars ? `text cut at ${page.text.length} characters` : "",
+        ].filter(Boolean);
+        const head = `${page.url} (${page.contentType}${notes.length ? `; ${notes.join("; ")}` : ""})`;
+        return {
+          content: [{ type: "text" as const, text: `${head}\n\n${page.text}` }],
+          details: {
+            url: page.url,
+            status: page.status,
+            contentType: page.contentType,
+            redirects: page.redirects,
+            bytes: page.bytes,
+            truncatedBytes: page.truncatedBytes,
+            truncatedChars: page.truncatedChars,
+          },
+        };
+      },
+    } as any);
   };
 }
 
