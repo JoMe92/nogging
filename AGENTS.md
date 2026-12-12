@@ -91,8 +91,7 @@ OpenSpec owns approved product intent, Beads owns executable work, Git owns the 
 `openspec/` is **read-only** for every execution agent and is writable only during a planning
 session that holds the canonical `.nogging/locks/planning.lock` in the main checkout
 (`./scripts/nogg plan-begin` … `plan-end`). The lock toggles a `.nogging/locks/openspec.readonly`
-sentinel; the write guard consults it. Each tool also enforces this in its own way — see *Tool
-notes*.
+sentinel; the write guard consults it. Each tool enforces this in its own way (*Tool notes*).
 
 ## Resuming a run
 
@@ -207,10 +206,10 @@ Everything above is tool-neutral; read only the subsection for your runtime.
 ### Codex, Pi and Antigravity
 
 Pi delegates in process (the `specialist` tool); in Codex and Antigravity a specialist is a separate
-session (`scripts/nogg session launch --agent {codex|agy} --role specialist:<type> --bead <id>`).
-Write boundary, command floor, entry points and long-command notes are under *Agent notes* in
-[`docs/using-with-codex.md`](docs/using-with-codex.md) (floor `.codex/rules/nogging.rules`),
-[`docs/using-with-pi.md`](docs/using-with-pi.md) (guard `.pi/extensions/nogging-guard.ts`;
-floor-only `restricted` level) and
-[`docs/using-with-antigravity.md`](docs/using-with-antigravity.md) (guard
-`scripts/hooks/agy-guard`).
+session (`scripts/nogg session launch --agent {codex|agy|pi} --role specialist:<type> --bead <id>`,
+Pi's with roster text). Write boundary (Pi: the guard extension), floor, entry points (Pi:
+`.pi/prompts/`) and long commands: see each guide's *Agent notes*,
+[Codex](docs/using-with-codex.md), [Pi](docs/using-with-pi.md),
+[Antigravity](docs/using-with-antigravity.md). Pi reaches Claude's restricted level, priming,
+delivery, resume and tiers, without OS isolation, by decision
+([capabilities](docs/agent-capabilities.md)).
