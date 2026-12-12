@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Console planning chat",
-  "description": "The planning chat's Console routes (console-product-workspace TASK-NCW-008): GET /api/v1/planner/chat answers `capabilities`, POST /api/v1/planner/drafts/<id>/turn streams one `turn_event` per line (NDJSON; a blank line is a keepalive), POST .../turn/cancel answers `cancelled`, and a refusal before the stream is the planner contract's `error`. `nogg planner turn` prints the same events with an `api_version` field beside them; the Console passes on only the fields below. No event carries a tool's arguments or result, hidden reasoning, a path, a credential or a raw provider frame.",
+  "description": "The planning chat's Console routes (console-product-workspace TASK-NCW-008, clients TASK-NCW-012): GET /api/v1/planner/chat answers `capabilities`, POST /api/v1/planner/drafts/<id>/turn streams one `turn_event` per line (NDJSON; a blank line is a keepalive), POST .../turn/cancel answers `cancelled`, and a refusal before the stream is the planner contract's `error`. `nogg planner turn` prints the same events with an `api_version` field beside them; the Console passes on only the fields below. No event carries a tool's arguments or result, hidden reasoning, a path, a credential or a raw provider frame.",
   "$defs": {
     "model_row": {
       "type": "object",
@@ -41,6 +41,174 @@
           ]
         }
       }
+    },
+    "client": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime",
+        "available",
+        "reason",
+        "models",
+        "efforts",
+        "tools"
+      ],
+      "properties": {
+        "runtime": {
+          "enum": [
+            "pi",
+            "claude"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model_row"
+          }
+        },
+        "efforts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 16
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "project_list",
+              "project_read",
+              "project_search"
+            ]
+          }
+        },
+        "authority": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "message_chars": {
+              "type": "integer"
+            },
+            "turn_seconds": {
+              "type": "integer"
+            }
+          }
+        },
+        "billing": {
+          "enum": [
+            "subscription",
+            "api_key",
+            null
+          ]
+        },
+        "charges": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 300
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "available",
+              "reason"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "chat",
+                  "project_readers",
+                  "files_shell_web"
+                ]
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              }
+            }
+          }
+        }
+      },
+      "description": "One planning client the chat can use (TASK-NCW-012): Pi, or Claude Code when `console.planner_claude` selects a billing. An unavailable client says why; `modes` names what the client does not offer and why, and `charges` what a turn of it may cost.",
+      "examples": [
+        {
+          "runtime": "claude",
+          "available": true,
+          "reason": null,
+          "version": "2.1.346",
+          "models": [
+            {
+              "provider": "anthropic",
+              "model": "claude-opus-5-5",
+              "effort": "high",
+              "state": "ready"
+            }
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "tools": [],
+          "authority": "read-only: no tool, command, write, planning lock, Bead or agent message",
+          "billing": "subscription",
+          "charges": "Counts toward the usage limits of the Claude plan this host is signed in to; extra usage is billed if it is turned on for that account.",
+          "modes": [
+            {
+              "mode": "chat",
+              "available": true,
+              "reason": null
+            },
+            {
+              "mode": "project_readers",
+              "available": false,
+              "reason": "Claude Code has no reviewed read-only project reader here; its chats see only what you write"
+            },
+            {
+              "mode": "files_shell_web",
+              "available": false,
+              "reason": "Claude Code's own file, shell and web tools reach beyond the project, so planning never enables them"
+            }
+          ],
+          "limits": {
+            "message_chars": 16384,
+            "turn_seconds": 600
+          }
+        }
+      ]
     },
     "capabilities": {
       "type": "object",
@@ -112,6 +280,14 @@
               "type": "integer"
             }
           }
+        },
+        "clients": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/client"
+          },
+          "description": "Every planning client of this host, Pi first; the top-level fields stay Pi's."
         }
       },
       "examples": [
@@ -146,7 +322,88 @@
           "limits": {
             "message_chars": 16384,
             "turn_seconds": 600
-          }
+          },
+          "clients": [
+            {
+              "runtime": "pi",
+              "available": true,
+              "reason": null,
+              "version": "1.10.0",
+              "models": [
+                {
+                  "provider": "zai",
+                  "model": "glm-5.3",
+                  "effort": "high",
+                  "state": "ready"
+                }
+              ],
+              "efforts": [
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "tools": [
+                "project_list",
+                "project_read",
+                "project_search"
+              ],
+              "authority": "read-only: no command, write, planning lock, Bead or agent message",
+              "limits": {
+                "message_chars": 16384,
+                "turn_seconds": 600
+              }
+            },
+            {
+              "runtime": "claude",
+              "available": true,
+              "reason": null,
+              "version": "2.1.346",
+              "models": [
+                {
+                  "provider": "anthropic",
+                  "model": "claude-opus-5-5",
+                  "effort": "high",
+                  "state": "ready"
+                }
+              ],
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "tools": [],
+              "authority": "read-only: no tool, command, write, planning lock, Bead or agent message",
+              "billing": "subscription",
+              "charges": "Counts toward the usage limits of the Claude plan this host is signed in to; extra usage is billed if it is turned on for that account.",
+              "modes": [
+                {
+                  "mode": "chat",
+                  "available": true,
+                  "reason": null
+                },
+                {
+                  "mode": "project_readers",
+                  "available": false,
+                  "reason": "Claude Code has no reviewed read-only project reader here; its chats see only what you write"
+                },
+                {
+                  "mode": "files_shell_web",
+                  "available": false,
+                  "reason": "Claude Code's own file, shell and web tools reach beyond the project, so planning never enables them"
+                }
+              ],
+              "limits": {
+                "message_chars": 16384,
+                "turn_seconds": 600
+              }
+            }
+          ]
         },
         {
           "runtime": "pi",
