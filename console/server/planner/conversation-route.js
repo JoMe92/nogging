@@ -111,11 +111,11 @@ export function withContext(message, replay, maxBytes) {
 
 /**
  * The ledger side of one turn of `chat`: `begin(fields)` records the message and says what to send
- * (or that it is a repeat), `event(e)` records the reply's progress, `end(error)` its end without a
+ * (or that it is a repeat) with the draft's unsent attachments ahead of it, `event(e)` records the reply's progress, `end(error)` its end without a
  * last event (the next read then reconciles it), `failed(code)` a start that failed after begin.
  * Recording never breaks the stream: a write that fails leaves the turn to the reconciliation.
  */
-export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recordEveryMs = RECORD_EVERY_MS } = {}) {
+export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recordEveryMs = RECORD_EVERY_MS, attach = null } = {}) {
   let request = null;
   let reply = { text: '', tools: [], usage: null, model: null };
   let last = 0;
@@ -135,7 +135,10 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
         write('refused', { code: 'session_mismatch' });
         throw new Error('the chat names another provider session than its own');
       }
-      return { repeat: false, message: withContext(fields.message, begun.replay, maxBytes) };
+      // The attachments not sent yet go with this message, quoted ahead of it (TASK-NCW-010).
+      let attached = '';
+      try { attached = attach ? attach(fields.request) : ''; } catch { attached = ''; }
+      return { repeat: false, message: `${attached}${withContext(fields.message, begun.replay, maxBytes)}` };
     },
     event(event) {
       if (!request || done) return;

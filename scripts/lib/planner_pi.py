@@ -46,6 +46,9 @@ THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 EVENT_TYPES = ("started", "delta", "tool", "retry", "usage", "done")
 DONE_STATUSES = ("completed", "cancelled", "failed", "refused")
 MESSAGE_MAX_CHARS = 16 * 1024          # implementation.md: 16 KiB per user message
+# What one prompt may carry: the owner's message, a fork's bounded transcript and the quoted
+# attachments the Console adds ahead of it (TASK-NCW-010: at most 40 KiB of them).
+PROMPT_MAX_CHARS = 64 * 1024
 MAX_FRAME_BYTES = 1024 * 1024           # one Pi record
 MAX_TURN_TEXT = 256 * 1024              # the answer of one turn
 MAX_DELTA_CHARS = 4096                  # one streamed piece
@@ -158,8 +161,8 @@ def encode_command(command: Mapping[str, Any]) -> bytes:
 def check_message(message: Any) -> str:
     if not isinstance(message, str) or not message.strip():
         raise Refused("bad_request", "a message is non-empty text")
-    if len(message) > MESSAGE_MAX_CHARS:
-        raise Refused("too_large", f"a message is at most {MESSAGE_MAX_CHARS} characters")
+    if len(message) > PROMPT_MAX_CHARS:
+        raise Refused("too_large", f"a prompt is at most {PROMPT_MAX_CHARS} characters")
     return message
 
 
@@ -533,7 +536,7 @@ def stop_child(child: Any, grace: float, clock: Callable[[], float] = time.monot
 # --- The command boundary: `nogg planner capabilities` and `nogg planner turn --grant <id>` ---
 
 GRANT_ACTION = "planner.turn"
-FIRST_LINE_MAX_BYTES = MESSAGE_MAX_CHARS * 4 + 1024
+FIRST_LINE_MAX_BYTES = PROMPT_MAX_CHARS * 4 + 1024
 FIRST_LINE_SECONDS = 10.0
 
 
@@ -613,7 +616,7 @@ def read_first_line(fd: int, limit: int = FIRST_LINE_MAX_BYTES, seconds: float =
                 raise Refused("bad_request", "standard input ended before the message")
             buffer += chunk
             if len(buffer) > limit and b"\n" not in buffer[:limit]:
-                raise Refused("too_large", f"a message is at most {MESSAGE_MAX_CHARS} characters")
+                raise Refused("too_large", f"a prompt is at most {PROMPT_MAX_CHARS} characters")
     line, _, rest = bytes(buffer).partition(b"\n")
     return line, rest
 

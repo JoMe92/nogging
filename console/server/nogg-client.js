@@ -277,11 +277,16 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
 
   /**
    * The planning chooser's source reader (TASK-NCW-010): `nogg planner source --path <p>
-   * [--start <n> --count <m>]`, a directory or numbered lines of one tracked file at HEAD. The
+   * [--start <n> --count <m>]` or `--change <name>`, a directory or numbered lines of one tracked file at HEAD. The
    * path is passed as one argument after its flag, never through a shell.
    * @param {{path?: string, start?: number, count?: number}} query
    */
-  function plannerSource({ path = '', start, count } = {}) {
+  function plannerSource({ path = '', start, count, change } = {}) {
+    if (change !== undefined) {
+      // A change's proposal: nogg knows where it lives; the Console names only the change.
+      if (typeof change !== 'string' || !/^[a-z0-9][a-z0-9-]{0,80}$/.test(change)) return Promise.reject(new NoggError('bad_path', 'not a change name'));
+      return run('planner', 'source', ['--change', change], { anyVersion: false, inheritStdin: false, ...settings });
+    }
     if (typeof path !== 'string' || path.length > 300 || /[\0-\x1f]/.test(path) || path.startsWith('-')) {
       return Promise.reject(new NoggError('bad_path', 'only a plain path inside the project can be read'));
     }

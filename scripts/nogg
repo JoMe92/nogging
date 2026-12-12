@@ -9554,8 +9554,13 @@ def console_planner_source(args, api, now_fn):
         return done.returncode, done.stdout
     status, head = git(["rev-parse", "--verify", "HEAD^{commit}"])
     try:
-        data = source.read_source(git, head.decode("ascii", "replace").strip() if status == 0 else "", args.path,
-                                  args.start, args.count, scrub=lambda text: signals.scrub_secrets(redact(text)))
+        path, start, count = args.path, args.start, args.count
+        if args.change is not None:  # a change's proposal, the first 200 lines
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", args.change):
+                raise source.Refused("bad_path", "not a change name")
+            path, start, count = f"openspec/changes/{args.change}/proposal.md", 1, 200
+        data = source.read_source(git, head.decode("ascii", "replace").strip() if status == 0 else "", path,
+                                  start, count, scrub=lambda text: signals.scrub_secrets(redact(text)))
     except source.Refused as refused:
         print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}, now=now_fn)))
         return 1
@@ -19984,6 +19989,7 @@ def main():
     psource.add_argument("--path", default="", help="a path relative to the project root; empty for the root")
     psource.add_argument("--start", type=int, default=None, help="the first line (from 1)")
     psource.add_argument("--count", type=int, default=None, help="how many lines (at most 400)")
+    psource.add_argument("--change", default=None, help="instead of a path: the proposal of this OpenSpec change")
     roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
     roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
     conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
