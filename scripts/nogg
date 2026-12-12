@@ -5989,6 +5989,9 @@ def load_codex_spec(path):
             f"not one of {CODEX_REASONING_EFFORTS}; launch refused")
     reject_effort(spec, f"Codex launch spec {path}")
     reject_thinking(spec, f"Codex launch spec {path}")
+    problem = orchestrator_authority_module().codex_spec_problem(spec, f"Codex launch spec {path}")
+    if problem:
+        raise RuntimeError(f"{problem}; launch refused")
     return spec
 def load_pi_spec(path):
     """Read a `.pi.toml` launch fragment: the OPTIONAL flat keys `authority`,
@@ -10047,12 +10050,39 @@ def launch_floor_and_fence(role_meta, source_settings):
     are ignored, so a lead or specialist session pointed at the `orchestrator` profile
     still runs floored and openspec/-fenced. Shared by the launch and the effective
     authority `session capabilities` reports."""
-    floor_lifted, openspec_readonly = False, role_meta != "planning"
-    if role_meta == "orchestrator" and isinstance(source_settings, dict):
-        floor_lifted = source_settings.get("nogging_floor") is False
-        if source_settings.get("nogging_openspec_readonly") is False:
-            openspec_readonly = False
-    return floor_lifted, openspec_readonly
+    authority = orchestrator_authority_module().resolve(role_meta, "claude", source_settings)
+    return authority.floor_lifted, authority.openspec_readonly
+def orchestrator_authority_module():
+    dispatch_module()                  # puts scripts/lib on sys.path
+    import orchestrator_authority
+    return orchestrator_authority
+def codex_rule_evidence(workdir):
+    """The execpolicy rule files Codex loads for `workdir` (the repository's
+    `.codex/rules/` and the user's `$CODEX_HOME/rules/`), each hashed and never
+    changed, as the pure module's rule status."""
+    files = []
+    for rules in (Path(workdir) / ".codex/rules", codex_home() / "rules"):
+        for path in sorted(rules.glob("*.rules")) if rules.is_dir() else []:
+            try:
+                files.append((str(path), hashlib.sha256(path.read_bytes()).hexdigest()))
+            except OSError:
+                files.append((str(path), None))
+    return orchestrator_authority_module().rule_status(files)
+def launch_authority_record(authority, agent, profile_label, profile_path, codex_spec, rules):
+    """The `authority` block of an orchestrator record: its label, whether the floor
+    is lifted or retained, the profile it came from, and for Codex the effective
+    policy and the rule evidence."""
+    try:
+        digest = hashlib.sha256(Path(profile_path).read_bytes()).hexdigest()
+    except OSError:
+        digest = None
+    block = {"label": authority.label, "host_access": authority.host_access,
+             "command_floor": "lifted" if authority.floor_lifted else "retained",
+             "provenance": {"profile": profile_label, "path": str(profile_path), "sha256": digest}}
+    if agent == "codex":
+        block.update(sandbox=codex_spec["sandbox"], approval=codex_spec["ask_for_approval"],
+                     network="on" if codex_spec["network_access"] else "off", rules=rules)
+    return block
 def _session_launch(role, bead, cwd, read_only, owner,
                    profile=None, prompt=None, full_access=False, agent=None,
                    resume=None, kickoff=False, planning_id=None, description=None,
@@ -10157,12 +10187,21 @@ def _session_launch(role, bead, cwd, read_only, owner,
     # session exists on disk or in tmux.
     profile_path, profile_label, prompt_path = resolved_launch_pair(
         profile, prompt, full_access, agent)
-    # Every launch spec is validated here, before a session exists.
-    if is_orchestrator and agent != "claude":
-        raise RuntimeError("--role orchestrator is Claude Code only in this version")
+    # Every launch spec is validated here, before a session exists. The authority
+    # rule refuses an orchestrator of another runtime, and Codex host access for any
+    # role but the orchestrator, here too (dual-runtime-orchestrator Decision 3).
+    authority_mod = orchestrator_authority_module()
+    if is_orchestrator and agent not in authority_mod.ORCHESTRATOR_AGENTS:
+        raise RuntimeError(f"launch refused: --role orchestrator supports Claude Code and Codex only; "
+                           f"{agent} has no orchestrator profile in this version")
     launch_spec = load_launch_spec(agent, profile_path)
     source_settings = launch_spec if agent == "claude" else None
-    floor_lifted, openspec_readonly = launch_floor_and_fence(role_meta, source_settings)
+    try:
+        launch_authority = authority_mod.resolve(
+            role_meta, agent, launch_spec if agent in ("claude", "codex") else None)
+    except authority_mod.Refused as exc:
+        raise RuntimeError(f"launch refused: {exc}") from None
+    floor_lifted, openspec_readonly = launch_authority.floor_lifted, launch_authority.openspec_readonly
     codex_spec = launch_spec if agent == "codex" else None
     pi_spec = launch_spec if agent == "pi" else None
     agy_spec = launch_spec if agent == "antigravity" else None
@@ -10278,6 +10317,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
            # from the working tree. That floor file ships with `codex-onboarding`;
            # warn (do not fail) when it is not present yet.
         floor_file = Path(workdir) / ".codex/rules/nogging.rules"
+        if launch_authority.host_access and not floor_file.is_file():
+            # HOST-ACCESS claims the command floor retained: without the floor
+            # file there is nothing to retain, so the launch refuses.
+            raise RuntimeError(f"launch refused: {floor_file} is absent, so a host-access Codex "
+                               f"orchestrator would run without its command floor; restore it "
+                               f"with Nogging update")
         if not floor_file.is_file() and not allocate_planning:
             print(f"warning: {floor_file} is absent — the Nogging command floor for "
                   f"Codex is not in place for this session (it ships with the "
@@ -10493,6 +10538,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
         "usage_segment_id": str(uuid.uuid4()), "usage_started_at": usage_now(),
         "usage_boot_id": boot_id(), "usage_monotonic_start_ms": monotonic_ms(),
     }
+    if is_orchestrator:
+        record["authority"] = launch_authority_record(
+            launch_authority, agent, profile_label, profile_path, codex_spec,
+            codex_rule_evidence(workdir) if agent == "codex" else None)
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
     if pi_session:
@@ -10973,8 +11022,9 @@ def _profile_display(rec):
     otherwise the restricted default (or an unset record from before this column
     existed) shows as `-`, and anything else shows its name or the basename of
     the supplied path."""
-    if rec.get("floor_lifted"):
-        return "FULL-ACCESS"
+    label = orchestrator_authority_module().record_label(rec)
+    if label:
+        return label
     p = rec.get("profile")
     return p if (p and p != "restricted") else "-"
 def _model_display(rec):

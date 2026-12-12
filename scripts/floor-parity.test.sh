@@ -252,4 +252,135 @@ assert all(e in deny for e in ("Bash(gh:*)", "Bash(curl:*)", "Bash(wget:*)", "We
 assert "Bash(gh:*)" not in json.load(open(sys.argv[2]))["permissions"].get("deny", [])
 PY
 
+# --- The Codex orchestrator keeps its floor under host access (TASK-DRO-003) -----
+# Its own fixture: tmux records the wrapper argv, the test runs the wrapper, and a
+# stub codex records its own argv. A scratch rule file carries a harmless sentinel;
+# the rule files and the user-global Codex configuration must keep their hashes.
+cx="$work/codex-host"; croot="$cx/repo"
+mkdir -p "$cx/bin" "$croot/scripts" "$croot/.nogging/state" "$croot/.codex/rules" "$croot/openspec" \
+  "$cx/codex-home/rules"
+cp "$here/nogg" "$here/nogg_usage.py" "$here/session-launch" "$here/session-log-writer" "$here/openspec-sandbox" "$croot/scripts/"
+cp -r "$here/lib" "$croot/scripts/lib"
+cp -r "$repo_root/.nogging/launch-profiles" "$repo_root/.nogging/launch-prompts" "$croot/.nogging/"
+copy_host_config "$repo_root/.nogging/config.json" "$croot/.nogging/config.json"
+cp "$repo_root/.codex/rules/nogging.rules" "$croot/.codex/rules/"
+printf 'prefix_rule(pattern=["nogg-floor-sentinel"], decision="forbidden")\n' >"$croot/.codex/rules/sentinel.rules"
+printf 'prefix_rule(pattern=["nogg-user-sentinel"], decision="forbidden")\n' >"$cx/codex-home/rules/user.rules"
+printf '[projects."%s"]\ntrust_level = "trusted"\n' "$croot" >"$cx/codex-home/config.toml"
+git init -q "$croot"
+cat >"$cx/bin/tmux" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[:1] == ["-L"]: args = args[2:]
+live = lambda flag: os.environ["CX_TMUX"] + ".live-" + args[args.index(flag) + 1]
+if args[:1] == ["has-session"]: sys.exit(0 if os.path.exists(live("-t")) else 1)
+if args[:1] == ["list-sessions"]: sys.exit(1)
+if args[:1] == ["new-session"]:
+    open(live("-s"), "w").close()
+    json.dump(args[args.index("--") + 1:], open(os.environ["CX_TMUX"], "w"))
+STUB
+cat >"$cx/bin/codex" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:] == ["--help"]:
+    print("Usage: codex [OPTIONS]\n  --cd <DIR>\n  --sandbox <MODE>\n  --ask-for-approval <POLICY>\n  -c, --config <key=value>")
+    sys.exit(0)
+json.dump(sys.argv[1:], open(os.environ["CX_CODEX"], "w"))
+STUB
+chmod +x "$cx/bin/"*
+hashes() { find "$croot/.codex" "$cx/codex-home" -type f -print0 | sort -z | xargs -0 sha256sum; }
+hashes >"$cx/before.sha"
+cx_launch() {
+  rm -f "$cx/tmux.json" "$cx/codex.json" "$cx"/tmux.json.live-*
+  rm -rf "$croot/.nogging/state/sessions"
+  PATH="$cx/bin:$PATH" CX_TMUX="$cx/tmux.json" CX_CODEX="$cx/codex.json" CODEX_HOME="$cx/codex-home" \
+    NOGGING_ROOT="$croot" "$croot/scripts/nogg" session launch --agent codex "$@" >"$cx/launch.out" 2>&1
+}
+cx_wrapper() {
+  python3 -c 'import json,sys; sys.stdout.buffer.write(b"\0".join(x.encode() for x in json.load(open(sys.argv[1]))) + b"\0")' \
+    "$cx/tmux.json" >"$cx/wrapper.argv"
+  local -a wrapper=(); mapfile -d '' wrapper <"$cx/wrapper.argv"
+  PATH="$cx/bin:$PATH" CX_CODEX="$cx/codex.json" CODEX_HOME="$cx/codex-home" \
+    "${wrapper[@]}" >"$cx/wrapper.out" 2>&1
+}
+
+if cx_launch --role orchestrator --profile orchestrator && cx_wrapper; then
+  python3 - "$cx/codex.json" "$croot/.nogging/state/sessions" <<'PY' \
+    && ok "Codex host access is accurately represented: argv and record" || bad "Codex host access argv or record"
+import json, pathlib, sys
+argv = json.load(open(sys.argv[1]))
+def after(flag): return argv[argv.index(flag) + 1]
+assert after("--sandbox") == "danger-full-access", argv
+assert after("--ask-for-approval") == "never", argv
+assert "sandbox_workspace_write.network_access=true" in argv, argv
+assert after("--model") == "gpt-6-luna", argv
+assert 'model_reasoning_effort="medium"' in argv, argv
+bypass = [a for a in argv if a in ("--ignore-rules", "--dangerously-bypass-approvals-and-sandbox", "--yolo")]
+assert not bypass, bypass
+assert "--sandbox-state-readable-root" not in argv, "the orchestrator is exempt from the execution fence"
+[rec] = [json.loads(p.read_text()) for p in pathlib.Path(sys.argv[2]).glob("*.json")]
+assert rec["role"] == "orchestrator" and rec["agent"] == "codex", rec
+assert rec["floor_lifted"] is False and rec["openspec_readonly"] is False, rec
+auth = rec["authority"]
+assert auth["label"] == "HOST-ACCESS (command floor retained)" and auth["host_access"] is True, auth
+assert auth["command_floor"] == "retained", auth
+assert (auth["sandbox"], auth["approval"], auth["network"]) == ("danger-full-access", "never", "on"), auth
+assert auth["provenance"]["profile"] == "orchestrator", auth
+assert auth["provenance"]["path"].endswith("orchestrator.codex.toml") and len(auth["provenance"]["sha256"]) == 64, auth
+rules = auth["rules"]
+assert rules["state"] == "present" and rules["loaded"] == "unverified", rules
+names = sorted(pathlib.Path(f["path"]).name for f in rules["files"])
+assert names == ["nogging.rules", "sentinel.rules", "user.rules"], names
+assert (rec["requested_model"], rec["model_source"]) == ("gpt-6-luna", "profile"), rec
+assert (rec["reasoning_effort"], rec["reasoning_effort_source"]) == ("medium", "profile"), rec
+PY
+  PATH="$cx/bin:$PATH" NOGGING_ROOT="$croot" "$croot/scripts/nogg" session list >"$cx/list.out" 2>&1
+  grep -qF "HOST-ACCESS (command floor retained)" "$cx/list.out" && ! grep -qF "FULL-ACCESS" "$cx/list.out" \
+    && ok "session list shows HOST-ACCESS (command floor retained), never FULL-ACCESS" \
+    || bad "session list label: $(cat "$cx/list.out")"
+else
+  bad "the Codex orchestrator launch failed: $(tail -3 "$cx/launch.out" "$cx/wrapper.out" 2>/dev/null)"
+fi
+
+# An explicit override is recorded as such.
+if cx_launch --role orchestrator --profile orchestrator --model gpt-6.1-sol --effort low && cx_wrapper; then
+  python3 - "$cx/codex.json" "$croot/.nogging/state/sessions" <<'PY' \
+    && ok "an explicit model and effort override the Luna default and are recorded as launch" || bad "model/effort override"
+import json, pathlib, sys
+argv = json.load(open(sys.argv[1]))
+assert argv[argv.index("--model") + 1] == "gpt-6.1-sol" and 'model_reasoning_effort="low"' in argv, argv
+[rec] = [json.loads(p.read_text()) for p in pathlib.Path(sys.argv[2]).glob("*.json")]
+assert (rec["model_source"], rec["reasoning_effort_source"]) == ("launch", "launch"), rec
+PY
+else
+  bad "the overridden Codex orchestrator launch failed: $(tail -3 "$cx/launch.out")"
+fi
+
+# A non-orchestrator role cannot take the host access, before any side effect.
+for role in lead planning specialist:architect; do
+  args=(--role "$role" --profile orchestrator)
+  [[ $role == planning ]] && args+=(--planning-id cx --description host) || args+=(--bead SPEC-fp1)
+  if cx_launch "${args[@]}"; then bad "$role launched under the Codex orchestrator profile"
+  elif grep -qF "only --role orchestrator receives" "$cx/launch.out" && [[ ! -e "$cx/tmux.json" ]] \
+       && [[ ! -d "$croot/.nogging/state/sessions" ]] && [[ ! -e "$cx/repo-plan-cx-host" ]]; then
+    ok "a $role session is refused the Codex orchestrator profile before any side effect"
+  else bad "$role refusal: $(cat "$cx/launch.out")"; fi
+done
+# The Codex floor cannot be lifted by a profile key.
+printf 'sandbox = "danger-full-access"\nask_for_approval = "never"\nnetwork_access = true\nnogging_host_access = true\nnogging_floor = false\n' >"$cx/lift.codex.toml"
+if cx_launch --role orchestrator --profile "$cx/lift.codex.toml"; then bad "a Codex profile lifted the floor"
+else grep -qF "no profile lifts its command floor" "$cx/launch.out" \
+  && ok "a Codex profile cannot lift the command floor" || bad "nogging_floor refusal: $(cat "$cx/launch.out")"; fi
+# Host access needs the floor file it claims to retain.
+mv "$croot/.codex/rules/nogging.rules" "$cx/nogging.rules.away"
+if cx_launch --role orchestrator --profile orchestrator; then bad "host access launched without the floor file"
+else grep -qF "without its command floor" "$cx/launch.out" && [[ ! -e "$cx/tmux.json" ]] \
+  && ok "host access is refused when the floor file is absent" || bad "absent floor: $(cat "$cx/launch.out")"; fi
+mv "$cx/nogging.rules.away" "$croot/.codex/rules/nogging.rules"
+hashes >"$cx/after.sha"
+cmp -s "$cx/before.sha" "$cx/after.sha" \
+  && ok "the rule files and the user-global Codex configuration keep their hashes" \
+  || bad "a rule or user-global file changed: $(diff "$cx/before.sha" "$cx/after.sha")"
+
 [[ $fail -eq 0 ]] && echo "all floor-parity checks passed" || exit 1
