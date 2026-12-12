@@ -85,6 +85,7 @@ module.exports = {
     'scripts/lib/session_pause.py',
     'scripts/lib/session_wake.py',
     'scripts/lib/session_warm.py',
+    'scripts/lib/session_capacity.py',
     'scripts/lib/startup_progress.py',
     'scripts/lib/testing_ci.py',
     'scripts/lib/testing_nightly.py',
