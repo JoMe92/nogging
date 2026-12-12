@@ -13,12 +13,50 @@ same text. It only reads: it claims nothing and writes nothing.
 ./scripts/nogg bead context <id> --json                   # the same content as JSON
 ./scripts/nogg bead context <id> --section requirements   # one section
 ./scripts/nogg bead context <id> --section requirements --full   # one section, uncut
+./scripts/nogg bead context <id> --section bead --section task    # several sections
+./scripts/nogg bead context --hook claude|codex|pi                # inside a session: its own brief
 ```
 
 Any role may run it: a Lead for its own Bead, a planner or a reviewer for any Bead, and the
 operator from a shell. It runs one `bd show <id> --json` (bounded to 10 seconds) and read-only
 Git calls, and reads `openspec/`, `AGENTS.md`, `.claude/rules/` and the state files of the main
 checkout.
+
+## The brief arrives by itself
+
+A session with a Bead does not have to ask for its brief: it gets it at start, at resume and
+after every compaction, on all three runtimes, from the same generator.
+
+| Runtime | When | How |
+| --- | --- | --- |
+| Claude Code | `SessionStart` with the sources `startup`, `resume` and `compact` | `.claude/settings.json` runs `"$CLAUDE_PROJECT_DIR"/scripts/nogg bead context --hook claude`; its `additionalContext` is the brief |
+| Codex | `SessionStart` with the sources `startup`, `resume` and `compact` | `.codex/hooks.json` runs `./scripts/nogg bead context --hook codex`, after Beads' own `bd codex-hook` entry |
+| Pi | session start (startup, resume, reload, new, fork) and after each compaction | `.pi/extensions/nogging-context.ts` runs `scripts/nogg bead context --hook pi` beside `bd prime` and puts the brief into the same priming message, which a later one replaces, so it never piles up |
+
+`--hook` reads the Bead from the calling session's record (`NOGG_SESSION_NAME`, the records under
+`.nogging/state/sessions/` of the main checkout) and prints the runtime's hook output: one line of
+`SessionStart` JSON for Claude Code and Codex, plain text for Pi. The text is the same for all
+three. It is cut at 9 KiB instead of 16 KiB, because Claude Code hands the model only a short
+preview of a hook output over 10,000 characters; a cut section names its reload command, as
+under *The size cap*.
+
+- **No Bead, no brief.** Outside a supervised session, and in a session whose record has no Bead
+  (a planner, the Orchestration Agent), `--hook` prints nothing.
+- **A failure never blocks.** When the brief cannot be built — an unknown Bead, a broken module,
+  no answer within 15 seconds — `--hook` prints one line naming the reason and the command to run
+  by hand, and exits 0. When Beads is unreachable, the brief is still delivered with its `Gap:`
+  line and its OpenSpec sections.
+- **Nothing on a timer.** The brief runs only at these hook points. Nothing polls, and nothing
+  starts or continues work.
+
+Two runtime details:
+
+- **Codex after a compaction.** Codex's `PostCompact` hook cannot add model context (Codex 0.177
+  has no `additionalContext` for it), but Codex fires `SessionStart` with the source `compact`, so
+  the brief comes back through that entry.
+- **Codex trust.** Codex runs a repository hook only once it is trusted, and the trust belongs to
+  the path of that `.codex/hooks.json`. In a new worktree the brief entry, like Beads' own
+  entries, runs once the operator has trusted the hooks there (`/hooks` in Codex).
 
 ## The sections
 
@@ -110,3 +148,5 @@ the line cut and the excerpt limit, for one section with `--section` or for the 
 | 1 | the argument is not a Bead ID, or Beads does not know the Bead |
 | 2 | a usage error, such as an unknown `--section` |
 | 3 | Beads is unreachable; the brief still holds the OpenSpec and Git sections |
+
+`--hook` always exits 0; it says any failure in its one line instead.

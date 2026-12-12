@@ -20,6 +20,13 @@ and GitHub Releases for that history.
   carries `schema_version: 1`, and it says "no task mapping", "the plan changed after this Bead
   was created" and "Beads unreachable" (exit 3, the OpenSpec sections still printed). See
   `docs/work-context.md`. (SPEC-kkkc)
+- A session with a Bead gets its task brief by itself, at start, at resume and after compaction,
+  on Claude Code, Codex and Pi alike. Claude's and Codex's `SessionStart` hooks (sources
+  `startup`, `resume` and `compact`) run the new `nogg bead context --hook claude|codex`, and Pi's
+  context extension adds `--hook pi`'s text to its replaceable `bd prime` message. All three
+  carry the same text, cut at 9 KiB. A session without a Bead gets nothing, and a failure is one
+  line with exit 0. `--section` can now be repeated. See `docs/work-context.md` *The brief arrives
+  by itself*. (SPEC-40tn)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
