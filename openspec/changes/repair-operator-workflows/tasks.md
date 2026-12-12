@@ -13,7 +13,7 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §2 and the matching operator-recovery requirement. Correct add and targeted remove in loop_cli. Reuse the host validator and existing management guard. Preserve first-use behaviour for a single host. Document repair without manual editing.
   Tests: small (candidate and remainder validation). Medium (temporary roots, first and subsequent add, missing host, recovery, unrelated corruption, permission denial and retry). Check: scripts/loop-cli.test.sh, scripts/loop-config.test.sh
 
-- [ ] TASK-ORF-003 [standard] [~270 loc: diagnostic output only on existing startup commands] Expose the active phase of slow startup checks (GitHub #400).
+- [x] TASK-ORF-003 [standard] [~270 loc: diagnostic output only on existing startup commands] Expose the active phase of slow startup checks (GitHub #400).
   Follow design §3 and the matching operator-recovery requirement. Cover recover, doctor and worktree implement. Label phases and known timeouts, keep normal use quiet, and align launch guidance with the blocking-call rule.
   Tests: small (quiet paths, phase names and timeout wording). Medium (delayed subprocess, early flush before release of a barrier, JSON streams and failure codes). Check: scripts/startup-progress.test.sh, scripts/doctor-state-hygiene.test.sh, scripts/worktree-workflow.test.sh
 

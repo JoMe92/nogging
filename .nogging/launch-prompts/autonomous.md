@@ -34,6 +34,9 @@ What this session may do:
   which prints one line on success and only the tail on failure. Never poll
   a running command with repeated short waits; each poll re-reads the whole
   context.
+  `recover`, `doctor` and `worktree implement` can wait on the tracker or a
+  fetch: run each as one blocking call too, and do not start a second copy
+  while one runs. A person watching sees the active phase on stderr.
 - Commit each Bead in several coherent steps within the configured commit
   range (`./scripts/nogg task-sizing` prints it), each with a Conventional
   Commit subject carrying the `[<bead-id>]` token and the tests for the code
