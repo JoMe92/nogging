@@ -1,23 +1,35 @@
 // TASK-NCW-024: answering one current worker question. Small: the action's body rule (target,
-// option and text limits) and the read route. Medium: the handler with a stub nogg (the grant
-// carries the answer, the command line does not) and a refusal. nogg's own decisions are in
-// scripts/console-decision.test.sh.
+// option and text limits), the read route, the panel's model (role restrictions, read-only targets,
+// receipt states, the quoted confirmation) and the panel itself. Medium: the handler with a stub
+// nogg (the grant carries the answer, the command line does not), a refusal, and a retry that reuses
+// its idempotency key. nogg's own decisions are in scripts/console-decision.test.sh.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { find, findAll, textOf } from './helpers/fake-dom.js';
 import { ANSWER_LIMITS, ANSWER_SLOT, createActions, parseActionBody, stateAudit } from '../server/actions.js';
 import { answerHandler, answerMessage } from '../server/actions/answer.js';
 import { grantsDir } from '../server/grants.js';
 import { TICKET_VERBS } from '../server/nogg-client.js';
 import sessionRoute from '../server/routes/session.js';
-const ANSWER_ACTION = 'ticket.answer';
+import {
+  ANSWER_ACTION, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, createAnswerPanel, outcomeText,
+} from '../web/worker-answer.js';
 
 const KEY = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const TARGET = { session: 'sf-lead-a', instance: '0123456789abcdef', bead: 'SPEC-ab12', observation: '0123456789abcdef01234567' };
 const body = (doc) => Buffer.from(JSON.stringify({ idempotency_key: KEY, ...doc }));
+const reading = (fields = {}) => ({
+  ...TARGET, role: 'lead', agent: 'claude', task: 'TASK-NCW-024', answerable: true, reason: null, receipt: null,
+  question: { observation: TARGET.observation, kind: 'blocked', notification: null, asked_at: '2026-12-12T11:55:00+00:00',
+    text: 'Which store? 1. SQLite 2. JSON files', options: ['SQLite', 'JSON files'] },
+  limits: { answer_bytes: 4096, options: 4 }, discussion: { href: '#/planner', label: 'Discuss this in a new private draft' },
+  ...fields,
+});
+
 // ---- small ----
 
 test('the answer action takes only a whole target and one bounded answer', () => {
@@ -49,7 +61,96 @@ test('the read route answers GET for one session\'s question and sends nothing',
   assert.deepEqual(sessionRoute.methods, ['GET', 'HEAD']);
 });
 
+test('the model keeps unsupported targets and roles read-only', () => {
+  assert.equal(answerModel(reading()).answerable, true);
+  for (const reason of ['ended', 'not_lead', 'no_bead', 'unsupported_agent', 'dialog_question', 'no_question']) {
+    const model = answerModel(reading({ answerable: false, reason }));
+    assert.equal(model.answerable, false, reason);
+    assert.equal(model.reason, REASON_TEXT[reason]);
+  }
+  assert.equal(answerModel(reading({ answerable: false, reason: 'whatever' })).reason, REASON_TEXT.no_question);
+  assert.equal(answerModel(null).answerable, false);
+  assert.equal(answerModel(reading({ discussion: { href: 'https://evil.example' } })).discussion, null);
+});
+
+test('each receipt state has its own words, and an answered question shows no controls', () => {
+  const labels = {};
+  for (const state of ['queued', 'started', 'unknown', 'resolved']) {
+    const model = answerModel(reading({ receipt: { state, observation: TARGET.observation, updated_at: '2026-12-12T11:58:00Z' } }));
+    labels[state] = model.receipt.label;
+    assert.equal(model.answerable, false, `${state}: one answer per question`);
+  }
+  assert.deepEqual(labels, { queued: 'Queued', started: 'Received', unknown: 'Delivery unknown', resolved: 'Resolved' });
+  assert.equal(answerModel(reading({ receipt: { state: 'sent' } })).receipt, null, 'an unknown state is not shown as one');
+  const older = answerModel(reading({ receipt: { state: 'resolved', observation: 'f'.repeat(24) } }));
+  assert.equal(older.answerable, true, 'an earlier answered question does not block a new one');
+  assert.match(answerModel(reading({ receipt: { state: 'unknown', observation: TARGET.observation } })).receipt.text, /never sent again/);
+});
+
+test('a draft is checked, confirmed with the target and the quoted answer, and becomes the action fields', () => {
+  const model = answerModel(reading());
+  assert.deepEqual(checkDraft(model, { kind: 'option', option: 2 }), { ok: true, answer: 'Option 2: JSON files' });
+  assert.equal(checkDraft(model, { kind: 'option', option: 3 }).ok, false);
+  assert.equal(checkDraft(model, { kind: 'free', text: ' ' }).ok, false);
+  assert.equal(checkDraft(model, { kind: 'free', text: 'x'.repeat(4097) }).ok, false);
+  assert.equal(checkDraft(model, { kind: 'free', text: 'zero​width' }).ok, false);
+  assert.equal(checkDraft(model, { kind: 'free', text: 'x'.repeat(4096) }).ok, true);
+  const { title, lines } = confirmation(model, 'use SQLite');
+  assert.match(title, /Answer/);
+  assert.deepEqual(lines.slice(0, 4), [
+    'Worker: sf-lead-a (launch 0123456789abcdef)', 'Task: TASK-NCW-024 on SPEC-ab12',
+    'Question (2026-12-12T11:55:00+00:00): Which store? 1. SQLite 2. JSON files', 'Your answer: “use SQLite”']);
+  assert.deepEqual(actionFields(model, { kind: 'free', text: ' use SQLite ' }), { ...TARGET, kind: 'free', text: 'use SQLite' });
+  assert.deepEqual(actionFields(model, { kind: 'option', option: '1' }), { ...TARGET, kind: 'option', option: 1 });
+  assert.equal(outcomeText({ state: 'refused', code: 'stale' }), 'Nothing was sent: the question or the worker changed. Read it again before answering.');
+  assert.equal(outcomeText({ state: 'cancelled' }), 'Nothing was sent.');
+});
+
 // ---- medium ----
+
+test('the panel sends one reviewed answer, keeps its draft across readings and reuses its key on a retry', async () => {
+  const runs = [];
+  let reloads = 0;
+  let uuid = 0;
+  const outcomes = [{ state: 'failed', code: 'timeout', message: 'nogg did not answer in time' }, { state: 'done', message: 'received' }];
+  const panel = createAnswerPanel({ name: 'sf-lead-a', run: async (request) => { runs.push(request); return outcomes.shift(); },
+    reload: () => { reloads += 1; }, randomUUID: () => `00000000-0000-4000-8000-00000000000${uuid += 1}` });
+  panel.update(reading());
+  const radios = findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio');
+  assert.equal(radios.length, 2);
+  const area = find(panel.node, (n) => n.tag === 'textarea');
+  area.value = 'use SQLite with WAL';
+  area.listeners.input[0]();
+  panel.update(reading());   // a repaint of the Inbox keeps the unsent text
+  assert.equal(find(panel.node, (n) => n.tag === 'textarea').value, 'use SQLite with WAL');
+  const send = find(panel.node, (n) => n.tag === 'button');
+  await send.listeners.click[0]();
+  assert.match(textOf(panel.node), /Nothing was sent: nogg did not answer in time/);
+  await send.listeners.click[0]();
+  assert.equal(runs.length, 2);
+  assert.equal(runs[0].name, 'ticket.answer');
+  assert.deepEqual(runs[0].fields, { ...TARGET, kind: 'free', text: 'use SQLite with WAL' });
+  assert.equal(runs[0].key, runs[1].key, 'a retry of the same answer is the same action');
+  assert.ok(runs[0].lines.includes('Your answer: “use SQLite with WAL”'));
+  assert.equal(reloads, 1);
+  // A new question clears the draft: it needs its own review.
+  panel.update(reading({ question: { ...reading().question, observation: 'a'.repeat(24), text: 'Another?', options: [] } }));
+  assert.equal(find(panel.node, (n) => n.tag === 'textarea').value, '');
+  assert.equal(findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio').length, 0);
+  // Choosing an option sends that option.
+  panel.update(reading());
+  findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio')[1].listeners.change[0]();
+  outcomes.push({ state: 'done', message: '' });
+  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
+  assert.deepEqual(runs[2].fields, { ...TARGET, kind: 'option', option: 2 });
+  assert.notEqual(runs[2].key, runs[0].key);
+  // Read-only: no controls, the reason, and the discussion link that copies nothing.
+  panel.update(reading({ answerable: false, reason: 'dialog_question' }));
+  assert.equal(find(panel.node, (n) => n.tag === 'button' || n.tag === 'textarea'), null);
+  assert.match(textOf(panel.node), /never types into a dialog/);
+  assert.equal(find(panel.node, (n) => n.tag === 'a').attrs.href, '#/planner');
+  assert.match(textOf(panel.node), /Nothing from this question is copied into it/);
+});
 
 test('the handler hands the answer to nogg only inside the grant', async () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'nogg-answer-'));
