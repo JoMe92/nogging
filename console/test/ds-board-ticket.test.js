@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 
-const { cardControlsNode, columnsNodes, newTicketForm, card } = await import('../web/views/board.js');
+const { cardControlsNode, columnsNodes, newTicketForm, card, boardNotes, filterBar } = await import('../web/views/board.js');
 
 const fire = (node, type, event = { preventDefault() {} }) => Promise.all((node.listeners[type] ?? []).map((listener) => listener(event)));
 /** The fake DOM has no form state: give the form's controls the values a browser would hold. */
@@ -28,9 +28,9 @@ test('A busy control says so on a running ticket action', () => {
   }
   const running = cardControlsNode(ticket, [ticket], () => {}, 'next');
   const buttons = findAll(running, (n) => n.tag === 'button');
-  const next = buttons.find((n) => n.getAttribute('aria-label')?.startsWith('Make next'));
+  const next = buttons.find((n) => n.getAttribute('aria-label')?.startsWith('Move to top'));
   assert.equal(next.getAttribute('aria-busy'), 'true');
-  assert.equal(textOf(next), 'Make next…', 'the label says what runs');
+  assert.equal(textOf(next), 'Move to top…', 'the label says what runs');
   for (const node of buttons) assert.ok(node.hasAttribute('disabled'), 'every control of the ticket waits');
   assert.ok(find(running, (n) => n.tag === 'select').hasAttribute('disabled'));
 });
@@ -91,4 +91,77 @@ test('A field explains its problem on a refused new ticket', async () => {
   await fire(title, 'input');
   assert.equal(textOf(problemOf('new-ticket-title')), '');
   assert.equal(title.getAttribute('aria-invalid'), null);
+});
+
+// TASK-NCW-004: a card names the owner's stage, marks a routine ticket and says where its next step is.
+test('A card shows the owner stage, the routine mark and its next step', () => {
+  const planned = { ...ticket, id: 'SPEC-p1', type: 'feature', stage: 'plan-review' };
+  const routine = { ...ticket, id: 'SPEC-r1', type: 'bug', stage: 'none' };
+  const done = { ...ticket, id: 'SPEC-d1', type: 'feature', status: 'closed', stage: 'done' };
+  const chips = (node) => findAll(node, (n) => hasClass(n, 'ds-chip')).map(textOf);
+  const next = (node) => textOf(find(node, (n) => hasClass(n, 'ticket-next')) ?? { children: [], tag: '#text', textContent: '' });
+  assert.ok(chips(card(planned)).includes('Plan ready for approval'));
+  assert.equal(next(card(planned)), 'Next: Release plan (on the ticket)');
+  assert.ok(!chips(card(planned)).includes('Routine'));
+  assert.ok(chips(card(routine)).includes('Worked directly') && chips(card(routine)).includes('Routine'));
+  assert.equal(next(card(routine)), 'No plan needed');
+  assert.equal(find(card(done), (n) => hasClass(n, 'ticket-next')), null, 'a closed ticket has no next step');
+});
+
+test('The notes say that moving starts nothing and that rank is not priority', () => {
+  const text = textOf(boardNotes());
+  assert.match(text, /never starts a planner or a Lead/);
+  assert.match(text, /Order in a column is your rank/);
+  assert.match(text, /Priority \(P0 to P4\) is the execution priority/);
+  assert.match(text, /routine ticket .* no plan, release or review step/);
+});
+
+test('Technical tasks are a separate filter, hidden until the owner asks for them', () => {
+  const task = { id: 'SPEC-x1', kind: 'execution', title: 'A technical task', status: 'open', priority: 2, labels: [], change: 'c' };
+  const tickets = [ticket, task];
+  const cardsOf = () => findAll(columnsNodes(tickets, () => {}), (n) => hasClass(n, 'ticket-card')).map((n) => textOf(find(n, (m) => hasClass(m, 'ticket-id'))));
+  assert.deepEqual(cardsOf(), ['SPEC-b1'], 'requests only by default');
+  const bar = filterBar(tickets, () => {});
+  const kind = find(bar, (n) => n.tag === 'select' && n.getAttribute('name') === 'kind');
+  assert.deepEqual(findAll(kind, (n) => n.tag === 'option').map(textOf),
+    ['Hide technical tasks', 'Show with requests', 'Only technical tasks']);
+  assert.ok(textOf(bar).includes('Technical tasks'), 'the filter is named for what it hides');
+  try {
+    kind.value = 'all';
+    fire(kind, 'change');
+    assert.deepEqual(cardsOf().sort(), ['SPEC-b1', 'SPEC-x1']);
+    kind.value = 'execution';
+    fire(kind, 'change');
+    assert.deepEqual(cardsOf(), ['SPEC-x1']);
+    const technical = findAll(columnsNodes(tickets, () => {}), (n) => hasClass(n, 'ticket-card'));
+    assert.equal(findAll(technical, (n) => n.tag === 'button').length, 0, 'a technical task has no control');
+  } finally {
+    kind.value = 'ticket';
+    fire(kind, 'change');
+  }
+  assert.deepEqual(cardsOf(), ['SPEC-b1']);
+});
+
+test('The picked column survives a repaint and Reopen stays on the Closed card', () => {
+  const closed = { ...ticket, id: 'SPEC-c1', status: 'closed', stage: 'done' };
+  const tickets = [ticket, closed];
+  const current = (strip) => textOf(find(strip, (n) => n.getAttribute('aria-current') === 'page'));
+  const [first] = columnsNodes(tickets, () => {});
+  assert.match(current(first), /^Open 1/);
+  const closedTab = findAll(first, (n) => n.tag === 'a').find((n) => /^Closed/.test(textOf(n)));
+  let repainted = 0;
+  const [again] = columnsNodes(tickets, () => { repainted += 1; });
+  const tab = findAll(again, (n) => n.tag === 'a').find((n) => /^Closed/.test(textOf(n)));
+  fire(tab, 'click');
+  assert.equal(repainted, 1);
+  assert.ok(closedTab);
+  const [after, grid] = columnsNodes(tickets, () => {});
+  assert.match(current(after), /^Closed 1/, 'the picked column is shown again');
+  const reopen = findAll(grid, (n) => n.tag === 'button').map(textOf);
+  assert.deepEqual(reopen, [], 'a card without an act handler carries no control');
+  const [, withActs] = columnsNodes(tickets, () => {}, () => {});
+  assert.ok(findAll(withActs, (n) => n.tag === 'button').some((n) => textOf(n) === 'Reopen'), 'Reopen is a button, so the keyboard reaches it');
+  const [reset] = columnsNodes([ticket], () => {});
+  const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Open/.test(textOf(n)));
+  fire(open, 'click');
 });

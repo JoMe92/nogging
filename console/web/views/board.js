@@ -4,7 +4,7 @@
 // is open; a browser causes no process. Its writes are the "New ticket" form
 // (console-board-actions Decision 3), which runs the named action `ticket.create` and opens the
 // new ticket's detail view, and the controls on a human ticket's card (Decisions 1 and 4):
-// "Make next", up, down and priority (`ticket.order`), "Later", "Back to open", "Drop" with a
+// "Move to top", up, down and priority (`ticket.order`), "Later", "Back to open", "Drop" with a
 // reason and a confirmation, and "Reopen" (`ticket.move`), each disabled while an act on its
 // ticket runs. The open ticket ranked first carries a "Next" mark. An execution Bead's card has
 // no control. On a phone one column shows at a time. Every string from the answer goes in as
@@ -16,8 +16,9 @@ import {
   setBusy, setField, tab, tabs, textarea,
 } from '../components.js';
 import {
-  DEFAULT_FILTERS, KINDS, boardColumns, cardFacts, filterOptions, pruneFilters, ticketHref, plainText,
+  DEFAULT_FILTERS, boardColumns, cardFacts, filterOptions, pruneFilters, ticketHref, plainText,
 } from '../ticket-format.js';
+import { BOARD_NOTES, TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-stage.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import { browserDeps, runAction } from '../actions.js';
 import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
@@ -35,6 +36,7 @@ let activeColumn = 'open';
 // that carried one, none for the plain facts).
 const CHIPS = Object.freeze({
   next: ['status', 'ready'], ready: ['status', 'ready'], stage: ['status', 'open'], change: ['status', 'open'],
+  routine: ['neutral'],
   priority: ['neutral'], type: ['neutral'], label: ['neutral'],
 });
 
@@ -81,6 +83,8 @@ export function cardControlsNode(ticket, column, onAct, running = busy.get(ticke
  * ticket's card carries its board controls. */
 export function card(ticket, { column = [], onAct = null } = {}) {
   const facts = cardFacts(ticket);
+  const stage = ownerStage(ticket);
+  const next = cardNext(ticket);
   return cardBox({ tag: 'article', nested: facts.execution, class: 'ticket-card' },
     el('p', { class: 'ticket-card-head' },
       el('a', { class: 'ticket-id', href: ticketHref(ticket.id) }, plainText(String(ticket.id), 80)),
@@ -89,9 +93,11 @@ export function card(ticket, { column = [], onAct = null } = {}) {
       chip(facts.type, 'type'),
       facts.ready ? chip('Ready', 'ready') : null),
     el('p', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)),
-    facts.stage || facts.change
-      ? el('p', { class: 'ticket-meta' }, chip(facts.stage, 'stage'), facts.change ? chip(`change ${facts.change}`, 'change') : null)
+    stage.label || facts.change
+      ? el('p', { class: 'ticket-meta' }, chip(stage.label, 'stage'), isRoutine(ticket) ? chip('Routine', 'routine') : null,
+        facts.change ? chip(`change ${facts.change}`, 'change') : null)
       : null,
+    next ? el('p', { class: 'ticket-next' }, next) : null,
     facts.labels.length ? el('p', { class: 'ticket-labels' }, facts.labels.map((label) => chip(plainText(label, 80), 'label'))) : null,
     facts.counts.length ? el('p', { class: 'ticket-counts' }, facts.counts.join(' · ')) : null,
     onAct ? cardControlsNode(ticket, column, onAct) : null);
@@ -102,7 +108,7 @@ function select(name, label, options, value, onChange) {
   return field({ id: `filter-${name}`, label, control: node, class: 'filter' });
 }
 
-function filterBar(tickets, onChange) {
+export function filterBar(tickets, onChange) {
   const options = filterOptions(tickets);
   const any = { value: '', label: 'Any' };
   const set = (name) => (value) => {
@@ -117,13 +123,25 @@ function filterBar(tickets, onChange) {
     onChange(true);
   });
   return cardBox({ tag: 'form', class: 'filters', 'aria-label': 'Board filters', on: { submit: (event) => event.preventDefault() } },
-    select('kind', 'Kind', KINDS, filters.kind, set('kind')),
+    select('kind', 'Technical tasks', TECHNICAL_FILTER, filters.kind, set('kind')),
     select('change', 'Change', [any, ...options.changes.map((v) => ({ value: v, label: v }))], filters.change, set('change')),
     select('label', 'Label', [any, ...options.labels.map((v) => ({ value: v, label: v }))], filters.label, set('label')),
     select('priority', 'Priority', [any, ...options.priorities.map((v) => ({ value: String(v), label: `P${v}` }))], filters.priority, set('priority')),
     select('type', 'Type', [any, ...options.types.map((v) => ({ value: v, label: v }))], filters.type, set('type')),
     field({ id: 'filter-text', label: 'Text', control: text, class: 'filter filter-text' }),
     reset);
+}
+
+/**
+ * What a card's place and controls do, said once above the Board: moving starts nothing, rank
+ * is not execution priority, a routine ticket has no plan, technical tasks are filtered apart.
+ */
+export function boardNotes() {
+  const note = (text) => el('li', null, text);
+  return el('details', { class: 'board-notes' },
+    el('summary', null, 'How the Board works'),
+    el('ul', { class: 'board-notes-list' },
+      note(BOARD_NOTES.moving), note(BOARD_NOTES.rank), note(BOARD_NOTES.routine), note(BOARD_NOTES.technical)));
 }
 
 /** The columns and, on a phone, the strip that picks the one shown. */
@@ -241,7 +259,7 @@ registerView('board', {
       },
     });
     const acted = notice({ kind: 'info', class: 'plan-progress board-acted', 'aria-live': 'polite' });
-    container.append(pageHeading('Board', { actions: creator.toggle }), creator.form, status, acted, bar, body);
+    container.append(pageHeading('Board', { actions: creator.toggle }), creator.form, status, acted, boardNotes(), bar, body);
     let timer = null;
 
     // One act on a card: its ticket's controls are disabled until it ends; then the board is read
