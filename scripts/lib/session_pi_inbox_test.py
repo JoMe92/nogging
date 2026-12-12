@@ -355,6 +355,11 @@ class Files(unittest.TestCase):
         (older / ".pi/extensions/nogging-lifecycle.ts").write_text("export default function () {}\n")
         self.assertIsNone(inbox.lifecycle_protocol(older))
         self.assertIsNone(inbox.lifecycle_protocol(Path(self.tmp.name) / "missing"))
+        # A launch reads the protocol from its snapshot copy, not the worktree.
+        snapshot = Path(self.tmp.name) / "snap.ts"
+        snapshot.write_text((ROOT / inbox.LIFECYCLE_PATH).read_text())
+        self.assertEqual(inbox.lifecycle_protocol(older, extension=snapshot), inbox.PROTOCOL)
+        self.assertIsNone(inbox.lifecycle_protocol(ROOT, extension=Path(self.tmp.name) / "none.ts"))
 
 
 if __name__ == "__main__":

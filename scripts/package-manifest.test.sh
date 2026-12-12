@@ -47,6 +47,9 @@ const required = [
   'THIRD_PARTY_NOTICES.md', 'AGENTS.md', 'bin/cli.js',
   'docs/installation.md', 'docs/security-model.md', 'docs/using-with-pi.md',
   'openspec/config.yaml',
+  // The Pi extensions every supervised Pi launch loads (session-launch).
+  '.pi/extensions/nogging-guard.ts', '.pi/extensions/nogging-lifecycle.ts',
+  '.pi/extensions/nogging-context.ts',
   ...manifest.verbatim,
   ...manifest.scaffold.map(item => item.from),
   ...manifest.docs.map(item => item.from),

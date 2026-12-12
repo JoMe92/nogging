@@ -70,11 +70,14 @@ def inbox_dir(record_path: str | os.PathLike[str], name: str) -> Path:
     return Path(record_path).parent / f"{name}{INBOX_SUFFIX}"
 
 
-def lifecycle_protocol(workdir: str | os.PathLike[str]) -> int | None:
+def lifecycle_protocol(workdir: str | os.PathLike[str],
+                       extension: str | os.PathLike[str] | None = None) -> int | None:
     """The inbox protocol the lifecycle extension a launch in `workdir` loads
-    declares, or None for an older payload (which keeps the pane path)."""
+    (or the file `extension`, such as its launch-snapshot copy) declares, or
+    None for an older payload (which keeps the pane path)."""
+    path = Path(extension) if extension is not None else Path(workdir) / LIFECYCLE_PATH
     try:
-        with (Path(workdir) / LIFECYCLE_PATH).open("r", encoding="utf-8", errors="replace") as fh:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
             found = PROTOCOL_RE.search(fh.read(1024 * 1024))
     except OSError:
         return None

@@ -1,6 +1,6 @@
 ## 1. CI workflow (first, ready now; needs a token with the workflow scope)
 
-- [ ] TASK-TSL-013 [standard] [~120 loc: below the range on purpose; one workflow file plus its test and two doc paragraphs, kept apart because it cannot be pushed without the workflow scope] A pull request runs CI once, in one required job plus the small `invariants` job, superseded runs are cancelled, and dependency findings are advisory.
+- [x] TASK-TSL-013 [standard] [~120 loc: below the range on purpose; one workflow file plus its test and two doc paragraphs, kept apart because it cannot be pushed without the workflow scope] A pull request runs CI once, in one required job plus the small `invariants` job, superseded runs are cancelled, and dependency findings are advisory.
   Per design Decision 9 and the modified release-distribution and acceptance requirements. Depends on nothing; start at once. In `.github/workflows/nogging-validate.yml`:
   - `on:` becomes `pull_request` plus `push` limited to `main` and `develop`; add `concurrency:` grouped by workflow and ref with `cancel-in-progress: true`;
   - one required job `checks` (Node 22, runner Python, `fetch-depth: 0`, `timeout-minutes: 15`) runs in series `npm ci`, `node bin/cli.js --help`, `npx openspec validate --all`, `scripts/test`, `scripts/acceptance.sh --mechanical` and `scripts/ci-security-gates.sh` `secrets`, `links` and `package`; `scripts/ci-security-gates.sh dependencies` runs last with `continue-on-error: true`;

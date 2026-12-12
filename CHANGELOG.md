@@ -9,6 +9,14 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- A Pi session starts with the same project context as Claude and Codex: the new
+  `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
+  `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
+  prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
+  result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
+
 ### Changed
 
 - A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
@@ -18,11 +26,46 @@ and GitHub Releases for that history.
   and reported `unverified`; one it took without acknowledging is never sent again, even across a
   crash. Without the marker (an older payload), the pane path runs as before and says
   `unverified`. See `docs/using-with-pi.md` *Delivery*. (SPEC-i1l2)
+- A restricted Pi Lead no longer pushes: the Pi guard now denies what Claude's restricted profile
+  denies (`git push`, `gh`, remote Git and Dolt sync, `git config`, `chmod -R`, `curl`, `wget`) and
+  MCP tools, keyed by the authority the launch exports, and a supervised session without one is
+  treated as restricted. A supervised Pi no longer loads personal extensions or packages: it starts
+  with `--no-extensions` and only Nogging's guard, lifecycle and context extensions from a hashed
+  launch snapshot, the enabled `pi_extensions` and, on herdr, herdr's Pi integration. Restricted and
+  read-only sessions get `--no-mcp` (read-only and restricted loop runs also only the read tools),
+  a trusted one keeps MCP, a flag Pi cannot honour refuses the launch, and `session capabilities`
+  and the launch notice follow the authority and state that Pi runs without OS isolation, by
+  decision. (SPEC-6dy1)
+
+## [3.10.1] - 2026-12-12
+
+### Changed
+
+- The Console guide gives each page one job in a table (Cockpit, Agents, Board, Roadmap, Graph,
+  Settings, with its address and what it does not show), README.md links the Cockpit, the Agents
+  page, the Roadmap's order of work and the Graph, and `docs/commands.md` lists every read-only
+  `nogg api` verb, `roadmap`'s order of work and `graph` included. An unsigned live acceptance of
+  `console-flow-and-graph` is recorded in `docs/acceptance/2026-12-11-console-flow-and-graph.md`
+  and waits for the Product Owner's sign-off. (SPEC-xxoa)
+- The Console guide starts at the Cockpit: its path from install to phone opens on "Today" and a
+  login opens the Cockpit instead of the overview. README.md, the docs index, the guides page and
+  the site descriptions link the Cockpit and its Usage page. An unsigned live acceptance of
+  `console-observability` is recorded in `docs/acceptance/2026-12-11-console-observability.md` and
+  waits for the Product Owner's sign-off. (SPEC-6aie)
 - The Console guide is complete for the Settings area, settings requests and the session page:
   README.md, the docs index and the guides link them, `docs/console.md` links the commands
   reference, Model selection and the Console API, and `docs/console-design-system.md` lists every
-  page as moved. An unsigned live acceptance of the change is recorded in
-  `docs/acceptance/2026-12-11-console-settings-and-polish.md`. (SPEC-tf4q)
+  page as moved. An unsigned live acceptance of `console-settings-and-polish` (stage CSP-005) is
+  recorded in `docs/acceptance/2026-12-11-console-settings-and-polish.md` and waits for the
+  Product Owner's sign-off. (SPEC-tf4q)
+- Planned, not yet built: the OpenSpec changes `pi-harness-parity` and `pi-primary-runtime` carry
+  the Product Owner's decisions of 2026-12-11. Pi gets no OS sandbox, now or later, so
+  `pi-primary-runtime` drops its isolation switch and reports missing isolation without enforcing
+  it; Pi may run every provider's models, with Anthropic and OpenAI rows beside the default Z.ai
+  GLM row and a per-tier provider order that falls back by credential readiness; Pi becomes a
+  selectable Orchestration Agent after `dual-runtime-orchestrator`; and Lead and specialist go
+  Pi-first, with planning following after the comparison report, which now includes a planning
+  run.
 
 ### Fixed
 
@@ -37,6 +80,9 @@ and GitHub Releases for that history.
   test checks that every imported module is installed, that the installed Cockpit verbs and
   `nogg api graph` answer, and that the Console serves the Cockpit, `#/agents` and `#/graph`.
   (SPEC-6aie, SPEC-xxoa)
+- The Console guide installed in a target repository (`docs/nogging/console.md`) links the
+  `nogg ticket settings` reference on the documentation site, because the installer does not ship
+  `docs/commands.md` and the relative link led nowhere. (SPEC-tf4q)
 
 ## [3.10.0] - 2026-12-11
 
