@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Nogging specialist Git hook (pi-harness-parity Decision 8; security
+# verification of PR #555). A launch copies this file, read-only, under every
+# Git hook name into `<launch snapshot>/specialist-layer/hooks/`, and a Pi
+# specialist's Git runs with `core.hooksPath` pinned there through
+# GIT_CONFIG_COUNT in its environment.
+#
+# In the Lead's repository (NOGG_SPECIALIST_GIT_COMMON_DIR) it refuses every
+# commit, and every change to HEAD or to a branch, tag, note, stash or replace
+# ref even under --no-verify (reference-transaction): a switch, `symbolic-ref
+# HEAD` and a commit on a detached HEAD too. The Lead's own hooks do not run.
+# In any other repository, such as a test's temporary one, it runs that
+# repository's own hook, so the tests a specialist runs keep their hooks.
+# Without NOGG_SPECIALIST_GIT_COMMON_DIR every repository counts as the
+# Lead's; `none` means there is none (the specialist works outside Git).
+set -u
+name=${0##*/}
+here=$(cd "${0%/*}" && pwd -P)
+physical() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
+lead=${NOGG_SPECIALIST_GIT_COMMON_DIR-}
+is_lead=0
+if [ -z "$lead" ]; then
+  is_lead=1
+elif [ "$lead" != none ] && [ -n "$common" ] && [ "$(physical "$common")" = "$(physical "$lead")" ]; then
+  is_lead=1
+fi
+refuse() {
+  echo "Nogging specialist: $1 is refused in the Lead's repository: the Lead owns commits and Bead changes;" \
+    "leave your changes uncommitted and name them in your result" >&2
+  exit 1
+}
+if [ "$is_lead" = 1 ]; then
+  case $name in
+    pre-commit|prepare-commit-msg|commit-msg|pre-merge-commit|pre-rebase|pre-push|pre-applypatch|applypatch-msg)
+      refuse "git's $name step" ;;
+    reference-transaction)
+      [ "${1-}" = prepared ] || exit 0
+      # HEAD's old value is not always given: compare with what HEAD is now.
+      head=$(git symbolic-ref -q HEAD 2>/dev/null) && head=ref:$head || head=$(git rev-parse -q --verify HEAD 2>/dev/null)
+      while read -r old new ref; do
+        case $ref in
+          HEAD) [ "$new" = "$head" ] || refuse "a change to HEAD (a switch, a checkout or symbolic-ref)" ;;
+          refs/heads/*|refs/tags/*|refs/notes/*|refs/stash|refs/replace/*)
+            [ "$old" = "$new" ] || refuse "a change to $ref" ;;
+        esac
+      done
+      exit 0 ;;
+  esac
+  exit 0
+fi
+# Elsewhere: the repository's own hook, from its own core.hooksPath (any scope
+# but the command line, where the pin lives) or its hooks/ directory. A
+# relative hooksPath is taken from the directory Git runs hooks in.
+own=$(git config --show-scope --get-all core.hooksPath 2>/dev/null \
+  | awk -F'\t' '$1 != "command" { value = $2 } END { print value }')
+[ -n "$own" ] || own=$common/hooks
+case $own in "~/"*) own=$HOME/${own#"~/"} ;; esac
+[ -d "$own" ] && [ "$(physical "$own")" = "$here" ] && exit 0
+if [ -x "$own/$name" ] && [ ! -d "$own/$name" ]; then
+  exec "$own/$name" "$@"
+fi
+exit 0

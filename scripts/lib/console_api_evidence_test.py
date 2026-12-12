@@ -210,6 +210,37 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(data["beads"][0], {"bead_id": "SPEC-none", "pr": None, "summary": None,
                                             "summary_at": None, "screenshots": []})
 
+    def test_the_check_view_has_the_same_reasons_cleaned_and_no_local_path(self):
+        import bead_checks
+        run = {"bead": "SPEC-a1", "stage": "commit", "status": "passed", "at": "2026-12-09T10:00:00+00:00", "exit": 0,
+               "session": "lead-a1", "state": {"head": "a" * 40, "diff": "b" * 64, "untracked": "c" * 64, "paths": {}}}
+        seen = []
+        def checks(item, pr):
+            seen.append((item["bead_id"], pr))
+            return bead_checks.build(bead_checks.Facts(
+                "SPEC-a1", runs=[run], current={**run["state"], "diff": "f" * 64}, checkout="/home/someone/work",
+                current_source="the Bead's implementation worktree", differ=lambda then, now: ["src/someone@example.org.py"],
+                handoff=bead_checks.Handoff(branch="feat/x", committed=True, pushed=True, pr=pr)))
+        source = self.sources()
+        source.checks = checks
+        data = results.results_data([{"bead_id": "SPEC-a1", "notes": "PR #482", "signal": None}], source)
+        view = data["beads"][0]["checks"]
+        self.assertEqual(seen, [("SPEC-a1", data["beads"][0]["pr"])], "the PR entry already read is handed in")
+        commit = next(stage for stage in view["technical"]["stages"] if stage["stage"] == "commit")
+        self.assertEqual(commit["status"], "stale")
+        self.assertEqual(commit["reason"], "passed at 2026-12-09T10:00:00+00:00, then 1 relevant file(s) changed: src/<address>.py")
+        self.assertNotIn("checkout", view["technical"]["current"], "the local path stays in the terminal")
+        self.assertEqual(view["handoff"]["reason"], "pull request #482 open, CI passing")
+        schema = json.loads((SCHEMAS / "ticket.schema.json").read_text())
+        self.assertTrue(helpers.validate_subset(data, schema["$defs"]["results"], schema))
+
+    def test_a_broken_check_view_reads_null_and_the_rest_stays(self):
+        source = self.sources()
+        source.checks = lambda item, pr: 1 / 0
+        entry = results.results_data([{"bead_id": "SPEC-a1", "notes": "PR #482", "signal": None}], source)["beads"][0]
+        self.assertIsNone(entry["checks"])
+        self.assertEqual(entry["pr"]["number"], 482)
+
     def test_evidence_returns_a_listed_screenshot(self):
         self.store("SPEC-a1", shots=[PNG])
         digest = hashlib.sha256(PNG).hexdigest()

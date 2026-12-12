@@ -101,6 +101,44 @@ class RoutingViewTests(unittest.TestCase):
         self.assertEqual(plain["model_source"], "table")
         self.assertNotIn("table_model", plain)
 
+    def test_the_models_answer_lists_pi_with_its_provider(self):
+        data = build(entries=[
+            {"agent": "pi", "tier": tier, "provider": "zai", "model": model, "model_source": "table",
+             "table_model": None, "effort": effort, "effort_source": "table", "table_effort": effort}
+            for tier, model, effort in (("routine", "glm-5.3-flash", "low"),
+                                        ("standard", "glm-5.3-flash", "medium"),
+                                        ("complex", "glm-5.3", "high"))] + [
+            {"agent": "claude", "tier": "complex", "model": "claude-opus-5-5", "effort": "xhigh",
+             "effort_source": "table", "table_effort": "xhigh"}])
+        self.assertEqual(sorted(data["models"]["pi"]), ["complex", "routine", "standard"])
+        self.assertEqual(data["models"]["pi"]["complex"],
+                         {"provider": "zai", "model": "glm-5.3", "model_source": "table", "effort": "high",
+                          "effort_source": "table", "table_effort": "high"})
+        self.assertNotIn("provider", data["models"]["claude"]["complex"])
+
+    def test_the_models_answer_carries_the_pi_rows_and_order(self):
+        rows = [{"provider": "zai", "model": "glm-5.3", "effort": "high", "source": "table"},
+                {"provider": "anthropic", "model": "claude-opus-5-5", "effort": "high", "source": "project"}]
+        data = build(entries=[{"agent": "pi", "tier": "complex", "provider": "anthropic",
+                               "model": "claude-opus-5-5", "model_source": "project",
+                               "table_model": "claude-opus-5-5", "effort": "high", "effort_source": "project",
+                               "table_effort": "xhigh", "order": ["anthropic", "zai"],
+                               "order_source": "project", "rows": rows}])
+        cell = data["models"]["pi"]["complex"]
+        self.assertEqual((cell["provider"], cell["order"], cell["order_source"]),
+                         ("anthropic", ["anthropic", "zai"], "project"))
+        self.assertEqual(cell["rows"], {"zai": {"model": "glm-5.3", "effort": "high", "source": "table"},
+                                        "anthropic": {"model": "claude-opus-5-5", "effort": "high",
+                                                      "source": "project"}})
+
+    def test_a_routed_pi_provider_is_shown(self):
+        routing, _, _ = load(json.dumps({"schema_version": 1, "roles": {"lead": [
+            {"agent": "pi", "models": {"complex": {"model": "claude-opus-5-5", "provider": "anthropic"}},
+             "allow": [{"model": "claude-opus-5-5", "provider": "anthropic"}]}]}}))
+        entry = build(routing, exists=True)["roles"]["lead"][0]
+        self.assertEqual(entry["models"]["complex"], {"model": "claude-opus-5-5", "provider": "anthropic"})
+        self.assertEqual(entry["allow"], [{"model": "claude-opus-5-5", "provider": "anthropic"}])
+
     def test_missing_model_table_leaves_the_rest(self):
         data = build(entries=None)
         self.assertEqual(data["models"], {})

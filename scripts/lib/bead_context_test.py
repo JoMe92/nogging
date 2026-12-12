@@ -353,6 +353,14 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(section(bc.build(self.checkout.facts()), "checks").lines[0],
                          "No nogg test run is recorded for SPEC-demo.")
 
+    def test_checks_carry_the_summary_of_nogg_bead_checks(self):
+        summary = ["nogg test commit: stale, passed at 2026-01-04T00:00:00+00:00, then 1 relevant file(s) changed: x.py",
+                   "Hand-off: incomplete, committed, not pushed"]
+        checks = section(bc.build(self.checkout.facts(checks=summary)), "checks")
+        self.assertEqual(checks.source, "nogg bead checks SPEC-demo (run records against the current worktree state)")
+        self.assertEqual(checks.lines[:2], summary)
+        self.assertIn("A note in the Bead proves nothing", checks.lines[-1])
+
 
 def git(root, *args, date=None):
     env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",

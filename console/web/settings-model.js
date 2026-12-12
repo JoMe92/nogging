@@ -61,7 +61,8 @@ export function roleRows(roles) {
 /**
  * One cell: the model and effort with where each comes from. A key the project overrides says
  * "project, table: <the table's value>"; one it does not says "table". `model_source` is absent
- * from an older answer, which counts as the table.
+ * from an older answer, which counts as the table. A Pi cell names its provider as Pi does,
+ * `<provider>/<model>`, and its effort is a thinking level.
  */
 export function cellModel(raw) {
   const cell = asObject(raw);
@@ -71,7 +72,7 @@ export function cellModel(raw) {
   if (cell.effort_source === 'project') overridden.push(cell.table_effort ?? 'none');
   const project = overridden.length > 0;
   return {
-    model: cell.model ?? null,
+    model: cell.model && cell.provider ? `${cell.provider}/${cell.model}` : cell.model ?? null,
     effort: cell.effort ?? null,
     source: project ? 'project' : 'table',
     sourceText: project ? `project, table: ${overridden.join(' · ')}` : 'table',

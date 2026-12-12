@@ -2578,7 +2578,16 @@ def bead_context_facts(bead_id):
         runs = []
     develop = next((ref for ref in ("origin/develop", "develop")
                     if test_git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")), None)
-    return module.Facts(bead_id, ROOT, issue=issue, bd_error=bd_error, change=change, task=task,
+    checks = None
+    try:   # section 9: the summary of `nogg bead checks`, without the network or the token store
+        checks_module = bead_checks_module()
+        report, signed = bead_checks_acceptance(change)
+        checks = checks_module.summary_lines(bead_checks_view(
+            bead_id, issue, runs, sessions, tokens=(None, "not read for the brief"),
+            decision=checks_module.Decision(change=change, report=report, signed=signed, ticket_read=False)))
+    except Exception:   # a broken check view leaves the section's plain run lines; never a failed brief
+        checks = None
+    return module.Facts(bead_id, ROOT, issue=issue, bd_error=bd_error, change=change, task=task, checks=checks,
                         mapping_problem=problem, acceptance=acceptance,
                         branches=bead_context_branches(bead_id, sessions) if issue is None else [],
                         sessions=sessions, runs=runs, develop_ref=develop,
@@ -2596,6 +2605,202 @@ def bead_context_cmd(args):
     print(render(brief, names, args.full))
     if brief.exit_code:
         sys.exit(brief.exit_code)
+
+# `bead checks` (agent-work-context, design Decision 7): what the run records prove on the
+# Bead's current worktree state, the hand-off and the human decision, apart. The derivation lives
+# in scripts/lib/bead_checks.py; this is the wiring. It reads Git, the state files and Beads only.
+BEAD_CHECKS_EMPTY = hashlib.sha256(b"").hexdigest()
+def bead_checks_module():
+    testing_modules()
+    import bead_checks
+    return bead_checks
+
+def bead_checks_git(checkout, *args):
+    """The stdout of a read-only Git call in `checkout`, or None."""
+    try:
+        done = subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True, timeout=10,
+                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+def bead_checks_holders(bead_id, sessions):
+    """The Lead session records of the Bead, newest first."""
+    return sorted((rec for _path, rec in sessions if rec.get("bead_id") == bead_id
+                   and (rec.get("role") or "lead") == "lead"), key=lambda rec: rec.get("started_at") or "", reverse=True)
+
+def bead_checks_place(bead_id, holders):
+    """(checkout or None, branch or None, source): its implementation worktree while that exists,
+    else the newest Lead session's own checkout, else only the branch its allocation named."""
+    branch = None
+    try:
+        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
+                                 / _bead_worktree_record(bead_id)).read_text())
+        if allocation.get("bead_id") == bead_id:
+            branch = allocation.get("branch") if isinstance(allocation.get("branch"), str) else None
+            if Path(allocation["path"]).is_dir():
+                return allocation["path"], branch, "the Bead's implementation worktree"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    for rec in holders:
+        workdir = rec.get("working_dir")
+        if workdir and Path(workdir).is_dir() and Path(workdir).resolve() != ORCHESTRATOR_HOME.resolve():
+            return workdir, None, f"the checkout of session {rec.get('name')}"
+    return None, branch, "no worktree of the Bead exists"
+
+def bead_checks_state(bead_id, holders, bound):
+    """(checkout, branch, state, source) of the Bead's work now. A Bead whose worktree is gone is
+    read at its branch's commit, a clean tree; with no branch either the state is unknown."""
+    state_module = testing_state_module()
+    checkout, branch, source = bead_checks_place(bead_id, holders)
+    if checkout:
+        branch = (bead_checks_git(checkout, "branch", "--show-current") or "").strip() or branch
+        return checkout, branch, state_module.fingerprint(checkout, bound), source
+    for ref in ([branch, f"origin/{branch}"] if branch else []):
+        head = (bead_checks_git(ORCHESTRATOR_HOME, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") or "").strip()
+        if head:
+            state = {"head": head, "diff": BEAD_CHECKS_EMPTY, "untracked": BEAD_CHECKS_EMPTY, "paths": {}}
+            return ORCHESTRATOR_HOME, branch, state, f"branch {ref} (its worktree is gone)"
+    return None, branch, state_module.UNKNOWN, source
+
+def bead_checks_handoff(module, checkout, branch, state, holders, source, pr):
+    head = state.get("head") if isinstance(state, dict) else None
+    committed = (state["diff"] == BEAD_CHECKS_EMPTY and state["untracked"] == BEAD_CHECKS_EMPTY) if head else None
+    pushed = None
+    if head and branch and checkout:
+        remote = (bead_checks_git(checkout, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") or "").strip()
+        pushed = bool(remote) and bead_checks_git(checkout, "merge-base", "--is-ancestor", head, remote) is not None
+    restricted = bool(holders) and holders[0].get("profile") == "restricted"
+    return module.Handoff(branch=branch, head=head, committed=committed, pushed=pushed, pr=pr,
+                          restricted=restricted, source=source)
+
+def bead_checks_task(issue, root):
+    """(change, the task block's text) of the Bead's `openspec:` labels, or (change, None)."""
+    if not isinstance(issue, dict):
+        return None, None
+    classified = classify_mapping(issue)
+    if classified.kind != "mapped":
+        return None, None
+    context = bead_context_module()
+    folder = context.change_dir(Path(root), classified.change)
+    found = context.task_block(context.read(folder / "tasks.md") or "", classified.task) if folder else None
+    return classified.change, "\n".join(found[1]) if found else None
+
+def bead_checks_acceptance(change):
+    """(the newest acceptance report of `change` in the canonical checkout, signed or not)."""
+    import console_api_attention as attention
+    import console_api_release as release
+    reports = sorted(path for path in (ORCHESTRATOR_HOME / "docs/acceptance").glob(f"*-{change}.md")
+                     if (named := attention.ACCEPTANCE_NAME.match(path.name)) and named.group(2) == change) if change else []
+    if not reports:
+        return None, None
+    try:
+        text = reports[-1].read_text(encoding="utf-8", errors="replace")[:1 << 20]
+    except OSError:
+        return str(reports[-1].relative_to(ORCHESTRATOR_HOME)), None
+    return str(reports[-1].relative_to(ORCHESTRATOR_HOME)), release.report_state(text) == "signed"
+
+def bead_checks_ticket(change):
+    """(ticket id, verdict, at) of the human ticket that links `change`, newest verdict; Nones
+    when none links it or Beads does not answer."""
+    import console_api_tickets as tickets
+    try:
+        rows = _ticket_bd_json("list", "--label", f"{tickets.LINK_PREFIX}{change}", "--status", "all", "--limit", "0")
+    except Exception:
+        return None, None, None
+    linked = sorted((row for row in rows if tickets.kind_of(row) == "ticket" and tickets.link_of(row) == change),
+                    key=lambda row: str(row.get("created_at") or ""))
+    if not linked:
+        return None, None, None
+    latest = tickets.latest_review(linked[-1]) or {}
+    return str(issue_id(linked[-1])), latest.get("verdict"), latest.get("at")
+
+def bead_checks_tokens(bead_id):
+    """({total, output}, None) from the token store, or (None, why not)."""
+    try:
+        rep, store = usage_report_module(), collect_store()
+        if not (store.database / ".dolt").exists():
+            return None, "no token store on this host"
+        meta, facts = rep.load_facts(store, timeout=usage_query_timeout())
+        start, end = rep.WHOLE_HISTORY
+        filters = {key: None for key in rep.FILTERS}
+        rows = rep.report(facts, meta, start, end, "bead", {**filters, "bead": bead_id},
+                          dt.datetime.now(dt.timezone.utc))["beads"]
+    except Exception as exc:   # a busy, absent or broken store is a diagnostic, never an error
+        return None, f"the token store did not answer ({exc.__class__.__name__})"
+    rows = [row for row in rows if row.get("bead") == bead_id and row.get("events")]
+    if not rows:
+        return None, "no usage recorded for this Bead"
+    return {"total": sum(row["work"]["tokens"]["total_tokens"] for row in rows),
+            "output": sum(row["work"]["tokens"]["output_tokens"] for row in rows)}, None
+
+def bead_checks_view(bead_id, issue, runs, sessions, *, pr=None, decision=None, tokens=(None, "not read"),
+                     deadline=None):
+    """The check view of one Bead from facts already read; every Git call bounded, by `deadline`
+    (a time.monotonic() value) too when one is given. Past it the state is not read at all."""
+    module, state_module = bead_checks_module(), testing_state_module()
+    holders = bead_checks_holders(bead_id, sessions)
+    left = lambda limit: limit if deadline is None else max(0.0, min(limit, deadline - time.monotonic()))
+    if left(state_module.STATE_BOUND_SECONDS) > 0:
+        checkout, branch, current, source = bead_checks_state(bead_id, holders, left(state_module.STATE_BOUND_SECONDS))
+    else:
+        checkout, branch, current, source = None, None, state_module.UNKNOWN, "not read within this answer's time budget"
+    change, task_text = bead_checks_task(issue, ROOT)
+    def differ(then, now):
+        bound = left(5.0)
+        return state_module.changed_paths(checkout or ROOT, then, now, bound) if bound > 0 else None
+    return module.build(module.Facts(
+        bead_id, runs=runs, current=current, current_source=source, checkout=checkout, differ=differ,
+        task_text=task_text,
+        issue=issue, tokens=tokens[0], tokens_note=tokens[1],
+        handoff=bead_checks_handoff(module, checkout, branch, current, holders, source, pr),
+        decision=decision or module.Decision(change=change)))
+
+def bead_checks_pr(bead_id, issue, holders):
+    """The Bead's pull request as `nogg api` reports it: its number from the newest Lead's `done`
+    signal or the notes, its state and CI from one cached `gh pr view`. None when none is named."""
+    import console_api_evidence as results
+    signal = None
+    if holders:
+        try:
+            signals = signals_module()
+            signal = signals.current_signal(signals.read_events(session_events_path(holders[0]["name"])))
+        except Exception:
+            signal = None
+    number = results.pr_number(signal, (issue or {}).get("notes"))
+    if not number:
+        return None
+    host = results.pr_host(os.environ.get("GH_HOST"))
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    return results.fetch_pr(number, console_gh_pr_view, console_pr_cache(results, now_fn, host), results.GH_BUDGET, host)
+
+def bead_checks_cmd(args):
+    """`nogg bead checks <id> [--json]`: read-only; exit 3 when Beads is unreachable."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.bead_id):
+        raise RuntimeError(f"bead checks: {args.bead_id!r} is not a Bead ID")
+    module = bead_checks_module()
+    issue, bd_error = bead_context_show(args.bead_id)
+    sessions = [(str(path), rec) for path, rec in session_records(orchestrator_sessions_dir())]
+    try:
+        runs = testing_modules()[1].read_records(TEST_STATE)
+    except (OSError, ValueError):
+        runs = []
+    change, _task = bead_checks_task(issue, ROOT)
+    ticket, verdict, verdict_at = bead_checks_ticket(change) if change else (None, None, None)
+    report, signed = bead_checks_acceptance(change)
+    decision = module.Decision(change=change, ticket=ticket, verdict=verdict, verdict_at=verdict_at,
+                               report=report, signed=signed)
+    view = bead_checks_view(args.bead_id, issue, runs, sessions, decision=decision,
+                            pr=bead_checks_pr(args.bead_id, issue, bead_checks_holders(args.bead_id, sessions)),
+                            tokens=bead_checks_tokens(args.bead_id))
+    if bd_error:
+        view["beads_unreachable"] = bd_error
+    if args.json:
+        print(json.dumps(view, indent=2, sort_keys=True))
+    else:
+        print(("Beads unreachable: " + bd_error + "\n\n" if bd_error else "") + module.render_text(view))
+    if bd_error:
+        sys.exit(3)
 
 def fast_kickoff_message(bead_id):
     """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
@@ -4038,6 +4243,8 @@ def load_antigravity_spec(path):
                 raise ValueError("effort is Claude-only; launch refused")
             if key == "model_reasoning_effort":
                 raise ValueError("model_reasoning_effort is Codex-only; launch refused")
+            if key == "thinking":
+                raise ValueError("thinking is Pi-only; launch refused")
             if key not in ("mode", "sandbox", "approval", "model"):
                 raise ValueError("duplicate, unknown or malformed key")
             parsed, end = json.JSONDecoder().raw_decode(value)
@@ -4278,6 +4485,7 @@ def load_profile_settings(path):
     if "effort" in data:
         validate_claude_effort(data["effort"], f"launch profile {path}")
     reject_reasoning_effort(data, f"launch profile {path}")
+    reject_thinking(data, f"launch profile {path}")
     return data
 # Reasoning-effort values the installed Codex CLI (0.162.1) accepts for its
 # `model_reasoning_effort` config key. Whether a given model supports a value
@@ -4313,6 +4521,16 @@ def reject_effort(spec, origin):
     if "effort" in spec:
         raise RuntimeError(
             f"{origin}: effort is Claude-only; launch refused")
+def reject_thinking(spec, origin):
+    if "thinking" in spec:
+        raise RuntimeError(
+            f"{origin}: thinking is Pi-only; launch refused")
+def validate_pi_thinking(value, origin):
+    if not isinstance(value, str) or value not in PI_THINKING_LEVELS:
+        raise RuntimeError(
+            f"{origin}: effort {value!r} must be one of Pi's thinking levels "
+            f"{', '.join(PI_THINKING_LEVELS)}; launch refused")
+    return value
 def select_session_model(cli_model, spec, tier_model=None):
     """Model precedence: explicit `--model`, then the `--tier` model (the
     project override, else the table's), then the profile `model`, then the runtime's native default (`None`).
@@ -4327,12 +4545,15 @@ def select_session_model(cli_model, spec, tier_model=None):
         return spec["model"], "profile"
     return None, "runtime-default"
 def select_session_effort(cli_effort, spec, agent):
-    """Effort precedence: explicit `--effort`, then profile `effort`, then runtime default.
+    """Effort precedence: explicit `--effort`, then the profile's `effort` (Claude)
+    or `thinking` (Pi), then runtime default.
     Returns `(effort, source)` with source `launch`, `profile` or `runtime-default`."""
     if cli_effort is not None:
-        return validate_claude_effort(cli_effort, "--effort"), "launch"
-    if agent == "claude" and spec and "effort" in spec and spec["effort"] is not None:
-        return spec["effort"], "profile"
+        validate = validate_pi_thinking if agent == "pi" else validate_claude_effort
+        return validate(cli_effort, "--effort"), "launch"
+    key = {"claude": "effort", "pi": "thinking"}.get(agent)
+    if key and spec and spec.get(key) is not None:
+        return spec[key], "profile"
     return None, "runtime-default"
 # The researched model-selection rule table (change
 # automatic-model-and-effort-selection, design decisions 1-3). Shipped as
@@ -4341,9 +4562,19 @@ def select_session_effort(cli_effort, spec, agent):
 # docs/model-selection.md mirrors it.
 MODEL_SELECTION_PATH = ".nogging/model-selection.json"
 MODEL_SELECTION_TIERS = ("routine", "standard", "complex")
-MODEL_SELECTION_AGENTS = ("claude", "codex", "antigravity")
+MODEL_SELECTION_AGENTS = ("claude", "codex", "antigravity", "pi")
+# Pi joined the table later (pi-harness-parity Decision 5), so a consumer's
+# installed table, which `update` never overwrites, may still lack it: that
+# table stays valid and only a Pi lookup refuses, naming the merge.
+MODEL_SELECTION_OPTIONAL_AGENTS = ("pi",)
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
-MODEL_SELECTION_EFFORTS = {"claude": CLAUDE_EFFORTS, "codex": CODEX_REASONING_EFFORTS}
+# Pi's effort is its thinking level (`pi --thinking`), the values Pi 1.4 accepts.
+PI_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+# A Pi provider ID as Pi names it (`zai`, `openai-codex`, `zai-coding-cn`); the same
+# pattern as scripts/lib/tier_overrides.py PI_PROVIDER_ID.
+PI_PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+MODEL_SELECTION_EFFORTS = {"claude": CLAUDE_EFFORTS, "codex": CODEX_REASONING_EFFORTS,
+                           "pi": PI_THINKING_LEVELS}
 def model_selection_errors(table):
     """Every reason `table` is not a valid model-selection table, each naming
     the offending entry. An empty list means the table is valid."""
@@ -4361,6 +4592,18 @@ def model_selection_errors(table):
     def text(value, where):
         if not isinstance(value, str) or not value.strip() or "\n" in value:
             errors.append(f"{where}: must be a non-empty one-line string")
+    def model_and_effort(entry, where, agent):
+        model = entry.get("model")
+        if "model" in entry and (
+                not isinstance(model, str) or not model or model.startswith("-")
+                or any(c.isspace() or not c.isprintable() for c in model)):
+            errors.append(f"{where}.model: must be a non-empty model name without "
+                          f"whitespace or a leading '-', got {model!r}")
+        if "effort" in entry and agent in MODEL_SELECTION_EFFORTS:
+            allowed = MODEL_SELECTION_EFFORTS[agent]
+            if not isinstance(entry["effort"], str) or entry["effort"] not in allowed:
+                errors.append(f"{where}.effort: {entry['effort']!r} is not one of "
+                              f"{', '.join(allowed)}")
     if not keys(table, "table", ("schema", "table_version", "researched_at", "tiers", "agents")):
         return errors
     if "schema" in table and (type(table["schema"]) is not int or table["schema"] != 1):
@@ -4384,7 +4627,9 @@ def model_selection_errors(table):
             elif isinstance(examples, list):
                 for i, example in enumerate(examples):
                     text(example, f"{where}.examples[{i}]")
-    if "agents" in table and keys(table["agents"], "agents", MODEL_SELECTION_AGENTS):
+    required_agents = tuple(a for a in MODEL_SELECTION_AGENTS if a not in MODEL_SELECTION_OPTIONAL_AGENTS)
+    if "agents" in table and keys(table["agents"], "agents", required_agents,
+                                  MODEL_SELECTION_OPTIONAL_AGENTS):
         for agent in MODEL_SELECTION_AGENTS:
             tiers = table["agents"].get(agent)
             if tiers is None or not keys(tiers, f"agents.{agent}", MODEL_SELECTION_TIERS):
@@ -4397,20 +4642,32 @@ def model_selection_errors(table):
                     errors.append(f"{where}: 'effort' is not allowed; an Antigravity model "
                                   "name carries its effort (e.g. gemini-3.8-flash-medium)")
                     entry = {k: v for k, v in entry.items() if k != "effort"}
-                required = ("model",) if agent == "antigravity" else ("model", "effort")
-                if not keys(entry, where, required):
+                required = {"antigravity": ("model",),
+                            "pi": ("provider", "model", "effort")}.get(agent, ("model", "effort"))
+                # A Pi tier entry keeps its default row and may carry further rows keyed by
+                # provider ID (pi-harness-parity Decision 19).
+                if not keys(entry, where, required, ("providers",) if agent == "pi" else ()):
                     continue
-                model = entry.get("model")
-                if "model" in entry and (
-                        not isinstance(model, str) or not model or model.startswith("-")
-                        or any(c.isspace() or not c.isprintable() for c in model)):
-                    errors.append(f"{where}.model: must be a non-empty model name without "
-                                  f"whitespace or a leading '-', got {model!r}")
-                if "effort" in entry and agent in MODEL_SELECTION_EFFORTS:
-                    allowed = MODEL_SELECTION_EFFORTS[agent]
-                    if not isinstance(entry["effort"], str) or entry["effort"] not in allowed:
-                        errors.append(f"{where}.effort: {entry['effort']!r} is not one of "
-                                      f"{', '.join(allowed)}")
+                if "provider" in entry and (not isinstance(entry["provider"], str)
+                                            or not PI_PROVIDER_ID.fullmatch(entry["provider"])):
+                    errors.append(f"{where}.provider: must be a Pi provider ID (lowercase letters, "
+                                  f"digits and '-', e.g. zai), got {entry['provider']!r}")
+                model_and_effort(entry, where, agent)
+                rows = entry.get("providers")
+                if "providers" not in entry:
+                    continue
+                if not isinstance(rows, dict) or not rows:
+                    errors.append(f"{where}.providers: must be an object of rows keyed by Pi provider ID")
+                    continue
+                for provider in sorted(rows):
+                    row_where = f"{where}.providers.{provider}"
+                    if not PI_PROVIDER_ID.fullmatch(provider):
+                        errors.append(f"{where}.providers: key {provider!r} must be a Pi provider ID "
+                                      "(lowercase letters, digits and '-', e.g. anthropic)")
+                    elif provider == entry.get("provider"):
+                        errors.append(f"{row_where}: duplicates the default row's provider")
+                    elif keys(rows[provider], row_where, ("model", "effort")):
+                        model_and_effort(rows[provider], row_where, agent)
     return errors
 def load_model_selection(path=None):
     """Read and validate the installed model-selection table. Raises a
@@ -4449,21 +4706,58 @@ def tier_overrides_errors(block):
     return tier_overrides_module().override_errors(
         block, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
 
+def tier_override_order_errors(table, overrides):
+    """Every Pi provider order of `tier_overrides` that the table and the project rows
+    cannot serve (pi-harness-parity Decision 19): `models check`, `validate` and a tier
+    launch refuse each one."""
+    return tier_overrides_module().pi_order_errors(overrides, table["agents"].get("pi"))
+def pi_provider_order_diagnostics():
+    """FAIL for every Pi provider order a tier launch refuses, so `nogg validate`
+    refuses it too. An unusable table or a malformed block is model_selection_notes'
+    finding and adds nothing here."""
+    try:
+        table = load_model_selection()
+    except RuntimeError:
+        return []
+    return [(error, False) for error in tier_override_order_errors(table, CFG.get("tier_overrides", {}))]
+def model_selection_agents(table):
+    """The agents the installed table holds entries for, in table order."""
+    return [agent for agent in MODEL_SELECTION_AGENTS if agent in table["agents"]]
 def model_selection_entry(table, agent, tier, overrides=None):
     """One validated lookup as {agent, tier, model, effort}; `agy` is an alias
-    for `antigravity`, whose effort lives in the model name (effort None)."""
+    for `antigravity`, whose effort lives in the model name (effort None). A Pi
+    lookup adds its `provider`, and its effort is a thinking level."""
     agent = "antigravity" if agent == "agy" else agent
     if agent not in MODEL_SELECTION_AGENTS:
         raise RuntimeError(f"model-selection table has no entries for agent {agent!r}; "
                            f"choose one of {', '.join(MODEL_SELECTION_AGENTS)}")
     if tier not in MODEL_SELECTION_TIERS:
         raise RuntimeError(f"unknown tier {tier!r}; choose one of {', '.join(MODEL_SELECTION_TIERS)}")
+    if agent not in table["agents"]:
+        raise RuntimeError(f"the installed model-selection table {MODEL_SELECTION_PATH} has no {agent} "
+                           f"entries; merge them from the packaged templates/model-selection.json "
+                           "(`update` never overwrites the installed table)")
     entry = table["agents"][agent][tier]
     table_effort = entry.get("effort")
-    if agent not in ("claude", "codex"):
+    if agent not in tier_overrides_module().OVERRIDE_AGENTS:
         return {"agent": agent, "tier": tier, "model": entry["model"], "model_source": "table",
                 "table_model": None, "effort": table_effort, "effort_source": None,
                 "table_effort": table_effort}
+    if agent == "pi":
+        # The order's first row, which a launch takes when its credential is ready,
+        # with the order and every row (pi-harness-parity Decision 19); no probe.
+        rules = tier_overrides_module()
+        override = rules.pi_override_for(overrides, tier)
+        order, order_source = rules.pi_order(entry, override)
+        chosen = rules.pi_selection(entry, override, fixed=(order_source, order[0]))
+        return {"agent": agent, "tier": tier, "provider": chosen["provider"], "model": chosen["model"],
+                "model_source": chosen["model_source"],
+                "table_model": chosen["table_model"] if chosen["model_source"] == "project" else None,
+                "effort": chosen["effort"], "effort_source": chosen["effort_source"],
+                "table_effort": chosen["table_effort"], "order": order, "order_source": order_source,
+                "rows": [{"provider": provider, "model": row["model"], "effort": row["effort"],
+                          "source": row["source"]}
+                         for provider, row in rules.pi_rows(entry, override).items()]}
     applied = tier_overrides_module().apply_override(
         entry, tier_overrides_module().override_for(overrides, tier, agent))
     return {"agent": agent, "tier": tier, "model": applied["model"],
@@ -4471,6 +4765,36 @@ def model_selection_entry(table, agent, tier, overrides=None):
             "table_model": applied["table_model"] if applied["model_source"] == "project" else None,
             "effort": applied["effort"], "effort_source": applied["effort_source"],
             "table_effort": applied["table_effort"]}
+def pi_auth_checks_enabled():
+    """Whether the read-only views (`nogg models --agent pi`, `doctor`) may run
+    `pi auth check`; `PI_NOGG_AUTH_CHECK=0` turns them off. A launch's provider
+    walk always checks."""
+    return str(os.environ.get("PI_NOGG_AUTH_CHECK", "1")).strip().lower() not in ("0", "false", "no", "off")
+def pi_provider_now(entry, cache):
+    """`{provider, state, skipped}`: the provider a Pi tier launch would use now and
+    its readiness, from `pi auth check --no-refresh` (a view never refreshes a
+    sign-in); `provider` is None when none is ready. None when checks are off."""
+    if not pi_auth_checks_enabled():
+        return None
+    skipped = []
+    for provider in entry["order"]:
+        if provider not in cache:
+            cache[provider] = pi_auth_state(provider, refresh=False)
+        state = cache[provider]
+        if state == "ready" or len(entry["order"]) == 1:
+            return {"provider": provider, "state": state, "skipped": skipped}
+        skipped.append({"provider": provider, "state": state})
+    return {"provider": None, "state": None, "skipped": skipped}
+def pi_provider_now_line(now):
+    if now is None:
+        return "  now: not checked (PI_NOGG_AUTH_CHECK=0)"
+    skipped = ", ".join(f"{item['provider']}: {item['state']}" for item in now["skipped"])
+    if now["provider"] is None:
+        return f"  now: no provider is ready ({skipped}); a launch refuses"
+    line = f"  now: {now['provider']}, {now['state']}"
+    if len(now["skipped"]) == 0 and now["state"] != "ready":
+        line += " (the only provider: a launch takes it without a check)"
+    return line + (f"; skipped {skipped}" if skipped else "")
 def model_routes(agent, tier):
     """Routing entries that override `agent` at `tier` with their own `models`
     selection, for the `models` cross-reference. A missing or invalid routing file
@@ -4494,7 +4818,7 @@ def models_cmd(action, agent, tier, as_json, path=None):
     a filtered view or one lookup; `check` only validates. Read-only, no probe."""
     table = load_model_selection(path)
     overrides = CFG.get("tier_overrides", {})
-    override_errors = tier_overrides_errors(overrides)
+    override_errors = tier_overrides_errors(overrides) or tier_override_order_errors(table, overrides)
     if override_errors:
         raise RuntimeError("invalid .nogging/config.json tier_overrides:\n  "
                            + "\n  ".join(override_errors)
@@ -4503,15 +4827,20 @@ def models_cmd(action, agent, tier, as_json, path=None):
         location = Path(path) if path else ROOT / MODEL_SELECTION_PATH
         print(f"model-selection table {location} is valid "
               f"(table_version {table['table_version']}, {len(MODEL_SELECTION_TIERS)} tiers x "
-              f"{len(MODEL_SELECTION_AGENTS)} agents, "
+              f"{len(model_selection_agents(table))} agents, "
               f"{tier_overrides_module().override_count(overrides)} tier override"
               f"{'s' if tier_overrides_module().override_count(overrides) != 1 else ''})")
         return
-    agents = [agent] if agent else list(MODEL_SELECTION_AGENTS)
+    agents = [agent] if agent else model_selection_agents(table)
     tiers = [tier] if tier else list(MODEL_SELECTION_TIERS)
     entries = [model_selection_entry(table, a, t, overrides) for t in tiers for a in agents]
     if agent and tier:
         routes = model_routes(agent, tier)
+    if agent == "pi":
+        # `--agent pi` also names the provider a launch would use now.
+        states = {}
+        for e in entries:
+            e["now"] = pi_provider_now(e, states)
     if as_json:
         if agent and tier:
             print(json.dumps({**entries[0], "routes": routes}, indent=2))
@@ -4531,8 +4860,15 @@ def models_cmd(action, agent, tier, as_json, path=None):
             effort += f" (project; table {e['table_effort']})"
         model = e["model"]
         if e["model_source"] == "project":
-            model += f" (project; table {e['table_model']})"
-        print(f"{e['tier']:<9} {e['agent']:<12} model={model}{effort}")
+            model += f" (project; table {e['table_model']})" if e["table_model"] else " (project)"
+        provider = f"provider={e['provider']} " if e.get("provider") else ""
+        print(f"{e['tier']:<9} {e['agent']:<12} {provider}model={model}{effort}")
+        if e["agent"] == "pi":
+            print(f"  order: {', '.join(e['order'])} ({e['order_source']})")
+            for row in e["rows"]:
+                print(f"  row {row['provider']}: model={row['model']} effort={row['effort']} ({row['source']})")
+            if "now" in e:
+                print(pi_provider_now_line(e["now"]))
     for route in (routes if agent and tier else ()):
         print(f"  route {route['role']}#{route['index']} overrides {agent} {tier}: "
               f"model={route['model'] or '(table)'} effort={route['effort'] or '(table)'} "
@@ -4757,7 +5093,7 @@ def agent_routing_diagnostics():
                                  "list; that tier skips the entry (model-not-allowed)")
     return checks, notes
 
-PACKAGED_MODEL_SELECTION_TABLE_VERSION = "2026-10-19"
+PACKAGED_MODEL_SELECTION_TABLE_VERSION = "2026-12-12"
 def codex_catalog_models():
     """Model slugs in the local Codex catalog (`<CODEX_HOME>/models_cache.json`).
     Returns `(slugs, None)`, or `(None, reason)` when the source is unavailable."""
@@ -4913,7 +5249,7 @@ def model_selection_notes():
                 "until it is fixed (run `scripts/nogg models check`)"] + notes
     if not override_errors:
         for tier in MODEL_SELECTION_TIERS:
-            for agent in ("claude", "codex"):
+            for agent in (a for a in tier_overrides_module().OVERRIDE_AGENTS if a in table["agents"]):
                 for key in ("model", "effort"):
                     value = overrides.get(tier, {}).get(agent, {}).get(key)
                     if value is not None and value == table["agents"][agent][tier].get(key):
@@ -4936,6 +5272,70 @@ def model_selection_notes():
                 notes.append(f"model-selection: {agent} {tier} model {model} is not listed by "
                              f"{source}; it may be retired - revise the table in a planning session")
     return notes
+def pi_provider_uses(table, overrides):
+    """provider -> what may use it: `(tier, fallbacks)` for each tier order naming it
+    (the providers after it), `("rows", None)` for a project row outside every order,
+    and `("routing", "<role>#<n>")` for a routed Pi entry naming it."""
+    rules = tier_overrides_module()
+    uses = {}
+    for tier in MODEL_SELECTION_TIERS:
+        override = rules.pi_override_for(overrides, tier)
+        order, _ = rules.pi_order(table["agents"]["pi"][tier], override)
+        for index, provider in enumerate(order):
+            uses.setdefault(provider, []).append((tier, order[index + 1:]))
+        for provider in (override.get("rows") or {}):
+            uses.setdefault(provider, [])
+    try:
+        routing, errors = load_agent_routing()
+    except RuntimeError:
+        routing, errors = {}, ["unreadable"]
+    for role, items in ({} if errors else routing or {}).items():
+        for index, item in enumerate(items, 1):
+            if item.get("agent") != "pi":
+                continue
+            named = [selection.get("provider") for selection in (item.get("models") or {}).values()]
+            named += [record.get("provider") for record in item.get("allow") or ()]
+            for provider in dict.fromkeys(p for p in named if p):
+                uses.setdefault(provider, []).append(("routing", f"{role}#{index}"))
+    return uses
+def pi_provider_credential_notes():
+    """Doctor NOTEs, never FAILs, for every provider a Pi tier may use (the default
+    rows, the project order and rows, routed Pi entries) whose `pi auth check
+    --no-refresh` is not `ready`, naming the provider, its state, the tiers that fall
+    back meanwhile and the fix (pi-harness-parity Decision 19). Only Pi's state word
+    is read; nothing else it prints is shown. Quiet without `pi` on PATH, with
+    `PI_NOGG_AUTH_CHECK=0`, and when the table or the overrides are unusable
+    (model_selection_notes and the order checks report those)."""
+    if not pi_auth_checks_enabled() or shutil.which("pi") is None:
+        return []
+    try:
+        table = load_model_selection()
+    except RuntimeError:
+        return []
+    overrides = CFG.get("tier_overrides", {})
+    if ("pi" not in table["agents"] or tier_overrides_errors(overrides)
+            or tier_override_order_errors(table, overrides)):
+        return []
+    notes = []
+    for provider, uses in sorted(pi_provider_uses(table, overrides).items()):
+        state = pi_auth_state(provider, refresh=False)
+        if state == "ready":
+            continue
+        parts = []
+        falls = [(tier, rest) for tier, rest in uses if tier in MODEL_SELECTION_TIERS and rest]
+        alone = [tier for tier, rest in uses if tier in MODEL_SELECTION_TIERS and not rest]
+        routed = [where for tier, where in uses if tier == "routing"]
+        parts += [f"tier {tier} falls back to {', '.join(rest)} meanwhile" for tier, rest in falls]
+        if alone:
+            parts.append(f"tier{'s' if len(alone) > 1 else ''} {', '.join(alone)} "
+                         f"{'have' if len(alone) > 1 else 'has'} no other provider to fall back to")
+        if routed:
+            parts.append(f"routed Pi entr{'ies' if len(routed) > 1 else 'y'} {', '.join(routed)} name{'' if len(routed) > 1 else 's'} it")
+        if not uses:
+            parts.append("only a project row names it")
+        notes.append(f"pi provider {provider} is {state}: " + "; ".join(parts)
+                     + f"; to register it, {pi_provider_fix(provider)}")
+    return notes
 def require_launch_tier(tier):
     if tier not in MODEL_SELECTION_TIERS:
         raise RuntimeError(f"--tier {tier!r} is not a model-selection tier; choose one of "
@@ -4951,23 +5351,93 @@ def launch_tier_sources(tier):
                            + f"\nrun scripts/nogg models check, fix or remove the block; "
                            f"--tier {tier} launch refused")
     try:
-        return load_model_selection(), overrides
+        table = load_model_selection()
     except RuntimeError as exc:
         raise RuntimeError(f"{exc}\n--tier {tier} launch refused")
+    order_errors = tier_override_order_errors(table, overrides)
+    if order_errors:
+        raise RuntimeError("invalid .nogging/config.json tier_overrides:\n  "
+                           + "\n  ".join(order_errors)
+                           + f"\nrun scripts/nogg models check, fix or remove the block; "
+                           f"--tier {tier} launch refused")
+    return table, overrides
+# The record key naming the conversation an exact resume reopens, for each agent
+# whose `--tier` resume restores the recorded selection (Pi: TASK-PIH-003).
+RESUME_SELECTION_KEYS = {"claude": "claude_session_id", "antigravity": "antigravity_conversation_id",
+                         "pi": "pi_session_id"}
 def resume_restores_selection(agent, resume):
     """Whether an exact resume with `--tier` reads its selection from the session
     record. A Codex resume re-resolves, and a falsy `resume` is a cold start."""
-    return bool(resume) and agent in ("claude", "antigravity")
-def resolve_launch_tier(tier, agent, resume=None, routed=False):
+    return bool(resume) and agent in RESUME_SELECTION_KEYS
+# How to register a Pi provider: `/login <provider>` in Pi, or the provider's key
+# variable (names from Pi 1.4.0's providers; a subscription sign-in has none).
+PI_PROVIDER_KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY",
+                             "openrouter": "OPENROUTER_API_KEY", "zai": "ZAI_API_KEY"}
+PI_AUTH_CHECK_TIMEOUT = 10
+def pi_provider_fix(provider):
+    """The fix for a Pi provider that is not ready; never a credential value."""
+    variable = PI_PROVIDER_KEY_VARIABLES.get(provider)
+    if provider == "openai-codex":
+        return f"run /login {provider} in Pi (a ChatGPT subscription sign-in)"
+    return f"run /login {provider} in Pi, or set {variable or 'its API key variable'}"
+def pi_auth_state(provider, refresh=True):
+    """What `pi auth check --provider <p>` reports: `ready`, `not_ready` or `invalid`,
+    else `unknown` (no `pi`, a timeout, or another answer). Bounded to 10 s and never
+    run with `--credentials`; only the state word is read and nothing Pi prints is
+    shown. A launch lets Pi refresh an expired sign-in as it would at start; doctor
+    passes `refresh=False` (`--no-refresh`)."""
+    pi = shutil.which("pi")
+    if pi is None:
+        return "unknown"
+    argv = [pi, "auth", "check", "--provider", provider] + ([] if refresh else ["--no-refresh"])
+    try:
+        done = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, errors="replace",
+                              timeout=PI_AUTH_CHECK_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    words = done.stdout.split()
+    return words[0] if len(words) == 1 and words[0] in ("ready", "not_ready", "invalid") else "unknown"
+def pi_no_ready_provider(tier, states):
+    """The refusal of a Pi tier launch whose listed providers are all not ready."""
+    return RuntimeError(
+        f"no provider of the Pi tier {tier} is ready: "
+        + ", ".join(f"{provider} {state}" for provider, state in states) + "\n"
+        + "".join(f"  {provider}: {pi_provider_fix(provider)}\n" for provider, _ in states)
+        + f"check one with `pi auth check --provider <provider>`; --tier {tier} launch refused")
+def pi_split_model(model):
+    """`(provider, model)` of a `provider/model` name whose prefix is a Pi provider
+    ID, else None: such a name sets both and skips the provider walk."""
+    if isinstance(model, str) and "/" in model:
+        provider, rest = model.split("/", 1)
+        if PI_PROVIDER_ID.fullmatch(provider) and rest:
+            return provider, rest
+    return None
+def pi_fixed_provider(model, route_provider=None):
+    """The `fixed` of a Pi tier selection whose model does not come from a row: a
+    `provider/model` name (`launch`), a routing entry's `provider` beside its model
+    (`routing`), or a bare model, which keeps the profile's provider (`profile`,
+    None). None lets the tier walk its provider order."""
+    split = pi_split_model(model)
+    if split:
+        return "launch", split[0]
+    if route_provider is not None:
+        return "routing", route_provider
+    if model is not None:
+        return "profile", None
+    return None
+def resolve_launch_tier(tier, agent, resume=None, routed=False, pi_fixed=None):
     """Resolve `session launch --tier` for an already resolved agent, before any
     side effect. Returns `{tier, model, model_tier_source, effort,
     effort_source, table_effort}` (`model` and `effort` are the effective ones:
-    a project `tier_overrides` entry, else the table's, each with its source); refuses (with a remedy) an unknown tier, a missing or invalid
-    table, a malformed `tier_overrides` block, and an agent without entries
-    (Pi) unless the launch is `routed` to an entry for it, which records the
-    tier with no table lookup. An exact Claude/Antigravity resume keeps the
-    selection recorded for that conversation and never re-resolves against a
-    possibly changed table, `tier_overrides` block or routing file."""
+    a project `tier_overrides` entry, else the table's, each with its source; a
+    Pi selection adds its `provider`); refuses (with a remedy) an unknown tier, a
+    missing or invalid table, a malformed `tier_overrides` block, and an agent
+    without entries (an installed table predating Pi) unless the launch is
+    `routed` to an entry for it, which records the tier with no table lookup. An
+    exact Claude/Antigravity/Pi resume keeps the selection recorded for that
+    conversation and never re-resolves against a possibly changed table,
+    `tier_overrides` block or routing file."""
     require_launch_tier(tier)
     if agent not in MODEL_SELECTION_AGENTS:
         if routed:
@@ -4979,7 +5449,7 @@ def resolve_launch_tier(tier, agent, resume=None, routed=False):
                            f"or add a {agent} entry to the role's agent routing list to record the "
                            "tier (see `nogg route`); launch refused")
     if resume_restores_selection(agent, resume):
-        key = "claude_session_id" if agent == "claude" else "antigravity_conversation_id"
+        key = RESUME_SELECTION_KEYS[agent]
         prior = [rec for _, rec in session_records()
                  if rec.get(key) == resume and rec.get("agent", "claude") == agent]
         if not prior or "selection_tier" not in prior[-1] or prior[-1]["selection_tier"] is None:
@@ -5003,12 +5473,38 @@ def resolve_launch_tier(tier, agent, resume=None, routed=False):
                      "effort": effort, "effort_source": source, "table_effort": None}
         if rec.get("model_source") == "route":
             selection["model_source"] = "route"
+        if agent == "pi":
+            selection["provider"] = rec.get("requested_provider")
+            selection["provider_source"] = rec.get("requested_provider_source")
         return selection
     table, overrides = launch_tier_sources(tier)
-    entry = model_selection_entry(table, agent, tier, overrides)
-    return {"tier": tier, "model": entry["model"], "model_tier_source": entry["model_source"],
-            "effort": entry["effort"],
-            "effort_source": entry["effort_source"], "table_effort": entry["table_effort"]}
+    if routed and agent not in table["agents"]:
+        return {"tier": tier, "model": None, "model_tier_source": None, "effort": None,
+                "effort_source": None, "table_effort": None}
+    if agent == "pi" and agent in table["agents"]:
+        # An order of two or more providers is walked with `pi auth check` now,
+        # before any side effect (pi-harness-parity Decision 19).
+        rules = tier_overrides_module()
+        try:
+            chosen = rules.pi_selection(table["agents"]["pi"][tier], rules.pi_override_for(overrides, tier),
+                                        readiness=pi_auth_state, fixed=pi_fixed)
+        except rules.NoReadyProvider as exc:
+            raise pi_no_ready_provider(tier, exc.states) from None
+        return {"tier": tier, "model": chosen["model"], "model_tier_source": chosen["model_source"],
+                "effort": chosen["effort"], "effort_source": chosen["effort_source"],
+                "table_effort": chosen["table_effort"], "provider": chosen["provider"],
+                "provider_source": chosen["provider_source"], "provider_skipped": chosen["skipped"],
+                "provider_order": chosen["order"]}
+    try:
+        entry = model_selection_entry(table, agent, tier, overrides)
+    except RuntimeError as exc:
+        raise RuntimeError(f"{exc}; --tier {tier} launch refused")
+    selection = {"tier": tier, "model": entry["model"], "model_tier_source": entry["model_source"],
+                 "effort": entry["effort"],
+                 "effort_source": entry["effort_source"], "table_effort": entry["table_effort"]}
+    if "provider" in entry:
+        selection["provider"] = entry["provider"]
+    return selection
 CODEX_SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 CODEX_APPROVAL_POLICIES = ("on-request", "never")
 # The features that can give a Codex session a command tool, and the tools' names.
@@ -5121,10 +5617,12 @@ def load_codex_spec(path):
             f"Codex launch spec {path}: model_reasoning_effort {effort!r} "
             f"not one of {CODEX_REASONING_EFFORTS}; launch refused")
     reject_effort(spec, f"Codex launch spec {path}")
+    reject_thinking(spec, f"Codex launch spec {path}")
     return spec
 def load_pi_spec(path):
-    """Read a `.pi.toml` launch fragment: two OPTIONAL flat keys, `provider`
-    and `model`. Deliberately a tiny tolerant reader (same shape as
+    """Read a `.pi.toml` launch fragment: the OPTIONAL flat keys `authority`,
+    `provider`, `model` and `thinking` (one of Pi's thinking levels, sent as
+    `pi --thinking`; Claude's `effort` key is refused here). Deliberately a tiny tolerant reader (same shape as
     `load_codex_spec`, no `tomllib` dependency): one `key = value` per line,
     `#` comments and blanks ignored, values are a double-quoted string. Unlike
     Codex, Pi's authority floor comes unconditionally from the guard
@@ -5151,7 +5649,11 @@ def load_pi_spec(path):
                 f"Pi launch spec {path}: value for {key!r} must be a quoted "
                 f"string, got {value!r}")
     reject_reasoning_effort(spec, f"Pi launch spec {path}")
-    reject_effort(spec, f"Pi launch spec {path}")
+    if "effort" in spec:
+        raise RuntimeError(f"Pi launch spec {path}: effort is not a Pi key; set Pi's thinking level "
+                           f"with thinking = \"<level>\" ({', '.join(PI_THINKING_LEVELS)}); launch refused")
+    if "thinking" in spec:
+        validate_pi_thinking(spec["thinking"], f"Pi launch spec {path}: thinking")
     if "authority" in spec and spec["authority"] not in PI_AUTHORITIES:
         raise RuntimeError(f"Pi launch spec {path}: authority {spec['authority']!r} must be one of "
                            f"{', '.join(PI_AUTHORITIES)}; launch refused")
@@ -5169,13 +5671,62 @@ def pi_launch_authority(profile_path, spec):
         return "trusted" if Path(profile_path).resolve() == stock.resolve() else "restricted"
     except OSError:
         return "restricted"
+# The structural layer of a Pi specialist (security verification of PR #555):
+# shims first on its PATH and a Git hook under every hook name, pinned as
+# core.hooksPath, copied read-only into the launch snapshot from these sources.
+PI_SPECIALIST_LAYER = ".pi/nogging/specialist-layer"
+PI_SPECIALIST_SHIMS = {"git": "bin/git", "bd": "bin/bd", "dolt": "bin/refuse", "mysql": "bin/refuse",
+                       "mariadb": "bin/refuse"}
+PI_GIT_HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+                     "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+                     "pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+                     "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+                     "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
+                     "p4-pre-submit", "post-index-change")
+def pi_specialist_layer_missing(source_root):
+    """The specialist layer sources missing under `source_root`, in order."""
+    source = Path(source_root) / PI_SPECIALIST_LAYER
+    return [str(source / src) for src in dict.fromkeys([*PI_SPECIALIST_SHIMS.values(), "hook"])
+            if not (source / src).is_file()]
+def _snapshot_layer(source_root, target):
+    """Copy the specialist layer into `<target>/specialist-layer/{bin,hooks}`: each
+    shim and hook owner read-and-execute only in owner-only directories, as the
+    rest of the snapshot. Returns its hashes by source path. Without its sources (an older
+    payload) it copies nothing: a specialist then refuses to start, as the
+    specialists extension and `--role specialist:<type>` check."""
+    if pi_specialist_layer_missing(source_root):
+        return {}
+    source = Path(source_root) / PI_SPECIALIST_LAYER
+    layer = Path(target) / "specialist-layer"
+    copies = [(f"bin/{name}", src) for name, src in PI_SPECIALIST_SHIMS.items()]
+    copies += [(f"hooks/{name}", "hook") for name in PI_GIT_HOOK_NAMES]
+    hashes = {}
+    for sub in ("", "bin", "hooks"):
+        (layer / sub).mkdir(mode=0o700)
+        os.chmod(layer / sub, 0o700)
+    for dest, src in copies:
+        path = source / src
+        if not path.is_file():
+            raise RuntimeError(f"the Pi specialist layer is missing {path}; run Nogging update to restore the "
+                               f"installed payload; launch refused")
+        data = path.read_bytes()
+        fd = os.open(layer / dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o500)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(layer / dest, 0o500)
+        hashes[f"specialist-layer/{src}"] = hashlib.sha256(data).hexdigest()
+    return hashes
 # Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
-# guard is required; a missing lifecycle or context extension only warns in the wrapper.
-PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts")
+# guard is required; a missing lifecycle, context or specialists extension only
+# warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-context.ts", "nogging-specialists.ts")
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
-    new owner-only directory `target`, each file read-only (0400), and return the
-    SHA-256 of each copied file. The directory stays owner-writable so cleanup
+    new owner-only directory `target`, each file read-only (0400), with the six
+    stock roster entries of `.claude/agents` under `roster/` and the specialist
+    layer under `specialist-layer/` when the specialists extension is among
+    them, and return the SHA-256 of each copied file by its path in `target`
+    (a layer file by its source path). The directory stays owner-writable so cleanup
     and `rm -r` can remove it; same-user files are never a boundary (Decision 13).
     Refuses when the guard is missing or `target` exists; a failed copy leaves
     no directory behind."""
@@ -5201,10 +5752,29 @@ def pi_extension_snapshot(source_root, target):
                 fh.write(data)
             os.chmod(target / name, 0o400)
             hashes[name] = hashlib.sha256(data).hexdigest()
+        # The specialists extension and an out-of-process Pi specialist read the six
+        # roster entries only from this copy, never from a worktree (L1).
+        if "nogging-specialists.ts" in hashes:
+            (target / "roster").mkdir(mode=0o700)
+            os.chmod(target / "roster", 0o700)
+            for kind in PI_ROSTER_TYPES:
+                entry = Path(source_root) / PI_ROSTER_DIR / f"{kind}.md"
+                if not entry.is_file():
+                    continue
+                data = entry.read_bytes()
+                fd = os.open(target / "roster" / f"{kind}.md", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                os.chmod(target / "roster" / f"{kind}.md", 0o400)
+                hashes[f"roster/{kind}.md"] = hashlib.sha256(data).hexdigest()
+            hashes.update(_snapshot_layer(source_root, target))
     except OSError as exc:
         _remove_snapshot_dir(target)
         raise RuntimeError(f"cannot write the Pi extension snapshot {target} ({exc.__class__.__name__}); "
                            f"launch refused") from exc
+    except RuntimeError:
+        _remove_snapshot_dir(target)
+        raise
     return hashes
 def _remove_snapshot_dir(target):
     """Remove a snapshot directory, never through a symlink; a NOTE on failure."""
@@ -5251,6 +5821,112 @@ def pi_herdr_extension(backend_name, backend):
     if backend_name != "herdr":
         return None
     return pi_herdr_integration(getattr(backend, "binary", None) or "herdr")
+# The specialist roster, the same `.claude/agents/<type>.md` files Claude's Task
+# tool uses, and the Claude tools the Pi specialists extension maps to Pi's
+# (pi-harness-parity Decision 8). An entry naming any other tool is unavailable.
+PI_ROSTER_DIR = ".claude/agents"
+PI_ROSTER_TOOLS = ("Read", "Grep", "Glob", "Bash", "Edit", "Write")
+# The six stock specialists, the only roster entries a Pi session is ever given
+# (security review of PR #555, L1); ROSTER_TYPES in the extension is the same list.
+PI_ROSTER_TYPES = ("architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer")
+# The fixed boundary rules before a Pi specialist's roster body. The same text
+# as BOUNDARY_RULES in .pi/extensions/nogging-specialists.ts; scripts/pi-specialists.test.sh
+# keeps the two equal.
+PI_SPECIALIST_BOUNDARY = "\n".join([
+    "# Nogging specialist boundary",
+    "",
+    "You are a Nogging specialist working for the Lead Agent. These rules come before your "
+    "instructions below, and the Nogging guard enforces them:",
+    "",
+    "1. You work on exactly one Bead, the one the Lead names in your task. You never claim, close, "
+    "re-status or create a Bead.",
+    "2. You never write under openspec/.",
+    "3. You never commit, push, merge, rebase, reset or tag. The Lead owns commits and Bead changes "
+    "and makes them from your result.",
+    "4. You end with a structured result: what you did or found, every file you changed, the checks "
+    "you ran and their outcome.",
+    "5. You report every discovery up to the Lead in that result; you never record it yourself.",
+])
+def pi_roster_entry(text):
+    """(fields, body) of one roster file's frontmatter, as the Pi extension reads it."""
+    lines = text.lstrip("\ufeff").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text.strip()
+    end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+    if end is None:
+        return {}, text.strip()
+    fields = {}
+    for line in lines[1:end]:
+        found = re.match(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$", line)
+        if found:
+            fields[found.group(1)] = re.sub(r"^([\"'])(.*)\1$", r"\2", found.group(2).strip())
+    return fields, "\n".join(lines[end + 1:]).strip()
+def pi_roster_unavailable(kind, text):
+    """Why the Pi specialists extension would not offer this roster entry, else None."""
+    fields, body = pi_roster_entry(text)
+    named = [t.strip() for t in fields.get("tools", "").split(",") if t.strip()]
+    unknown = [t for t in named if t not in PI_ROSTER_TOOLS]
+    if "name" in fields and fields["name"] != kind:
+        return f"its frontmatter names {json.dumps(fields['name'])}, not {kind}"
+    if unknown:
+        return f"it names {', '.join(unknown)}, which Pi has no mapping for"
+    if not named:
+        return "it names no tools"
+    if not body:
+        return "it has no instructions"
+    return None
+def pi_roster(directory):
+    """[(type, unavailable reason or None)] of the stock entries in the roster
+    directory, in name order; any other file there is never read."""
+    out = []
+    for kind in PI_ROSTER_TYPES:
+        try:
+            out.append((kind, pi_roster_unavailable(kind, (Path(directory) / f"{kind}.md").read_text(encoding="utf-8"))))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return out
+def pi_specialist_roster_text(role_meta, directory):
+    """The text an out-of-process Pi specialist's launch prompt gains: the fixed
+    boundary rules and the body of `<type>.md` in the roster directory: the
+    launching checkout's `.claude/agents` to refuse before any side effect, then
+    the launch snapshot's copy. Refuses a type that is not one of the six stock
+    specialists, or one that is missing or unreadable."""
+    kind = role_meta.split(":", 1)[1]
+    root = Path(directory)
+    known = ", ".join(k for k, _ in pi_roster(root)) or "none"
+    if kind not in PI_ROSTER_TYPES:
+        raise RuntimeError(f"--role {role_meta}: not one of the six Nogging specialists; "
+                           f"known: {known}; launch refused")
+    # A Pi specialist runs only with its structural layer (git, bd, dolt and mysql
+    # shims and pinned Git hooks), checked before any side effect.
+    missing = pi_specialist_layer_missing(ROOT)
+    if missing:
+        raise RuntimeError(f"--role {role_meta}: the Pi specialist layer is missing {missing[0]}; run Nogging "
+                           f"update to restore the installed payload; launch refused")
+    path = root / f"{kind}.md"
+    try:
+        _, body = pi_roster_entry(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        raise RuntimeError(f"--role {role_meta}: no roster entry {path}; known: {known}; launch refused") from None
+    if not body:
+        raise RuntimeError(f"--role {role_meta}: {path} has no instructions; launch refused")
+    return f"{PI_SPECIALIST_BOUNDARY}\n\n# Your instructions ({kind})\n\n{body}"
+def pi_specialist_prompt(snapshot, prompt_path, roster_text):
+    """Write the launch prompt of an out-of-process Pi specialist into its launch
+    snapshot (owner-only, read-only): the resolved launch prompt, then the roster
+    text. Returns (path, sha256)."""
+    base = Path(prompt_path).read_text(encoding="utf-8") if prompt_path and Path(prompt_path).is_file() else ""
+    data = (base.rstrip("\n") + "\n\n" + roster_text + "\n" if base.strip() else roster_text + "\n").encode()
+    target = Path(snapshot) / "specialist-prompt.md"
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(target, 0o400)
+    except OSError as exc:
+        raise RuntimeError(f"cannot write the Pi specialist prompt {target} ({exc.__class__.__name__}); "
+                           f"launch refused") from exc
+    return target, hashlib.sha256(data).hexdigest()
 PI_EXTENSIONS_DIR = ".pi/nogging/extensions"
 def pi_extensions_errors(value, base):
     """Every defect of the `pi_extensions` config key, each naming the key, the
@@ -5420,6 +6096,9 @@ def validate_launch_contract(contract, argv, agent):
         raise RuntimeError("session-launch contract lacks Codex exact resume; run Nogging update")
     if "--effort" in argv[1:] and "claude-effort-forwarding" not in contract["features"]:
         raise RuntimeError("session-launch contract lacks Claude effort forwarding; run Nogging update")
+    # A wrapper predating Pi thinking levels would refuse or drop `--thinking`.
+    if "--thinking" in argv[1:] and "pi-thinking" not in contract["features"]:
+        raise RuntimeError("session-launch contract lacks Pi thinking forwarding; run Nogging update")
     if "--pi-extension" in argv[1:] and "pi-extensions" not in contract["features"]:
         raise RuntimeError("session-launch contract lacks pi-extensions loading; run Nogging update")
     if (agent == "pi" and {"--session-id", "--resume"} & set(argv[1:])
@@ -5507,7 +6186,7 @@ def session_helper_diagnostics():
     for flag in ("--agent", "--settings", "--prompt", "--cwd", "--bead",
                  "--sandbox", "--approval", "--network", "--readonly-root",
                  "--provider", "--model", "--reasoning-effort", "--effort", "--mode", "--session-id", "--resume", "--remote-control",
-                 "--pi-extension", "--session-dir", "--authority", "--pi-snapshot", "--pi-herdr-integration"):
+                 "--pi-extension", "--session-dir", "--authority", "--pi-snapshot", "--pi-herdr-integration", "--thinking"):
         argv += [flag, "probe"]
     argv += ["--read-only", "--instructions-only", "--no-commands", "--continue"]
     try:
@@ -6325,9 +7004,9 @@ def console_routing_data(api, records, signals):
     try:
         table = load_model_selection()
         overrides = CFG.get("tier_overrides", {})
-        if not tier_overrides_errors(overrides):
+        if not tier_overrides_errors(overrides) and not tier_override_order_errors(table, overrides):
             entries = [model_selection_entry(table, agent, tier, overrides)
-                       for agent in MODEL_SELECTION_AGENTS for tier in MODEL_SELECTION_TIERS]
+                       for agent in model_selection_agents(table) for tier in MODEL_SELECTION_TIERS]
     except RuntimeError:
         entries = None
     try:
@@ -6445,27 +7124,62 @@ def console_pr_cache(results, now_fn, host):
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
     return results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
+def console_gh_pr_view(number, timeout):
+    """`gh pr view <n> --json url,state,isDraft,statusCheckRollup`'s document; raises on any failure."""
+    if not tool_on_path("gh"):
+        raise RuntimeError("gh is not installed")
+    done = subprocess.run(["gh", "pr", "view", str(int(number)), "--json", "url,state,isDraft,statusCheckRollup"],
+                          cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, stdin=subprocess.DEVNULL,
+                          env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
+    if done.returncode:
+        raise RuntimeError("gh pr view failed")
+    return json.loads(done.stdout[:1 << 20] or "null")
 def console_ticket_results(now_fn):
     """The `results` reader of `nogg api ticket` (TASK-TKT-006): the evidence store, one
     `gh pr view --json` per PR with a 10 s timeout, and a 120 s cache in `nogg`'s own cache
     directory. A missing or failing `gh` is `unknown`, never an error."""
     import console_api_evidence as results
-    def gh(number, timeout):
-        if not tool_on_path("gh"):
-            raise RuntimeError("gh is not installed")
-        done = subprocess.run(["gh", "pr", "view", str(int(number)), "--json", "url,state,isDraft,statusCheckRollup"],
-                              cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, stdin=subprocess.DEVNULL,
-                              env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-        if done.returncode:
-            raise RuntimeError("gh pr view failed")
-        return json.loads(done.stdout[:1 << 20] or "null")
+    gh = console_gh_pr_view
     host = results.pr_host(os.environ.get("GH_HOST"))
     cache = console_pr_cache(results, now_fn, host)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
-            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host))
+            evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host,
+            checks=console_ticket_checks()))
     return build
+CONSOLE_CHECKS_BUDGET = 6   # seconds for every Bead's worktree state of one ticket read
+def console_ticket_checks():
+    """The `checks` of each result entry (agent-work-context Decision 7): `nogg bead checks`'s view
+    from the ticket's own Beads records, its verdict and the PR entry already read. The run and
+    session records and the acceptance report are read once; the token store is not read, and
+    every worktree state shares one deadline, so the ticket stays inside the Console's limit."""
+    try:
+        module = bead_checks_module()
+    except ImportError:
+        return None
+    deadline = time.monotonic() + CONSOLE_CHECKS_BUDGET
+    shared = {}
+    def facts():
+        if not shared:
+            try:
+                shared["runs"] = testing_modules()[1].read_records(TEST_STATE)
+            except (OSError, ValueError):
+                shared["runs"] = []
+            shared["sessions"] = [(str(path), rec) for path, rec in session_records(orchestrator_sessions_dir())]
+        return shared
+    acceptance = {}
+    def checks(item, pr):
+        known = item.get("decision") or {}
+        change = known.get("change")
+        if change not in acceptance:
+            acceptance[change] = bead_checks_acceptance(change)
+        report, signed = acceptance[change]
+        decision = module.Decision(change=change, ticket=known.get("ticket"), verdict=known.get("verdict"),
+                                   verdict_at=known.get("at"), report=report, signed=signed)
+        return bead_checks_view(item["bead_id"], item.get("record"), facts()["runs"], facts()["sessions"], pr=pr,
+                                decision=decision, tokens=(None, "not read for the ticket page"), deadline=deadline)
+    return checks
 def console_evidence_add(args):
     """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets
     Decision 9): the operator, or the Lead whose own record ancestry proves holds that Bead. The
@@ -7673,13 +8387,14 @@ def launch_attribution(record, bead_recs, complexity, complexity_source, tier_se
             "configured_effort": record.get("reasoning_effort"),
             "selection_version": version, "selection_hash": digest}
 def attributed_tier_selection(agent, tier_selection):
-    """The tier selection whose table version a launch attributes. A table-less
-    agent's tier (a routed Pi entry) is recorded without any table lookup to
-    attribute; a Pi tier resolved from table entries attributes its table like
-    Claude's and Codex's."""
-    if agent in MODEL_SELECTION_AGENTS or (tier_selection or {}).get("model_tier_source"):
-        return tier_selection
-    return None
+    """The tier selection whose table version a launch attributes. A Pi tier
+    recorded without any table lookup (a routed Pi entry when the installed
+    table predates Pi's rows) has no table to attribute; a Pi tier resolved
+    from table entries attributes its table like Claude's and Codex's."""
+    if (agent in MODEL_SELECTION_OPTIONAL_AGENTS
+            and not (tier_selection or {}).get("model_tier_source")):
+        return None
+    return tier_selection
 def usage_source_key(rec):
     """(runtime, conversation) without discovery side effects."""
     agent = rec.get("agent") or "claude"
@@ -8247,8 +8962,10 @@ def validate_launch_effort(agent, effort):
         validate_claude_effort(effort, "--effort")
     elif agent == "codex":
         validate_codex_effort(effort, "--effort")
+    elif agent == "pi":
+        validate_pi_thinking(effort, "--effort")
     else:
-        raise RuntimeError("--effort is Claude- and Codex-only; launch refused")
+        raise RuntimeError("--effort is Claude-, Codex- and Pi-only; launch refused")
 def validate_launch_resume(agent, resume):
     if resume is not None and agent not in ("claude", "antigravity", "codex", "pi"):
         raise RuntimeError("exact resume is supported only for Claude, Codex, Pi and Antigravity")
@@ -8358,13 +9075,15 @@ def launch_selection(agent, spec, model, effort, tier_selection):
     Claude effort: explicit `--effort` over tier (a project `tier_overrides`
     entry, else the table) over profile `effort` over runtime default; it travels
     as the wrapper's `--effort` under the `claude-effort-forwarding` contract
-    check. Antigravity's effort is part of its model name."""
+    check. Pi effort is its thinking level, in the same order with the profile's
+    `thinking`, sent as the wrapper's `--thinking` under the `pi-thinking`
+    contract check. Antigravity's effort is part of its model name."""
     selected_model, model_source = select_session_model(
         model, spec, tier_selection and tier_selection["model"])
     if model is None and tier_selection and tier_selection.get("model_source"):
         model_source = tier_selection["model_source"]
     selected_effort, effort_source = select_session_effort(
-        effort if agent == "claude" else None, spec, agent)
+        effort if agent in ("claude", "pi") else None, spec, agent)
     reasoning_effort = (spec or {}).get("model_reasoning_effort") if agent == "codex" else None
     reasoning_effort_source = "profile" if reasoning_effort is not None else "runtime-default"
     tier_effort = tier_selection and tier_selection["effort"]
@@ -8379,13 +9098,28 @@ def launch_selection(agent, spec, model, effort, tier_selection):
     elif agent == "codex" and tier_effort is not None:
         reasoning_effort = tier_effort
         reasoning_effort_source = tier_reasoning_source
-    elif agent == "claude":
+    elif agent in ("claude", "pi"):
         reasoning_effort = selected_effort
         reasoning_effort_source = effort_source
         if effort is None and tier_effort is not None:
             reasoning_effort = tier_effort
             reasoning_effort_source = tier_reasoning_source
     return selected_model, model_source, reasoning_effort, reasoning_effort_source
+def pi_launch_provider(spec, tier_selection, model, model_source):
+    """`(provider, source)` of a Pi launch's `--provider`: an explicit
+    `--model <provider>/<model>` sets it (`launch`); the tier's provider when a row
+    supplies the model (`table` or `project`, the first ready one of an order) or a
+    routing entry names it (`routing`); else the profile's (`profile`), or none for
+    Pi's own default. A bare explicit `--model` or a routing entry's bare model keeps
+    the profile's provider, as before the table had Pi rows."""
+    split = pi_split_model(model)
+    if split:
+        return split[0], "launch"
+    if (tier_selection and tier_selection.get("provider") and model is None
+            and (model_source != "route" or tier_selection.get("provider_source") == "routing")):
+        return tier_selection["provider"], tier_selection.get("provider_source") or "table"
+    provider = (spec or {}).get("provider")
+    return provider, "profile" if provider is not None else None
 def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, on_unknown=None,
                        preview=False):
     """Usage admission; a ledger this caller cannot write is a launch refusal."""
@@ -8536,24 +9270,39 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
         return refusal(substrate.preflight, entry["agent"], errors=session_backend_module().BackendError)
     def entry_spec(name):
         return load_launch_spec(name, resolved_launch_pair(profile, launch_prompt, full_access, name)[0])
+    tier_selections = {}
     def baseline(entry, entry_tier):
         name = entry["agent"]
+        # A Pi model from outside the tier rows (an explicit or routed model, or a
+        # routed provider) fixes the provider instead of walking the order.
+        item = (entry.get("models") or {}).get(entry_tier) or {} if entry_tier else {}
+        pi_fixed = pi_fixed_provider(model if pinned else item.get("model"),
+                                     None if pinned and model else item.get("provider")
+                                     ) if name == "pi" else None
         tier_selection = None if entry_tier is None else resolve_launch_tier(
-            entry_tier, name, resume, routed=True)
+            entry_tier, name, resume, routed=True, pi_fixed=pi_fixed)
+        tier_selections[id(entry)] = tier_selection
         spec = entry_spec(name)
         chosen_model, model_source, chosen_effort, effort_source = launch_selection(
             name, spec, None, None, tier_selection)
-        return {"model": chosen_model, "model_source": model_source,
-                "effort": chosen_effort, "effort_source": effort_source,
-                "tier_model_source": tier_selection and tier_selection["model_tier_source"],
-                "tier_effort": tier_selection and tier_selection["effort"],
-                "tier_effort_source": tier_selection and tier_selection["effort_source"]}
+        found = {"model": chosen_model, "model_source": model_source,
+                 "effort": chosen_effort, "effort_source": effort_source,
+                 "tier_model_source": tier_selection and tier_selection["model_tier_source"],
+                 "tier_effort": tier_selection and tier_selection["effort"],
+                 "tier_effort_source": tier_selection and tier_selection["effort_source"]}
+        if name == "pi":
+            found["provider"] = pi_launch_provider(spec, tier_selection, None, model_source)[0]
+            found["profile_provider"] = spec.get("provider")
+        return found
     def usage(entry, selection):
         try:
             gate = admit_launch_usage(role_meta, entry["agent"], records, ignore_usage_gate,
                                       selection["model"], on_unknown=entry.get("on_unknown"),
                                       preview=preview,
-                                      provider=entry_spec("pi").get("provider") if entry["agent"] == "pi" else None)
+                                      provider=pi_launch_provider(
+                                          entry_spec("pi"), tier_selections.get(id(entry)),
+                                          model if pinned else None, selection["model_source"])[0]
+                                      if entry["agent"] == "pi" else None)
         except UsageGateDenied as exc:
             if pinned:
                 raise
@@ -8597,7 +9346,9 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
                 "tier": tier, "model": selection["model"],
                 "model_tier_source": selection["tier_model_source"],
                 "effort": selection["tier_effort"],
-                "effort_source": selection["tier_effort_source"], "table_effort": None}}
+                "effort_source": selection["tier_effort_source"], "table_effort": None,
+                **{key: (tier_selections.get(id(chosen["entry"])) or {}).get(key)
+                   for key in ("provider", "provider_source", "provider_skipped", "provider_order")}}}
 def routing_line(block):
     """The one `routing=` line of a launch, for the orchestrator's Bead note."""
     chosen = block["chosen"]
@@ -8688,7 +9439,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if routed:
         tier_selection = routed["tier_selection"]
     else:
-        tier_selection = resolve_launch_tier(tier, agent, resume) if tier is not None else None
+        tier_selection = resolve_launch_tier(
+            tier, agent, resume, pi_fixed=pi_fixed_provider(model) if agent == "pi" else None
+        ) if tier is not None else None
     # Complexity is snapshotted for usage attribution only; it never selects a
     # model. A disagreement with the tier refuses before any side effect.
     complexity, complexity_source = complexity_snapshot(tier_selection and tier_selection["tier"], complexity)
@@ -8741,6 +9494,11 @@ def _session_launch(role, bead, cwd, read_only, owner,
     # exist yet is checked against the main checkout it is created from.
     pi_extensions = validate_pi_extensions(
         CFG.get("pi_extensions"), ROOT if allocate_planning else Path(cwd or ROOT).resolve()) if agent == "pi" else []
+    # An out-of-process Pi specialist gets its roster text in its launch prompt;
+    # an unknown type refuses here, before any side effect (Decision 8).
+    # Read from the launching checkout, never the worktree the session can write (L1).
+    pi_roster_text = (pi_specialist_roster_text(role_meta, ROOT / PI_ROSTER_DIR)
+                      if agent == "pi" and role_meta.startswith("specialist:") else None)
     if routed:
         selected_model, model_source = routed["selection"]["model"], routed["selection"]["model_source"]
         reasoning_effort = routed["selection"]["effort"]
@@ -8751,6 +9509,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
     tier_effort = tier_selection and tier_selection["effort"]
     tier_effort_source = tier_selection and tier_selection["effort_source"]
     tier_model_source = tier_selection and tier_selection["model_tier_source"]
+    pi_provider, pi_provider_source = pi_launch_provider(
+        pi_spec, tier_selection, model, model_source) if agent == "pi" else (None, None)
+    if pi_provider_source == "launch":
+        # `--model <provider>/<model>` reaches Pi as its two parts.
+        selected_model = pi_split_model(selected_model)[1]
+    pi_skipped = (tier_selection or {}).get("provider_skipped") or [] if agent == "pi" else []
     if agent == "codex" and resume is not None:
         codex_sandbox = "read-only" if read_only else codex_spec["sandbox"]
         validate_codex_resume_options(
@@ -8760,7 +9524,6 @@ def _session_launch(role, bead, cwd, read_only, owner,
         raise RuntimeError("Antigravity restricted profile requires ask approval")
     validate_launch_resume(agent, resume)
     pi_session = pi_launch_session(resume, str(Path(cwd or ROOT).resolve()), kickoff) if agent == "pi" else None
-    pi_provider = (pi_spec or {}).get("provider")
     pi_prior = pi_session and pi_session["prior"]
     if pi_prior and model is None and not routed:
         # An exact resume keeps the recorded selection; an explicit --model still
@@ -8768,12 +9531,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
         selected_model, model_source = pi_prior.get("requested_model"), pi_prior.get("model_source")
         if "requested_provider" in pi_prior:
             pi_provider = pi_prior["requested_provider"]
+            pi_provider_source = pi_prior.get("requested_provider_source")
     records, grants = routed["bead"] if routed else launch_bead_state(bead, agent_state, is_planning)
     # Usage admission is the last refusal before helper negotiation, worktree,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(
-        role_meta, agent, records, ignore_usage_gate, selected_model,
-        provider=pi_provider)
+        role_meta, agent, records, ignore_usage_gate, selected_model, provider=pi_provider)
     # The orchestrator is a singleton: a fixed, nonce-free `nogg-orchestrator-<slug>`
     # name (a stale terminal record of the same name is reused in place). Every
     # other role gets the deterministic `sf-<role>-<bead>-<nonce>` shape.
@@ -8897,7 +9660,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
             inner += ["--resume", resume, "--session-dir", pi_session["dir"]]
         else:
             inner += ["--session-id", pi_session["id"]]
-        if pi_provider:
+        if pi_provider is not None:
             inner += ["--provider", pi_provider]
         for extension in pi_extensions:
             inner += ["--pi-extension", extension]
@@ -8906,6 +9669,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
             inner += ["--pi-herdr-integration", pi_herdr_path]
         if selected_model is not None:
             inner += ["--model", selected_model]
+        if reasoning_effort is not None:
+            inner += ["--thinking", reasoning_effort]
     if read_only: inner.append("--read-only")
     preflight_session_helpers(inner, agent)
     if allocate_planning:
@@ -8962,6 +9727,18 @@ def _session_launch(role, bead, cwd, read_only, owner,
         # to `.pi/extensions/` in a worktree changes nothing for it (Decision 13).
         # Taken before the backend is prepared, so a failed copy leaks no pane.
         pi_snapshot_hashes = pi_extension_snapshot(ROOT, sdir / f"{name}.pi-extensions")
+    pi_specialist = None
+    if pi_roster_text:
+        try:
+            # Composed from the snapshot's own copy, the file the record hashes.
+            pi_roster_text = pi_specialist_roster_text(role_meta, sdir / f"{name}.pi-extensions" / "roster")
+            prompt_file, prompt_hash = pi_specialist_prompt(sdir / f"{name}.pi-extensions", prompt_path, pi_roster_text)
+        except BaseException:
+            _remove_snapshot_dir(sdir / f"{name}.pi-extensions")
+            raise
+        inner[inner.index("--prompt") + 1] = str(prompt_file)
+        pi_specialist = {"type": role_meta.split(":", 1)[1], "roster": f"{PI_ROSTER_DIR}/{role_meta.split(':', 1)[1]}.md",
+                         "prompt": str(prompt_file), "sha256": prompt_hash}
     pi_inbox = None
     if agent == "pi":
         # The session's private inbox (pi-harness-parity Decision 7), refused
@@ -9015,21 +9792,21 @@ def _session_launch(role, bead, cwd, read_only, owner,
         "requested_model": selected_model, "model_source": model_source,
         "reasoning_effort": reasoning_effort,
         # Where the requested effort came from (`launch`, `profile`,
-        # `project` or `runtime-default`); recorded for Claude and Codex only. It describes
+        # `project` or `runtime-default`); recorded for Claude, Codex and Pi only. It describes
         # the launch request, never a later interactive change.
         "reasoning_effort_source": (
-            reasoning_effort_source if agent in ("claude", "codex") else None),
+            reasoning_effort_source if agent in ("claude", "codex", "pi") else None),
         # The `--tier` this launch resolved (or null), with its effective effort,
         # kept so an exact resume reuses the same selection.
         "selection_tier": tier_selection and tier_selection["tier"],
         "selection_tier_effort": tier_effort,
         # `route` when selection_tier_effort is a routing entry's, `project` when
         # it is a tier_overrides entry, `table` otherwise; null without a tier and
-        # for an agent without table efforts (Antigravity, Pi).
+        # for an agent without table efforts (Antigravity).
         "selection_tier_effort_source": tier_effort_source,
         # Where the tier model came from: `project` for a tier_overrides entry,
         # `table` otherwise, `route` when a routing entry supplied it; null
-        # without a tier or a tier model (Pi).
+        # without a tier or a tier model (a routed agent the table lacks).
         "selection_tier_model_source": tier_model_source,
         "usage_gate": usage_gate,
         "session_pid": None, "session_pid_start": None,
@@ -9048,10 +9825,19 @@ def _session_launch(role, bead, cwd, read_only, owner,
                        "requested_provider": pi_provider, "pi_resumed": resume is not None,
                        "pi_resumed_from": pi_prior and pi_prior.get("name")})
     if agent == "pi":
+        # The `--provider` Pi was given (the tier's or the profile's), or null
+        # for Pi's own default; an exact resume restores it with the model. Its
+        # source is `table`, `project`, `routing`, `launch` or `profile`, and every
+        # provider of the tier's order skipped before it is kept with its state.
+        record["requested_provider"] = pi_provider
+        record["requested_provider_source"] = pi_provider_source
+        record["skipped_providers"] = pi_skipped
         record["pi_authority"] = pi_authority
         record["pi_extension_snapshot"] = {"path": str(sdir / f"{name}.pi-extensions"),
                                            "sha256": pi_snapshot_hashes}
         record["pi_herdr_integration"] = pi_herdr_path
+        if pi_specialist:
+            record["pi_specialist"] = pi_specialist
     if pi_inbox:
         # The protocol of the lifecycle extension the session loads: the snapshot copy.
         protocol = pi_inbox_module().lifecycle_protocol(
@@ -9154,9 +9940,15 @@ def _session_launch(role, bead, cwd, read_only, owner,
         print("NOTE: session process identity could not be proven from this caller or its wrapper")
     print(f"  attach: {' '.join(selected_backend.attach_argv(record['backend_ref']))}  (or: nogg session attach {name})")
     if tier_selection:
-        print(f"  tier={tier_selection['tier']} model={selected_model}"
+        print(f"  tier={tier_selection['tier']}"
+              + (f" provider={pi_provider}" if agent == "pi" and pi_provider else "")
+              + f" model={selected_model}"
               + (" (project)" if tier_model_source == "project" and model is None else "")
-              + (f" effort={reasoning_effort}" if agent in ("codex", "claude") and reasoning_effort else ""))
+              + (f" effort={reasoning_effort}" if agent in ("codex", "claude", "pi") and reasoning_effort else ""))
+    if agent == "pi" and pi_provider:
+        print(f"  pi provider={pi_provider} source={pi_provider_source}"
+              + (" skipped=" + ",".join(f"{item['provider']}:{item['state']}" for item in pi_skipped)
+                 if pi_skipped else ""))
     if route:
         print(f"  {routing_line(route['block'])}")
     print(session_launch_profile_line(profile_label, prompt_path))
@@ -9305,9 +10097,22 @@ def _pi_capabilities(authority):
         "launch_child_sessions": _host_launch_capability(),
         "reach_dolt": dolt, "push": push, "open_pull_request": pull_request,
         "rebase_without_operator": _rebase_capability(),
-        "in_process_specialists": ("unknown", "Nogging dispatches no Pi subagent", "none"),
+        "in_process_specialists": _pi_specialists_capability(),
         "isolation": PI_ISOLATION_ANSWER,
     }
+def _pi_specialists_capability():
+    """In-process specialists for a Pi Lead: the specialists extension a launch
+    loads and the roster entries it would offer (Decision 8)."""
+    if not (ROOT / ".pi/extensions/nogging-specialists.ts").is_file():
+        return ("no", "the specialists extension .pi/extensions/nogging-specialists.ts is missing", "launch")
+    roster = pi_roster(ROOT / PI_ROSTER_DIR)
+    available = [kind for kind, why in roster if why is None]
+    withheld = "; ".join(f"{kind} is unavailable: {why}" for kind, why in roster if why is not None)
+    if not available:
+        return ("no", f"no available roster entry in {PI_ROSTER_DIR}" + (f" ({withheld})" if withheld else ""), "launch")
+    reason = (f"{len(available)} available of {len(roster)} roster entries in {PI_ROSTER_DIR}, run as bounded "
+              f"child Pi processes by the specialist tool of .pi/extensions/nogging-specialists.ts")
+    return ("yes", reason + (f"; {withheld}" if withheld else ""), "launch")
 def lead_effective_authority(agent, profile_label, spec, pi_authority=None):
     """The authority a Lead launched with this profile runs under, as the launch
     resolves it: the profile label, whether its tools are read-only, the command
@@ -9497,7 +10302,7 @@ def _profile_display(rec):
 def _model_display(rec):
     """`session list` MODEL cell: the requested model, `runtime-default` when
     none was requested (the effective model is the runtime's choice and is not
-    invented here), with an effort suffix for Claude and Codex: new records
+    invented here), with an effort suffix for Claude, Codex and Pi: new records
     show `effort=<level> (<source>)` or `effort=runtime-default`; a record
     predating `reasoning_effort_source` shows a stored effort as
     `effort=<level> (unknown)` (historical provenance is never inferred) and
@@ -14426,6 +15231,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     checks.extend(loop_config_diagnostics())
     checks.extend(session_dispatch_diagnostics())
     checks.extend(pi_extensions_diagnostics())
+    checks.extend(pi_provider_order_diagnostics())
     try:
         loop_warnings, loop_notes = loop_health_diagnostics()
     except Exception as exc:
@@ -14655,6 +15461,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(supervised_launch_permission_notes())
     notes.extend(local_permission_audit_notes())
     notes.extend(model_selection_notes())
+    notes.extend(pi_provider_credential_notes())
     notes.extend(model_review_notes())
     notes.extend(host_state_notes())
     notes.extend(blocked_running_sessions_notes())
@@ -14978,6 +15785,19 @@ def testing_modules():
     sys.dont_write_bytecode = True
     import testing_runs, testing_slots, testing_stages
     return testing_stages, testing_runs, testing_slots
+def testing_state_module():
+    """scripts/lib/testing_state.py: the worktree state a run tested (agent-work-context Decision 6)."""
+    testing_modules()
+    import testing_state
+    return testing_state
+def test_state_bound():
+    """The fingerprint's bound: 2 s, or less where NOGG_TEST_STATE_SECONDS says so (a test's hook
+    for the timeout); it is never raised past the 2 s the run record promises."""
+    bound = testing_state_module().STATE_BOUND_SECONDS
+    try:
+        return min(bound, max(0.0, float(os.environ.get("NOGG_TEST_STATE_SECONDS", bound))))
+    except ValueError:
+        return bound
 def testing_report_module():
     """scripts/lib/testing_report.py: aggregation, the trend rule, the budget messages."""
     testing_modules()
@@ -15252,7 +16072,8 @@ def test_stage(args):
         refusal = str(exc)
     identity = dict(session=session, role=role, bead=test_bead(args.bead, rec, settings, runs),
                     branch=(test_git("branch", "--show-current") or "").strip() or None,
-                    head=(test_git("rev-parse", "HEAD") or "").strip() or None)
+                    head=(test_git("rev-parse", "HEAD") or "").strip() or None,
+                    state=testing_state_module().fingerprint(ROOT, test_state_bound()))
     if stage in ("commit", "bead") and identity["bead"] and ceremony_mode() != "always-full":
         finding = fast_lane_stage_finding(identity["bead"])
         if finding:
@@ -15575,6 +16396,10 @@ def main():
                       help="print only this section")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
+    bchk = bead_sub.add_parser("checks", help="which stages the run records prove on the Bead's current "
+                               "worktree state, its hand-off and the human decision (read-only)")
+    bchk.add_argument("bead_id")
+    bchk.add_argument("--json", action="store_true", help="the same view as JSON (schema_version 1)")
     evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
     evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
     eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
@@ -15857,8 +16682,9 @@ def main():
                                     "which overrides the runtime default")
     sl.add_argument("--tier", help="model-selection tier (routine, standard, complex): take the model "
                     "and effort from the table; --model still wins (see `nogg models`)")
-    sl.add_argument("--effort", help="reasoning effort for Claude (low, medium, high, xhigh, max) or Codex "
-                                     "(none, minimal, low, medium, high, xhigh, max, ultra); overrides the "
+    sl.add_argument("--effort", help="reasoning effort for Claude (low, medium, high, xhigh, max), Codex "
+                                     "(none, minimal, low, medium, high, xhigh, max, ultra) or Pi's "
+                                     "thinking level (off, minimal, low, medium, high, xhigh, max); overrides the "
                                      "--tier effort, which overrides the profile effort, which overrides the "
                                      "runtime default")
     sl.add_argument("--complexity", choices=("routine", "standard", "complex"),
@@ -16018,7 +16844,7 @@ def main():
         if code:
             sys.exit(code)
     elif args.command == "bead":
-        bead_context_cmd(args)
+        bead_checks_cmd(args) if args.bead_command == "checks" else bead_context_cmd(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:

@@ -455,8 +455,8 @@ The prohibitions and the Console rules stay in the prompt itself.
   launched by a sandboxed Lead.
 - **Tier choice.** The classification, escalation and Codex cost-policy rules are in *A tier on
   every launch* above. Never edit `.nogging/model-selection.json`; a stale or drifted entry (see
-  `doctor`'s `model-selection` NOTEs) goes to a planning session. Pi has no table: launch Pi
-  without `--tier`.
+  `doctor`'s `model-selection` NOTEs) goes to a planning session. Pi is classified and launched
+  with `--tier` like Claude and Codex.
 - **Takeover.** `takeover plan` runs the full planning sequence of *Planning only*, committed with
   the `Nogging-Writer: planning` trailer; the trailer is not optional, because the orchestrator
   session has no per-session `openspec/**` deny and the guard hook does not fire, so it is the only

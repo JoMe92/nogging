@@ -388,8 +388,8 @@ string is shown as text.
 
 "Models per tier" has a form, **Request a change**, for one harness and tier:
 
-- **Harness**: Claude or Codex. Antigravity carries its effort in its model name and Pi has no
-  table entry, so neither is overridden here.
+- **Harness**: Claude or Codex. Antigravity carries its effort in its model name, so it is not
+  overridden here; a Pi request is not offered yet (set `tier_overrides.<tier>.pi` by hand).
 - **Tier**: `routine`, `standard` or `complex`.
 - **Model**: keep it as it is, one of the models the table names for that harness, **Table
   default** (remove the project's model for that tier, so the table's applies again), or
@@ -1060,6 +1060,15 @@ per Bead of the change:
   ticket text and shown as text with its line breaks.
 - **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
   images.
+- **Checks**: what `nogg bead checks <bead>` says, with the same reasons (see
+  [Work context](work-context.md#checks)). Each `nogg test` stage reads *proven* (a recorded run
+  passed on the Bead's current worktree state, or on one that differs only in docs or Markdown),
+  *stale* (it passed, but a relevant file changed since; the reason names it), *failed*,
+  *missing* (no run) or *unknown*. Below it, the task's test scenarios as a checklist for the
+  reviewer (a passing stage proves its suites ran, not that each scenario has a test), the
+  **hand-off** (complete or not: committed, pushed, pull request, CI) and the **human decision**
+  (this ticket's verdict and the acceptance report's signature), shown apart and only read. A
+  Lead's note that the tests pass proves nothing here.
 
 A Lead launched by a release is asked in its kickoff to run `nogg evidence add --bead <its Bead>
 --summary-file <file>` before it signals `done`, and to add `--screenshot <file>` only when it

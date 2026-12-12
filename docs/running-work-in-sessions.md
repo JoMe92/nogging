@@ -259,8 +259,9 @@ Nogging strips the `effort` key from Claude's generated per-session settings and
 passes it as Claude's native `--effort <level>` argv (also on exact resumes);
 neither the source profile nor `~/.claude` is written. For Codex, launch
 `--effort` reaches Codex through the wrapper's `--reasoning-effort <level>`
-transport. `--effort` is Claude- and Codex-only: Pi and Antigravity refuse the
-flag before any side effects. A helper without the `claude-effort-forwarding`
+transport. For Pi, `--effort` is one of Pi's thinking levels and reaches Pi as
+`--thinking <level>` (a `.pi.toml` sets it with `thinking`). Antigravity
+refuses the flag before any side effects. A helper without the `claude-effort-forwarding`
 capability refuses a Claude launch with an update remedy rather than dropping the
 effort. If the runtime CLI rejects the level for the chosen model, the session
 fails visibly and is not retried at another effort. Which models accept which
@@ -291,13 +292,15 @@ model whose name carries the thinking level; Claude gets the tier model and the
 tier effort (as its native `--effort`, source `launch`; an explicit `--effort`
 beats the tier, and a helper without `claude-effort-forwarding` refuses rather
 than drop it).
-A project can override a tier's effort for Claude or Codex with a
+A project can override a tier's effort for Claude, Codex or Pi with a
 `tier_overrides` block in `.nogging/config.json`; precedence is explicit
 `--effort` > project override > table, `session list` shows `effort=<level>
 (project)`, and a malformed block refuses `--tier` launches (check with
 `scripts/nogg models check`).
-Pi has no table, so `--tier` with `--agent pi` refuses, as do an unknown tier
-and a missing or invalid table — all before any side effect. The record stores
+A Pi tier launch also forwards the tier's provider; with a project provider order it takes the
+first provider whose credential Pi reports ready and names any it skipped (see
+`model-selection.md` *Pi providers*). An unknown tier, an unknown
+level and a missing or invalid table refuse — all before any side effect. The record stores
 `selection_tier` and `session list` shows `tier=<tier>` in the `MODEL` cell. The
 Orchestration Agent launches every sub-session this way. See
 `model-selection.md` for the table, the precedence rules and the research.

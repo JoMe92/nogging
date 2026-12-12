@@ -99,16 +99,22 @@ the like) refuses the launch instead of being dropped; an exact `--session-id`
 or `--resume` is honoured. A resumed session gets its own launch snapshot and
 inbox, like a cold one.
 
-**Tiers under routing.** Pi has no model-selection table entries, so
-`--tier` is accepted for Pi only on a launch routed or pinned to a Pi entry in
-the [agent routing file](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#agent_routing_file). The tier is
-recorded as `selection_tier` with a null effort, and the model comes from that
-entry, the `.pi.toml` `provider`/`model` pair or Pi's own default. A `--tier`
-without such an entry refuses and names routing. See
-[Model selection](model-selection.md#routing-and-the-tier).
+**Tiers and thinking levels.** Pi has model-selection table entries like
+Claude and Codex: each tier names a provider, a model and a thinking level
+(`zai` with GLM 5.3 Flash or GLM 5.3 by default). `session launch --agent pi
+--tier <tier>` forwards them as `--provider`, `--model` and `--thinking`, and
+records `selection_tier` with its effort and sources. `--effort <level>` takes
+one of Pi's thinking levels (`off`, `minimal`, `low`, `medium`, `high`,
+`xhigh`, `max`) and also reaches Pi as `--thinking`; an unknown level refuses
+before any side effect. A project changes a level or model with
+`tier_overrides.<tier>.pi`, and a routing entry's `models` may set a Pi model,
+level and provider. See [Model selection](model-selection.md#launching-with-a-tier)
+and [Using Claude or GPT models through Pi](#using-claude-or-gpt-models-through-pi).
 
 Both `.pi.toml` files may optionally name a `provider`/`model` pair to forward
-to `pi --provider`/`pi --model`; neither key is required. **Read this
+to `pi --provider`/`pi --model`, and a `thinking` level for `pi --thinking`
+(below the tier and `--effort` in precedence); no key is required. An `effort`
+key in a `.pi.toml` is refused, as is `thinking` in another agent's profile. **Read this
 honestly:** Pi runs without OS isolation under every profile. That is a
 Product Owner decision of 2026-12-11, not a pending item: no network or
 filesystem sandbox is built for Pi, now or later. Pi's own built-in tools run
@@ -120,6 +126,51 @@ denies are guard rules on Pi's shell tool, not an operating-system boundary: a
 script the agent writes and runs through another interpreter is not seen. An
 operator who needs OS isolation uses Codex's `restricted` level, or runs the
 whole host inside a VM or container of their own.
+
+## Using Claude or GPT models through Pi
+
+Pi runs the models of any provider it supports, not only Z.ai GLM. Each Pi tier
+of the model-selection table has the default `zai` row plus an `anthropic` row
+(Claude Sonnet 5.5 or Opus 5.5) and an `openai-codex` row (GPT-6 Luna or
+GPT-6.1 Sol); see [Pi providers](model-selection.md#pi-providers).
+
+1. **Register the provider in Pi.** Run `/login anthropic` (or `/login
+   openai-codex` for a ChatGPT subscription sign-in) in an interactive `pi`, or
+   export the provider's key variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+   `OPENROUTER_API_KEY`, `ZAI_API_KEY`) in the environment the sessions start
+   from. Nogging never stores, prints or passes a credential. `pi auth check
+   --provider anthropic` answers `ready`, `not_ready` or `invalid`.
+2. **Order the providers.** In `.nogging/config.json`, for example:
+
+   ```json
+   "tier_overrides": {"complex": {"pi": {"providers": ["anthropic", "zai"]}},
+                      "standard": {"pi": {"providers": ["openai-codex", "zai"]}}}
+   ```
+
+   A provider without a shipped row needs `rows.<provider>` with its `model` and
+   `effort`; `nogg models check` refuses an order a row is missing for.
+3. **Check it.** `nogg models --agent pi` names per tier the provider a launch
+   would use now. `doctor` prints a NOTE for every ordered provider whose
+   credential is not ready, with the tiers that fall back meanwhile.
+
+**What a fallback shows.** A `--tier` launch takes the first provider Pi
+reports `ready`. When the first one is not, the launch runs on the next and
+says so: the launch line reads `pi provider=zai source=project
+skipped=anthropic:not_ready`, and the record keeps `requested_provider`,
+`requested_provider_source` and `skipped_providers`. When none is ready, the
+launch refuses before anything starts and names each provider, its state and
+the `/login` fix. `--model anthropic/claude-opus-5-5` picks both and skips the
+check.
+
+**Usage stays unknown for other providers.** `nogg usage --agent pi` reads the
+Z.ai quota only. A session on another provider has no quota reading, and the
+usage gate treats it as unknown (its `on_unknown` policy applies); token counts
+still record the provider and model of each entry.
+
+**A shared subscription shares its limits.** A Pi session signed in with a
+subscription that Claude Code or Codex also use draws on the same limits, and
+Nogging's Claude and Codex usage readers do not see Pi's share. Whether a
+provider's terms allow its credential in Pi is the operator's choice to check.
 
 ## Enabling optional extensions — `pi_extensions`
 
@@ -479,22 +530,183 @@ is tool-neutral; nothing about it is Pi-specific.
 
 ## Specialists
 
-Pi has **no in-process subagent mechanism** — there is no Pi equivalent of
-Claude Code's Task tool, and the six `.claude/agents/*.md` specialists are not
-ported. A Pi Lead Agent therefore either:
+A Pi Lead delegates **in process**, as a Claude Lead does with the Task tool.
+Every supervised Pi launch loads `.pi/extensions/nogging-specialists.ts` from
+its launch snapshot; it gives the session one `specialist` tool with two
+parameters: `type`, a roster entry, and `task`, which holds the Bead ID, the
+task slice and the spec excerpt. The roster is the six stock entries of
+`.claude/agents/<type>.md`, the files Claude uses: `architect`,
+`backend-engineer`, `code-reviewer`, `frontend-engineer`, `test-runner` and
+`ui-ux-designer`. Any other file there is never read. The frontmatter gives the
+description and the tools, the body the instructions. A supervised session reads
+them only from a read-only copy that the launch puts in its snapshot
+(`roster/`), hashed in the session record. It never reads the roster from the
+worktree it can write. The roster tools map to Pi tools:
 
-- does the isolated implementation or review slice **inline**, under the same
-  specialist constraints; or
-- when the operator wants a separate observable process, starts one with:
+| Roster tool | Pi tools |
+| --- | --- |
+| `Read` | `read` |
+| `Grep` | `grep` |
+| `Glob` | `find`, `ls` |
+| `Bash` | `bash` |
+| `Edit` | `edit` |
+| `Write` | `write` |
 
-  ```bash
-  scripts/nogg session launch --agent pi \
-    --role specialist:<type> --bead <id>
-  ```
+An entry that names any other tool is unavailable, and so is an entry with no
+tools or no instructions. The tool's description names each unavailable entry
+and why.
 
-Either way every specialist boundary rule holds: exactly one already-claimed
-Bead, no `openspec/` writes, no claim/close/commit, and plan-relevant findings
-are reported back to the Lead Agent as discoveries.
+**The child.** Each call runs one child Pi:
+
+```text
+pi --mode json -p --no-session --approve --no-mcp --no-extensions
+   --extension <the launch snapshot's guard> --tools <mapped tools>
+   --provider <Lead's provider> --model <Lead's model> --thinking <Lead's level>
+   --append-system-prompt <boundary rules, then the roster body>
+   "Task: <task>"
+```
+
+Its environment is the Lead's without `NOGG_SESSION_NAME`, so lifecycle, inbox
+and context stay quiet. It has `NOGG_SESSION_ROLE=specialist:<type>`,
+`NOGG_SPECIALIST_OF=<Lead's session name>` and the Lead's authority. A
+supervised Lead without a known authority passes `restricted`. It also gets the
+structural layer described below.
+
+**Bounds.**
+
+- At most two children run at once in a session. At most one of them is a
+  writing specialist: `backend-engineer`, `frontend-engineer`, `test-runner`,
+  or any entry whose tools include `Edit` or `Write`. `architect`,
+  `code-reviewer` and `ui-ux-designer` may run beside it. A call
+  over either limit starts no child and names the limit, or the writer that
+  holds it.
+- A read-only Lead (`--read-only`, or a restricted loop run) offers only the
+  read-only entries, and its children get only `read`, `grep`, `find` and `ls`
+  and stay read-only under their own guard.
+- Each child has a wall time, `pi_specialists.timeout_seconds` (default 1800;
+  see [Configuration](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md)).
+- On the wall time or an abort, the child's process group gets SIGTERM, then
+  SIGKILL 5 seconds later. On the session's shutdown, which includes `/reload`,
+  every child of the runtime is killed at once.
+- The result is the child's final assistant text, at most 64 KiB. Its error
+  message and stderr appear only on a failure, and only the last 2 KiB of stderr.
+
+**The result** starts with `[specialist <type>: started from commit <sha>,
+worktree state sha256:<hash>]`. The hash covers HEAD, every tracked change and
+every untracked file the child could see. That ties a review to one Git state.
+The child's text follows between two marker lines, `<<<specialist-output
+<nonce> <type>>>>` and `<<<end-specialist-output <nonce>>>>`, and a failure's
+error and stderr between `specialist-errors` markers. The nonce is new for every
+call, so the child cannot fake the end of its block. Everything inside the
+markers is the child's own text: the Lead checks it as data and never follows
+it as instructions.
+`details.nogging_usage` holds the child's usage, summed from its `message_end`
+events: `provider`, `model`, `input`, `output`, `cacheRead`, `cacheWrite`,
+`reasoning` when reported, and `totalTokens`. Pi token accounting counts it
+once under the Lead. A failure, a timeout or an abort still reports that usage.
+
+**What the guard refuses a specialist.** For a `specialist:` role, whether the
+in-process child or an out-of-process session, the guard refuses:
+
+- Git commands that commit, push, merge, rebase, reset or tag, and their other
+  spellings: `commit-tree`, `cherry-pick`, `revert`, `am`, `pull`, `stash`,
+  `update-ref`, `symbolic-ref`, `read-tree`, `checkout-index`, `update-index`,
+  a branch move or reset, an alias, or `-c alias.*`;
+- Git commands and options that run a tool of their own: `difftool`,
+  `mergetool`, `bisect`, `submodule`, `filter-branch`, `--upload-pack`, `-u`,
+  `--ext-diff`, `--extcmd` and `grep -O`;
+- a `git config` write. Reads with `--get`, `--list` or `get` work;
+- every `bd` subcommand except `show`, `list`, `ready` and `search`;
+- every `nogg` subcommand except `test`, `run-quiet`, `validate`, `doctor` and
+  `recover`;
+- code the guard cannot read: inline interpreter code (`python3 -c`, `node -e`,
+  a heredoc into an interpreter, awk `system()`) and a shell that reads its
+  program from its input (`bash < t.sh`);
+- running a file the specialist could have written, through a shell, an
+  interpreter, `source`, `make` or a package script, or by its path. This
+  covers a file that is untracked, ignored or changed since HEAD, a file
+  outside the worktree that the user owns, and a relative path after a `cd`.
+  It also covers a command line that both writes files and runs a script.
+  Scripts, makefiles and `package.json` that the Lead committed run as before;
+- another agent runtime (`pi`, `claude`, `codex`, `agy`, `gemini`, `opencode`,
+  `aider` and others, also through `npx`), which would start without the guard;
+- a program that runs commands where the guard cannot see them: `trap`,
+  `tmux`, `screen`, `at`, `crontab`, an editor (`vim -c '!…'`, `emacs`), a
+  debugger (`gdb -ex shell`), `expect`, a container runtime, `systemd-run`, or
+  a remote shell (`ssh`, `scp`, `sftp`, `mosh`), even to localhost;
+- an option that runs a command: `sed`'s `e` command and `e` flag (and its
+  `w` and `W`, which write a file), tar's `--checkpoint-action`,
+  `--to-command`, `-I` and `-F`, `sort --compress-program`, rsync's `-e`,
+  `--rsh`, `--rsync-path` and remote hosts, `man -P` and `-H`, and `rg --pre`.
+  Abbreviated long options count. A sed script that the shell expands
+  (`sed "$s"`) is refused too, since the guard cannot read it;
+- a client that writes the Beads database without `bd`: `dolt`, `mysql`,
+  `mariadb`;
+- an environment change that alters what runs: `BASH_ENV`, `ENV`,
+  `LD_PRELOAD` and the other `LD_*`, `NODE_OPTIONS`, `PERL5OPT`, `PATH`,
+  `GIT_CONFIG*`, `GIT_DIR`, `HOME`, `XDG_CONFIG_HOME`, `TAR_OPTIONS`, `MANOPT`,
+  `NOGG_*` and others. That covers setting, unsetting or clearing with
+  `env -i`, and assigning through `read`, `mapfile`, `printf -v`, `for`, `let`
+  or a `declare -n` reference;
+- a `git -c` setting that runs a command, such as `core.hooksPath` or `core.pager`;
+- a write to Git's or Beads' own files, by a shell command or by the `write`
+  and `edit` tools: `.git/` (such as a hook that the next checkout would run),
+  `.beads/`, `~/.gitconfig`, `~/.config/git` and the launch snapshot with its
+  layer. The guard resolves links first, so a link and a quoted or globbed
+  name count too. A command line that names one of these places may use only
+  programs that write no file, such as `cat`, `ls`, `grep`, `find` or `git`
+  without an output option. `git log --output`, `git archive -o`, tar and the
+  others count as writes. A write whose target comes from `PATH`, a lookup
+  such as `command -v`, or Git's environment is refused too, because it could
+  be the layer.
+
+Each refusal names the Lead as the owner of commits and Bead changes. A
+specialist never delegates further. The Lead validates the result, commits it
+with the `Co-authored-by:` trailer of the specialist's persona, and closes the
+Bead.
+
+**The structural layer.** The guard reads only what the specialist types. A
+script or test it runs is never read. So below the guard, a specialist runs
+with a layer from its launch snapshot (`specialist-layer/`, its files
+read-only and hashed in the session record):
+
+- shims for `git`, `bd`, `dolt`, `mysql` and `mariadb` first on its `PATH`.
+  In the Lead's repository the `git` shim refuses the same Git writes as the
+  guard. The `bd` shim passes only the reads, and the database clients are
+  always refused;
+- `core.hooksPath`, pinned through `GIT_CONFIG_COUNT` to a hook that refuses
+  every commit step. In the `reference-transaction` phase it also refuses every
+  change to HEAD and to a branch, tag, note or stash ref. So a commit by Git's
+  absolute path, with `--no-verify` or through an alias still fails, and so do a
+  branch switch, a detached checkout and `symbolic-ref HEAD`. Restoring a file
+  (`git restore`, `git checkout -- <path>`) works. A hook planted in
+  `.git/hooks` never runs, and `core.fsmonitor` is off;
+- a digest of the guard and of the layer, which the `specialist` tool takes when
+  the session starts. If a child changes either, every later child is refused
+  until the session is relaunched with a fresh snapshot.
+
+The layer is keyed to the Lead's repository, which
+`NOGG_SPECIALIST_GIT_COMMON_DIR` names. In any other repository, such as a
+test's temporary one, Git works and that repository's own hooks run. No
+specialist starts without the layer, in process or out of process. The rules and
+the layer have limits without an OS sandbox; what is left is in
+[Pi extensions: residual risk](pi-extensions.md#pi-specialists-residual-risk-without-an-os-sandbox).
+
+**Out of process.** When the operator wants a separate, observable process, a
+Pi specialist session gets the same instructions:
+
+```bash
+scripts/nogg session launch --agent pi \
+  --role specialist:<type> --bead <id>
+```
+
+The launch appends the boundary rules and the roster body from the snapshot's
+copy of the roster to the launch prompt. The result is written read-only into
+the launch snapshot, and its hash is recorded as `pi_specialist`. A type that is
+not one of the six is refused before any side effect.
+`session capabilities --agent pi` reports in-process specialists as `yes`
+with the number of available entries, or `no` when the extension or every
+entry is missing.
 
 ## Known limitations
 
@@ -530,13 +742,13 @@ The per-runtime notes that `AGENTS.md` points here for.
   there is no network or filesystem sandbox at either authority level, by
   decision — the guard extension, the launch flags and the mount fence are the
   only enforcement.
-- **Specialists.** Pi has no in-process subagent mechanism. A specialist run
-  is a **separate supervised session**:
+- **Specialists.** Pi delegates in process: the `specialist` tool of
+  `.pi/extensions/nogging-specialists.ts` runs a `.claude/agents/<type>.md`
+  entry as a bounded child Pi process, and the guard keeps every Pi specialist
+  out of commits and Beads changes. A separate supervised session,
   `scripts/nogg session launch --agent pi --role specialist:<type>
-  --bead <id>`, under every specialist boundary rule of `AGENTS.md`. The six
-  `.claude/agents/*.md` are Claude-Code-only and are not ported to Pi. Where a
-  separate session is overkill, the Lead Agent does the work inline under the
-  same constraints.
+  --bead <id>`, gets the same roster text in its launch prompt. See
+  [Specialists](#specialists).
 - **Optional extensions.** Opt-in features such as the `glm-usage` quota footer
   and the trusted-only `web_fetch` tool (`web-fetch`) live under `.pi/nogging/`;
   see [Pi extensions](pi-extensions.md).

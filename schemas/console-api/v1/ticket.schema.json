@@ -669,7 +669,7 @@
       ]
     },
     "results": {
-      "description": "Group B3: per Bead of the linked change, its pull request, the Lead's summary and its screenshots.",
+      "description": "Group B3: per Bead of the linked change, its pull request, the Lead's summary, its screenshots and its check view.",
       "type": "object",
       "required": [
         "pr_host",
@@ -790,6 +790,9 @@
                     }
                   }
                 }
+              },
+              "checks": {
+                "$ref": "#/$defs/checks"
               }
             }
           }
@@ -861,6 +864,449 @@
         }
       },
       "additionalProperties": false
+    },
+    "checks": {
+      "description": "agent-work-context Decision 7: the view of `nogg bead checks <id> --json` with the same reasons, less the checkout's local path; null when it could not be built. Only a run record proves a stage; a note never does. The token store is not read for the ticket page.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema_version",
+            "bead_id",
+            "technical",
+            "handoff",
+            "decision",
+            "diagnostics"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "bead_id": {
+              "type": "string"
+            },
+            "technical": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "current",
+                "stages",
+                "scenarios",
+                "note"
+              ],
+              "properties": {
+                "current": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "source",
+                    "head",
+                    "paths_changed"
+                  ],
+                  "properties": {
+                    "source": {
+                      "type": "string"
+                    },
+                    "head": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "paths_changed": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "stages": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "stage",
+                      "required",
+                      "status",
+                      "reason",
+                      "run",
+                      "changed_files",
+                      "repeated_failure"
+                    ],
+                    "properties": {
+                      "stage": {
+                        "enum": [
+                          "changed",
+                          "commit",
+                          "bead",
+                          "full"
+                        ]
+                      },
+                      "required": {
+                        "description": "Required by the test policy (changed, commit) or the task's Check: field.",
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "description": "proven: passed on the current state, or one that differs only in docs/ or Markdown; stale: passed on an earlier state with a relevant change since (changed_files); failed; missing: no passing or failing run; unknown: a state that cannot be read or compared.",
+                        "enum": [
+                          "proven",
+                          "stale",
+                          "failed",
+                          "missing",
+                          "unknown"
+                        ]
+                      },
+                      "reason": {
+                        "description": "The same reason string `nogg bead checks` prints.",
+                        "type": "string"
+                      },
+                      "run": {
+                        "oneOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "id",
+                              "at",
+                              "status",
+                              "exit",
+                              "head",
+                              "branch",
+                              "session"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "enum": [
+                                  "passed",
+                                  "failed"
+                                ]
+                              },
+                              "exit": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "head": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "branch": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "session": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "changed_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "repeated_failure": {
+                        "oneOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "runs",
+                              "tests",
+                              "exit"
+                            ],
+                            "properties": {
+                              "runs": {
+                                "type": "integer"
+                              },
+                              "tests": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "exit": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "scenarios": {
+                  "description": "The task's Tests: scenario names: the reviewer's checklist.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            },
+            "handoff": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "branch",
+                "head",
+                "committed",
+                "pushed",
+                "pull_request",
+                "ci",
+                "restricted",
+                "source",
+                "complete",
+                "reason"
+              ],
+              "properties": {
+                "branch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "head": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "committed": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "pushed": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "pull_request": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "number",
+                        "state"
+                      ],
+                      "properties": {
+                        "number": {
+                          "type": "integer"
+                        },
+                        "state": {
+                          "enum": [
+                            "open",
+                            "merged",
+                            "closed",
+                            "draft",
+                            "unknown"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "ci": {
+                  "enum": [
+                    "passing",
+                    "failing",
+                    "pending",
+                    "none",
+                    "unknown",
+                    null
+                  ]
+                },
+                "restricted": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "complete": {
+                  "description": "A merged PR, an open one with CI passing, or for a restricted session \"committed, not pushed\".",
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            },
+            "decision": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "change",
+                "ticket",
+                "verdict",
+                "verdict_at",
+                "acceptance_report",
+                "acceptance_signed",
+                "reason",
+                "read_only"
+              ],
+              "properties": {
+                "change": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ticket": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "verdict": {
+                  "enum": [
+                    "accepted",
+                    "rejected",
+                    null
+                  ]
+                },
+                "verdict_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "acceptance_report": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "acceptance_signed": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "read_only": {
+                  "const": true
+                }
+              }
+            },
+            "diagnostics": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "claimed_at",
+                "since_claim_seconds",
+                "since_claim",
+                "tokens",
+                "tokens_note",
+                "repeated_failures"
+              ],
+              "properties": {
+                "claimed_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "since_claim_seconds": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "since_claim": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tokens": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "total",
+                        "output"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer"
+                        },
+                        "output": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "tokens_note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "repeated_failures": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

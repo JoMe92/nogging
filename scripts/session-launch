@@ -32,7 +32,7 @@
 #                  [--model <name>] [--reasoning-effort <level>] [--read-only] \
 #                  [--instructions-only] [--no-commands]
 #   session-launch --agent pi --provider <name> --model <pattern> \
-#                  --prompt <prompt.md> --cwd <dir> --bead <id> \
+#                  [--thinking <level>] --prompt <prompt.md> --cwd <dir> --bead <id> \
 #                  [--session-id <uuid> | --resume <uuid> [--session-dir <dir>]] \
 #                  [--authority restricted|trusted] [--pi-snapshot <dir>] \
 #                  [--pi-herdr-integration <path>] [--read-only] \
@@ -44,7 +44,7 @@ set -eu
 if [ "${1:-}" = "--contract" ]; then
   [ "$#" -eq 1 ] || exit 2
   cat <<'CONTRACT'
-{"version":1,"features":["startup-stderr","model-forwarding","claude-effort-forwarding","codex-resume","pi-extensions","pi-authority","pi-session-id"],"agents":["claude","codex","pi","antigravity","agy"],"options":{"--writable-roots":1,"--agent":1,"--settings":1,"--prompt":1,"--cwd":1,"--bead":1,"--sandbox":1,"--approval":1,"--network":1,"--readonly-root":1,"--provider":1,"--model":1,"--mode":1,"--read-only":0,"--instructions-only":0,"--no-commands":0,"--continue":0,"--session-id":1,"--resume":1,"--remote-control":1,"--reasoning-effort":1,"--effort":1,"--pi-extension":1,"--authority":1,"--pi-snapshot":1,"--pi-herdr-integration":1,"--session-dir":1}}
+{"version":1,"features":["startup-stderr","model-forwarding","claude-effort-forwarding","codex-resume","pi-extensions","pi-authority","pi-thinking","pi-session-id"],"agents":["claude","codex","pi","antigravity","agy"],"options":{"--writable-roots":1,"--agent":1,"--settings":1,"--prompt":1,"--cwd":1,"--bead":1,"--sandbox":1,"--approval":1,"--network":1,"--readonly-root":1,"--provider":1,"--model":1,"--mode":1,"--read-only":0,"--instructions-only":0,"--no-commands":0,"--continue":0,"--session-id":1,"--resume":1,"--remote-control":1,"--reasoning-effort":1,"--effort":1,"--pi-extension":1,"--authority":1,"--pi-snapshot":1,"--pi-herdr-integration":1,"--thinking":1,"--session-dir":1}}
 CONTRACT
   exit 0
 fi
@@ -136,6 +136,8 @@ model=""
 reasoning_effort=""
 effort=""
 effort_requested=0
+thinking=""
+thinking_requested=0
 mode="accept-edits"
 resume=0
 session_id=""
@@ -169,6 +171,9 @@ while [ $# -gt 0 ]; do
       [ "$#" -ge 2 ] || { echo "session-launch: --effort requires a value" >&2; exit 2; }
       effort=$2; effort_requested=1; shift 2 ;;
     --reasoning-effort) reasoning_effort=$2; shift 2 ;;
+    --thinking)
+      [ "$#" -ge 2 ] || { echo "session-launch: --thinking requires a value" >&2; exit 2; }
+      thinking=$2; thinking_requested=1; shift 2 ;;
     --mode)      mode=$2; shift 2 ;;
     --read-only) read_only=1; shift ;;
     --instructions-only) instructions_only=1; shift ;;
@@ -219,6 +224,15 @@ if [ "$effort_requested" -eq 1 ]; then
   case "$effort" in
     low|medium|high|xhigh|max) ;;
     *) echo "session-launch: unsupported --effort" >&2; exit 2 ;;
+  esac
+fi
+
+# Pi's effort is its thinking level (pi-harness-parity Decision 5).
+if [ "$thinking_requested" -eq 1 ]; then
+  [ "$agent" = pi ] || { echo "session-launch: --thinking is Pi-only" >&2; exit 2; }
+  case "$thinking" in
+    off|minimal|low|medium|high|xhigh|max) ;;
+    *) echo "session-launch: unsupported --thinking" >&2; exit 2 ;;
   esac
 fi
 
@@ -513,6 +527,38 @@ $(cat "$prompt")"
     else
       echo "session-launch: warning: Pi context extension is missing: $context; the session starts without Beads priming or path rules" >&2
     fi
+    # In-process specialists (the `specialist` tool) never block a launch: without
+    # the extension a Lead delegates through out-of-process sessions only.
+    specialists="$ext_dir/nogging-specialists.ts"
+    read_only_tools=read,grep,find,ls
+    if [ -f "$specialists" ]; then
+      set -- "$@" --extension "$specialists"
+      # The tool's child runs under the guard with this session's read-only setting.
+      read_only_tools=$read_only_tools,specialist
+    else
+      echo "session-launch: warning: Pi specialists extension is missing: $specialists; the session has no specialist tool" >&2
+    fi
+    # An out-of-process specialist runs with the same structural layer as the
+    # specialist tool's child: the snapshot's shims first on PATH, Git's hooks
+    # pinned read-only, and its own repository named as the Lead's.
+    case "${NOGG_SESSION_ROLE:-}" in
+      specialist:*)
+        layer="$ext_dir/specialist-layer"
+        if [ ! -x "$layer/bin/git" ] || [ ! -x "$layer/hooks/reference-transaction" ]; then
+          echo "session-launch: the Pi specialist layer is missing: $layer; launch refused (run Nogging update)" >&2
+          exit 2
+        fi
+        git_count=${GIT_CONFIG_COUNT:-0}
+        case "$git_count" in ''|*[!0-9]*) git_count=0 ;; esac
+        export "GIT_CONFIG_KEY_$git_count=core.hooksPath" "GIT_CONFIG_VALUE_$git_count=$layer/hooks"
+        export "GIT_CONFIG_KEY_$((git_count + 1))=core.fsmonitor" "GIT_CONFIG_VALUE_$((git_count + 1))=false"
+        export GIT_CONFIG_COUNT=$((git_count + 2)) PATH="$layer/bin:$PATH"
+        NOGG_SPECIALIST_GIT_COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+          && NOGG_SPECIALIST_GIT_COMMON_DIR=$(cd "$NOGG_SPECIALIST_GIT_COMMON_DIR" && pwd -P) \
+          || NOGG_SPECIALIST_GIT_COMMON_DIR=none
+        export NOGG_SPECIALIST_GIT_COMMON_DIR
+        ;;
+    esac
     # Enabled project extensions load after the guard, in config order, resolved
     # from the working directory like the guard. A missing one refuses startup.
     for ext_name in $pi_extensions; do
@@ -571,7 +617,7 @@ PI_ID
     # MCP: read-only and restricted sessions have none; a trusted one keeps the
     # operator's servers through the built-in MCP extension, as Claude does.
     if [ "$read_only" -eq 1 ]; then
-      set -- "$@" --tools read,grep,find,ls --no-mcp
+      set -- "$@" --tools "$read_only_tools" --no-mcp
       mcp=off
     elif [ "$authority" = restricted ]; then
       set -- "$@" --no-mcp
@@ -582,6 +628,7 @@ PI_ID
     fi
     [ -n "$provider" ] && set -- "$@" --provider "$provider"
     [ -n "$model" ]    && set -- "$@" --model "$model"
+    [ "$thinking_requested" -eq 1 ] && set -- "$@" --thinking "$thinking"
     if [ -n "$prompt" ] && [ -f "$prompt" ]; then
       set -- "$@" --append-system-prompt "$(cat "$prompt")"
     fi

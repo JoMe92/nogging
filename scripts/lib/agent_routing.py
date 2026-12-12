@@ -15,6 +15,7 @@ routing; nothing here ever writes the file.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 DEFAULT_ROUTING_PATH = ".nogging/agent-routing.json"
@@ -25,13 +26,37 @@ BACKENDS = ("tmux", "herdr")
 ON_UNKNOWN = ("warn", "deny")
 MAX_NOTE = 200
 ENTRY_KEYS = ("agent", "backend", "tiers", "models", "allow", "on_unknown", "note")
-ALLOW_KEYS = ("model", "efforts", "note")
-SELECTION_KEYS = ("model", "effort")
+ALLOW_KEYS = ("model", "efforts", "note", "provider")
+SELECTION_KEYS = ("model", "effort", "provider")
+# A Pi entry's `models` and `allow` items may name the Pi provider of their model
+# (pi-harness-parity Decision 19); every other agent refuses the key.
+PROVIDER_AGENTS = ("pi",)
+PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def normalize_agent(agent):
     """`agy` is an alias for `antigravity`, as in the model-selection table."""
     return "antigravity" if agent == "agy" else agent
+
+
+def _provider_error(agent, value, where):
+    """Why `provider` is refused at `where`, else None."""
+    if agent not in PROVIDER_AGENTS:
+        return (f"{where}: not allowed for {agent} (rule: provider is allowed only for pi, "
+                "whose models belong to a provider)")
+    if not isinstance(value, str) or not PROVIDER_ID.fullmatch(value):
+        return (f"{where}: must be a Pi provider ID such as zai or anthropic (rule: lowercase "
+                "letters, digits and '-')")
+    return None
+
+
+def split_provider(model):
+    """`(provider, model)` of a Pi `provider/model` name, else `(None, model)`."""
+    if isinstance(model, str) and "/" in model:
+        provider, rest = model.split("/", 1)
+        if PROVIDER_ID.fullmatch(provider) and rest:
+            return provider, rest
+    return None, model
 
 
 def _is_one_line_text(value):
@@ -195,19 +220,23 @@ def routing_errors(data, *, validate_model, efforts_by_agent, tiers):
                         if efforts is not None:
                             if agent not in efforts_by_agent:
                                 errors.append(f"{a_where}.efforts: not allowed for {agent} "
-                                              "(rule: efforts is allowed only for claude "
-                                              "and codex)")
+                                              "(rule: efforts is allowed only for claude, "
+                                              "codex and pi)")
                             elif (not isinstance(efforts, list) or not efforts
                                   or any(e not in efforts_by_agent[agent] for e in efforts)):
                                 errors.append(f"{a_where}.efforts: must be a non-empty "
                                               f"subset of {', '.join(efforts_by_agent[agent])} "
                                               f"(rule: efforts values for {agent})")
+                        if "provider" in record:
+                            problem = _provider_error(agent, record["provider"], f"{a_where}.provider")
+                            if problem:
+                                errors.append(problem)
                         allow_note = record.get("note")
                         if allow_note is not None and not _is_one_line_text(allow_note):
                             errors.append(f"{a_where}.note: must be a one-line note of at "
                                           f"most {MAX_NOTE} characters (rule: note is free "
                                           "text on one line)")
-                        allow_models.setdefault(model, record)
+                        allow_models.setdefault(model, []).append(record)
             models = entry.get("models")
             if models is not None:
                 if not isinstance(models, dict) or not models:
@@ -238,19 +267,28 @@ def routing_errors(data, *, validate_model, efforts_by_agent, tiers):
                                 validate_model(s_model, origin)
                             except RuntimeError as exc:
                                 errors.append(str(exc))
+                        if "provider" in selection:
+                            problem = _provider_error(agent, selection["provider"], f"{s_where}.provider")
+                            if problem:
+                                errors.append(problem)
+                            elif s_model is None:
+                                errors.append(f"{s_where}.provider: needs a model (rule: a provider "
+                                              "names the provider of the selection's model)")
                         s_effort = selection.get("effort")
                         if s_effort is not None:
                             if agent not in efforts_by_agent:
                                 errors.append(f"{s_where}.effort: not allowed for {agent} "
-                                              "(rule: effort is allowed only for claude "
-                                              "and codex)")
+                                              "(rule: effort is allowed only for claude, "
+                                              "codex and pi)")
                             elif s_effort not in efforts_by_agent[agent]:
                                 errors.append(f"{s_where}.effort: {s_effort!r} is not one of "
                                               f"{', '.join(efforts_by_agent[agent])} "
                                               f"(rule: effort values for {agent})")
                         # A models selection must satisfy the entry's own allow list.
                         if allow_models and s_model is not None:
-                            record = allow_models.get(s_model)
+                            record = next((r for r in allow_models.get(s_model, ())
+                                           if r.get("provider") in (None, selection.get("provider"))),
+                                          None)
                             if record is None:
                                 errors.append(f"{s_where}.model: {s_model!r} is outside the "
                                               "entry's allow list (rule: every models "
@@ -314,7 +352,7 @@ SKIP_REASONS = ("operator-skip", "tier", "binary-missing", "authority",
                 "usage-unknown")
 EXIT_USAGE_WAIT = 75
 EXIT_REFUSED = 1
-EFFORT_AGENTS = ("claude", "codex")
+EFFORT_AGENTS = ("claude", "codex", "pi")
 
 
 class RoutingFatal(RuntimeError):
@@ -369,8 +407,8 @@ def resolve_selection(entry, tier, explicit, baseline):
     `tier_model_source`, `tier_effort`, `tier_effort_source`, all optional). The entry's `models`
     for the tier replace it with source `route`; an explicit launch value then
     wins for model and effort while the tier effort stays the entry's or the
-    baseline's. An agent without efforts, such as Pi, records the tier with a
-    null tier effort.
+    baseline's. An agent without efforts, such as Antigravity, records the tier with a
+    null tier effort; Pi's effort is its thinking level.
     """
     baseline = baseline or {}
     effort_agent = entry["agent"] in EFFORT_AGENTS
@@ -378,6 +416,10 @@ def resolve_selection(entry, tier, explicit, baseline):
     explicit = explicit or {}
     sel = {"model": baseline.get("model"),
            "model_source": baseline.get("model_source"),
+           # A Pi candidate's provider in effect: the baseline's (its tier row, else
+           # the profile's); a routed or explicit model names its own or keeps the
+           # profile's.
+           "provider": baseline.get("provider"),
            "effort": baseline.get("effort") if effort_agent else None,
            "effort_source": baseline.get("effort_source") if effort_agent else None,
            "tier": tier,
@@ -389,11 +431,13 @@ def resolve_selection(entry, tier, explicit, baseline):
     if chosen.get("model") is not None:
         sel["model"], sel["model_source"] = chosen["model"], "route"
         sel["tier_model_source"] = "route"
+        sel["provider"] = chosen.get("provider") or baseline.get("profile_provider")
     if chosen.get("effort") is not None and effort_agent:
         sel["effort"] = sel["tier_effort"] = chosen["effort"]
         sel["effort_source"] = sel["tier_effort_source"] = "route"
     if explicit.get("model") is not None:
         sel["model"], sel["model_source"] = explicit["model"], "launch"
+        sel["provider"] = baseline.get("profile_provider")
     if explicit.get("effort") is not None and effort_agent:
         sel["effort"], sel["effort_source"] = explicit["effort"], "launch"
     if sel["model"] is None:
@@ -412,8 +456,17 @@ def _allow_refusal(entry, sel):
     if model is None:
         return ("model is the runtime default, which allow cannot verify "
                 "(rule: an entry with allow needs a named model)")
-    record = next((r for r in allow if r["model"] == model), None)
+    provider = sel.get("provider")
+    if entry["agent"] in PROVIDER_AGENTS:
+        named, bare = split_provider(model)
+        if named is not None:
+            provider, model = named, bare
+    record = next((r for r in allow if r["model"] == model
+                   and r.get("provider") in (None, provider)), None)
     if record is None:
+        if any(r["model"] == model for r in allow):
+            return (f"model {model} on provider {provider or '(the profile default)'} is outside "
+                    "the entry's allow list")
         return f"model {model} is outside the entry's allow list"
     efforts = record.get("efforts")
     if efforts is None:
