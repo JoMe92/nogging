@@ -15,5 +15,5 @@
 
 ## 4. Verify the existing final report path
 
-- [ ] TASK-REB-004 [standard] [~230 loc: narrowly scoped regression fix for the existing no-PR delivery path] Deliver an explicit final report without a PR through the existing verified digest.
+- [x] TASK-REB-004 [standard] [~230 loc: narrowly scoped regression fix for the existing no-PR delivery path] Deliver an explicit final report without a PR through the existing verified digest.
   Follow Decision 7. Document the worker command, its limits and an operator verification example in docs/session-wake.md and docs/using-with-pi.md. Tests: small explicit done versus plain text, restricted unpushed completion, duplicate ticks, later PR, unknown checks, no-signal nudge and normal holds. Medium isolated Pi-shaped lifecycle and CLI signal through dispatch, queue, restart, worker stop, failed then verified idle delivery, redaction, inbox and audit correlation with a stub transport. Check: scripts/lib/session_dispatch_test.py, scripts/lib/session_wake_test.py, scripts/session-dispatch.test.sh and scripts/session-wake-integration.test.sh.
