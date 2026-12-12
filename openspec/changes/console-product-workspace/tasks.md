@@ -26,7 +26,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §1 and the workspace-experience requirement with the same title. Migrate Agents, Session, Usage and Settings to shared toolbars and status rows. Retain raw output access and historical signals. Name pause as display-only, Refresh as secondary and settings changes as tracked requests. Explain provider availability and project-specific limits.
   Tests: small (activity, freshness, unavailable model and historical signal). Medium (pause and resume, provider request preview and keyboard path). Check: console/test/session.test.js, console/test/settings-request.test.js, console/test/overview.test.js.
 
-- [ ] TASK-NCW-006 [standard] [~600 loc] Use the roadmap and dependency graph as two views of the same work.
+- [x] TASK-NCW-006 [standard] [~600 loc] Use the roadmap and dependency graph as two views of the same work.
   Follow design §1 and the workspace-experience requirement with the same title. Provide shared selection, compact change rows, timeline legend, conflict explanations and a text alternative. Retain graph history and the Move menu. Explain that roadmap ordering alone does not authorise starts.
   Tests: small (allowed placements, graph text, selection and suggestions). Medium (drag alternative, stale version, mobile list and node deep link). Check: console/test/graph.test.js, console/test/roadmap-order.test.js.
 
