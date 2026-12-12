@@ -98,7 +98,7 @@ export function createOwners(state, { now = Date.now, lockWaitMs } = {}) {
 
   /** Run `fn(record)` on the owner's current record under its lock; null record when it is gone. */
   function locked(owner, fn) {
-    return withFileLock(state.path('owners', `${owner}.lock`), () => fn(readOwner(owner)), lockWaitMs ? { waitMs: lockWaitMs } : {}).catch((error) => {
+    return Promise.resolve(withFileLock(state.path('owners', `${owner}.lock`), () => fn(readOwner(owner)), lockWaitMs ? { waitMs: lockWaitMs } : {})).catch((error) => {
       if (error instanceof PlannerUnavailable && error.code === 'busy') {
         throw new OwnerRefused(409, 'busy', 'this owner is being changed on another device; try again');
       }
