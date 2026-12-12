@@ -110,6 +110,18 @@ for rel in ("AGENTS.md", "templates/agents-block.md", "docs/using-with-pi.md"):
         if old in value:
             bad.append(f"{rel}: still says {old!r}")
 
+# The orchestrator classifies Pi like any agent (pi-harness-parity TASK-PIH-004): its prompt
+# passes `--tier` for Pi too, and no guidance still sends Pi out without a tier.
+require(".nogging/launch-prompts/orchestrator.md", "launch with `--tier <tier>` (Pi too) and no `--agent`")
+require("docs/operating-model.md", "Pi is classified and launched with `--tier` like Claude and Codex")
+for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md",
+            "docs/operating-model.md", "docs/model-selection.md", "docs/running-work-in-sessions.md",
+            "docs/using-with-pi.md"):
+    value = text(rel).casefold()
+    for old in ("pi has no table", "launch pi without `--tier`", "pi has no model-selection table"):
+        if old in value:
+            bad.append(f"{rel}: still says {old!r}")
+
 for line in bad:
     print("FAIL -", line)
 if bad:

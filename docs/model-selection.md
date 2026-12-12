@@ -44,28 +44,37 @@ escalates one tier; quota never lowers a tier.
 
 ## The table
 
-`table_version` 2026-10-19, `researched_at` 2026-10-19.
+`table_version` 2026-12-12, `researched_at` 2026-10-19.
 
-| Tier | Claude (`model` / `effort`) | Codex (`model` / `effort`) | Antigravity (`model`) |
-| --- | --- | --- | --- |
-| routine | `claude-sonnet-5-5` / `low` | `gpt-6-luna` / `low` | `gemini-3.8-flash-low` |
-| standard | `claude-sonnet-5-5` / `high` | `gpt-6-luna` / `medium` | `gemini-3.8-flash-medium` |
-| complex | `claude-opus-5-5` / `xhigh` | `gpt-6.1-sol` / `low` | `gemini-3.8-flash-high` |
+| Tier | Claude (`model` / `effort`) | Codex (`model` / `effort`) | Antigravity (`model`) | Pi (`provider` / `model` / `effort`) |
+| --- | --- | --- | --- | --- |
+| routine | `claude-sonnet-5-5` / `low` | `gpt-6-luna` / `low` | `gemini-3.8-flash-low` | `zai` / `glm-5.3-flash` / `low` |
+| standard | `claude-sonnet-5-5` / `high` | `gpt-6-luna` / `medium` | `gemini-3.8-flash-medium` | `zai` / `glm-5.3-flash` / `medium` |
+| complex | `claude-opus-5-5` / `xhigh` | `gpt-6.1-sol` / `low` | `gemini-3.8-flash-high` | `zai` / `glm-5.3` / `high` |
 
-Pi has no table: its model namespace depends on the configured provider.
+A Pi entry names a Pi provider ID beside its model, because Pi's model
+namespace depends on the provider; its effort is a Pi thinking level.
 
 ## Schema and validation
 
 - `schema` is `1`; `table_version` and `researched_at` are ISO dates.
 - `tiers` has exactly `routine`, `standard` and `complex`, each with a one-line
   `summary` and a non-empty list of `examples`.
-- `agents` has exactly `claude`, `codex` and `antigravity`, each with an entry
+- `agents` has `claude`, `codex` and `antigravity`, and `pi`, each with an entry
   for every tier. Claude and Codex entries have `model` and `effort`;
   Antigravity entries have a `model` only, whose name carries the effort. An
-  `effort` key on an Antigravity entry is rejected.
+  `effort` key on an Antigravity entry is rejected. Pi entries have `provider`
+  (a Pi provider ID: lowercase letters, digits and `-`, such as `zai`), `model`
+  and `effort`.
 - Claude effort is one of `low`, `medium`, `high`, `xhigh`, `max`. Codex effort
   is one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`,
-  `ultra`.
+  `ultra`. Pi effort is one of Pi's thinking levels: `off`, `minimal`, `low`,
+  `medium`, `high`, `xhigh`, `max`.
+- `pi` may be absent, because `update` never overwrites an installed table
+  that predates it. Such a table stays valid for the other agents; a Pi lookup
+  or a Pi `--tier` launch refuses and names the merge from the packaged
+  `templates/model-selection.json`, and `doctor` notes the older
+  `table_version`.
 - Model strings are non-empty and contain no whitespace and no leading `-`.
 - Unknown keys and duplicate keys are rejected. `models check` names every
   offending entry.
@@ -81,9 +90,10 @@ touching the researched table. The `tier_overrides` block lives in `.nogging/con
 ```
 
 Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with
-`model`, `effort` or both and at least one. Only `claude` and `codex`;
-`antigravity` (effort is in the model name), `pi`, `agy`, unknown tiers, unknown
-keys and an empty entry are rejected by name. Levels are the same sets
+`model`, `effort` or both and at least one. Only `claude`, `codex` and `pi`;
+`antigravity` (effort is in the model name), `agy`, unknown tiers, unknown
+keys and an empty entry are rejected by name. A Pi override keeps the table's
+provider: `{"standard": {"pi": {"effort": "high"}}}` makes Pi think at `high`. Levels are the same sets
 `--effort` accepts. A model is 1 to 120 characters: a letter or digit, then
 only letters, digits and `. _ : / @ + -`. An override replaces only the model or the
 effort of the exact tier and agent it names; it never changes the table or its
@@ -129,6 +139,8 @@ Precedence, per field (highest first):
 | Model | explicit `--model` > project override > table (the tier) > profile `model` > runtime default |
 | Claude effort | explicit `--effort` > project override > table > profile `effort` > runtime default |
 | Codex effort | explicit `--effort` > project override > table > profile `model_reasoning_effort` > runtime default |
+| Pi effort (thinking level) | explicit `--effort` > project override > table > profile `thinking` > runtime default |
+| Pi provider | the tier's provider when the tier supplies the model, else the profile `provider` |
 
 An explicit `--model` or `--effort` over a tier is the orchestrator's documented
 exception, used only on Product Owner instruction, not routine use.
@@ -140,22 +152,29 @@ exception, used only on Product Owner instruction, not routine use.
   effort is recorded with `reasoning_effort_source` `launch`.
 - **Antigravity** receives the tier model, whose name carries the thinking
   level, through the existing model forwarding.
+- **Pi** receives the tier's provider, model and thinking level as separate
+  arguments: `--provider zai --model glm-5.3 --thinking high`. The level travels
+  as the wrapper's `--thinking`; a helper lacking the `pi-thinking` capability
+  refuses the launch with an update remedy. An explicit `--model` (which may be
+  `provider/model`) or a routing entry's own model keeps the profile's
+  provider. The record stores `requested_provider` beside `requested_model`,
+  and the launch line names `provider=`.
 - **Claude** receives the tier model through `--model` and the tier effort
   through the wrapper's `--effort`, which becomes Claude's native `--effort`.
   The effort is recorded with `reasoning_effort_source` `launch`. A helper
   lacking the `claude-effort-forwarding` capability refuses the launch with an
   update remedy instead of silently dropping the effort. An exact `--resume`
   reuses the recorded tier effort.
-- **Refusals.** An unknown tier, a missing or invalid table, or an agent with no
-  table entry (such as Pi) and no routing entry refuses with a remedy before any
-  worktree, trust, settings, record or tmux side effect; the remedy for a
-  table-less agent names routing.
+- **Refusals.** An unknown tier, a missing or invalid table, an unknown effort
+  for the agent, or an agent with no table entry (an installed table predating
+  Pi) and no routing entry refuses with a remedy before any worktree, trust,
+  settings, record or tmux side effect.
 - **No fallback.** A runtime that rejects a table model follows the normal
   failed-start path; Nogging never silently substitutes another model or
   effort.
 - **Resume.** An exact-conversation `--resume` keeps the selection recorded for
-  that conversation and never re-resolves against a changed table; a `--tier`
-  that differs from the recorded one refuses.
+  that conversation (for Pi also its provider) and never re-resolves against a
+  changed table; a `--tier` that differs from the recorded one refuses.
 
 **Provenance.** A new session record stores `selection_tier` (the tier, or
 null). When `--tier X --model M --effort E` are passed together, the record keeps
@@ -211,9 +230,9 @@ tier, which also overrides a project `tier_overrides` effort. Then come the
 project `tier_overrides` effort, the table, the profile and the runtime
 default. A `models` selection must satisfy the entry's `allow` list.
 
-**Tier recording without a table.** An agent with no table entries, such as
-Pi, accepts `--tier` only on a launch routed or pinned to a routing entry for
-it. The launch records `selection_tier` (so `session list` shows
+**Tier recording without a table.** An agent with no table entries (Pi in an
+installed table that predates its rows) accepts `--tier` only on a launch
+routed or pinned to a routing entry for it. The launch records `selection_tier` (so `session list` shows
 `tier=<tier>` and usage is attributed to it) with a null tier effort; the
 model comes from the entry, the profile or the runtime default. Without a
 routing entry the launch refuses and the message names routing as the way to
@@ -262,8 +281,8 @@ A review is a planning session task, not a launch-time probe:
 
 ## Rationale
 
-The table was researched once and revised on 2026-10-19 (the `table_version`
-above). Most benchmark and price figures are vendor-reported or come from
+The table was researched once and revised on 2026-10-19; the Pi entries were
+added on 2026-12-12 (the `table_version` above). Most benchmark and price figures are vendor-reported or come from
 aggregators, so treat them as directional.
 
 **Claude.** Sonnet 5.5 is the workhorse: it leads Opus 5.5 on Terminal-Bench
@@ -290,6 +309,16 @@ on the coding and agentic evidence (Google reports Terminal-bench 2.1 90.8% and
 SWE-Bench Pro 61.6%) and offers all three thinking levels, whereas 3.1 Pro
 offers only low/high in Antigravity. The third-party Claude and GPT models in
 Antigravity are older and draw on a separate quota group, so they are excluded.
+
+**Pi.** The default rows run on the `zai` provider (the Product Owner's
+decision of 2026-12-11, change `pi-harness-parity`): GLM 5.3 Flash for
+`routine` at `low` and `standard` at `medium`, which keeps the Lead preference
+of this host, and GLM 5.3 for `complex` at `high`. Both IDs are in the model
+catalog bundled with Pi 1.4.0 under `zai`. That catalog maps only `low`, `high`
+and `max` for these models, so Pi itself raises `medium` to `high` (and `off`
+or `minimal` to `low`); the table records the requested level, as for the
+other runtimes. Rows for other providers follow in the provider-order task of
+the same change.
 
 ## Sources
 

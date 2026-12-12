@@ -71,8 +71,9 @@ def roles_data(routing: dict | None, redact, scrub_secrets) -> dict[str, list[di
 
 def models_data(entries: Iterable[dict[str, Any]] | None, redact, scrub_secrets) -> dict[str, Any]:
     """harness -> tier -> {model, model_source, effort, effort_source, table_effort}, plus
-    `table_model` when a model is overridden. A source is `project` when a tier_overrides entry
-    in the project config changed the table's value, else `table`."""
+    `table_model` when a model is overridden and Pi's `provider` (its effort is a thinking level).
+    A source is `project` when a tier_overrides entry in the project config changed the table's
+    value, else `table`."""
     out: dict[str, dict[str, Any]] = {}
     for entry in entries or ():
         if not isinstance(entry, dict):
@@ -90,6 +91,8 @@ def models_data(entries: Iterable[dict[str, Any]] | None, redact, scrub_secrets)
         }
         if cell["model_source"] == "project":
             cell["table_model"] = _text(entry.get("table_model"), redact, scrub_secrets, 120)
+        if entry.get("provider") is not None:
+            cell["provider"] = _text(entry.get("provider"), redact, scrub_secrets, 64)
         out.setdefault(harness, {})[tier] = cell
     return out
 

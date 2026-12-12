@@ -49,6 +49,33 @@ or sync is writing) or a very large store fails fast with
 `local Dolt query timed out after 30s` and the remedy, instead of hanging.
 `status` counts facts without loading them.
 
+## The Pi source
+
+A supervised Pi session is counted from its own session file and no other. The
+file is the one the session record names (`pi_session_file`, which the session
+reports at start); for an older record without it, Nogging looks the file up by
+the recorded `pi_session_id` under Pi's session directory, never by which file
+is newest. A Pi record without a session ID is reported as `unsupported_source`
+and no file is read for it.
+
+Every entry of the file that carries a `usage` object counts once, by session ID
+and entry ID, so a second collection adds nothing:
+
+- assistant messages, with the provider and the response model (else the model
+  Pi asked for);
+- `usage` entries of any `kind`, such as `cache_warm`;
+- the usage of `compaction` and `branch_summary` entries, whose model stays
+  unknown because the entry does not name one;
+- entries on abandoned branches of the session tree: they were billed too.
+
+A session forked from another (its header names `parentSession`) does not count
+the entries it copied from the parent file. A last line Pi is still writing is
+skipped and read on the next collection. A Pi Lead's in-process specialist runs
+are counted once each, as usage of the Lead's session and Bead, from the
+`details.nogging_usage` of the `specialist` tool result. Counters Pi does not
+report, such as reasoning for some providers, stay unknown, and Pi's cost
+figures are not stored.
+
 ## Tokens per Bead: the efficiency metric
 
 `report --group-by bead` gives one row per Bead and runtime (agent). A Bead
@@ -59,7 +86,7 @@ Bead at launch is grouped under `-`. Each row shows:
 | --- | --- |
 | `FRESH_IN` | Input not served from the prompt cache: input minus cache read. |
 | `CACHE_READ` | Input re-read from the prompt cache. |
-| `CACHE_WRITE` | Input written to the cache (Claude). It is part of `FRESH_IN`. |
+| `CACHE_WRITE` | Input written to the cache (Claude, Pi). It is part of `FRESH_IN`. |
 | `OUTPUT` | Output, including thinking and reasoning tokens. |
 | `TOTAL` | All input (cached and fresh) plus output. |
 | `COMMITS`, `PROD_LINES` | The Bead's commits and their production lines (see below). |
@@ -82,6 +109,9 @@ fresh input is input minus cache read for every runtime:
   input is input minus cached input. Codex reports no cache write.
 - **Antigravity.** The provider's input excludes cache reads, and the store
   adds them back. Fresh input is the provider's own input.
+- **Pi.** Pi's input excludes cache reads and cache writes (its `totalTokens`
+  is input + output + cache read + cache write), and the store adds both back.
+  Fresh input is Pi's own input plus cache write, as for Claude.
 
 If a source can't prove the split (no cache-read counter, or a cache read
 without a flag saying input includes it), the sum is marked `+?` and the value

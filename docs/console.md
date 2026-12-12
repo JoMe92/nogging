@@ -379,8 +379,8 @@ string is shown as text.
 
 "Models per tier" has a form, **Request a change**, for one harness and tier:
 
-- **Harness**: Claude or Codex. Antigravity carries its effort in its model name and Pi has no
-  table entry, so neither is overridden here.
+- **Harness**: Claude or Codex. Antigravity carries its effort in its model name, so it is not
+  overridden here; a Pi request is not offered yet (set `tier_overrides.<tier>.pi` by hand).
 - **Tier**: `routine`, `standard` or `complex`.
 - **Model**: keep it as it is, one of the models the table names for that harness, **Table
   default** (remove the project's model for that tier, so the table's applies again), or

@@ -43,6 +43,12 @@ and GitHub Releases for that history.
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
   prime replaces) and appends a `.claude/rules/*.md` body to the first `read`, `edit` or `write`
   result whose path matches the rule's `paths:`. A missing extension only warns. (SPEC-qhf1)
+- `nogg token-usage` now counts supervised Pi sessions like Claude and Codex, exactly from the
+  session's own file: every billed entry once (assistant messages, `usage` entries such as cache
+  warming, compactions, branch summaries and abandoned branches), a fork without its parent's
+  entries, and a Pi Lead's in-process specialist runs as usage of the Lead's session and Bead. A Pi
+  record without a session ID is reported unsupported, never guessed. See `docs/token-usage.md`
+  *The Pi source*. (SPEC-85g5)
 - A supervised Pi session can be resumed exactly: a cold launch starts Pi with `--session-id`
   and records `pi_session_id`, and `session launch --agent pi --resume <uuid>` reopens only that
   session's verified file with the cold launch's authority and recorded model, sending no
@@ -62,6 +68,14 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- Pi now takes part in tier selection like Claude and Codex, where `--tier` and `--effort`
+  used to refuse it. The model-selection table has a Pi entry per tier (`zai` with GLM 5.3 Flash
+  at `low` and `medium`, GLM 5.3 at `high`; `table_version` 2026-12-12), and `session launch
+  --agent pi --tier <tier>` forwards its provider, model and thinking level. `--effort` on Pi and a `.pi.toml` `thinking` key set Pi's thinking level
+  (`off` to `max`); `tier_overrides`, routing entries, `nogg models --agent pi` and the Console
+  models row accept Pi. An installed table without Pi entries stays valid; merge them from
+  `templates/model-selection.json`. The wrapper's new `pi-thinking` capability is required.
+  (SPEC-ysoa)
 - A message to a supervised Pi session now goes through the session's own inbox. The lifecycle
   extension takes it once and acknowledges it, so `session kickoff`, `send` and `nudge --message`
   report `delivered (started)` or `delivered (queued)` and never type into Pi's pane on that path.
@@ -79,6 +93,13 @@ and GitHub Releases for that history.
   a trusted one keeps MCP, a flag Pi cannot honour refuses the launch, and `session capabilities`
   and the launch notice follow the authority and state that Pi runs without OS isolation, by
   decision. (SPEC-6dy1)
+
+### Fixed
+
+- The Pi `glm-usage` footer shows the real Z.ai quota again: current plans answer with
+  `CREDIT_LIMIT` windows, whose 5-hour window has no reset time, and the footer said
+  `GLM usage unavailable (malformed)`. It now reads both windows (`5h 63% free | week …`); the
+  shared snapshot leaves the undated window out for `nogg usage`. (SPEC-85g5, discovery SPEC-ykda)
 
 ## [3.10.1] - 2026-12-12
 

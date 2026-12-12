@@ -1,7 +1,8 @@
 """Project `tier_overrides`: validation and resolution, pure and offline.
 
-`.nogging/config.json` may carry `tier_overrides.<tier>.<agent>` (agent `claude` or `codex`) with
-`model`, `effort` or both, at least one (change console-settings-and-polish, design Decision 1).
+`.nogging/config.json` may carry `tier_overrides.<tier>.<agent>` (agent `claude`, `codex` or `pi`)
+with `model`, `effort` or both, at least one (change console-settings-and-polish, design Decision 1;
+Pi joined with pi-harness-parity Decision 5, its effort being a thinking level).
 The override replaces the model or the effort of the tier entry it names after the installed table
 is read; it never changes the table. scripts/nogg and the Console's settings verb share these rules.
 """
@@ -10,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Mapping
 
-OVERRIDE_AGENTS = ("claude", "codex")
+OVERRIDE_AGENTS = ("claude", "codex", "pi")
 OVERRIDE_KEYS = ("model", "effort")
 MODEL_MAX_LENGTH = 120
 # A model name: a letter or digit, then letters, digits and `. _ : / @ + -`, at most 120 characters.
@@ -63,7 +64,7 @@ def override_errors(block: Any, tiers: Iterable[str], efforts: Mapping[str, Iter
                     errors.append(f"{agent_where}: not allowed; Antigravity carries effort in its "
                                   "model name and is not overridden here")
                 else:
-                    errors.append(f"{tier_where}: unknown agent {agent!r}; choose claude or codex")
+                    errors.append(f"{tier_where}: unknown agent {agent!r}; choose claude, codex or pi")
                 continue
             value = agents[agent]
             if not isinstance(value, dict):
@@ -99,7 +100,7 @@ def override_for(overrides: Any, tier: str, agent: str) -> dict[str, str]:
 
 
 def apply_override(table_entry: Mapping[str, Any], override: Mapping[str, str]) -> dict[str, Any]:
-    """The effective model and effort of one Claude or Codex tier entry with its sources
+    """The effective model and effort of one Claude, Codex or Pi tier entry with its sources
     (`table` or `project`) and the table's own values; the table entry is never changed."""
     table_model = table_entry.get("model")
     table_effort = table_entry.get("effort")

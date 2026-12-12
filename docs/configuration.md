@@ -272,17 +272,22 @@ orchestrator picks up a new value at its next `orchestrator restart`.
 ### `tier_overrides`
 
 Shape: `{"<tier>": {"<agent>": {"model": "<name>", "effort": "<level>"}}}`, with tier
-`routine`, `standard` or `complex` and agent `claude` or `codex`. `model`, `effort` or
+`routine`, `standard` or `complex` and agent `claude`, `codex` or `pi`. `model`, `effort` or
 both are accepted, at least one; Antigravity carries its effort in the model name and is
-not overridden. A model is 1 to 120 characters: a letter or digit, then only letters,
+not overridden. A Pi `effort` is one of Pi's thinking levels (`off`, `minimal`, `low`,
+`medium`, `high`, `xhigh`, `max`), and a Pi override keeps the table's provider. A model is 1 to 120 characters: a letter or digit, then only letters,
 digits and `. _ : / @ + -`. An override never changes the model-selection table. A malformed block is
 rejected by name.
 
 ```json
-"tier_overrides": {"complex": {"codex": {"model": "gpt-6.1-sol", "effort": "medium"}}}
+"tier_overrides": {"complex": {"codex": {"model": "gpt-6.1-sol", "effort": "medium"}},
+                   "standard": {"pi": {"effort": "high"}}}
 ```
 
-See [Model selection](model-selection.md).
+A launch profile sets a default effort the tier and `--effort` override: `effort` in a
+Claude profile, `model_reasoning_effort` in a `.codex.toml`, `thinking` in a `.pi.toml`.
+Each key belongs to its agent; another agent's profile refuses it. See
+[Model selection](model-selection.md).
 
 ### `multi_machine`
 
@@ -433,8 +438,8 @@ The file carries `schema_version: 1` and a `roles` object whose keys are
 An entry has a required `agent` (`claude`, `codex`, `pi` or `antigravity`;
 `agy` is an alias) and may have `backend` (`tmux` or `herdr`), `tiers` (a
 non-empty subset of `routine`, `standard`, `complex`), `models` (keyed by
-tier, each `{model, effort}`, with `effort` allowed only for `claude` and
-`codex`), `allow` (a non-empty list of `{model, efforts, note}`), `on_unknown`
+tier, each `{model, effort}`, with `effort` allowed only for `claude`,
+`codex` and `pi`, a Pi effort being a thinking level), `allow` (a non-empty list of `{model, efforts, note}`), `on_unknown`
 (`warn` or `deny`) and `note` (one line of at most 200 characters). Every
 `models` selection must satisfy the entry's own `allow` list. An
 `orchestrator` role, an empty list, two entries of one role with the same

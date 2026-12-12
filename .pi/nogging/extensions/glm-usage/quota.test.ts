@@ -43,6 +43,47 @@ test("ignores TIME_LIMIT entries", () => {
   }
 });
 
+test("the footer parses the CREDIT_LIMIT fixture into both windows", () => {
+  // Current plans answer with CREDIT_LIMIT entries, and the 5-hour window
+  // carries no nextResetTime (discovery SPEC-ykda).
+  const r = parseQuota(fixture("credit-limit-windows.json"));
+  assert.deepEqual(r, {
+    ok: true,
+    quota: {
+      level: "placeholder-level",
+      short: { usedPercent: 37 },
+      weekly: { usedPercent: 21, resetsAtMs: 1792200000000 },
+    },
+  });
+  if (!r.ok) return;
+  const now = 1792200000000 - 3 * DAY - 6 * HOUR;
+  assert.equal(formatFooter({ quota: r.quota, observedAtMs: now }, now), "GLM 5h 63% free | week 79% free · reset 3d 6h");
+  const text = formatReport({ quota: r.quota, observedAtMs: now }, now, { snapshotPath: "/p" });
+  assert.match(text, /5h window: 37% used · 63% free · reset time not reported/);
+  assert.match(text, /week window: 21% used · 79% free · resets /);
+  // The shared snapshot keeps `resets_at` required for its readers: the undated window stays out.
+  const snap = buildSnapshot(r.quota, now);
+  assert.deepEqual(Object.keys(snap.windows), ["weekly"]);
+  assert.ok(parseSnapshot(JSON.parse(JSON.stringify(snap))));
+});
+
+test("a present but invalid reset time still rejects the window", () => {
+  const body = (nextResetTime: unknown) => ({
+    code: 200,
+    data: { limits: [{ type: "CREDIT_LIMIT", unit: 3, percentage: 5, nextResetTime }, { type: "CREDIT_LIMIT", unit: 6, percentage: 9 }] },
+  });
+  for (const bad of [null, "soon", -1, 0, Number.NaN]) {
+    const r = parseQuota(body(bad));
+    assert.equal(r.ok, true);
+    if (r.ok) {
+      assert.equal(r.quota.short, undefined, String(bad));
+      assert.deepEqual(r.quota.weekly, { usedPercent: 9 });
+    }
+  }
+  assert.deepEqual(parseQuota({ code: 200, data: { limits: [{ type: "OTHER_LIMIT", unit: 3, percentage: 5 }] } }),
+    { ok: false, reason: "malformed" });
+});
+
 test("a window the plan lacks is unavailable", () => {
   const r = parseQuota(fixture("weekly-absent.json"));
   assert.equal(r.ok, true);

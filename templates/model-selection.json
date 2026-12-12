@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "table_version": "2026-10-19",
+  "table_version": "2026-12-12",
   "researched_at": "2026-10-19",
   "tiers": {
     "routine": {
@@ -52,6 +52,11 @@
       "routine": {"model": "gemini-3.8-flash-low"},
       "standard": {"model": "gemini-3.8-flash-medium"},
       "complex": {"model": "gemini-3.8-flash-high"}
+    },
+    "pi": {
+      "routine": {"provider": "zai", "model": "glm-5.3-flash", "effort": "low"},
+      "standard": {"provider": "zai", "model": "glm-5.3-flash", "effort": "medium"},
+      "complex": {"provider": "zai", "model": "glm-5.3", "effort": "high"}
     }
   }
 }

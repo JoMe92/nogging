@@ -12,7 +12,8 @@ from agent_routing import (AGENTS, DEFAULT_ROUTING_PATH, ROLES, SCHEMA_VERSION,
                            SKIP_REASONS, RoutingFatal, evaluate_route, load_routing,
                            normalize_agent, pin_entry, routing_errors)
 
-EFFORTS = {"claude": ("low", "medium", "high"), "codex": ("none", "low", "medium", "high")}
+EFFORTS = {"claude": ("low", "medium", "high"), "codex": ("none", "low", "medium", "high"),
+           "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max")}
 TIERS = ("routine", "standard", "complex")
 
 
@@ -158,17 +159,22 @@ class RefusalTests(unittest.TestCase):
         self.error({"schema_version": 1, "roles": {"lead": [
             entry("claude", note="two\nlines")]}}, "roles.lead[0].note")
 
-    def test_pi_effort_refused(self):
+    def test_pi_effort_is_a_thinking_level(self):
+        self.assertEqual(errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("pi", models={"standard": {"model": "glm-5", "effort": "high"}})]}}), [])
+
+    def test_an_invalid_pi_level_is_refused_before_side_effects(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
-            entry("pi", models={"standard": {"model": "glm-5", "effort": "high"}})]}})
-        self.assertTrue(any("effort is allowed only for claude and codex" in e
+            entry("pi", models={"routine": {"effort": "ultra"}})]}})
+        self.assertTrue(any("roles.lead[0].models.routine.effort: 'ultra' is not one of "
+                            "off, minimal, low, medium, high, xhigh, max" in e
                             for e in errs), "\n".join(errs))
 
     def test_antigravity_effort_refused(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
             entry("agy", models={"standard": {"model": "gemini-3.8-flash-medium",
                                               "effort": "high"}})]}})
-        self.assertTrue(any("effort is allowed only for claude and codex" in e
+        self.assertTrue(any("effort is allowed only for claude, codex and pi" in e
                             for e in errs), "\n".join(errs))
 
     def test_unknown_agent_refused(self):
@@ -220,10 +226,12 @@ class RefusalTests(unittest.TestCase):
         self.error({"schema_version": 1, "roles": {"lead": [
             entry("codex", allow=[])]}}, "non-empty list")
 
-    def test_allow_efforts_only_for_claude_codex(self):
+    def test_allow_efforts_only_for_claude_codex_and_pi(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
-            entry("pi", allow=[{"model": "glm-5", "efforts": ["low"]}])]}})
+            entry("agy", allow=[{"model": "gemini-3.8-flash-low", "efforts": ["low"]}])]}})
         self.assertTrue(any("allow[0].efforts" in e for e in errs), "\n".join(errs))
+        self.assertEqual(errors_of({"schema_version": 1, "roles": {"lead": [
+            entry("pi", allow=[{"model": "glm-5", "efforts": ["low", "max"]}])]}}), [])
 
     def test_allow_efforts_must_be_known_values(self):
         errs = errors_of({"schema_version": 1, "roles": {"lead": [
@@ -476,8 +484,8 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(sel["tier"])
         self.assertIsNone(sel["tier_effort"])
 
-    def test_pi_records_the_tier_with_a_null_tier_effort(self):
-        sel = self.chosen([entry("pi")], tier="standard")["selection"]
+    def test_an_agent_without_efforts_records_the_tier_with_a_null_tier_effort(self):
+        sel = self.chosen([entry("antigravity")], tier="standard")["selection"]
         self.assertEqual(sel["tier"], "standard")
         self.assertIsNone(sel["tier_effort"])
         self.assertIsNone(sel["effort"])
@@ -485,11 +493,20 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(sel["model"])
         self.assertEqual(sel["model_source"], "runtime-default")
 
-    def test_pi_takes_its_model_from_the_entry(self):
-        e = entry("pi", models={"standard": {"model": "glm-5"}})
-        sel = self.chosen([e], tier="standard")["selection"]
+    def test_pi_keeps_the_table_thinking_level_like_claude_and_codex(self):
+        sel = self.chosen([entry("pi")], tier="standard", probes=Probes(
+            selection=table_selection("glm-5.3-flash", "high", "project")))["selection"]
+        self.assertEqual((sel["model"], sel["effort"], sel["effort_source"]),
+                         ("glm-5.3-flash", "high", "project"))
+        self.assertEqual((sel["tier_effort"], sel["tier_effort_source"]), ("high", "project"))
+
+    def test_pi_takes_its_model_and_level_from_the_entry(self):
+        e = entry("pi", models={"standard": {"model": "glm-5", "effort": "low"}})
+        sel = self.chosen([e], tier="standard", probes=Probes(
+            selection=table_selection("glm-5.3-flash", "medium")))["selection"]
         self.assertEqual((sel["model"], sel["model_source"]), ("glm-5", "route"))
-        self.assertIsNone(sel["tier_effort"])
+        self.assertEqual((sel["effort"], sel["tier_effort"], sel["tier_effort_source"]),
+                         ("low", "low", "route"))
 
     def test_runtime_default_effort_is_named_for_claude_and_codex(self):
         sel = self.chosen([entry("claude")])["selection"]
