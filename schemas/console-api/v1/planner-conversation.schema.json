@@ -3,6 +3,17 @@
   "title": "Console planner conversation routes (/api/v1/planner/drafts/<id>/conversation and its lifetime)",
   "description": "The bodies the conversation routes answer (console-product-workspace TASK-NCW-009). Console routes, no api_version envelope. Errors use the error shape of planner.schema.json. Each definition carries its own example.",
   "$defs": {
+    "formal_record": {
+      "description": "A project record a draft refers to (TASK-NCW-010); it lives in Git or Beads and a deletion keeps it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "revision"],
+      "properties": {
+        "kind": {"enum": ["source", "change", "bead", "discovery"]},
+        "id": {"type": "string"},
+        "revision": {"type": "string"}
+      }
+    },
     "turn": {
       "type": "object",
       "additionalProperties": false,
@@ -309,7 +320,7 @@
               "type": "array",
               "items": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
             },
-            "formal_records_kept": {"type": "array"},
+            "formal_records_kept": {"type": "array", "items": {"$ref": "#/$defs/formal_record"}},
             "confirm": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
           }
         }
@@ -335,7 +346,7 @@
       "required": ["deleted", "formal_records_kept"],
       "properties": {
         "deleted": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
-        "formal_records_kept": {"type": "array"}
+        "formal_records_kept": {"type": "array", "items": {"$ref": "#/$defs/formal_record"}}
       },
       "examples": [{"deleted": "5503d0478fda419c685afb4fd359e90e", "formal_records_kept": []}]
     },
