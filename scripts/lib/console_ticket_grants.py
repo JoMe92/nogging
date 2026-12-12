@@ -33,13 +33,15 @@ GRANT_MAX_BYTES = 32 * 1024
 CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
-GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap")
+GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
-           "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap"}
-TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap")
+           "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
+           "queue": "ticket.queue"}
+TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
+                "queue")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create", "settings", "roadmap")
+NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -56,6 +58,9 @@ GRANT_PARAMS = {
     # A move on the Roadmap's order of work (console-flow-and-graph Decision 6): the change, the
     # placement (`join`, `before`, `after`), the step it names and the plan version it was made on.
     "ticket.roadmap": ("change", "placement", "step", "version"),
+    # A queue write (console-product-workspace §6): adopt the previewed roadmap revision, or move one
+    # eligible change among its peers; each names the queue version it was made on.
+    "ticket.queue": ("op", "version", "roadmap_version", "change", "position", "other"),
 }
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
 GRANT_PARAMS_REQUIRED = ("ticket.roadmap",)
