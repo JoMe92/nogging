@@ -242,7 +242,25 @@ still refuses, because Pi has no pending composer text.
 **Security.**
 
 - The inbox adds no capability. Only the session's own user can write to it,
-  and that user could already type into the pane.
+  and that user could already type into the pane. That is the boundary: the
+  inbox protects a session from other users, not from another process of the
+  same user.
+- Within that boundary, the guard extension keeps Pi's own tools out. It
+  refuses a write or edit into any `*.pi-inbox` directory or the session
+  state, a shell command that names an inbox or `NOGG_PI_INBOX`, and one that
+  writes into `.nogging/state/sessions/`. Reading the session state stays
+  allowed. This stops an agent's accidental or naive write; it is no defence
+  against a determined same-user process.
+- `NOGG_PI_INBOX` stays in the environment of Pi's shell commands. Pi passes
+  its whole environment to the bash tool and reloads extensions without a
+  module cache, so the extension could not drop the variable and still find
+  its inbox after a `/reload`. The path also follows from `NOGG_SESSION_ROOT`
+  and `NOGG_SESSION_NAME`, which the session's own `nogg` commands need.
+- An acknowledgement counts only once the extension has taken the message and
+  its ledger records the same outcome. A file planted beside a waiting
+  message proves nothing, and that message is withdrawn as `unverified`.
+- Only one reader holds an inbox: the extension takes an exclusive reader
+  lock before it opens the inbox.
 - The extension reads nothing outside its own inbox and follows no links.
 - Pi's RPC mode is never attached to a pane session, so the inbox is the
   session's only reader.
@@ -274,7 +292,13 @@ uses since Pi has no execpolicy-style file. `nogging-guard.ts`:
   Paths are normalized from the checkout root, including nested cwd, `..`,
   absolute paths and existing symlinks. Standalone Pi defaults to execution;
   an explicitly authorized manual planning process needs
-  `NOGG_SESSION_ROLE=planning` in addition to `plan-begin`.
+  `NOGG_SESSION_ROLE=planning` in addition to `plan-begin`;
+- denies a write or edit into a Pi inbox (`*.pi-inbox`) or the session state
+  (`.nogging/state/sessions/`, or the directory beside this session's own
+  inbox), resolved through links, and a shell command that names an inbox or
+  `NOGG_PI_INBOX`, or names the session state together with a write. Reads of
+  the session state stay allowed (see
+  [Delivery](#delivery-the-sessions-inbox)).
 
 It is active at **both** authority levels, always — nothing this bridge
 passes to `pi` suppresses or bypasses it, and `trusted` only changes the

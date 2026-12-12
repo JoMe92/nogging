@@ -210,11 +210,63 @@ export function touchesConsoleState(toolName: string, input: Record<string, unkn
 	return values.some((value) => typeof value === "string" && value !== "" && pathInConsoleState(value, cwd));
 }
 
+// A supervised Pi session's inbox (`<sessions dir>/<name>.pi-inbox/`) and the
+// session state beside it are written only by Nogging: a message an agent wrote
+// there would reach a session as if the operator had sent it (pi-harness-parity
+// Decision 7). A file tool's write is refused when its path, resolved through
+// links, lies in a `*.pi-inbox` directory, in `.nogging/state/sessions/`, or in
+// this session's own sessions directory. A shell command is matched by its text:
+// any command naming an inbox or NOGG_PI_INBOX, and one naming the sessions
+// directory together with a write (a redirection, tee, cp, mv, ln, rm, touch,
+// sed -i and the like). Reading the session state stays allowed. This stops the
+// accidental and the naive write; it is no boundary against a determined
+// process of the same user, which could also type into the pane.
+const INBOX_TEXT = /\.pi-inbox(?![\w-])|\bNOGG_PI_INBOX\b/;
+const SESSION_STATE_TEXT = /\.nogging[\\/]+state[\\/]+sessions(?![\w.-])|(^|[\s"'`=:(\\/])(\.\/)?state[\\/]+sessions(?![\w.-])/;
+const SHELL_WRITE = /(^|[^0-9&>])>{1,2}(?!&)|\b(tee|cp|mv|ln|rm|rmdir|touch|truncate|install|rsync|chmod|mkdir|unlink|dd)\b|\bsed\b[^|;&]*\s-i/;
+const SESSION_STATE_SEGMENTS = [".nogging", "state", "sessions"];
+const INBOX_REASON = "the Pi inbox and the session state are written only by Nogging (Nogging guard); allowed instead: ./scripts/nogg session send <name> <message>, or read the state";
+
+export function pathInSessionState(inputPath: string, cwd: string): boolean {
+	if (typeof inputPath !== "string" || inputPath === "") return false;
+	try {
+		const target = physicalPath(resolve(cwd, inputPath));
+		const parts = target.split(sep);
+		if (parts.some((part) => part.endsWith(".pi-inbox"))) return true;
+		if (parts.some((_, i) => SESSION_STATE_SEGMENTS.every((segment, j) => parts[i + j] === segment))) return true;
+		const own = process.env.NOGG_PI_INBOX;
+		if (own) {
+			const sessions = physicalPath(dirname(resolve(own)));
+			if (target === sessions || target.startsWith(sessions + sep)) return true;
+		}
+		return false;
+	} catch {
+		// A path that cannot be resolved cannot be shown to lie outside the state.
+		return true;
+	}
+}
+
+/** True when a tool call would write a Pi inbox or the session state (see INBOX_TEXT above). */
+export function writesSessionState(toolName: string, input: Record<string, unknown>, cwd: string): boolean {
+	if (!input || typeof input !== "object") return false;
+	if (toolName === "bash") {
+		const command = input.command;
+		if (typeof command !== "string") return false;
+		return INBOX_TEXT.test(command) || (SESSION_STATE_TEXT.test(command) && SHELL_WRITE.test(command));
+	}
+	if (toolName !== "write" && toolName !== "edit") return false;
+	return pathInSessionState(input.path as string, cwd);
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		if (touchesConsoleState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
 			if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Console state", "warning");
 			return { block: true, reason: CONSOLE_STATE_REASON };
+		}
+		if (writesSessionState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
+			if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a write to a Pi inbox or the session state", "warning");
+			return { block: true, reason: INBOX_REASON };
 		}
 		if (event.toolName === "bash") {
 			const hit = matchesFloor(event.input.command as string);
