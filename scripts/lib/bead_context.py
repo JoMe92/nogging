@@ -784,3 +784,84 @@ def build(facts, full=False):
                 progress_section(facts), checks_section(facts, head), next_step_section(facts, located)]
     return Brief(facts.bead_id, gaps, sections, EXIT_UNREACHABLE if facts.issue is None else 0)
 
+
+# ---- The cap and the two renderings ------------------------------------------------
+
+def size(lines):
+    return sum(len(line.encode("utf-8")) + 1 for line in lines)
+
+
+def clip(line, limit=LINE_BYTES):
+    data = line.encode("utf-8")
+    return line if len(data) <= limit else data[:limit - 4].decode("utf-8", "ignore") + " […]"
+
+
+def header(brief):
+    return [f"Task brief for {brief.bead_id} (nogg bead context; read-only)",
+            *[f"Gap: {gap}" for gap in brief.gaps]]
+
+
+def section_head(section):
+    return f"## {section.number}. {section.title} — source: {section.source}"
+
+
+def cut_notice(brief, section):
+    return (f"[cut: {section.cut} more line(s); reload with: "
+            f"nogg bead context {brief.bead_id} --section {section.name} --full]")
+
+
+def fit(brief, names=None, full=False, cap=CAP_BYTES):
+    """The sections to print (all, or the named ones), cut to `cap` bytes of text
+    unless `full`: every section keeps the longest head of its lines under one
+    common budget, so a long section is cut before a short one loses anything."""
+    chosen = [s for s in brief.sections if names is None or s.name in names]
+    if full:
+        return [Section(s.name, s.title, s.source, list(s.lines)) for s in chosen]
+    bodies = [[clip(line) for line in s.lines] for s in chosen]
+    fixed = size(header(brief)) + sum(size(["", section_head(s)]) for s in chosen)
+
+    def cut_at(budget):
+        out = []
+        for s, body in zip(chosen, bodies):
+            kept, used = [], 0
+            for line in body:
+                if used + size([line]) > budget:
+                    break
+                kept.append(line)
+                used += size([line])
+            out.append(Section(s.name, s.title, s.source, kept, len(body) - len(kept)))
+        return out
+
+    def total(sections):
+        return fixed + sum(size(s.lines) + (size([cut_notice(brief, s)]) if s.cut else 0) for s in sections)
+
+    low, high = 0, max((size(body) for body in bodies), default=0)
+    if total(cut_at(high)) <= cap:
+        return cut_at(high)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if total(cut_at(middle)) <= cap:
+            low = middle
+        else:
+            high = middle - 1
+    return cut_at(low)
+
+
+def render_text(brief, names=None, full=False, cap=CAP_BYTES):
+    lines = header(brief)
+    for section in fit(brief, names, full, cap):
+        lines += ["", section_head(section), *section.lines]
+        if section.cut:
+            lines.append(cut_notice(brief, section))
+    return "\n".join(lines)
+
+
+def render_json(brief, names=None, full=False, cap=CAP_BYTES):
+    sections = fit(brief, names, full, cap)
+    return json.dumps({
+        "schema_version": SCHEMA_VERSION, "bead": brief.bead_id, "exit_code": brief.exit_code,
+        "cap_bytes": None if full else cap, "gaps": brief.gaps,
+        "sections": [{"number": s.number, "name": s.name, "title": s.title, "source": s.source,
+                      "lines": s.lines, "cut_lines": s.cut,
+                      "reload": (f"nogg bead context {brief.bead_id} --section {s.name} --full"
+                                 if s.cut else None)} for s in sections]}, indent=2)

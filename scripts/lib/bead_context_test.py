@@ -400,5 +400,74 @@ class ChangedPlanTest(unittest.TestCase):
         self.assertIn(f"Note: {gap}", section(brief, "task").lines)
 
 
+class RenderTest(unittest.TestCase):
+    def setUp(self):
+        self.checkout = Checkout()
+        self.addCleanup(self.checkout.close)
+
+    def test_every_section_heading_names_its_source(self):
+        brief = bc.build(self.checkout.facts())
+        text = bc.render_text(brief)
+        self.assertTrue(text.startswith("Task brief for SPEC-demo (nogg bead context; read-only)\n\n## 1. Bead"))
+        for s in brief.sections:
+            self.assertIn(f"## {s.number}. {s.title} — source: {s.source}", text)
+        self.assertNotIn("Gap:", text)
+
+    def test_a_gap_heads_the_text(self):
+        brief = bc.build(self.checkout.facts(task="TASK-DEM-404"))
+        self.assertEqual(bc.render_text(brief).splitlines()[1], f"Gap: {brief.gaps[0]}")
+
+
+class CapTest(unittest.TestCase):
+    def setUp(self):
+        self.checkout = Checkout()
+        self.addCleanup(self.checkout.close)
+        notes = "\n".join(f"Discovery: finding number {n} " + "x" * 300 for n in range(120))
+        self.brief = bc.build(self.checkout.facts(issue=issue(notes=notes)))
+
+    def test_the_text_is_capped_and_a_cut_section_says_how_to_reload(self):
+        text = bc.render_text(self.brief)
+        self.assertLessEqual(len(text.encode()), bc.CAP_BYTES)
+        self.assertIn("[cut: ", text)
+        self.assertIn("reload with: nogg bead context SPEC-demo --section discoveries --full]", text)
+        for s in self.brief.sections:
+            self.assertIn(f"## {s.number}. {s.title}", text)
+        self.assertIn("Hard rule 2", text, "a short section loses nothing to a long one")
+
+    def test_section_full_reloads_the_whole_section(self):
+        text = bc.render_text(self.brief, ["discoveries"], full=True)
+        self.assertEqual(text.count("Discovery: finding number"), 120)
+        self.assertNotIn("[cut:", text)
+        self.assertNotIn("## 1. Bead", text)
+        self.assertGreater(len(text.encode()), bc.CAP_BYTES)
+        capped = bc.render_text(self.brief, ["discoveries"])
+        self.assertLessEqual(len(capped.encode()), bc.CAP_BYTES)
+        self.assertIn("--section discoveries --full]", capped)
+
+    def test_an_excerpt_keeps_forty_lines_unless_full(self):
+        design = DESIGN.replace("The count is the number of pages.",
+                                "\n".join(f"Count line {n}." for n in range(60)))
+        (self.checkout.root / "openspec/changes/demo/design.md").write_text(design)
+        lines = section(bc.build(self.checkout.facts()), "requirements").lines
+        self.assertIn("Count line 37.", lines)
+        self.assertNotIn("Count line 38.", lines)
+        self.assertIn("[22 more line(s) of this excerpt: nogg bead context SPEC-demo --section requirements --full]",
+                      lines)
+        full = section(bc.build(self.checkout.facts(), full=True), "requirements").lines
+        self.assertIn("Count line 59.", full)
+
+    def test_json_carries_the_same_content(self):
+        doc = json.loads(bc.render_json(self.brief))
+        self.assertEqual(doc["schema_version"], 1)
+        self.assertEqual(doc["bead"], "SPEC-demo")
+        self.assertEqual(doc["cap_bytes"], bc.CAP_BYTES)
+        text = bc.render_text(self.brief)
+        cut = [s for s in doc["sections"] if s["cut_lines"]]
+        self.assertEqual([s["name"] for s in cut], ["discoveries"])
+        self.assertEqual(cut[0]["reload"], "nogg bead context SPEC-demo --section discoveries --full")
+        for s in doc["sections"]:
+            self.assertIn("\n".join([f"## {s['number']}. {s['title']} — source: {s['source']}", *s["lines"]]), text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
