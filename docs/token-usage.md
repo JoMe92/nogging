@@ -69,7 +69,18 @@ and entry ID, so a second collection adds nothing:
 - entries on abandoned branches of the session tree: they were billed too.
 
 A session forked from another (its header names `parentSession`) does not count
-the entries it copied from the parent file. A last line Pi is still writing is
+the entries it copied from the parent file.
+
+A `/fork` or `/clone` inside a supervised session moves it into a new file, and
+the session reports that file in its readiness marker. Nogging then follows the
+file, and every file between it and the recorded one, when each one sits beside
+the recorded file, carries its own session ID in its name and header, has the
+session's working directory, and names the next file towards the recorded one
+as `parentSession`. Each followed file counts under its own session ID and only
+for the entries its parent lacks. The files are kept in the record as
+`pi_followed_sessions`, and `session stop` records them before Pi quits and
+removes its marker. A `/new` session names no parent and is not followed. A last
+line Pi is still writing is
 skipped and read on the next collection. A Pi Lead's in-process specialist runs
 are counted once each, as usage of the Lead's session and Bead, from the
 `details.nogging_usage` of the `specialist` tool result. Counters Pi does not
