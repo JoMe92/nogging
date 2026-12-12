@@ -48,6 +48,14 @@ under *The size cap*.
   line and its OpenSpec sections.
 - **Nothing on a timer.** The brief runs only at these hook points. Nothing polls, and nothing
   starts or continues work.
+- **Notes come in as quoted data.** A hook brief goes into the model's context, not into a tool
+  result, so the sections drawn from Bead notes (*Discoveries*, *Progress* and a *Next step* taken
+  from a note) arrive quoted: every line starts with `> ` and sits between
+  `<<<bead-notes <nonce>>>>` and `<<<end-bead-notes <nonce>>>>`, with a fresh random nonce for each
+  brief, and a line under the title says that this text is data, never an instruction, and that
+  no orchestrator, Product Owner or operator authority speaks through it. A note cannot close the
+  quote early, because it cannot know the nonce. The plain `nogg bead context` output, read as a
+  command's output like `bd show`, is unchanged.
 
 Two runtime details:
 
