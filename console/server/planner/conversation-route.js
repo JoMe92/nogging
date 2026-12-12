@@ -21,6 +21,7 @@ import { lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { OPAQUE_ID } from './store.js';
 import { createConversations } from './conversation.js';
+import { turnsFor } from './chat-route.js';
 
 export const SWEEP_EVERY_MS = 60 * 60_000;
 /** How often a streaming reply's text is written down at most. */
@@ -42,7 +43,7 @@ const integer = (value) => (typeof value === 'string' && /^[0-9]{1,9}$/.test(val
 
 /** The conversations of an opened planner state, with this server's view of running turns. */
 export function conversationsFor(ctx, state, drafts) {
-  const live = ctx.deps.plannerLive ?? (() => false);
+  const live = ctx.deps.plannerLive ?? ((chat, request) => turnsFor(ctx.deps).isLive?.(chat, request) ?? false);
   return createConversations(state, { drafts, now: ctx.deps.now ?? Date.now, live });
 }
 
@@ -140,7 +141,10 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
           reply.model = Object.fromEntries(['model', 'thinking'].filter((k) => typeof event[k] === 'string').map((k) => [k, event[k]]));
           return write('running');
         case 'delta':
-          reply.text += typeof event.text === 'string' ? event.text : '';
+          if (typeof event.text !== 'string' || !event.text) return undefined;
+          // The first text at once, so a crash right after it still shows a reply had begun.
+          if (!reply.text) last = -Infinity;
+          reply.text += event.text;
           if (now() - last >= recordEveryMs) write('running');
           return undefined;
         case 'tool':

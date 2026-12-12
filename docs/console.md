@@ -1495,8 +1495,9 @@ so and every turn is refused with `unavailable`.
   Console writes a single-use grant (action `planner.turn`) holding the chat, request, model, effort
   and the SHA-256 of the message; the message itself travels on the child's standard input, never on
   a command line or in a grant. The turn's Pi session lives under
-  `.nogging/state/console/planner-pi/<chat>/` (`0700`). Keeping the transcript across reloads and
-  resuming it exactly is the next step of the planner, not this one.
+  `.nogging/state/console/planner-pi/<chat>/` (`0700`); its session id is the chat's own id, so a
+  chat only ever continues its own. The transcript is kept and resumed as *The conversation and its
+  lifetime* below describes.
 
 | Route | Answer |
 | --- | --- |
@@ -1522,7 +1523,10 @@ over) and replaces whole files atomically.
 - **One turn per request.** Each message carries the client's request id. Two tabs or a retry
   after a lost answer that send the same id and the same message get the recorded turn back, and
   nothing is sent to the provider again; the same id with another message is refused
-  (`409 request_mismatch`).
+  (`409 request_mismatch`). The turn route records the message before it starts Pi; a repeat answers
+  `200 {"repeat": true, "chat", "turns"}` as JSON instead of a stream. The page derives the id from
+  the chat, the number of turns it has seen and the message, so two tabs that resend the same
+  message to the same chat send the same id.
 - **Interrupted replies.** A reply that was running when the Console stopped is shown as
   *unknown*, with the text it had: whether the provider finished, and charged, is not known. The
   chat takes no new message (`409 turn_unknown`) until the owner resolves it; resolving keeps the
@@ -1531,12 +1535,15 @@ over) and replaces whole files atomically.
   changed since; one whose cursor is older than the last 200 changes, or ahead, gets the snapshot
   (`reset: true`): the newest 60 turns and whether older ones exist (page back with `before`).
 - **Fork.** Copies the turns up to the chosen one into a new draft with a new provider session; its
-  first message replays at most 12 KiB of that transcript, quoted, once. The source is not changed.
+  first message replays at most 12 KiB of that transcript, quoted as data ahead of the owner's
+  message and within its 15 KiB, until a reply completes. The source is not changed.
 - **Export** is the chat as JSON (title, model, turns) without owner, device or provider session.
 - **Delete** is permanent and needs the `confirm` value of its preview, which lists what goes (turns,
   attachments, the provider session) and what stays (forks, formal records such as tickets,
   plans and audit lines). It leaves a tombstone, so a stale tab cannot recreate the chat (`410
-  deleted`), until the runtime has forgotten the provider session.
+  deleted`), until the provider session is forgotten: its directory under `planner-pi/` is removed
+  with the chat (a link there is removed, not followed), and a removal that failed is retried by
+  the sweep.
 - **Retention.** With `archived_days` set, archived drafts unchanged for that long are deleted the
   same way. The sweep that applies it also removes chat directories without a draft, temporary files
   older than an hour and locks of dead processes; it runs at most once an hour per owner, on a

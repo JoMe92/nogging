@@ -31,6 +31,7 @@ import { OPAQUE_ID, PlannerUnavailable, openPlannerState } from '../planner/stor
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
 import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
+import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
 import * as conversation from '../planner/conversation-route.js';
 
 export const PREFIX = '/api/v1/planner/';
@@ -210,7 +211,10 @@ export default {
             () => refuse(503, 'unavailable', 'the planning chat cannot say what it offers right now'));
         case 'turn':
           drafts.get(identity.owner, id); // another owner's draft, or none: unknown_draft
-          return streamTurn(ctx, { owner: identity.owner, chat: id, body, refuse });
+          return streamTurn(ctx, {
+            owner: identity.owner, chat: id, body, refuse,
+            ledger: conversation.turnLedger(chats, identity.owner, id, { now, maxBytes: MESSAGE_MAX_BYTES }),
+          });
         case 'cancel': {
           const stopped = turnsFor(ctx.deps).cancel({ owner: identity.owner, chat: id, request: body.request });
           return stopped ? ctx.sendJson(202, { cancelled: true })
