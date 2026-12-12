@@ -374,3 +374,87 @@ test('routes: too many failed pairing codes are refused for a while', async () =
   now += 61_000;
   assert.equal((await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' })).status, 401);
 });
+
+// --- small: the browser client and the Planner page builders -------------------------------------
+
+test('the browser client sends a change with the CSRF token and a JSON body, and names a refusal', async () => {
+  const { plannerClient, REFUSAL_TEXT } = await import('../web/planner-client.js');
+  const calls = [];
+  const replies = [
+    { status: 200, body: { token: 't'.repeat(43) } },
+    { status: 409, body: { error: { code: 'stale_version', message: 'raw server text' }, draft: { id: 'x', version: 3 } } },
+    { status: 200, body: { drafts: [], total: 0, truncated: false } },
+  ];
+  const client = plannerClient(async (url, init = {}) => {
+    calls.push({ url, init });
+    const reply = replies.shift();
+    return { status: reply.status, json: async () => reply.body };
+  });
+  const renamed = await client.rename('a'.repeat(32), 'New title', 2);
+  assert.equal(calls[0].url, '/api/v1/csrf');
+  assert.equal(calls[1].url, `/api/v1/planner/drafts/${'a'.repeat(32)}/rename`);
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(calls[1].init.headers['X-Nogg-Csrf'], 't'.repeat(43));
+  assert.equal(calls[1].init.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls[1].init.body), { title: 'New title', version: 2 });
+  assert.equal(renamed.ok, false);
+  assert.equal(renamed.text, REFUSAL_TEXT.stale_version, 'the owner sees a sentence, not the raw message');
+  assert.equal(renamed.body.draft.version, 3);
+  await client.list({ q: 'phone plan', archived: true });
+  assert.equal(calls[2].url, '/api/v1/planner/drafts?q=phone+plan&archived=1');
+  const down = await plannerClient(async () => { throw new Error('offline'); }).owner();
+  assert.equal(down.code, 'unreachable');
+});
+
+test('the Planner page: a device that is not enrolled sees how to enrol or pair, never a list', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { enrolNodes, listNodes, draftNodes } = await import('../web/views/planner.js');
+  const seen = [];
+  const page = { tag: 'div', children: enrolNodes({ onEnrol: () => seen.push('enrol'), onPair: (code) => seen.push(code) }).filter(Boolean) };
+  const text = page.children.map(textOf).join(' ');
+  assert.match(text, /Logging in shows no chat of anyone/);
+  const buttons = findAll(page, (n) => n.tag === 'button').map(textOf);
+  assert.deepEqual(buttons, ['Enrol this device', 'Pair this device']);
+  find(page, (n) => n.tag === 'button' && textOf(n) === 'Enrol this device').listeners.click[0]();
+  const form = find(page, (n) => n.tag === 'form');
+  find(form, (n) => n.tag === 'input').value = 'abcde-fghjk';
+  form.listeners.submit[0]({ preventDefault() {} });
+  assert.deepEqual(seen, ['enrol', 'abcde-fghjk']);
+  assert.equal(findAll(page, (n) => n.tag === 'a' && String(n.getAttribute('href')).startsWith('#/planner/')).length, 0);
+
+  const on = { search() {}, create() {}, archive() {}, pairCode() {}, revoke() {} };
+  const draft = { id: 'c'.repeat(32), title: 'Phone planning', version: 2, archived: false,
+    created_at: '2026-12-12T11:00:00Z', updated_at: '2026-12-12T11:30:00Z' };
+  const devices = [
+    { id: 'd'.repeat(32), label: 'Laptop', current: true, created_at: '2026-12-12T10:00:00Z', revoked_at: null },
+    { id: 'e'.repeat(32), label: 'Old phone', current: false, created_at: '2026-12-12T10:00:00Z', revoked_at: '2026-12-12T10:30:00Z' },
+  ];
+  const listPage = { tag: 'div', children: listNodes({ list: { drafts: [draft], total: 1 }, devices,
+    pairing: { code: 'ABCDE-FGHJK', expires_at: '2026-12-12T12:05:00Z' }, nowMs: NOW }, on).filter(Boolean) };
+  const link = find(listPage, (n) => n.tag === 'a' && n.getAttribute('href') === `#/planner/${draft.id}`);
+  assert.equal(textOf(link), 'Phone planning');
+  const listText = listPage.children.map(textOf).join(' ');
+  assert.match(listText, /create no ticket and take no planning lock/);
+  assert.match(listText, /ABCDE-FGHJK/);
+  assert.match(listText, /Laptop \(this device\)/);
+  assert.doesNotMatch(listText, /Old phone/, 'a revoked device is not offered again');
+  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf),
+    ['New chat', 'Search', 'Archive', 'Pair another device', 'Revoke this device']);
+  const empty = { tag: 'div', children: listNodes({ list: { drafts: [] }, archived: true, nowMs: NOW }, on).filter(Boolean) };
+  assert.match(empty.children.map(textOf).join(' '), /No archived drafts/);
+
+  const detail = { tag: 'div', children: draftNodes({ draft: { ...draft, archived: true }, problem: 'changed elsewhere', nowMs: NOW }, on).filter(Boolean) };
+  assert.deepEqual(findAll(detail, (n) => n.tag === 'button').map(textOf), ['Rename', 'Restore']);
+  assert.match(detail.children.map(textOf).join(' '), /changed elsewhere/);
+});
+
+test('the router knows the Planner, its archived filter and a draft, and nothing malformed', async () => {
+  const { parseRoute, sectionOf } = await import('../web/router.js');
+  assert.deepEqual(parseRoute('#/planner'), { view: 'planner', params: { archived: '0' } });
+  assert.deepEqual(parseRoute('#/planner?archived=1'), { view: 'planner', params: { archived: '1' } });
+  assert.deepEqual(parseRoute(`#/planner/${'f'.repeat(32)}`), { view: 'planner', params: { id: 'f'.repeat(32), archived: '0' } });
+  for (const hash of ['#/planner/../secret', '#/planner/ABC', `#/planner/${'f'.repeat(32)}/x`]) {
+    assert.equal(parseRoute(hash).view, 'not-found', hash);
+  }
+  assert.equal(sectionOf(parseRoute(`#/planner/${'f'.repeat(32)}`)), 'planner');
+});
