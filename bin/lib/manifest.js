@@ -42,6 +42,7 @@ module.exports = {
     'scripts/lib/planner_claude.py',
     'scripts/lib/planner_pi.py',
     'scripts/lib/planner_pi_readers.ts',
+    'scripts/lib/planner_source.py',
     'scripts/lib/console_roadmap_plan.py',
     'scripts/lib/console_queue.py',
     'scripts/lib/console_decision.py',

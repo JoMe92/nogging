@@ -140,7 +140,7 @@ export function createContext(state, { chats, now = Date.now, extractFile = extr
 
   function all(owner, chat) {
     return ids(owner, chat, 'attachments').map((id) => metaOf(owner, chat, 'attachments', id)).filter(Boolean)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
   }
 
   // Uploads past their expiry are removed whenever the chat's material is touched.
@@ -159,7 +159,8 @@ export function createContext(state, { chats, now = Date.now, extractFile = extr
     }
   }
 
-  function store(owner, chat, meta, { keep = null, text = '' }) {
+  function store(owner, chat, fields, { keep = null, text = '' }) {
+    const meta = { ...fields, order: Math.max(0, ...all(owner, chat).map((m) => m.order ?? 0)) + 1 };
     state.ensure('owners', owner, 'chats', chat, 'attachments', meta.id);
     if (keep) writeBlob(at(owner, chat, 'attachments', meta.id, 'data.bin'), keep);
     if (text) writeBlob(at(owner, chat, 'attachments', meta.id, 'text.txt'), Buffer.from(text, 'utf8'));

@@ -100,7 +100,7 @@ test('a turn request is checked before anything runs', () => {
   for (const [change, code] of cases) {
     assert.throws(() => turnFields({ ...ok, ...change }, OFFERED), (e) => e instanceof ChatRefused && e.code === code, JSON.stringify(change));
   }
-  assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn']);
+  assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn', 'source']);
 });
 
 // --- medium ---
