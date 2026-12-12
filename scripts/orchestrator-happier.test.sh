@@ -345,13 +345,49 @@ before="$(launches)"
 touch "$stub/timeout"
 "$nogg" orchestrator status >"$out" 2>&1
 check "unreachable: status reports the remote as unknown, the process apart" "readiness: process alive, backend ready, remote unknown (not ready)"
+"$nogg" session send "$name" "hello while unreachable" >"$out" 2>&1 && bad "unreachable: a send went out" || true
+check "unreachable: nothing is sent to a remote it cannot see" "is unknown; nothing was sent"
 rm -f "$stub/timeout"
 if [[ "$(launches)" == "$before" ]] && running && ! ended cold; then
   ok "unreachable: no second agent, the supervisor keeps supervising"; else bad "unreachable: launches changed"; fi
 
-"$nogg" orchestrator stop >"$out" 2>&1 || { bad "stop: refused"; cat "$out"; }
+# --- An operator message: verified receipt, or unverified and never resent ------
+printf '{"v":1,"ok":true,"kind":"session_send","data":{"sessionId":"owned-session","localId":"x","waited":false}}\n' >"$stub/send.json"
+printf '%s\n' "$rollout" >"$stub/rollout-target"
+"$nogg" session send "$name" "MESSAGE ONE" >"$out" 2>&1 || bad "send: refused"
+check "send: a received message is verified from the Codex conversation" "received by its Codex conversation"
+rm -f "$stub/rollout-target"
+"$nogg" session send "$name" "MESSAGE TWO" >"$out" 2>&1 || bad "send: refused"
+check "send: an accepted send without receipt is reported unverified" "receipt unverified, and it is not sent again"
+touch "$stub/send-timeout"
+"$nogg" session send "$name" "MESSAGE THREE" >"$out" 2>&1 || bad "send: a lost answer failed"
+rm -f "$stub/send-timeout"
+check "send: a send whose answer never came is unverified, not repeated" "receipt unverified, and it is not sent again"
+for message in "MESSAGE ONE" "MESSAGE TWO" "MESSAGE THREE"; do
+  count="$(tr '\0' '\n' <"$stub/send.argv" | grep -cxF -- "$message" || true)"
+  [[ "$count" == 1 ]] && ok "send: '$message' went out exactly once" || bad "send: '$message' went out $count times"
+done
+grep -q -- "--local-id" "$stub/send.argv" && ok "send: each send carries its own local ID" || bad "send: no local ID"
+sends="$(grep -c '^happier session send' "$stub/calls.log")"
+
+# --- Stop cannot verify a detached remote process -------------------------------
+touch "$stub/stop-keeps-active"
+"$nogg" orchestrator stop >"$out" 2>&1 && bad "partial stop: reported success" || true
+check "partial stop: a remote still flagged active is not verified" "a stale flag, not a surviving agent"
+grep -qxF owned-session "$stub/stopped" && ok "partial stop: the owned remote session was asked to stop" \
+  || bad "partial stop: no remote stop"
+if ! grep -qxF operator-session "$stub/stopped"; then ok "partial stop: the operator's session is untouched"
+else bad "partial stop: the operator's session was stopped"; fi
+[[ -f "$evidence" && "$(field "$evidence" outcome)" == unknown && "$(field "$rec" happier_session_id)" == owned-session ]] \
+  && ok "partial stop: the ownership evidence is kept" || bad "partial stop: evidence lost"
+"$nogg" orchestrator start --agent codex --control native >"$out" 2>&1 && bad "partial stop: a replacement started" || true
+check "partial stop: a new start refuses until reconciled" "the last orchestrator stop was unknown"
+rm -f "$stub/stop-keeps-active"
+printf '{"v":1,"ok":true,"kind":"session_status","data":{"session":{"id":"owned-session","active":false,"metadata":{}}}}\n' \
+  >"$stub/status-owned-session.json"
+"$nogg" orchestrator stop >"$out" 2>&1 || { bad "reconciled stop: refused"; cat "$out"; }
+[[ ! -f "$evidence" ]] && ok "reconciled stop: a verified repeat stop clears the evidence" || bad "reconciled stop: evidence kept"
 wait_for 10 ended cold || bad "stop: the supervisor never exited"
-sends=0
 
 # --- Recovery without a verified Happier resume refuses ------------------------
 remotes "$(remote operator-session 1 "$OTHER_THREAD")"
@@ -365,7 +401,7 @@ check "no resume: service recovery refuses before any spawn" "exact resume is no
   && ok "no resume: nothing spawned, no Happier call, the checkpoint kept" || bad "no resume: something changed"
 [[ "$(checkpoint codex/happier conversation_id)" == "$THREAD" ]] && ok "no resume: the checkpoint names its conversation" \
   || bad "no resume: checkpoint lost"
-[[ "$(cat "$stub/calls.log" | grep -c '^happier session send' || true)" == "$sends" ]] \
+[[ "$(grep -c '^happier session send' "$stub/calls.log")" == "$sends" ]] \
   && ok "no resume: no message was sent to the inactive remote session" || bad "no resume: a wake-up send"
 
 # --- A daemon-started runtime is not adopted -----------------------------------
@@ -386,5 +422,24 @@ check "daemon: service recovery refuses it too" "runs outside the owned tmux ses
 if [[ "$(launches)" == "$before" ]] && ! grep -qxF registered-session "$stub/stopped" 2>/dev/null; then
   ok "daemon: neither adopted nor stopped, nothing started"; else bad "daemon: something was started or stopped"; fi
 remotes "$(remote operator-session 1 "$OTHER_THREAD")"
+
+# --- A detached owned process that outlives the stop is a partial stop ----------
+# The never-established launch above may retry its cold start; its child ignores TERM.
+export TMUX_STUB_STUBBORN=1
+"$nogg" orchestrator start --agent codex --control happier >"$out" 2>&1 || { bad "detached: start refused"; cat "$out"; }
+supervise detached
+wait_for 10 running || bad "detached: never running"
+child="$(cat "$TMUX_STUB_DIR/child-$name")"
+remotes "$(remote operator-session 1 "$OTHER_THREAD")" "$(remote detached-session "$child" "$THREAD")"
+wait_for 10 established || bad "detached: never established"
+"$nogg" orchestrator stop >"$out" 2>&1 && bad "detached: reported success" || true
+check "detached: a surviving owned process is a partial stop" "the orchestrator stop is partial, not verified: owned process(es) still run: $child"
+[[ "$(field "$evidence" outcome)" == partial ]] && kill -0 "$child" 2>/dev/null \
+  && ok "detached: evidence kept, the process was signalled with TERM only, never killed" || bad "detached: evidence"
+kill -9 "$child" 2>/dev/null || true
+unset TMUX_STUB_STUBBORN
+"$nogg" orchestrator stop >"$out" 2>&1 || { bad "detached: the reconciled stop refused"; cat "$out"; }
+[[ ! -f "$evidence" ]] && ok "detached: once the process is gone the repeat stop is verified" || bad "detached: evidence kept"
+wait_for 10 ended detached || bad "detached: the supervisor never exited"
 
 exit "$fail"

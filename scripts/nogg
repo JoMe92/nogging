@@ -13442,14 +13442,22 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
         path, rec = _require_running(name)
         agent = rec.get("agent") or "claude"
         pi_session_identity(name, path, rec, timing)
-        route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working,
-                                     pi_inbox_required)
+        if rec.get("role") == "orchestrator" and rec.get("control") == "happier":
+            # Through the owned remote session; never typed into the pane, never resent.
+            route = happier_send(name, rec, message, timing)
+        else:
+            route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working,
+                                         pi_inbox_required)
     if route == "codex queue":
         print(f"sent to {name} (codex queue)")
     elif route.startswith("pi inbox: "):
         print(f"sent to {name}: {route[len('pi inbox: '):]}")
     elif route == "pane unverified":
         print(f"sent to {name} (unverified)")
+    elif route == "happier receipt":
+        print(f"sent to {name} (Happier; received by its Codex conversation)")
+    elif route == "happier unverified":
+        print(f"sent to {name} (Happier; receipt unverified, and it is not sent again)")
     else:
         print(f"sent to {name}")
     return route
@@ -15277,6 +15285,14 @@ def process_descendants(pid):
             found.append(current)
             todo.extend(children.get(current, []))
     return found
+def live_process_start(pid):
+    """`process_start(pid)` of a process that still runs: None once it is gone or only
+    a zombie (it has exited and merely awaits its parent's reaping)."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    return None if not fields or fields[0] in ("Z", "X") else process_start(pid)
 def happier_owned_identities(rec):
     """`[(pid, start)]` of the owned tmux session's process tree, starting at the
     record's verified pane process, plus every identity captured earlier."""
@@ -15384,6 +15400,76 @@ def orchestrator_happier_preflight(live_rec=None):
     found = module.unowned_runtimes(remotes, owned, str(ORCHESTRATOR_HOME), remote_id, thread)
     if found:
         raise RuntimeError(module.unowned_refusal(found, scfg("session_tmux_socket", "nogging")))
+def orchestrator_stop_evidence_path():
+    return ORCHESTRATOR_HOME / ".nogging/state/orchestrator-stop.json"
+def orchestrator_unreconciled_stop():
+    """The refusal a start meets while a stop is unverified, or None."""
+    path = orchestrator_stop_evidence_path()
+    try:
+        evidence = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        evidence = {}
+    reasons = "; ".join(evidence.get("reasons") or ["its evidence cannot be read"])
+    return (f"the last orchestrator stop was {evidence.get('outcome', 'unverified')}: {reasons}. Its "
+            f"evidence is kept in {path} and nothing was started. Reconcile it: check the owned remote "
+            f"session {evidence.get('remote_session_id') or '(none recorded)'} in Happier and the "
+            f"processes named there, then run `scripts/nogg orchestrator stop` again; it removes the "
+            f"evidence once the stop is verified")
+def happier_stop(rec, terminate_local):
+    """Stop a Codex/happier orchestrator: the owned remote session through Happier's
+    supported stop, the owned tmux session with the grace period, any captured owned
+    process that outlives it with a TERM, and then the verdict from agreeing evidence.
+    A stop that is not verified fails and keeps the record, the lock and its evidence."""
+    module = orchestrator_happier_module()
+    rec = happier_attribute(rec)
+    identities = happier_owned_identities(rec)
+    remote_id = rec.get("happier_session_id")
+    remote_stop = "not-registered"
+    if remote_id:
+        answer = happier_call("session", "stop", remote_id, kind="session_stop")
+        remote_stop = ("stopped" if answer.ok and answer.data.get("stopped") is True else
+                       "refused" if answer.ok or module.failure_class(answer) == "other" else "timeout")
+    terminate_local()
+    grace = float(scfg("session_stop_grace_seconds", 10))
+    def survivors():
+        return [(pid, start) for pid, start in identities if start and live_process_start(pid) == start]
+    deadline = time.monotonic() + grace
+    while survivors() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    for pid, _start in survivors():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + grace
+    while survivors() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    remote_after = "not-registered"
+    if remote_id:
+        for attempt in range(int(scfg("orchestrator_happier_stop_checks", 3))):
+            remote_after = module.remote_state(happier_call("session", "status", remote_id, kind="session_status"))
+            if remote_after == "inactive":
+                break
+            time.sleep(float(scfg("orchestrator_happier_stop_check_seconds", 1)))
+    verdict = module.stop_verdict([(pid, start, live_process_start(pid)) for pid, start in identities],
+                                  remote_stop, remote_after)
+    path = orchestrator_stop_evidence_path()
+    if verdict.complete:
+        path.unlink(missing_ok=True)
+        return verdict
+    data_dir(path.parent)
+    path.write_text(json.dumps({
+        "at": now(), "outcome": verdict.outcome, "reasons": list(verdict.reasons),
+        "session_name": rec.get("name"), "remote_session_id": remote_id,
+        "remote_stop": remote_stop, "remote_after": remote_after,
+        "identities": [{"pid": pid, "start": start} for pid, start in identities]}, indent=2) + "\n")
+    raise RuntimeError(f"the orchestrator stop is {verdict.outcome}, not verified: "
+                       f"{'; '.join(verdict.reasons)}. Its record, lock and evidence ({path}) were kept, "
+                       f"and a new start refuses until it is reconciled: check the remote session "
+                       f"{remote_id or '(none recorded)'} in Happier and the processes named there, then "
+                       f"run `scripts/nogg orchestrator stop` again")
 def happier_readiness(rec):
     """Process liveness, backend readiness and remote reachability, each on its own."""
     module = orchestrator_happier_module()
@@ -15410,6 +15496,40 @@ def happier_status_lines(rec):
     lines.append(f"  readiness: process {facts['process']}, backend {facts['backend']}, "
                  f"remote {facts['remote']}" + (" (ready)" if facts["ready"] else " (not ready)"))
     return lines
+def happier_send(name, rec, message, timing):
+    """Deliver one operator message to a Codex/happier orchestrator through Happier.
+    The remote session must be active (a send to an inactive one would start it
+    through the daemon, outside the owned tmux session); the receipt is read from the
+    recorded Codex conversation. An accepted send without a receipt, or an answer that
+    never came, is reported unverified and is never sent again."""
+    module = orchestrator_happier_module()
+    remote_id = rec.get("happier_session_id")
+    if not remote_id:
+        raise RuntimeError(f"{name}: its Happier session is not registered yet; nothing was sent")
+    state = module.remote_state(happier_call("session", "status", remote_id, kind="session_status"))
+    if state != "reachable":
+        raise RuntimeError(f"{name}: its Happier session {remote_id} is {state}; nothing was sent. Nogging "
+                           f"never sends to a remote session it cannot see active, which could start it "
+                           f"outside the owned tmux session")
+    receipts = codex_delivery_module()
+    thread = rec.get("codex_thread_id")
+    found = orchestrator_conversation("codex", thread, rec.get("working_dir") or str(ORCHESTRATOR_HOME)) \
+        if thread else None
+    snapshot = (receipts.snapshot_source(found.detail, thread) if found and found.status == "present"
+                else {"unknown": "no recorded Codex conversation"})
+    answer = happier_call("session", "send", remote_id, message, "--local-id", f"nogg-{uuid.uuid4()}",
+                          kind="session_send")
+    if not answer.ok and module.failure_class(answer) != "transport":
+        raise RuntimeError(f"{name}: {module.failure_text(answer, 'the message')}; nothing was delivered")
+    deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
+    while answer.ok:
+        receipt, snapshot = _scan_codex_receipt(snapshot, message)
+        if receipt:
+            return "happier receipt"
+        if time.monotonic() >= deadline or "unknown" in snapshot:
+            break
+        time.sleep(timing["session_submit_verify_delay_seconds"])
+    return "happier unverified"
 def orchestrator_start(agent=None, control=None):
     """Record the operator's runtime selection in the canonical state and start the
     service that supervises it (design Decision 2). Every refusal comes before the
@@ -15424,6 +15544,9 @@ def orchestrator_start(agent=None, control=None):
     except module.Refused as exc:
         raise RuntimeError(str(exc)) from None
     orchestrator_preflight(selection)
+    unreconciled = orchestrator_unreconciled_stop()
+    if unreconciled:
+        raise RuntimeError(f"refusing to start {selection}: {unreconciled}")
     if not orchestrator_recovery_module().exact_resume_verified(selection):
         # Refused here, before the selection changes, not only by the supervisor.
         decision = orchestrator_resume_decision(selection)
@@ -15649,6 +15772,9 @@ def orchestrator_run(force=False):
             raise RuntimeError(f"orchestrator run: {module.adoption_refusal(name, verdict, scfg('session_tmux_socket', 'nogging'))}")
     else:
         orchestrator_preflight(selection)
+        unreconciled = orchestrator_unreconciled_stop()
+        if unreconciled:
+            raise RuntimeError(f"orchestrator run: {unreconciled}")
         decision = orchestrator_resume_decision(selection)
         if decision.action == "refuse":
             raise RuntimeError(f"orchestrator run: {decision.reason}")
@@ -15751,6 +15877,9 @@ def orchestrator_status():
     if not orchestrator_recovery_module().exact_resume_verified(shown):
         print(f"  exact resume: not verified for {shown} (TASK-DRO-009): an established conversation "
               f"is not resumed after a crash, restart, reboot or switch back")
+    unreconciled = orchestrator_unreconciled_stop()
+    if unreconciled:
+        print(f"  stop:    unverified; {unreconciled}")
     live = orchestrator_live_session()
     if not live:
         print("  session: no live orchestrator session"); return
@@ -15803,7 +15932,12 @@ def terminate_orchestrator_session(exit_reason="stopped by operator"):
                                f"partial stop. Its record and lock were kept; end it yourself "
                                f"(`tmux -L {scfg('session_tmux_socket', 'nogging')} kill-session -t "
                                f"{name}`), then run `scripts/nogg orchestrator stop` again")
-    terminate_local()
+    if (isinstance(rec, dict) and rec.get("role") == "orchestrator" and rec.get("control") == "happier"
+            and rec.get("working_dir") == str(ORCHESTRATOR_HOME)):
+        # Complete only on agreeing process and remote evidence (Decision 5).
+        happier_stop(rec, terminate_local)
+    else:
+        terminate_local()
     if rec_path.exists():
         rec = json.loads(rec_path.read_text())
         if rec.get("state") in SESSION_ACTIVE_STATES:
