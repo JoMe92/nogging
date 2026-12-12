@@ -228,3 +228,51 @@ test('routes: resume an interview after a restart and switch between Explore and
   r = await again.post(`${base}/answer`, { question: q, choice: 'host', source: 'skill', version: r.body.interview.version });
   assert.equal(r.body.error.code, 'advice_only');
 });
+
+test('the interview contract: its example and a live view conform', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-interview.schema.json', import.meta.url), 'utf8'));
+  const { interviews, draft } = setup();
+  let v = interviews.ask(OWNER, draft, { ...STORAGE, version: 0 });
+  v = interviews.answer(OWNER, draft, { question: v.current, choice: 'host', version: v.version });
+  for (const value of [...schema.$defs.interview.examples, v]) {
+    const keys = Object.keys(schema.$defs.interview.properties).sort();
+    assert.deepEqual(Object.keys(value).sort(), keys);
+    for (const q of value.questions) assert.deepEqual(Object.keys(q).sort(), [...schema.$defs.question.required].sort());
+  }
+});
+
+// --- the panel on the fake document, against the real store ---
+
+test('the panel: nothing is preselected, Decide later keeps the question open and the view switch keeps it', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { mountInterview } = await import('../web/views/planner-interview-panel.js');
+  const { interviews, draft } = setup();
+  const calls = [];
+  const wrap = (fn) => { try { return { ok: true, body: { interview: fn() } }; } catch (e) { return { ok: false, code: e.code, text: e.message, body: { error: { code: e.code }, ...e.extra } }; } };
+  const methods = { mode: 'setMode', language: 'setLanguage', ask: 'ask', answer: 'answer', skip: 'skip', revise: 'revise' };
+  const api = {
+    interview: async (id) => wrap(() => interviews.get(OWNER, id)),
+    interviewAction: async (id, action, fields) => { calls.push([action, fields]); return wrap(() => interviews[methods[action]](OWNER, id, fields)); },
+  };
+  const host = document.createElement('div');
+  const mounted = mountInterview(host, { api, draftId: draft });
+  await new Promise((r) => setTimeout(r, 5));
+  const click = (label) => find(host, (n) => n.tag === 'button' && textOf(n) === label).listeners.click.forEach((fn) => fn());
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+
+  click('What is explicitly out of scope?');
+  await settle();
+  assert.equal(calls.length, 1, 'picking a prompt asks a question and answers nothing');
+  assert.deepEqual(mounted.state.interview.decisions, []);
+  click('Decide later');
+  await settle();
+  assert.deepEqual(mounted.state.interview.open_questions.map((o) => o.status), ['deferred']);
+  assert.match(textOf(host), /Open questions/);
+  // The chat goes on: the panel never touches a turn, and the next prompt is offered again.
+  assert.ok(findAll(host, (n) => n.tag === 'button' && textOf(n) === 'What outcome should this feature achieve, and for whom?').length);
+  click('Design');
+  await settle();
+  assert.equal(mounted.state.interview.mode, 'design');
+  assert.equal(mounted.state.interview.open_questions.length, 1, 'switching the view keeps the open question');
+  mounted.leave();
+});

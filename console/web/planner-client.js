@@ -31,6 +31,12 @@ export const REFUSAL_TEXT = Object.freeze({
   model_unavailable: 'That model is not offered for planning on this host. Pick another one.',
   too_large: 'That message is too long to send.',
   no_turn: 'That answer has already finished.',
+  question_open: 'Answer the open question or choose Decide later before the next one.',
+  no_answer: 'Pick a suggestion or write your own answer; nothing is answered by default.',
+  contradiction: 'This answer contradicts an earlier decision. Revise that one, or confirm that this one replaces it.',
+  advice_only: 'A suggestion is advice only; only you can answer.',
+  already_answered: 'This question has an answer already; revise it instead.',
+  bad_language: 'A language is a tag such as en, de or pt-BR.',
 });
 
 /**
@@ -127,6 +133,9 @@ export function plannerClient(fetchFn) {
     chat: () => get('/chat'),
     turn,
     cancel: (id, request) => post(`${draft(id)}/turn/cancel`, { request }),
+    /** The guided interview (TASK-NCW-011): read it, or one owner action (mode, language, ask, answer, skip, revise). */
+    interview: (id) => get(`${draft(id)}/interview`),
+    interviewAction: (id, action, fields) => post(`${draft(id)}/interview/${encodeURIComponent(action)}`, fields),
   };
 }
 

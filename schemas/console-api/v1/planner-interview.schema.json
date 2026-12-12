@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Console planning interview",
+  "description": "The guided interview of a private draft (console-product-workspace TASK-NCW-011): GET /api/v1/planner/drafts/<id>/interview and every POST .../interview/<action> answer `{interview}`; a refusal is the planner contract's `error`. A suggestion is advice: nothing is answered by default and a change that says it comes from a skill or the planner is refused with `advice_only`.",
+  "$defs": {
+    "suggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "tradeoffs"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+        "label": { "type": "string", "maxLength": 200 },
+        "tradeoffs": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "choice", "text", "reason", "at"],
+      "properties": {
+        "kind": { "enum": ["choice", "custom"] },
+        "choice": { "type": ["string", "null"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "reason": { "type": ["string", "null"], "maxLength": 2000 },
+        "at": { "type": "string" }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "text", "suggestions", "status", "answer", "history", "asked_at"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "topic": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "text": { "type": "string", "maxLength": 2000 },
+        "suggestions": { "type": "array", "items": { "$ref": "#/$defs/suggestion" } },
+        "status": { "enum": ["open", "deferred", "answered", "superseded"] },
+        "answer": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/answer" }] },
+        "history": { "type": "array", "items": { "$ref": "#/$defs/answer" } },
+        "asked_at": { "type": "string" }
+      }
+    },
+    "interview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draft", "version", "mode", "language", "questions", "current", "decisions", "open_questions"],
+      "properties": {
+        "draft": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "version": { "type": "integer" },
+        "mode": { "enum": ["explore", "design", "prepare"] },
+        "language": { "type": "string", "maxLength": 35 },
+        "questions": { "type": "array", "items": { "$ref": "#/$defs/question" } },
+        "current": { "type": ["string", "null"] },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "topic", "text", "answer", "reason"],
+            "properties": {
+              "question": { "type": "string" },
+              "topic": { "type": "string" },
+              "text": { "type": "string" },
+              "answer": { "type": "string" },
+              "reason": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "open_questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "topic", "text", "status"],
+            "properties": {
+              "question": { "type": "string" },
+              "topic": { "type": "string" },
+              "text": { "type": "string" },
+              "status": { "enum": ["open", "deferred"] }
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "draft": "0123456789abcdef0123456789abcdef",
+          "version": 2,
+          "mode": "design",
+          "language": "de",
+          "questions": [
+            {
+              "id": "fedcba9876543210fedcba9876543210",
+              "topic": "storage",
+              "text": "Wo sollen Entwürfe liegen?",
+              "suggestions": [
+                { "id": "host", "label": "Auf dem Host", "tradeoffs": "Privat, aber nur ein Rechner" }
+              ],
+              "status": "deferred",
+              "answer": null,
+              "history": [],
+              "asked_at": "2026-12-12T12:00:00.000Z"
+            }
+          ],
+          "current": null,
+          "decisions": [],
+          "open_questions": [
+            { "question": "fedcba9876543210fedcba9876543210", "topic": "storage", "text": "Wo sollen Entwürfe liegen?", "status": "deferred" }
+          ]
+        }
+      ]
+    }
+  }
+}

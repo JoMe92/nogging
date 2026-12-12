@@ -17,3 +17,7 @@
 .planner-turn-who { display: block; font-weight: 600; }
 .planner-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .planner-composer { display: grid; gap: var(--space-2); }
+.planner-interview-body, .planner-interview-question, .planner-interview-custom, .planner-interview-prompts { display: grid; gap: var(--space-2); }
+.planner-interview-modes { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.planner-interview-suggestions, .planner-interview-list { display: grid; gap: var(--space-2); padding: 0; margin: 0; list-style: none; }
+.planner-interview-suggestions li, .planner-interview-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
