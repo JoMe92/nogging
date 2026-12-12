@@ -123,21 +123,22 @@ files, as for the dashboard; see Security.
 
 ## Navigation
 
-The shell has six parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Features**
+The shell has seven parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Planner**
+(`#/planner`, `#/planner/<id>`; see Planner), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
 `#/cockpit/delivery`, `discoveries`, `usage` and `release`) and **Settings** (`#/settings/…`). Every
 address that worked before still works. A detail page keeps its parent selected: a ticket keeps
 Features current, a session keeps Agents current. The parent is `aria-current="page"` on its own
 landing address and `aria-current="true"` anywhere deeper. The login page, the hidden reference page
-(`#/design`) and an unknown address select no section. Planner and Inbox join the list with the pages
-that build them.
+(`#/design`) and an unknown address select no section. Inbox joins the list with the page that
+builds it.
 
 | Width | Navigation |
 | --- | --- |
 | 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
 | 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
-| Below 768 px | A bottom bar of Home, Work and More over one pane. Work covers Features, Queue and Roadmap and Agents; More opens the drawer with every section. |
+| Below 768 px | A bottom bar of Home, Planner, Work and More over one pane. Work covers Features, Queue and Roadmap and Agents; More opens the drawer with every section. |
 
 The bottom bar respects the phone's safe area and steps aside while a text field has the focus, so the
 keyboard never covers a control (the page asks for `viewport-fit=cover` and
@@ -1330,6 +1331,92 @@ nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors
 `Content-Disposition: inline` and `Cache-Control: no-store`. At most two screenshot reads run at once; further ones are told to try again. What this guards and what it
 does not is in [Security model](security-model.md#ticket-results-and-evidence).
 
+## Planner
+
+The Planner keeps private planning drafts: chats that are not yet a ticket. A draft creates no
+ticket, no Bead and no planning lock; it is a title, its times, a version and whether it is
+archived (the conversation itself arrives with the planner chat). Drafts belong to an **owner**, not
+to a login: a Console login says only that someone opened a login link, so it shows no draft of
+anyone.
+
+- **Enrol.** On `#/planner`, a device that is not enrolled offers **Enrol this device**. That makes a
+  new owner with an empty history and this device as its first device. It never adopts an existing
+  owner or history, so the first browser to log in cannot claim anybody's chats.
+- **Pair.** An enrolled device offers **Pair another device**: a code such as `7K2QD-M9XRB`, valid
+  once for five minutes. The other device, logged in, types it under **Pair with an enrolled
+  device** and from then on sees the same drafts. A newer code replaces the owner's earlier ones; a
+  used, expired or replaced code is refused, and five wrong codes in a minute from one address (20
+  from all) pause pairing for that minute.
+- **Revoke.** **Your devices** lists the owner's devices; **Revoke** ends one device's access at once
+  (its Console login stays). Revoking the device in hand also forgets its key.
+- **Drafts.** **New chat** starts a draft and opens it at `#/planner/<id>`, where it is renamed or
+  archived. The list searches titles, shows the newest change first and switches to archived drafts
+  (`#/planner?archived=1`), where **Restore** brings one back. Every change names the version it was
+  made on: when another device changed the draft first, the page says so and shows the newer one.
+
+Limits: 16 owners with an active device per project (an owner whose last device was revoked holds
+no slot), 8 active devices per owner, 500 drafts per owner, titles of at most 120 characters. One
+login enrols at most three owners an hour and may fail five pairing codes a minute; one owner makes
+at most ten pairing codes in ten minutes.
+
+### How it is kept
+
+Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
+`SameSite=Strict`, `Path=/api/v1/planner`, 400 days. The key is never shown or logged. It has no
+`Secure` attribute because the Console serves plain HTTP, where a browser would drop such a cookie.
+The key is bound to the project, not to the port: after the Console moves to another port, the
+cookie of the old port still works and is handed back under the new name. A browser that sends the
+keys of two different owners (another page on the same host can set a cookie for this one) is
+refused with `owner_ambiguous` rather than given either owner. The host keeps
+only its lookup name, the SHA-256 of the project id and the key, so a key opens nothing in another
+repository. The state is under `.nogging/state/console/planner/` of the canonical checkout:
+directories `0700`, files `0600`, written atomically and never through a link; a file that is a link,
+readable by others or of another user is refused, never repaired.
+
+| Path | Holds |
+| --- | --- |
+| `project.json` | the project id the state belongs to; state copied under another root is refused (`project_mismatch`) |
+| `owners/<owner>/owner.json` | the owner's devices: id, label, times, revocation |
+| `owners/<owner>/drafts/<id>.json` | one draft |
+| `devices/<lookup>.json` | which owner and device a key stands for |
+| `pairing/<lookup>.json` | an open pairing code: its owner, the device that made it, its expiry |
+| `audit.jsonl` | one line per enrolment, pairing code, pairing, refused code and revocation: the time, the act and short owner and device ids, never a key, a code, a label or a title |
+
+The project id is taken from the canonical root `nogg api version` names. Moving or renaming the
+checkout therefore changes the id: the planner answers `project_mismatch`, every owner key stops
+working and the drafts stay on disk untouched. Moving the checkout back restores access.
+
+Every file carries the state version `v`. A Console that finds a newer version shows
+*The planner state was written by a newer Console* and reads nothing (`state_too_new`), so a
+downgrade never misreads newer data.
+
+### Routes
+
+Every route needs the login. Every `POST` also needs an `Origin` of the Console, a JSON body and the
+session's `X-Nogg-Csrf` token; every route below `owner/devices` and `drafts` also needs the owner
+cookie, and takes the owner only from it. The shapes are in
+`schemas/console-api/v1/planner.schema.json`, with an example in each definition.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/planner/owner` | `{"enrolled": false}` or `{"enrolled": true, "device": "<id>"}` |
+| `POST /api/v1/planner/owner/enrol` `{"label"}` | `201`, sets the owner cookie; `409 already_enrolled` |
+| `POST /api/v1/planner/owner/pair-code` | `201 {"code", "expires_at", "ttl_s"}` |
+| `POST /api/v1/planner/owner/pair` `{"code", "label"}` | `201`, sets the owner cookie; `401 bad_code`, `429 too_many_attempts` |
+| `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
+| `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
+| `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
+| `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |
+| `GET /api/v1/planner/drafts/<id>` | `{"draft"}`; `404 unknown_draft` for another owner's draft |
+| `POST /api/v1/planner/drafts/<id>/rename` `{"title", "version"}` | `{"draft"}`; `409 stale_version` with the current `draft` |
+| `POST /api/v1/planner/drafts/<id>/archive` `{"archived", "version"}` | `{"draft"}`; `409 stale_version` |
+
+Without an owner cookie the owner and draft routes answer `403 owner_required`, with keys of two
+owners `409 owner_ambiguous`; a planner state that
+cannot be read safely answers `503` with `project_mismatch`, `state_too_new`, `state_unsafe` or
+`state_corrupt`. The code is `server/planner/` (`store.js`, `owner.js`, `drafts.js`),
+`server/routes/planner.js`, `web/planner-client.js` and `web/views/planner.js`.
+
 ## Security
 
 The Console is built for the day it can start agents, so its rules apply from the first
@@ -1339,6 +1426,10 @@ version, on loopback too.
   first: a signed cookie from a one-time login link (see Login). Without a valid cookie
   the answer is `401` and holds no session data. A process running as the operator's
   user can still read the secret or write a code file: Nogging uses no second user.
+- **A login is not an owner.** Private planning drafts also need an owner key, which a device gets
+  only by an explicit enrolment or a single-use pairing code from an enrolled device (Planner).
+  Rotating the login secret ends logins, not owner keys; revoking a device ends its owner key, not
+  its login.
 - **Two callers may open it.** A network bind, a login link, a rotation and the service are
   acts of the operator or the Orchestration Agent (Product Owner decision of 2026-12-10),
   decided in `nogg` from the session record proven by process ancestry, never from an
@@ -1366,7 +1457,8 @@ version, on loopback too.
   `Origin` header, when present, must name the Console itself. Only `GET` and `HEAD` are
   accepted, plus `POST` on `/api/v1/login` with a JSON body and a matching `Origin`, plus
   `POST` on a named action `/api/v1/actions/<name>` with a JSON body, a matching `Origin`, a
-  logged-in session and the CSRF token (Actions); any other method or path is `405`. Request size, header count, concurrent connections and request
+  logged-in session and the CSRF token (Actions), plus `POST` on a planner route under
+  `/api/v1/planner/` with the same checks (Planner); any other method or path is `405`. Request size, header count, concurrent connections and request
   time are bounded.
 - **Responses carry a strict policy.** Every answer carries
   `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';

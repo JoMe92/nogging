@@ -1,0 +1,598 @@
+// TASK-NCW-007: owners, paired devices and private drafts. Small: ownership, the state version,
+// malformed ids and redaction, against the stores directly. Medium: the routes on a real server
+// on 127.0.0.1 port 0, with a fixed login and the real CSRF check; nothing sleeps.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PlannerUnavailable, STATE_VERSION, openPlannerState, projectIdOf } from '../server/planner/store.js';
+import { DraftRefused, TITLE_MAX, cleanTitle, createDrafts } from '../server/planner/drafts.js';
+import {
+  MAX_ACTIVE_DEVICES, MAX_OWNERS, OwnerRefused, PAIR_TTL_MS, cleanLabel, createOwners, normalizeCode,
+} from '../server/planner/owner.js';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import { checkMethod } from '../server/policy.js';
+import plannerRoute, { ownerCookieHeader, plannerRoute as routeOf } from '../server/routes/planner.js';
+
+const NOW = Date.parse('2026-12-12T12:00:00Z');
+const OWNER = 'a'.repeat(32);
+const OTHER = 'b'.repeat(32);
+const cleanups = [];
+after(() => {
+  for (const fn of cleanups.splice(0)) fn();
+});
+
+function tempDir(prefix = 'nogg-planner-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function project() {
+  const root = tempDir('nogg-planner-root-');
+  const stateDir = join(root, '.nogging', 'state', 'console');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  return { root, stateDir };
+}
+
+function stores(where, now = () => NOW) {
+  const state = openPlannerState(where);
+  return { state, owners: createOwners(state, { now }), drafts: createDrafts(state, { now }) };
+}
+
+test('drafts are reachable only through their owner', () => {
+  const { drafts } = stores(project());
+  const mine = drafts.create(OWNER, { title: 'Search for plans' });
+  assert.deepEqual(drafts.list(OTHER).drafts, []);
+  assert.throws(() => drafts.get(OTHER, mine.id), (e) => e instanceof DraftRefused && e.code === 'unknown_draft');
+  assert.throws(() => drafts.rename(OTHER, mine.id, { title: 'x', version: 1 }), (e) => e.code === 'unknown_draft');
+  assert.equal(drafts.list(OWNER).drafts.length, 1);
+});
+
+test('drafts: new, rename with a version, search, archive and restore', () => {
+  let now = NOW;
+  const { drafts } = stores(project(), () => now);
+  const owner = OWNER;
+  const one = drafts.create(owner, {});
+  assert.equal(one.title, 'Untitled draft');
+  now += 1000;
+  const two = drafts.create(owner, { title: '  Queue\tpriorities\n ' });
+  assert.equal(two.title, 'Queue priorities');
+  now += 1000;
+  const renamed = drafts.rename(owner, one.id, { title: 'Pairing flow', version: 1 });
+  assert.equal(renamed.version, 2);
+  assert.throws(() => drafts.rename(owner, one.id, { title: 'Old tab', version: 1 }),
+    (e) => e.code === 'stale_version' && e.status === 409 && e.extra.draft.title === 'Pairing flow');
+  assert.deepEqual(drafts.list(owner).drafts.map((d) => d.id), [one.id, two.id], 'newest change first');
+  assert.deepEqual(drafts.list(owner, { q: 'PAIR' }).drafts.map((d) => d.id), [one.id]);
+  const archived = drafts.setArchived(owner, two.id, { archived: true, version: 1 });
+  assert.equal(archived.archived, true);
+  assert.deepEqual(drafts.list(owner).drafts.map((d) => d.id), [one.id]);
+  assert.deepEqual(drafts.list(owner, { archived: true }).drafts.map((d) => d.id), [two.id]);
+  assert.equal(drafts.setArchived(owner, two.id, { archived: false, version: 2 }).archived, false);
+  assert.throws(() => drafts.setArchived(owner, two.id, { archived: 'yes', version: 3 }), (e) => e.code === 'bad_request');
+  for (const title of ['', '   ', 7, null]) {
+    assert.throws(() => drafts.rename(owner, one.id, { title, version: 2 }), (e) => e.code === 'bad_title', String(title));
+  }
+  assert.equal(cleanTitle('x'.repeat(500)).length, TITLE_MAX);
+});
+
+test('malformed draft ids never reach the file system', () => {
+  const { drafts } = stores(project());
+  for (const id of ['../owner', '..', 'ABCDEF0123456789ABCDEF0123456789', 'a'.repeat(31), `${'a'.repeat(32)}/x`, '', null, 7]) {
+    assert.throws(() => drafts.get(OWNER, id), (e) => e.code === 'bad_draft', String(id));
+  }
+});
+
+test('the state carries its version: a newer one fails closed, an unsafe one is refused', () => {
+  const { state, drafts } = stores(project());
+  const draft = drafts.create(OWNER, { title: 'One' });
+  const path = state.path('owners', OWNER, 'drafts', `${draft.id}.json`);
+  const doc = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(doc.v, STATE_VERSION);
+  writeFileSync(path, JSON.stringify({ ...doc, v: STATE_VERSION + 1 }));
+  assert.throws(() => drafts.get(OWNER, draft.id), (e) => e instanceof PlannerUnavailable && e.code === 'state_too_new');
+  assert.throws(() => drafts.list(OWNER), (e) => e.code === 'state_too_new', 'a list never hides newer data');
+  writeFileSync(path, JSON.stringify(doc));
+  chmodSync(path, 0o644);
+  assert.throws(() => drafts.get(OWNER, draft.id), (e) => e.code === 'state_unsafe');
+  rmSync(path);
+  symlinkSync('/etc/passwd', path);
+  assert.throws(() => drafts.get(OWNER, draft.id), (e) => e.code === 'state_unsafe', 'a link is never followed');
+  assert.equal(statSync(state.dir).mode & 0o777, 0o700);
+});
+
+test('state of another project is refused', () => {
+  const one = project();
+  const two = project();
+  stores(one);
+  assert.throws(() => openPlannerState({ stateDir: one.stateDir, root: two.root }),
+    (e) => e instanceof PlannerUnavailable && e.code === 'project_mismatch');
+  assert.notEqual(projectIdOf(one.root), projectIdOf(two.root));
+  assert.throws(() => openPlannerState({ stateDir: one.stateDir, root: '' }), (e) => e.code === 'planner_unavailable');
+});
+
+test('an enrolled owner sees only its own drafts; a second owner starts empty', () => {
+  const where = project();
+  const { owners, drafts } = stores(where);
+  const a = owners.enrol('Laptop');
+  const b = owners.enrol('Phone');
+  assert.notEqual(a.owner, b.owner);
+  assert.deepEqual(owners.identify(a.key), { owner: a.owner, device: a.device });
+  const mine = drafts.create(a.owner, { title: 'Mine' });
+  assert.deepEqual(drafts.list(b.owner).drafts, [], 'enrolling never adopts another history');
+  assert.throws(() => drafts.get(b.owner, mine.id), (e) => e.code === 'unknown_draft');
+});
+
+test('malformed keys, codes and device ids never reach the file system', () => {
+  const { owners } = stores(project());
+  const { owner } = owners.enrol();
+  for (const key of ['', 'x', '../../secret', 'a'.repeat(44), null, {}, `${'a'.repeat(42)}/`]) {
+    assert.equal(owners.identify(key), null, String(key));
+  }
+  for (const code of ['', 'ABCDE', 'ABCDE-FGHIL', '0123456789A', 'abcde fghjk!', null, 'x'.repeat(64)]) {
+    assert.equal(normalizeCode(code), null, String(code));
+  }
+  assert.equal(normalizeCode('abcde-fghjk'), 'ABCDEFGHJK');
+  for (const id of ['../x', 'A'.repeat(32)]) {
+    assert.throws(() => owners.revoke({ owner, device: 'x' }, id), (e) => e.code === 'bad_device');
+  }
+});
+
+test('a device lookup that is a link is refused; a key of another project matches nothing', () => {
+  const { state, owners } = stores(project());
+  const a = owners.enrol();
+  assert.equal(stores(project()).owners.identify(a.key), null);
+  const [name] = readdirSync(state.path('devices'));
+  rmSync(state.path('devices', name));
+  symlinkSync('/etc/passwd', state.path('devices', name));
+  assert.throws(() => owners.identify(a.key), (e) => e.code === 'state_unsafe');
+});
+
+test('pairing: a single-use, short-lived code; revocation ends a key at once', () => {
+  let now = NOW;
+  const { state, owners } = stores(project(), () => now);
+  const first = owners.enrol('Laptop');
+  const { code } = owners.createPairCode(first);
+  const second = owners.redeemPairCode(code.toLowerCase(), 'Phone');
+  assert.equal(second.owner, first.owner);
+  assert.throws(() => owners.redeemPairCode(code, 'Again'), (e) => e instanceof OwnerRefused && e.code === 'bad_code', 'single use');
+  const late = owners.createPairCode(first).code;
+  now += PAIR_TTL_MS;
+  assert.throws(() => owners.redeemPairCode(late), (e) => e.code === 'bad_code', 'expired');
+  assert.throws(() => owners.redeemPairCode(late), (e) => e.code === 'bad_code', 'an expired code is gone too');
+  const older = owners.createPairCode(first).code;
+  const newer = owners.createPairCode(first).code;
+  assert.throws(() => owners.redeemPairCode(older), (e) => e.code === 'bad_code', 'a new code supersedes the earlier one');
+  owners.redeemPairCode(newer, 'Tablet');
+  assert.equal(owners.devices(first).filter((d) => !d.revoked_at).length, 3);
+  owners.revoke(first, second.device);
+  assert.equal(owners.identify(second.key), null);
+  assert.ok(owners.identify(first.key));
+  // A code made by a device that is revoked before it is used does not pair.
+  const orphan = owners.createPairCode(owners.identify(first.key)).code;
+  owners.revoke(first, first.device);
+  assert.throws(() => owners.redeemPairCode(orphan), (e) => e.code === 'bad_code');
+  assert.equal(readdirSync(state.path('pairing')).length, 0);
+});
+
+test('limits: active devices per owner and label text', () => {
+  const { owners } = stores(project());
+  const first = owners.enrol();
+  for (let i = 1; i < MAX_ACTIVE_DEVICES; i += 1) owners.redeemPairCode(owners.createPairCode(first).code);
+  assert.throws(() => owners.createPairCode(first), (e) => e.code === 'device_limit');
+  assert.equal(cleanLabel('\u0000Phone\u2028 of mine '), 'Phone of mine');
+  assert.equal(cleanLabel(''), 'Device');
+  assert.equal(cleanLabel('x'.repeat(200)).length, 60);
+});
+
+test('redaction: no key, code, label or title is in the audit or the device list', () => {
+  const { state, owners, drafts } = stores(project());
+  const first = owners.enrol('Secret laptop name');
+  const { code } = owners.createPairCode(first);
+  const second = owners.redeemPairCode(code, 'Phone');
+  drafts.create(first.owner, { title: 'private roadmap thoughts' });
+  owners.revoke(first, second.device);
+  assert.throws(() => owners.redeemPairCode('ZZZZZ-ZZZZZ'));
+  const audit = readFileSync(state.path('audit.jsonl'), 'utf8');
+  const acts = audit.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(acts.map((a) => a.act), ['enrol', 'pair-code', 'pair', 'revoke', 'pair-refused']);
+  for (const line of acts) assert.deepEqual(Object.keys(line).sort(), ['act', 'at', 'device', 'owner', 'target']);
+  for (const secret of [first.key, second.key, code, 'Secret laptop', 'private roadmap', first.owner]) {
+    assert.ok(!audit.includes(secret), `the audit holds ${secret.slice(0, 6)}…`);
+  }
+  const listed = JSON.stringify(owners.devices(first));
+  assert.ok(!listed.includes('lookup') && !listed.includes(first.key));
+  assert.equal(statSync(state.path('audit.jsonl')).mode & 0o777, 0o600);
+  // Nothing on disk holds a key or a code in plain form.
+  const all = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir, { withFileTypes: true })) {
+      const at = join(dir, name.name);
+      if (name.isDirectory()) walk(at); else all.push(name.name, readFileSync(at, 'utf8'));
+    }
+  };
+  walk(state.dir);
+  for (const secret of [first.key, second.key, code]) assert.ok(!all.join('\n').includes(secret));
+});
+
+test('policy: planner POSTs need an Origin and JSON; the cookie is HttpOnly, Strict and path-scoped', () => {
+  const json = { origin: 'http://127.0.0.1:1', 'content-type': 'application/json' };
+  assert.deepEqual(checkMethod('POST', '/api/v1/planner/drafts', json), { ok: true });
+  assert.equal(checkMethod('POST', '/api/v1/planner/drafts', { 'content-type': 'application/json' }).status, 403);
+  assert.equal(checkMethod('POST', '/api/v1/planner/drafts', { origin: json.origin }).status, 415);
+  assert.equal(checkMethod('POST', '/api/v1/planner/Drafts', json).status, 405);
+  assert.equal(routeOf('/api/v1/planner/drafts/../owner'), null);
+  assert.equal(routeOf('/api/v1/planner/drafts/ABC'), null);
+  assert.equal(routeOf('/api/v1/planner/owner/devices/x/revoke'), null);
+  assert.deepEqual(routeOf(`/api/v1/planner/drafts/${'a'.repeat(32)}/rename`), { kind: 'rename', id: 'a'.repeat(32) });
+  const header = ownerCookieHeader(7480, 'k'.repeat(43));
+  assert.match(header, /^nogg-owner-7480=k{43}; Max-Age=\d+; Path=\/api\/v1\/planner; HttpOnly; SameSite=Strict$/);
+  assert.match(ownerCookieHeader(7480, null), /^nogg-owner-7480=; Max-Age=0;/);
+});
+
+test('an owner cannot revoke another owner\'s device; the owner limit counts active owners only', () => {
+  const { owners } = stores(project());
+  const a = owners.enrol();
+  const b = owners.enrol();
+  assert.throws(() => owners.revoke(a, b.device), (e) => e.code === 'unknown_device' && e.status === 404);
+  assert.ok(owners.identify(b.key));
+  for (let i = 2; i < MAX_OWNERS; i += 1) owners.enrol();
+  assert.throws(() => owners.enrol(), (e) => e.code === 'owner_limit');
+  // An owner whose last device is revoked holds no slot.
+  owners.revoke(b, b.device);
+  assert.ok(owners.enrol());
+});
+
+test('a linked directory on the way to a draft is refused, not followed', () => {
+  const { state, drafts } = stores(project());
+  drafts.create(OWNER, { title: 'Real' });
+  const elsewhere = tempDir('nogg-planner-elsewhere-');
+  const draftsDir = state.path('owners', OWNER, 'drafts');
+  rmSync(draftsDir, { recursive: true });
+  symlinkSync(elsewhere, draftsDir);
+  assert.throws(() => drafts.list(OWNER), (e) => e.code === 'state_unsafe');
+  assert.throws(() => drafts.get(OWNER, 'c'.repeat(32)), (e) => e.code === 'state_unsafe');
+  rmSync(draftsDir);
+  rmSync(state.path('owners', OWNER), { recursive: true });
+  symlinkSync(elsewhere, state.path('owners', OWNER));
+  assert.throws(() => drafts.get(OWNER, 'c'.repeat(32)), (e) => e.code === 'state_unsafe');
+});
+
+test('a create with a request id is made once; a repeat returns the same draft', () => {
+  const { drafts } = stores(project());
+  const id = '0f0e0d0c-0b0a-4908-8706-050403020100';
+  const first = drafts.create(OWNER, { title: 'Once', requestId: id });
+  assert.deepEqual(drafts.byRequest(OWNER, id), first);
+  assert.deepEqual(drafts.create(OWNER, { title: 'Once', requestId: id }), first);
+  assert.equal(drafts.list(OWNER).total, 1);
+  assert.throws(() => drafts.create(OWNER, { title: 'Other', requestId: id }), (e) => e.code === 'request_mismatch');
+  assert.equal(drafts.byRequest(OTHER, id), null, 'a request id is per owner');
+  for (const bad of ['../x', 'ABC', 7]) assert.throws(() => drafts.create(OWNER, { requestId: bad }), (e) => e.code === 'bad_request');
+});
+
+// --- medium: the routes on a real server -------------------------------------------------------
+
+const SECRET = Buffer.alloc(32, 9);
+
+async function startServer(where, { now = () => NOW } = {}) {
+  // The login is fixed per request: the `x-test-session` header picks the session id, so each
+  // simulated device has its own login and CSRF token; no header means no login.
+  const sessionCheck = {
+    check: (req) => (req.headers['x-test-session']
+      ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+      : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
+  };
+  const server = createConsoleServer({
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute],
+    deps: { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, now },
+  });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  return { server, port };
+}
+
+function device(port, session) {
+  let cookie = null;
+  const origin = `http://127.0.0.1:${port}`;
+  const call = async (method, path, body) => {
+    const headers = { 'x-test-session': session };
+    if (cookie) headers.cookie = cookie;
+    if (method === 'POST') {
+      Object.assign(headers, { origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, session) });
+    }
+    const answer = await fetch(`${origin}${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    const set = answer.headers.get('set-cookie');
+    if (set) {
+      const [pair] = set.split(';');
+      cookie = pair.endsWith('=') ? null : pair;
+    }
+    return { status: answer.status, body: await answer.json() };
+  };
+  return {
+    get: (path) => call('GET', path),
+    post: (path, body) => call('POST', path, body),
+    get cookie() { return cookie; },
+    set cookie(value) { cookie = value; },
+  };
+}
+
+test('routes: a second device without a pairing grant cannot enumerate chats; a paired one resumes the draft', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  const phone = device(port, 'session-phone');
+  assert.deepEqual((await laptop.get('/api/v1/planner/owner')).body, { enrolled: false });
+  assert.equal((await laptop.get('/api/v1/planner/drafts')).status, 403, 'a login alone reads no draft');
+  const enrolled = await laptop.post('/api/v1/planner/owner/enrol', { label: 'Laptop' });
+  assert.equal(enrolled.status, 201);
+  assert.ok(laptop.cookie);
+  assert.equal((await laptop.post('/api/v1/planner/owner/enrol', {})).body.error.code, 'already_enrolled');
+  const created = await laptop.post('/api/v1/planner/drafts', { title: 'Phone planning' });
+  assert.equal(created.status, 201);
+  const { id } = created.body.draft;
+
+  // Signed in, not paired: nothing to enumerate, no draft by id.
+  const listed = await phone.get('/api/v1/planner/drafts');
+  assert.equal(listed.status, 403);
+  assert.equal(listed.body.error.code, 'owner_required');
+  assert.equal((await phone.get(`/api/v1/planner/drafts/${id}`)).status, 403);
+  // Another owner of its own sees an empty history.
+  const stranger = device(port, 'session-stranger');
+  await stranger.post('/api/v1/planner/owner/enrol', {});
+  assert.deepEqual((await stranger.get('/api/v1/planner/drafts')).body.drafts, []);
+  assert.equal((await stranger.get(`/api/v1/planner/drafts/${id}`)).status, 404);
+
+  const pairing = await laptop.post('/api/v1/planner/owner/pair-code', {});
+  assert.equal(pairing.status, 201);
+  assert.match(pairing.body.code, /^[0-9A-Z]{5}-[0-9A-Z]{5}$/);
+  const paired = await phone.post('/api/v1/planner/owner/pair', { code: pairing.body.code, label: 'Phone' });
+  assert.equal(paired.status, 201);
+  const resumed = await phone.get(`/api/v1/planner/drafts/${id}`);
+  assert.equal(resumed.body.draft.title, 'Phone planning');
+  const renamed = await phone.post(`/api/v1/planner/drafts/${id}/rename`, { title: 'Planned on the phone', version: 1 });
+  assert.equal(renamed.body.draft.version, 2);
+  const stale = await laptop.post(`/api/v1/planner/drafts/${id}/rename`, { title: 'Old tab', version: 1 });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.draft.title, 'Planned on the phone');
+  assert.equal((await laptop.get('/api/v1/planner/drafts?q=phone')).body.drafts.length, 1);
+  assert.equal((await laptop.post(`/api/v1/planner/drafts/${id}/archive`, { archived: true, version: 2 })).status, 200);
+  assert.equal((await laptop.get('/api/v1/planner/drafts')).body.drafts.length, 0);
+  assert.equal((await laptop.get('/api/v1/planner/drafts?archived=1')).body.drafts.length, 1);
+  assert.equal((await laptop.get('/api/v1/planner/drafts?archived=yes')).status, 400);
+});
+
+test('routes: CSRF, login and replay refusals; revoking a device ends its access', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const origin = `http://127.0.0.1:${port}`;
+  const noCsrf = await fetch(`${origin}/api/v1/planner/drafts`, {
+    method: 'POST', headers: { 'x-test-session': 'session-laptop', origin, 'content-type': 'application/json', cookie: laptop.cookie },
+    body: '{}',
+  });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await noCsrf.json()).error.code, 'csrf_required');
+  const noLogin = await fetch(`${origin}/api/v1/planner/drafts`, { headers: { cookie: laptop.cookie } });
+  assert.equal(noLogin.status, 401, 'an owner key without a login reads nothing');
+
+  const { body: { code } } = await laptop.post('/api/v1/planner/owner/pair-code', {});
+  const phone = device(port, 'session-phone');
+  assert.equal((await phone.post('/api/v1/planner/owner/pair', { code })).status, 201);
+  const thief = device(port, 'session-thief');
+  const replay = await thief.post('/api/v1/planner/owner/pair', { code });
+  assert.equal(replay.status, 401);
+  assert.equal(replay.body.error.code, 'bad_code');
+  assert.ok(!JSON.stringify(replay.body).includes(code.replace('-', '')), 'the refusal does not echo the code');
+
+  const devices = (await laptop.get('/api/v1/planner/owner/devices')).body.devices;
+  assert.equal(devices.length, 2);
+  const phoneId = devices.find((d) => !d.current).id;
+  const phoneCookie = phone.cookie;
+  assert.equal((await laptop.post(`/api/v1/planner/owner/devices/${phoneId}/revoke`, {})).status, 200);
+  phone.cookie = phoneCookie;
+  assert.equal((await phone.get('/api/v1/planner/drafts')).status, 403, 'a revoked key is refused');
+  // Revoking the calling device clears its cookie.
+  const self = (await laptop.get('/api/v1/planner/owner/devices')).body.devices.find((d) => d.current).id;
+  await laptop.post(`/api/v1/planner/owner/devices/${self}/revoke`, {});
+  assert.equal(laptop.cookie, null);
+});
+
+test('routes: too many failed pairing codes are refused for a while', async () => {
+  const where = project();
+  let now = NOW;
+  const { port } = await startServer(where, { now: () => now });
+  const guesser = device(port, 'session-guess');
+  for (let i = 0; i < 5; i += 1) assert.equal((await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' })).status, 401);
+  const limited = await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' });
+  assert.equal(limited.status, 429);
+  now += 61_000;
+  assert.equal((await guesser.post('/api/v1/planner/owner/pair', { code: 'ZZZZZ-ZZZZ0' })).status, 401);
+});
+
+test('routes: keys of two owners are refused; a key under another port\'s name is read and handed back', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const a = device(port, 'session-a');
+  const b = device(port, 'session-b');
+  await a.post('/api/v1/planner/owner/enrol', {});
+  await b.post('/api/v1/planner/owner/enrol', {});
+  const both = device(port, 'session-both');
+  both.cookie = `${a.cookie}; ${b.cookie.replace(`nogg-owner-${port}`, 'nogg-owner-1')}`;
+  const ambiguous = await both.get('/api/v1/planner/drafts');
+  assert.equal(ambiguous.status, 409);
+  assert.equal(ambiguous.body.error.code, 'owner_ambiguous');
+
+  const created = await a.post('/api/v1/planner/drafts', { title: 'Before the move' });
+  const moved = device(port, 'session-a');
+  moved.cookie = a.cookie.replace(`nogg-owner-${port}=`, 'nogg-owner-7480=');
+  const origin = `http://127.0.0.1:${port}`;
+  const answer = await fetch(`${origin}/api/v1/planner/drafts`, { headers: { 'x-test-session': 'session-a', cookie: moved.cookie } });
+  assert.equal(answer.status, 200, 'a key of the old port still opens the drafts');
+  assert.equal((await answer.json()).drafts[0].id, created.body.draft.id);
+  const set = answer.headers.getSetCookie();
+  assert.ok(set.some((line) => line.startsWith(`nogg-owner-${port}=${a.cookie.split('=')[1]};`)), 'handed back under this port');
+  assert.ok(set.some((line) => line.startsWith('nogg-owner-7480=; Max-Age=0;')), 'the old name is forgotten');
+});
+
+test('routes: a repeated create is answered once; enrolment is limited per login', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const requestId = '11111111-2222-4333-8444-555555555555';
+  const first = await laptop.post('/api/v1/planner/drafts', { title: 'Once', request_id: requestId });
+  const again = await laptop.post('/api/v1/planner/drafts', { title: 'Once', request_id: requestId });
+  assert.deepEqual([first.status, again.status], [201, 200]);
+  assert.equal(again.body.draft.id, first.body.draft.id);
+  // One login enrols at most three owners an hour, however its cookies are cleared in between.
+  const greedy = device(port, 'session-greedy');
+  for (let i = 0; i < 3; i += 1) {
+    greedy.cookie = null;
+    assert.equal((await greedy.post('/api/v1/planner/owner/enrol', {})).status, 201);
+  }
+  greedy.cookie = null;
+  const stopped = await greedy.post('/api/v1/planner/owner/enrol', {});
+  assert.equal(stopped.status, 429);
+  assert.equal(stopped.body.error.code, 'too_many_attempts');
+});
+
+// --- small: the browser client and the Planner page builders -------------------------------------
+
+test('the browser client sends a change with the CSRF token and a JSON body, and names a refusal', async () => {
+  const { plannerClient, REFUSAL_TEXT } = await import('../web/planner-client.js');
+  const calls = [];
+  const replies = [
+    { status: 200, body: { token: 't'.repeat(43) } },
+    { status: 409, body: { error: { code: 'stale_version', message: 'raw server text' }, draft: { id: 'x', version: 3 } } },
+    { status: 200, body: { drafts: [], total: 0, truncated: false } },
+  ];
+  const client = plannerClient(async (url, init = {}) => {
+    calls.push({ url, init });
+    const reply = replies.shift();
+    return { status: reply.status, json: async () => reply.body };
+  });
+  const renamed = await client.rename('a'.repeat(32), 'New title', 2);
+  assert.equal(calls[0].url, '/api/v1/csrf');
+  assert.equal(calls[1].url, `/api/v1/planner/drafts/${'a'.repeat(32)}/rename`);
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(calls[1].init.headers['X-Nogg-Csrf'], 't'.repeat(43));
+  assert.equal(calls[1].init.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls[1].init.body), { title: 'New title', version: 2 });
+  assert.equal(renamed.ok, false);
+  assert.equal(renamed.text, REFUSAL_TEXT.stale_version, 'the owner sees a sentence, not the raw message');
+  assert.equal(renamed.body.draft.version, 3);
+  await client.list({ q: 'phone plan', archived: true });
+  assert.equal(calls[2].url, '/api/v1/planner/drafts?q=phone+plan&archived=1');
+  const down = await plannerClient(async () => { throw new Error('offline'); }).owner();
+  assert.equal(down.code, 'unreachable');
+});
+
+test('the Planner page: a device that is not enrolled sees how to enrol or pair, never a list', async () => {
+  const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { enrolNodes, listNodes, draftNodes } = await import('../web/views/planner.js');
+  const seen = [];
+  const page = { tag: 'div', children: enrolNodes({ onEnrol: () => seen.push('enrol'), onPair: (code) => seen.push(code) }).filter(Boolean) };
+  const text = page.children.map(textOf).join(' ');
+  assert.match(text, /Logging in shows no chat of anyone/);
+  const buttons = findAll(page, (n) => n.tag === 'button').map(textOf);
+  assert.deepEqual(buttons, ['Enrol this device', 'Pair this device']);
+  find(page, (n) => n.tag === 'button' && textOf(n) === 'Enrol this device').listeners.click[0]();
+  const form = find(page, (n) => n.tag === 'form');
+  find(form, (n) => n.tag === 'input').value = 'abcde-fghjk';
+  form.listeners.submit[0]({ preventDefault() {} });
+  assert.deepEqual(seen, ['enrol', 'abcde-fghjk']);
+  assert.equal(findAll(page, (n) => n.tag === 'a' && String(n.getAttribute('href')).startsWith('#/planner/')).length, 0);
+
+  const on = { search() {}, create() {}, archive() {}, pairCode() {}, revoke() {} };
+  const draft = { id: 'c'.repeat(32), title: 'Phone planning', version: 2, archived: false,
+    created_at: '2026-12-12T11:00:00Z', updated_at: '2026-12-12T11:30:00Z' };
+  const devices = [
+    { id: 'd'.repeat(32), label: 'Laptop', current: true, created_at: '2026-12-12T10:00:00Z', revoked_at: null },
+    { id: 'e'.repeat(32), label: 'Old phone', current: false, created_at: '2026-12-12T10:00:00Z', revoked_at: '2026-12-12T10:30:00Z' },
+  ];
+  const listPage = { tag: 'div', children: listNodes({ list: { drafts: [draft], total: 1 }, devices,
+    pairing: { code: 'ABCDE-FGHJK', expires_at: '2026-12-12T12:05:00Z' }, nowMs: NOW }, on).filter(Boolean) };
+  const link = find(listPage, (n) => n.tag === 'a' && n.getAttribute('href') === `#/planner/${draft.id}`);
+  assert.equal(textOf(link), 'Phone planning');
+  const listText = listPage.children.map(textOf).join(' ');
+  assert.match(listText, /create no ticket and take no planning lock/);
+  assert.match(listText, /ABCDE-FGHJK/);
+  assert.match(listText, /Laptop \(this device\)/);
+  assert.doesNotMatch(listText, /Old phone/, 'a revoked device is not offered again');
+  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf),
+    ['New chat', 'Search', 'Archive', 'Pair another device', 'Revoke this device']);
+  const empty = { tag: 'div', children: listNodes({ list: { drafts: [] }, archived: true, nowMs: NOW }, on).filter(Boolean) };
+  assert.match(empty.children.map(textOf).join(' '), /No archived drafts/);
+
+  const detail = { tag: 'div', children: draftNodes({ draft: { ...draft, archived: true }, problem: 'changed elsewhere', nowMs: NOW }, on).filter(Boolean) };
+  assert.deepEqual(findAll(detail, (n) => n.tag === 'button').map(textOf), ['Rename', 'Restore']);
+  assert.match(detail.children.map(textOf).join(' '), /changed elsewhere/);
+});
+
+test('the router knows the Planner, its archived filter and a draft, and nothing malformed', async () => {
+  const { parseRoute, sectionOf } = await import('../web/router.js');
+  assert.deepEqual(parseRoute('#/planner'), { view: 'planner', params: { archived: '0' } });
+  assert.deepEqual(parseRoute('#/planner?archived=1'), { view: 'planner', params: { archived: '1' } });
+  assert.deepEqual(parseRoute(`#/planner/${'f'.repeat(32)}`), { view: 'planner', params: { id: 'f'.repeat(32), archived: '0' } });
+  for (const hash of ['#/planner/../secret', '#/planner/ABC', `#/planner/${'f'.repeat(32)}/x`]) {
+    assert.equal(parseRoute(hash).view, 'not-found', hash);
+  }
+  assert.equal(sectionOf(parseRoute(`#/planner/${'f'.repeat(32)}`)), 'planner');
+});
+
+// --- the contract: schemas/console-api/v1/planner.schema.json ---------------------------------
+
+/** The subset of JSON Schema the planner contract uses, enough to hold the routes to it. */
+function conforms(schema, value, defs, where = '$') {
+  if (schema.$ref) return conforms(defs[schema.$ref.replace('#/$defs/', '')], value, defs, where);
+  if (schema.oneOf) {
+    const fits = schema.oneOf.filter((option) => { try { conforms(option, value, defs, where); return true; } catch { return false; } });
+    assert.equal(fits.length, 1, `${where} fits ${fits.length} of the oneOf options`);
+    return true;
+  }
+  if (schema.enum) assert.ok(schema.enum.includes(value), `${where}: ${value} is not in the enum`);
+  const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
+  if (schema.type) assert.ok(schema.type === type || (schema.type === 'number' && type === 'integer'), `${where} is ${type}, not ${schema.type}`);
+  if (schema.pattern) assert.match(value, new RegExp(schema.pattern), where);
+  if (schema.format === 'date-time') assert.ok(Number.isFinite(Date.parse(value)), `${where} is a time`);
+  if (schema.maxLength) assert.ok([...value].length <= schema.maxLength, where);
+  if (type === 'object') {
+    for (const key of schema.required ?? []) assert.ok(key in value, `${where}.${key} is required`);
+    for (const [key, item] of Object.entries(value)) {
+      if (schema.properties?.[key]) conforms(schema.properties[key], item, defs, `${where}.${key}`);
+      else assert.notEqual(schema.additionalProperties, false, `${where}.${key} is not in the contract`);
+    }
+  }
+  if (type === 'array' && schema.items) value.forEach((item, i) => conforms(schema.items, item, defs, `${where}[${i}]`));
+  return true;
+}
+
+test('the planner contract: the examples and the real answers conform to the schema', async () => {
+  const schemaDir = new URL('../../schemas/console-api/v1/', import.meta.url);
+  const schema = JSON.parse(readFileSync(new URL('planner.schema.json', schemaDir), 'utf8'));
+  const answers = ['owner', 'devices', 'pair_code', 'revoked', 'draft_list', 'one_draft', 'error'];
+  for (const name of answers) {
+    const examples = schema.$defs[name].examples ?? [];
+    assert.ok(examples.length > 0, `${name} has an example`);
+    for (const value of examples) {
+      conforms(schema.$defs[name], value, schema.$defs, name);
+      conforms(schema, value, schema.$defs, `${name} (oneOf)`);
+    }
+  }
+  // What the stores give the routes is held to the same contract.
+  const { owners, drafts } = stores(project());
+  const first = owners.enrol('Laptop');
+  owners.redeemPairCode(owners.createPairCode(first).code, 'Phone');
+  const draft = drafts.create(first.owner, { title: 'Contract' });
+  conforms(schema.$defs.one_draft, { draft }, schema.$defs, 'draft');
+  conforms(schema.$defs.draft_list, drafts.list(first.owner), schema.$defs, 'list');
+  conforms(schema.$defs.devices, { devices: owners.devices(first) }, schema.$defs, 'devices');
+  const { displayCode } = await import('../server/planner/owner.js');
+  conforms(schema.$defs.pair_code.properties.code, displayCode(owners.createPairCode(first).code), schema.$defs, 'code');
+});
