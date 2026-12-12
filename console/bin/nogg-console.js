@@ -199,7 +199,7 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
   }
   let auth;
   try {
-    auth = createAuth({ stateDir, now });
+    auth = createAuth({ stateDir, now, logError: err });
   } catch (error) {
     err(`nogg console: cannot prepare the login secret in ${stateDir}: ${error.message}`);
     return 1;
