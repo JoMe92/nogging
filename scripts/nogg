@@ -5046,7 +5046,74 @@ def load_pi_spec(path):
                 f"string, got {value!r}")
     reject_reasoning_effort(spec, f"Pi launch spec {path}")
     reject_effort(spec, f"Pi launch spec {path}")
+    if "authority" in spec and spec["authority"] not in PI_AUTHORITIES:
+        raise RuntimeError(f"Pi launch spec {path}: authority {spec['authority']!r} must be one of "
+                           f"{', '.join(PI_AUTHORITIES)}; launch refused")
     return spec
+PI_AUTHORITIES = ("restricted", "trusted")
+def pi_launch_authority(profile_path, spec):
+    """The authority a Pi launch exports to its guard (pi-harness-parity Decision 2):
+    the spec's `authority` key, else `trusted` for the stock `trusted.pi.toml` and
+    `restricted` for any other spec, so an unmarked custom spec fails closed."""
+    if spec.get("authority"):
+        return spec["authority"]
+    return "trusted" if Path(profile_path).name == "trusted.pi.toml" else "restricted"
+# Nogging's own Pi extensions, loaded from a launch snapshot (Decision 13). The
+# guard is required; a missing lifecycle extension only warns in the wrapper.
+PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts")
+def pi_extension_snapshot(source_root, target):
+    """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
+    new owner-only directory `target`, each file read-only (0400), and return the
+    SHA-256 of each copied file. The directory stays owner-writable so cleanup
+    and `rm -r` can remove it; same-user files are never a boundary (Decision 13).
+    Refuses when the guard is missing or `target` exists."""
+    source = Path(source_root) / ".pi/extensions"
+    if not (source / "nogging-guard.ts").is_file():
+        raise RuntimeError(f"the Pi guard is missing: {source / 'nogging-guard.ts'}; run Nogging update "
+                           f"to restore the installed payload; launch refused")
+    target = Path(target)
+    target.mkdir(mode=0o700)
+    os.chmod(target, 0o700)    # mkdir's mode is masked by the umask
+    hashes = {}
+    for name in PI_OWN_EXTENSIONS:
+        if not (source / name).is_file():
+            continue
+        data = (source / name).read_bytes()
+        fd = os.open(target / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(target / name, 0o400)
+        hashes[name] = hashlib.sha256(data).hexdigest()
+    return hashes
+def remove_pi_extension_snapshot(rec):
+    """Delete a retired record's launch snapshot directory."""
+    snapshot = (rec.get("pi_extension_snapshot") or {}).get("path")
+    if snapshot and Path(snapshot).is_dir() and not Path(snapshot).is_symlink():
+        shutil.rmtree(snapshot)
+def parse_herdr_pi_integration(text):
+    """The path herdr reports for its installed Pi integration, else None. The
+    status line reads `pi: current (v9) (/path/herdr-agent-state.ts)`."""
+    for line in (text or "").splitlines():
+        found = re.fullmatch(r"pi:\s+(.+?)\s+\((/[^()]+)\)\s*", line.strip())
+        if found and not found.group(1).startswith("not installed"):
+            return found.group(2)
+    return None
+def pi_herdr_integration(binary="herdr"):
+    """herdr's Pi integration, only when `herdr integration status` reports it
+    installed and the file exists. Read-only; any failure reports None."""
+    try:
+        result = subprocess.run([binary, "integration", "status"], capture_output=True,
+                                text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    path = parse_herdr_pi_integration(result.stdout) if result.returncode == 0 else None
+    return path if path and Path(path).is_file() else None
+def pi_herdr_extension(backend_name, backend):
+    """herdr's Pi integration for a launch on `backend_name`: on herdr only, and
+    herdr is not even asked on any other backend (Decision 13)."""
+    if backend_name != "herdr":
+        return None
+    return pi_herdr_integration(getattr(backend, "binary", None) or "herdr")
 PI_EXTENSIONS_DIR = ".pi/nogging/extensions"
 def pi_extensions_errors(value, base):
     """Every defect of the `pi_extensions` config key, each naming the key, the
@@ -5218,6 +5285,10 @@ def validate_launch_contract(contract, argv, agent):
         raise RuntimeError("session-launch contract lacks Claude effort forwarding; run Nogging update")
     if "--pi-extension" in argv[1:] and "pi-extensions" not in contract["features"]:
         raise RuntimeError("session-launch contract lacks pi-extensions loading; run Nogging update")
+    # A wrapper predating Pi authority would drop the authority, the snapshot
+    # and the MCP and tool flags, and start Pi unrestricted; refuse it.
+    if agent == "pi" and "pi-authority" not in contract["features"]:
+        raise RuntimeError("session-launch contract lacks Pi authority enforcement; run Nogging update")
     options = contract.get("options")
     if not isinstance(options, dict):
         raise RuntimeError("session-launch contract has no option schema; run Nogging update")
@@ -5296,7 +5367,7 @@ def session_helper_diagnostics():
     for flag in ("--agent", "--settings", "--prompt", "--cwd", "--bead",
                  "--sandbox", "--approval", "--network", "--readonly-root",
                  "--provider", "--model", "--reasoning-effort", "--effort", "--mode", "--session-id", "--resume", "--remote-control",
-                 "--pi-extension"):
+                 "--pi-extension", "--authority", "--pi-snapshot", "--pi-herdr-integration"):
         argv += [flag, "probe"]
     argv += ["--read-only", "--instructions-only", "--no-commands", "--continue"]
     try:
@@ -8320,6 +8391,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
     restricted_codex_loop = bool(loop) and agent == "codex" and loop["authority"] == "restricted"
     if restricted_codex_loop:
         read_only = True
+    # A restricted Pi loop run gets the read-only tools and no MCP, matching
+    # Codex's no-commands read-only run (pi-harness-parity Decision 2).
+    if bool(loop) and agent == "pi" and loop["authority"] == "restricted":
+        read_only = True
     role_meta, role_slug = normalize_role(role)
     planning_launch_authority(role_meta, agent, profile, full_access)
     unwritable = read_only_launch_path(role_meta, ignore_usage_gate)
@@ -8440,6 +8515,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if bead:
         inner += ["--bead", bead]
     claude_session_id = None
+    pi_authority = pi_herdr_path = pi_snapshot_hashes = None
     if agent == "claude":
         if resume:
             inner += ["--resume", resume]
@@ -8532,25 +8608,27 @@ def _session_launch(role, bead, cwd, read_only, owner,
         if resume:
             inner += ["--resume", resume]
     else:  # pi: no per-session permissions file and no sandbox/approval/
-           # network spec — the floor is the always-on guard extension
-           # (`.pi/extensions/nogging-guard.ts`), which reads
-           # `.nogging/locks/openspec.readonly` directly at tool-call time.
-           # That means, unlike Codex, this branch passes nothing extra for
-           # the openspec/ write boundary (openspec_readonly is not consulted
-           # here) and never constructs a flag that would disable or bypass
-           # the guard for either authority level. The wrapper explicitly
-           # loads it and refuses startup if the payload is missing.
-        floor_file = Path(workdir) / ".pi/extensions/nogging-guard.ts"
-        if not floor_file.is_file() and not allocate_planning:
-            print(f"warning: {floor_file} is absent — the Nogging command floor for "
-                  f"Pi is missing; the wrapper will refuse startup. Restore the "
-                  f"installed payload.", file=sys.stderr)
+           # network spec — the floor and the authority are the always-on guard
+           # extension (`.pi/extensions/nogging-guard.ts`), which reads
+           # `.nogging/locks/openspec.readonly` directly at tool-call time and
+           # the authority the wrapper exports. Nothing here disables or
+           # bypasses it at either level. The wrapper loads it, with the
+           # lifecycle extension, from a read-only launch snapshot of this
+           # checkout's copy, written below once the session name is known.
+        if not (ROOT / ".pi/extensions/nogging-guard.ts").is_file():
+            raise RuntimeError(f"the Pi guard is missing: {ROOT / '.pi/extensions/nogging-guard.ts'}; "
+                               f"run Nogging update to restore the installed payload; launch refused")
         effective_settings_path = None
-        inner += ["--agent", "pi"]
+        pi_authority = pi_launch_authority(profile_path, pi_spec)
+        inner += ["--agent", "pi", "--authority", pi_authority,
+                  "--pi-snapshot", str(sdir / f"{name}.pi-extensions")]
         if "provider" in pi_spec:
             inner += ["--provider", pi_spec["provider"]]
         for extension in pi_extensions:
             inner += ["--pi-extension", extension]
+        pi_herdr_path = pi_herdr_extension(backend_name, selected_backend)
+        if pi_herdr_path:
+            inner += ["--pi-herdr-integration", pi_herdr_path]
         if selected_model is not None:
             inner += ["--model", selected_model]
     if read_only: inner.append("--read-only")
@@ -8573,6 +8651,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
             effective_path = sdir / f"{name}.settings.json"
             effective_settings_path = str(effective_path)
             inner[inner.index("--settings") + 1] = effective_settings_path
+        if agent == "pi":
+            inner[inner.index("--pi-snapshot") + 1] = str(sdir / f"{name}.pi-extensions")
     live = tmux_sessions()
     for _, rec in session_records():
         if is_orchestrator:
@@ -8606,6 +8686,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
     data_dir(sdir)
     if agent == "claude":
         effective_path.write_text(json.dumps(settings_out, indent=2) + "\n")
+    if agent == "pi":
+        # The session loads Nogging's extensions from this snapshot, so an edit
+        # to `.pi/extensions/` in a worktree changes nothing for it (Decision 13).
+        pi_snapshot_hashes = pi_extension_snapshot(ROOT, sdir / f"{name}.pi-extensions")
     record = {
         "name": name, "bead_id": bead, "role": role_meta, "host": socket.gethostname(),
         "backend": backend_name, "backend_ref": prepared_ref or {
@@ -8663,6 +8747,11 @@ def _session_launch(role, bead, cwd, read_only, owner,
     }
     if pi_extensions:
         record["pi_extensions"] = pi_extensions
+    if agent == "pi":
+        record["pi_authority"] = pi_authority
+        record["pi_extension_snapshot"] = {"path": str(sdir / f"{name}.pi-extensions"),
+                                           "sha256": pi_snapshot_hashes}
+        record["pi_herdr_integration"] = pi_herdr_path
     if route:
         record["routing"] = route["block"]
     # A table-less agent's tier is recorded without any table lookup to attribute.
@@ -9155,6 +9244,7 @@ def session_cleanup(name, reap=False):
         release_planning_lock(session_record=rec)
         _archive_log(rec)
         _remove_effective_settings(rec)
+        remove_pi_extension_snapshot(rec)
         transition(path, rec, "retired", retired_at=now())
         print(f"retired {nm}")
     if not name:

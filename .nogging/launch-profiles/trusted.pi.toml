@@ -1,24 +1,26 @@
 # Nogging Pi launch spec — the `trusted` authority level for a
 # `session launch --agent pi` session. `--full-access` selects this level.
 #
-# `trusted` for Pi selects the autonomous launch prompt — handled by the
-# existing agent-neutral prompt logic in `resolved_launch_pair()`, not by
-# this file — while the guard extension
-# (`.pi/extensions/nogging-guard.ts`, ships with this same change,
-# TASK-PIA-004) remains active exactly as under `restricted`. `trusted`
-# never disables the command floor or the `openspec/` write boundary for
-# Pi: there is no flag this bridge passes that would suppress or bypass the
-# guard extension at either level.
+# `trusted` selects the autonomous launch prompt (the agent-neutral prompt
+# logic in `resolved_launch_pair()`, not this file) and lifts the guard's
+# restricted denies: a trusted Pi Lead pushes its branch and opens its pull
+# request. The guard extension stays active, loaded from a read-only launch
+# snapshot, so the command floor and the `openspec/` write boundary hold at
+# this level too, and the mount fence applies. Only the listed extensions
+# load (`--no-extensions`); the operator's MCP servers stay available through
+# the built-in MCP extension, as for Claude.
 #
-# Honesty note (matches the spec): this is a strictly weaker guarantee than
-# the `claude` and `codex` `trusted` level. There is NO network sandbox and
-# NO filesystem sandbox under either Pi authority level — only the command
-# floor and the openspec/ write boundary are enforced, unconditionally.
+# Pi runs without OS isolation under every profile, by Product Owner decision
+# (2026-12-11): there is no network or filesystem sandbox. For OS isolation
+# use Codex's `restricted` level, or run the whole host inside a VM or
+# container of your own.
 #
-# Keys (both optional; `session_launch()` reads only these two, and neither
-# is required — an empty/all-comment file is valid):
+# Keys (all optional; an all-comment file is valid):
+#   authority  "restricted" or "trusted" -> exported as NOGG_SESSION_AUTHORITY;
+#              this file is trusted by name even without the key
 #   provider   quoted string -> pi --provider <name>
 #   model      quoted string -> pi --model <pattern>
 #
+authority = "trusted"
 # provider = "anthropic"
 # model    = "claude-..."

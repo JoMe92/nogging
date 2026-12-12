@@ -6,11 +6,18 @@
 #     and Pi binaries verbatim as ONE argv element and is never interpolated;
 #   - a stale launch helper is refused before any session side effect;
 #   - direct wrapper calls fail closed on a flag-like model, an unsupported
-#     effort, or an effort for the wrong agent.
+#     effort, or an effort for the wrong agent;
+#   - a Pi launch carries its authority (pi-harness-parity TASK-PIH-001): the
+#     exported authority and read-only values, the MCP and tool flags, only the
+#     listed extensions from a hashed launch snapshot, and a refusal for a flag
+#     Pi cannot honour.
 #
 # tmux, bd, claude, codex and pi are PATH-injected stubs; no real session or
 # runtime is ever started.
 set -euo pipefail
+# A run from inside a supervised session must not inherit its session or backend.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
+for _inherited in "${!HERDR_@}" TMUX TMUX_PANE; do unset -v "$_inherited"; done
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,7 +52,8 @@ for rt in claude codex pi; do
 #!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["RUNTIME_ARGV"], "w") as f:
-    json.dump({"bin": os.path.basename(sys.argv[0]), "argv": sys.argv[1:]}, f)
+    json.dump({"bin": os.path.basename(sys.argv[0]), "argv": sys.argv[1:],
+               "env": {k: os.environ.get(k) for k in ("NOGG_SESSION_AUTHORITY", "NOGG_SESSION_READ_ONLY")}}, f)
 STUB
 done
 chmod +x "$work/bin/"*
@@ -62,7 +70,9 @@ make_root() {
   cp "$repo_root/scripts/nogg" "$repo_root/scripts/nogg_usage.py" "$repo_root/scripts/session-launch" "$repo_root/scripts/session-log-writer" \
      "$repo_root/scripts/openspec-sandbox" "$r/scripts/"
   cp -r "$repo_root/scripts/lib" "$r/scripts/lib"
-  cp "$repo_root/.pi/extensions/nogging-guard.ts" "$r/.pi/extensions/"
+  cp "$repo_root/.pi/extensions/nogging-guard.ts" "$repo_root/.pi/extensions/nogging-lifecycle.ts" "$r/.pi/extensions/"
+  # A project MCP configuration that a restricted Pi must not load.
+  echo '{"mcpServers": {"fixture": {"command": "true"}}}' >"$r/.pi/mcp.json"
   : >"$r/.codex/rules/nogging.rules"
   git init -q "$r"
   cp -r "$repo_root/.nogging/launch-profiles" "$repo_root/.nogging/launch-prompts" "$r/.nogging/"
@@ -165,6 +175,165 @@ refuse "missing Claude effort" --effort
 for agent in codex pi antigravity; do
   refuse "Claude effort for $agent" --agent "$agent" --effort high
 done
+
+# --- Pi authority, tools and extensions (pi-harness-parity TASK-PIH-001) -----
+# The operator's Pi home holds a personal extension and a package; neither may
+# reach a supervised session.
+export HOME="$work/home" PI_CODING_AGENT_DIR="$work/home/.pi/agent"
+mkdir -p "$PI_CODING_AGENT_DIR/extensions" "$work/home/local-package"
+echo 'export default function () {}' >"$PI_CODING_AGENT_DIR/extensions/personal.ts"
+printf '{"packages": ["npm:pi-glm-usage", "%s"]}\n' "$work/home/local-package" >"$PI_CODING_AGENT_DIR/settings.json"
+# pi_launch <label> <launch args...>: launch through nogg, run the wrapper argv,
+# and leave the record in $work/rec.json beside $RUNTIME_ARGV.
+pi_launch() {
+  local label="$1"; shift
+  e2e pi "$@" || return 1
+  cp "$(ls "$root"/.nogging/state/sessions/*.json | grep -v '\.settings\.json$')" "$work/rec.json"
+}
+# pi_expect <label> <python assertion over argv, env, rec, exts>
+pi_expect() {
+  python3 - "$RUNTIME_ARGV" "$work/rec.json" "$2" <<'PY2' && ok "$1" || { bad "$1"; cat "$RUNTIME_ARGV"; echo; }
+import json, sys
+run, rec = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+argv, env = run["argv"], run["env"]
+exts = [argv[i + 1] for i, a in enumerate(argv) if a == "--extension"]
+snap = rec["pi_extension_snapshot"]["path"]
+assert eval(sys.argv[3]), (argv, env)
+PY2
+}
+
+pi_launch restricted && {
+  pi_expect "Restricted Pi has no MCP tools: --no-mcp and no built-in MCP" \
+    '"--no-mcp" in argv and "builtin:mcp" not in argv and "--tools" not in argv'
+  pi_expect "a restricted Pi gets NOGG_SESSION_AUTHORITY=restricted and is not read-only" \
+    'env == {"NOGG_SESSION_AUTHORITY": "restricted", "NOGG_SESSION_READ_ONLY": None} and rec["pi_authority"] == "restricted"'
+  pi_expect "Only the listed extensions load: --no-extensions and exactly the snapshot's guard and lifecycle" \
+    'argv[:2] == ["--approve", "--no-extensions"] and exts == [snap + "/nogging-guard.ts", snap + "/nogging-lifecycle.ts"]'
+  pi_expect "Only the listed extensions load: no personal extension or package path" \
+    'not any("personal" in a or "local-package" in a or "glm-usage" in a for a in argv)'
+  pi_expect "a tmux launch asks no herdr integration" 'rec["pi_herdr_integration"] is None'
+  # A Lead edits the guard in its checkout after the launch: the session keeps
+  # loading the snapshot, whose hash is in the record.
+  echo '// edited by a Lead' >>"$root/.pi/extensions/nogging-guard.ts"
+  python3 - "$work/rec.json" "$root/.pi/extensions/nogging-guard.ts" "$RUNTIME_ARGV" <<'PY2' && ok "An edited worktree guard is not used: the argv and the recorded hash name the snapshot" || bad "edited guard"
+import hashlib, json, os, stat, sys
+rec, edited, run = json.load(open(sys.argv[1])), sys.argv[2], json.load(open(sys.argv[3]))
+snap = rec["pi_extension_snapshot"]
+digest = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+guard = os.path.join(snap["path"], "nogging-guard.ts")
+assert run["argv"][run["argv"].index("--extension") + 1] == guard
+assert snap["sha256"]["nogging-guard.ts"] == digest(guard) != digest(edited)
+assert set(snap["sha256"]) == {"nogging-guard.ts", "nogging-lifecycle.ts"}
+assert stat.S_IMODE(os.stat(guard).st_mode) == 0o400, oct(os.stat(guard).st_mode)
+assert stat.S_IMODE(os.stat(snap["path"]).st_mode) == 0o700
+PY2
+}
+
+pi_launch trusted --full-access && {
+  pi_expect "Trusted Pi keeps MCP: --extension builtin:mcp after --no-extensions, no --no-mcp" \
+    '"--no-mcp" not in argv and exts[-1] == "builtin:mcp" and argv.index("--no-extensions") < argv.index("builtin:mcp")'
+  pi_expect "a trusted Pi gets NOGG_SESSION_AUTHORITY=trusted" \
+    'env["NOGG_SESSION_AUTHORITY"] == "trusted" and rec["pi_authority"] == "trusted"'
+}
+
+pi_launch read-only --read-only && {
+  pi_expect "Read-only is honoured: --tools read,grep,find,ls and --no-mcp" \
+    'argv[argv.index("--tools") + 1] == "read,grep,find,ls" and "--no-mcp" in argv and "builtin:mcp" not in argv'
+  pi_expect "a read-only Pi gets NOGG_SESSION_READ_ONLY=1" 'env["NOGG_SESSION_READ_ONLY"] == "1" and rec["read_only"] is True'
+  # Read-only is honoured: the snapshot's guard blocks a write in that session.
+  if command -v node >/dev/null 2>&1; then
+    cat >"$work/ro.mjs" <<'NODE'
+import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+const run = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const guard = run.argv[run.argv.indexOf("--extension") + 1];
+let mod;
+try { mod = await import(pathToFileURL(guard).href); } catch { process.exit(2); }
+Object.assign(process.env, run.env, { NOGG_SESSION_NAME: "sf-ro" });
+let handler; mod.default({ on(_, fn) { handler = fn; } });
+const verdict = await handler({ toolName: "write", input: { path: "src/x.ts", content: "x" } }, { cwd: process.cwd(), hasUI: false });
+process.exit(verdict?.block === true ? 0 : 1);
+NODE
+    rc=0; node "$work/ro.mjs" "$RUNTIME_ARGV" >/dev/null 2>&1 || rc=$?
+    if [[ $rc -eq 0 ]]; then ok "Read-only is honoured: a write call is blocked by the snapshot's guard"
+    elif [[ $rc -eq 2 && -z "${CI:-}" ]]; then echo "SKIP - read-only guard check: this node cannot load TypeScript"
+    else bad "a read-only session's write was not blocked (rc=$rc)"; fi
+  elif [[ -n "${CI:-}" ]]; then bad "node is required under CI"
+  else echo "SKIP - read-only guard check: node is not installed"; fi
+}
+
+# The restricted loop flags: a restricted Pi loop run is read-only, a trusted one is not.
+loop_root="$work/loop"; make_root "$loop_root"
+git -C "$loop_root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m seed
+NOGGING_ROOT="$loop_root" python3 - "$loop_root/scripts/nogg" <<'PY2' && ok "the restricted loop flags: a restricted Pi loop launches read-only, a trusted one does not" || bad "Pi loop authority"
+import contextlib, io, json, os, sys
+from importlib.machinery import SourceFileLoader
+from unittest.mock import patch
+m = SourceFileLoader("pi_loop", sys.argv[1]).load_module()
+m.session_backend_module()
+from session_backend_tmux import TmuxBackend
+with patch.object(TmuxBackend, "pid", return_value=os.getpid()):
+    for authority in ("restricted", "trusted"):
+        data = {"name": "nightly-scan", "run_id": authority, "kickoff_message": "[nogg loop] look", "authority": authority}
+        with contextlib.redirect_stdout(io.StringIO()):
+            name = m.session_launch("loop", None, None, False, None, agent="pi", loop=data, kickoff=False)
+        rec = next(r for _, r in m.session_records() if r["name"] == name)
+        command = rec["command"]
+        assert rec["pi_authority"] == authority, rec
+        assert ("--read-only" in command) == (authority == "restricted"), command
+        assert rec["read_only"] == (authority == "restricted"), rec
+PY2
+
+# herdr's Pi integration loads only on the herdr backend, and only when herdr
+# reports it installed.
+cat >"$work/bin/herdr-stub" <<'STUB'
+#!/usr/bin/env bash
+echo called >>"$HERDR_CALLS"
+[[ "$*" == "integration status" ]] || exit 3
+printf 'omp: not installed (/x/omp.ts)\npi: %s (%s)\nclaude: current (v11) (/x/c.sh)\n' "$HERDR_PI_STATE" "$HERDR_PI_PATH"
+STUB
+chmod +x "$work/bin/herdr-stub"
+: >"$work/herdr-agent-state.ts"
+HERDR_CALLS="$work/herdr-calls" HERDR_PI_PATH="$work/herdr-agent-state.ts" \
+  python3 - "$here/nogg" "$work/bin/herdr-stub" <<'PY2' && ok "herdr's Pi integration is passed only on herdr, when installed" || bad "herdr integration selection"
+import os, sys
+from importlib.machinery import SourceFileLoader
+from types import SimpleNamespace
+m = SourceFileLoader("pi_herdr", sys.argv[1]).load_module()
+backend, path, calls = SimpleNamespace(binary=sys.argv[2]), os.environ["HERDR_PI_PATH"], os.environ["HERDR_CALLS"]
+os.environ["HERDR_PI_STATE"] = "current (v9)"
+assert m.pi_herdr_extension("tmux", backend) is None and not os.path.exists(calls), "herdr was asked on tmux"
+assert m.pi_herdr_extension("herdr", backend) == path
+os.environ["HERDR_PI_STATE"] = "not installed"
+assert m.pi_herdr_extension("herdr", backend) is None
+os.environ["HERDR_PI_STATE"], os.environ["HERDR_PI_PATH"] = "current (v9)", path + ".gone"
+assert m.pi_herdr_extension("herdr", backend) is None, "a missing file is not loaded"
+assert m.pi_herdr_extension("herdr", SimpleNamespace(binary="/nonexistent/herdr")) is None
+PY2
+: >"$RUNTIME_ARGV"
+"$wroot/scripts/session-launch" --agent pi --cwd "$wroot" --pi-herdr-integration "$work/herdr-agent-state.ts" >/dev/null 2>&1
+python3 - "$RUNTIME_ARGV" "$work/herdr-agent-state.ts" <<'PY2' && ok "the wrapper loads herdr's Pi integration it is given" || bad "wrapper herdr integration"
+import json, sys
+argv = json.load(open(sys.argv[1]))["argv"]
+assert [argv[i + 1] for i, a in enumerate(argv) if a == "--extension"][-1] == sys.argv[2], argv
+PY2
+
+# A direct wrapper call without an authority fails closed to restricted.
+"$wroot/scripts/session-launch" --agent pi --cwd "$wroot" >/dev/null 2>&1
+python3 - "$RUNTIME_ARGV" <<'PY2' && ok "a wrapper call without --authority runs restricted, without MCP" || bad "wrapper default authority"
+import json, sys
+run = json.load(open(sys.argv[1]))
+assert run["env"]["NOGG_SESSION_AUTHORITY"] == "restricted" and "--no-mcp" in run["argv"], run
+PY2
+
+# An unhonourable flag refuses instead of being dropped.
+for flag in --continue "--session-id 00000000-0000-4000-8000-000000000001" "--resume 00000000-0000-4000-8000-000000000001" \
+            "--sandbox read-only" "--approval never" "--network off" "--settings x.json" "--mode plan" \
+            "--remote-control x" "--writable-roots []" "--readonly-root x" "--authority root"; do
+  # shellcheck disable=SC2086
+  refuse "Pi: an unhonourable flag refuses: $flag" --agent pi $flag
+done
+refuse "--authority for Codex" --agent codex --authority trusted
 
 if [[ $fail -ne 0 ]]; then echo "session model forwarding checks failed" >&2; exit 1; fi
 echo "all session model forwarding checks passed"
