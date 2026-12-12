@@ -140,7 +140,7 @@ field() { node -pe "const d = JSON.parse(process.argv[1]); $2" "${1#* }"; }
 # store <repo> <js>: run JS with `chats` (live: a turn runs), `owner` and `draft` over the repo's state.
 store() {
   REPO="$1" DRAFT="${draft:-}" node --input-type=module -e "
-    import { readdirSync } from 'node:fs';
+    import { readdirSync, utimesSync, writeFileSync } from 'node:fs';
     import { openPlannerState } from '$root/console/server/planner/store.js';
     import { createDrafts } from '$root/console/server/planner/drafts.js';
     import { createConversations } from '$root/console/server/planner/conversation.js';
@@ -180,6 +180,11 @@ chmod 600 "$attachments/screen.png"
 stop_console
 start_console "$repo" "$port"
 
+# A read takes over a dead stale ledger lock using the store's bounded helper.
+store "$repo" "
+  const lock = state.path('owners', owner, 'chats', draft + '.lock');
+  writeFileSync(lock, JSON.stringify({ v: 1, pid: 2 ** 22 + 17, at: new Date(Date.now() - 60000).toISOString() }), { mode: 0o600 });
+  utimesSync(lock, new Date(Date.now() - 60000), new Date(Date.now() - 60000));"
 got="$(call "$port" "$laptop" GET "$base/conversation")"
 expect "$got" 200 "the snapshot after a restart"
 [[ "$(field "$got" 'd.turns.map((t) => t.status).join(",")')" == completed,completed,completed,unknown ]]

@@ -27,7 +27,7 @@ import { OPAQUE_ID, PlannerUnavailable } from './store.js';
 import { DraftRefused } from './drafts.js';
 import { chatCapabilities, turnsFor } from './chat-route.js';
 import { RUNTIMES, clientOf } from './chat.js';
-import { REPLAY_INDENT, createConversations } from './conversation.js';
+import { MAX_PARTS, PART_BYTES, REPLAY_INDENT, createConversations } from './conversation.js';
 
 export const SWEEP_EVERY_MS = 60 * 60_000;
 /** How often a streaming reply's text is written down at most. */
@@ -37,6 +37,7 @@ export const CLAUDE_SESSIONS_DIR = 'planner-claude';
 /** What a fork into Pi may cost: Pi names no price of its own. */
 export const PI_CHARGES = 'Billed by the provider of the selected Pi model, at its own rates.';
 const MAX_TOOLS = 32;
+export const MAX_REPLY_BYTES = PART_BYTES * MAX_PARTS;
 export const GETS = Object.freeze(['conversation', 'export', 'deletion', 'retention']);
 export const POSTS = Object.freeze(['resolve', 'fork', 'delete', 'retention']);
 const swept = new WeakMap();
@@ -57,14 +58,14 @@ export function conversationsFor(ctx, state, drafts) {
 }
 
 /** Run the owner's sweep when it is due; a failure never fails the read that triggered it. */
-export function sweepWhenDue(ctx, chats, owner) {
+export async function sweepWhenDue(ctx, chats, owner) {
   const now = (ctx.deps.now ?? Date.now)();
   if (!swept.has(ctx.deps)) swept.set(ctx.deps, new Map());
   const last = swept.get(ctx.deps).get(owner);
   if (last !== undefined && now - last < SWEEP_EVERY_MS) return null;
   swept.get(ctx.deps).set(owner, now);
   try {
-    const removed = chats.sweep(owner);
+    const removed = await chats.sweep(owner);
     const forget = forgetterOf(ctx.deps);
     for (const chat of removed.orphans) forget(owner, { chat });
     for (const session of chats.unforgotten(owner)) if (forget(owner, session)) chats.forgotten(owner, session.chat);
@@ -171,7 +172,7 @@ function forkClient(client) {
  * A fork into another client or model: offered here, confirmed by the owner. The consent digest
  * binds the chat, the turn, its revision and everything the preview shows.
  */
-function forkInto(ctx, chats, owner, id, body, target, caps) {
+async function forkInto(ctx, chats, owner, id, body, target, caps) {
   const client = clientOf(caps, target.runtime);
   if (!client?.available) throw new DraftRefused(503, 'unavailable', client?.reason ?? 'that planning client is not available on this host');
   const row = (client.models ?? []).find((m) => m.provider === target.provider && m.model === target.model);
@@ -227,25 +228,64 @@ export function withContext(message, replay, maxBytes) {
  */
 export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recordEveryMs = RECORD_EVERY_MS } = {}) {
   let request = null;
-  let reply = { text: '', tools: [], usage: null, model: null };
+  const maxReplyBytes = MAX_REPLY_BYTES;
+  let reply = { text: '', bytes: 0, truncated: false, tools: [], usage: null, model: null };
   let last = 0;
   let done = false;
+  let pending = null;
+  const boundedText = (text) => {
+    const points = [];
+    let bytes = 0;
+    let truncated = false;
+    for (const point of text) {
+      const size = Buffer.byteLength(point, 'utf8');
+      if (bytes + size > maxReplyBytes) { truncated = true; break; }
+      points.push(point);
+      bytes += size;
+    }
+    return { text: points.join(''), bytes, truncated };
+  };
+  const appendText = (current, currentBytes, extra) => {
+    const points = [current];
+    let bytes = currentBytes;
+    for (const point of extra) {
+      const size = Buffer.byteLength(point, 'utf8');
+      if (bytes + size > maxReplyBytes) return { text: points.join(''), bytes, truncated: true };
+      points.push(point);
+      bytes += size;
+    }
+    return { text: points.join(''), bytes, truncated: false };
+  };
   const write = (status, extra = {}) => {
-    try {
-      chats.record(owner, chat, request, { status, text: reply.text, tools: reply.tools, usage: reply.usage, model: reply.model, ...extra });
-      last = now();
-    } catch { /* left to the reconciliation */ }
+    const save = () => chats.record(owner, chat, request, {
+      status, text: reply.text, truncated: reply.truncated, tools: reply.tools, usage: reply.usage, model: reply.model, ...extra,
+    });
+    const safeSave = () => { try { return save(); } catch { return undefined; } };
+    if (pending) {
+      pending = pending.then(safeSave).then(() => { last = now(); }).catch(() => {});
+      return pending;
+    }
+    const result = safeSave();
+    if (result && typeof result.then === 'function') {
+      pending = Promise.resolve(result).then(() => { last = now(); }).catch(() => {});
+      return pending;
+    }
+    last = now();
+    return result;
   };
   return {
     begin(fields) {
       const begun = chats.begin(owner, chat, fields);
-      if (begun.repeat) return { repeat: true, chat: begun.chat, turns: begun.turns };
-      request = fields.request;
-      if (begun.session_ref !== chat) {
-        write('refused', { code: 'session_mismatch' });
-        throw new Error('the chat names another provider session than its own');
-      }
-      return { repeat: false, message: withContext(fields.message, begun.replay, maxBytes) };
+      const finish = (recorded) => {
+        if (recorded.repeat) return { repeat: true, chat: recorded.chat, turns: recorded.turns };
+        request = fields.request;
+        if (recorded.session_ref !== chat) {
+          write('refused', { code: 'session_mismatch' });
+          throw new Error('the chat names another provider session than its own');
+        }
+        return { repeat: false, message: withContext(fields.message, recorded.replay, maxBytes) };
+      };
+      return begun && typeof begun.then === 'function' ? begun.then(finish) : finish(begun);
     },
     event(event) {
       if (!request || done) return;
@@ -257,7 +297,10 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
           if (typeof event.text !== 'string' || !event.text) return undefined;
           // The first text at once, so a crash right after it still shows a reply had begun.
           if (!reply.text) last = -Infinity;
-          reply.text += event.text;
+          if (!reply.truncated) {
+            const bounded = appendText(reply.text, reply.bytes, event.text);
+            reply = { ...reply, ...bounded };
+          }
           if (now() - last >= recordEveryMs) write('running');
           return undefined;
         case 'tool':
@@ -269,7 +312,7 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
         case 'done': {
           done = true;
           const status = ['completed', 'cancelled', 'failed', 'refused'].includes(event.status) ? event.status : 'failed';
-          if (typeof event.text === 'string') reply.text = event.text;
+          if (typeof event.text === 'string') reply = { ...reply, ...boundedText(event.text) };
           return write(status, { code: event.code ?? undefined });
         }
         default:
@@ -277,15 +320,18 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
       }
     },
     end(error) {
-      if (!request || done) return;
+      if (!request) return;
+      if (done) return pending;
       done = true;
       if (reply.text) write('running');
-      if (error) try { chats.snapshot(owner, chat); } catch { /* the next read reconciles it */ }
+      if (error) try { const result = chats.snapshot(owner, chat); if (result?.then) result.catch(() => {}); } catch { /* the next read reconciles it */ }
+      return pending;
     },
     failed(code) {
-      if (!request || done) return;
+      if (!request) return;
+      if (done) return pending;
       done = true;
-      write('failed', { code });
+      return write('failed', { code });
     },
   };
 }
@@ -294,37 +340,41 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
  * Answer one conversation route for `owner`. Refusals are thrown (ConversationRefused) and
  * answered by the planner route like any draft refusal.
  */
-export function handleConversation(ctx, { kind, id, owner, body, search, chats }) {
+export async function handleConversation(ctx, { kind, id, owner, body, search, chats }) {
   switch (kind) {
     case 'conversation': {
       const since = search.get('since');
-      if (since !== null) return ctx.sendJson(200, chats.since(owner, id, integer(since)));
+      if (since !== null) return ctx.sendJson(200, await chats.since(owner, id, integer(since)));
       const before = search.get('before');
-      return ctx.sendJson(200, { reset: true, ...chats.snapshot(owner, id, { before: before === null ? null : integer(before) }) });
+      return ctx.sendJson(200, { reset: true, ...await chats.snapshot(owner, id, { before: before === null ? null : integer(before) }) });
     }
     case 'resolve':
-      return ctx.sendJson(200, { reset: true, ...chats.resolve(owner, id, { request: body.request, revision: body.revision }) });
+      return ctx.sendJson(200, { reset: true, ...await chats.resolve(owner, id, { request: body.request, revision: body.revision }) });
     case 'fork': {
       const target = forkClient(body.client);
       const answer = (made) => ctx.sendJson(made.repeat ? 200 : 201, { draft: made.draft, forked_from: { chat: id, seq: body.seq } });
-      if (!target) return answer(chats.forkAt(owner, id, { seq: body.seq, revision: body.revision, requestId: body.request_id, title: body.title }));
-      return chatCapabilities(ctx.deps).then((caps) => {
-        try {
-          return answer(forkInto(ctx, chats, owner, id, body, target, caps));
-        } catch (error) {
-          return refusal(ctx, error);
-        }
-      }, () => ctx.sendJson(503, { error: { code: 'unavailable', message: 'the planning chat cannot say what it offers right now' } }));
+      if (!target) return answer(await chats.forkAt(owner, id, { seq: body.seq, revision: body.revision, requestId: body.request_id, title: body.title }));
+      let caps;
+      try {
+        caps = await chatCapabilities(ctx.deps);
+      } catch {
+        return ctx.sendJson(503, { error: { code: 'unavailable', message: 'the planning chat cannot say what it offers right now' } });
+      }
+      try {
+        return answer(await forkInto(ctx, chats, owner, id, body, target, caps));
+      } catch (error) {
+        return refusal(ctx, error);
+      }
     }
     case 'export':
-      return ctx.sendJson(200, chats.export(owner, id), {
+      return ctx.sendJson(200, await chats.export(owner, id), {
         'Content-Disposition': `attachment; filename="planner-chat-${id.slice(0, 8)}.json"`,
         'Cache-Control': 'no-store',
       });
     case 'deletion':
-      return ctx.sendJson(200, { preview: chats.deletionPreview(owner, id) });
+      return ctx.sendJson(200, { preview: await chats.deletionPreview(owner, id) });
     case 'delete': {
-      const gone = chats.delete(owner, id, { confirm: body.confirm });
+      const gone = await chats.delete(owner, id, { confirm: body.confirm });
       if (forgetterOf(ctx.deps)(owner, { chat: id, ...(gone.provider_session ?? {}) })) chats.forgotten(owner, id);
       return ctx.sendJson(200, { deleted: gone.deleted, formal_records_kept: gone.formal_records_kept });
     }

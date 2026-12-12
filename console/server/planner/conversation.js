@@ -22,10 +22,10 @@
 // are pinned at the first message; another model is an explicit fork, never a silent switch.
 import { createHash } from 'node:crypto';
 import {
-  closeSync, constants, lstatSync, openSync, rmSync, statSync, writeSync,
+  lstatSync, rmSync, statSync,
 } from 'node:fs';
 import {
-  OPAQUE_ID, PlannerUnavailable, namesIn, readDoc, removeDoc, writeDoc,
+  LOCK_STALE_MS, LOCK_WAIT_MS, OPAQUE_ID, PlannerUnavailable, namesIn, newId, readDoc, removeDoc, withFileLock, writeDoc,
 } from './store.js';
 import { DraftRefused } from './drafts.js';
 
@@ -35,8 +35,6 @@ export const SNAPSHOT_TURNS = 60;
 export const PART_BYTES = 40 * 1024;
 export const MAX_PARTS = 8;
 export const CONTEXT_BYTES = 12 * 1024;
-export const LOCK_STALE_MS = 30_000;
-export const LOCK_WAIT_MS = 500;
 export const ORPHAN_TEMP_MS = 60 * 60_000;
 export const TOMBSTONE_KEEP_MS = 90 * 24 * 60 * 60_000;
 export const RETENTION_DAYS_MAX = 3650;
@@ -49,6 +47,9 @@ export const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 export const FINAL = Object.freeze(['completed', 'cancelled', 'failed', 'refused', 'abandoned']);
 const STATUSES = new Set(['pending', 'running', 'unknown', ...FINAL]);
 const TURN_FILE = /^([0-9]{6})-([0-9])\.json$/;
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+};
 
 /** A refused conversation request; the route answers it like a DraftRefused. */
 export class ConversationRefused extends DraftRefused {}
@@ -78,16 +79,6 @@ export function splitBytes(text, max = PART_BYTES) {
   return parts;
 }
 
-const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-};
-
 /**
  * The conversations of one opened planner state.
  * @param {ReturnType<typeof import('./store.js').openPlannerState>} state
@@ -110,36 +101,16 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
   function withLock(owner, chat, fn) {
     state.ensure('owners', owner, 'chats');
     const lock = state.path('owners', owner, 'chats', `${chat}.lock`);
-    const until = Date.now() + LOCK_WAIT_MS; // real time: an injected clock may stand still
-    for (;;) {
-      let fd;
-      try {
-        // eslint-disable-next-line no-bitwise
-        fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw new PlannerUnavailable('planner_unavailable', 'the chat cannot be locked');
-        let held = null;
-        try { held = readDoc(lock); } catch { /* being written, or not ours: wait */ }
-        let age = 0;
-        try { age = Date.now() - lstatSync(lock).mtimeMs; } catch { continue; }
-        // A lock of a dead process, an old one, or one that never got its content is stale.
-        const stale = held ? (!Number.isInteger(held.pid) || !alive(held.pid) || now() - Date.parse(held.at) > LOCK_STALE_MS) : age > LOCK_STALE_MS;
-        if (stale) { removeDoc(lock); continue; }
-        if (Date.now() >= until) throw new ConversationRefused(409, 'busy', 'this chat is being changed on another device; try again');
-        sleep(5);
-        continue;
+    const unavailable = (error) => {
+      if (error instanceof PlannerUnavailable && error.code === 'busy') {
+        throw new ConversationRefused(409, 'busy', 'this chat is being changed on another device; try again');
       }
-      try {
-        writeSync(fd, JSON.stringify({ v: 1, pid: process.pid, at: iso() }));
-      } finally {
-        closeSync(fd);
-      }
-      try {
-        return fn();
-      } finally {
-        removeDoc(lock);
-      }
-    }
+      throw error;
+    };
+    try {
+      const result = withFileLock(lock, fn, { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
+      return result && typeof result.then === 'function' ? result.catch(unavailable) : result;
+    } catch (error) { return unavailable(error); }
   }
 
   function readHead(owner, chat) {
@@ -231,7 +202,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
       const turn = readTurn(owner, chat, seq);
       if (!turn || !['completed', 'cancelled'].includes(turn.status) || !turn.text) continue;
       // Every line after the first is indented: a reply that writes "\n[Owner] …" stays the reply.
-      const line = `[${turn.author === 'owner' ? 'Owner' : 'Planner'}] ${turn.text.replace(/\r\n?|\n/g, `\n${REPLAY_INDENT}`)}`;
+      const line = `[${turn.author === 'owner' ? 'Owner' : 'Planner'}] ${turn.text.replace(/\r\n|[\n\r\u2028\u2029\u0085\u000b\u000c]/g, `\n${REPLAY_INDENT}`)}`;
       const size = Buffer.byteLength(line, 'utf8') + 1;
       if (bytes + size > CONTEXT_BYTES) break;
       lines.unshift(line);
@@ -345,7 +316,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
     },
 
     /** Record progress or the end of `request`'s reply: status, text so far, tools, usage. */
-    record(owner, chat, request, { status, text, tools, usage, code, model } = {}) {
+    record(owner, chat, request, { status, text, tools, usage, code, model, truncated = false } = {}) {
       if (!STATUSES.has(status) || status === 'unknown') throw new ConversationRefused(400, 'bad_request', 'not a reply status');
       return withLock(owner, chat, () => {
         const head = readHead(owner, chat);
@@ -356,7 +327,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         const next = writeTurn(owner, chat, head, {
           ...turn, status, text: typeof text === 'string' ? text : turn.text,
           tools: Array.isArray(tools) ? tools.slice(0, 32) : turn.tools, usage: usage ?? turn.usage, code: code ?? turn.code,
-          model: model ? { ...turn.model, ...model } : turn.model,
+          model: model ? { ...turn.model, ...model } : turn.model, truncated: turn.truncated === true || truncated,
         });
         if (FINAL.includes(status)) {
           if (head.active === request) head.active = null;
@@ -393,24 +364,27 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         if (revision !== head.revision) throw new ConversationRefused(409, 'stale_version', 'the chat changed; reload it first', { chat: headView(head) });
         if (!Number.isInteger(seq) || seq < 1 || seq > head.seq) throw new ConversationRefused(400, 'bad_request', 'fork names a turn of this chat');
         const repeat = drafts.byRequest(owner, requestId);
-        const made = repeat ?? drafts.create(owner, { title: title ?? `${draft.title} (fork)`.slice(0, 120), requestId });
-        if (repeat) return { draft: made, repeat: true };
-        const copy = readHead(owner, made.id);
-        Object.assign(copy, {
-          forked_from: { chat, seq }, session_ref: made.id, replay: { chat: made.id, through: 0 },
-          runtime: runtime ?? head.runtime, provider: provider ?? head.provider, model: model ?? head.model, thinking: head.thinking,
+        if (repeat) return { draft: repeat, repeat: true };
+        const forkId = newId();
+        return withLock(owner, forkId, () => {
+          const made = drafts.create(owner, { title: title ?? `${draft.title} (fork)`.slice(0, 120), requestId, id: forkId });
+          const copy = readHead(owner, made.id);
+          Object.assign(copy, {
+            forked_from: { chat, seq }, session_ref: made.id, replay: { chat: made.id, through: 0 },
+            runtime: runtime ?? head.runtime, provider: provider ?? head.provider, model: model ?? head.model, thinking: head.thinking,
+          });
+          for (let at = 1; at <= seq; at += 1) {
+            const turn = readTurn(owner, chat, at);
+            if (!turn) continue;
+            const kept = FINAL.includes(turn.status) ? turn.status : 'abandoned';
+            writeTurn(owner, made.id, copy, { ...turn, seq: at, status: kept, request: `fork-${turn.request}` });
+            if (turn.author === 'owner') copy.requests[`fork-${turn.request}`] = { digest: 'fork', owner: at, reply: at + 1 };
+          }
+          copy.seq = seq;
+          copy.replay.through = seq;
+          saveHead(owner, made.id, copy);
+          return { draft: made, repeat: false, chat: headView(copy) };
         });
-        for (let at = 1; at <= seq; at += 1) {
-          const turn = readTurn(owner, chat, at);
-          if (!turn) continue;
-          const kept = FINAL.includes(turn.status) ? turn.status : 'abandoned';
-          writeTurn(owner, made.id, copy, { ...turn, seq: at, status: kept, request: `fork-${turn.request}` });
-          if (turn.author === 'owner') copy.requests[`fork-${turn.request}`] = { digest: 'fork', owner: at, reply: at + 1 };
-        }
-        copy.seq = seq;
-        copy.replay.through = seq;
-        saveHead(owner, made.id, copy);
-        return { draft: made, repeat: false, chat: headView(copy) };
       });
     },
 
@@ -486,14 +460,14 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
      * chat directories without a draft, temporary files left by a crash, locks of dead processes
      * and old tombstones. Returns what it removed, by id; never a formal record.
      */
-    sweep(owner) {
+    async sweep(owner) {
       const removed = { expired: [], orphans: [], temporary: 0, locks: 0, tombstones: 0 };
       const { archived_days: days } = retention(owner);
       if (days) {
         for (const draft of drafts.list(owner, { archived: true }).drafts) {
           if (now() - Date.parse(draft.updated_at) < days * 86_400_000) continue;
           try {
-            withLock(owner, draft.id, () => { if (!reconcile(owner, draft.id, readHead(owner, draft.id)).active) { remove(owner, draft.id, 'retention'); removed.expired.push(draft.id); } });
+            await withLock(owner, draft.id, () => { if (!reconcile(owner, draft.id, readHead(owner, draft.id)).active) { remove(owner, draft.id, 'retention'); removed.expired.push(draft.id); } });
           } catch (error) { if (!(error instanceof ConversationRefused)) throw error; }
         }
       }
