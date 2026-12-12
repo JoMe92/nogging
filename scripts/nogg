@@ -5,7 +5,7 @@ It intentionally contains no LLM call and makes no semantic product decision.
 """
 from __future__ import annotations
 
-import argparse, base64, contextlib, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, subprocess, sys, tempfile, time, uuid
+import argparse, base64, contextlib, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
 import urllib.parse, urllib.request
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
@@ -12003,27 +12003,77 @@ def blocked_running_sessions_notes():
             out.append(f"session {rec.get('name')} (Bead {bead_id}) now has an "
                         f"unmet dependency on {', '.join(blocking)}")
     return out
-def session_list():
+def session_view_module():
+    """Load the pure compact-read logic (filters, brief view, log summary) from scripts/lib."""
+    dispatch_module()
+    import session_view
+    return session_view
+def session_list(running=False, brief=False, bead=None, role=None, show_all=False, as_json=False):
     """Read every metadata record and print it with live-state reconciliation.
     Read-only: it never attaches, never starts tmux, and never rewrites a
-    record. Runs in a bare SSH shell (no TERM, no tmux client)."""
+    record. Runs in a bare SSH shell (no TERM, no tmux client).
+
+    Without a flag the table is the historical one on a pipe or a file; on a
+    terminal it still lists every active row but only the newest few stopped
+    ones, and says how many it left out. `--all` lists the full history.
+    `--running`, `--bead` and `--role` combine by intersection; `--brief` is the
+    short view and `--json` the complete, sanitised one."""
+    view = session_view_module()
     recs = session_records()
+    warnings = []
     warning = tmux_sandboxed_warning()
     if warning:
-        print(f"NOTE: {warning}")
+        warnings.append(f"NOTE: {warning}")
     pause = current_pause()
     if pause:
-        print(f"PAUSED until {pause_module().until_text(pause)}")
+        warnings.append(f"PAUSED until {pause_module().until_text(pause)}")
     try:
         limits = session_limit_lines()
     except (RuntimeError, OSError) as exc:
         limits = ([f"unavailable ({exc})"], capacity_module().SCOPE)
     if limits:
-        print(f"session limits: {'; '.join(limits[0])} ({limits[1]})")
+        warnings.append(f"session limits: {'; '.join(limits[0])} ({limits[1]})")
+    leading = len(warnings)
+    alive, unknown = session_liveness() if recs else (set(), set())
+    live = alive | unknown
+    orphans, foreign_count = herdr_orphans(recs) if recs else ([], 0)
+    for substrate, ref in orphans:
+        warnings.append(f"NOTE: orphan herdr pane {ref['pane_id']} labelled {ref['label']}; "
+                        "run session cleanup (never adopted)")
+    if foreign_count:
+        warnings.append(f"NOTE: {foreign_count} foreign herdr pane(s) left untouched")
+    filtered = running or bead is not None or role is not None
+    now_value = dt.datetime.now(dt.timezone.utc)
+    items = []
+    for path_, rec in recs:
+        state = reconciled_state(rec, live)
+        items.append((rec, view.row(rec, state, rec.get("name") in unknown and state in view.ACTIVE_STATES,
+                                    now_value, redact)))
+    items = [(rec, r) for rec, r in items if view.keep(r, running, bead, role)]
+    if as_json:
+        print(json.dumps(view.document([r for _, r in items], [redact(w) for w in warnings]),
+                         indent=2, sort_keys=True, ensure_ascii=False))
+        return
+    for text in warnings[:leading]:
+        print(text)
     if not recs:
         print("no managed sessions"); return
-    alive, unknown = session_liveness()
-    live = alive | unknown
+    omitted = 0
+    if not show_all and (brief or not (filtered or not sys.stdout.isatty())):
+        shown, omitted = view.window([r for _, r in items])
+        names = {r["name"] for r in shown}
+        items = [(rec, r) for rec, r in view.order_pairs(items) if r["name"] in names]
+    if brief:
+        for line in view.brief_lines([r for _, r in view.order_pairs(items)]):
+            print(line)
+        if omitted:
+            print(view.omitted_line(omitted))
+        for text in warnings[leading:]:
+            print(text)
+        return
+    recs = [(None, rec) for rec, _ in items]
+    if not recs:
+        print("no matching sessions"); return
     hdr = (f"{'NAME':<40}  {'BEAD':<10}  {'ROLE':<24}  {'STARTED':<20}  "
            f"{'STATE':<8}  {'OWNER':<16}  {'AGENT':<8}  {'PROFILE':<12}  "
            f"{'MODEL':<24}  {'MODEL_SOURCE':<15}  {'BACKEND':<8}  "
@@ -12051,12 +12101,10 @@ def session_list():
             print(f"  agent-state:{grant['agent']} {grant['path']} source={grant['source']}")
         for root in rec.get("writable_roots") or []:
             print(f"  writable-root {root}")
-    orphans, foreign_count = herdr_orphans(recs)
-    for substrate, ref in orphans:
-        print(f"NOTE: orphan herdr pane {ref['pane_id']} labelled {ref['label']}; "
-              "run session cleanup (never adopted)")
-    if foreign_count:
-        print(f"NOTE: {foreign_count} foreign herdr pane(s) left untouched")
+    if omitted:
+        print(view.omitted_line(omitted))
+    for text in warnings[leading:]:
+        print(text)
 
 def herdr_orphans(recs):
     """Read-only orphan discovery, restricted to the backend's owned workspace.
@@ -12309,15 +12357,75 @@ def session_attach(name, read_only):
         raise RuntimeError(f"{name} has no live backend session (state: {rec.get('state')})")
     argv = session_action(name, "attach_argv", read_only)
     os.execvp(argv[0], argv)
-def session_log(name, follow):
-    """Print or follow the append-only log. Never attaches to tmux."""
+def _read_log_end(path, limit):
+    """(text, truncated) from the last `limit` bytes of a regular file, or (None, reason)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat_module.S_ISREG(os.fstat(fd).st_mode):
+                return None, "not a regular file"
+            size = stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, size - limit))
+            data = stream.read()
+    except OSError as exc:
+        return None, exc.strerror or "unreadable"
+    return data.decode("utf-8", errors="replace"), size > limit
+def session_log(name, follow, tail=None, since=None, summary=False):
+    """Print or follow the append-only log. Never attaches to tmux.
+
+    Plain `log` prints the whole file as it always did. `--tail N` and `--since`
+    print a bounded, escape-free, redacted view of its end; `--summary` reads only
+    the structured lifecycle events and the record (never log prose) and says so
+    when it cannot."""
+    view = session_view_module()
+    bounded = tail is not None or since is not None or summary
+    if follow and bounded:
+        raise RuntimeError("--follow cannot be combined with --tail, --since or --summary")
+    if tail is not None and not 1 <= tail <= view.TAIL_MAX:
+        raise RuntimeError(f"--tail takes a line count from 1 to {view.TAIL_MAX}, not {tail}")
+    cutoff = None
+    if since is not None:
+        cutoff = view.moment(since) or view.moment(f"{since}+00:00")
+        if cutoff is None or not re.match(r"^\d{4}-\d\d-\d\d", since):
+            raise RuntimeError(f"--since takes an ISO 8601 time such as 2026-12-12T10:00:00Z, not {since!r}")
     _, rec = load_session(name)
+    now_value = dt.datetime.now(dt.timezone.utc)
+    if summary:
+        alive, unknown = session_liveness([(None, rec)])
+        state = reconciled_state(rec, alive | unknown)
+        events_path = session_events_path(name)
+        try:
+            truncated = events_path.stat().st_size > signals_module().EVENTS_ROTATE_BYTES
+        except OSError:
+            truncated = False
+        events = signals_module().read_events(events_path)
+        for line in view.summary(rec, state, events, now_value, truncated, redact):
+            print(line)
+        if tail is None and since is None:
+            return
     lp = Path(rec.get("log_path") or (sessions_dir() / f"{name}.log"))
     if not lp.exists():
         print(f"(no log recorded yet at {lp})"); return
     if follow:
         os.execvp("tail", ["tail", "-n", "+1", "-F", str(lp)])
-    sys.stdout.write(lp.read_text(encoding="utf-8", errors="replace"))   # rotation or a TUI may leave invalid UTF-8
+    if not bounded:
+        sys.stdout.write(lp.read_text(encoding="utf-8", errors="replace"))   # rotation or a TUI may leave invalid UTF-8
+        return
+    text, truncated = _read_log_end(lp, view.TAIL_SCAN_BYTES)
+    if text is None:
+        print(f"(log unreadable: {redact(str(truncated))})"); return
+    notes = [f"read only the newest {view.TAIL_SCAN_BYTES // 1024} KiB of the log"] if truncated else []
+    if cutoff is not None:
+        lines, more = view.since_lines(text, cutoff)
+        lines, extra = view.tail_lines("\n".join(lines), tail or view.TAIL_MAX, redact)
+        notes += more + extra
+    else:
+        lines, extra = view.tail_lines(text, tail, redact)
+        notes += extra
+    for line in lines:
+        print(line)
+    for note in notes:
+        print(f"(note: {note})")
 # --- session observability: watch -------------------------------------
 # `watch` polls each tracked session's pane, classifies it per-agent
 # (Decision 1), and emits one event per state transition plus `stalled`
@@ -19805,9 +19913,18 @@ def main():
                     help="launch without usage admission; recorded on the session")
     sl.add_argument("--kickoff", action="store_true",
                     help="send the session its first message immediately after launch")
-    ssub.add_parser("list")
+    sls = ssub.add_parser("list", help="list sessions; filters and a short view keep a routine read small")
+    sls.add_argument("--running", action="store_true", help="only sessions that are live (an unconfirmed one is marked ?)")
+    sls.add_argument("--brief", action="store_true", help="one short line per session: name, Bead, role, agent, tier, state, age")
+    sls.add_argument("--bead", help="only sessions of this Bead")
+    sls.add_argument("--role", help="only sessions of this role (`specialist` matches every specialist:<type>)")
+    sls.add_argument("--all", action="store_true", help="the full history, also on a terminal")
+    sls.add_argument("--json", action="store_true", help="the complete sanitised answer as JSON")
     sa = ssub.add_parser("attach"); sa.add_argument("name"); sa.add_argument("--read-only", action="store_true")
     slg = ssub.add_parser("log"); slg.add_argument("name"); slg.add_argument("--follow", action="store_true")
+    slg.add_argument("--tail", type=int, metavar="N", help="only the last N readable lines, escape-free and redacted")
+    slg.add_argument("--since", metavar="ISO", help="only timestamped lines at or after this ISO 8601 time")
+    slg.add_argument("--summary", action="store_true", help="last lifecycle event and last explicit signal, with age")
     sst = ssub.add_parser("stop"); sst.add_argument("name"); sst.add_argument("--reason")
     ssub.add_parser("reap")
     scl = ssub.add_parser("cleanup"); scl.add_argument("name", nargs="?")
@@ -20137,11 +20254,11 @@ def session_cmd(args):
                        ignore_usage_gate=args.ignore_usage_gate, complexity=args.complexity,
                        backend=args.backend, skip_agents=args.skip_agent)
     elif args.session_command == "list":
-        session_list()
+        session_list(args.running, args.brief, args.bead, args.role, args.all, args.json)
     elif args.session_command == "attach":
         session_attach(args.name, args.read_only)
     elif args.session_command == "log":
-        session_log(args.name, args.follow)
+        session_log(args.name, args.follow, args.tail, args.since, args.summary)
     elif args.session_command == "stop":
         session_stop(args.name, args.reason)
     elif args.session_command == "reap":
