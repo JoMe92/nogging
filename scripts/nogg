@@ -6059,6 +6059,200 @@ def pi_extension_notes():
                          f"run: pi remove {path}, then ./scripts/nogg pi-ext install {path.parent.name}")
     return notes
 
+# What supervised Pi sessions rely on (pi-harness-parity): the flags of Pi 1.4.0
+# (`--no-extensions`, `--tools`, `--session-id`) and the Node it requires.
+PI_MIN_VERSION = (1, 4, 0)
+PI_MIN_NODE = (22, 19, 0)
+# The Nogging extensions a supervised Pi runs without, and what it loses meanwhile.
+PI_OPTIONAL_OWN_EXTENSIONS = {
+    "nogging-lifecycle.ts": "watch cannot see the session's turns and kickoff and send are not acknowledged",
+    "nogging-context.ts": "sessions start without Beads priming or path rules",
+    "nogging-specialists.ts": "a Pi Lead has no in-process specialist tool",
+}
+def _version_tuple(text):
+    """`(major, minor, patch)` of the first version number in `text`, else None."""
+    found = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text or "")
+    return tuple(int(g or 0) for g in found.groups()) if found else None
+def _version_text(version):
+    return ".".join(str(part) for part in version)
+def _tool_version(argv):
+    """The version a `<tool> --version` prints, bounded to 10 s; None when it fails."""
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL, cwd=ROOT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return _version_tuple(result.stdout + "\n" + result.stderr) if result.returncode == 0 else None
+def pi_node_interpreter(pi_path):
+    """The Node that runs `pi`, read from its shebang: `#!/usr/bin/env node`
+    resolves `node` on PATH, an absolute node path is itself. None for a native
+    build or a wrapper whose interpreter is not Node."""
+    try:
+        with open(pi_path, "rb") as fh:
+            first = fh.readline(512)
+    except OSError:
+        return None
+    if not first.startswith(b"#!"):
+        return None
+    words = first[2:].decode(errors="replace").split()
+    if words and Path(words[0]).name == "env":
+        words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+    if not words or not Path(words[0]).name.startswith("node"):
+        return None
+    return words[0] if os.path.isabs(words[0]) else shutil.which(words[0])
+def _pi_extension_entries(directory):
+    """The extensions Pi discovers in `directory`: direct `.ts`/`.js` files and
+    subdirectories with an `index.ts` or `index.js` entry point."""
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    found = []
+    for entry in sorted(directory.iterdir()):
+        if entry.is_file() and entry.suffix in (".ts", ".js"):
+            found.append(entry)
+        elif entry.is_dir() and any((entry / f"index{s}").is_file() for s in (".ts", ".js")):
+            found.append(entry)
+    return found
+def _pi_settings_resources(settings_file):
+    """`(packages, extension paths)` that one Pi settings file names, as written.
+    Exclusions (`!`, `-`) and built-ins are left out; `+path` is its path."""
+    try:
+        data = json.loads(Path(settings_file).read_text())
+    except (OSError, ValueError):
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
+    packages = []
+    for entry in data.get("packages") if isinstance(data.get("packages"), list) else []:
+        source = entry.get("source") if isinstance(entry, dict) else entry
+        if isinstance(source, str):
+            packages.append(source)
+    extensions = []
+    for entry in data.get("extensions") if isinstance(data.get("extensions"), list) else []:
+        if not isinstance(entry, str) or entry.startswith(("!", "-")):
+            continue
+        entry = entry[1:] if entry.startswith("+") else entry
+        if entry and not entry.startswith("builtin:"):
+            extensions.append(entry)
+    return packages, extensions
+def _pi_resource_path(base, path):
+    path = Path(path).expanduser()
+    return Path(os.path.normpath(path if path.is_absolute() else Path(base) / path))
+def pi_npm_package_dir(source):
+    """Where Pi keeps a personal `npm:` package, else None."""
+    if not source.startswith("npm:"):
+        return None
+    name = source[4:]
+    if name.startswith("@"):
+        scope, _, rest = name.partition("/")
+        name = f"{scope}/{rest.split('@', 1)[0]}"
+    else:
+        name = name.split("@", 1)[0]
+    return pi_agent_dir() / "npm/node_modules" / name if name else None
+def pi_unsupervised_extensions():
+    """`(label, code path or None)` for every personal or project extension and
+    package that a supervised Pi session no longer loads (Decision 13 of
+    pi-harness-parity): it passes `--no-extensions` and names only Nogging's own
+    extensions, the enabled `pi_extensions` and, on herdr, herdr's integration."""
+    main = pi_main_checkout()
+    enabled = CFG.get("pi_extensions")
+    enabled = {n for n in enabled if isinstance(n, str)} if isinstance(enabled, list) else set()
+    loaded = {(main / PI_EXTENSIONS_DIR / n / "index.ts").resolve() for n in enabled}
+    loaded |= {(ROOT / PI_EXTENSIONS_DIR / n / "index.ts").resolve() for n in enabled}
+    herdr = pi_herdr_integration() if tool_on_path("herdr") else None
+    if herdr:
+        loaded.add(Path(herdr).resolve())
+    found = []
+    for scope, base, settings, own in (("personal", pi_agent_dir(), pi_agent_dir() / "settings.json", ()),
+                                       ("project", ROOT / ".pi", ROOT / ".pi/settings.json", PI_OWN_EXTENSIONS)):
+        packages, paths = _pi_settings_resources(settings)
+        entries = [e for e in _pi_extension_entries(base / "extensions") if e.name not in own]
+        entries += [_pi_resource_path(base, p) for p in paths]
+        for path in entries:
+            if path.resolve() not in loaded:
+                found.append((f"{scope} extension {path}", path if path.exists() else None))
+        for source in packages:
+            local = (_pi_resource_path(base, source) if source.startswith(("/", ".", "~"))
+                     else pi_npm_package_dir(source) if scope == "personal" else None)
+            if local is not None and local.resolve() in loaded:
+                continue
+            found.append((f"{scope} package {source}", local if local is not None and local.exists() else None))
+    return found
+# A handler that asks Pi for another turn by itself: `return { continue: true }`
+# from `agent_before_settle` or `turn_end`.
+PI_CONTINUATION_EVENT_RE = re.compile(r"""["'](?:agent_before_settle|turn_end)["']""")
+PI_CONTINUATION_RE = re.compile(r"\bcontinue\s*:\s*(?:true|!0)\b")
+def pi_requests_continuation(path, max_files=200, max_bytes=1 << 20):
+    """Whether the extension code at `path` (a file or a package directory,
+    `node_modules` skipped, bounded) requests automatic continuation."""
+    path = Path(path)
+    files = [path] if path.is_file() else (
+        p for p in path.rglob("*") if p.suffix in (".ts", ".js", ".mjs", ".cjs")
+        and "node_modules" not in p.relative_to(path).parts and p.is_file())
+    for count, code in enumerate(files):
+        if count >= max_files:
+            break
+        try:
+            with open(code, "rb") as fh:
+                text = fh.read(max_bytes).decode(errors="replace")
+        except OSError:
+            continue
+        if PI_CONTINUATION_EVENT_RE.search(text) and PI_CONTINUATION_RE.search(text):
+            return True
+    return False
+def pi_prerequisite_notes(pi_path):
+    """Doctor NOTEs, never FAILs, for a `pi` on PATH (pi-harness-parity): its
+    version and its Node against the minimums, Nogging's own extensions, the
+    project's Pi trust decision, the extensions a supervised session skips and
+    an automatic-continuation extension beside Nogging's lifecycle extension.
+    Reads only; Pi's trust store and settings are never changed."""
+    notes = []
+    version = _tool_version([pi_path, "--version"])
+    if version is None:
+        notes.append("pi --version gave no version; supervised Pi sessions need Pi "
+                     f"{_version_text(PI_MIN_VERSION)} or newer")
+    elif version < PI_MIN_VERSION:
+        notes.append(f"pi {_version_text(version)} is older than {_version_text(PI_MIN_VERSION)}, the minimum for "
+                     f"supervised Pi sessions (exact resume, read-only tools, --no-extensions); update Pi")
+    node = pi_node_interpreter(pi_path)
+    node_version = _tool_version([node, "--version"]) if node else None
+    if node and node_version is None:
+        notes.append(f"the Node that runs pi ({node}) gave no version; Pi needs Node "
+                     f"{_version_text(PI_MIN_NODE)} or newer")
+    elif node_version is not None and node_version < PI_MIN_NODE:
+        notes.append(f"the Node that runs pi ({node}) is {_version_text(node_version)}, older than "
+                     f"{_version_text(PI_MIN_NODE)}, which Pi needs; update Node for pi")
+    ext_dir = ROOT / ".pi/extensions"
+    guard_file = ext_dir / "nogging-guard.ts"
+    if not guard_file.is_file():
+        notes.append(f"Pi guard missing: {guard_file}; supervised wrapper refuses launch; restore the installed payload")
+    else:
+        for name, loss in PI_OPTIONAL_OWN_EXTENSIONS.items():
+            if not (ext_dir / name).is_file():
+                notes.append(f"Pi extension missing: {ext_dir / name}; supervised Pi sessions still launch, "
+                             f"but {loss}; run Nogging update to restore it")
+        trusted = pi_project_trusted(ROOT)
+        if trusted is None:
+            notes.append("no Pi trust decision is recorded for this project: a standalone pi here asks before it "
+                         "loads .pi/extensions, the guard included; save one with /trust in Pi. Supervised "
+                         "sessions pass --approve for their own run and never change Pi's trust store")
+        elif trusted is False:
+            notes.append("this project is marked untrusted in Pi's trust store: a standalone pi here runs without "
+                         "the guard of .pi/extensions; change it with /trust in Pi. Supervised sessions pass "
+                         "--approve for their own run and never change Pi's trust store")
+    skipped = pi_unsupervised_extensions()
+    if skipped:
+        notes.append(f"supervised Pi sessions skip {len(skipped)} Pi extension(s) or package(s) that a standalone "
+                     f"pi here may load: {'; '.join(label for label, _ in skipped)} (they pass --no-extensions "
+                     f"and load only Nogging's own, the pi_extensions and, on herdr, herdr's integration)")
+    if (ext_dir / "nogging-lifecycle.ts").is_file():
+        for label, code in skipped:
+            if code is not None and pi_requests_continuation(code):
+                notes.append(f"{label} requests automatic continuation beside Nogging's lifecycle extension: in a "
+                             f"standalone pi here the two can keep a turn going past the stop guard; supervised "
+                             f"sessions skip it; remove or disable it with pi remove or pi config")
+    return notes
+
 def resolve_agent(agent):
     """The agent binary a launch runs: the explicit `--agent` flag wins, then
     the `session_agent` config key, then the historical `claude` default. No
@@ -15296,9 +15490,11 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
             notes.append("Antigravity guard installed; launch prepares only selected workspace trust; restricted requires request-review")
         except RuntimeError as exc:
             notes.append(str(exc))
-    pi_present = tool_on_path("pi")
-    notes.append("pi available" if pi_present
+    pi_path = shutil.which("pi")
+    notes.append("pi available" if pi_path
                  else "pi not installed; only needed for the Pi agent path")
+    if pi_path:
+        notes.extend(pi_prerequisite_notes(pi_path))
     notes.extend(pi_extension_notes())
     notes.extend(herdr_notes)
     try:
@@ -15307,12 +15503,6 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         notes.append(f"canonical discovery acknowledgements: {repository['state_dir']}/acknowledged-discoveries.json")
     except RuntimeError as exc:
         notes.append(f"canonical repository state unavailable; OpenSpec authorization denied: {exc}")
-    if pi_present:
-        guard_file = ROOT / ".pi/extensions/nogging-guard.ts"
-        if not guard_file.is_file():
-            notes.append(f"Pi guard missing: {guard_file}; supervised wrapper refuses launch; restore the installed payload")
-        else:
-            notes.append("supervised Pi explicitly loads the guard with --extension; --approve is run-scoped, no standing trust mutation")
     # The always-on Orchestration Agent: report the service state, linger, and
     # whether a FULL-ACCESS orchestrator session is live. Its absence or
     # inactivity is never a failure (it is opt-in, like the Codex/Pi paths);
