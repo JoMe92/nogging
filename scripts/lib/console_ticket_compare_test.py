@@ -150,7 +150,10 @@ class History(unittest.TestCase):
         def run(argv, **kwargs):
             self.calls.append(argv[3])
             return subprocess.run(argv, **kwargs)
-        return cmp.Comparer(cmp.GitTrees(str(self.repo), limits=cmp.Limits(**limits), run=run))
+        def popen(argv, **kwargs):
+            self.calls.append(argv[3])
+            return subprocess.Popen(argv, **kwargs)
+        return cmp.Comparer(cmp.GitTrees(str(self.repo), limits=cmp.Limits(**limits), run=run, popen=popen))
 
     def compare(self, current, released=None, comparer=None, change="board-filters"):
         return (comparer or self.comparer()).compare(change, self.released if released is None else released, current)
@@ -231,6 +234,19 @@ class History(unittest.TestCase):
             with self.subTest(limits=limits):
                 doc = self.compare(current, comparer=self.comparer(**limits))
                 self.assertEqual((doc["status"], doc["reason"]), ("unavailable", "limit"))
+
+    def test_listing_stops_after_the_first_over_limit_record(self):
+        consumed = []
+
+        def records():
+            for index in range(1000):
+                consumed.append(index)
+                yield f"100644 blob {'a' * 40} 1\tfile-{index}".encode()
+
+        with self.assertRaises(cmp.Unavailable) as caught:
+            cmp.parse_entries(records(), 5)
+        self.assertEqual(caught.exception.code, "limit")
+        self.assertEqual(len(consumed), 6)
 
     def test_lists_are_bounded(self):
         for index in range(cmp.PATH_LIMIT + 5):
