@@ -164,15 +164,18 @@ a missing or invalid file is data, not a failure: the verb exits 0 and says what
   configuration, with the historical `claude` and `tmux` defaults.
 - `roles`: per role (`lead`, `specialist`, `planning`) the ordered entries of the routing file as
   written: `agent` (`agy` shown as `antigravity`), `backend` (null for the default), `tiers`,
-  `models` (tier to `model` and `effort`), `allow`, `on_unknown` and `note`. Empty when the file
-  is absent or invalid.
+  `models` (tier to `model` and `effort`, and for Pi `provider` when the entry names one),
+  `allow`, `on_unknown` and `note`. Empty when the file is absent or invalid.
 - `models`: harness to tier to `model`, `model_source`, `effort`, `effort_source` and
   `table_effort`. The values come from the model-selection table; a source is `project` when a
   `tier_overrides` entry in `.nogging/config.json` changed the table's value, else `table`. A cell
   whose model is overridden also carries `table_model`, the table's model; `table_effort` is the
   table's effort. A Pi cell also carries `provider`, the Pi provider ID of its model, and its
-  effort is a Pi thinking level. Empty when the table is missing or invalid; the rest of the
-  document is unaffected.
+  effort is a Pi thinking level. It is the first row of the tier's provider `order` (with
+  `order_source`, `project` when `tier_overrides` orders the providers), and `rows` holds every
+  row keyed by provider ID, each with `model`, `effort` and `source`. Which provider is ready is
+  not probed: a launch takes the first ready one, and `nogg models --agent pi` shows it. Empty
+  when the table is missing or invalid; the rest of the document is unaffected.
 - No session is listed here: the `sessions` part is gone (a minor change of the schema, version 1).
   What a session uses is on its entry of `nogg api sessions` and `nogg api session`.
 - `pending_settings`: the open settings requests (Beads labelled `nogg:settings` in any status but

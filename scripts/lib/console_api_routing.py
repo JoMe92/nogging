@@ -13,7 +13,7 @@ from typing import Any, Callable, Iterable
 
 from console_api import clean, record_open
 
-SELECTION_KEYS = ("model", "effort")
+SELECTION_KEYS = ("model", "effort", "provider")
 # A settings request Bead (console_ticket_settings.py): its label and its metadata mark.
 SETTINGS_LABEL = "nogg:settings"
 SETTINGS_KEY = "nogg_settings"
@@ -71,7 +71,9 @@ def roles_data(routing: dict | None, redact, scrub_secrets) -> dict[str, list[di
 
 def models_data(entries: Iterable[dict[str, Any]] | None, redact, scrub_secrets) -> dict[str, Any]:
     """harness -> tier -> {model, model_source, effort, effort_source, table_effort}, plus
-    `table_model` when a model is overridden and Pi's `provider` (its effort is a thinking level).
+    `table_model` when a model is overridden and Pi's `provider` (its effort is a thinking level),
+    its provider `order` with `order_source` and its `rows` keyed by provider. Pi's cell is the
+    order's first row; which provider is ready is not probed.
     A source is `project` when a tier_overrides entry in the project config changed the table's
     value, else `table`."""
     out: dict[str, dict[str, Any]] = {}
@@ -93,6 +95,16 @@ def models_data(entries: Iterable[dict[str, Any]] | None, redact, scrub_secrets)
             cell["table_model"] = _text(entry.get("table_model"), redact, scrub_secrets, 120)
         if entry.get("provider") is not None:
             cell["provider"] = _text(entry.get("provider"), redact, scrub_secrets, 64)
+        if isinstance(entry.get("order"), list):
+            # A Pi tier's provider order and every row; nothing probes readiness here.
+            cell["order"] = [_text(p, redact, scrub_secrets, 64) for p in entry["order"]]
+            cell["order_source"] = _text(entry.get("order_source") or "table", redact, scrub_secrets, 40)
+            cell["rows"] = {
+                _text(row.get("provider"), redact, scrub_secrets, 64): {
+                    "model": _text(row.get("model"), redact, scrub_secrets, 120),
+                    "effort": _text(row.get("effort"), redact, scrub_secrets, 40),
+                    "source": _text(row.get("source") or "table", redact, scrub_secrets, 40)}
+                for row in entry.get("rows") or () if isinstance(row, dict)}
         out.setdefault(harness, {})[tier] = cell
     return out
 

@@ -47,6 +47,19 @@ and GitHub Releases for that history.
   refuses non-text types and sends no cookie, authorization or proxy credentials. The text comes
   without control, bidi or zero-width characters, between untrusted-content markers that carry a
   random nonce. This repository enables it in `pi_extensions`. (SPEC-ba9w)
+- A Pi session can run Claude and GPT models, or any provider Pi supports: each Pi tier of the
+  model-selection table gains `anthropic` and `openai-codex` rows beside its `zai` default, and
+  `tier_overrides.<tier>.pi.providers` orders them while `.rows.<provider>` adds or replaces a
+  row. With two or more providers a `--tier` launch, or a routed Pi entry, takes the first one
+  `pi auth check` reports ready (10 s, never asking for the credential), records it with its
+  source and every skipped provider with its state, and refuses before any side effect when
+  none is ready; `--model <provider>/<model>` sets both and skips the check. Without an order
+  nothing changes. `nogg models --agent pi` names the provider in effect, the `nogg api` models
+  answer carries the rows and the order, a routed Pi entry may name `provider`, and `doctor`
+  notes a provider whose credential is not ready, never showing it (`PI_NOGG_AUTH_CHECK=0` turns
+  that check off). This repository orders `complex` as Anthropic then Z.ai and `standard` as
+  OpenAI Codex then Z.ai, so it keeps running on Z.ai until a credential is registered.
+  (SPEC-mxjz)
 
 ### Changed
 

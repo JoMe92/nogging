@@ -105,8 +105,9 @@ records `selection_tier` with its effort and sources. `--effort <level>` takes
 one of Pi's thinking levels (`off`, `minimal`, `low`, `medium`, `high`,
 `xhigh`, `max`) and also reaches Pi as `--thinking`; an unknown level refuses
 before any side effect. A project changes a level or model with
-`tier_overrides.<tier>.pi`, and a routing entry's `models` may set a Pi model
-and level. See [Model selection](model-selection.md#launching-with-a-tier).
+`tier_overrides.<tier>.pi`, and a routing entry's `models` may set a Pi model,
+level and provider. See [Model selection](model-selection.md#launching-with-a-tier)
+and [Using Claude or GPT models through Pi](#using-claude-or-gpt-models-through-pi).
 
 Both `.pi.toml` files may optionally name a `provider`/`model` pair to forward
 to `pi --provider`/`pi --model`, and a `thinking` level for `pi --thinking`
@@ -123,6 +124,51 @@ denies are guard rules on Pi's shell tool, not an operating-system boundary: a
 script the agent writes and runs through another interpreter is not seen. An
 operator who needs OS isolation uses Codex's `restricted` level, or runs the
 whole host inside a VM or container of their own.
+
+## Using Claude or GPT models through Pi
+
+Pi runs the models of any provider it supports, not only Z.ai GLM. Each Pi tier
+of the model-selection table has the default `zai` row plus an `anthropic` row
+(Claude Sonnet 5.5 or Opus 5.5) and an `openai-codex` row (GPT-6 Luna or
+GPT-6.1 Sol); see [Pi providers](model-selection.md#pi-providers).
+
+1. **Register the provider in Pi.** Run `/login anthropic` (or `/login
+   openai-codex` for a ChatGPT subscription sign-in) in an interactive `pi`, or
+   export the provider's key variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+   `OPENROUTER_API_KEY`, `ZAI_API_KEY`) in the environment the sessions start
+   from. Nogging never stores, prints or passes a credential. `pi auth check
+   --provider anthropic` answers `ready`, `not_ready` or `invalid`.
+2. **Order the providers.** In `.nogging/config.json`, for example:
+
+   ```json
+   "tier_overrides": {"complex": {"pi": {"providers": ["anthropic", "zai"]}},
+                      "standard": {"pi": {"providers": ["openai-codex", "zai"]}}}
+   ```
+
+   A provider without a shipped row needs `rows.<provider>` with its `model` and
+   `effort`; `nogg models check` refuses an order a row is missing for.
+3. **Check it.** `nogg models --agent pi` names per tier the provider a launch
+   would use now. `doctor` prints a NOTE for every ordered provider whose
+   credential is not ready, with the tiers that fall back meanwhile.
+
+**What a fallback shows.** A `--tier` launch takes the first provider Pi
+reports `ready`. When the first one is not, the launch runs on the next and
+says so: the launch line reads `pi provider=zai source=project
+skipped=anthropic:not_ready`, and the record keeps `requested_provider`,
+`requested_provider_source` and `skipped_providers`. When none is ready, the
+launch refuses before anything starts and names each provider, its state and
+the `/login` fix. `--model anthropic/claude-opus-5-5` picks both and skips the
+check.
+
+**Usage stays unknown for other providers.** `nogg usage --agent pi` reads the
+Z.ai quota only. A session on another provider has no quota reading, and the
+usage gate treats it as unknown (its `on_unknown` policy applies); token counts
+still record the provider and model of each entry.
+
+**A shared subscription shares its limits.** A Pi session signed in with a
+subscription that Claude Code or Codex also use draws on the same limits, and
+Nogging's Claude and Codex usage readers do not see Pi's share. Whether a
+provider's terms allow its credential in Pi is the operator's choice to check.
 
 ## Enabling optional extensions — `pi_extensions`
 

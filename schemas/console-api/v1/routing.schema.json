@@ -99,6 +99,52 @@
                     "null"
                   ]
                 },
+                "order": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "order_source": {
+                  "enum": [
+                    "table",
+                    "project"
+                  ]
+                },
+                "rows": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "model",
+                      "effort",
+                      "source"
+                    ],
+                    "properties": {
+                      "model": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "effort": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "source": {
+                        "enum": [
+                          "table",
+                          "project"
+                        ]
+                      }
+                    }
+                  }
+                },
                 "effort": {
                   "type": [
                     "string",

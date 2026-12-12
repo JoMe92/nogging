@@ -86,6 +86,9 @@ trap 'rm -rf "$usage_home"' EXIT
 export AGY_NOGG_USAGE_PROBE=0
 # Likewise Pi's Z.ai quota probe must never run the developer's real `pi auth print-api-key`.
 export PI_NOGG_USAGE_PROBE=0
+# Nor may `doctor` or `nogg models --agent pi` run the real `pi auth check`; fixtures that
+# exercise the provider check stub `pi` and opt in (a launch's provider walk always checks).
+export PI_NOGG_AUTH_CHECK=0
 # Stub-backed launch fixtures need not wait out the full 2 s launch settle
 # window per launch; the override can only shorten it (see settle_launch).
 export NOGG_LAUNCH_SETTLE_SECONDS=0.25
