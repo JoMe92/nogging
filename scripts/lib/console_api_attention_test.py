@@ -355,5 +355,84 @@ class ListTests(unittest.TestCase):
         self.assertTrue(helpers.validate_subset(example, schema, schema))
 
 
+class InboxFieldTests(unittest.TestCase):
+    """TASK-NCW-023: every item carries what the Inbox needs to triage it."""
+
+    def setUp(self):
+        self.facts = Facts()
+
+    def items(self):
+        return {(i["kind"], i["ref"]): i for i in self.facts.read()["items"]}
+
+    def test_each_kind_has_a_group_a_source_a_risk_and_a_safe_path(self):
+        self.assertEqual(set(view.META), set(view.LEVEL_OF), "every kind is described")
+        for kind, row in view.META.items():
+            group, source, risk, impact, explanation, recommendation, label, page, instruction = row
+            self.assertIn(group, view.GROUPS, kind)
+            self.assertIn(source, view.SECTIONS, kind)
+            self.assertIn(risk, view.RISKS, kind)
+            self.assertTrue(all((impact, explanation, recommendation, label)), kind)
+            self.assertTrue(page or instruction, f"{kind} names a way forward")
+
+    def test_a_blocked_session_is_an_owner_decision_with_its_bead_and_instance(self):
+        self.facts.records = [session("sf-lead-b", bead_id="SPEC-b1")]
+        self.facts.signals["sf-lead-b"] = {"event": "blocked", "timestamp": ago(6), "excerpt": "need a decision"}
+        item = self.items()[("session-blocked", "sf-lead-b")]
+        self.assertEqual((item["group"], item["source"], item["risk"]), ("decision", "sessions", "high"))
+        self.assertEqual(item["instance"], ago(10), "the worker instance is its start time")
+        self.assertEqual(item["observation"], ago(6), "the evidence is the signal")
+        self.assertEqual(item["affected"], [{"label": "SPEC-b1", "href": "#/ticket/SPEC-b1"}])
+        self.assertEqual(item["resolution"]["target"], item["target"])
+
+    def test_a_replacement_session_is_another_instance_with_its_own_observation(self):
+        self.facts.records = [session("sf-lead-b", bead_id="SPEC-b1")]
+        self.facts.signals["sf-lead-b"] = {"event": "blocked", "timestamp": ago(6), "excerpt": "first"}
+        first = self.items()[("session-blocked", "sf-lead-b")]
+        self.facts.records = [dict(session("sf-lead-b", bead_id="SPEC-b1"), started_at=ago(2))]
+        self.facts.signals["sf-lead-b"] = {"event": "blocked", "timestamp": ago(1), "excerpt": "second"}
+        second = self.items()[("session-blocked", "sf-lead-b")]
+        self.assertNotEqual((first["instance"], first["observation"]), (second["instance"], second["observation"]))
+
+    def test_an_access_problem_is_an_operational_problem_with_an_operator_instruction(self):
+        self.facts.records = [session("sf-lead-c")]
+        self.facts.signals["sf-lead-c"] = {"event": "blocked", "timestamp": ago(3), "excerpt": "push failed: token expired"}
+        item = self.items()[("session-blocked", "sf-lead-c")]
+        self.assertEqual(item["group"], "problem")
+        self.assertIsNone(item["resolution"]["target"], "a credential is not fixed in the Console")
+        self.assertEqual(item["resolution"]["instruction"], "./scripts/nogg doctor")
+        self.assertIn("Never type a credential", item["recommendation"])
+
+    def test_quota_discovery_and_ci_link_to_their_own_pages(self):
+        self.facts.records = [session("sf-lead-d")]
+        self.facts.states["sf-lead-d"] = {"state": "working", "source": "event"}
+        self.facts.beads = [bead("SPEC-d1", status="blocked", labels=["discovery"])]
+        self.facts.pulls = [{"number": 7, "title": "fix(x): y [SPEC-d1]", "ci": "failing", "url": "https://github.com/o/r/pull/7",
+                             "updated_at": ago(1)}]
+        items = self.items()
+        self.assertEqual(items[("discovery-blocking", "SPEC-d1")]["resolution"]["target"]["href"], "#/cockpit/discoveries")
+        ci = items[("ci-failing", "pr-7")]
+        self.assertEqual(ci["resolution"]["target"]["href"], "#/cockpit/delivery")
+        self.assertEqual(ci["affected"], [{"label": "SPEC-d1", "href": "#/ticket/SPEC-d1"}])
+        self.assertEqual(ci["group"], "problem")
+
+    def test_a_pull_request_naming_no_bead_affects_nothing_known(self):
+        self.facts.pulls = [{"number": 8, "title": "docs: typo [not a bead id!]", "ci": "failing", "url": "https://github.com/o/r/pull/8"}]
+        self.assertEqual(self.items()[("ci-failing", "pr-8")]["affected"], [])
+
+    def test_develop_divergence_is_observed_by_its_counts(self):
+        self.facts.diverge = {"ahead": 1, "behind": 2}
+        first = self.items()[("develop-diverged", "develop")]
+        self.facts.diverge = {"ahead": 1, "behind": 3}
+        second = self.items()[("develop-diverged", "develop")]
+        self.assertEqual((first["observation"], second["observation"]), ("1/2", "1/3"))
+        self.assertEqual(first["resolution"], {"label": "Operator instruction", "target": None, "instruction": "./scripts/nogg doctor"})
+
+    def test_the_same_object_instance_and_observation_is_listed_once(self):
+        first = view._item("bead-blocked", "SPEC-x", "SPEC-x: blocked", None, "#/ticket/SPEC-x")
+        again = dict(first)
+        newer = view._item("bead-blocked", "SPEC-x", "SPEC-x: blocked", NOW, "#/ticket/SPEC-x")
+        self.assertEqual(view.dedupe([first, again, newer]), [first, newer])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,14 @@ sources are the session records (`sessions`), the human tickets (`tickets`), the
 read from the Delivery page's cache: this verb never calls `gh`, and says `not_read` when that
 cache holds nothing recent).
 
+Each item also carries what the Inbox needs to triage it (console-product-workspace TASK-NCW-023),
+all derived from the item's own kind on every read: its `group` (owner decision, review, operational
+problem or watch), its `source` section, a `risk`, the `impact`, an `explanation`, a `recommendation`,
+the `affected` work and one safe `resolution` path (a Console page, or an instruction for the
+operator: a credential problem is never fixed through the Console). `instance` and `observation`
+identify which worker and which piece of evidence the report is about, so a later observation of the
+same object is a new report and never the old one answered.
+
 Privacy: an item carries no owner, author or e-mail address; every text goes through the same
 cleaning as the ticket verbs. A target is a Console address or, for a failing pull request, its
 link, which passed the delivery reader's link check.
@@ -48,6 +56,75 @@ LEVEL_OF = dict(KINDS)
 KIND_ORDER = {kind: index for index, (kind, _) in enumerate(KINDS)}
 STAGE_KIND = {"plan-review": "plan-awaits-release", "review": "result-awaits-review",
               "planner-ended": "planner-ended"}
+GROUPS = ("decision", "review", "problem", "watch")
+RISKS = ("high", "medium", "low")
+BEAD_TOKEN = re.compile(r"\[([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\]")
+ACCESS = re.compile(r"credential|token|password|secret|permission denied|authenticat|unauthori[sz]ed|forbidden|"
+                    r"\blogin\b|\b(?:401|403)\b", re.I)
+# kind -> (group, source, risk, impact, explanation, recommendation, resolution label, resolution href or None
+# for an instruction only, instruction or None)
+META = {
+    "session-needs-input": ("decision", "sessions", "high",
+                            "The worker is stopped until someone answers, so its Bead does not advance.",
+                            "The session's last output asks for input that only a person can give.",
+                            "Open the session, read the question and answer it there.",
+                            "Open the session", "@target", None),
+    "session-blocked": ("decision", "sessions", "high",
+                        "The Lead ended its run blocked, so its Bead and the work behind it wait.",
+                        "The Lead signalled blocked; the reason shown is its own words.",
+                        "Read the reason, then decide: answer it, change the plan or release the work again.",
+                        "Open the session", "@target", None),
+    "session-limit": ("problem", "sessions", "medium",
+                      "The session pauses until its quota window resets; other work on that runtime may stop too.",
+                      "A usage window of the agent runtime is used up.",
+                      "Wait for the reset, or route new work to another runtime. Nothing needs answering.",
+                      "Open usage", "#/cockpit/usage", None),
+    "plan-awaits-release": ("decision", "tickets", "medium",
+                            "Planned work does not start until a person releases it.",
+                            "The planner finished a plan and nothing is released yet.",
+                            "Review the plan, then release it or ask the planner to change it.",
+                            "Open the ticket", "@target", None),
+    "result-awaits-review": ("review", "tickets", "medium",
+                             "Finished work is not accepted, so its feature is not done.",
+                             "Every task of the ticket is closed and acceptance is yours.",
+                             "Compare the result with the acceptance criteria; accept it or send it back with a reason.",
+                             "Open the ticket", "@target", None),
+    "planner-ended": ("watch", "tickets", "low",
+                      "The ticket has no plan, so no work can be released for it.",
+                      "The planning session ended without handing a plan over.",
+                      "Open the ticket and ask for a new planner if the idea is still wanted.",
+                      "Open the ticket", "@target", None),
+    "discovery-blocking": ("decision", "beads", "high",
+                           "A task cannot finish as specified; the plan needs a change before it continues.",
+                           "A worker recorded a discovery that blocks its Bead.",
+                           "Read the discovery, then replan, accept it or drop the task.",
+                           "Open discoveries", "#/cockpit/discoveries", None),
+    "bead-blocked": ("watch", "beads", "low",
+                     "The task waits, and so does any task that depends on it.",
+                     "The Bead is marked blocked.",
+                     "Open the ticket to see what blocks it; nothing is needed from you unless it names a decision.",
+                     "Open the ticket", "@target", None),
+    "acceptance-unsigned": ("review", "acceptance", "low",
+                            "The change is not accepted as done.",
+                            "The acceptance report has an empty Signed-off-by line.",
+                            "Review the report's evidence. Only the Product Owner signs it, on the host.",
+                            "Open the roadmap", "@target", None),
+    "develop-diverged": ("problem", "sync", "medium",
+                         "New work starts from a base that differs from origin/develop, and a push may need a force.",
+                         "Local develop has commits that origin lacks and lacks commits that origin has.",
+                         "On the host run ./scripts/nogg doctor and follow it. Do not reset develop by hand.",
+                         "Operator instruction", None, "./scripts/nogg doctor"),
+    "ci-failing": ("problem", "ci", "high",
+                   "The pull request cannot merge while its checks fail.",
+                   "A check of the pull request failed.",
+                   "Read the failing check, then have the Lead repair it in its own worktree.",
+                   "Open delivery", "#/cockpit/delivery", None),
+}
+ACCESS_META = ("problem", "sessions", "high",
+               "The worker cannot reach something it needs, so it cannot continue.",
+               "The reason names an access problem such as a credential, token or login.",
+               "Fix the access on the host. Never type a credential into the Console, a chat or a ticket.",
+               "Operator instruction", None, "./scripts/nogg doctor")
 ACCEPTANCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SIGNED_OFF = re.compile(r"^Signed-off-by:[ \t]*(.*)$", re.M)
@@ -78,10 +155,34 @@ def _target(href: str) -> dict[str, str]:
     return {"kind": "console", "href": href}
 
 
+def _affected(kind: str, ref: str, title: str | None, bead: str | None) -> list[dict[str, str]]:
+    """The work the report is about, as Console links: a ticket of its own, the Bead of a session or the
+    Bead a pull request names in its title."""
+    if bead is None and kind in ("plan-awaits-release", "result-awaits-review", "planner-ended",
+                                 "discovery-blocking", "bead-blocked"):
+        bead = ref
+    if bead is None and kind == "ci-failing":
+        named = BEAD_TOKEN.search(title or "")
+        bead = named.group(1) if named else None
+    if not bead or not tk.BEAD_ID.fullmatch(bead):
+        return []
+    return [{"label": bead, "href": f"#/ticket/{bead}"}]
+
+
 def _item(kind: str, ref: str, title: str | None, since: datetime | None, href: str,
-          detail: str | None = None, target: dict[str, str] | None = None) -> dict[str, Any]:
+          detail: str | None = None, target: dict[str, str] | None = None, *, instance: str | None = None,
+          observation: str | None = None, bead: str | None = None) -> dict[str, Any]:
+    chosen = target or _target(href)
+    access = kind == "session-blocked" and bool(detail) and ACCESS.search(detail) is not None
+    group, source, risk, impact, explanation, recommendation, label, page, instruction = ACCESS_META if access else META[kind]
+    resolution_target = chosen if page == "@target" else (_target(page) if page else None)
     return {"kind": kind, "level": LEVEL_OF[kind], "ref": ref, "since": tk._iso(since),
-            "title": title or ref, "detail": detail, "target": target or _target(href)}
+            "title": title or ref, "detail": detail, "target": chosen,
+            "group": group, "source": source, "risk": risk, "instance": instance,
+            "observation": observation if observation is not None else (tk._iso(since) or ""),
+            "impact": impact, "explanation": explanation, "recommendation": recommendation,
+            "affected": _affected(kind, ref, title, bead),
+            "resolution": {"label": label, "target": resolution_target, "instruction": instruction}}
 
 
 def _plural(count: int, word: str) -> str:
@@ -116,21 +217,25 @@ def session_items(src: AttentionSources) -> list[dict[str, Any]]:
             continue
         href = f"#/session/{name}"
         bead = entry.get("bead_id")
+        bead = bead if isinstance(bead, str) and tk.BEAD_ID.fullmatch(bead) else None
+        started = rec.get("started_at")
+        instance = started if isinstance(started, str) and started else None
         suffix = f" ({bead})" if isinstance(bead, str) and bead else ""
         if (isinstance(signal, dict) and signal.get("event") == "blocked"
                 and signal_decides(classification, signal)):
             excerpt = (signal.get("excerpt") or "").splitlines()
             items.append(_item("session-blocked", name, f"{name} signalled blocked{suffix}",
                                tk._parse_time(signal.get("timestamp") or signal.get("ts") or signal.get("at")),
-                               href, tk.line(excerpt[0] if excerpt else None, base, 300)))
+                               href, tk.line(excerpt[0] if excerpt else None, base, 300), instance=instance, bead=bead))
         elif live and status == "needs_input":
             items.append(_item("session-needs-input", name, f"{name} waits for input{suffix}",
-                               tk._parse_time(classification.get("evidence_at")), href))
+                               tk._parse_time(classification.get("evidence_at")), href, instance=instance, bead=bead))
         elif live and status == "limit":
             until = entry.get("limit_reset_at")
             items.append(_item("session-limit", name, f"{name} reached a usage limit{suffix}",
                                tk._parse_time(classification.get("at")), href,
-                               f"Resets at {until}" if isinstance(until, str) and until else None))
+                               f"Resets at {until}" if isinstance(until, str) and until else None,
+                               instance=instance, bead=bead))
     return items
 
 
@@ -227,7 +332,7 @@ def sync_items(src: AttentionSources) -> list[dict[str, Any]]:
     if ahead > 0 and behind > 0:
         return [_item("develop-diverged", "develop",
                       f"Local develop is {_plural(ahead, 'commit')} ahead of and {_plural(behind, 'commit')} "
-                      "behind origin/develop", None, "#/cockpit")]
+                      "behind origin/develop", None, "#/cockpit", observation=f"{ahead}/{behind}")]
     return []
 
 
@@ -256,6 +361,19 @@ def order(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`act` before `watch`, then oldest first (an unknown time last), then by kind and reference."""
     return sorted(items, key=lambda item: (LEVELS.index(item["level"]), item["since"] is None,
                                            item["since"] or "", KIND_ORDER[item["kind"]], item["ref"]))
+
+
+def dedupe(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One report per originating object, instance and observation (design 7): a fact two readers
+    both found is shown once, and a new observation of the same object stays a report of its own."""
+    seen: set[tuple] = set()
+    kept = []
+    for item in items:
+        key = (item["kind"], item["ref"], item["instance"], item["observation"])
+        if key not in seen:
+            seen.add(key)
+            kept.append(item)
+    return kept
 
 
 def attention_data(src: AttentionSources) -> dict[str, Any]:
@@ -292,7 +410,7 @@ def attention_data(src: AttentionSources) -> dict[str, Any]:
             continue
         sections[name] = {"state": "ok"}
         items.extend(found)
-    ordered = order(items)
+    ordered = order(dedupe(items))
     act = sum(1 for item in ordered if item["level"] == "act")
     return {"items": ordered[:LIST_CAP], "total": len(ordered), "act": act, "watch": len(ordered) - act,
             "sections": sections}
