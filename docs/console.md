@@ -1422,7 +1422,7 @@ cannot be read safely answers `503` with `project_mismatch`, `state_too_new`, `s
 A draft's page holds its **planning chat** with Pi. It is read-only by construction, not by
 prompt: the planner can discuss, compare and explain, and it cannot run a command, write a file,
 take the planning lock, touch a ticket or a Bead, or message an agent. It is off until the operator
-sets `console.planner_chat` to `true` ([Configuration](configuration.md)); until then the panel says
+sets `console.planner_chat` to `true` (see `docs/configuration.md`); until then the panel says
 so and every turn is refused with `unavailable`.
 
 - **What answers.** The panel names the models of the `complex` tier's Pi rows, each with its
@@ -1440,7 +1440,7 @@ so and every turn is refused with `unavailable`.
   cancels it too. **Retry** sends the same message again as a new turn. A message is at most 15 KiB
   of UTF-8, so it fits the Console's 16 KiB request limit with its fields; the counter shows the
   budget. One turn runs per chat and at most two per owner.
-- **Where it runs.** Each turn is one `nogg planner turn` ([Commands](commands.md#planner)): one
+- **Where it runs.** Each turn is one `nogg planner turn` (see `docs/commands.md`, *planner*): one
   dedicated Pi child in RPC mode, outside every checkout, with no extensions, skills, prompt
   templates, context files, MCP or built-in tools and only the selected provider's credential. The
   Console writes a single-use grant (action `planner.turn`) holding the chat, request, model, effort
