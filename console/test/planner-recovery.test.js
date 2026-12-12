@@ -5,14 +5,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mkdirSync, mkdtempSync, rmSync, writeFileSync,
+  mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openPlannerState } from '../server/planner/store.js';
 import { createDrafts } from '../server/planner/drafts.js';
 import {
-  ConversationRefused, EVENT_WINDOW, PART_BYTES, SNAPSHOT_TURNS, createConversations, splitBytes,
+  CONTEXT_BYTES, ConversationRefused, EVENT_WINDOW, PART_BYTES, SNAPSHOT_TURNS, createConversations, splitBytes,
 } from '../server/planner/conversation.js';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
@@ -127,6 +127,37 @@ test('a long reply is stored in parts and read back whole', () => {
   assert.equal(chats.snapshot(OWNER, id).turns[1].text, text);
 });
 
+test('a stale edit is refused with the current chat', () => {
+  const { drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, {});
+  send(chats, id, 'req-00000001', 'one');
+  const { chat } = chats.snapshot(OWNER, id);
+  chats.record(OWNER, id, 'req-00000001', { status: 'completed', text: 'two' });
+  assert.throws(() => chats.fork(OWNER, id, { seq: 2, revision: chat.revision, requestId: 'f0000000-0000-4000-8000-000000000001' }),
+    (e) => refused('stale_version')(e) && e.extra.chat.revision > chat.revision);
+  const preview = chats.deletionPreview(OWNER, id);
+  send(chats, id, 'req-00000002', 'more');
+  chats.record(OWNER, id, 'req-00000002', { status: 'completed', text: 'more' });
+  assert.throws(() => chats.delete(OWNER, id, { confirm: preview.confirm }), refused('preview_stale'));
+});
+
+test('a deleted chat leaves a tombstone: nothing reads, writes or recreates it', () => {
+  const { drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, {});
+  send(chats, id, 'req-00000001', 'one');
+  chats.record(OWNER, id, 'req-00000001', { status: 'completed', text: 'two' });
+  const gone = chats.delete(OWNER, id, { confirm: chats.deletionPreview(OWNER, id).confirm });
+  assert.deepEqual(gone.provider_session, { runtime: 'pi', ref: id });
+  for (const call of [() => chats.snapshot(OWNER, id), () => chats.since(OWNER, id, 0), () => send(chats, id, 'req-00000002', 'x'), () => chats.export(OWNER, id)]) {
+    assert.throws(call, refused('deleted'));
+  }
+  assert.throws(() => drafts.get(OWNER, id), (e) => e.code === 'unknown_draft');
+  assert.deepEqual(chats.unforgotten(OWNER).map((s) => s.chat), [id]);
+  chats.forgotten(OWNER, id);
+  assert.deepEqual(chats.unforgotten(OWNER), []);
+  assert.throws(() => chats.snapshot(OTHER, id), (e) => e.code === 'unknown_draft' || e.code === 'deleted');
+});
+
 test('exact resume: a reply interrupted by a restart is unknown until the owner resolves it', () => {
   const where = project();
   const before = consoleOver(where, { live: () => true });
@@ -165,6 +196,80 @@ test('a lost acknowledgement: the retry after a recorded answer returns that ans
   assert.equal(retry.repeat, true);
   assert.equal(retry.session_ref, undefined, 'a repeat gives nothing to send');
   assert.deepEqual(retry.turns[1].usage, { tokens: 12 });
+});
+
+test('fork: copies up to the chosen turn, a new provider session and a bounded replay', () => {
+  const { drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, { title: 'Queue' });
+  for (const [request, text] of [['req-00000001', 'Option A?'], ['req-00000002', 'Option B?']]) {
+    send(chats, id, request, text);
+    chats.record(OWNER, id, request, { status: 'completed', text: `${text} answered ${'y'.repeat(CONTEXT_BYTES / 2)}` });
+  }
+  const { chat } = chats.snapshot(OWNER, id);
+  const requestId = 'f0000000-0000-4000-8000-000000000001';
+  const made = chats.fork(OWNER, id, { seq: 2, revision: chat.revision, requestId });
+  assert.equal(made.draft.title, 'Queue (fork)');
+  assert.deepEqual(made.chat.forked_from, { chat: id, seq: 2 });
+  assert.equal(chats.fork(OWNER, id, { seq: 2, revision: chat.revision, requestId }).repeat, true);
+  const copy = chats.snapshot(OWNER, made.draft.id);
+  assert.deepEqual(copy.turns.map((t) => t.text.slice(0, 9)), ['Option A?', 'Option A?']);
+  assert.equal(chats.snapshot(OWNER, id).turns.length, 4, 'the source is unchanged');
+  const first = send(chats, made.draft.id, 'req-00000003', 'And C?');
+  assert.notEqual(first.session_ref, id);
+  assert.notEqual(first.session_ref, made.draft.id);
+  assert.match(first.replay, /^\[Owner\] Option A\?\n\[Planner\] Option A\? answered/);
+  assert.ok(Buffer.byteLength(first.replay, 'utf8') <= CONTEXT_BYTES);
+  chats.record(OWNER, made.draft.id, 'req-00000003', { status: 'completed', text: 'C' });
+  assert.equal(send(chats, made.draft.id, 'req-00000004', 'D?').replay, null, 'replayed once');
+  // The fork outlives the deletion of its source.
+  const preview = chats.deletionPreview(OWNER, id);
+  assert.deepEqual(preview.forks_kept, [made.draft.id]);
+});
+
+test('deletion removes private attachments and turns but keeps formal records and forks', () => {
+  const { state, drafts, chats } = consoleOver(project(), { live: running });
+  const { id } = drafts.create(OWNER, {});
+  send(chats, id, 'req-00000001', 'see the screenshot');
+  chats.record(OWNER, id, 'req-00000001', { status: 'completed', text: 'seen' });
+  const attachments = state.ensure('owners', OWNER, 'chats', id, 'attachments');
+  writeFileSync(join(attachments, 'shot.png'), 'png', { mode: 0o600 });
+  const outside = join(state.dir, '..', 'formal-evidence.json');
+  writeFileSync(outside, '{}', { mode: 0o600 });
+  symlinkSync(outside, join(attachments, 'link'));
+  const preview = chats.deletionPreview(OWNER, id);
+  assert.equal(preview.attachments, 2);
+  assert.equal(preview.turns, 2);
+  assert.throws(() => chats.delete(OWNER, id, { confirm: 'nope' }), refused('preview_stale'));
+  chats.delete(OWNER, id, { confirm: preview.confirm });
+  assert.deepEqual(readdirSync(join(state.dir, 'owners', OWNER, 'chats')), []);
+  assert.ok(statSync(outside).isFile(), 'a link is removed, never followed');
+});
+
+test('the sweep applies retention and removes orphans and crash leftovers only', () => {
+  let now = NOW;
+  const { state, drafts, chats } = consoleOver(project(), { now: () => now, live: running });
+  const keep = drafts.create(OWNER, {});
+  const old = drafts.create(OWNER, {});
+  send(chats, keep.id, 'req-00000001', 'keep me');
+  chats.record(OWNER, keep.id, 'req-00000001', { status: 'completed', text: 'kept' });
+  drafts.setArchived(OWNER, old.id, { archived: true, version: 1 });
+  const orphan = 'c'.repeat(32);
+  state.ensure('owners', OWNER, 'chats', orphan, 'turns');
+  const temp = join(state.dir, 'owners', OWNER, 'chats', keep.id, 'turns', 'x.tmp');
+  writeFileSync(temp, '', { mode: 0o600 });
+  utimesSync(temp, new Date(NOW - 2 * 60 * 60_000), new Date(NOW - 2 * 60 * 60_000));
+  writeFileSync(join(state.dir, 'owners', OWNER, 'chats', `${keep.id}.lock`), JSON.stringify({ v: 1, pid: 2 ** 22 + 17, at: new Date(NOW).toISOString() }), { mode: 0o600 });
+  assert.throws(() => chats.setRetention(OWNER, { archived_days: 0 }), refused('bad_request'));
+  chats.setRetention(OWNER, { archived_days: 30 });
+  now += 31 * 86_400_000;
+  const swept = chats.sweep(OWNER);
+  assert.deepEqual(swept.expired, [old.id]);
+  assert.deepEqual(swept.orphans, [orphan]);
+  assert.equal(swept.temporary, 1);
+  assert.equal(swept.locks, 1);
+  assert.equal(chats.snapshot(OWNER, keep.id).turns[1].text, 'kept');
+  assert.throws(() => drafts.get(OWNER, old.id), (e) => e.code === 'unknown_draft');
+  assert.deepEqual(chats.sweep(OWNER), { expired: [], orphans: [], temporary: 0, locks: 0, tombstones: 0 });
 });
 
 test('a lock of a dead process is taken over; a live one makes a change wait and then refuse', () => {
