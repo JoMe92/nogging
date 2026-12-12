@@ -381,7 +381,29 @@ def exec_happier(argv: list[str], prompt_path: str | None, nonce: str) -> None:
     os.execvpe(argv[0], argv, env)
 
 
-if __name__ == "__main__":     # session-launch: exec <nonce> <prompt|-> -- <argv...>
-    if len(sys.argv) < 5 or sys.argv[1] != "exec" or sys.argv[4] != "--":
-        sys.exit("usage: orchestrator_happier.py exec <nonce> <prompt|-> -- <happier argv...>")
-    exec_happier(sys.argv[5:], None if sys.argv[3] == "-" else sys.argv[3], sys.argv[2])
+def main(args: list[str]) -> int:
+    """session-launch's last step: `exec --cwd D --sandbox S --approval A --network N
+    [--model M] [--effort E] [--prompt P]`."""
+    import argparse
+    import uuid
+    parser = argparse.ArgumentParser(prog="orchestrator_happier.py exec")
+    for option in ("--cwd", "--sandbox", "--approval", "--network"):
+        parser.add_argument(option, required=True)
+    for option in ("--model", "--effort", "--prompt"):
+        parser.add_argument(option)
+    if not args or args[0] != "exec":
+        parser.error("the only command is exec")
+    opts = parser.parse_args(args[1:])
+    try:
+        argv = happier_argv(opts.cwd, opts.sandbox, opts.approval, opts.network, opts.model, opts.effort)
+    except ValueError as exc:
+        print(f"session-launch: refused: {exc}. The Codex/happier orchestrator starts only when its "
+              f"backend authority is verified; nothing was started", file=sys.stderr)
+        return 2
+    nonce = f"{os.environ.get('NOGG_SESSION_NAME', 'nogg')}:{uuid.uuid4()}"
+    exec_happier(argv, opts.prompt, nonce)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

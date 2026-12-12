@@ -6704,6 +6704,10 @@ def validate_launch_contract(contract, argv, agent):
     # and the MCP and tool flags, and start Pi unrestricted; refuse it.
     if agent == "pi" and "pi-authority" not in contract["features"]:
         raise RuntimeError("session-launch contract lacks Pi authority enforcement; run Nogging update")
+    # A wrapper without the Happier adapter would ignore --control and start native
+    # Codex in its place: refuse rather than fall back (dual-runtime Decision 5).
+    if "--control" in argv[1:] and "happier-control" not in contract["features"]:
+        raise RuntimeError("session-launch contract lacks the Happier control adapter; run Nogging update")
     options = contract.get("options")
     if not isinstance(options, dict):
         raise RuntimeError("session-launch contract has no option schema; run Nogging update")
@@ -10406,6 +10410,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
             inner.append("--instructions-only")
         if restricted_codex_loop:
             inner.append("--no-commands")
+        if is_orchestrator and control == "happier":
+            # Codex inside this tmux session, driven from Happier (Decision 5).
+            inner += ["--control", "happier"]
     elif agent == "antigravity":
         effective_settings_path = None
         if not allocate_planning:
