@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -149,4 +150,53 @@ test("The Git state names the commit and changes with every tracked or untracked
 	const outside = mkdtempSync(join(tmpdir(), "pi-specialists-nogit-"));
 	t.after(() => rmSync(outside, { recursive: true, force: true }));
 	assert.match(gitState(outside).commit, /not a Git worktree/);
+});
+
+// --- The bounded child ---------------------------------------------------------
+
+const { createEventReader, capBytes, runChild } = mod;
+const assistant = (text, usage, extra = {}) => JSON.stringify({ type: "message_end", message: {
+	role: "assistant", content: [{ type: "thinking", thinking: "hidden" }, { type: "text", text }],
+	provider: "zai", model: "glm-5.3", usage, stopReason: "stop", ...extra } });
+const FIXTURE = [
+	JSON.stringify({ type: "session", version: 3, id: "child", cwd: "/w" }),
+	JSON.stringify({ type: "message_end", message: { role: "user", content: "Task: review", usage: { input: 999 } } }),
+	assistant("Looking.", { input: 100, output: 20, cacheRead: 50, cacheWrite: 5, totalTokens: 175 }),
+	assistant("FINDINGS: none", { input: 30, output: 10, cacheRead: 200, cacheWrite: 0, reasoning: 7, totalTokens: 240 },
+		{ responseModel: "glm-5.3-0601" }),
+	JSON.stringify({ type: "agent_settled", aborted: false }),
+];
+
+test("The usage is summed from message_end lines split across chunks and CRLF", () => {
+	const reader = createEventReader({ provider: "p", model: "m" });
+	const bytes = Buffer.from(FIXTURE.join("\r\n") + "\r\n");
+	for (let i = 0; i < bytes.length; i += 7) reader.push(bytes.subarray(i, i + 7));
+	reader.end();
+	assert.equal(reader.usage.totalTokens, 415);
+	assert.equal(reader.state.text, "FINDINGS: none");
+	const none = createEventReader({ provider: "p", model: "m" });
+	none.push(Buffer.from("not json\n{\"type\":\"agent_start\"}\n"));
+	none.end();
+	assert.deepEqual(none.usage, { provider: "p", model: "m", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 });
+});
+
+test("A child that ignores SIGTERM is killed after the grace period and its call still ends", async () => {
+	const kills = [];
+	const child = new EventEmitter();
+	child.stdout = new EventEmitter();
+	child.stderr = new EventEmitter();
+	const hooks = new Set();
+	const run = runChild({
+		spawn: () => child, kill: (c, signal) => { kills.push(signal); if (signal === "SIGKILL") setImmediate(() => c.emit("close", null, signal)); },
+		clock: { setTimeout: (fn, ms) => ({ timer: setTimeout(fn, ms) }), clearTimeout: (h) => clearTimeout(h?.timer) },
+		onProcessExit: (fn) => { hooks.add(fn); return () => hooks.delete(fn); },
+		command: "pi", prefix: [], args: [], cwd: "/", env: {}, timeoutMs: 20, graceMs: 20, parent: {},
+	});
+	assert.equal(hooks.size, 1, "a process-exit hook kills the child if the parent exits first");
+	const outcome = await run.done;
+	assert.deepEqual(kills, ["SIGTERM", "SIGKILL"]);
+	assert.equal(outcome.status, "timed_out");
+	assert.equal(hooks.size, 0);
+	assert.deepEqual(capBytes("abc", 2), ["ab", true]);
+	assert.deepEqual(capBytes("é", 1), ["", true], "a cut never leaves half a character");
 });

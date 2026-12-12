@@ -33,10 +33,11 @@
  * (scripts/pi-specialists.test.sh), which inject the spawner, the clock, the
  * Git state and the process-group kill.
  */
-import { spawnSync } from "node:child_process";
+import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const OUTPUT_LIMIT_BYTES = 64 * 1024;
 export const STDERR_TAIL_BYTES = 2 * 1024;
@@ -289,4 +290,182 @@ export function gitState(cwd: string): GitState {
 		hash.update("\0");
 	}
 	return { commit, worktree_state: `sha256:${hash.digest("hex")}` };
+}
+
+// --- The bounded child --------------------------------------------------------
+
+const LINE_LIMIT_BYTES = 16 * 1024 * 1024;
+const KILL_GRACE_MS = 5000;
+
+type Clock = {
+	setTimeout: (fn: () => void, ms: number) => unknown;
+	clearTimeout: (timer: any) => void;
+};
+// biome-ignore lint/suspicious/noExplicitAny: a ChildProcess or a test double
+type Child = any;
+export type SpawnFn = (command: string, args: string[], options: Record<string, unknown>) => Child;
+export type Usage = {
+	provider?: string; model?: string; input: number; output: number; cacheRead: number; cacheWrite: number;
+	reasoning?: number; totalTokens: number;
+};
+export type Outcome = {
+	status: "completed" | "failed" | "aborted" | "timed_out" | "shutdown";
+	exitCode: number | null;
+	text: string;
+	stopReason?: string;
+	errorMessage?: string;
+	usage: Usage;
+	stderrTail: string;
+	note?: string;
+};
+
+const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+
+/** The text parts of an assistant message. */
+function messageText(message: any): string {
+	const content = message?.content;
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content.filter((part: any) => part?.type === "text" && typeof part.text === "string").map((part: any) => part.text).join("\n");
+}
+
+/** Reads the child's JSONL stream: the final assistant text and the usage summed
+ * over every assistant `message_end`. Splits on LF only (Pi's framing); a single
+ * record over 16 MiB is skipped rather than buffered. */
+export function createEventReader(parent: { provider?: string; model?: string }) {
+	const usage: Usage = { provider: parent.provider, model: parent.model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+	const state = { text: "", stopReason: undefined as string | undefined, errorMessage: undefined as string | undefined, skipped: 0 };
+	let parts: Buffer[] = [];
+	let size = 0;
+	let dropping = false;
+	const line = (bytes: Buffer) => {
+		const text = new TextDecoder("utf-8").decode(bytes).replace(/\r$/, "");
+		if (!text.trim()) return;
+		let event: any;
+		try { event = JSON.parse(text); } catch { return; }
+		if (event?.type !== "message_end" || event.message?.role !== "assistant") return;
+		const message = event.message;
+		const u = message.usage ?? {};
+		usage.input += count(u.input);
+		usage.output += count(u.output);
+		usage.cacheRead += count(u.cacheRead);
+		usage.cacheWrite += count(u.cacheWrite);
+		usage.totalTokens += count(u.totalTokens);
+		if (typeof u.reasoning === "number") usage.reasoning = (usage.reasoning ?? 0) + count(u.reasoning);
+		if (typeof message.provider === "string") usage.provider = message.provider;
+		const model = typeof message.responseModel === "string" ? message.responseModel : message.model;
+		if (typeof model === "string") usage.model = model;
+		state.text = messageText(message);
+		state.stopReason = typeof message.stopReason === "string" ? message.stopReason : undefined;
+		state.errorMessage = typeof message.errorMessage === "string" ? message.errorMessage : undefined;
+	};
+	const push = (chunk: Buffer) => {
+		let start = 0;
+		for (let lf = chunk.indexOf(10, start); lf >= 0; lf = chunk.indexOf(10, start)) {
+			const piece = chunk.subarray(start, lf);
+			if (!dropping && size + piece.length <= LINE_LIMIT_BYTES) line(Buffer.concat([...parts, piece]));
+			else state.skipped++;
+			parts = []; size = 0; dropping = false;
+			start = lf + 1;
+		}
+		const rest = chunk.subarray(start);
+		if (dropping || !rest.length) return;
+		if (size + rest.length > LINE_LIMIT_BYTES) { dropping = true; parts = []; size = 0; return; }
+		parts.push(Buffer.from(rest));
+		size += rest.length;
+	};
+	const end = () => {
+		if (!dropping && size) line(Buffer.concat(parts));
+		else if (dropping) state.skipped++;
+		parts = []; size = 0; dropping = false;
+	};
+	return { push, end, usage, state };
+}
+
+/** A string cut to at most `limit` UTF-8 bytes, without a broken character; and whether it was cut. */
+export function capBytes(text: string, limit: number): [string, boolean] {
+	const bytes = Buffer.from(text, "utf8");
+	if (bytes.length <= limit) return [text, false];
+	return [new TextDecoder("utf-8").decode(bytes.subarray(0, limit)).replace(/�+$/, ""), true];
+}
+
+/** Kills the child's whole process group (it starts detached), else the child alone. */
+export function killGroup(child: Child, signal: string): void {
+	try {
+		if (typeof child?.pid === "number" && child.pid > 0) { process.kill(-child.pid, signal as NodeJS.Signals); return; }
+	} catch { /* fall through to the child itself */ }
+	try { child?.kill?.(signal); } catch { /* already gone */ }
+}
+
+export type RunOptions = {
+	spawn: SpawnFn; clock: Clock; kill: (child: Child, signal: string) => void;
+	onProcessExit: (fn: () => void) => () => void;
+	command: string; prefix: string[]; args: string[]; cwd: string; env: Env;
+	timeoutMs: number; graceMs: number; signal?: AbortSignal; parent: { provider?: string; model?: string };
+};
+
+/** Runs one child to its end and never leaves it behind: a timeout, an abort or
+ * `stop()` sends SIGTERM to its group, then SIGKILL after the grace period. */
+export function runChild(o: RunOptions): { done: Promise<Outcome>; stop: (status: Outcome["status"], signal?: string) => void } {
+	const reader = createEventReader(o.parent);
+	let stderr = Buffer.alloc(0);
+	let status: Outcome["status"] | undefined;
+	let note: string | undefined;
+	let child: Child;
+	let finished = false;
+	const timers: unknown[] = [];
+	let release = () => {};
+	let resolveDone: (outcome: Outcome) => void = () => {};
+	const done = new Promise<Outcome>((r) => { resolveDone = r; });
+	const finish = (exitCode: number | null, failure?: string) => {
+		if (finished) return;
+		finished = true;
+		for (const timer of timers) o.clock.clearTimeout(timer);
+		release();
+		o.signal?.removeEventListener?.("abort", onAbort);
+		reader.end();
+		const s = reader.state;
+		const failed = failure !== undefined || exitCode !== 0 || s.stopReason === "error" || s.stopReason === "aborted";
+		resolveDone({
+			status: status ?? (failed ? "failed" : "completed"), exitCode, text: s.text, stopReason: s.stopReason,
+			errorMessage: failure ?? s.errorMessage, usage: reader.usage,
+			stderrTail: new TextDecoder("utf-8").decode(stderr).replace(/^�+/, ""),
+			note: note ?? (s.skipped ? `${s.skipped} child event(s) over 16 MiB were skipped` : undefined),
+		});
+	};
+	const later = (fn: () => void, ms: number) => {
+		const timer = o.clock.setTimeout(fn, ms);
+		(timer as any)?.unref?.();
+		timers.push(timer);
+	};
+	const stop = (why: Outcome["status"], signal = "SIGTERM") => {
+		if (finished || status) return;
+		status = why;
+		o.kill(child, signal);
+		if (signal !== "SIGKILL") later(() => o.kill(child, "SIGKILL"), o.graceMs);
+		// A child that never reports its exit still ends the call.
+		later(() => { note = "the kill was sent; the child's exit was not observed"; finish(null); }, o.graceMs * 2);
+	};
+	const onAbort = () => stop("aborted");
+	try {
+		child = o.spawn(o.command, [...o.prefix, ...o.args], {
+			cwd: o.cwd, env: o.env, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true,
+		});
+	} catch (error) {
+		finish(null, `could not start pi: ${error instanceof Error ? error.message : String(error)}`);
+		return { done, stop: () => {} };
+	}
+	release = o.onProcessExit(() => o.kill(child, "SIGKILL"));
+	child.stdout?.on?.("data", (chunk: unknown) => reader.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))));
+	child.stderr?.on?.("data", (chunk: unknown) => {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+		stderr = Buffer.concat([stderr, buf]);
+		if (stderr.length > STDERR_TAIL_BYTES) stderr = stderr.subarray(stderr.length - STDERR_TAIL_BYTES);
+	});
+	child.on?.("error", (error: any) => finish(null, `could not start pi: ${error?.code ?? error?.message ?? String(error)}`));
+	child.on?.("close", (code: number | null) => finish(typeof code === "number" ? code : null));
+	later(() => stop("timed_out"), o.timeoutMs);
+	if (o.signal?.aborted) stop("aborted");
+	else o.signal?.addEventListener?.("abort", onAbort, { once: true });
+	return { done, stop };
 }
