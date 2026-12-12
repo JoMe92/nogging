@@ -109,6 +109,99 @@ def full_runs(records, now, days):
             for r in runs_between(records, start, end, "full")]
 
 
+BASELINE_DAYS = 7
+BASELINE_FACTS = ("host", "commit", "config")
+EXCEPTION_ROUTE = "nogg test full --allow-full \"<reason>\""
+BASELINE_NOTE = ("advice only: a timing comparison satisfies no required check and starts no run; "
+                 f"an operator who needs a full run uses the recorded exception `{EXCEPTION_ROUTE}`")
+
+
+def _mismatches(record, current, now, days):
+    """Why the full run `record` is no baseline for `current`; empty when it is."""
+    found, seen = [], record.get("provenance")
+    stamp = when(record)
+    if stamp is None or stamp > now:
+        return ["clock skew: recorded in the future"]
+    if not isinstance(seen, dict) or any(seen.get(k) is None for k in BASELINE_FACTS + ("clean",)):
+        found.append("provenance incomplete")
+    else:
+        if not seen["clean"]:
+            found.append("dirty tree")
+        found.extend(f"{fact} differs" for fact in BASELINE_FACTS if seen[fact] != current[fact])
+    if now - stamp > dt.timedelta(days=days):
+        found.append(f"older than {days} days")
+    return found
+
+
+def comparable_full(records, current, now, days=BASELINE_DAYS):
+    """The newest successful full run matching `current` (a provenance: host,
+    commit, clean, config) within `days`, as {status, source, at, age_seconds,
+    seconds, scope, reasons, note}. `available` only for a match; `historical`
+    names the newest successful full run and why it does not compare;
+    `unavailable` when there is none or this checkout's own facts are unknown.
+    Failed, refused, skipped and partial runs never count."""
+    result = {"status": "unavailable", "source": None, "at": None, "age_seconds": None, "seconds": None,
+              "scope": None, "reasons": [], "window_days": days, "note": BASELINE_NOTE}
+    candidates = sorted((r for r in records if r.get("stage") == "full" and r.get("status") == "passed"
+                         and r.get("exit") == 0 and not r.get("failed_tests")),
+                        key=lambda r: when(r) or EPOCH, reverse=True)
+    if not candidates:
+        result["reasons"] = ["no successful full run recorded"]
+        return result
+    current = current if isinstance(current, dict) else {}
+    own = [f"this checkout's {fact} is unknown" for fact in BASELINE_FACTS if current.get(fact) is None]
+    if current.get("clean") is False:
+        own.append("this checkout has uncommitted changes")
+    elif current.get("clean") is None:
+        own.append("this checkout's tree state is unknown")
+    chosen, reasons = None, own
+    if not own:
+        for record in candidates:
+            if not _mismatches(record, current, now, days):
+                chosen = record
+                break
+    if chosen is None:
+        newest = next((r for r in candidates if (when(r) or now) <= now), None)
+        if newest is None or own:
+            result["reasons"] = own or ["clock skew: recorded in the future"]
+            if newest is None:
+                return result
+        else:
+            reasons = _mismatches(newest, current, now, days)
+        chosen, status = newest, "historical"
+    else:
+        status = "available"
+    result.update(status=status, source=chosen.get("id"), at=chosen.get("at"),
+                  age_seconds=int((now - when(chosen)).total_seconds()), seconds=seconds_of(chosen),
+                  scope={"stage": "full", "trigger": chosen.get("trigger"), "tests": chosen.get("tests")},
+                  reasons=[] if status == "available" else reasons)
+    return result
+
+
+def _age(seconds):
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    if seconds < 86400:
+        return f"{seconds // 3600} h"
+    return f"{seconds // 86400} d"
+
+
+def render_baseline(baseline):
+    """The lines of the comparable full-run baseline."""
+    head = f"comparable full run (same host, commit, clean tree and configuration; {baseline['window_days']}-day window)"
+    if baseline["status"] == "unavailable" or baseline["source"] is None:
+        return [head, f"  unavailable: {'; '.join(baseline['reasons'])}", f"  {baseline['note']}"]
+    scope = baseline["scope"]
+    tests = f", {scope['tests']} tests" if scope.get("tests") is not None else ""
+    line = (f"  {baseline['status']}: run {baseline['source']} at {baseline['at']} ({_age(baseline['age_seconds'])} ago), "
+            f"{baseline['seconds']:.0f} s, scope full via {scope['trigger']}{tests}")
+    lines = [head, line]
+    if baseline["reasons"]:
+        lines.append(f"  not comparable: {'; '.join(baseline['reasons'])}; required checks remain due")
+    lines.append(f"  {baseline['note']}")
+    return lines
+
+
 def week_over_week(records, now):
     """{stage: {...}} for each stage with a run in the last 14 days: the median
     of the last 7 days against the 7 before, and the change in percent. The
@@ -261,10 +354,10 @@ def discovery_gaps(commits, labels_of):
     return gaps
 
 
-def build_report(records, now, days, beads=()):
+def build_report(records, now, days, beads=(), current=None):
     """The `nogg test report --json` document."""
     start = window_start(now, days)
-    return {"schema": SCHEMA, "as_of": now.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat(),
+    return {"baseline": comparable_full(records, current, now),"schema": SCHEMA, "as_of": now.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat(),
             "days": days, "window_from": start.date().isoformat(), "records": len(records),
             "daily": daily_rows(records, now, days), "slowest": slowest_tests(records, now, days),
             "full_runs": full_runs(records, now, days), "week_over_week": week_over_week(records, now),
@@ -303,6 +396,8 @@ def render_report(doc):
     if doc["beads"]:
         lines.append("Beads outside task_sizing.bead_test_lines")
         lines.extend(f"  {b['message']}" for b in doc["beads"])
+    if doc.get("baseline"):
+        lines.extend(render_baseline(doc["baseline"]))
     return lines
 
 

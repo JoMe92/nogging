@@ -18815,8 +18815,26 @@ def test_report(args):
     start = report.window_start(now, days)
     beads = sorted({r["bead"] for r in report.runs_between(records, start, now + dt.timedelta(seconds=1)) if r.get("bead")})
     found = report.bead_findings(usage_report_module().bead_git_lines(ROOT, beads, timeout=60), task_sizing()[0]["bead_test_lines"]) if beads else []
-    doc = report.build_report(records, now, days, found)
+    doc = report.build_report(records, now, days, found, current=test_current_provenance())
     print(json.dumps(doc, indent=2, sort_keys=True) if args.json else "\n".join(report.render_report(doc)))
+def test_provenance(stage, state, settings=None):
+    """The comparison facts of a run of `stage` here: the opaque host discriminator,
+    commit, clean tree and the digest of the stage's command strings (#399)."""
+    stages, runs, _ = testing_modules()
+    settings = settings or testing_settings()
+    try:
+        commands = stages.stage_commands(stage, settings, ci_configured=bool(stages.ci_files(ROOT)),
+                                         test_changed=os.access(ROOT / "scripts/test-changed", os.X_OK))
+    except (OSError, KeyError, ValueError):
+        commands = None
+    config = runs.config_digest(commands, {"stage": stage}) if commands is not None else None
+    return runs.provenance(state=state, host=runs.host_id(), config=config)
+def test_current_provenance():
+    """This checkout's facts for a full-run comparison; never runs a test."""
+    try:
+        return test_provenance("full", testing_state_module().fingerprint(ROOT, test_state_bound()))
+    except (OSError, ValueError, KeyError):
+        return None
 def test_integrity(args):
     """`nogg test integrity [--base REF]`: the integrity rule alone, at the configured level."""
     settings = testing_modules()[0].parse_testing(CFG.get("testing"))[0]
@@ -18980,7 +18998,8 @@ def test_stage(args):
     def finish(status, code, **fields):
         fields = {"trigger": trigger, "reason": reason, **fields}
         record = runs.build_record(stage=stage, status=status, exit_code=code, budget_seconds=budget,
-                                   run_id=run_id, **identity, **fields)
+                                   run_id=run_id, provenance=test_provenance(stage, identity["state"], settings),
+                                   **identity, **fields)
         try:
             runs.append_record(TEST_STATE, record)
         except OSError as exc:
