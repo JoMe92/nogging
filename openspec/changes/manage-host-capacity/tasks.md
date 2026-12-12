@@ -21,6 +21,6 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §4 and the matching host-capacity requirement. Extend the timing record and report compatibility path. Include a bounded freshness rule, non-identifying host discriminator and explicit unknown treatment for old records. Document the existing CI and exception policy.
   Tests: small (matching, legacy records, lineage, failure, stale and dirty facts). Medium (isolated timing history on two hosts, no execution side effects). Check: scripts/lib/testing_runs_test.py, scripts/lib/testing_report_test.py, scripts/nogg-test-report.test.sh
 
-- [ ] TASK-HCP-005 [standard] [~470 loc] Identify costly test areas for human review (GitHub #414).
+- [x] TASK-HCP-005 [standard] [~470 loc] Identify costly test areas for human review (GitHub #414).
   Follow design §5 and the matching host-capacity requirement. Extend reporting with a read-only candidate view and optional advisory ratio. Reuse Bead counts, recorded slow cases and existing budgets. Keep mutation analysis in the deferred follow-up. No automatic pruning or scheduling.
   Tests: small (zero denominator, moved suites, unsupported mapping, duplicates and ranking). Medium (real fixture history, bounded output, absent data, unmodified files and unchanged integrity verdicts). Check: scripts/lib/testing_report_test.py, scripts/lib/testing_runs_test.py, scripts/nogg-test-report.test.sh, scripts/check-test-integrity.test.sh
