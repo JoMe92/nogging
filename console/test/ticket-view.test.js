@@ -142,3 +142,24 @@ test('a feature ticket, or a routine one a planner worked on, still waits for a 
   assert.ok(!texts(handed).join('').includes('No change needed'));
   assert.match(buttonsOf(handed)[0].attrs.class, /\bds-btn-primary\b/);
 });
+
+// TASK-WDT-001: the linked ticket's plan counts tasks from the same resolver as the Roadmap.
+test('A linked ticket shows closed tasks of the total with the unresolved ones and why', () => {
+  const unresolved = { id: 'TASK-P-002', done: false, text: 'Foreign', bead_id: null, bead_status: null, mirror: 'unknown', unresolved: 'foreign',
+    unresolved_text: 'Only a Bead of another change carries this task id.', candidates: ['SPEC-x9'] };
+  const exact = { id: 'TASK-P-001', done: true, text: 'Exact', bead_id: 'SPEC-p1', bead_status: 'closed', mirror: 'matches', unresolved: null, candidates: [] };
+  const linked = unplanned('feature', { stage: 'in-work' }, { change: 'partial', on_develop: true, tasks: [exact, unresolved],
+    tasks_done: 1, tasks_total: 2, tasks_unresolved: 1, tasks_reopened: 0, tasks_mirror_pending: 0 });
+  const text = sectionText(ticketNodes(linked), 'data-plan');
+  assert.match(text, /1 of 2 tasks closed · 1 unresolved\./);
+  assert.match(text, /Only a Bead of another change carries this task id\. Inspect: SPEC-x9/);
+  assert.match(text, /Pull request, CI, owner acceptance and archive are separate facts/);
+});
+
+test('A linked ticket from an older answer shows its tasks without counters', () => {
+  const linked = unplanned('feature', { stage: 'in-work' }, { change: 'partial', on_develop: true,
+    tasks: [{ id: 'TASK-P-001', done: true, text: 'Exact', bead_id: 'SPEC-p1', bead_status: 'closed' }] });
+  const text = sectionText(ticketNodes(linked), 'data-plan');
+  assert.doesNotMatch(text, /tasks closed/);
+  assert.match(text, /TASK-P-001/);
+});

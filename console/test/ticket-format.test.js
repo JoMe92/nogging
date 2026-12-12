@@ -111,11 +111,14 @@ test('a ticket link and the detail fields', () => {
 
 test('the roadmap counts tasks done of total', () => {
   const { changes } = example('roadmap');
-  assert.deepEqual(progressOf(changes[0]), { done: 1, total: 3, text: '1 of 3', percent: 33 });
+  const head = ({ done, total, text, percent }) => ({ done, total, text, percent });
+  assert.deepEqual(head(progressOf(changes[0])), { done: 1, total: 3, text: '1 of 3', percent: 33 });
+  assert.equal(progressOf(changes[0]).facts, '', 'an older answer carries no counters and no facts');
   assert.deepEqual(progressOf({ tasks_done: 9, tasks_total: 5 }).text, '5 of 5', 'done never exceeds the total');
-  assert.deepEqual(progressOf({ tasks_done: 0, tasks_total: 0 }), { done: 0, total: 0, text: '0 of 0', percent: 0 });
+  assert.deepEqual(head(progressOf({ tasks_done: 0, tasks_total: 0 })), { done: 0, total: 0, text: '0 of 0', percent: 0 });
   const line = taskLine(changes[0].tasks[0]);
-  assert.deepEqual(line, { id: 'TASK-BF-001', done: true, text: 'Filters narrow the board.', facts: 'standard · security · ~750 loc', beadId: 'SPEC-e001', beadStatus: 'closed' });
+  assert.deepEqual(line, { id: 'TASK-BF-001', done: true, text: 'Filters narrow the board.', facts: 'standard · security · ~750 loc', beadId: 'SPEC-e001', beadStatus: 'closed',
+    unresolved: '', candidates: [], mirror: '', note: '' });
   assert.equal(taskLine({ id: 'TASK-X-001', size: null }).facts, '');
 });
 

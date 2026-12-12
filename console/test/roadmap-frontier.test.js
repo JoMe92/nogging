@@ -88,3 +88,69 @@ test('Hostile ids and stage names stay text', () => {
   const all = findAll(nodes, () => true).map((n) => n.tag);
   assert.ok(!all.includes('img') && !all.includes('script') && !all.includes('b'));
 });
+
+// TASK-WDT-001: exact task progress. The partial fixture has one exact closed task, one foreign
+// match and one duplicate mapping: the page says one of three closed and two unresolved.
+function partialData() {
+  const base = { done: false, tier: 'standard', security: false, size: null, ticked: false, mirror: 'unknown', unresolved: null, unresolved_text: null, candidates: [], bead_id: null, bead_status: null };
+  return {
+    changes: [{ name: 'partial', summary: '', state: 'open', tasks_done: 1, tasks_total: 3, tasks_unresolved: 2, tasks_reopened: 0, tasks_mirror_pending: 0,
+      linked_tickets: [], planned_at: null, ready: 0, in_work: 0, blocked: 0, waiting: 0, closed: 1,
+      tasks: [
+        { ...base, id: 'TASK-P-001', text: 'Exact', done: true, ticked: true, mirror: 'matches', bead_id: 'SPEC-p1', bead_status: 'closed', ready: false, blockers: [] },
+        { ...base, id: 'TASK-P-002', text: 'Foreign', ticked: true, unresolved: 'foreign', unresolved_text: 'Only a Bead of another change carries this task id.', candidates: ['SPEC-x9'], ready: false, blockers: [] },
+        { ...base, id: 'TASK-P-003', text: 'Duplicate', unresolved: 'duplicate', unresolved_text: 'More than one Bead carries this exact pair; none is picked.', candidates: ['SPEC-p3', 'SPEC-p4'], ready: false, blockers: [] },
+      ] }],
+    archived: [],
+  };
+}
+
+test('The partial fixture shows one of three closed and two unresolved tasks, without a completion claim', () => {
+  const section = find(roadmapNodes(partialData()), (n) => n.tag === 'section' && n.getAttribute('data-change') === 'partial');
+  const progress = find(section, (n) => hasClass(n, 'roadmap-progress'));
+  assert.match(textOf(progress), /1 of 3 tasks closed.*2 unresolved/);
+  assert.equal(find(section, (n) => n.tag === 'progress').getAttribute('aria-label'), '1 of 3 tasks closed');
+  assert.doesNotMatch(textOf(section), /\bDone\b|All tasks closed/);
+  assert.match(textOf(find(section, (n) => hasClass(n, 'progress-scope'))), /Pull request, CI, owner acceptance and archive are separate facts/);
+});
+
+test('An unresolved task says why and links its candidates; a picked Bead is never named', () => {
+  const rows = findAll(roadmapNodes(partialData()), (n) => hasClass(n, 'task-unresolved'));
+  assert.deepEqual(rows.map(textOf), [
+    'Only a Bead of another change carries this task id. Inspect: SPEC-x9',
+    'More than one Bead carries this exact pair; none is picked. Inspect: SPEC-p3, SPEC-p4',
+  ]);
+  assert.deepEqual(findAll(rows[1], (n) => n.tag === 'a').map((n) => n.getAttribute('href')), ['#/ticket/SPEC-p3', '#/ticket/SPEC-p4']);
+});
+
+test('A reopened checked task and a pending tick are told apart and counted', () => {
+  const data = partialData();
+  const [exact, foreign] = data.changes[0].tasks;
+  Object.assign(exact, { done: false, bead_status: 'open', mirror: 'reopened' });
+  Object.assign(foreign, { unresolved: null, unresolved_text: null, candidates: [], done: true, bead_id: 'SPEC-p2', bead_status: 'closed', ticked: false, mirror: 'pending' });
+  Object.assign(data.changes[0], { tasks_done: 1, tasks_unresolved: 1, tasks_reopened: 1, tasks_mirror_pending: 1 });
+  const section = find(roadmapNodes(data), (n) => n.tag === 'section' && n.getAttribute('data-change') === 'partial');
+  assert.match(textOf(find(section, (n) => hasClass(n, 'roadmap-progress'))), /1 of 3 tasks closed.*1 unresolved · 1 reopened · 1 tick pending/);
+  const notes = findAll(section, (n) => hasClass(n, 'task-note')).map(textOf);
+  assert.ok(notes.some((t) => /^Reopened: .*counts as open/.test(t)));
+  assert.ok(notes.some((t) => /^Closed; the tick in tasks.md is still pending/.test(t)));
+});
+
+test('A complete change is labelled by its tasks, not as delivered; an older answer has no notes', () => {
+  const data = partialData();
+  data.changes[0].state = 'done';
+  assert.match(textOf(find(roadmapNodes(data), (n) => n.tag === 'h2' && /partial/.test(textOf(n)))), /All tasks closed/);
+  const older = clone(example.data);
+  const nodes = roadmapNodes(older);
+  assert.equal(find(nodes, (n) => hasClass(n, 'task-note')), null);
+  assert.equal(find(nodes, (n) => hasClass(n, 'progress-facts')), null);
+  assert.match(textOf(find(nodes, (n) => hasClass(n, 'roadmap-progress'))), /1 of 3 tasks closed/);
+});
+
+test('Hostile reasons and candidate ids in a task stay text', () => {
+  const data = partialData();
+  data.changes[0].tasks[1].unresolved_text = '<img src=x>';
+  data.changes[0].tasks[1].candidates = ['<script>'];
+  const tagsFound = findAll(roadmapNodes(data), () => true).map((n) => n.tag);
+  assert.ok(!tagsFound.includes('img') && !tagsFound.includes('script'));
+});

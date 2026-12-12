@@ -91,6 +91,18 @@
               "closed": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "tasks_unresolved": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tasks_reopened": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tasks_mirror_pending": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "additionalProperties": false
@@ -464,6 +476,47 @@
           "items": {
             "type": "string"
           }
+        },
+        "ticked": {
+          "type": "boolean"
+        },
+        "mirror": {
+          "enum": [
+            "matches",
+            "pending",
+            "reopened",
+            "unknown"
+          ]
+        },
+        "unresolved": {
+          "oneOf": [
+            {
+              "enum": [
+                "missing",
+                "foreign",
+                "labels",
+                "duplicate",
+                "repeated",
+                "status"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unresolved_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5
         }
       },
       "additionalProperties": false

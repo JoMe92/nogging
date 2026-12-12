@@ -128,4 +128,38 @@ assert order["version"] == 3 and order["steps"] == [{"step": 1, "changes": [{"na
 assert order["conflicts"] == [], "a conflict with a change that is not open is kept but not shown"
 PY
   echo "ok   - nogg api roadmap: the plan record is no change, order is present"
+
+  # TASK-WDT-001: the Roadmap and a linked ticket count the same exact pairs from one tracker read.
+  # One exact closed task, one foreign match and one duplicate mapping show one of three closed.
+  printf -- '- [x] TASK-A-001 [standard] Exact.\n- [x] TASK-A-002 [standard] Foreign.\n- [ ] TASK-A-003 [standard] Duplicate.\n' \
+    >"$work/openspec/changes/alpha/tasks.md"
+  python3 - "$STUB_BEADS" <<'PY'
+import json, sys
+def row(identifier, status, labels):
+    return {"id": identifier, "title": identifier, "status": status, "issue_type": "task", "labels": labels,
+            "created_at": "2026-12-11T10:00:00Z", "updated_at": "2026-12-11T10:00:00Z"}
+rows = json.load(open(sys.argv[1]))
+rows += [row("SPEC-lnk", "open", ["nogg:change:alpha"]),
+         row("SPEC-a1", "closed", ["openspec:change:alpha", "openspec:task:TASK-A-001"]),
+         row("SPEC-a2", "closed", ["openspec:change:beta", "openspec:task:TASK-A-002"]),
+         row("SPEC-a3", "open", ["openspec:change:alpha", "openspec:task:TASK-A-003"]),
+         row("SPEC-a4", "closed", ["openspec:change:alpha", "openspec:task:TASK-A-003"])]
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+  before="$(sha256sum "$STUB_BEADS")"
+  roadmap_out="$(nogg api roadmap)"
+  ticket_out="$(nogg api ticket SPEC-lnk)"
+  [[ "$before" == "$(sha256sum "$STUB_BEADS")" ]] || { echo "FAIL - progress read changed the tracker"; exit 1; }
+  python3 - "$roadmap_out" "$ticket_out" <<'PY'
+import json, sys
+change = next(c for c in json.loads(sys.argv[1])["data"]["changes"] if c["name"] == "alpha")
+plan = json.loads(sys.argv[2])["data"]["plan"]
+assert (change["tasks_done"], change["tasks_total"], change["tasks_unresolved"], change["state"]) == (1, 3, 2, "open"), change
+assert [t["unresolved"] for t in change["tasks"]] == [None, "foreign", "duplicate"], change["tasks"]
+assert all(t["bead_id"] is None for t in change["tasks"][1:]), "no candidate is picked"
+for key in ("tasks_done", "tasks_total", "tasks_unresolved"):
+    assert plan[key] == change[key], (key, plan, change)
+assert [t["unresolved"] for t in plan["tasks"]] == [t["unresolved"] for t in change["tasks"]]
+PY
+  echo "ok   - nogg api roadmap and ticket: one of three closed, two unresolved, same count, no write"
 )

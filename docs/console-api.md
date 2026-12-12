@@ -286,10 +286,19 @@ within that skew can leave the ticket at `rejected`, where it can still be accep
 `nogg api roadmap` prints the changes under `openspec/changes/` of the canonical checkout, without
 `archive/`. Each change has `name`, a `summary` (the first sentence of the proposal's `## Why`, at most
 300 characters), `tasks` (`id`, `done`, `text` (first sentence, at most 200 characters), `tier`,
-`security`, `size`, and the mapped `bead_id` with its `bead_status`), `tasks_done` and `tasks_total`,
-`state` (`open`, or `done` when every mapped Bead is closed), `planned_at` (its newest planning
+`security`, `size`, and the exact `bead_id` with its `bead_status`; both are `null` when no single Bead
+carries the change and task pair), `tasks_done` (tasks whose exact Bead is closed) and `tasks_total`,
+`state` (`open`, or `done` when the change has tasks and every one has an exact closed Bead), `planned_at` (its newest planning
 commit) and the `linked_tickets`. Changes with open tasks come first, newest planning commit first;
 done changes come last. `archived` lists the ten most recent archived changes by `name` and `date`.
+
+Each task also has `ticked` (the tick in `tasks.md`, kept apart), `mirror` (`matches`, `pending` for a
+closed Bead with an empty tick, `reopened` for a tick over a Bead that is not closed, or `unknown`),
+`unresolved` (`null`, or `missing`, `foreign`, `labels`, `duplicate`, `repeated` or `status`),
+`unresolved_text` and up to five `candidates`, the ids to inspect. Each change has the counters
+`tasks_unresolved`, `tasks_reopened` and `tasks_mirror_pending`; a ticket's `plan` carries the same
+five counters from the same read. These fields are optional: an older answer without them is shown as
+plain counts. Reading never writes to the tracker.
 
 The roadmap also reports the ready frontier and the flow (read-only, from the Beads read it already
 makes and the `bd ready` list). Each change has the counts `ready` (open and listed by `bd ready`),
