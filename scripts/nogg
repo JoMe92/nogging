@@ -11250,6 +11250,11 @@ def _await_pi_ready(name, timing):
         if state == "ready":
             _record_input_ready(path, "pi-marker", max(deadline, time.monotonic() + interval))
             return
+        # A resumed session whose marker names another session is not merely
+        # stale: it opened the wrong one, so it is stopped and reported now.
+        if (state == "stale" and _rec.get("pi_resumed") and not _rec.get("pi_identity_proven_at")
+                and pi_record_reported_file(name, path, _rec)[0] == "mismatch"):
+            pi_session_identity(name, path, _rec, timing)
         missing = "no readiness marker yet" if state == "absent" else f"its readiness marker is stale ({why})"
         remaining = deadline - time.monotonic()
         if remaining <= 0:

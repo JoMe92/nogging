@@ -87,7 +87,8 @@ import json, sys
 cfg = json.load(open(sys.argv[1]))
 for key in ("session_launch_profile", "session_launch_prompt", "agent_routing"):
     cfg.pop(key, None)
-cfg.update(session_stop_grace_seconds=0, session_delivery_timeout_seconds=2)
+cfg.update(session_stop_grace_seconds=0, session_delivery_timeout_seconds=2,
+           session_startup_timeout_seconds=3)
 json.dump(cfg, open(sys.argv[1], "w"), indent=2)
 PY
 # Marked trusted, so the cold launch has the authority the --full-access resume gets.
@@ -246,18 +247,19 @@ sleep 300 & sleeper=$!
 # No inbox reader runs here, so the marker's heartbeat is left unrefreshed: the
 # inbox ignores it and input takes the pane path, while the session identity is
 # still read from it.
-write_marker() {   # <session id> <session file>
+write_marker() {   # <session id> <session file> [fresh: a reader refreshed it just now]
   mkdir -p "$sessions/$name.pi-inbox"; chmod 700 "$sessions/$name.pi-inbox"
-  python3 - "$sessions/$name.pi-inbox/ready.json" "$sleeper" "$1" "$2" <<'PY'
+  python3 - "$sessions/$name.pi-inbox/ready.json" "$sleeper" "$1" "$2" "${3:-}" <<'PY'
 import datetime, json, os, sys, time
-path, pid, sid, file = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+path, pid, sid, file, fresh = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
 start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
 when = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=2)).isoformat()
 with open(path, "w") as f:
     json.dump({"protocol": 1, "pid": pid, "start_time": start, "pi_session_id": sid,
                "session_file": file, "written_at": when}, f)
 os.chmod(path, 0o600)
-os.utime(path, (time.time() - 60, time.time() - 60))
+if not fresh:
+    os.utime(path, (time.time() - 60, time.time() - 60))
 PY
 }
 other=$(python3 -c 'import uuid; print(uuid.uuid4())')
@@ -272,6 +274,27 @@ else
   else
     bad "mismatch handling (state=$state)"; cat "$work/send.log"
   fi
+fi
+
+# --- the same holds when the kickoff waits for an inbox reader's readiness ------------------
+launch "$work/resume2.log" --full-access --resume "$sid" || bad "second exact resume was refused"
+resumed2=$(ls -t "$sessions"/sf-*.json | grep -v settings | head -1)
+name=$(basename "$resumed2" .json)
+python3 - "$resumed2" <<'PY'
+import json, sys
+rec = json.load(open(sys.argv[1])); rec["pi_inbox"] = True   # its lifecycle extension reads the inbox
+json.dump(rec, open(sys.argv[1], "w"))
+PY
+write_marker "$other" "$(dirname "$session_file")/x_$other.jsonl" fresh
+pasted_before=$(pasted)
+if "$root/scripts/nogg" session kickoff "$name" --message "first instruction" >"$work/kickoff.log" 2>&1; then
+  bad "A resumed inbox session that opens another ID received its kickoff"
+else
+  state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$resumed2")
+  grep -qF "$other" "$work/kickoff.log" && [[ $state == stopped && $(pasted) == "$pasted_before" ]] \
+    && [[ -z $(ls "$sessions/$name.pi-inbox" | grep -v '^ready.json$') ]] \
+    && ok "A resumed session that opens another ID is stopped at kickoff too (inbox readiness path)" \
+    || { bad "kickoff mismatch handling (state=$state)"; cat "$work/kickoff.log"; }
 fi
 
 # --- a cold session's own report records its file ---------------------------------------
