@@ -32,7 +32,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
 
 ## 2. Planner Dialogue
 
-- [ ] TASK-NCW-007 [complex] [security] [~850 loc] Enrol an owner and resume private planning drafts on paired devices.
+- [x] TASK-NCW-007 [complex] [security] [~850 loc] Enrol an owner and resume private planning drafts on paired devices.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Implement owner-scoped draft list, new, rename, search and archive with authenticated reads and named grants. Add owner pairing and revocation without changing existing login privileges. Bind private state to the canonical project and enforce limits.
   Tests: small (ownership, state version, malformed IDs and redaction). Medium (pair, revoke, replay expired code, cross-repository access and restart). Check: console/test/planner-owner.test.js, scripts/console-planner-owner.test.sh.
 

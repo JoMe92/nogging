@@ -1259,13 +1259,20 @@ anyone.
   (`#/planner?archived=1`), where **Restore** brings one back. Every change names the version it was
   made on: when another device changed the draft first, the page says so and shows the newer one.
 
-Limits: 16 owners per project, 8 active devices per owner, 500 drafts per owner, titles of at most
-120 characters.
+Limits: 16 owners with an active device per project (an owner whose last device was revoked holds
+no slot), 8 active devices per owner, 500 drafts per owner, titles of at most 120 characters. One
+login enrols at most three owners an hour and may fail five pairing codes a minute; one owner makes
+at most ten pairing codes in ten minutes.
 
 ### How it is kept
 
 Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
-`SameSite=Strict`, `Path=/api/v1/planner`, 400 days. The key is never shown or logged. The host keeps
+`SameSite=Strict`, `Path=/api/v1/planner`, 400 days. The key is never shown or logged. It has no
+`Secure` attribute because the Console serves plain HTTP, where a browser would drop such a cookie.
+The key is bound to the project, not to the port: after the Console moves to another port, the
+cookie of the old port still works and is handed back under the new name. A browser that sends the
+keys of two different owners (another page on the same host can set a cookie for this one) is
+refused with `owner_ambiguous` rather than given either owner. The host keeps
 only its lookup name, the SHA-256 of the project id and the key, so a key opens nothing in another
 repository. The state is under `.nogging/state/console/planner/` of the canonical checkout:
 directories `0700`, files `0600`, written atomically and never through a link; a file that is a link,
@@ -1279,6 +1286,10 @@ readable by others or of another user is refused, never repaired.
 | `devices/<lookup>.json` | which owner and device a key stands for |
 | `pairing/<lookup>.json` | an open pairing code: its owner, the device that made it, its expiry |
 | `audit.jsonl` | one line per enrolment, pairing code, pairing, refused code and revocation: the time, the act and short owner and device ids, never a key, a code, a label or a title |
+
+The project id is taken from the canonical root `nogg api version` names. Moving or renaming the
+checkout therefore changes the id: the planner answers `project_mismatch`, every owner key stops
+working and the drafts stay on disk untouched. Moving the checkout back restores access.
 
 Every file carries the state version `v`. A Console that finds a newer version shows
 *The planner state was written by a newer Console* and reads nothing (`state_too_new`), so a
@@ -1301,12 +1312,13 @@ example in [`examples/planner.json`](../schemas/console-api/v1/examples/planner.
 | `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
 | `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
 | `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
-| `POST /api/v1/planner/drafts` `{"title"}` | `201 {"draft"}` |
+| `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |
 | `GET /api/v1/planner/drafts/<id>` | `{"draft"}`; `404 unknown_draft` for another owner's draft |
 | `POST /api/v1/planner/drafts/<id>/rename` `{"title", "version"}` | `{"draft"}`; `409 stale_version` with the current `draft` |
 | `POST /api/v1/planner/drafts/<id>/archive` `{"archived", "version"}` | `{"draft"}`; `409 stale_version` |
 
-Without an owner cookie the owner and draft routes answer `403 owner_required`; a planner state that
+Without an owner cookie the owner and draft routes answer `403 owner_required`, with keys of two
+owners `409 owner_ambiguous`; a planner state that
 cannot be read safely answers `503` with `project_mismatch`, `state_too_new`, `state_unsafe` or
 `state_corrupt`. The code is `server/planner/` (`store.js`, `owner.js`, `drafts.js`),
 `server/routes/planner.js`, `web/planner-client.js` and `web/views/planner.js`.
