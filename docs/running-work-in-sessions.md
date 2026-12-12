@@ -630,6 +630,33 @@ refused while another Lead holds that Bead and its backend session is live, nami
 assigned to a session this host has no record of is refused too. The refusal and its way out are in
 [Failure recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer).
 
+### Session ceilings
+
+An optional [`session_limits`](configuration.md#session_limits) block caps how
+many sessions of one agent run at once for this project on this host, for
+example three Claude sessions. `session launch` checks it after routing has
+chosen the agent and before anything starts: it takes a lock in the main
+checkout's `.nogging/state/session-capacity/`, counts again what is running and
+reserves a slot. So two launches racing for the last slot admit only one, from
+the main checkout and from linked worktrees alike, and the other exits 1 with
+the count, the scope and what to do. Nothing is queued and no other agent is
+chosen.
+
+What counts: an active record of that agent whose backend session is live,
+one whose liveness cannot be read (counted as live, so a tmux server that
+cannot be reached never frees slots), and a launch admitted but still
+starting. A failed launch returns its slot at once. A launcher that crashes
+holds a lock that dies with it, so the next launch drops its reservation; an
+entry that cannot be read is kept and counted, and an unreadable ledger
+refuses launches until you look at it. An exact `--resume` starts a new
+process and needs a free slot; adopting the live orchestrator starts none.
+
+The count covers this one project on this one host. It is not a provider
+quota, it does not change the usage gate, and test slots are separate.
+Lowering a ceiling stops nothing. `doctor` and `session list` print each
+agent's count, for example
+`session limits: claude 3/3: at its ceiling, new claude launches are refused`.
+
 ## The always-on Orchestration Agent
 
 The **Orchestration Agent** is a special supervised session — Bead-less,
