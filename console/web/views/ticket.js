@@ -26,7 +26,7 @@ import { taskNote } from './roadmap.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
-import { progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
+import { COMPARISON_LIMIT, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
@@ -236,6 +236,12 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
   section.append(el('p', { class: 'detail-none' }, release
     ? `Released${release.at ? ` at ${plainText(String(release.at), 40)}` : ''}${release.plan_commit ? ` for plan commit ${plainText(String(release.plan_commit), 64).slice(0, 12)}` : ''}.`
     : 'Not released yet: no Lead starts until the plan is released.'));
+  // Why the plan commit moved since the release (workspace-delivery-trust Decision 2): text only.
+  const comparison = planComparison(ticket);
+  if (comparison) {
+    section.append(el('div', { class: 'plan-comparison', 'data-comparison': comparison.status, role: 'note' },
+      el('p', {}, comparison.headline), el('p', {}, comparison.next), el('p', { class: 'detail-none' }, COMPARISON_LIMIT)));
+  }
   const rows = progressRows(ticket, liveState);
   const rework = reworkIds(ticket);
   section.append(rows.length === 0
