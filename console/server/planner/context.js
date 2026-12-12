@@ -143,8 +143,12 @@ export function createContext(state, { chats, now = Date.now, extractFile = extr
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
   }
 
-  // Uploads past their expiry are removed whenever the chat's material is touched.
+  // Uploads past their expiry are removed whenever the chat's material is touched, and so is an
+  // attachment directory a crash left without its meta.json (it never became an attachment).
   function expire(owner, chat) {
+    for (const id of ids(owner, chat, 'attachments')) {
+      if (!metaOf(owner, chat, 'attachments', id)) removeDir(at(owner, chat, 'attachments', id));
+    }
     let removed = 0;
     for (const id of ids(owner, chat, 'uploads')) {
       const meta = metaOf(owner, chat, 'uploads', id);
@@ -337,6 +341,18 @@ export function createContext(state, { chats, now = Date.now, extractFile = extr
           writeDoc(at(owner, chat, 'attachments', meta.id, 'meta.json'), { ...meta, sent: request });
         }
         return blocks.length ? `${ATTACHMENTS_HEAD}${blocks.join('\n')}\n\n` : '';
+      });
+    },
+
+    /** The turn `request` never reached the model: what it was to carry waits for the next message again. */
+    untake(owner, chat, request) {
+      return chats.locked(owner, chat, () => {
+        let back = 0;
+        for (const meta of all(owner, chat).filter((m) => m.sent === request)) {
+          writeDoc(at(owner, chat, 'attachments', meta.id, 'meta.json'), { ...meta, sent: null });
+          back += 1;
+        }
+        return back;
       });
     },
   };
