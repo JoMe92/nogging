@@ -9,8 +9,48 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-12
+
 ### Added
 
+- The Console is a product workspace with one shell. Its seven parent sections sit in a rail on a
+  wide screen, a drawer on a tablet and a bottom bar on a phone, each page knows its parent
+  section, and Back returns to where you came from. Overview shows the decisions that wait, the
+  running work, the next work and the results; a ticket's page has "Where this stands" with the
+  owner's stage, a timeline, the next step and a reason for every step that is not available, and
+  the Board shows the owner stage, a routine mark and a technical task filter. Agents and Session
+  separate what an agent does from display controls, and Usage and Settings explain why a request
+  is unavailable and preview it first. The Roadmap shares a change selection with the Graph,
+  explains the order of work and opens the Graph on the selected change with a text alternative.
+  `docs/console.md` describes the sections and the responsive navigation, and
+  `docs/console-design-system.md` the v2 roles, density tokens and freshness and priority rows.
+  (SPEC-p8wi, SPEC-g9jc, SPEC-eguz, SPEC-ijik, SPEC-ongl, SPEC-ky40)
+- The Console has a Queue (`#/queue`), and `nogg ticket queue --adopt <version>` and `--move
+  <change> --top|--before|--after` order what runs next. The page shows one next-step sentence, the
+  revision preview with a confirmed adoption, a read-only preview of what nogg would select and the
+  running, eligible, waiting and unreleased groups; eligible work moves among its step's peers by
+  drag, by the Move menu or by Alt and the arrow keys, and waiting work says why. The command runs
+  behind the ticket gate and the roadmap write lock, writes only the plan record's `nogg_queue`
+  (never a ticket rank), and refuses a stale queue version, a changed roadmap and an ineligible
+  change without writing. `nogg api roadmap` carries a `queue` section. (SPEC-a60j)
+- The Console has a Planner with private drafts. An owner is enrolled explicitly, another device
+  joins with a single-use pairing code valid five minutes, a login no longer stands for a person,
+  and a revoked device is refused at once. Drafts are owner-scoped and versioned under the Console
+  state directory (private directories and files, a project binding that refuses state copied
+  under another root), with search, New chat, archive and restore. The routes sit behind the
+  login, CSRF and an HttpOnly owner cookie, and an owner key survives a port move.
+  `docs/console.md` has the Planner section and `schemas/console-api/v1/planner.schema.json` the
+  contract. (SPEC-z4x3)
+- Settings shows which page, service and CLI are running: the Console serves a build digest and a
+  signed-in `/api/v1/build` diagnosis, and `docs/console.md` explains how to recover from a
+  mismatch. (SPEC-n79v)
+- A task's progress counts exact change and task Bead pairs, and the Roadmap and a ticket's plan
+  list unresolved, reopened and pending-tick tasks. `nogg api ticket` carries a `plan.comparison`
+  that compares the released and current plan trees for content, so the release dialog explains a
+  plan commit that moved since the release and shows a progress-only commit as that; a tick after
+  the dialog was read still needs a new confirmation. (SPEC-4bb5, SPEC-ew0d)
+- `nogg doctor` notes a likely slow test temporary directory under WSL, detected from mount
+  metadata. (SPEC-h73i)
 - The Console answers one current worker question from the Inbox: a blocked Lead's report offers its listed options or a free answer, a confirmation names the worker, launch, task, question and quoted answer, and nogg checks them again just before the existing verified send, so a replacement worker or a changed question receives nothing. The receipt shows queued, received, unknown and resolved separately and an unknown answer is never resent. Planners, dialogs and agents without a verified transport stay read-only. New: `nogg api question <session>`, `nogg ticket answer` and the `ticket.answer` action.
 - The Console has an Inbox (`#/inbox`) that groups what waits for the owner by decision, review, operational problem and watch, with age, risk, impact, a recommendation, the work affected and one safe next step. A deferred report only hides in this browser, a report that leaves the list stays in a history as resolved, superseded or later activity, a stale or unreadable source resolves nothing, and `#/inbox/<kind>/<ref>` opens one report on a phone. `nogg api attention` items carry the matching fields.
 - Operators can see and install both orchestrator runtimes: `orchestrator status` (and its new
@@ -159,6 +199,18 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- The public guide is routed and drawn again: the README, the docs and the Pages home point at four
+  rebuilt diagrams (quick start, daily workflow, communication model and tool map), owners,
+  operators, newcomers and contributors are sent to one reviewable first change that follows
+  failure recovery and boundaries, and the public guide's release claims are recorded. Release
+  copy, a demo script, an asset list, a rollback checklist and GitHub profile and social card
+  proposals are drafted for the maintainers. (SPEC-dxo4, SPEC-2hhu, SPEC-rse4, SPEC-qvgc)
+- `task-done` binds the tick to the assigned Bead, and a Lead commits the staged tick unchanged
+  with its last work: the tick path runs its Git calls without hooks, fsmonitor or inherited `GIT_*`
+  variables, only the generated checkbox is staged and verified, and a refusal names its reason.
+  AGENTS.md, the agent blocks, the operating model and the Pi guidance say so. (SPEC-67nk)
+- Planned, not yet built: the Console Dashboard page replaces `nogg dashboard`; nothing in this
+  release runs it.
 - A Codex lead, planning or specialist launch under a host-access profile (`sandbox =
   "danger-full-access"`) is now refused before any side effect, and `session capabilities` answers
   `no` for it, enforced by `launch`: only `--role orchestrator` receives Codex host access, through
@@ -198,6 +250,25 @@ and GitHub Releases for that history.
 
 ### Fixed
 
+- A Lead whose rebased branch was pushed under a second name (`git push -u origin HEAD:<branch>-v2`)
+  is no longer nudged again and again for unpushed work. A configured remote feature branch at
+  exactly HEAD proves the push, and a replacement pull request counts as delivery only when it is
+  the one the latest explicit `done` names, in this repository, based on `develop`, with the full
+  head SHA and this Bead only, open or merged; an acknowledgement covers only its own pull request.
+  `docs/failure-recovery.md` says how to compare HEAD, the stale same-name ref and the upstream.
+  (SPEC-os44)
+- Session wake and dispatch keep what a Lead said: an explicit `done` without a pull request is
+  reported and kept until delivery or an answer, an explicit blocker survives a restarted rule clock
+  until its session answers it, a cleared item is explained from verified delivery evidence, and
+  each fixed reason is audited. (SPEC-zbib, SPEC-has0, SPEC-uax2, SPEC-aptu)
+- A Claude usage-limit screen is resumed once after its reset, never early and never after the
+  session went on: one durable resume marker per limit is shared by dispatch and
+  resume-when-ready, and the reset is anchored to the hook event or the first sighting of the
+  screen. (SPEC-k3kx, SPEC-niec)
+- `worktree implement` retires an abandoned allocation reservation without touching any work, and
+  `docs/failure-recovery.md` covers a failed or interrupted allocation. (SPEC-nr7j)
+- A hostless multi-machine loop rule is validated as a whole before any `loop add` write and can be
+  repaired by `loop remove`. (SPEC-a7f0)
 - A supervised Pi session launched with the `openspec/` fence can be kicked off again.
   `session kickoff` used to wait 120 s and refuse, because Pi's readiness marker named a process
   in the fence's own PID namespace, which was judged stale. Nogging now finds that process under
