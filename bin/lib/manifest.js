@@ -84,6 +84,7 @@ module.exports = {
     'scripts/lib/orchestrator_status.py',
     'scripts/lib/session_pause.py',
     'scripts/lib/session_wake.py',
+    'scripts/lib/session_view.py',
     'scripts/lib/session_warm.py',
     'scripts/lib/session_capacity.py',
     'scripts/lib/startup_progress.py',

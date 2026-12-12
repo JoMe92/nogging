@@ -22,6 +22,11 @@ scripts/nogg orchestrator stop      # stop + disable it and end the session
 - **From the delivery host:** `scripts/nogg session attach nogg-orchestrator-<slug>`
   (read-only: add `--read-only`), or `scripts/nogg session log
   nogg-orchestrator-<slug> --follow`.
+- **Routine reads stay short:** `scripts/nogg session list --running --brief` (add `--bead <id>`
+  or `--role <role>`), `session log <name> --summary` for the last event and explicit signal with
+  its age, and `session log <name> --tail 40`. Keep the full `session list`, `--json` and
+  `--follow` for when you need them. Run a long command as one call through
+  `scripts/nogg run-quiet -- <command>`, which prints one line on success.
 - **From a phone, no SSH:** the session registers with **Remote Control**
   automatically — open it from the Claude app and type into it there.
 
