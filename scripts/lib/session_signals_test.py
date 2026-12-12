@@ -429,5 +429,14 @@ class LimitSightingTests(unittest.TestCase):
                                  sig.limit_sighting(junk, CLAUDE_LIMIT, self.FIRST, [])["observed_at"])
 
 
+class ResumeMarkerTests(unittest.TestCase):
+    """SPEC-k3kx: one durable marker per limit episode, shared by every resumer."""
+    def test_the_newest_turn_start_is_the_turn_that_started_last(self):
+        events = [{"event": "turn_start", "timestamp": "a"}, {"event": "turn_end", "timestamp": "b"},
+                  {"event": "turn_start", "timestamp": "c"}, {"event": "done", "timestamp": "d"}]
+        self.assertEqual("c", sig.turn_started(events))
+        self.assertIsNone(sig.turn_started([{"event": "turn_end", "timestamp": "b"}]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -285,6 +285,14 @@ def limit_sighting(previous: Any, text: str, moment: datetime, events: list[dict
             "until": reset_instant(text, moment)}
 
 
+def turn_started(events: list[dict[str, Any]]) -> str | None:
+    """The newest `turn_start` event's own timestamp, or None when there is none."""
+    for record in reversed(events):
+        if record.get("event") == "turn_start":
+            return record.get("timestamp")
+    return None
+
+
 def read_events(path: str | os.PathLike[str], limit: int = EVENTS_ROTATE_BYTES) -> list[dict[str, Any]]:
     """Parsed events from the end of a per-session file; junk lines are skipped. The
     file is the session's to replace and an operator's `doctor` reads it, so anything

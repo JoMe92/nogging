@@ -1,6 +1,7 @@
 """Decision 7, row by row, as pure decide() cases with an injected clock."""
 import os
 import sys
+import time
 import unittest
 import unittest.mock
 from datetime import datetime, timedelta, timezone
@@ -321,12 +322,98 @@ class NeedsInput(unittest.TestCase):
 
 class Limit(unittest.TestCase):
     def test_a_limit_waits_then_resumes_with_no_blocking_wait(self):
+        # A Claude screen keeps its limit line after the reset, so the reset ends it (SPEC-k3kx).
         p = Pass()
         fact = lead(state="limit", limit_until=(T0 + timedelta(hours=1)).isoformat(), limit_source="pane")
         self.assertEqual(p.run(fact), [])
-        self.assertEqual(p.run(fact, advance=4000), [])
-        self.assertEqual(kinds(p.run(lead(), advance=61)), ["resume"])
+        self.assertEqual(kinds(p.run(fact, advance=4000)), ["resume"])
         self.assertEqual(p.run(lead(), advance=61), [])
+
+    SEEN = "2026-10-30T12:00:30+00:00"
+
+    def screen(self, until_in=3600, at=SEEN, **fields):
+        """A Claude limit screen first seen at `at` (SPEC-niec anchors its reset)."""
+        until = (T0 + timedelta(seconds=until_in)).isoformat() if until_in is not None else None
+        return lead(**{"state": "limit", "limit_source": "pane", "limit_at": at, "limit_until": until,
+                       "turn_started": "2026-10-30T11:58:00+00:00", **fields})
+
+    def test_a_claude_screen_resumes_exactly_once_after_its_reset(self):
+        p = Pass()
+        self.assertEqual(p.run(self.screen()), [], "an early check sends nothing")
+        for advance in (61, 1800, 1700):
+            self.assertEqual(p.run(self.screen(), advance=advance), [], "still before the reset")
+        resumed = p.run(self.screen(), advance=40)
+        self.assertEqual(kinds(resumed), ["resume"])
+        self.assertEqual(resumed[0]["anchor"], self.SEEN)
+        for advance in (1, 61, 3600):
+            self.assertEqual(p.run(self.screen(), advance=advance), [], "the stale screen is not resumed again")
+
+    def test_a_screen_that_leaves_the_limit_before_its_reset_still_waits(self):
+        p = Pass()
+        p.run(self.screen())
+        quiet = {"turn_started": "2026-10-30T11:58:00+00:00"}
+        self.assertEqual(p.run(lead(**quiet), advance=61), [])
+        self.assertEqual(p.run(lead(state="needs_input", switch_prompt=True, **quiet), advance=61), [])
+        self.assertEqual(kinds(p.run(lead(state="needs_input", switch_prompt=True, **quiet), advance=3500)),
+                         ["resume"])
+        self.assertEqual(p.run(lead(**quiet), advance=61), [])
+
+    def test_a_session_that_went_on_by_itself_is_not_resumed(self):
+        p = Pass()
+        p.run(self.screen())
+        went_on = {"turn_started": "2026-10-30T12:20:00+00:00"}
+        self.assertEqual(p.run(lead(**went_on), advance=1500), [])
+        self.assertEqual(p.run(lead(**went_on), advance=3000), [], "nor after the reset")
+        self.assertNotIn("limit", p.memory["sessions"]["s1"])
+
+    def test_a_running_session_is_not_resumed_after_the_reset(self):
+        p = Pass()
+        p.run(self.screen())
+        self.assertEqual(p.run(lead(state="working"), advance=1200), [])
+        self.assertEqual(p.run(lead(state="working"), advance=3000), [])
+        self.assertEqual(p.run(lead(), advance=61), [])
+
+    def test_a_stopped_or_done_session_is_not_resumed(self):
+        for finished in ({"stopped": True}, {"signal": {"kind": "done", "reason": "PR #9 open", "at": self.SEEN}}):
+            p = Pass()
+            self.assertEqual(p.run(self.screen(**finished)), [], finished)
+            self.assertEqual(p.run(self.screen(**finished), advance=3700), [], finished)
+            self.assertEqual(p.run(lead(**finished), advance=61), [], finished)
+
+    def test_a_new_limit_after_a_resume_gets_its_own_single_resume(self):
+        p = Pass()
+        first = p.run(self.screen(until_in=-60))
+        self.assertEqual(kinds(first), ["resume"])
+        p.run(lead(state="working"), advance=30)
+        again = self.screen(until_in=5 * 3600, at="2026-10-30T12:01:10+00:00",
+                            turn_started="2026-10-30T12:00:40+00:00")
+        self.assertEqual(p.run(again, advance=30), [])
+        self.assertEqual(p.run(again, advance=3600), [])
+        second = p.run(again, advance=4 * 3600)
+        self.assertEqual(kinds(second), ["resume"])
+        self.assertNotEqual(first[0]["key"], second[0]["key"])
+        self.assertEqual(p.run(again, advance=61), [])
+
+    def test_a_reset_after_midnight_in_another_host_zone_ends_at_that_instant(self):
+        # 00:20 Berlin on the next day, read on a host in New York: only the instant counts.
+        previous = os.environ.get("TZ")
+        os.environ["TZ"] = "America/New_York"
+        time.tzset()
+        try:
+            p = Pass()
+            p.now = datetime(2026, 12, 12, 22, 50, tzinfo=timezone.utc)
+            fact = lead(state="limit", limit_source="pane", limit_at="2026-12-12T22:50:00+00:00",
+                        limit_until="2026-12-13T00:20:00+01:00", turn_started="2026-12-12T22:40:00+00:00")
+            self.assertEqual(p.run(fact), [])
+            self.assertEqual(p.run(fact, advance=29 * 60), [], "23:19 UTC is still before it")
+            self.assertEqual(kinds(p.run(fact, advance=2 * 60)), ["resume"])
+            self.assertEqual(p.run(fact, advance=61), [])
+        finally:
+            if previous is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = previous
+            time.tzset()
 
     def test_an_event_limit_ends_at_its_reset_time(self):
         p = Pass()

@@ -14081,6 +14081,7 @@ def _dispatch_evidence(rec, live, issues, live_beads, dry_run):
     fact = {"state": state, "head": head, "gaps": gaps, "checks": checks, "sweep": sweep, "bead_status": bead_status,
             "nudgeable": signals.guard_applies(rec, []), "kicked_off": bool(rec.get("kickoff_sent_at")),
             "excerpt": detail["excerpt"], "turn": (last or {}).get("timestamp"),
+            "turn_started": signals.turn_started(events), "stopped": rec.get("state") in SESSION_TERMINAL_STATES,
             "started_at": rec.get("started_at"), "exit_reason": rec.get("exit_reason"),
             "worktree_record": _bead_worktree_record(bead) if bead else None}
     signal_event = signals.current_signal(events)
