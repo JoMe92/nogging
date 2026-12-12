@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createNoggClient, createSystemctl, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
+import { createBuildDiagnosis, stampBuild } from '../server/build-info.js';
 import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { appendAudit, AuditRefused } from '../server/audit.js';
@@ -209,12 +210,18 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
   }
   const sessionsSource = createSessionsSource({ nogg });
   const live = createLive({ nogg, sessionsSource });
+  const assets = loadAssets(WEB_DIR);
+  const identity = stampBuild(assets);
+  const build = createBuildDiagnosis({
+    identity, startedVersion: version?.nogging_version ?? null,
+    readVersion: () => nogg.call('version', [], { anyVersion: true }), readAssets: () => loadAssets(WEB_DIR),
+  });
   const console_ = createConsoleServer({
     address: allowed.address,
     port,
-    assets: loadAssets(WEB_DIR),
+    assets,
     sessionCheck: auth,
-    deps: { nogg, sessionsSource, live, auth, stateDir },
+    deps: { nogg, sessionsSource, live, auth, stateDir, build },
   });
   let bound;
   try {
