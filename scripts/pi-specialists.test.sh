@@ -111,6 +111,9 @@ STUB
 cat >"$work/bin/pi" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys
+# The launch's Pi 1.4.0 check reads `pi --help` before any side effect.
+if sys.argv[1:] == ["--help"]:
+    print("  --session-id <id>"); sys.exit(0)
 json.dump(sys.argv[1:], open(os.environ["PI_ARGV"], "w"))
 STUB
 chmod +x "$work/bin/"*
