@@ -200,7 +200,25 @@ class NoPullRequest(unittest.TestCase):
         self.assertIn("session signal blocked", action["text"])
         self.assertIn("pull request", action["text"])
 
-    def test_a_done_signal_needs_no_pr_nudge(self):
+    def test_done_without_pr_is_queued_once_per_signal(self):
+        p = Pass()
+        fact = lead(checks={"status": "no-pr"}, signal={"kind": "done", "reason": "short step", "at": "t1"})
+        action = p.settled(fact)[0]
+        self.assertEqual(kinds([action]), ["done_no_pr"])
+        self.assertEqual(action["item"]["reason"], "short step")
+        self.assertEqual(action["item"]["next"], "./scripts/nogg session log s1")
+        self.assertEqual(keys(p.run(fact, advance=61)), keys([action]))
+        fact["signal"] = {"kind": "done", "reason": "another step", "at": "t2"}
+        self.assertNotEqual(keys(p.run(fact, advance=61)), keys([action]))
+
+    def test_restricted_done_with_unpushed_branch_is_queued(self):
+        fact = lead(gaps=["unpushed"], checks={"status": "no-pr"},
+                    signal={"kind": "done", "reason": "branch example committed, not pushed", "at": "t1"})
+        action = Pass().settled(fact)[0]
+        self.assertEqual(kinds([action]), ["done_no_pr"])
+        self.assertEqual(action["item"]["reason"], "branch example committed, not pushed")
+
+    def test_missing_signal_without_gap_does_not_invent_done(self):
         self.assertEqual(Pass().settled(lead(gaps=[], checks={"status": "no-pr"})), [])
 
     def test_an_unknown_pr_is_not_a_missing_pr(self):
