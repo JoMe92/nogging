@@ -11,6 +11,7 @@ and GitHub Releases for that history.
 
 ### Added
 
+- The installed `pre-commit` hook verifies a writer claim before it lets a commit change `openspec/`: `NOGGING_WRITER=planning` needs a fresh planning lock that the committing checkout opened (and, under supervision, the live owning session in its own worktree), and `NOGGING_WRITER=sync` needs a running `nogg sync` of this checkout whose recorded evidence is exactly what is staged, appended execution logs and checkbox ticks of closed Beads. An environment string alone grants nothing, a rename out of `openspec/` no longer escapes the check, and a refusal leaves the index untouched. The task-done tick exception and the `Nogging-Writer:` trailer rule in `commit-msg` and CI are unchanged. A planning lock taken before this release names no checkout: run `plan-end` and `plan-begin` again to commit with it.
 - An optional `session_limits` block caps the concurrent sessions of each agent for one project on one host. `session launch` reserves a slot under a lock after routing and before anything starts, so racing launches never exceed the ceiling. At the ceiling it refuses with the count and scope, without choosing another agent or queueing. Failed launches and crashed launchers give their slot back, unknown liveness counts as live, and a lowered ceiling stops nothing. `doctor` and `session list` show the counts. It is no account-wide quota, and the usage gate and test slots are unchanged.
 
 ## [3.11.0] - 2026-12-12
