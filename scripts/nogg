@@ -10979,6 +10979,43 @@ def _session_send_locked(name, message, agent, verify, timing, attempt=None, hol
                          hold_when_working=hold_when_working)
     return "pane"
 
+def pi_session_identity(name, path, rec, timing):
+    """Before any input to a Pi session (pi-harness-parity Decision 15): record
+    the session file the session reports in its readiness marker, and prove that
+    a resumed session opened exactly its recorded session. A resumed session
+    that opened another one is stopped and reported; one that has not reported
+    within the delivery bound gets nothing. A cold session is never held back."""
+    if (rec.get("agent") or "claude") != "pi" or not rec.get("pi_session_id"):
+        return
+    mod = pi_session_module()
+    marker = mod.marker_path(path, name)
+    resumed = bool(rec.get("pi_resumed"))
+    deadline = time.monotonic() + (timing["session_delivery_timeout_seconds"] if resumed else 0)
+    while True:
+        verdict, detail = mod.marker_identity(mod.read_owned_json(marker), rec,
+                                              alive=pid_alive, start_of=process_start)
+        if verdict != "absent" or time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    if verdict == "match":
+        if detail and not rec.get("pi_session_file"):
+            with path.with_suffix(".lifecycle.lock").open("a") as lifecycle:
+                fcntl.flock(lifecycle, fcntl.LOCK_EX)
+                latest = load_session(name)[1]
+                latest["pi_session_file"] = detail
+                write_session(path, latest)
+            rec["pi_session_file"] = detail
+        return
+    if not resumed:
+        return
+    if verdict == "mismatch":
+        reason = (f"the resumed Pi session opened {detail}, not its recorded session "
+                  f"{rec['pi_session_id']}")
+        session_stop(name, reason)
+        raise RuntimeError(f"{name}: {reason}; the session was stopped and nothing was sent")
+    raise RuntimeError(f"{name}: the resumed Pi session has not proved it opened its recorded session "
+                       f"{rec['pi_session_id']} ({detail}); nothing was sent. Retry once it reports ready")
+
 def _require_running(name):
     """Return `(path, rec)` for `name`, refusing with no tmux key-sending
     unless its reconciled state is `running`. Shared by `nudge` and
@@ -11220,6 +11257,7 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
     with _locked_delivery(name, deadline):
         path, rec = _require_running(name)
         agent = rec.get("agent") or "claude"
+        pi_session_identity(name, path, rec, timing)
         route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working)
     print(f"sent to {name} (codex queue)" if route == "codex queue" else f"sent to {name}")
 
@@ -11282,6 +11320,7 @@ def session_nudge(name, message=None):
             if not message:
                 print(f"{name}: nothing to nudge (the prompt cannot be positively identified); nothing was submitted — pass --message \"<instruction>\" to send an explicit instruction")
                 return
+            pi_session_identity(name, path, rec, timing)
             session_action(name, "send_keys", "ctrl+u")
             session_action(name, "send_text", message)
             _submit_pane_input(name, agent)

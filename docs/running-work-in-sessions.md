@@ -145,6 +145,14 @@ playbook) *before* it selects work with `bd ready`. `AGENTS.md` § "Resuming a
 run" is the tool-neutral protocol; a `LIMBO` / `resumable` Bead is verified and
 closed, never re-implemented.
 
+To continue the same **conversation** instead of starting a new one, launch with
+`--resume <id>`: the recorded `claude_session_id` for Claude, `codex_thread_id`
+for Codex, `antigravity_conversation_id` for Antigravity, or `pi_session_id` for
+Pi. A resume never picks the latest conversation of a directory. A Pi resume
+opens only the session file it can prove is that session's own and sends no
+message; see [`using-with-pi.md`](using-with-pi.md) § "Resuming a Pi session
+exactly".
+
 ## Choosing the agent
 
 A session runs **Claude Code** by default. To run **OpenAI Codex** instead:

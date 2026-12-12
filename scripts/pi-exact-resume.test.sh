@@ -219,5 +219,49 @@ then ok "A Pi session resumes exactly (same authority argv, recorded ID and file
 [[ $(pasted) == "$pasted_before" ]] \
   && ok "the resume sent no message" || bad "the resume typed a message"
 
+# --- a resumed session that opens another ID is stopped -----------------------------------
+sleep 300 & sleeper=$!
+name=$(basename "$resumed_rec" .json)
+write_marker() {   # <session id> <session file>
+  mkdir -p "$sessions/$name.pi-inbox"; chmod 700 "$sessions/$name.pi-inbox"
+  python3 - "$sessions/$name.pi-inbox/ready.json" "$sleeper" "$1" "$2" <<'PY'
+import datetime, json, os, sys
+path, pid, sid, file = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+when = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=2)).isoformat()
+with open(path, "w") as f:
+    json.dump({"protocol": 1, "pid": pid, "start_time": start, "pi_session_id": sid,
+               "session_file": file, "written_at": when}, f)
+os.chmod(path, 0o600)
+PY
+}
+other=$(python3 -c 'import uuid; print(uuid.uuid4())')
+write_marker "$other" "$(dirname "$session_file")/x_$other.jsonl"
+if "$root/scripts/nogg" session send "$name" "first instruction" >"$work/send.log" 2>&1; then
+  bad "A resumed session that opens another ID is stopped: the message was sent"
+else
+  state=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$resumed_rec")
+  if grep -qF "$other" "$work/send.log" && [[ $state == stopped ]] \
+      && [[ $(pasted) == "$pasted_before" ]]; then
+    ok "A resumed session that opens another ID is stopped (nothing sent, mismatch reported)"
+  else
+    bad "mismatch handling (state=$state)"; cat "$work/send.log"
+  fi
+fi
+
+# --- a cold session's own report records its file ---------------------------------------
+launch "$work/cold2.log" --full-access || bad "second cold launch was refused"
+cold2=$(ls -t "$sessions"/sf-*.json | grep -v settings | head -1)
+name=$(basename "$cold2" .json)
+sid2=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pi_session_id"])' "$cold2")
+write_marker "$sid2" "$(dirname "$session_file")/2026-12-12T10-00-00-000Z_$sid2.jsonl"
+if "$root/scripts/nogg" session send "$name" "hello" >"$work/send2.log" 2>&1 \
+    && grep -qF hello "$TMUX_STUB_DIR/pasted.txt" \
+    && python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["pi_session_file"].endswith(sys.argv[2])' "$cold2" "_$sid2.jsonl"; then
+  ok "The session file the session reports is recorded before input reaches it"
+else
+  bad "the reported session file was not recorded"; cat "$work/send2.log"
+fi
+
 (( fail == 0 )) || exit 1
 echo "all pi exact-resume checks passed"
