@@ -486,7 +486,7 @@ It is not in the navigation and reads nothing. See [Console design system](conso
 
 The Roadmap (`#/roadmap`) lists the changes of `openspec/changes/` that `nogg api roadmap`
 reports: the changes with open tasks first, the done ones after them. Each change shows its state,
-its progress as "2 of 5 tasks done", the first sentence of its proposal's reason, the human
+its progress as "2 of 5 tasks closed", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
 with the Bead's status (a link to the ticket detail). The recently archived changes are listed
 last with their date. A flow line on top shows the Beads closed in the last 7 days, the human
@@ -495,6 +495,26 @@ change, the counts (ready, in work, blocked, waiting, closed) and a "Ready now" 
 that `bd ready` offers, and each Bead that waits says "waits for" with a link to every open Bead
 blocking it. The list only shows; the one control of the page is moving a change in the order of work
 (below). It uses the shared cards, chips and states of the [design system](console-design-system.md).
+
+### What "tasks closed" counts
+
+A task counts as closed only when exactly one Bead carries its change **and** its task label
+(`openspec:change:<change>` and `openspec:task:<task>`) and that Bead is closed. A title, the order
+of the file, a Bead of another change or the first of several duplicates never matches. Any other
+task stays in the total and is shown as unresolved with its reason and, where there are some, the
+Beads to inspect: **missing** (no Bead has the pair), **foreign** (only a Bead of another change
+carries the task id), **labels** (a Bead names the task but its labels are not one clean pair),
+**duplicate** (several Beads carry the pair, none is picked), **repeated** (`tasks.md` lists the id
+twice) or **status** (the Bead's status is unreadable). The tick in `tasks.md` is kept apart as mirror
+evidence: a closed Bead with an empty tick is "closed, tick pending", and a ticked task whose Bead is
+not closed is "reopened" and counts as open. A change with no task is never complete, and a complete
+change reads "All tasks closed", which is not a statement about a pull request, CI, owner acceptance
+or archive: those are separate facts and are not read here. A linked ticket's plan section uses the
+same count from the same read. If the last refresh failed the page says so and shows its last good read.
+
+To diagnose a count, read it without changing anything: `nogg api roadmap` and `nogg api ticket <id>`
+show each task's `unresolved` code and `candidates`, and `bd show <bead>` shows its labels. Fixing a
+mapping is a planning or tracker change that the Console never makes.
 
 ### The order of work
 
