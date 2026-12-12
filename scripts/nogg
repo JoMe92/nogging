@@ -2499,6 +2499,7 @@ BEAD_CONTEXT_BD_TIMEOUT = 10
 # an import, so every other command still runs where the module is not installed.
 BEAD_CONTEXT_SECTIONS = ("bead", "task", "requirements", "non-goals", "dependencies",
                          "discoveries", "rules", "progress", "checks", "next-step")
+BEAD_CONTEXT_HOOKS = ("claude", "codex", "pi")   # the module's HOOK_RUNTIMES
 def bead_context_module():
     lib = str(Path(__file__).resolve().parent / "lib")
     if lib not in sys.path:
@@ -2593,18 +2594,61 @@ def bead_context_facts(bead_id):
                         sessions=sessions, runs=runs, develop_ref=develop,
                         runs_source=str(TEST_STATE.relative_to(ORCHESTRATOR_HOME) / "runs.jsonl"))
 
+BEAD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
 def bead_context_cmd(args):
     """`nogg bead context <id>`: print the brief; exit 3 when Beads is unreachable.
     Reads `bd show`, the checkout and the state files only; it never writes."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.bead_id):
+    if args.hook:
+        if args.bead_id or args.json or args.full:
+            raise RuntimeError("bead context: --hook reads the Bead from this session's record and prints the "
+                               "runtime's hook output; it takes no Bead ID, --json or --full")
+        return bead_context_hook(args)
+    if not args.bead_id:
+        raise RuntimeError("bead context: name a Bead ID, or use --hook claude|codex|pi inside a session")
+    if not BEAD_ID_RE.fullmatch(args.bead_id):
         raise RuntimeError(f"bead context: {args.bead_id!r} is not a Bead ID")
     module = bead_context_module()
     brief = module.build(bead_context_facts(args.bead_id), full=args.full)
-    names = [args.section] if args.section else None
+    names = args.section or None
     render = module.render_json if args.json else module.render_text
     print(render(brief, names, args.full))
     if brief.exit_code:
         sys.exit(brief.exit_code)
+
+def bead_context_hook(args):
+    """`nogg bead context --hook claude|codex|pi` (design Decision 5): the brief of this
+    session's Bead, as the runtime's start-hook output. It prints nothing outside a
+    supervised session or for a session without a Bead; any failure, the bounded
+    time included, is one line, and the exit is zero, so the session never waits on it."""
+    name = os.environ.get("NOGG_SESSION_NAME")
+    if not name:
+        return
+    try:
+        module = bead_context_module()
+    except Exception as exc:  # the module's shapes cannot be had: the same one line, built here
+        line = (f"Nogging task brief unavailable: cannot load the brief module ({type(exc).__name__}); "
+                "the session goes on without it")
+        print(line if args.hook == "pi" else json.dumps(
+            {**({"continue": True} if args.hook == "codex" else {}),
+             "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}))
+        return
+    bead = None
+    try:
+        bead = module.session_bead(session_records(orchestrator_sessions_dir()), name)
+        if bead is None:
+            return
+        if not BEAD_ID_RE.fullmatch(bead):
+            raise RuntimeError(f"the record of session {name} names {bead!r}, not a Bead ID")
+        with _evidence_budget(time.monotonic() + module.HOOK_TIMEOUT_SECONDS):
+            text = module.hook_text(module.build(bead_context_facts(bead)), args.section)
+    except _EvidenceTimeout:
+        print(module.hook_failure(args.hook, f"no brief within {module.HOOK_TIMEOUT_SECONDS} s", bead))
+        return
+    except Exception as exc:
+        print(module.hook_failure(args.hook, str(exc) or type(exc).__name__, bead))
+        return
+    print(module.hook_output(args.hook, text))
 
 # `bead progress` and `bead discovery` (agent-work-context, design Decision 3): the
 # validated Beads writes. The rules live in scripts/lib/bead_writes.py; this is the
@@ -2726,6 +2770,7 @@ def bead_write_cmd(args):
     what = ("progress note" if kind == "progress"
             else "blocking discovery (status blocked)" if blocking else "discovery")
     print(f"bead {kind}: {what} recorded on {bead}")
+
 # `bead checks` (agent-work-context, design Decision 7): what the run records prove on the
 # Bead's current worktree state, the hand-off and the human decision, apart. The derivation lives
 # in scripts/lib/bead_checks.py; this is the wiring. It reads Git, the state files and Beads only.
@@ -2915,12 +2960,95 @@ def bead_checks_cmd(args):
                             tokens=bead_checks_tokens(args.bead_id))
     if bd_error:
         view["beads_unreachable"] = bd_error
+    else:
+        view["late_commits"] = bead_checks_late_commits(args.bead_id, issue, view["handoff"].get("branch"))
     if args.json:
         print(json.dumps(view, indent=2, sort_keys=True))
     else:
         print(("Beads unreachable: " + bd_error + "\n\n" if bd_error else "") + module.render_text(view))
     if bd_error:
         sys.exit(3)
+
+def bead_handoff_module():
+    bead_context_module()   # puts scripts/lib on the path
+    import bead_handoff
+    return bead_handoff
+
+def bead_checks_late_commits(bead_id, issue, holder_branch):
+    """The late-commit block of `nogg bead checks` (agent-work-context Decision 9): each commit
+    carrying the Bead's token made after the newest hand-off on a branch other than the holder's.
+    Read from the canonical checkout's refs, so every worktree's branch counts. Only this command
+    reads it; the ticket API's check view has no such block."""
+    module = bead_handoff_module()
+    since = module.newest_handoff_at((issue or {}).get("notes"))
+    if since is None:
+        return {"flagged": [], "reason": "no hand-off recorded, so no commit can be late"}
+    if not holder_branch:
+        return {"flagged": [], "reason": "the holder's branch is not known, so late commits are not checked"}
+    log = bead_checks_git(ORCHESTRATOR_HOME, *module.late_commit_args(bead_id, since, holder_branch))
+    if log is None:
+        return {"flagged": [], "reason": "Git did not answer, so late commits are not checked"}
+    flagged = [module.late_commit_text(commit, since) for commit in module.late_commits(log, holder_branch, since)]
+    if not flagged:
+        return {"flagged": [], "reason": f"no commit carrying [{bead_id}] outside {holder_branch} since the newest "
+                                         f"hand-off at {since.isoformat()}"}
+    return {"flagged": flagged, "reason": f"{len(flagged)} late commit(s) from an earlier holder since the newest "
+                                          f"hand-off at {since.isoformat()}"}
+
+def bead_handoff_holds(rec, bead_id, issue):
+    """Whether Lead record `rec` holds `bead_id`: launched for it, or a whole-change kickoff of its
+    change (the same rule as the one-writer refusal of `session launch`)."""
+    if (rec.get("role") or "lead") != "lead":
+        return False
+    change = mapping(issue)[0] if isinstance(issue, dict) else None
+    return rec.get("bead_id") == bead_id or bool(change and rec.get("authorized_change") == change)
+
+def bead_handoff_cmd(args):
+    """`nogg bead handoff <id> [--next "<text>"]` (agent-work-context Decision 9): append a prose
+    `handoff:` note to the Bead, so another runtime continues from the brief. Only the session that
+    holds the Bead, proven by process ancestry, or the operator outside any session writes it; the
+    note goes to `bd update --append-notes` as one argument, never through a shell."""
+    bead_id = args.bead_id
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id):
+        raise RuntimeError(f"bead handoff: {bead_id!r} is not a Bead ID")
+    module = bead_handoff_module()
+    try:
+        module.next_text(args.next)
+    except module.Refused as refused:
+        raise RuntimeError(f"bead handoff: {refused}; nothing written") from None
+    stored = session_records(orchestrator_sessions_dir())
+    try:
+        caller = calling_session_record([rec for _, rec in stored], purpose="a hand-off")
+    except RuntimeError as exc:
+        raise RuntimeError(f"bead handoff: {exc}") from None
+    issue, bd_error = bead_context_show(bead_id)
+    if bd_error:
+        raise RuntimeError(f"bead handoff: Beads unreachable ({bd_error}); nothing written")
+    sessions = [(str(path), rec) for path, rec in stored]
+    holders = bead_checks_holders(bead_id, sessions)
+    if caller is not None:
+        if not bead_handoff_holds(caller, bead_id, issue):
+            raise RuntimeError(f"bead handoff: session {caller.get('name')} does not hold Bead {bead_id}; only "
+                               "its holding Lead or the operator writes its hand-off; nothing written")
+        holder, by = caller, f"session {caller.get('name')}"
+    else:
+        holder, by = (holders[0] if holders else None), "the operator"
+    try:
+        runs = testing_modules()[1].read_records(TEST_STATE)
+    except (OSError, ValueError):
+        runs = []
+    view = bead_checks_view(bead_id, issue, runs, sessions, pr=bead_checks_pr(bead_id, issue, holders),
+                            tokens=(None, "not read for a hand-off"))
+    at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    note = module.compose(bead_id=bead_id, at=at, by=by, holder=holder, view=view, runs=runs,
+                          claimed_at=issue.get("started_at"), notes=issue.get("notes") or "",
+                          next_step=args.next)
+    done = run(CFG["beads_command"], "update", bead_id, "--append-notes", note, check=False,
+               timeout=BEAD_CONTEXT_BD_TIMEOUT)
+    if done.returncode:
+        first = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()), "")
+        raise RuntimeError(f"bead handoff: bd did not take the note ({first or f'exit {done.returncode}'})")
+    print(note)
 
 def fast_kickoff_message(bead_id):
     """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
@@ -9239,14 +9367,62 @@ def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, 
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
         raise RuntimeError(LAUNCH_REFUSAL.format(reason=f"{exc.filename or 'the usage ledger'} is read-only here")) from exc
-def launch_bead_state(bead, agent_state, is_planning):
+# The two shapes `session launch` gives a session name (`gen_session_name`,
+# `orchestrator_session_name`); an assignee of another shape is a person.
+SESSION_NAME_SHAPE_RE = re.compile(r"(?:sf|nogg)-[a-z0-9][a-z0-9_-]*")
+def bead_writer_refusal(bead, records):
+    """Why a Lead launch on `bead` would make a second writer on this host, or
+    None (agent-work-context Decision 8). Another Lead record holds the Bead when
+    it names it, or when a kickoff authorized that record's whole change and it
+    has not signalled `done`, in an active state; it blocks while its backend
+    session is live or its liveness cannot be read. A stopped or failed record
+    holds nothing. With `multi_machine` on, an assignee shaped like a session name
+    with no record here may be live on another machine. Beads stays the store of
+    ownership: this only reads the session records and the Bead."""
+    store = canonical_sessions_dir()
+    known = session_records(store)
+    change = mapping(records[0])[0] if records else None
+    holders = []
+    for _, rec in known:
+        if (rec.get("role") or "lead") != "lead" or rec.get("state") not in SESSION_ACTIVE_STATES:
+            continue
+        if rec.get("bead_id") == bead:
+            holders.append(rec)
+        elif change and rec.get("authorized_change") == change:
+            signals = signals_module()
+            signal = signals.current_signal(signals.read_events(store / f"{rec['name']}.events.jsonl"))
+            if (signal or {}).get("event") != "done":
+                holders.append(rec)
+    if holders:
+        alive, unknown = session_liveness(holders, strict=True)
+        for rec in holders:
+            name = rec["name"]
+            if name in alive:
+                return (f"Bead {bead} already has a live writer: session {name} holds it; "
+                        f"stop it first with `scripts/nogg session stop {name}`")
+            if name in unknown:
+                return (f"Bead {bead} is held by session {name}, which may still be running; "
+                        f"confirm it ended (`scripts/nogg session reap`) or stop it with "
+                        f"`scripts/nogg session stop {name}`")
+    assignee = str((records[0].get("assignee") if records else None) or "").strip()
+    if (multi_machine_enabled() and SESSION_NAME_SHAPE_RE.fullmatch(assignee)
+            and not any(rec.get("name") == assignee for _, rec in known)):
+        return (f"Bead {bead} is assigned to session {assignee}, which has no record on this host "
+                "and may be live on another machine (multi_machine); stop it there, or release "
+                "the Bead's assignee once that session has ended")
+    return None
+def launch_bead_state(bead, agent_state, is_planning, lead=False):
     """`(records, grants)` of the launch Bead; refuses a missing Bead or an unmet
-    dependency. A planning Bead is only an association, so its dependencies never
-    block."""
+    dependency, and for a Lead a second writer (`bead_writer_refusal`). A planning
+    Bead is only an association, so its dependencies never block."""
     records = bead_records(bead) if bead else []
     grants = session_state_grants(bead, agent_state, records)
     if bead and not records:
         raise RuntimeError(f"Bead {bead} does not exist or cannot be read; launch refused without agent-state grants")
+    if bead and lead:
+        refusal = bead_writer_refusal(bead, records)
+        if refusal:
+            raise RuntimeError(f"{refusal}; launch refused")
     if bead and not is_planning:
         blocking = unmet_dependencies(bead)
         if blocking:
@@ -9286,7 +9462,7 @@ def routing_preconditions(role_meta, bead, agent_state, planning_id, description
         raise RuntimeError("--planning-id and --description require --role planning")
     elif not bead:
         raise RuntimeError("--bead is required for every execution role (optional for planning and orchestrator)")
-    state = launch_bead_state(bead or None, agent_state, is_planning)
+    state = launch_bead_state(bead or None, agent_state, is_planning, lead=role_meta == "lead")
     complexity_snapshot(tier, complexity)
     if tier is not None:
         require_launch_tier(tier)
@@ -9641,7 +9817,8 @@ def _session_launch(role, bead, cwd, read_only, owner,
         floor_lifted = source_settings.get("nogging_floor") is False
         if source_settings.get("nogging_openspec_readonly") is False:
             openspec_readonly = False
-    records, grants = routed["bead"] if routed else launch_bead_state(bead, agent_state, is_planning)
+    records, grants = routed["bead"] if routed else launch_bead_state(
+        bead, agent_state, is_planning, lead=role_meta == "lead")
     # Usage admission is the last refusal before helper negotiation, worktree,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(
@@ -16440,10 +16617,13 @@ def main():
     bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
     bctx = bead_sub.add_parser("context", help="the sourced task brief of a Bead (read-only; "
                                "exit 3 when Beads is unreachable)")
-    bctx.add_argument("bead_id")
+    bctx.add_argument("bead_id", nargs="?")
     bctx.add_argument("--json", action="store_true", help="the same content as JSON (schema_version 1)")
-    bctx.add_argument("--section", choices=BEAD_CONTEXT_SECTIONS,
-                      help="print only this section")
+    bctx.add_argument("--section", choices=BEAD_CONTEXT_SECTIONS, action="append",
+                      help="print only this section (repeatable)")
+    bctx.add_argument("--hook", choices=BEAD_CONTEXT_HOOKS,
+                      help="inside a session: this session's brief as the runtime's start-hook output "
+                           "(nothing without a Bead; a failure is one line and exits 0)")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
     bprog = bead_sub.add_parser("progress", help="append `progress: <text>` to a Bead's notes (prose, at "
@@ -16461,6 +16641,10 @@ def main():
                                "worktree state, its hand-off and the human decision (read-only)")
     bchk.add_argument("bead_id")
     bchk.add_argument("--json", action="store_true", help="the same view as JSON (schema_version 1)")
+    bhand = bead_sub.add_parser("handoff", help="append a prose hand-off note so another runtime can continue "
+                                "(the holding Lead or the operator)")
+    bhand.add_argument("bead_id")
+    bhand.add_argument("--next", default=None, help="the next step, in words (default: derived from the checks)")
     evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
     evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
     eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
@@ -16905,12 +17089,8 @@ def main():
         if code:
             sys.exit(code)
     elif args.command == "bead":
-        if args.bead_command == "context":
-            bead_context_cmd(args)
-        elif args.bead_command == "checks":
-            bead_checks_cmd(args)
-        else:
-            bead_write_cmd(args)
+        {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd, "progress": bead_write_cmd,
+         "discovery": bead_write_cmd}.get(args.bead_command, bead_context_cmd)(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:

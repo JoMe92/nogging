@@ -52,6 +52,18 @@ and GitHub Releases for that history.
   by role (a Lead all three for its Bead, a planner `bead_context` for any Bead, other roles
   `bead_context` for their own), and the guard lets them run. AGENTS.md hard rules 4 and 5 name
   the commands as the preferred form; raw `bd update` stays valid. (SPEC-z2ku)
+- A session with a Bead gets its task brief by itself, at start, at resume and after compaction,
+  on Claude Code, Codex and Pi alike. Claude's and Codex's `SessionStart` hooks (sources
+  `startup`, `resume` and `compact`) run the new `nogg bead context --hook claude|codex`, and Pi's
+  context extension adds `--hook pi`'s text to its replaceable `bd prime` message. All three
+  carry the same text, cut at 9 KiB. A session without a Bead gets nothing, and a failure is one
+  line with exit 0. `--section` can now be repeated. A Pi specialist child gets sections 1 to 4
+  of its Lead's brief (the Bead, the task, the requirements and the non-goals) at the end of its
+  appended prompt, from the launching checkout's `nogg`, bounded to 10 s. In a hook brief the
+  lines from Bead notes (discoveries, progress, a next step from a note) arrive quoted as data
+  between markers with a fresh nonce, under a line saying that no orchestrator, Product Owner or
+  operator authority speaks through them. See `docs/work-context.md` *The brief arrives by
+  itself*. (SPEC-40tn)
 - `nogg bead checks <id> [--json]` says which `nogg test` stages a recorded run proves on the
   Bead's current worktree state: `proven` (also after a docs-only change), `stale` naming the
   relevant changed files, `failed`, `missing` or `unknown`, with the task's `Tests:` scenarios as
@@ -62,6 +74,19 @@ and GitHub Releases for that history.
   hash; at most 2 s, else `unknown`). The brief's section 9 carries the summary, and `nogg api
   ticket` and the Console ticket's results show the same view. See `docs/work-context.md`.
   (SPEC-4aca)
+- A Bead has one live writer per host: `session launch --role lead --bead <id>` refuses, before
+  any record or backend session, while another Lead record holds the Bead (launched for it, or a
+  whole-change kickoff that has not signalled `done`) in an active state and its backend session
+  is live or of unknown liveness, naming the holder and `session stop <name>`. A stopped or failed
+  holder does not block; a specialist for the Bead is not a second Lead. With `multi_machine` on,
+  a Bead assigned to a session name this host has no record of is refused too, naming the
+  assignee. See `docs/failure-recovery.md`. (SPEC-4cjy)
+- `nogg bead handoff <id> [--next "<text>"]` lets a Bead move between runtimes without moving a
+  transcript: the holding Lead (proven by process ancestry) or the operator appends a prose note
+  headed `handoff:` with the owner, the Git reference, the open criteria from the check view, the
+  evidence, the failed attempts and the next step, and the next Lead's brief shows it. `nogg bead
+  checks` flags a commit carrying the Bead's token on another branch after the newest hand-off as
+  a "late commit from an earlier holder". See `docs/work-context.md`. (SPEC-4cjy)
 - A Pi session starts with the same project context as Claude and Codex: the new
   `.pi/extensions/nogging-context.ts`, loaded by every supervised Pi launch, primes it with
   `bd prime` at start, at resume and after compaction (10 s, 32 KiB, one message that a later
