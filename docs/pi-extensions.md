@@ -205,12 +205,16 @@ a request that the community package `pi-glm-usage` documented first. Z.ai can
 change or remove it without notice.
 
 Nogging handles that with strict parsing rather than guesses. A response counts
-only with `code` 200 and a `data.limits` list. A `TOKENS_LIMIT` entry with unit
-3 is the 5-hour window and unit 6 is the weekly one; everything else is
-ignored. A percentage must be a finite number from 0 to 100 and the reset a
-finite epoch-millisecond time, or that window is unavailable. When neither
-window parses, the response is `malformed`. A plan without a weekly limit leaves
-that window unknown.
+only with `code` 200 and a `data.limits` list. A `TOKENS_LIMIT` entry, or a
+`CREDIT_LIMIT` entry as current plans send, with unit 3 is the 5-hour window and
+unit 6 is the weekly one; everything else is ignored. A percentage must be a
+finite number from 0 to 100 and the reset a finite epoch-millisecond time, or
+that window is unavailable. A window that carries no reset time at all, like the
+5-hour `CREDIT_LIMIT` window, still shows its free share: the footer reads
+`5h 63% free` and `/glm-usage` says `reset time not reported`. The shared
+snapshot leaves such a window out, because `nogg usage` needs a reset time for
+every window it reads. When neither window parses, the response is `malformed`.
+A plan without a weekly limit leaves that window unknown.
 
 When the shape changes, the footer says `malformed` and `nogg usage` reports the
 quota as **unknown**, never zero. The launch gate then follows
