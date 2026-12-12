@@ -135,12 +135,12 @@ def startup_progress(command):
             STARTUP_PROGRESS.close()
             STARTUP_PROGRESS = None
 @contextlib.contextmanager
-def startup_phase(label, timeout=None):
+def startup_phase(label, timeout=None, observe=None):
     """Name `label` as the active slow phase; a no-op outside a progress scope."""
     if STARTUP_PROGRESS is None:
         yield
     else:
-        with STARTUP_PROGRESS.phase(label, timeout):
+        with STARTUP_PROGRESS.phase(label, timeout, observe=observe):
             yield
 def read_only_message(path):
     """One explanation for a write that met a read-only file system: the path, the
@@ -3338,6 +3338,21 @@ def bead_write_caller(records, kind):
 # command, not the tool, ends a slow `bd` and says whether the note was written.
 BEAD_WRITE_BD_TIMEOUT = 20
 
+def bead_write_activity():
+    """A safe observation of Nogging's sync lock; never expose its host or PID.
+
+    A fresh lock proves a managed sync pass is active, not that it is currently
+    pushing. Missing, stale or unreadable evidence leaves the cause unknown.
+    """
+    if not CFG.get("multi_machine", False):
+        return "multi-machine sync is off"
+    try:
+        if fresh_lock("sync", CFG.get("sync_lock_ttl_seconds", 120)) is not None:
+            return "managed sync activity observed; the cause of the wait is unknown"
+    except (OSError, ValueError, TypeError):
+        pass
+    return "sync activity not observed; the cause of the wait is unknown"
+
 def bead_write_checkout(cwd):
     """The root of the Git checkout holding `cwd`, or None outside one."""
     try:
@@ -3377,13 +3392,16 @@ def bead_write_cmd(args):
         raise SystemExit(128 + signum)
     previous = signal.signal(signal.SIGTERM, stop)
     try:
-        done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
-                              cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
-                              capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
+        with startup_progress("bead write"):
+            with startup_phase(f"writing Bead {kind}", observe=bead_write_activity):
+                done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
+                                      cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
+                                      capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"bead {kind}: bd gave no answer within {BEAD_WRITE_BD_TIMEOUT} s and was stopped; "
-                           f"the note may or may not be on {bead}: read the brief "
-                           f"(`nogg bead context {bead} --section progress`) before writing it again") from None
+                           f"the write may or may not have landed on {bead}. Inspect `bd show {bead}` once, "
+                           "including its notes and status, before deciding whether another write is needed; "
+                           "do not repeat a claim or write from silence") from None
     except OSError as exc:
         raise RuntimeError(f"bead {kind}: cannot run {CFG['beads_command']}: {exc}") from None
     finally:

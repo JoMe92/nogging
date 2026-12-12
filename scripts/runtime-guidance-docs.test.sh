@@ -117,6 +117,14 @@ for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-le
 # The security statement of the writes (PR 560 review, L4): raw `bd update` stays allowed and
 # bypasses the checks, which are advisory.
 require("docs/work-context.md", "The checks are advisory.", "stays allowed by design and bypasses every check above")
+write_wait = ("generous timeout", "inspect `bd show <id>` once", "never retry a claim",
+              "bd dolt pull", "bd dolt push", "silence")
+for rel in (".nogging/launch-prompts/autonomous.md",
+            ".nogging/launch-prompts/no-autonomous-claim.md", ".claude/commands/orchestrate.md",
+            "docs/operating-model.md", "docs/using-with-codex.md", "docs/using-with-claude-code.md"):
+    require(rel, *write_wait)
+require("docs/operating-model.md", "managed sync activity was observed", "cause stays unknown",
+        "does not prove a Dolt push")
 # A Pi Lead delegates in process (pi-harness-parity TASK-PIH-007): the Tool notes say so for Pi
 # and not for Codex or Antigravity, the Pi page names the tool and its wall-time key, and no
 # guidance still says Pi has no in-process subagent.

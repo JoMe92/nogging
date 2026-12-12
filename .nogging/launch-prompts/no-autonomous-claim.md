@@ -20,6 +20,12 @@ Rules for this session:
   `./scripts/nogg doctor`, never reset.
 - The shared Dolt server is host-owned; never start, stop or restart it from
   this session; if `bd` cannot reach it, stop and report the exact error.
+- A direct Bead claim or write that waits is one blocking call with a generous
+  timeout. If interrupted or timed out, inspect `bd show <id>` once, including
+  status and notes, before deciding whether another write is needed. Never
+  retry a claim automatically or treat silence as success. In multi-machine
+  mode keep the required `bd dolt pull` before reading Beads and `bd dolt push`
+  after a write; schedule pushes outside claim bursts where practical.
 - You have a restricted permission profile: no `git push`, no remote Dolt
   sync, no destructive shell (and, under Claude, no GitHub CLI). Do not attempt to work around it. A refusal
   that names an allowed alternative means use that alternative once; a refusal that names none means signal

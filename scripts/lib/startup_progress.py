@@ -87,25 +87,29 @@ class StartupProgress:
         with self.lock:
             if self.current is None or self.current[0] != token:
                 return
-            _, label, timeout, started = self.current
+            _, label, timeout, started, observe = self.current
             elapsed = int(self.clock() - started)
+            state = observe() if observe else None
+            suffix = f"; {state}" if state else ""
             if announced:
-                self.say(f"still {self.describe(label, timeout)}, {elapsed}s so far")
+                self.say(f"still {self.describe(label, timeout)}, {elapsed}s so far{suffix}")
             else:
-                self.say(f"{self.describe(label, timeout)}")
+                self.say(f"{self.describe(label, timeout)}{suffix}")
         self.schedule(token, self.interval, True)
 
     @contextlib.contextmanager
-    def phase(self, label, timeout=None):
+    def phase(self, label, timeout=None, observe=None):
         with self.lock:
             self.token += 1
             token = self.token
             outer = self.current
-            self.current = (token, label, timeout, self.clock())
+            self.current = (token, label, timeout, self.clock(), observe)
             immediate = self.first
             self.first = False
             if immediate:
-                self.say(f"starting: {self.describe(label, timeout)}")
+                state = observe() if observe else None
+                suffix = f"; {state}" if state else ""
+                self.say(f"starting: {self.describe(label, timeout)}{suffix}")
         # The first phase is announced before it can block; later ones only when they take a while.
         self.schedule(token, self.interval if immediate else self.delay, immediate)
         try:

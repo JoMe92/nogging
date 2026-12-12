@@ -68,6 +68,27 @@ there. For each Bead the Lead Agent follows this path:
    evidence note listing every commit SHA and `bd close <id>`. The sync timer
    then mirrors the closure into `execution-log.md`.
 
+When a direct `bd` claim or write waits during multi-machine sync, run it once
+as a single blocking call with a generous timeout. Silence does not establish
+success, a lock holder or the cause of the wait. If the command times out or is
+interrupted, inspect `bd show <id>` once, including status and notes, before
+deciding whether another write is needed; never retry a claim automatically.
+For a claim, check the status and assignee in that same read. If it is owned by
+this session, continue from the claimed state; if ownership or the result is
+unclear, stop and reconcile with the operator before any new claim. For an
+append-only note, check the notes before writing again so a delayed original
+does not create a duplicate. The original command's own completion or error
+remains the outcome evidence; silence is not a substitute for it.
+If the Bead still shows the previous state, report that evidence and let the
+operator decide the next write. Do not query the busy database repeatedly or
+terminate a managed sync process to make a claim proceed.
+Nogging-managed Bead writes report elapsed time and, when its fresh sync lock
+is visible, that managed sync activity was observed. The lock does not prove a
+Dolt push is underway. With no fresh evidence the cause stays unknown. In
+multi-machine mode retain the required `bd dolt pull` before reading Beads and
+`bd dolt push` after a Bead write. Where practical, schedule that push outside
+a burst of claims; do not skip either sync point.
+
 A specialist owns none of steps 2, 8, or 9: claiming, closing, status changes,
 the evidence note, and the commits stay with the Lead Agent. See the *Lead Agent
 delegation* section of `CLAUDE.md` and the definitions in `.claude/agents/`.

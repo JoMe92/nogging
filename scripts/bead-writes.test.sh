@@ -19,7 +19,7 @@ with open(os.environ["BW_LOG"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\n")
 if os.environ.get("BW_MODE") == "slow":
     import time
-    time.sleep(2)
+    time.sleep(float(os.environ.get("BW_WAIT", "2")))
     open(os.environ["BW_LATE"], "w").write("written after the caller gave up\n")
 if os.environ.get("BW_MODE") == "down":
     print("Error: failed to connect to dolt server: connection refused", file=sys.stderr)
@@ -194,9 +194,50 @@ with tempfile.TemporaryDirectory(prefix="nogg bead writes ") as directory:
           and "bd did not write the note to SPEC-a" in done.stderr and "connection refused" in done.stderr,
           (done.returncode, done.stderr, calls))
 
+    # A slow managed write reports elapsed time and a fresh sync lock as activity,
+    # while keeping the lock's host/PID metadata private. The one bd call may still
+    # return successfully after the first progress report.
+    import datetime
+    lock_dir = main / ".nogging/locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock = lock_dir / "sync.lock"
+    lock.write_text(json.dumps({"host": "private-host-marker", "pid": 987654,
+                                "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}))
+    config["multi_machine"] = True
+    (main / ".nogging/config.json").write_text(json.dumps(config))
+    progress_env = {"NOGG_PROGRESS": "1", "NOGG_PROGRESS_DELAY": "0", "NOGG_PROGRESS_INTERVAL": "0.05",
+                    "BW_WAIT": "0.2"}
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", mode="slow", env=progress_env)
+    check("a delayed write reports elapsed wait and observed sync activity then succeeds once",
+          done.returncode == 0 and len(calls) == 1 and "managed sync activity observed" in done.stderr
+          and "so far" in done.stderr and "private-host-marker" not in done.stderr and "987654" not in done.stderr,
+          (done.returncode, done.stderr, calls))
+
+    # A stale lock is not evidence of current activity; a multi-machine-off run
+    # makes one write and says that the sync cause is unknown.
+    lock.write_text(json.dumps({"host": "stale-host-marker", "pid": 987655,
+                                "created_at": "2000-01-01T00:00:00+00:00"}))
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", mode="slow", env=progress_env)
+    check("stale lock metadata is redacted and does not count as sync activity",
+          done.returncode == 0 and len(calls) == 1 and "sync activity not observed" in done.stderr
+          and "stale-host-marker" not in done.stderr and "987655" not in done.stderr,
+          (done.returncode, done.stderr, calls))
+    lock.unlink()
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", mode="slow", env=progress_env)
+    check("missing activity evidence leaves the cause unknown",
+          done.returncode == 0 and len(calls) == 1 and "cause of the wait is unknown" in done.stderr,
+          (done.returncode, done.stderr, calls))
+    config["multi_machine"] = False
+    (main / ".nogging/config.json").write_text(json.dumps(config))
+    done, calls = nogg_bead("progress", "SPEC-a", "parser done", mode="slow", env=progress_env)
+    check("multi-machine off does not retry or duplicate a write",
+          done.returncode == 0 and len(calls) == 1 and "multi-machine sync is off" in done.stderr,
+          (done.returncode, done.stderr, calls))
+
     # A SIGTERM (the Pi tool's timeout) ends bd as well: no note lands after the caller gave up.
     session()
     log.unlink(missing_ok=True)
+    late.unlink(missing_ok=True)
     environment = {key: value for key, value in os.environ.items() if not key.startswith("NOGG")}
     environment.update({"NOGGING_ROOT": str(main), "BW_LOG": str(log), "BW_MODE": "slow", "BW_LATE": str(late),
                         "NOGG_SESSION_NAME": "sf-lead-a", "NOGG_SESSION_ROLE": "lead"})
