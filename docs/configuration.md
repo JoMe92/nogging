@@ -411,6 +411,38 @@ the deny rules of `run-quiet`. Four placeholders expand: `{files}` and
 that key keeps its default; an unknown key is a WARN too. Neither ever fails a
 command. See [Test control](test-control.md).
 
+#### Host-local heavy-test capacity
+
+One host can run fewer or more heavy tests than the tracked `testing` block says, without
+changing a tracked file. Put the two capacity keys in an untracked file in the canonical
+checkout's private state area:
+
+```json
+// <main checkout>/.nogging/state/testing/host-capacity.json
+{"max_parallel_heavy": 1, "slot_wait_seconds": 900}
+```
+
+- **Only those two keys**, with the bounds above (`max_parallel_heavy` at least 1,
+  `slot_wait_seconds` at least 0). A command, stage, path, credential, policy or agent limit is
+  never read from it: that key is ignored and `doctor` names it in a WARN.
+- **Precedence**: a valid key in the file, then `testing` in `.nogging/config.json`, then the
+  built-in default. A key that is out of bounds is ignored alone, so the tracked value stays.
+- **Safety**: the file must be a regular file you own, not writable by group or others, under
+  4 KiB; otherwise it is ignored whole with a WARN (a symbolic link is never followed).
+- **Every checkout shares it**: linked worktrees read the canonical checkout's file, and the
+  slot pool stays the one fixed, host-wide set of slots (`/tmp/nogg-test-slots-<uid>/`). Two
+  repositories on one host share both.
+- **Where it shows**: `doctor` prints `test capacity: max_parallel_heavy=… (host-local file |
+  tracked config | built-in default), …`, and a run that waits for a slot, or gives up,
+  prints the same line. `doctor`, `nogg test`, `nogg test nightly` and `nogg run-quiet` read the
+  file through one function, so they cannot disagree.
+- **Another machine** has its own file; inspect it there with `./scripts/nogg doctor`. Remove
+  the file to return to the tracked values.
+- **Managed services** (the nightly timer, a Console or tmux/herdr session) read the file from
+  disk each run, so they need no environment variable; the state directory resolves from the
+  checkout the service runs in, not from the shell that started it. A change applies to the
+  next run, never to one already holding a slot.
+
 `doctor` reads `ci` to check that CI really runs tests: it looks, through `gh`, for
 a job on `ci.branch` or a pull request whose name matches `ci.job_pattern` within
 `ci.max_age_days`, caches the answer for `ci.cache_seconds`, and prints a WARN when CI

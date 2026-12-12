@@ -9,7 +9,7 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §1 and the matching host-capacity requirement. Resolve TMPDIR and the actual mount. Explain backend and nightly inheritance, memory, cleanup and retention. Keep the shared test slot directory fixed.
   Tests: small (mount escapes, nested paths, detection and fallback). Medium (fixture proc files, environment and nonfatal doctor output). Check: scripts/doctor-test-storage.test.sh, scripts/lib/testing_stages_test.py
 
-- [ ] TASK-HCP-002 [standard] [~490 loc] Set host-local limits for heavy tests (GitHub #398).
+- [x] TASK-HCP-002 [standard] [~490 loc] Set host-local limits for heavy tests (GitHub #398).
   Follow design §2 and the matching host-capacity requirement. Add validated host-local max_parallel_heavy and slot_wait_seconds resolution shared by doctor, tests, nightly and run-quiet. Keep command, CI and security policy outside this layer. Document fallback and the environment of managed services.
   Tests: small (bounds, precedence and unknown keys). Medium (two local config roots, linked checkout, competing heavy slots and identical diagnostics). Check: scripts/lib/testing_stages_test.py, scripts/lib/testing_slots_test.py, scripts/nogg-test-nightly.test.sh, scripts/test-host-config.test.sh
 
