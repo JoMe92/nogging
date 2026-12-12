@@ -159,6 +159,7 @@ and GitHub Releases for that history.
 
 ### Changed
 
+- `scripts/docs-site-build` keeps its gem and toolchain caches in `${XDG_CACHE_HOME:-$HOME/.cache}/nogging/docs-site/` (mode `0700`) instead of fixed `/tmp` paths, refuses a cache directory that is a symbolic link, not yours or group- or other-writable before any container starts, and runs a Ruby image pinned by digest, refusing when `pages.github.com` reports a different Ruby version.
 - A Codex lead, planning or specialist launch under a host-access profile (`sandbox =
   "danger-full-access"`) is now refused before any side effect, and `session capabilities` answers
   `no` for it, enforced by `launch`: only `--role orchestrator` receives Codex host access, through

@@ -9,6 +9,50 @@ shots_dir=
 playwright_image='mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea'
 playwright_version=1.64.1
 axe_version=4.14.0
+# Pinned site toolchain: the Ruby image (tag and digest). pages.github.com
+# reports the Ruby version GitHub Pages runs; a different report is refused
+# until this pin is updated on purpose (docs/releasing.md step 7).
+ruby_pin_version=3.3.4
+ruby_image='ruby:3.3.4@sha256:d4233f4242ea25346f157709bb8417c615e7478468e2699c8e86a4e1f0156de8'
+
+# The cache rule for one directory, from facts passed in: link (1 or 0), owner
+# uid, mode (octal digits) and the current uid. Prints the failed condition, or
+# nothing when the directory is safe.
+cache_dir_problem() {
+  local link=$1 owner=$2 mode=$3 uid=$4
+  if [[ $link == 1 ]]; then
+    printf 'is a symbolic link'
+  elif [[ $owner != "$uid" ]]; then
+    printf 'is owned by uid %s, not the current uid %s' "$owner" "$uid"
+  elif (( (8#$mode & 8#022) != 0 )); then
+    printf 'is writable by group or others (mode %s)' "$mode"
+  fi
+}
+
+# Refuse an existing cache directory that is not the user's own. Never repairs.
+check_cache_dir() {
+  local dir=$1 link=0 facts problem
+  [[ -L $dir ]] && link=1
+  [[ -e $dir || $link == 1 ]] || return 0
+  facts=$(stat -c '%u %a' -- "$dir" 2>/dev/null || stat -f '%u %Lp' -- "$dir")
+  # shellcheck disable=SC2086
+  problem=$(cache_dir_problem "$link" ${facts% *} "${facts#* }" "$(id -u)")
+  [[ -z $problem ]] && return 0
+  printf 'docs-site-build: refusing the cache directory %s: it %s.\n' "$dir" "$problem" >&2
+  printf 'docs-site-build: remove it, or make it owned by you and mode 0700 (for example: chmod 0700 %s), then run again; it is not changed here.\n' "$dir" >&2
+  return 1
+}
+
+# Create the private cache directories (mode 0700) after every existing one
+# passed its check; the arguments run from the outermost parent inwards.
+prepare_cache_dirs() {
+  local dir
+  for dir in "$@"; do check_cache_dir "$dir" || return 1; done
+  for dir in "$@"; do [[ -d $dir ]] || mkdir -m 0700 -- "$dir"; done
+}
+
+# Sourced by the test of the safety decision: stop after the definitions.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 case "${1:-}" in
   "") ;;
   --serve) serve=true ;;
@@ -36,8 +80,9 @@ fi
 
 versions=$(python3 - <<'PY'
 import json
+import os
 from urllib.request import urlopen
-with urlopen("https://pages.github.com/versions.json", timeout=20) as response:
+with urlopen(os.environ.get("DOCS_SITE_VERSIONS_URL", "https://pages.github.com/versions.json"), timeout=20) as response:
     versions = json.load(response)
 print(versions["ruby"])
 print(versions["github-pages"])
@@ -50,11 +95,24 @@ if [[ ! $ruby_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! $pages_version =~ ^[0-9]+
   exit 1
 fi
 
+if [[ $ruby_version != "$ruby_pin_version" ]]; then
+  printf 'docs-site-build: pages.github.com reports Ruby %s but this script pins Ruby %s; refusing before any image is pulled.\n' "$ruby_version" "$ruby_pin_version" >&2
+  echo 'docs-site-build: update ruby_pin_version and ruby_image (tag and digest) in scripts/docs-site-build, see docs/releasing.md step 7' >&2
+  exit 1
+fi
+
+# Both dependency caches live in the user's own cache directory, private
+# (mode 0700); an unsafe one, or its nogging parents, is refused before any
+# container starts. The user's cache root itself is the user's choice.
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/nogging/docs-site"
+bundle_cache="$cache_root/bundle-${ruby_version}-${pages_version}"
+pw_cache="$cache_root/playwright-${playwright_version}-axe-${axe_version}"
+mkdir -p -- "${cache_root%/*/*}"
+prepare_cache_dirs "${cache_root%/*}" "$cache_root" "$bundle_cache" "$pw_cache" || exit 1
+
 build_dir=$(mktemp -d "${TMPDIR:-/tmp}/nogging-docs-site.XXXXXX")
 cleanup() { rm -rf -- "$build_dir"; }
 trap cleanup EXIT
-bundle_cache="/tmp/nogging-docs-site-bundle-${ruby_version}-${pages_version}"
-mkdir -p "$bundle_cache"
 cat >"$build_dir/Gemfile" <<EOF
 source 'https://rubygems.org'
 gem 'github-pages', '= $pages_version'
@@ -63,7 +121,7 @@ EOF
 mkdir -p "$build_dir/bundle"
 mkdir -p "$build_dir/gems"
 
-container_args=(--rm --user "$(id -u):$(id -g)" -v "$root/docs:/src:ro" -v "$build_dir:/build" -v "$bundle_cache:/bundle" -w /build "ruby:$ruby_version")
+container_args=(--rm --user "$(id -u):$(id -g)" -v "$root/docs:/src:ro" -v "$build_dir:/build" -v "$bundle_cache:/bundle" -w /build "$ruby_image")
 if $serve; then
   docker run --rm -p 127.0.0.1:4000:4000 "${container_args[@]:1}" bash -lc \
     'gem install bundler rake --install-dir /build/gems --bindir /build/gems/bin --no-document && export GEM_HOME=/build/gems GEM_PATH=/build/gems:/usr/local/bundle PATH=/build/gems/bin:/usr/local/bundle/bin:$PATH && BUNDLE_PATH=/bundle bundle install && BUNDLE_PATH=/bundle bundle exec jekyll serve --host 0.0.0.0 --port 4000 --source /src --destination /build/site'
@@ -148,8 +206,6 @@ PY
 # Screenshots and accessibility scan of the built site, in the pinned
 # Playwright container. Only the screenshot directory is writable.
 mkdir -p -- "$shots_dir"
-pw_cache="/tmp/nogging-docs-site-playwright-${playwright_version}-axe-${axe_version}"
-mkdir -p "$pw_cache"
 cat >"$build_dir/shots.cjs" <<'JS'
 const fs = require('fs');
 const http = require('http');
