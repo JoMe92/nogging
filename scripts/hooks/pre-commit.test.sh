@@ -69,7 +69,8 @@ def fixture(work, hooks):
     (main / "openspec/changes/elsewhere/tasks.md").write_text("- [ ] TASK-ELSE-001 other change\n")
     bd = work / "bd-stub"
     bd.write_text(BD); bd.chmod(0o755)
-    (main / ".nogging/config.json").write_text(json.dumps({"beads_command": str(bd)}))
+    (main / ".nogging/config.json").write_text(json.dumps({"beads_command": str(bd),
+                                                              "planning_lock_ttl_seconds": 7200}))
     (main / ".gitignore").write_text(".nogging/state/\n.nogging/locks/\n")
     for name in ("nogg", "lib"):
         (main / "scripts" / name).symlink_to(source / "scripts" / name)
@@ -126,9 +127,13 @@ for hooks in (False, True):
             planning_path = "openspec/changes/fix/planning.md"
             (checkout / planning_path).write_text("planned\n")
             git(checkout, "add", "--", planning_path)
+            opened = nogg(checkout, "plan-begin", env={"NOGG_SESSION_ROLE": ""})
+            ok(opened.returncode == 0, f"{label}: fixture opens a planning boundary", opened.stderr)
             planning = git(checkout, "commit", "-qm", "docs(openspec): planning writer [SPEC-one]",
-                           env={**base_env, "NOGGING_WRITER": "planning"}, check=False)
+                           env={**base_env, "NOGGING_WRITER": "planning", "NOGG_SESSION_ROLE": ""}, check=False)
             ok(planning.returncode == 0, f"{label}: planning commit still passes", planning.stderr)
+            ended = nogg(checkout, "plan-end", env={"NOGG_SESSION_ROLE": ""})
+            ok(ended.returncode == 0, f"{label}: fixture closes its planning boundary", ended.stderr)
 
         # Medium: the Pi Lead closes its Bead, task-done ticks and stages exactly
         # the one byte, and the final commit carries it beside tested code.
