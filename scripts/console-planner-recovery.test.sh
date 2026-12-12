@@ -6,8 +6,10 @@
 # recorded turn back and no new turn, and the owner resolves it; the chat resumes on a paired
 # device with the same cursor; a fork, an export without owner identity, and a permanent deletion
 # that removes the chat's private attachments from disk and leaves a tombstone that a restart
-# keeps. The turn itself is written with the conversation store, as the chat's turn route does.
-# Offline; nothing sleeps but the wait for the server's first line.
+# keeps. These turns are written with the conversation store; the last part sends real turns
+# through the turn route to a stub `nogg planner turn` and counts how often it was started: two
+# tabs resending the same message start it once, and a fork's first message carries its
+# transcript. Offline; nothing sleeps but the waits for the server's first line and a turn's end.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -33,8 +35,39 @@ make_repo() {
   local repo="$work/$1"
   mkdir -p "$repo/scripts" "$repo/.nogging/state/console"
   chmod 700 "$repo/.nogging/state/console"
-  cp "$root/console/test/helpers/stub-nogg.cjs" "$repo/scripts/nogg"
-  chmod 755 "$repo/scripts/nogg"
+  cp "$root/console/test/helpers/stub-nogg.cjs" "$repo/scripts/nogg-api"
+  # `planner capabilities` offers one model; `planner turn` logs its message line to turns.log
+  # and answers it; anything else is the shared stub.
+  cat >"$repo/scripts/nogg" <<'STUB'
+#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.dirname(path.dirname(__filename));
+const [command, verb] = process.argv.slice(2);
+if (command !== 'planner') {
+  require('node:child_process').spawnSync(path.join(root, 'scripts', 'nogg-api'), process.argv.slice(2), { stdio: 'inherit' });
+  process.exit(0);
+}
+const out = (o) => process.stdout.write(`${JSON.stringify({ api_version: 1, ...o })}\n`);
+if (verb === 'capabilities') {
+  out({ generated_at: '2026-12-12T12:00:00Z', data: { runtime: 'pi', available: true, reason: null, efforts: ['medium'],
+    tools: ['project_read'], models: [{ provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'medium', state: 'ready' }] } });
+  process.exit(0);
+}
+let input = '';
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  if (!input.includes('\n')) return;
+  const { message } = JSON.parse(input.slice(0, input.indexOf('\n')));
+  fs.appendFileSync(path.join(root, 'turns.log'), `${JSON.stringify(message)}\n`);
+  out({ event: 'started', request: 'r', model: 'claude-sonnet-5-5', thinking: 'medium' });
+  out({ event: 'delta', text: 'Noted.' });
+  out({ event: 'done', status: 'completed', text: 'Noted.' });
+  process.exit(0);
+});
+STUB
+  chmod 755 "$repo/scripts/nogg" "$repo/scripts/nogg-api"
   REPO="$repo" node -e '
     const repo = process.env.REPO;
     const data = { supported: [1], nogging_version: "test", root: repo, console_state_dir: `${repo}/.nogging/state/console` };
@@ -193,11 +226,40 @@ echo "ok   - planner recovery: fork and export, without owner identity"
 got="$(call "$port" "$laptop" GET "$base/deletion")"
 [[ "$(field "$got" 'd.preview.attachments')" == 1 && "$(field "$got" 'd.preview.forks_kept[0]')" == "$fork" ]]
 confirm="$(field "$got" 'd.preview.confirm')"
+# The chat's Pi session lives in the Console state; a link there to a directory outside is a trap.
+pi="$repo/.nogging/state/console/planner-pi"
+mkdir -p -m 700 "$pi/$draft" "$work/outside"
+printf '{}\n' >"$pi/$draft/session.jsonl"
+printf 'keep' >"$work/outside/keep"
+ln -s "$work/outside" "$pi/$draft/linked"
 expect "$(call "$port" "$phone" POST "$base/delete" '{"confirm":"0000"}')" 409 "a delete without the preview value"
 expect "$(call "$port" "$phone" POST "$base/delete" "{\"confirm\":\"$confirm\"}")" 200 "delete"
 [[ ! -e "$attachments" ]]
+[[ ! -e "$pi/$draft" && "$(cat "$work/outside/keep")" == keep ]] || { echo "FAIL - the Pi session was not removed safely" >&2; exit 1; }
+gone="$(call "$port" "$laptop" POST "$base/turn" '{"request":"tgone000000000001","message":"Hi","provider":"anthropic","model":"claude-sonnet-5-5","thinking":"medium"}')"
+[[ "${gone%% *}" == 404 || "${gone%% *}" == 410 ]] || { echo "FAIL - a deleted chat took a turn: $gone" >&2; exit 1; }
 stop_console
 start_console "$repo" "$port"
 expect "$(call "$port" "$laptop" GET "$base/conversation")" 410 "the deleted chat after a restart"
 expect "$(call "$port" "$laptop" GET "/api/v1/planner/drafts/$fork/conversation")" 200 "the fork stays"
-echo "ok   - planner recovery: deletion removes the private attachments for good and keeps the fork"
+echo "ok   - planner recovery: deletion removes the private attachments and the Pi session for good and keeps the fork"
+
+# Real turns through the turn route to the stub `nogg planner turn`. The fork's first message
+# carries the transcript up to its turn as quoted data; the same request from a second device is
+# answered from the record, and the planner is started once.
+fbase="/api/v1/planner/drafts/$fork"
+turn='{"request":"tfork000000000001","message":"Go on","provider":"anthropic","model":"claude-sonnet-5-5","thinking":"medium"}'
+got="$(call "$port" "$laptop" POST "$fbase/turn" "$turn")"
+expect "$got" 200 "a turn of the fork"
+grep -q '"event":"done","status":"completed"' <<<"$got" || { echo "FAIL - the turn did not stream to its end: $got" >&2; exit 1; }
+got="$(call "$port" "$phone" POST "$fbase/turn" "$turn")"
+expect "$got" 200 "the same turn from the second device"
+[[ "$(field "$got" 'd.repeat')" == true && "$(field "$got" 'd.turns.length')" == 2 ]]
+[[ "$(wc -l <"$repo/turns.log")" -eq 1 ]] || { echo "FAIL - the planner was started $(wc -l <"$repo/turns.log") times" >&2; exit 1; }
+sent="$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8").split("\n")[0])' "$repo/turns.log")"
+[[ "$sent" == *$'<earlier-conversation>\n[Owner] Plan the import\n[Planner] Three steps.\n</earlier-conversation>\n\nGo on' ]] \
+  || { echo "FAIL - the fork's first message: $sent" >&2; exit 1; }
+got="$(call "$port" "$laptop" GET "$fbase/conversation")"
+[[ "$(field "$got" 'd.turns.map((t) => t.status).join(",")')" == completed,completed,completed,completed ]]
+[[ "$(field "$got" 'd.turns[3].text')" == Noted. && "$(field "$got" 'd.chat.replay_pending')" == false ]]
+echo "ok   - planner recovery: a resent turn starts the planner once, and a fork replays its transcript once"
