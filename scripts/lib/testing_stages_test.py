@@ -327,5 +327,64 @@ class FullLock(unittest.TestCase):
             self.assertFalse(self.decide(allow_full=reason)["allowed"])
 
 
+class TmpStorage(unittest.TestCase):
+    """Advisory for a slow test temp directory (GitHub #397): pure, no benchmark."""
+    WSL = "5.15.153.1-microsoft-standard-WSL2"
+    MOUNTS = "\n".join([
+        "22 1 8:16 / / rw - ext4 /dev/sdb rw",
+        "30 22 0:25 / /mnt/c rw - 9p C:\\134 rw",
+        "31 22 0:26 / /mnt/c/My\\040Files rw - tmpfs tmpfs rw",
+        "32 22 0:27 / /dev/shm rw - tmpfs tmpfs rw",
+        "33 22 0:28 / /mnt/cache rw - ext4 /dev/sdc rw",
+        "garbage line",
+    ])
+
+    def note(self, tmpdir, osrelease=WSL, mounts=MOUNTS, source="TMPDIR"):
+        return s.tmp_storage_note(tmpdir, source, osrelease, "", mounts)
+
+    def test_wsl_detection(self):
+        self.assertTrue(s.is_wsl(self.WSL))
+        self.assertTrue(s.is_wsl("6.1", "Linux version 6.1 (Microsoft@Microsoft.com)"))
+        self.assertFalse(s.is_wsl("6.18.50+rpt-rpi-2712", "Linux version 6.18"))
+        self.assertFalse(s.is_wsl("", ""))
+
+    def test_mount_escapes_are_decoded(self):
+        self.assertEqual(s.unescape_mount_field("/mnt/c/My\\040Files"), "/mnt/c/My Files")
+        self.assertIn(("/mnt/c/My Files", "tmpfs"), s.parse_mountinfo(self.MOUNTS))
+        self.assertEqual(s.parse_mountinfo("garbage\n\n"), [])
+
+    def test_longest_mount_wins_on_a_component_boundary(self):
+        mounts = s.parse_mountinfo(self.MOUNTS)
+        self.assertEqual(s.mount_for("/mnt/c/work/tmp", mounts), ("/mnt/c", "9p"))
+        self.assertEqual(s.mount_for("/mnt/c/My Files/x", mounts), ("/mnt/c/My Files", "tmpfs"))
+        self.assertEqual(s.mount_for("/mnt/cache/x", mounts), ("/mnt/cache", "ext4"))
+        self.assertEqual(s.mount_for("/mnt/c", mounts), ("/mnt/c", "9p"))
+        self.assertEqual(s.mount_for("/home/u/tmp", mounts), ("/", "ext4"))
+        self.assertIsNone(s.mount_for("/x", [("/mnt/c", "9p")]))
+
+    def test_effective_tmpdir_and_its_source(self):
+        self.assertEqual(s.effective_tmpdir({"TMPDIR": "/mnt/c/t"}), ("/mnt/c/t", "TMPDIR"))
+        path, source = s.effective_tmpdir({})
+        self.assertEqual(path, "/tmp")
+        self.assertIn("TMPDIR unset", source)
+        self.assertEqual(s.effective_tmpdir({"TMPDIR": "relative"})[0], "/tmp")
+
+    def test_note_for_a_non_tmpfs_path_under_wsl(self):
+        text = self.note("/mnt/c/work/tmp")
+        self.assertIn("9p at /mnt/c", text)
+        self.assertIn("from TMPDIR", text)
+        for word in ("export TMPDIR=/dev/shm", "unset", "memory", "reboot", "retention", "tmux", "nightly",
+                     "does not follow TMPDIR", "measured nothing"):
+            self.assertIn(word, text)
+
+    def test_quiet_when_tmpfs_unknown_or_not_wsl(self):
+        self.assertIsNone(self.note("/dev/shm/x"))
+        self.assertIsNone(self.note("/mnt/c/My Files/x"))
+        self.assertIsNone(self.note("/mnt/c/x", osrelease="6.1.0-generic"))
+        self.assertIsNone(self.note("/mnt/c/x", mounts=""))
+        self.assertIsNone(self.note("/x", mounts="22 1 8:16 / /mnt/c rw - 9p C rw"))
+        self.assertIsNone(self.note(""))
+
+
 if __name__ == "__main__":
     unittest.main()
