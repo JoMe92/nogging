@@ -257,7 +257,8 @@ def reconcile(queue: dict[str, Any], actions: list[dict[str, Any]], facts: list[
     for key, item in present.items():
         if key in pending:
             pending[key].update(item)
-        elif key not in still and not (key in legacy and legacy[key].get("legacy") and not upgraded.get(key)):
+        elif key not in still and not (key in legacy and legacy[key].get("legacy") and not upgraded.get(key)
+                                       and key not in ages):
             enqueue(queue, item, now)
             if ages.get(key):
                 queue["items"][-1]["created_at"] = ages[key]

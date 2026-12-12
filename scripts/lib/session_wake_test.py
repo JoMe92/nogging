@@ -670,6 +670,16 @@ class ExplicitBlockers(unittest.TestCase):
         _, (added, _) = self.run_pass(SIGNAL_AT + timedelta(seconds=200), self.lead(state="working"))
         self.assertEqual((added, self.queue["items"]), ([], []), "a blocker cleared before the rule ran stays cleared")
 
+    def test_a_lost_state_file_cannot_drop_a_retained_blocker_that_coalesces(self):
+        self.run_pass(SIGNAL_AT - timedelta(minutes=5), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT, "first")
+        self.run_pass(SIGNAL_AT + timedelta(seconds=60), self.lead())
+        self.emit("s1", "blocked", SIGNAL_AT + timedelta(seconds=70), "second")
+        self.memory = {}                                   # state.json quarantined: the rule restarts now
+        self.run_pass(SIGNAL_AT + timedelta(seconds=200), self.lead(state="working"))
+        self.assertEqual([(entry["reason"], entry["created_at"]) for entry in self.queue["items"]],
+                         [("second", d.iso(SIGNAL_AT + timedelta(seconds=60)))])
+
     def test_overflow_and_redaction_hold_for_retained_blockers(self):
         secret = "ghp_" + "A1b2C3d4" * 4
         facts = []
