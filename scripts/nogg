@@ -12107,23 +12107,72 @@ def _session_checkout(rec):
     workdir = rec.get("working_dir")
     return workdir if workdir and Path(workdir).resolve() != ORCHESTRATOR_HOME.resolve() else None
 GUARD_GIT_TIMEOUT_SECONDS = 5
+DELIVERY_BASES = ("develop", "main")
 def session_git_facts(rec):
-    """`{"dirty", "upstream", "ahead"}` from local git only, or None when a fact
-    cannot be read. A branch allocated from `origin/develop` tracks it, so its own
-    pushed ref is compared first; a plain `git push` without -u then still counts."""
+    """`{"dirty", "upstream", "ahead", "branch"}` from local git only, or None when a
+    fact cannot be read. A branch allocated from `origin/develop` tracks it, so its own
+    pushed ref is compared first; a plain `git push` without -u then still counts. A
+    same-name ref a rebase left behind gives way to a configured remote feature branch
+    at exactly HEAD (`git push -u origin HEAD:<branch>-v2`). `branch` is the remote
+    branch that delivers the work, the one a pull request lookup searches."""
     workdir = _session_checkout(rec)
     if workdir is None:
-        return {"dirty": False, "upstream": True, "ahead": 0}
+        return {"dirty": False, "upstream": True, "ahead": 0, "branch": None}
     def git(*args):
         return run("git", "-C", workdir, *args, check=False, timeout=GUARD_GIT_TIMEOUT_SECONDS)
+    def oid(ref):
+        res = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        return res.stdout.strip() if res.returncode == 0 else None
     status, branch = git("status", "--porcelain"), git("branch", "--show-current")
     if status.returncode or branch.returncode or not branch.stdout.strip():
         return None
-    pushed = f"refs/remotes/origin/{branch.stdout.strip()}"
-    base = pushed if git("rev-parse", "--verify", "--quiet", pushed).returncode == 0 else "@{upstream}"
-    ahead = git("rev-list", "--count", f"{base}..HEAD")
+    local = branch.stdout.strip()
+    pushed, prefix = f"refs/remotes/origin/{local}", "refs/remotes/origin/"
+    tracking = git("for-each-ref", "--format=%(upstream)", f"refs/heads/{local}")
+    tracked = tracking.stdout.strip() if tracking.returncode == 0 else ""
+    feature = (tracked if tracked.startswith(prefix) and tracked != pushed
+               and tracked[len(prefix):] not in DELIVERY_BASES else None)
+    same = git("rev-parse", "--verify", "--quiet", pushed).returncode == 0
+    ahead = git("rev-list", "--count", f"{pushed if same else '@{upstream}'}..HEAD")
+    count = int(ahead.stdout.strip() or 0) if ahead.returncode == 0 else 0
+    delivery = feature[len(prefix):] if feature and not same else local
+    if same and count and feature and oid(feature) is not None and oid(feature) == oid("HEAD"):
+        count, delivery = 0, feature[len(prefix):]
     return {"dirty": bool(status.stdout.strip()), "upstream": ahead.returncode == 0,
-            "ahead": int(ahead.stdout.strip() or 0) if ahead.returncode == 0 else 0}
+            "ahead": count, "branch": delivery}
+def _replacement_candidate(rec, events, gaps):
+    """The pull request a lookup may verify for this Lead's exact head while local git
+    alone reports `unpushed`: the one its latest explicit `done` of this instance names.
+    None on the normal path, with a dirty tree and after a later blocker."""
+    if gaps is None or "unpushed" not in gaps or "dirty" in gaps:
+        return None
+    signals = signals_module()
+    return signals.replacement_hint(signals.latest_explicit(events), rec.get("started_at"))
+def _checkout_identity(rec):
+    """(HEAD, clean) of the session's checkout, read again from local git; (None, False)
+    when either cannot be read."""
+    checkout = _session_checkout(rec)
+    if checkout is None:
+        return None, False
+    head = run("git", "-C", checkout, "rev-parse", "HEAD", check=False, timeout=GUARD_GIT_TIMEOUT_SECONDS)
+    status = run("git", "-C", checkout, "status", "--porcelain", check=False, timeout=GUARD_GIT_TIMEOUT_SECONDS)
+    if head.returncode or status.returncode or not head.stdout.strip():
+        return None, False
+    return head.stdout.strip(), not status.stdout.strip()
+def _delivery_gaps(rec, gaps, events, observation, head=None):
+    """`gaps` less the false `unpushed` once `observation` verifies the replacement the
+    latest `done` names for exactly HEAD, which is read again first. Local only: the
+    stop guard passes the cached observation and never queries the provider."""
+    candidate = _replacement_candidate(rec, events, gaps)
+    if candidate is None or not isinstance(observation, dict):
+        return gaps
+    current, clean = _checkout_identity(rec)
+    if current is None or not clean or (head is not None and current != head):
+        return gaps
+    age = dispatch_module().seconds_since(observation.get("observed_at"), dt.datetime.now(dt.timezone.utc))
+    signals = signals_module()
+    return signals.without_unpushed(gaps, signals.delivered(observation, current, candidate, age,
+                                                            _checks_stale_seconds()))
 def session_stop_guard(name, payload):
     """The fixed continuation for a stop with gaps, or None to allow it. Any
     failure allows the stop: a broken check never traps a session."""
@@ -12135,6 +12184,7 @@ def session_stop_guard(name, payload):
             return None
         git = session_git_facts(rec)
         gaps = signals.completion_gaps(git, signals.this_turn(events)) if git is not None else []
+        gaps = _delivery_gaps(rec, gaps, events, _load_checks_cache(name).get("observation"))
         return signals.guard_message(gaps) if gaps else None
     except Exception:
         return None
@@ -12147,7 +12197,8 @@ def session_completion_check(as_json=False):
         _, rec = load_session(name)
         events = signals.read_events(session_events_path(name))
         git = session_git_facts(rec)
-        gaps = signals.completion_gaps(git, events)
+        gaps = _delivery_gaps(rec, signals.completion_gaps(git, events), events,
+                              _load_checks_cache(name).get("observation"))
         message = session_stop_guard(name, None)
     except Exception as exc:
         reason = redact(str(exc))
