@@ -6186,10 +6186,16 @@ def pi_requests_continuation(path, max_files=200, max_bytes=1 << 20):
     """Whether the extension code at `path` (a file or a package directory,
     `node_modules` skipped, bounded) requests automatic continuation."""
     path = Path(path)
-    files = [path] if path.is_file() else (
-        p for p in path.rglob("*") if p.suffix in (".ts", ".js", ".mjs", ".cjs")
-        and "node_modules" not in p.relative_to(path).parts and p.is_file())
-    for count, code in enumerate(files):
+    def code_files():
+        if path.is_file():
+            yield path
+            return
+        for top, dirs, names in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if d != "node_modules" and not d.startswith("."))
+            for name in sorted(names):
+                if name.endswith((".ts", ".js", ".mjs", ".cjs")):
+                    yield Path(top) / name
+    for count, code in enumerate(code_files()):
         if count >= max_files:
             break
         try:
@@ -6206,7 +6212,10 @@ def pi_prerequisite_notes(pi_path):
     project's Pi trust decision, the extensions a supervised session skips and
     an automatic-continuation extension beside Nogging's lifecycle extension.
     Reads only; Pi's trust store and settings are never changed."""
-    notes = []
+    notes = ["Pi: no OS isolation under any profile, by decision (no network or filesystem sandbox, none "
+             "planned); restricted enforces the command floor, the openspec/ boundary, the mount fence and the "
+             "guard's restricted denies, which are guard rules on Pi's tools, not an OS boundary; for OS "
+             "isolation use Codex's restricted level or a VM or container around the whole host"]
     version = _tool_version([pi_path, "--version"])
     if version is None:
         notes.append("pi --version gave no version; supervised Pi sessions need Pi "

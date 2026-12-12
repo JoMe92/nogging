@@ -2,9 +2,10 @@
 # `doctor` notes Pi's prerequisites and never fails on them (pi-harness-parity
 # TASK-PIH-009): an old Pi or Node, a missing Nogging extension, a project with
 # no Pi trust decision, the personal extensions and packages a supervised
-# session skips, and an automatic-continuation extension beside Nogging's
-# lifecycle extension. Medium: a temporary repository, a scratch HOME, and
-# stub `pi`, `node` and `herdr` on PATH; no real agent is asked.
+# session skips, an automatic-continuation extension beside Nogging's
+# lifecycle extension; and it states that Pi has no OS isolation. Medium: a
+# temporary repository, a scratch HOME, and stub `pi`, `node` and `herdr` on
+# PATH; no real agent is asked.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
@@ -66,7 +67,7 @@ doctor() { local out=$1; shift; local rc=0; env "$@" "$here/nogg" doctor >"$out"
 # Pi absent: reported as not installed, no Pi NOTE, no FAIL naming Pi.
 rc_absent=$(doctor "$work/absent.out" PATH="$nopi_path")
 grep -qF "NOTE  pi not installed; only needed for the Pi agent path" "$work/absent.out" \
-  && ! grep -qE "Pi extension missing|Pi trust decision|older than 1\.4\.0" "$work/absent.out" \
+  && ! grep -qE "Pi extension missing|Pi trust decision|older than 1\.4\.0|Pi: no OS isolation" "$work/absent.out" \
   && ! grep -E "^FAIL" "$work/absent.out" | grep -qiE "\bpi\b" \
   && ok "Pi absent does not fail doctor" || { bad "Pi absent"; grep -iE "\bpi\b" "$work/absent.out"; }
 
@@ -76,7 +77,8 @@ touch "$agent/extensions/herdr-agent-state.ts"
 rc_quiet=$(doctor "$work/quiet.out" PATH="$work/stub:$PATH" STUB_PI_VERSION=1.4.0 STUB_NODE_VERSION=v22.23.2)
 grep -qF "NOTE  pi available" "$work/quiet.out" \
   && ! grep -qE "older than|Pi extension missing|Pi trust|untrusted in Pi|supervised Pi sessions skip|automatic continuation" "$work/quiet.out" \
-  && ok "a current Pi in a trusted project with herdr's integration gets no prerequisite NOTE" \
+  && grep -qF "NOTE  Pi: no OS isolation under any profile, by decision (no network or filesystem sandbox, none planned)" "$work/quiet.out" \
+  && ok "a current Pi in a trusted project with herdr's integration gets no prerequisite NOTE, only the stated isolation limit" \
   || { bad "the quiet run"; grep -iE "\bpi\b" "$work/quiet.out"; }
 
 # Old Pi and Node, no trust decision, a missing context extension, personal
@@ -90,6 +92,9 @@ TS
 mkdir -p "$agent/extensions/notes" "$agent/npm/node_modules/pi-sample" "$work/local-pkg"
 echo 'export default function (pi) { pi.on("agent_start", () => {}); }' >"$agent/extensions/notes/index.ts"
 echo 'export default function (pi) { pi.on("turn_end", () => ({ continue: false })); }' >"$agent/npm/node_modules/pi-sample/index.ts"
+# A dependency's code is not the extension's: it is not scanned.
+mkdir -p "$agent/npm/node_modules/pi-sample/node_modules/dep"
+echo 'on("agent_before_settle", () => ({ continue: true }));' >"$agent/npm/node_modules/pi-sample/node_modules/dep/index.js"
 printf '{"packages": ["npm:pi-sample@1.0.0", "%s"], "extensions": ["builtin:mcp", "-builtin:codemode"]}\n' "$work/local-pkg" >"$agent/settings.json"
 rc_noted=$(doctor "$work/noted.out" PATH="$work/stub:$PATH" STUB_PI_VERSION=1.3.2 STUB_NODE_VERSION=v22.18.0)
 grep -qF "NOTE  pi 1.3.2 is older than 1.4.0, the minimum for supervised Pi sessions" "$work/noted.out" \

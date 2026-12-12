@@ -11,6 +11,16 @@ and GitHub Releases for that history.
 
 ### Added
 
+- `doctor` checks Pi's prerequisites when `pi` is on `PATH`, as NOTEs that never change its exit
+  status: a Pi older than 1.4.0, a Node that runs `pi` older than 22.19.0, a missing lifecycle,
+  context or specialists extension, a project with no Pi trust decision (naming `/trust` and
+  `--approve`) or one marked untrusted, the personal and project extensions and packages that a
+  supervised session skips, and such an extension that requests automatic continuation beside
+  Nogging's lifecycle extension. It also states that Pi has no OS isolation under any profile.
+- A new docs page, [agent capabilities by runtime](docs/agent-capabilities.md), shows what Claude
+  Code, Codex, Pi and Antigravity each enforce and with which mechanism, including OS isolation
+  and the model providers each can reach. It is linked from the compatibility page, the docs index
+  and the guides.
 - A Pi Lead runs the six specialists in process, like Claude's Task tool: the new
   `.pi/extensions/nogging-specialists.ts`, loaded by every supervised Pi launch, gives it a
   `specialist` tool. The tool runs one of the six stock `.claude/agents/<type>.md` entries, read
@@ -123,6 +133,9 @@ and GitHub Releases for that history.
 
 ### Fixed
 
+- The docs no longer name Pi 0.85.0 as the validated version (it is 1.4.0), no longer say a Pi
+  session's turn state is read from the pane, and `AGENTS.md` no longer calls Pi's `restricted`
+  level floor-only.
 - The Pi `glm-usage` footer shows the real Z.ai quota again: current plans answer with
   `CREDIT_LIMIT` windows, whose 5-hour window has no reset time, and the footer said
   `GLM usage unavailable (malformed)`. It now reads both windows (`5h 63% free | week …`); the

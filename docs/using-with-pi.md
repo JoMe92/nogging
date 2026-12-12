@@ -37,8 +37,19 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
   passes the absolute guard path through `--extension` and uses run-scoped
   `--approve` for project resources. It refuses to start if the guard is missing.
   It does not modify Pi's trust store. Standalone Pi requires run approval or an
-  existing project trust decision to discover local resources. `doctor` names
-  the guard and the shared state locations.
+  existing project trust decision to discover local resources.
+- **What `doctor` notes.** With `pi` on `PATH`, `doctor` prints a NOTE, never a
+  failure, when `pi` is older than 1.4.0 or the Node that runs it (read from
+  `pi`'s `#!` line) is older than 22.19.0; when the lifecycle, context or
+  specialists extension is missing; when the project has no Pi trust decision
+  (save one with `/trust`; a supervised session passes `--approve` for its own
+  run) or is marked untrusted; for each personal or project extension and
+  package a supervised session skips; for such an extension that asks Pi for
+  another turn by itself (`continue: true` from `agent_before_settle` or
+  `turn_end`) beside Nogging's lifecycle extension; and for a provider
+  credential that is not ready. It also states that Pi has no OS isolation.
+  [Agent capabilities by runtime](agent-capabilities.md) compares Pi with the
+  other runtimes.
 
 ## What the installer places under `.pi/`
 
