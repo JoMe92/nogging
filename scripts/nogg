@@ -5218,7 +5218,7 @@ def load_agent_routing(path=None):
 ROUTE_PREVIEW_NOTICE = ("preview only: another launch can take the headroom first, "
                         "and only the launch decides")
 
-def route_preview(args):
+def route_preview(args, routing_override=None):
     """`nogg route --role R ...`: the launch's routing decision through the same
     probes, read-only. It writes no record, log, worktree, trust, settings or
     reservation, and exits as the launch would (0, 75, 1)."""
@@ -5245,7 +5245,7 @@ def route_preview(args):
             role, args.agent, args.skip_agent, backend=args.backend, tier=args.tier, model=None,
             effort=None, resume=None, profile=args.profile, prompt=None, full_access=args.full_access,
             bead=args.bead, agent_state=(), planning_id=args.planning_id, description=args.description,
-            complexity=None, ignore_usage_gate=False, preview=True)
+            complexity=None, ignore_usage_gate=False, preview=True, routing_override=routing_override)
     except RuntimeError as exc:   # UsageGateDenied is one: the launch's exit 75
         if not args.json:
             print(ROUTE_PREVIEW_NOTICE)
@@ -5271,6 +5271,82 @@ def route_preview(args):
         print(f"  skipped: #{item['index']} {item['agent']}/{item['backend']}: "
               f"{item['reason']} ({item['detail']})")
     print(ROUTE_PREVIEW_NOTICE)
+
+def route_preset(name, write=False, bead=None, tier=None):
+    """Preview, install exclusively, or remove the unchanged Pi-first preset."""
+    import difflib
+    template = Path(__file__).resolve().parent.parent / "templates/agent-routing.pi-first.json"
+    content = template.read_bytes()
+    location = agent_routing_path()
+    if tier and tier not in MODEL_SELECTION_TIERS:
+        raise RuntimeError(f"unknown tier {tier!r}; choose one of {', '.join(MODEL_SELECTION_TIERS)}")
+    if name == "remove":
+        if write:
+            raise RuntimeError("--write is not valid with preset remove")
+        try:
+            current = location.read_bytes()
+        except FileNotFoundError:
+            print(f"agent routing {location}: absent")
+            return
+        if current != content:
+            raise RuntimeError(f"agent routing {location} is edited; kept")
+        location.unlink()
+        print(f"removed preset {location}")
+        return
+    if write:
+        location.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with location.open("xb") as out:
+                out.write(content)
+        except FileExistsError:
+            existing = location.read_text(errors="replace")
+            diff = ''.join(difflib.unified_diff(existing.splitlines(keepends=True),
+                           content.decode().splitlines(keepends=True),
+                           fromfile=str(location), tofile="pi-first preset"))
+            raise RuntimeError(f"agent routing {location} already exists; not overwritten\n"
+                               + (diff or "(identical to preset)"))
+        try:
+            route_cmd("check", str(location))
+        except BaseException:
+            if location.read_bytes() == content:
+                location.unlink()
+            raise
+    print(content.decode(), end="")
+    routing, errors = load_agent_routing(str(template))
+    if errors:
+        raise RuntimeError("invalid preset: " + "; ".join(errors))
+    tiers = [tier] if tier else MODEL_SELECTION_TIERS
+    if bead:
+        print(f"\nRead-only decision preview for {bead}:")
+        for role in routing:
+            for row_tier in tiers:
+                print(f"  {role}/{row_tier}:")
+                args = argparse.Namespace(role=role, agent=None, skip_agent=[], backend=None,
+                    tier=row_tier, profile=None, full_access=False, bead=bead,
+                    planning_id=None, description=None, json=False)
+                try:
+                    route_preview(args, routing_override=routing)
+                except RuntimeError as exc:
+                    print(f"  refused: {exc}")
+    else:
+        table = load_model_selection()
+        overrides = CFG.get("tier_overrides", {})
+        errors = tier_overrides_errors(overrides) or tier_override_order_errors(table, overrides)
+        if errors:
+            raise RuntimeError("invalid .nogging/config.json tier_overrides:\n  " + "\n  ".join(errors))
+        print("\nConditional preview: a real launch still checks authority, backend, "
+              "model and provider readiness, and usage admission; no runtime is chosen.")
+        for role, entries in routing.items():
+            for row_tier in tiers:
+                print(f"  {role}/{row_tier}: conditional")
+                for index, entry in enumerate(entries, 1):
+                    selection = model_selection_entry(table, entry['agent'], row_tier, overrides)
+                    provider = selection.get('provider', '(runtime default)')
+                    skip = " — known skip: binary-missing" if not tool_on_path(entry['agent']) else ""
+                    print(f"    #{index} {entry['agent']}: model={selection['model']} "
+                          f"provider={provider}{skip}")
+    print("  planning: unrouted\n  orchestrator: unrouted")
+
 
 def route_cmd(action, path=None):
     """`nogg route [check]`: validate the routing file, or list every role's
@@ -9735,7 +9811,7 @@ def routing_preconditions(role_meta, bead, agent_state, planning_id, description
     return state
 def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resume, profile, prompt,
                  full_access, bead, agent_state, planning_id, description, complexity,
-                 ignore_usage_gate, preview=False):
+                 ignore_usage_gate, preview=False, routing_override=None):
     """The agent routing decision of one launch (design Decisions 4-6), made before
     any side effect, or None when the role has no list.
 
@@ -9752,7 +9828,8 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
     entry's admission reserves: it is the last check. A `preview` (`nogg route`) runs
     the same decision with a read-only admission that reserves nothing; a refusal that
     skipped every entry carries the decision as `.block`."""
-    lists = {} if role in UNROUTED_ROLES else launch_routing_lists()
+    lists = ({} if role in UNROUTED_ROLES else
+             routing_override if routing_override is not None else launch_routing_lists())
     role_meta = normalize_role(role)[0] if lists else None
     key = role_meta and role_meta.split(":", 1)[0]
     entries = lists.get(key)
@@ -17353,8 +17430,10 @@ def main():
     mod.add_argument("--json", action="store_true")
     rt = sub.add_parser("route",
         help="inspect the agent routing file (no live probe; the launch decides)")
-    rt.add_argument("action", nargs="?", choices=("check",),
+    rt.add_argument("action", nargs="?", choices=("check", "preset"),
         help="validate the routing file and exit non-zero on error")
+    rt.add_argument("preset_name", nargs="?", choices=("pi-first", "remove"))
+    rt.add_argument("--write", action="store_true", help="install the preset if absent")
     rt.add_argument("--role", help="preview this role's launch decision read-only (exit 0, 75 or 1 "
                                    "as the launch would); without it, list every role's entries")
     rt.add_argument("--bead"); rt.add_argument("--tier")
@@ -17705,7 +17784,20 @@ def main():
     elif args.command == "session-hooks": session_hooks(args.action)
     elif args.command == "models": models_cmd(args.action, args.agent, args.tier, args.json)
     elif args.command == "route":
-        if args.role is not None:
+        if args.action == "preset":
+            if not args.preset_name:
+                rt.error("preset requires pi-first or remove")
+            if any((args.role, args.json, args.skip_agent, args.agent,
+                    args.backend, args.profile, args.planning_id, args.description, args.full_access)):
+                rt.error("preset accepts only --bead and --tier as preview options")
+            if args.preset_name == "remove" and (args.bead or args.tier):
+                rt.error("preset remove takes no preview options")
+            if args.tier and not args.bead:
+                rt.error("preset --tier requires --bead")
+            route_preset(args.preset_name, args.write, args.bead, args.tier)
+        elif args.preset_name or args.write:
+            rt.error("preset name and --write require route preset")
+        elif args.role is not None:
             if args.action:
                 rt.error("route check takes no --role or launch options")
             route_preview(args)

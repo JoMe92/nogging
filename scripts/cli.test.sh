@@ -453,6 +453,31 @@ if command -v npm >/dev/null 2>&1; then
     tgz=$(find "$pack" -name '*.tgz' | head -1)
     tar -xzf "$tgz" -C "$pack"
     pkg="$pack/package"
+    # One packed install on a PATH without Pi; personal runtime state is never touched.
+    np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
+    git -C "$np/repo" init -q
+    for runtime in pi codex claude; do printf 'personal %s\n' "$runtime" >"$np/home/.$runtime/nested/settings"; done
+    personal_hash() { ( cd "$np/home" && find .pi .codex .claude -type f -print0 | sort -z | xargs -0 sha256sum ); }
+    personal_before=$(personal_hash)
+    ln -s "$(command -v node)" "$np/bin/node"
+    for tool in bd dolt; do printf '#!/usr/bin/env bash\nexit 0\n' >"$np/bin/$tool"; chmod +x "$np/bin/$tool"; done
+    np_path="$np/bin:/usr/bin:/bin"
+    check "packed no-Pi PATH really lacks pi" env PATH="$np_path" bash -c '! command -v pi >/dev/null'
+    rc=0; ( cd "$np/repo" && HOME="$np/home" PATH="$np_path" node "$pkg/bin/cli.js" init --no-beads --no-systemd >"$np/init.out" 2>&1 ) || rc=$?
+    check "packed no-Pi init succeeds" [ "$rc" -eq 0 ]
+    check "packed no-Pi init leaves routing absent" test ! -e "$np/repo/.nogging/agent-routing.json"
+    check "packed no-Pi init leaves personal config unchanged" [ "$personal_before" = "$(personal_hash)" ]
+    rc=0; ( cd "$np/repo" && HOME="$np/home" PATH="$np_path" node "$pkg/bin/cli.js" update --no-beads --no-systemd >"$np/update.out" 2>&1 ) || rc=$?
+    check "packed no-Pi update succeeds" [ "$rc" -eq 0 ]
+    check "packed no-Pi update leaves routing absent" test ! -e "$np/repo/.nogging/agent-routing.json"
+    check "packed no-Pi update leaves personal config unchanged" [ "$personal_before" = "$(personal_hash)" ]
+    rc=0; ( cd "$np/repo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED HOME="$np/home" PATH="$np_path" ./scripts/nogg doctor >"$np/doctor.out" 2>&1 ) || rc=$?
+    check "packed no-Pi doctor passes" [ "$rc" -eq 0 ]
+    if [ "$rc" -ne 0 ]; then tail -40 "$np/doctor.out"; fi
+    rc=0; ( cd "$np/repo" && env -u NOGG_SESSION -u NOGG_SESSION_NAME -u NOGG_OPENSPEC_FENCED HOME="$np/home" PATH="$np_path" ./scripts/nogg route preset pi-first --write >"$np/preset.out" 2>&1 ) || rc=$?
+    check "packed preset installs" [ "$rc" -eq 0 ]
+    check "packed preset leaves personal config unchanged" [ "$personal_before" = "$(personal_hash)" ]
+
     packrepo="$work/packinstall"; mkdir -p "$packrepo"; git -C "$packrepo" init -q
     mkdir -p "$packrepo/.claude" "$packrepo/.agents/skills/user-skill" "$packrepo/scripts/hooks"
     cat > "$packrepo/.claude/settings.json" <<'JSON'
