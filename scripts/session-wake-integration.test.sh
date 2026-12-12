@@ -322,13 +322,13 @@ fi
 beads B1:closed B2:in_progress B3:in_progress B4:in_progress B5:in_progress
 echo '[]' >"$work/gh.json"                                   # no pull request for any branch
 start lead-d lead B5 pi
-sent_before=$(wakes)
 event lead-d turn_end pi-extension
 pass 90 >/dev/null
 event "$orch" turn_start claude-hook
 event lead-d turn_end pi-extension                       # plain lifecycle text that says done: no report
 pass 90 >/dev/null
 expect "report: lifecycle text alone queues nothing" "" "$(items)"
+sent_before=$(wakes)
 signal lead-d done "result: audit written, see log lead-d token=$secret ops@example.com"
 pass 90 >/dev/null
 expect "report: an explicit done without a PR queues one report" "done_no_pr" "$(items)"
