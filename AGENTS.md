@@ -26,10 +26,10 @@ the rest applies to every runtime — Claude Code, Codex, or another.
    `./scripts/nogg run-quiet -- <command>` prints one line on success and
    only the tail on failure — and never poll a running command (*Tool notes*
    has the per-runtime detail). Then close the Bead (`bd close <id>`) and
-   immediately run `./scripts/nogg task-done <id>`. It ticks a valid mapped
-   task through the permitted write boundary; closed standalone and follow-up
-   Beads have no checkbox. Invalid mappings and ineligible fast-lane work are
-   refused. Add a Bead note listing every commit SHA and the evidence.
+   run `./scripts/nogg task-done <id>` (refuses unless the Bead is already closed).
+   Mapped tasks tick; standalone and follow-ups have no checkbox.
+   Invalid mappings and oversized fast work fail. Add a note listing every commit SHA
+   and evidence.
 4. Record every material discovery on the active Bead with the native Beads
    `discovery` label plus a required human-readable note. Never encode the
    discovery as serialized data (no JSON, no key/value block). An execution
