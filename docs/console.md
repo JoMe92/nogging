@@ -557,7 +557,19 @@ waits on the Bead of B (with their task ids, and the Beads between them when the
 recorded step that a newer dependency contradicts keeps its place and carries a warning ("now waits on
 B; move it"). A recorded conflict shows on both changes with its reason. One line says that the order
 is the Product Owner's recorded intent and does not yet steer which work starts: no Lead is started
-from it. A planner or the operator records a conflict in the terminal (`nogg roadmap conflict`,
+from it. A second line says that ordering a change here never approves, releases or starts it: a
+start needs its own release and the queue's checks. A **Legend** explains a step and each mark in
+words, and **Text alternative of the chart** lists every step and the reason on each change as
+sentences, so the chart needs neither a pointer nor colour perception.
+
+The Roadmap and the Graph are two views of the same work. Each change is a compact row (name, state,
+its step, how many changes it waits on or conflicts with, progress and what is ready now; the summary,
+tickets and tasks fold into **Details**) with a **Select** toggle and **Show in graph**; a chart item
+has the same toggle. The selected change is marked with a border and the word "Selected", in the
+Graph too (its group is named "(selected)" and the page offers "Show <change> on the roadmap"), and
+the page opens on its cluster when no Bead is in the address. The selection is a view preference kept
+in the browser's session; it is never sent and grants nothing. The Graph has its own **Text
+alternative of the map**, one sentence per group or Bead with what it waits on, next to the list view. A planner or the operator records a conflict in the terminal (`nogg roadmap conflict`,
 described under `roadmap` in the command reference); the Console shows conflicts and does not change
 them.
 
@@ -575,7 +587,9 @@ The Product Owner moves a change to another step, or into a new step of its own:
 - **By the "Move" menu.** Every item has a **Move** menu, which needs no drag and works by keyboard
   and on a phone: "New step before step N", "Join step N" for every step, and "New step after step N"
   for the last. A choice that would change nothing is left out; a choice that is not allowed is
-  disabled with its reason under it.
+  marked unavailable with its reason under it. It stays reachable by keyboard: choosing it sends
+  nothing and says which change it would conflict with ("Not moved: c must not run in parallel with
+  a: ...").
 
 A move is not allowed when the change would share a step with a change it depends on, a change that
 depends on it, or a change it has a recorded conflict with (`must_not_run_in_parallel`), or when it

@@ -12,9 +12,10 @@ import { registerView } from '../router.js';
 import { el, svg, clear } from '../dom.js';
 import { button, card, chip, emptyState, field, input, notice, pageHeading, select as selectNode, table, time } from '../components.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { changeClusterId, changeOfCluster, selectChange, selectedChange } from '../workspace-selection.js';
 import {
   DRAG_SLOP, FILTER_ALL, POLL_MS, ZOOM_STEP, centreOn, clampDay, clusterOf, dayText, defaultFilter, emptyText, filterChoices,
-  fitBox, graphHref, historyOf, isChangeFilter, knownFilter, listRows, mapView, panBox, panelOf, pinchBox, shortText,
+  fitBox, graphHref, graphText, historyOf, isChangeFilter, knownFilter, listRows, mapView, panBox, panelOf, pinchBox, shortText,
   stepWeek, timelineOf, toMap, viewBoxText, wheelFactor, zoomBox,
 } from '../graph-model.js';
 
@@ -47,13 +48,16 @@ const dayTime = (day) => el('time', { datetime: dayText(day) }, dayText(day));
  * One Graph page for the answers handed to show(); it reads nothing itself, so a test drives it
  * with the fake document and a fixed clock. `width` is the screen's width in CSS pixels, which picks
  * the first filter.
+ * The selected change is shared with the Roadmap (`change`, with `onChange` when this page chooses
+ * another): a page without a Bead in its address opens on that change's cluster.
  * @param {{viewport?: () => {width: number, height: number}, selected?: string | null, width?: number,
- *   now?: () => number}} [options]
+ *   now?: () => number, change?: string | null, onChange?: (name: string | null) => void}} [options]
  */
-export function createGraphPage({ viewport, selected = null, width, now = () => Date.now() } = {}) {
+export function createGraphPage({ viewport, selected = null, width, now = () => Date.now(), change = null, onChange = () => {} } = {}) {
   let data = null;
   let openId = null;
   let selectedId = selected;
+  let chosen = change;  // the change both views have selected, by name
   let box = null;
   let view = null;
   let line = null;      // the timeline of the answer: its first day and today
@@ -63,6 +67,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   let history = null;
   let choicesKey = null;
   let listKey = null;
+  let textKey = null;
   let filterControl = null;
   let shown = null;     // the answer last drawn, as text: an unchanged refresh redraws nothing
   const elements = new Map();
@@ -91,6 +96,11 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   }, arrowDefs(), edgeLayer, itemLayer);
   const panelSlot = el('div', { class: 'graph-panel-slot' });
   const body = el('div', { class: 'graph-body' }, el('div', { class: 'graph-map' }, map), panelSlot);
+  const roadmapLink = el('a', { class: 'graph-roadmap-link', href: '#/roadmap', hidden: true });
+  const textSummary = el('p', { class: 'graph-text-summary' });
+  const textList = el('ul', { class: 'graph-text-list' });
+  const textAlternative = el('details', { class: 'graph-text' },
+    el('summary', null, 'Text alternative of the map'), textSummary, textList);
 
   const slider = input({
     type: 'range', class: 'graph-timeline', min: '0', max: '0', step: '1', value: '0',
@@ -112,7 +122,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   const list = el('section', { class: 'graph-list', 'aria-labelledby': 'graph-list-title' },
     el('h2', { id: 'graph-list-title', class: 'graph-list-title' }, 'List view'), listCount, listSlot);
   const root = el('div', { class: 'graph' },
-    historyBar, el('div', { class: 'graph-toolbar' }, back, where, controls), empty, body, list);
+    historyBar, el('div', { class: 'graph-toolbar' }, back, where, roadmapLink, controls), empty, textAlternative, body, list);
 
   const size = () => {
     const measured = viewport?.() ?? map.getBoundingClientRect?.();
@@ -131,11 +141,11 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     const { width, height } = view.size;
     const activate = () => (item.kind === 'group' ? api.open(item.id) : api.select(item.id, { focusPanel: true }));
     const classes = item.kind === 'group'
-      ? ['graph-item', 'graph-group', `graph-kind-${classWord(item.clusterKind)}`]
+      ? ['graph-item', 'graph-group', `graph-kind-${classWord(item.clusterKind)}`, chosen && changeOfCluster(item.id) === chosen && 'graph-selected']
       : ['graph-item', 'graph-bead', `graph-status-${classWord(item.status)}`, item.id === selectedId && 'graph-selected'];
     const node = svg('g', {
       class: classes.filter(Boolean).join(' '), transform: `translate(${item.x} ${item.y})`, tabindex: '0', role: 'button',
-      'aria-label': item.name, 'data-id': item.id,
+      'aria-label': item.kind === 'group' && chosen && changeOfCluster(item.id) === chosen ? `${item.name} (selected)` : item.name, 'data-id': item.id,
       on: {
         click: () => {
           if (suppressClick) {
@@ -244,6 +254,24 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     }));
   }
 
+  /** Choose the change of a cluster (or none) for both views; a cluster that is no change leaves the choice as it is. */
+  function choose(cluster) {
+    const name = changeOfCluster(cluster);
+    if (!name || name === chosen) return;
+    chosen = name;
+    onChange(name);
+  }
+
+  function drawText() {
+    const { summary, lines } = graphText(view);
+    const key = JSON.stringify([summary, lines]);
+    if (key === textKey) return;
+    textKey = key;
+    textSummary.textContent = summary;
+    clear(textList);
+    textList.append(...lines.map((line) => el('li', null, line)));
+  }
+
   function draw() {
     settle();
     view = mapView(data, openId, history);
@@ -276,8 +304,17 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     }
     drawHistory();
     drawList();
+    drawText();
+    if (chosen && clusterIdsHas(chosen)) {
+      roadmapLink.textContent = `Show ${chosen} on the roadmap`;
+      roadmapLink.removeAttribute('hidden');
+    } else {
+      roadmapLink.setAttribute('hidden', '');
+    }
     drawPanel(false);
   }
+
+  const clusterIdsHas = (name) => (Array.isArray(data?.clusters) ? data.clusters : []).some((cluster) => cluster?.id === changeClusterId(name));
 
   /**
    * The panel of the selected Bead. An unchanged panel is left as it is, so a refresh keeps the
@@ -420,6 +457,12 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
       if (first && selectedId) {
         widen(selectedId);
         openId = clusterOf(data, selectedId);
+        choose(openId);
+      } else if (first && chosen && clusterIdsHas(chosen)) {
+        // Opened from the roadmap with a change selected: its cluster, when the filter leaves any of its Beads.
+        settle();
+        const id = changeClusterId(chosen);
+        if (data.nodes.some((node) => node?.cluster === id && history.shown.has(node.id))) openId = id;
       }
       const before = openId;
       draw();
@@ -435,6 +478,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
       if (isChangeFilter(filter) && id !== filter) filter = broad;
       openId = id;
       selectedId = null;
+      choose(id);
       draw();
       setAddress('#/graph');
       setBox(fitBox(view.frame, size()));
@@ -459,6 +503,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
       const moved = cluster !== openId;
       openId = cluster;
       selectedId = id;
+      choose(cluster);
       draw();
       setAddress(graphHref(id));
       if (moved) setBox(fitBox(view.frame, size()));
@@ -490,6 +535,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
       if (!isChangeFilter(filter)) broad = filter;
       if (isChangeFilter(filter)) openId = filter;
       else if (isChangeFilter(was)) openId = null;
+      if (isChangeFilter(filter)) choose(filter);
       if (openId !== before && selectedId && clusterOf(data, selectedId) !== openId) selectedId = null;
       draw();
       if (openId !== before) {
@@ -523,7 +569,7 @@ registerView('graph', {
   render(container, params) {
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
     const notes = el('div', { class: 'graph-notes' });
-    const page = createGraphPage({ selected: params?.node ?? null, width: globalThis.innerWidth });
+    const page = createGraphPage({ selected: params?.node ?? null, width: globalThis.innerWidth, change: selectedChange(), onChange: selectChange });
     page.root.setAttribute('hidden', '');
     container.append(pageHeading('Graph'), status, notes, page.root);
     let closed = false;

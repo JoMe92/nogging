@@ -11,7 +11,7 @@ import { svg } from '../web/dom.js';
 import { parseRoute } from '../web/router.js';
 import {
   MAX_FIT_SCALE, MIN_VIEW_WIDTH, centreOn, clusterEdges, edgePath, fitBox, mapView, panBox, panelOf, pinchBox,
-  toMap, viewBoxText, wheelFactor, zoomBox,
+  graphText, toMap, viewBoxText, wheelFactor, zoomBox,
 } from '../web/graph-model.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
@@ -425,4 +425,62 @@ test('The Graph page has no write', () => {
     assert.doesNotMatch(text, /method:\s*['"](?:POST|PUT|PATCH|DELETE)/, name);
     assert.doesNotMatch(text, /\/api\/v1\/actions|csrf/i, name);
   }
+});
+
+// TASK-NCW-006: the graph and the roadmap are two views of the same work (small, pure, fake document).
+test('The map in sentences names each group, its counts and what it waits on', () => {
+  const data = example().data;
+  const view = mapView(data);
+  const text = graphText(view);
+  assert.equal(text.summary, '2 changes on the map.');
+  assert.equal(text.lines.length, view.items.length);
+  assert.match(text.lines[0], /^change:board-filters|board-filters/);
+  const beadsText = graphText(mapView(data, 'change:board-filters'));
+  assert.match(beadsText.summary, /^2 Beads of /);
+  assert.ok(beadsText.lines.some((line) => /^SPEC-b: .*; waits on SPEC-a\.$/.test(line)), beadsText.lines.join('|'));
+  assert.ok(beadsText.lines.some((line) => /^SPEC-a: .*; waits on nothing shown\.$/.test(line)));
+  assert.deepEqual(graphText(null), { summary: '0 changes on the map.', lines: [] });
+});
+
+test('The page carries the text alternative and keeps it current', () => {
+  const made = page(example().data);
+  const details = find(made.root, (n) => n.tag === 'details' && hasClass(n, 'graph-text'));
+  assert.ok(details);
+  const items = () => findAll(details, (n) => n.tag === 'li').map(textOf);
+  assert.equal(items().length, groups(made).length);
+  press(groups(made)[0], 'Enter');
+  assert.equal(items().length, beads(made).length, 'the text follows what the map shows');
+  assert.match(textOf(find(details, (n) => hasClass(n, 'graph-text-summary'))), /Beads of/);
+});
+
+test('A change chosen on the roadmap opens its cluster and is marked in words', () => {
+  const made = page(example().data, { change: 'board-filters' });
+  assert.equal(made.state().open, 'change:board-filters');
+  const link = find(made.root, (n) => hasClass(n, 'graph-roadmap-link'));
+  assert.ok(!link.hasAttribute('hidden'));
+  assert.equal(textOf(link), 'Show board-filters on the roadmap');
+  assert.equal(link.getAttribute('href'), '#/roadmap');
+  const closed = page(example().data, { change: 'unknown-change' });
+  assert.equal(closed.state().open, null, 'an unknown change opens nothing');
+  assert.ok(find(closed.root, (n) => hasClass(n, 'graph-roadmap-link')).hasAttribute('hidden'));
+  const other = page(example().data, { change: 'board-filters', selected: 'SPEC-b' });
+  assert.equal(other.state().selected, 'SPEC-b', 'a Bead address wins over the shared change');
+});
+
+test('Choosing a change or a Bead in the graph tells the roadmap, once', () => {
+  const heard = [];
+  const made = page(example().data, { onChange: (name) => heard.push(name) });
+  const group = groups(made).find((node) => node.getAttribute('data-id') === 'change:board-filters');
+  assert.doesNotMatch(group.getAttribute('aria-label'), /selected/);
+  press(group, 'Enter');
+  assert.deepEqual(heard, ['board-filters']);
+  made.select('SPEC-a');
+  assert.deepEqual(heard, ['board-filters'], 'a Bead of the same change is no new choice');
+  made.back();
+  const again = groups(made).find((node) => node.getAttribute('data-id') === 'change:board-filters');
+  assert.match(again.getAttribute('aria-label'), /\(selected\)$/, 'the selection survives the way back, as words');
+  assert.ok(hasClass(again, 'graph-selected'));
+  // The other cluster of the example is not a change: opening it chooses nothing.
+  press(groups(made).find((node) => node.getAttribute('data-id') === 'tickets'), 'Enter');
+  assert.deepEqual(heard, ['board-filters']);
 });
