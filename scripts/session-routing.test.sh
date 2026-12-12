@@ -262,7 +262,37 @@ has "routed Pi model: the entry's model reaches Pi" "--model glm-5.3-highspeed"
 has "routed Pi model: the entry's level reaches Pi" "--thinking low"
 expect "routed Pi model: tier effort source" selection_tier_effort_source '"route"'
 expect "routed Pi model: the profile's provider (none) is kept" requested_provider 'null'
-unset PI_NOGG_USAGE_PROBE
+# A routed Pi entry may name its model's provider (pi-harness-parity TASK-PIH-011).
+cat >"$work/agents/pi" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == --help ]] && { echo "  --session-id <id>"; exit 0; }
+if [[ "${1:-} ${2:-}" == "auth check" ]]; then
+  printf '%s\n' "$*" >>"${PI_AUTH_LOG:?}"
+  for pair in ${PI_AUTH_STATES:-}; do [[ "${pair%%=*}" == "$4" ]] && { echo "${pair#*=}"; exit 0; }; done
+  echo not_ready; exit 1
+fi
+exit 0
+STUB
+export PI_AUTH_LOG="$work/pi-auth.log"
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux",
+  "models": {"complex": {"model": "claude-opus-5-5", "provider": "anthropic"}}}]}}'
+patch_config 'cfg["tier_overrides"] = {"complex": {"pi": {"providers": ["openai-codex", "zai"]}}}'
+: >"$PI_AUTH_LOG"
+launched routed-pi-provider --tier complex
+has "routed Pi provider: the entry's provider reaches Pi" "--provider anthropic"
+has "routed Pi provider: the entry's model reaches Pi" "--model claude-opus-5-5"
+expect "routed Pi provider: its source is routing" requested_provider_source '"routing"'
+[[ ! -s "$PI_AUTH_LOG" ]] && ok "routed Pi provider: no credential walk" || bad "routed Pi provider walked: $(cat "$PI_AUTH_LOG")"
+# A routed Pi entry without its own model walks the tier's provider order.
+new_root '{"schema_version": 1, "roles": {"lead": [{"agent": "pi", "backend": "tmux"}]}}'
+patch_config 'cfg["tier_overrides"] = {"standard": {"pi": {"providers": ["openai-codex", "zai"]}}}'
+: >"$PI_AUTH_LOG"
+PI_AUTH_STATES="openai-codex=not_ready zai=ready" launched routed-pi-walk --tier standard
+has "routed Pi walk: the first ready provider reaches Pi" "--provider zai"
+expect "routed Pi walk: the skipped provider is recorded" skipped_providers.0.provider '"openai-codex"'
+expect "routed Pi walk: its state is recorded" skipped_providers.0.state '"not_ready"'
+expect "routed Pi walk: the order's source" requested_provider_source '"project"'
+unset PI_NOGG_USAGE_PROBE PI_AUTH_LOG
 
 # --- unrouted ----------------------------------------------------------------
 new_root

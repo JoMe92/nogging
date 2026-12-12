@@ -5047,7 +5047,64 @@ def resume_restores_selection(agent, resume):
     """Whether an exact resume with `--tier` reads its selection from the session
     record. A Codex resume re-resolves, and a falsy `resume` is a cold start."""
     return bool(resume) and agent in RESUME_SELECTION_KEYS
-def resolve_launch_tier(tier, agent, resume=None, routed=False):
+# How to register a Pi provider: `/login <provider>` in Pi, or the provider's key
+# variable (names from Pi 1.4.0's providers; a subscription sign-in has none).
+PI_PROVIDER_KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY",
+                             "openrouter": "OPENROUTER_API_KEY", "zai": "ZAI_API_KEY"}
+PI_AUTH_CHECK_TIMEOUT = 10
+def pi_provider_fix(provider):
+    """The fix for a Pi provider that is not ready; never a credential value."""
+    variable = PI_PROVIDER_KEY_VARIABLES.get(provider)
+    if provider == "openai-codex":
+        return f"run /login {provider} in Pi (a ChatGPT subscription sign-in)"
+    return f"run /login {provider} in Pi, or set {variable or 'its API key variable'}"
+def pi_auth_state(provider, refresh=True):
+    """What `pi auth check --provider <p>` reports: `ready`, `not_ready` or `invalid`,
+    else `unknown` (no `pi`, a timeout, or another answer). Bounded to 10 s and never
+    run with `--credentials`; only the state word is read and nothing Pi prints is
+    shown. A launch lets Pi refresh an expired sign-in as it would at start; doctor
+    passes `refresh=False` (`--no-refresh`)."""
+    pi = shutil.which("pi")
+    if pi is None:
+        return "unknown"
+    argv = [pi, "auth", "check", "--provider", provider] + ([] if refresh else ["--no-refresh"])
+    try:
+        done = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, errors="replace",
+                              timeout=PI_AUTH_CHECK_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    words = done.stdout.split()
+    return words[0] if len(words) == 1 and words[0] in ("ready", "not_ready", "invalid") else "unknown"
+def pi_no_ready_provider(tier, states):
+    """The refusal of a Pi tier launch whose listed providers are all not ready."""
+    return RuntimeError(
+        f"no provider of the Pi tier {tier} is ready: "
+        + ", ".join(f"{provider} {state}" for provider, state in states) + "\n"
+        + "".join(f"  {provider}: {pi_provider_fix(provider)}\n" for provider, _ in states)
+        + f"check one with `pi auth check --provider <provider>`; --tier {tier} launch refused")
+def pi_split_model(model):
+    """`(provider, model)` of a `provider/model` name whose prefix is a Pi provider
+    ID, else None: such a name sets both and skips the provider walk."""
+    if isinstance(model, str) and "/" in model:
+        provider, rest = model.split("/", 1)
+        if PI_PROVIDER_ID.fullmatch(provider) and rest:
+            return provider, rest
+    return None
+def pi_fixed_provider(model, route_provider=None):
+    """The `fixed` of a Pi tier selection whose model does not come from a row: a
+    `provider/model` name (`launch`), a routing entry's `provider` beside its model
+    (`routing`), or a bare model, which keeps the profile's provider (`profile`,
+    None). None lets the tier walk its provider order."""
+    split = pi_split_model(model)
+    if split:
+        return "launch", split[0]
+    if route_provider is not None:
+        return "routing", route_provider
+    if model is not None:
+        return "profile", None
+    return None
+def resolve_launch_tier(tier, agent, resume=None, routed=False, pi_fixed=None):
     """Resolve `session launch --tier` for an already resolved agent, before any
     side effect. Returns `{tier, model, model_tier_source, effort,
     effort_source, table_effort}` (`model` and `effort` are the effective ones:
@@ -5096,11 +5153,26 @@ def resolve_launch_tier(tier, agent, resume=None, routed=False):
             selection["model_source"] = "route"
         if agent == "pi":
             selection["provider"] = rec.get("requested_provider")
+            selection["provider_source"] = rec.get("requested_provider_source")
         return selection
     table, overrides = launch_tier_sources(tier)
     if routed and agent not in table["agents"]:
         return {"tier": tier, "model": None, "model_tier_source": None, "effort": None,
                 "effort_source": None, "table_effort": None}
+    if agent == "pi" and agent in table["agents"]:
+        # An order of two or more providers is walked with `pi auth check` now,
+        # before any side effect (pi-harness-parity Decision 19).
+        rules = tier_overrides_module()
+        try:
+            chosen = rules.pi_selection(table["agents"]["pi"][tier], rules.pi_override_for(overrides, tier),
+                                        readiness=pi_auth_state, fixed=pi_fixed)
+        except rules.NoReadyProvider as exc:
+            raise pi_no_ready_provider(tier, exc.states) from None
+        return {"tier": tier, "model": chosen["model"], "model_tier_source": chosen["model_source"],
+                "effort": chosen["effort"], "effort_source": chosen["effort_source"],
+                "table_effort": chosen["table_effort"], "provider": chosen["provider"],
+                "provider_source": chosen["provider_source"], "provider_skipped": chosen["skipped"],
+                "provider_order": chosen["order"]}
     try:
         entry = model_selection_entry(table, agent, tier, overrides)
     except RuntimeError as exc:
@@ -8491,14 +8563,20 @@ def launch_selection(agent, spec, model, effort, tier_selection):
             reasoning_effort_source = tier_reasoning_source
     return selected_model, model_source, reasoning_effort, reasoning_effort_source
 def pi_launch_provider(spec, tier_selection, model, model_source):
-    """The `--provider` of a Pi launch: the tier's provider when the tier supplies
-    the model (the table's, or a project override's), else the profile's; an
-    explicit `--model` or a routing entry's model keeps the profile's provider,
-    as before the table had Pi rows (a `provider/model` name selects both)."""
+    """`(provider, source)` of a Pi launch's `--provider`: an explicit
+    `--model <provider>/<model>` sets it (`launch`); the tier's provider when a row
+    supplies the model (`table` or `project`, the first ready one of an order) or a
+    routing entry names it (`routing`); else the profile's (`profile`), or none for
+    Pi's own default. A bare explicit `--model` or a routing entry's bare model keeps
+    the profile's provider, as before the table had Pi rows."""
+    split = pi_split_model(model)
+    if split:
+        return split[0], "launch"
     if (tier_selection and tier_selection.get("provider") and model is None
-            and model_source != "route"):
-        return tier_selection["provider"]
-    return (spec or {}).get("provider")
+            and (model_source != "route" or tier_selection.get("provider_source") == "routing")):
+        return tier_selection["provider"], tier_selection.get("provider_source") or "table"
+    provider = (spec or {}).get("provider")
+    return provider, "profile" if provider is not None else None
 def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, on_unknown=None,
                        preview=False):
     """Usage admission; a ledger this caller cannot write is a launch refusal."""
@@ -8652,17 +8730,27 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
     tier_selections = {}
     def baseline(entry, entry_tier):
         name = entry["agent"]
+        # A Pi model from outside the tier rows (an explicit or routed model, or a
+        # routed provider) fixes the provider instead of walking the order.
+        item = (entry.get("models") or {}).get(entry_tier) or {} if entry_tier else {}
+        pi_fixed = pi_fixed_provider(model if pinned else item.get("model"),
+                                     None if pinned and model else item.get("provider")
+                                     ) if name == "pi" else None
         tier_selection = None if entry_tier is None else resolve_launch_tier(
-            entry_tier, name, resume, routed=True)
+            entry_tier, name, resume, routed=True, pi_fixed=pi_fixed)
         tier_selections[id(entry)] = tier_selection
         spec = entry_spec(name)
         chosen_model, model_source, chosen_effort, effort_source = launch_selection(
             name, spec, None, None, tier_selection)
-        return {"model": chosen_model, "model_source": model_source,
-                "effort": chosen_effort, "effort_source": effort_source,
-                "tier_model_source": tier_selection and tier_selection["model_tier_source"],
-                "tier_effort": tier_selection and tier_selection["effort"],
-                "tier_effort_source": tier_selection and tier_selection["effort_source"]}
+        found = {"model": chosen_model, "model_source": model_source,
+                 "effort": chosen_effort, "effort_source": effort_source,
+                 "tier_model_source": tier_selection and tier_selection["model_tier_source"],
+                 "tier_effort": tier_selection and tier_selection["effort"],
+                 "tier_effort_source": tier_selection and tier_selection["effort_source"]}
+        if name == "pi":
+            found["provider"] = pi_launch_provider(spec, tier_selection, None, model_source)[0]
+            found["profile_provider"] = spec.get("provider")
+        return found
     def usage(entry, selection):
         try:
             gate = admit_launch_usage(role_meta, entry["agent"], records, ignore_usage_gate,
@@ -8670,7 +8758,7 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
                                       preview=preview,
                                       provider=pi_launch_provider(
                                           entry_spec("pi"), tier_selections.get(id(entry)),
-                                          model if pinned else None, selection["model_source"])
+                                          model if pinned else None, selection["model_source"])[0]
                                       if entry["agent"] == "pi" else None)
         except UsageGateDenied as exc:
             if pinned:
@@ -8716,7 +8804,8 @@ def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resu
                 "model_tier_source": selection["tier_model_source"],
                 "effort": selection["tier_effort"],
                 "effort_source": selection["tier_effort_source"], "table_effort": None,
-                "provider": (tier_selections.get(id(chosen["entry"])) or {}).get("provider")}}
+                **{key: (tier_selections.get(id(chosen["entry"])) or {}).get(key)
+                   for key in ("provider", "provider_source", "provider_skipped", "provider_order")}}}
 def routing_line(block):
     """The one `routing=` line of a launch, for the orchestrator's Bead note."""
     chosen = block["chosen"]
@@ -8792,7 +8881,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if routed:
         tier_selection = routed["tier_selection"]
     else:
-        tier_selection = resolve_launch_tier(tier, agent, resume) if tier is not None else None
+        tier_selection = resolve_launch_tier(
+            tier, agent, resume, pi_fixed=pi_fixed_provider(model) if agent == "pi" else None
+        ) if tier is not None else None
     # Complexity is snapshotted for usage attribution only; it never selects a
     # model. A disagreement with the tier refuses before any side effect.
     complexity, complexity_source = complexity_snapshot(tier_selection and tier_selection["tier"], complexity)
@@ -8859,7 +8950,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
     tier_effort = tier_selection and tier_selection["effort"]
     tier_effort_source = tier_selection and tier_selection["effort_source"]
     tier_model_source = tier_selection and tier_selection["model_tier_source"]
-    pi_provider = pi_launch_provider(pi_spec, tier_selection, model, model_source) if agent == "pi" else None
+    pi_provider, pi_provider_source = pi_launch_provider(
+        pi_spec, tier_selection, model, model_source) if agent == "pi" else (None, None)
+    if pi_provider_source == "launch":
+        # `--model <provider>/<model>` reaches Pi as its two parts.
+        selected_model = pi_split_model(selected_model)[1]
+    pi_skipped = (tier_selection or {}).get("provider_skipped") or [] if agent == "pi" else []
     if agent == "codex" and resume is not None:
         codex_sandbox = "read-only" if read_only else codex_spec["sandbox"]
         validate_codex_resume_options(
@@ -8876,6 +8972,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
         selected_model, model_source = pi_prior.get("requested_model"), pi_prior.get("model_source")
         if "requested_provider" in pi_prior:
             pi_provider = pi_prior["requested_provider"]
+            pi_provider_source = pi_prior.get("requested_provider_source")
     # The command-floor / openspec-boundary lift is the orchestrator's alone: the
     # `nogging_floor` / `nogging_openspec_readonly` profile keys are honoured
     # ONLY for --role orchestrator. For every other role they are ignored — the
@@ -9169,8 +9266,12 @@ def _session_launch(role, bead, cwd, read_only, owner,
                        "pi_resumed_from": pi_prior and pi_prior.get("name")})
     if agent == "pi":
         # The `--provider` Pi was given (the tier's or the profile's), or null
-        # for Pi's own default; an exact resume restores it with the model.
+        # for Pi's own default; an exact resume restores it with the model. Its
+        # source is `table`, `project`, `routing`, `launch` or `profile`, and every
+        # provider of the tier's order skipped before it is kept with its state.
         record["requested_provider"] = pi_provider
+        record["requested_provider_source"] = pi_provider_source
+        record["skipped_providers"] = pi_skipped
         record["pi_authority"] = pi_authority
         record["pi_extension_snapshot"] = {"path": str(sdir / f"{name}.pi-extensions"),
                                            "sha256": pi_snapshot_hashes}
@@ -9282,6 +9383,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
               + f" model={selected_model}"
               + (" (project)" if tier_model_source == "project" and model is None else "")
               + (f" effort={reasoning_effort}" if agent in ("codex", "claude", "pi") and reasoning_effort else ""))
+    if agent == "pi" and pi_provider:
+        print(f"  pi provider={pi_provider} source={pi_provider_source}"
+              + (" skipped=" + ",".join(f"{item['provider']}:{item['state']}" for item in pi_skipped)
+                 if pi_skipped else ""))
     if route:
         print(f"  {routing_line(route['block'])}")
     print(session_launch_profile_line(profile_label, prompt_path))
