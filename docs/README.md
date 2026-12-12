@@ -3,13 +3,30 @@
 Use this index to browse Nogging's documentation on GitHub. The published
 documentation site is available at <https://jome92.github.io/nogging/>.
 
+## Start here
+
+Every route below uses the same example, a sample app that shows nothing for an
+empty search, followed from request to reviewed result in
+[Your first change](first-change.md).
+
+| I am... | Read first | Then |
+| --- | --- | --- |
+| New to Nogging | [Installation](installation.md), then [Your first change](first-change.md) | [Compatibility](compatibility.md), [FAQ](faq.md) |
+| A product owner | [Plan a change](first-change.md#2-plan-a-change) and [review the result](first-change.md#6-review-the-pull-request) | [Operating model](operating-model.md), [Console](console.md) |
+| An operator | [Using Nogging with Claude Code](using-with-claude-code.md) or your agent's guide, then [Running work in sessions](running-work-in-sessions.md) | [Security and threat model](security-model.md), [Failure recovery](failure-recovery.md) |
+| A contributor | [Contributing](../CONTRIBUTING.md) | [Testing policy](testing-policy.md), [Worktree workflow](worktree-workflow.md) |
+
+**I am stuck:** run `./scripts/nogg doctor`, then see
+[If a step fails](first-change.md#if-a-step-fails), [Troubleshooting](troubleshooting.md) and
+[Failure recovery](failure-recovery.md). Terms are defined in the [Glossary](glossary.md).
+
 ## Getting started
 
 | Guide | Covers |
 | --- | --- |
 | [Installation](installation.md) | Install Nogging into another repository and understand what it changes |
 | [Compatibility](compatibility.md) | Supported operating systems, tools, versions, and agent integrations |
-| [Your first change](https://jome92.github.io/nogging/first-change/) | Follow a first change from plan to review |
+| [Your first change](https://jome92.github.io/nogging/first-change/) | Follow one example change from plan to review, with expected output, a failure and its recovery, Console actions and permissions |
 | [FAQ](faq.md) | Short answers to common questions about Nogging |
 
 ## Concepts
