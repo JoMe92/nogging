@@ -6,3 +6,14 @@
 .cell-effort { color: var(--text-2); }
 .settings .ds-chip { white-space: normal; }
 .routing-error { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
+
+/* The diagnostics row: which page, service, files and CLI are running. */
+.settings-build { margin: var(--space-3) 0; }
+.settings-build-title { margin: 0 0 var(--space-2); }
+.settings-build-rows { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0 0; }
+.settings-build-rows dt { font-weight: 600; }
+.settings-build-rows dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 40rem) {
+  .settings-build-rows { grid-template-columns: 1fr; }
+  .settings-build-rows dd { margin-bottom: var(--space-2); }
+}
