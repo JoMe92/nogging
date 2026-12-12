@@ -21,7 +21,7 @@ and focused tests in the same slice. Test paths include new suites to create.
   Follow design §4 and the matching operator-recovery requirement. Reuse the phase reporter for Nogging-managed Bead writes. Cover direct bd commands through honest Lead and orchestrator guidance. Keep the existing required pull and push points, redact metadata and never retry a claim automatically.
   Tests: small (fresh and stale evidence, redaction and unknown cause). Medium (stub bd contention, successful late response, interrupted claim, multi-machine off and no duplicate mutation). Check: scripts/bead-writes.test.sh, scripts/startup-progress.test.sh, scripts/runtime-guidance-docs.test.sh
 
-- [ ] TASK-ORF-005 [standard] [~550 loc] Make routine session inspection compact and filterable (GitHub #412).
+- [x] TASK-ORF-005 [standard] [~550 loc] Make routine session inspection compact and filterable (GitHub #412).
   Follow design §5 and the matching operator-recovery requirement. Add compatible list filters and log summary, tail and since modes. Use the brief forms in operator guidance and document run-quiet. Keep full machine output and existing scripts working. No wake changes.
   Tests: small (filters, age, sanitisation and invalid inputs). Medium (300 records, bounded output, unreadable logs, legacy clients and JSON parity). Check: scripts/session.test.sh, scripts/session-brief.test.sh, scripts/runtime-guidance-docs.test.sh
 
