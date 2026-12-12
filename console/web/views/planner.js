@@ -117,7 +117,7 @@ registerView('planner', {
     const listOn = {
       search: (q) => { state.query = q; paintList(); },
       create: async () => {
-        const r = await api.create();
+        const r = await api.create(null, window.crypto.randomUUID());
         if (r.ok) window.location.hash = `#/planner/${encodeURIComponent(r.body.draft.id)}`;
         else { note(r); paintList(); }
       },

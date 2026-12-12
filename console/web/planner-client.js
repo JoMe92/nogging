@@ -10,6 +10,7 @@ const BASE = '/api/v1/planner';
 export const REFUSAL_TEXT = Object.freeze({
   owner_required: 'This device is not enrolled. Enrol it, or pair it with a code from a device that is.',
   already_enrolled: 'This device is enrolled already.',
+  owner_ambiguous: 'This browser holds the keys of two owners. Clear its cookies for this Console, then pair it again.',
   bad_code: 'That pairing code was used, has expired or was never issued. Make a new one on an enrolled device.',
   too_many_attempts: 'Too many wrong pairing codes. Wait a minute, then try again.',
   device_limit: 'This owner has the most devices it can pair. Revoke one first.',
@@ -79,7 +80,8 @@ export function plannerClient(fetchFn) {
       const text = query.toString();
       return get(`/drafts${text ? `?${text}` : ''}`);
     },
-    create: (title) => post('/drafts', title ? { title } : {}),
+    /** `requestId` makes a retry of the same New chat return the draft it made, not a second one. */
+    create: (title, requestId) => post('/drafts', { ...(title ? { title } : {}), ...(requestId ? { request_id: requestId } : {}) }),
     get: (id) => get(draft(id)),
     rename: (id, title, version) => post(`${draft(id)}/rename`, { title, version }),
     archive: (id, archived, version) => post(`${draft(id)}/archive`, { archived, version }),
