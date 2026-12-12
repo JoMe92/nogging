@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+  mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -381,4 +381,62 @@ test('routes: resume, cursor, fork, export and deletion for the owner only', asy
   assert.deepEqual((await laptop.get('/api/v1/planner/retention')).body, { retention: { archived_days: null } });
   assert.equal((await laptop.post('/api/v1/planner/retention', { archived_days: 'soon' })).status, 400);
   assert.deepEqual((await laptop.post('/api/v1/planner/retention', { archived_days: 90 })).body, { retention: { archived_days: 90 } });
+});
+
+// --- the contract: schemas/console-api/v1/planner-conversation.schema.json --------------------
+
+/** The subset of JSON Schema the contract uses (the same reading as planner-owner.test.js). */
+function conforms(schema, value, defs, where = '$') {
+  if (schema.$ref) return conforms(defs[schema.$ref.replace('#/$defs/', '')], value, defs, where);
+  if (schema.oneOf) {
+    const fits = schema.oneOf.filter((option) => { try { conforms(option, value, defs, where); return true; } catch { return false; } });
+    assert.equal(fits.length, 1, `${where} fits ${fits.length} of the oneOf options`);
+    return true;
+  }
+  if (schema.enum) assert.ok(schema.enum.includes(value), `${where}: ${value} is not in the enum`);
+  const type = value === null ? 'null' : Array.isArray(value) ? 'array' : Number.isInteger(value) ? 'integer' : typeof value;
+  if (schema.type) assert.ok(schema.type === type || (schema.type === 'number' && type === 'integer'), `${where} is ${type}, not ${schema.type}`);
+  if (schema.pattern) assert.match(value, new RegExp(schema.pattern), where);
+  if (schema.format === 'date-time') assert.ok(Number.isFinite(Date.parse(value)), `${where} is a time`);
+  if (Number.isInteger(schema.minimum)) assert.ok(value >= schema.minimum, where);
+  if (type === 'object') {
+    for (const key of schema.required ?? []) assert.ok(key in value, `${where}.${key} is required`);
+    for (const [key, item] of Object.entries(value)) {
+      if (schema.properties?.[key]) conforms(schema.properties[key], item, defs, `${where}.${key}`);
+      else assert.notEqual(schema.additionalProperties, false, `${where}.${key} is not in the contract`);
+    }
+  }
+  if (type === 'array' && schema.items) value.forEach((item, i) => conforms(schema.items, item, defs, `${where}[${i}]`));
+  return true;
+}
+
+test('the conversation contract: the examples and the real answers conform to the schema', async () => {
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-conversation.schema.json', import.meta.url), 'utf8'));
+  const { $defs: defs } = schema;
+  for (const name of ['conversation', 'fork_made', 'export', 'deletion', 'deleted', 'retention']) {
+    assert.ok(defs[name].examples?.length > 0, `${name} has an example`);
+    for (const value of defs[name].examples) {
+      conforms(defs[name], value, defs, name);
+      conforms(schema, value, defs, `${name} (oneOf)`);
+    }
+  }
+  const where = project();
+  const port = await startServer(where);
+  const laptop = device(port, 'session-contract');
+  await laptop.post('/api/v1/planner/owner/enrol', { label: 'Laptop' });
+  const { body: { draft } } = await laptop.post('/api/v1/planner/drafts', { title: 'Contract' });
+  const owner = readdirSync(join(where.stateDir, 'planner', 'owners')).find((o) => readdirSync(join(where.stateDir, 'planner', 'owners', o)).includes('drafts'));
+  const { chats } = consoleOver(where, { live: running });
+  chats.begin(owner, draft.id, { request: 'req-00000001', message: 'Hello', ...MODEL });
+  chats.record(owner, draft.id, 'req-00000001', { status: 'completed', text: 'Hi', tools: ['project_read'], usage: { tokens: 3 } });
+  const base = `/api/v1/planner/drafts/${draft.id}`;
+  const snap = (await laptop.get(`${base}/conversation`)).body;
+  conforms(defs.conversation, snap, defs, 'snapshot');
+  conforms(defs.conversation, (await laptop.get(`${base}/conversation?since=0`)).body, defs, 'since');
+  conforms(defs.fork_made, (await laptop.post(`${base}/fork`, { seq: 2, revision: snap.chat.revision, request_id: 'f0000000-0000-4000-8000-00000000000c' })).body, defs, 'fork');
+  conforms(defs.export, (await laptop.get(`${base}/export`)).body, defs, 'export');
+  const preview = (await laptop.get(`${base}/deletion`)).body;
+  conforms(defs.deletion, preview, defs, 'deletion');
+  conforms(defs.deleted, (await laptop.post(`${base}/delete`, { confirm: preview.preview.confirm })).body, defs, 'deleted');
+  conforms(defs.retention, (await laptop.get('/api/v1/planner/retention')).body, defs, 'retention');
 });
