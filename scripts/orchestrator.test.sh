@@ -31,6 +31,10 @@ fi
 if [[ -f "$here/lib/orchestrator_happier_test.py" ]]; then
   python3 "$here/lib/orchestrator_happier_test.py"
 fi
+# The pure status document, its schema and example (TASK-DRO-006; source-only likewise).
+if [[ -f "$here/lib/orchestrator_status_test.py" ]]; then
+  python3 "$here/lib/orchestrator_status_test.py"
+fi
 # The pure authority per runtime and role (TASK-DRO-003; source-only likewise).
 if [[ -f "$here/lib/orchestrator_authority_test.py" ]]; then
   python3 "$here/lib/orchestrator_authority_test.py"
@@ -254,6 +258,88 @@ refute "status: a Codex orchestrator never shows FULL-ACCESS" "FULL-ACCESS"
 "$nogg" doctor >"$out" 2>&1 || true
 check "doctor: the live Codex orchestrator's label" "a HOST-ACCESS (command floor retained) session is live"
 refute "doctor: a Codex orchestrator never shows FULL-ACCESS" "FULL-ACCESS session is live"
+
+# The same selection reads the same on every surface (TASK-DRO-006, design Decision 6): the
+# status text and its versioned JSON, `session list`, `doctor` and `recover` name the
+# selection, its trust preflight, authority, retained floor and exact-resume state.
+"$nogg" orchestrator status >"$out" 2>&1
+check "status: the selection of a live Codex record" "selection: codex/native (none saved)"
+check "status: the exact-trust preflight" "  trust:   "
+check "status: the authority with its retained floor" "authority: HOST-ACCESS (command floor retained), floor retained"
+check "status: exact resume is verified for Codex/native" "exact resume: verified"
+"$nogg" session list >"$out" 2>&1
+check "list: the orchestrator line names selection, trust and floor" \
+  "  orchestrator: selection codex/native; trust "
+check "list: the retained floor" "floor retained; exact resume verified"
+"$nogg" doctor >"$out" 2>&1 || true
+check "doctor: the orchestrator note names the selection and floor" \
+  "orchestrator: selection codex/native; trust "
+"$nogg" orchestrator status --json >"$out" 2>&1
+python3 - "$out" <<'PY' && echo "ok   - status --json: versioned, with the floor and an honest unknown usage" \
+  || { echo "FAIL - status --json"; cat "$out"; fail=1; }
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["schema_version"] == 1, d
+assert (d["selection"]["agent"], d["selection"]["control"]) == ("codex", "native"), d["selection"]
+assert d["authority"]["floor"] == "retained" and d["resume"]["exact_verified"] is True, d
+assert d["usage"]["state"] == "unknown" and "source_id" not in d["usage"], d["usage"]
+assert d["trust"]["status"] and isinstance(d["prerequisites"]["problems"], list), d
+PY
+rm -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-status" "$root/.nogging/state/sessions/nogg-orchestrator-status.json"
+
+# Codex/happier: exact resume is not verified, shown on every surface, with the IDs it holds
+# and the readiness it has not observed.
+touch "$TMUX_STUB_DIR/sess-nogg-orchestrator-status"
+cat >"$root/.nogging/state/sessions/nogg-orchestrator-status.json" <<'JSON'
+{"name":"nogg-orchestrator-status","role":"orchestrator","agent":"codex","control":"happier","state":"running",
+ "profile":"orchestrator","backend":"tmux","backend_ref":"nogg-orchestrator-status","log_path":"/nonexistent/x.log",
+ "happier_session_id":"remote-7","codex_thread_id":"00000000-0000-4000-8000-0000000000c7","exit_reason":null,
+ "authority":{"host_access":true,"rules":{"loaded":"unverified"}}}
+JSON
+"$nogg" session list >"$out" 2>&1
+check "list: Codex/happier exact resume is not verified" "exact resume not verified for codex/happier"
+check "list: Codex/happier names its remote and Codex IDs" "conversation 00000000-0000-4000-8000-0000000000c7; remote remote-7"
+check "list: Codex/happier readiness is unobserved, not guessed" "ready unobserved"
+check "list: an unverified floor is never shown as retained" "floor unverified"
+refute "list: Codex/happier is not floor retained" "floor retained"
+"$nogg" doctor >"$out" 2>&1 || true
+check "doctor: Codex/happier exact resume is not verified" "exact resume not verified for codex/happier"
+check "doctor: usage is attributed to the exact thread" "usage attributed"
+rm -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-status" "$root/.nogging/state/sessions/nogg-orchestrator-status.json"
+
+# A wrapped record without any attributable thread: usage unknown, never zero.
+touch "$TMUX_STUB_DIR/sess-nogg-orchestrator-status"
+cat >"$root/.nogging/state/sessions/nogg-orchestrator-status.json" <<'JSON'
+{"name":"nogg-orchestrator-status","role":"orchestrator","agent":"codex","control":"happier","state":"running",
+ "backend":"tmux","backend_ref":"nogg-orchestrator-status","log_path":"/nonexistent/x.log"}
+JSON
+"$nogg" doctor >"$out" 2>&1 || true
+check "doctor: a wrapped record with no usage source reports unknown usage" "usage unknown"
+refute "doctor: unknown usage is not reported as a total" "tokens"
+rm -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-status" "$root/.nogging/state/sessions/nogg-orchestrator-status.json"
+
+# A legacy record (no agent field) with verified Claude identity is Claude/native with its own
+# ID; one without verified identity is unknown, never a guessed Claude.
+legacy_id=00000000-0000-4000-8000-0000000000d6
+touch "$TMUX_STUB_DIR/sess-nogg-orchestrator-status"
+cat >"$root/.nogging/state/sessions/nogg-orchestrator-status.json" <<JSON
+{"name":"nogg-orchestrator-status","role":"orchestrator","state":"running","floor_lifted":true,
+ "backend":"tmux","backend_ref":"nogg-orchestrator-status","log_path":"/nonexistent/x.log",
+ "claude_session_id":"$legacy_id","command":["claude","--session-id","$legacy_id"]}
+JSON
+"$nogg" orchestrator status >"$out" 2>&1
+check "legacy: a verified legacy record is Claude/native" "selection: claude/native"
+check "legacy: its own exact conversation is kept" "conversation: $legacy_id"
+check "legacy: it keeps FULL-ACCESS with the floor lifted" "authority: FULL-ACCESS, floor lifted"
+"$nogg" session list >"$out" 2>&1
+check "legacy: the list line reads it as Claude/native" "  orchestrator: selection claude/native; "
+cat >"$root/.nogging/state/sessions/nogg-orchestrator-status.json" <<JSON
+{"name":"nogg-orchestrator-status","role":"orchestrator","state":"running",
+ "backend":"tmux","backend_ref":"nogg-orchestrator-status","log_path":"/nonexistent/x.log",
+ "claude_session_id":"$legacy_id"}
+JSON
+"$nogg" session list >"$out" 2>&1
+check "legacy: an unverified legacy record is not read as Claude" "selection unknown"
 rm -f "$TMUX_STUB_DIR/sess-nogg-orchestrator-status" "$root/.nogging/state/sessions/nogg-orchestrator-status.json"
 
 "$nogg" orchestrator stop >"$out" 2>&1 \
