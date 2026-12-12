@@ -18,7 +18,7 @@ wake or Antigravity behaviour. Use only synthetic secrets and addresses in tests
 
 ## 2. Planner chat, owner and interview records
 
-- [ ] TASK-SRF-003 [standard] [security] [~150 loc: security fix below the range on purpose; chat admission, stream and reader deny list, reviewed on its own] The planning chat has a server-wide turn cap, ends a turn when its device is revoked, and its readers refuse credential files.
+- [x] TASK-SRF-003 [standard] [security] [~150 loc: security fix below the range on purpose; chat admission, stream and reader deny list, reviewed on its own] The planning chat has a server-wide turn cap, ends a turn when its device is revoked, and its readers refuse credential files.
   Follow the first two `planner-hardening` requirements and design Decision 2. Add a cap on planner turns running at once across all owners beside the per-owner cap of two, refused with a named code and no side effect, and shown in the panel as a reason. On every heartbeat of a streaming turn, check again that the device is still active and, if it is not, cancel the turn and end the stream. Extend the reader deny list with the credential files and directories the requirement names, at any depth, without refusing similarly named source files.
   Tests: small (cap arithmetic across owners, deny list matches `.netrc`, `.npmrc`, `.ssh/config`, `sub/.netrc` and allows `docs/netrc-format.md`). Medium (two owners fill the cap and a third is refused; revoking a device mid-stream ends it and the child process; the fake Pi child is asked for `.npmrc` and the reader refuses). Check: console/test/planner-chat.test.js, scripts/console-planner-pi.test.sh, scripts/lib/planner_pi_test.py.
 

@@ -28,6 +28,7 @@ export const REFUSAL_TEXT = Object.freeze({
   unavailable: 'The planning chat is not available on this host right now.',
   turn_running: 'This chat already has an answer running. Stop it or wait for it.',
   too_many_turns: 'Two planning answers are already running for you. Wait for one to finish.',
+  planner_busy: 'The planner is busy with other planning answers right now. Try again in a moment.',
   model_unavailable: 'That model is not offered for planning on this host. Pick another one.',
   too_large: 'That message is too long to send.',
   no_turn: 'That answer has already finished.',

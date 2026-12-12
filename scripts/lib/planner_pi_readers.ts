@@ -24,8 +24,14 @@ export const LIMITS = { listEntries: 300, readLines: 400, readBytes: 1024 * 1024
   searchMatches: 60, patternChars: 200, pathChars: 300 };
 
 /** Paths a planner never reads, even when they are tracked: secrets and private state. */
-const DENIED = [/(^|\/)\.env(\.|$)/i, /\.(pem|key|p12|pfx|keystore)$/i, /(^|\/)id_(rsa|dsa|ecdsa|ed25519)/i,
-  /(^|\/)\.git(\/|$)/, /(^|\/)\.nogging\/state(\/|$)/, /(^|\/)\.beads(\/|$)/, /(^|\/)(credentials|secrets?)(\.|\/|$)/i];
+const DENIED: Array<[string, RegExp]> = [
+  [".env files", /(^|\/)\.env(\.|$)/i], ["key and certificate files", /\.(pem|key|p12|pfx|keystore)$/i],
+  ["SSH identity files", /(^|\/)id_(rsa|dsa|ecdsa|ed25519)/i], [".git", /(^|\/)\.git(\/|$)/],
+  [".nogging/state", /(^|\/)\.nogging\/state(\/|$)/], [".beads", /(^|\/)\.beads(\/|$)/],
+  ["credentials and secrets files", /(^|\/)(credentials|secrets?)(\.|\/|$)/i],
+  ["credential files (.netrc, .npmrc, .pgpass, .git-credentials)", /(^|\/)\.(netrc|npmrc|pgpass|git-credentials)$/i],
+  ["credential directories (.ssh, .aws, .gnupg)", /(^|\/)\.(ssh|aws|gnupg)(\/|$)/i],
+  [".kube/config", /(^|\/)\.kube\/config$/i], [".docker/config.json", /(^|\/)\.docker\/config\.json$/i]];
 
 const SECRET_SHAPES = /(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bxox[abpr]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b)/g;
 
@@ -39,7 +45,8 @@ export function checkPath(raw: unknown, allowEmpty: boolean): { path: string } |
       || path.split("/").some((part) => part === ".." || part === "." || part === "")) {
     return { error: "only a plain path inside the project can be read" };
   }
-  if (DENIED.some((rule) => rule.test(path))) return { error: "that path is private and is never read by the planner" };
+  const denied = DENIED.find(([, rule]) => rule.test(path));
+  if (denied) return { error: `that path is private (${denied[0]}) and is never read by the planner` };
   return { path };
 }
 

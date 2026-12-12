@@ -5,7 +5,7 @@
 // chat, the request, the model and effort and the SHA-256 of the message; the message itself goes
 // to the child's standard input), and hands the turn's events to whoever streams them.
 //
-// One active turn per chat and at most MAX_TURNS_PER_OWNER per owner; a turn is cancelled only by
+// One active turn per chat, at most MAX_TURNS_PER_OWNER per owner and MAX_TURNS_TOTAL across all owners; a turn is cancelled only by
 // its own owner, and when its stream goes away (the browser closed the tab or lost the network) it
 // is cancelled too: a turn nobody reads is not left running. The event stream is read-only; cancel
 // is its own authorised action. The text of an event was sanitised by nogg already; this module
@@ -16,6 +16,8 @@ import { removeGrant, writeGrant } from '../grants.js';
 
 export const GRANT_ACTION = 'planner.turn';
 export const MAX_TURNS_PER_OWNER = 2;
+/** Planner turns running at once across all owners: each one is a Pi child on this host. */
+export const MAX_TURNS_TOTAL = 6;
 /** A message's UTF-8 bytes: the Console's 16 KiB request limit must hold it with its fields. */
 export const MESSAGE_MAX_BYTES = 15 * 1024;
 const CHAT_ID = /^[0-9a-f]{32}$/;
@@ -71,7 +73,7 @@ export function turnFields(body, offered) {
  * @param {{nogg: {plannerTurn: Function}, stateDir: string, now?: () => number,
  *          grants?: {write: Function, remove: Function}}} deps
  */
-export function createChatTurns({ nogg, stateDir, now = Date.now, grants = { write: writeGrant, remove: removeGrant } }) {
+export function createChatTurns({ nogg, stateDir, now = Date.now, maxTotal = MAX_TURNS_TOTAL, grants = { write: writeGrant, remove: removeGrant } }) {
   /** chat id -> {owner, request, handle, listeners} */
   const active = new Map();
   const perOwner = (owner) => [...active.values()].filter((turn) => turn.owner === owner).length;
@@ -88,6 +90,9 @@ export function createChatTurns({ nogg, stateDir, now = Date.now, grants = { wri
     if (active.has(chat)) throw new ChatRefused(409, 'turn_running', 'this chat has a turn running; stop it or wait');
     if (perOwner(owner) >= MAX_TURNS_PER_OWNER) {
       throw new ChatRefused(429, 'too_many_turns', `at most ${MAX_TURNS_PER_OWNER} planning turns run at once`);
+    }
+    if (active.size >= maxTotal) {
+      throw new ChatRefused(429, 'planner_busy', `the planner already runs ${maxTotal} turns for all owners; try again in a moment`);
     }
   }
 

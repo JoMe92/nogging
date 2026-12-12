@@ -213,6 +213,8 @@ export default {
           drafts.get(identity.owner, id); // another owner's draft, or none: unknown_draft
           return streamTurn(ctx, {
             owner: identity.owner, chat: id, body, refuse,
+            // Looked up again on every heartbeat: a revoked device must not keep a turn running.
+            deviceActive: () => identityOf(owners, ctx.req.headers.cookie).identity?.device === identity.device,
             ledger: conversation.turnLedger(chats, identity.owner, id, { now, maxBytes: MESSAGE_MAX_BYTES }),
           });
         case 'cancel': {
