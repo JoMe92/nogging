@@ -19,10 +19,13 @@ Optional extensions live under `.pi/nogging/`, beside the mandatory ones:
   extensions/nogging-guard.ts       mandatory guard, auto-loaded
   extensions/nogging-lifecycle.ts   mandatory lifecycle reporter, auto-loaded
   extensions/nogging-context.ts     Beads priming and path rules, auto-loaded
+  extensions/nogging-specialists.ts the `specialist` tool, auto-loaded
   prompts/                          workflow prompts
   nogging/                          optional features, never auto-loaded
     README.md                       conventions and the extension index
     lib/                            shared helpers (no Pi runtime import)
+    specialist-layer/               a Pi specialist's git, bd and database
+                                    shims and Git hook (see below)
     extensions/<name>/
       index.ts                      Pi entry: default-exports the factory
       test/                         tests and fixtures, shipped with the code
@@ -313,6 +316,55 @@ quota as **unknown**, never zero. The launch gate then follows
 
 The URL is a constant. No environment variable or setting overrides it, because
 an override could send your key to another host.
+
+## Pi specialists: residual risk without an OS sandbox
+
+A Pi specialist runs as the same OS user as its Lead, in the Lead's worktree.
+That covers both the `specialist` tool's child and an out-of-process
+`--role specialist:<type>` session. The Product Owner decided against an OS
+sandbox (container, namespace, seccomp), so Nogging adds two layers instead,
+described in [Using Nogging with Pi](using-with-pi.md#specialists):
+
+1. **The guard's text rules.** `nogging-guard.ts` reads each command the
+   specialist gives Pi. It refuses commits, Bead writes, runners that hide
+   commands, environment changes and writes under `.git/`. The rules match
+   too much rather than too little.
+2. **The structural layer.** The launch snapshot holds
+   `specialist-layer/` with shims for git, bd, dolt, mysql and mariadb, and a
+   Git hook pinned as `core.hooksPath` through `GIT_CONFIG_COUNT`. Together
+   they refuse commits and ref changes in the Lead's repository, even when Git
+   is reached by its absolute path or with `--no-verify`.
+
+Both layers stop a specialist that makes a mistake or follows an injected
+instruction. Neither stops a program that sets out to escape them. What remains:
+
+- **Code the guard never reads.** A committed runner such as
+  `./scripts/nogg test`, a test framework or `make` runs files the specialist
+  may have changed: the test files it collects, a module a committed script
+  imports from the working directory. Such code can clear `GIT_CONFIG_COUNT`
+  and `PATH` and then run Git by its absolute path. The pin and the shims are
+  gone then, and the Lead's own hooks run instead of the refusing one.
+- **Programs with commands in their own language.** `sed`'s `e` command or a
+  compiled program runs commands that the guard never sees. Git and bd reached
+  that way still meet the shims and the hook, unless the program resets its
+  environment.
+- **Direct database access.** The shims refuse `dolt`, `mysql` and `mariadb`.
+  A program with its own MySQL driver can still reach the Beads Dolt server
+  on its local port.
+- **Same-user files.** The OS allows a specialist everything its user can do.
+  It can write files outside the worktree, such as `~/.gitconfig` or a shell
+  startup file, and the Lead's or the operator's later commands read them.
+  The pinned `core.hooksPath` outranks every Git configuration file, so such
+  a file cannot unpin the hook. The launch snapshot is read-only, but its
+  owner can make it writable again.
+- **The network.** Neither layer limits network access.
+
+None of these gets work into the project without the Lead. A specialist
+commits nothing, so its changes reach a branch only through the Lead's own
+commit. Before that commit the Lead checks `git status` and the diff against
+the result's `worktree state` hash. If you need a hard boundary, run Pi
+inside an OS sandbox of your own, such as a container or a VM. Nogging does
+not provide one.
 
 ## See also
 

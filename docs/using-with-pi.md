@@ -516,7 +516,8 @@ pi --mode json -p --no-session --approve --no-mcp --no-extensions
 Its environment is the Lead's without `NOGG_SESSION_NAME`, so lifecycle, inbox
 and context stay quiet. It has `NOGG_SESSION_ROLE=specialist:<type>`,
 `NOGG_SPECIALIST_OF=<Lead's session name>` and the Lead's authority. A
-supervised Lead without a known authority passes `restricted`.
+supervised Lead without a known authority passes `restricted`. It also gets the
+structural layer described below.
 
 **Bounds.**
 
@@ -556,7 +557,11 @@ in-process child or an out-of-process session, the guard refuses:
 
 - Git commands that commit, push, merge, rebase, reset or tag, and their other
   spellings: `commit-tree`, `cherry-pick`, `revert`, `am`, `pull`, `stash`,
-  `update-ref`, a branch move or reset, an alias, or `-c alias.*`;
+  `update-ref`, `symbolic-ref`, `read-tree`, `checkout-index`, `update-index`,
+  a branch move or reset, an alias, or `-c alias.*`;
+- Git commands and options that run a tool of their own: `difftool`,
+  `mergetool`, `bisect`, `submodule`, `filter-branch`, `--upload-pack`, `-u`,
+  `--ext-diff`, `--extcmd` and `grep -O`;
 - every `bd` subcommand except `show`, `list`, `ready` and `search`;
 - every `nogg` subcommand except `test`, `run-quiet`, `validate`, `doctor` and
   `recover`;
@@ -571,17 +576,45 @@ in-process child or an out-of-process session, the guard refuses:
   Scripts, makefiles and `package.json` that the Lead committed run as before;
 - another agent runtime (`pi`, `claude`, `codex`, `agy`, `gemini`, `opencode`,
   `aider` and others, also through `npx`), which would start without the guard;
+- a program that runs commands where the guard cannot see them: `trap`,
+  `tmux`, `screen`, `at`, `crontab`, an editor (`vim -c '!…'`, `emacs`), a
+  debugger (`gdb -ex shell`), `expect`, a container runtime or `systemd-run`;
+- a client that writes the Beads database without `bd`: `dolt`, `mysql`,
+  `mariadb`;
+- an environment change that alters what runs: `BASH_ENV`, `ENV`,
+  `LD_PRELOAD` and the other `LD_*`, `NODE_OPTIONS`, `PERL5OPT`, `PATH`,
+  `GIT_CONFIG*`, `NOGG_*` and others, set, unset or cleared with `env -i`;
 - a `git -c` setting that runs a command, such as `core.hooksPath` or `core.pager`;
 - a write under `.git/`, by a shell command or by the `write` and `edit` tools,
-  such as a hook that the next checkout would run.
+  such as a hook that the next checkout would run. The guard resolves links
+  first, so a link to `.git` and a quoted or globbed name for it count too.
 
 Each refusal names the Lead as the owner of commits and Bead changes. A
 specialist never delegates further. The Lead validates the result, commits it
 with the `Co-authored-by:` trailer of the specialist's persona, and closes the
-Bead. These are guard rules on Pi's tools, not an OS boundary, as everywhere in
-Pi. In particular, a committed runner (`./scripts/nogg test`, a test framework)
-still runs the test files it collects, including ones the specialist changed,
-and the guard never reads those files.
+Bead.
+
+**The structural layer.** The guard reads only what the specialist types. A
+script or test it runs is never read. So below the guard, a specialist runs
+with a layer from its launch snapshot (`specialist-layer/`, read-only and
+hashed in the session record):
+
+- shims for `git`, `bd`, `dolt`, `mysql` and `mariadb` first on its `PATH`.
+  In the Lead's repository the `git` shim refuses the same Git writes as the
+  guard. The `bd` shim passes only the reads, and the database clients are
+  always refused;
+- `core.hooksPath`, pinned through `GIT_CONFIG_COUNT` to a hook that refuses
+  every commit step. In the `reference-transaction` phase it also refuses every
+  change to a branch, tag, note or stash ref. So a commit by Git's absolute
+  path, with `--no-verify` or through an alias still fails. A hook planted in
+  `.git/hooks` never runs, and `core.fsmonitor` is off.
+
+The layer is keyed to the Lead's repository, which
+`NOGG_SPECIALIST_GIT_COMMON_DIR` names. In any other repository, such as a
+test's temporary one, Git works and that repository's own hooks run. No
+specialist starts without the layer, in process or out of process. The rules and
+the layer have limits without an OS sandbox; what is left is in
+[Pi extensions: residual risk](pi-extensions.md#pi-specialists-residual-risk-without-an-os-sandbox).
 
 **Out of process.** When the operator wants a separate, observable process, a
 Pi specialist session gets the same instructions:

@@ -21,7 +21,12 @@ and GitHub Releases for that history.
   and is killed on abort and on shutdown or `/reload`. It returns at most 64 KiB, between nonce
   markers as untrusted data, with its usage and the commit and worktree state hash it started from.
   The guard keeps every Pi specialist out of commits and Beads changes. That includes inline code,
-  a script the specialist could have written, another agent runtime and writes under `.git/`. An
+  a script the specialist could have written, another agent runtime, a trap or a program that
+  runs commands out of its sight, environment changes such as `BASH_ENV` and `LD_PRELOAD`, and
+  writes under `.git/`, links resolved. Below the guard, a read-only layer from the launch
+  snapshot puts git, bd, dolt and mysql shims first on the specialist's `PATH`. It also pins
+  `core.hooksPath` to a hook that refuses commits and ref changes in the Lead's repository, even
+  with `--no-verify`. `docs/pi-extensions.md` lists what remains without an OS sandbox. An
   out-of-process Pi specialist session gets its roster text in its launch prompt, and `session
   capabilities --agent pi` reports the specialists. (SPEC-hplr)
 - `nogg bead context <id>` prints a Bead's task brief for any runtime, read-only: the Bead and
