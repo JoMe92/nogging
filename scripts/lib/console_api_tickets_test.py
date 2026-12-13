@@ -617,6 +617,12 @@ class TicketTests(unittest.TestCase):
         self.assertIn("fast-forward integration", missing["next"])
         self.assertIn("git fetch origin develop", missing["next"])
 
+        source.worker_base = lambda name, commit: {"status": "diverged", "reason": "develop_diverged",
+            "base_ref": "origin/develop", "base_commit": "e" * 40, "plan_commit": commit, "included": False}
+        diverged = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        self.assertEqual(diverged["status"], "diverged")
+        self.assertIn("both histories", diverged["next"])
+
     def test_the_plan_comparison_is_passed_through_and_cleaned(self):
         """workspace-delivery-trust TASK-WDT-002: the comparison is informational and bounded."""
         source = self.facts.sources()
@@ -665,6 +671,36 @@ class TicketTests(unittest.TestCase):
         self.assertIsNone(view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]["reason"])
         # A ticket without a linked change carries no comparison.
         self.assertNotIn("comparison", view.ticket_data(source, "SPEC-cd34")["plan"])
+
+    def test_formal_plan_is_compared_to_the_transfer_brief_digest_tasks_and_scope(self):
+        source = self.facts.sources()
+        digest = "d" * 64
+        self.facts.beads[0]["metadata"] = {"nogg_transfer": {"digest": digest, "target": "new"}}
+        self.facts.beads[0]["description"] = (
+            "Board filters keep the board focused.\n\n## tasks\n"
+            "- TASK-BF-001: Filters narrow the board [standard]\n"
+            "- TASK-BF-004: Saved filters persist [complex]")
+        comparison = view.ticket_data(source, "SPEC-ab12")["plan"]["brief_comparison"]
+        self.assertEqual(comparison["status"], "mismatch")
+        self.assertEqual(comparison["preview_digest"], digest)
+        self.assertEqual(comparison["missing_tasks"], ["TASK-BF-004"])
+        self.assertEqual(comparison["unexpected_tasks"], ["TASK-BF-002", "TASK-BF-003"])
+        self.assertIn("board focused", comparison["approved_scope"])
+        self.assertIn("board needs filters", comparison["formal_scope"])
+        self.assertTrue(comparison["scope_review_required"])
+
+        receipt = "a" * 32
+        self.facts.beads[0]["metadata"]["nogg_transfer"] = {"digest": digest, "receipt": receipt,
+                                                               "target": "SPEC-ab12"}
+        self.facts.beads[0]["description"] = "Existing ticket description"
+        source.ticket_comments = lambda identifier: [{"text":
+            f"planning brief confirmed in the Console (receipt {receipt}, preview {digest[:12]});"
+            " owner data:\n<<<brief\nBoard filters keep the board focused.\n\n## tasks\n"
+            "- TASK-BF-001: Filters narrow the board\n- TASK-BF-002: Saved filter\n"
+            "- TASK-BF-003: Third task\nbrief>>>"}]
+        comment_comparison = view.ticket_data(source, "SPEC-ab12")["plan"]["brief_comparison"]
+        self.assertEqual(comment_comparison["status"], "matches")
+        self.assertEqual(comment_comparison["preview_digest"], digest)
 
     def test_the_release_record_names_no_actor(self):
         release = self.ticket("SPEC-ij90")["plan"]["release"]

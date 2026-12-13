@@ -92,6 +92,9 @@ class Sources:
     # informational in the ticket view and is also required by the release writer.
     worker_base: Callable[[str, str | None], dict] = field(default_factory=lambda: (lambda change, commit: {
         "status": "unavailable", "reason": "base_unavailable", "base_ref": "origin/develop"}))
+    # Read the approved brief comment for an existing-target transfer; new-target briefs live in
+    # the ticket description. This is read-only and never puts owner text on an argv.
+    ticket_comments: Callable[[str], list] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -966,10 +969,11 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     planners = sorted((rec for rec in records if is_planner_of(rec, identifier)),
                       key=lambda rec: (rec.get("started_at") or "", rec["name"]))
     release = release_record(bead, src)
-    tasks, change_beads, counts = [], [], {}
+    tasks, change_beads, counts, formal_scope = [], [], {}, None
     if link:
         item = next((c for c in src.changes() if isinstance(c, dict) and c.get("name") == link), None)
         if item is not None:
+            formal_scope = item.get("proposal")
             # The same resolver as the roadmap: one snapshot, one count.
             entry = change_entry(item, graph, src, frontier=False)
             tasks = entry["tasks"]
@@ -1037,6 +1041,7 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     integration["dependency_wiring"] = dependency_wiring
     integration["next"] = {
         "missing_base": "Finish the reviewed fast-forward integration and publish it through the approved develop path; then run `git fetch origin develop` in this checkout and refresh the ticket.",
+        "diverged": "Local develop and origin/develop have diverged. Stop integration, inspect both histories with the operator, and use the approved planning recovery path before refreshing this ticket.",
         "mapping_mismatch": "In the formal planning worktree, verify tasks.md and rerun `./scripts/nogg materialize <change>` if needed; wire its dependencies, then complete reviewed fast-forward integration.",
         "dependency_mismatch": "In the formal planning worktree, compare the Bead dependency edges with the approved plan and wire each missing edge with `bd dep add` before releasing workers.",
         "unavailable": "Run `git fetch origin develop` in this checkout, refresh the ticket, and inspect Git if the worker base remains unavailable.",
@@ -1051,6 +1056,10 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks, **counts,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release,
             "integration": integration}
+    if link:
+        brief_comparison = approved_brief_comparison(bead, planned_tasks, formal_scope, src)
+        if brief_comparison is not None:
+            plan["brief_comparison"] = brief_comparison
     if link and src.plan_compare is not None:
         plan["comparison"] = plan_comparison(link, release, commit, src)
     progress = []
@@ -1094,6 +1103,53 @@ def plan_comparison(change: str, release: dict | None, commit: str | None, src: 
             "paths": names(raw.get("paths"), None, 20), "paths_truncated": raw.get("paths_truncated") is True,
             "ticked": names(raw.get("ticked"), TASK_ID, 50), "unticked": names(raw.get("unticked"), TASK_ID, 50),
             "covers": "plan_files"}
+
+
+def approved_brief_comparison(bead: dict, planned_tasks: set[str], formal_scope: Any, src: Sources) -> dict[str, Any] | None:
+    """Compare task identity and present both scope texts against the transfer's confirmed digest."""
+    transfer = metadata_of(bead).get("nogg_transfer")
+    if not isinstance(transfer, dict):
+        return None
+    digest, target = transfer.get("digest"), transfer.get("target")
+    unavailable = {"status": "unavailable", "preview_digest": None, "approved_tasks": [], "plan_tasks": sorted(planned_tasks),
+                   "missing_tasks": [], "unexpected_tasks": [], "approved_scope": None,
+                   "approved_scope_truncated": False, "formal_scope": None, "formal_scope_truncated": False,
+                   "scope_review_required": True}
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return {**unavailable, "reason": "preview_digest_unavailable"}
+    brief = bead.get("description") if target == "new" else None
+    if target != "new" and src.ticket_comments is not None:
+        receipt = transfer.get("receipt")
+        try:
+            comments = src.ticket_comments(str(bead.get("id", "")))
+        except Exception:
+            comments = []
+        for comment in comments if isinstance(comments, list) else []:
+            text = comment.get("text") or comment.get("body") or comment.get("comment") if isinstance(comment, dict) else None
+            if (not isinstance(text, str) or not isinstance(receipt, str)
+                    or f"receipt {receipt}" not in text or f"preview {digest[:12]}" not in text):
+                continue
+            found = re.search(r"(?s)<<<brief\n(.*?)\nbrief>>>", text)
+            if found:
+                brief = found.group(1)
+                break
+    if not isinstance(brief, str):
+        return {**unavailable, "reason": "approved_brief_unavailable", "preview_digest": digest}
+    tasks_section = re.search(r"(?ms)^##\s+tasks\s*\n(.*?)(?=^##\s|\Z)", brief)
+    approved_tasks = set(re.findall(r"(?m)^\s*-\s*(TASK-[A-Z0-9]+-\d+)\s*:",
+                                    tasks_section.group(1) if tasks_section else ""))
+    missing = sorted(approved_tasks - planned_tasks)
+    unexpected = sorted(planned_tasks - approved_tasks) if approved_tasks else []
+    scope_text = brief[:tasks_section.start()].strip() if tasks_section else brief.strip()
+    approved_scope, approved_cut = head_text(scope_text, src, 4000)
+    plan_scope, plan_cut = head_text(formal_scope, src, 4000)
+    return {"status": "matches" if approved_tasks and not missing and not unexpected else
+            "mismatch" if approved_tasks else "scope_review",
+            "preview_digest": digest, "approved_tasks": sorted(approved_tasks),
+            "plan_tasks": sorted(planned_tasks), "missing_tasks": missing, "unexpected_tasks": unexpected,
+            "approved_scope": approved_scope, "approved_scope_truncated": approved_cut,
+            "formal_scope": plan_scope, "formal_scope_truncated": plan_cut,
+            "scope_review_required": True}
 
 
 def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:

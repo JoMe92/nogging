@@ -8652,6 +8652,7 @@ def console_ticket_sources(api, records, signals, now_fn):
         redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
         plan_commit=console_ticket_plan_commit, plan_compare=comparer.compare,
         worker_base=lambda change, commit: integration.release_evidence(home, change, commit),
+        ticket_comments=lambda identifier: bd_json("comments", identifier, "--json"),
         results=console_ticket_results(now_fn))
 
 def console_evidence_root():

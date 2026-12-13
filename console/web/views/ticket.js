@@ -128,6 +128,7 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
     const integrationText = {
       integrated: `${integration.baseRef} contains plan commit ${integration.planCommit || '(commit unavailable)'} and its mapped task list.`,
       missing_base: `${integration.baseRef} does not contain plan commit ${integration.planCommit || '(commit unavailable)'}. No implementation Lead can start from this base.`,
+      diverged: `${integration.baseRef} and local develop have diverged. Stop integration and inspect both histories through the approved planning recovery path.`,
       mapping_mismatch: `${integration.baseRef} does not match the approved task mapping. No implementation Lead can start from this base.`,
       dependency_mismatch: `${integration.baseRef} contains the plan commit, but Bead dependency wiring does not match the approved plan.`,
       planning: 'The formal plan is still being validated, committed, materialised or integrated.',
@@ -157,6 +158,19 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
       integration.next ? el('p', { class: 'detail-none plan-integration-next' }, `Next: ${integration.next}`) : null]
       .filter(Boolean);
     section.append(...integrationNodes);
+    if (panel.briefComparison) {
+      const brief = panel.briefComparison;
+      section.append(el('h3', null, 'Approved brief comparison'),
+        el('p', { class: 'detail-none plan-brief-comparison', 'data-brief-comparison': brief.status },
+          brief.status === 'unavailable'
+            ? `The approved brief comparison is unavailable (${brief.reason || 'receipt evidence missing'}).`
+            : `Preview digest ${brief.previewDigest}. Brief tasks: ${brief.approvedTasks.join(', ') || 'none listed'}; formal plan tasks: ${brief.planTasks.join(', ') || 'none listed'}.`
+              + (brief.missingTasks.length ? ` Missing from plan: ${brief.missingTasks.join(', ')}.` : '')
+              + (brief.unexpectedTasks.length ? ` Not listed in brief: ${brief.unexpectedTasks.join(', ')}.` : '')
+              + (brief.scopeReviewRequired ? ' Compare the approved and formal scope text below.' : '')),
+        brief.approvedScope ? el('details', {}, el('summary', {}, 'Approved brief scope'), el('pre', {}, brief.approvedScope)) : null,
+        brief.formalScope ? el('details', {}, el('summary', {}, 'Formal plan scope'), el('pre', {}, brief.formalScope)) : null);
+    }
     if (panel.progress && panel.tasks.length > 0) {
       section.append(el('p', { class: 'plan-progress' }, `${panel.progress.text} tasks closed`,
         panel.progress.facts ? ` · ${panel.progress.facts}` : '', '.'),

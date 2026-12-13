@@ -243,7 +243,7 @@
               "additionalProperties": false,
               "required": ["status", "reason", "base_ref", "base_commit", "plan_commit", "included", "validation", "task_mapping", "dependency_wiring", "next"],
               "properties": {
-                "status": {"enum": ["integrated", "missing_base", "mapping_mismatch", "dependency_mismatch", "planning", "unavailable"]},
+                "status": {"enum": ["integrated", "missing_base", "diverged", "mapping_mismatch", "dependency_mismatch", "planning", "unavailable"]},
                 "reason": {"type": ["string", "null"], "maxLength": 80},
                 "base_ref": {"type": "string", "maxLength": 40},
                 "base_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
@@ -306,6 +306,25 @@
             },
             "comparison": {
               "$ref": "#/$defs/comparison"
+            },
+            "brief_comparison": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "preview_digest", "approved_tasks", "plan_tasks", "missing_tasks", "unexpected_tasks", "approved_scope", "approved_scope_truncated", "formal_scope", "formal_scope_truncated", "scope_review_required"],
+              "properties": {
+                "status": {"enum": ["matches", "mismatch", "scope_review", "unavailable"]},
+                "reason": {"type": "string", "maxLength": 80},
+                "preview_digest": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+                "approved_tasks": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                "plan_tasks": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                "missing_tasks": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                "unexpected_tasks": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                "approved_scope": {"type": ["string", "null"], "maxLength": 16000},
+                "approved_scope_truncated": {"type": "boolean"},
+                "formal_scope": {"type": ["string", "null"], "maxLength": 16000},
+                "formal_scope_truncated": {"type": "boolean"},
+                "scope_review_required": {"type": "boolean"}
+              }
             }
           },
           "additionalProperties": false
