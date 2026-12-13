@@ -1297,8 +1297,7 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
 
 ### Releasing a reviewed scope
 
-A release from the Console is consent to one exact scope (console-product-workspace
-TASK-NCW-022), not to the whole change. Above the release control the section lists the tasks of
+A release from the Console is consent to one exact scope, not to the whole change. Above the release control the section lists the tasks of
 the approved plan, each with its status; a closed task, or one without its one Bead, cannot be
 selected. By default every open task is selected, or the scope approved earlier for the same plan
 commit. **Keep in backlog** is a choice of its own: it writes nothing and starts nothing.
@@ -1321,7 +1320,7 @@ its tasks; others wait as *its task is not in the approved scope*. A later call 
 press or a manual `nogg ticket release`) checks the recorded scope again and refuses with
 `scope_changed` when the plan commit, access or cap moved on. The plan commit is also read again
 before each Lead starts, so a plan that changes during a release starts no further Lead (*the plan
-changed during this release*). The operator can bound a manual release with `--tasks TASK-A-1,TASK-A-2`;
+changed during this release*). The operator can bound a manual release with `--tasks <task ids>` (comma-separated, for example `--tasks TASK-ID`);
 without `--tasks` and without a recorded scope a manual release covers the whole plan, as before.
 `nogg api ticket <id>` carries the preview as `plan.release_scope`: its `tasks`, parallel
 `groups`, `dependencies` and `cost`.
