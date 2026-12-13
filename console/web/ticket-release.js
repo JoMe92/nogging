@@ -80,6 +80,10 @@ export function readyUnheld(ticket, liveState = null) {
  */
 export function releaseOffer(ticket, liveState = null) {
   if (ticket?.kind !== 'ticket' || ticket.status === 'closed') return null;
+  const integration = asObject(ticket.plan?.integration);
+  if (ticket.plan && Object.hasOwn(ticket.plan, 'integration')
+    && (integration.status !== 'integrated' || asObject(integration.task_mapping).status !== 'matches'
+      || asObject(integration.dependency_wiring).status !== 'matches')) return null;
   const ready = readyUnheld(ticket, liveState);
   if (ticket.stage === RELEASE_STAGE) return { label: 'Release plan', ready: ready.length, first: true };
   if (asObject(ticket.plan).release && ready.length > 0) {
