@@ -1,8 +1,6 @@
 ---
 name: source-review
 description: Compare alternatives with bounded, consented research and review sources, evidence quality, uncertainty and conflicting claims.
-metadata:
-  version: "1"
 ---
 
 # Source review

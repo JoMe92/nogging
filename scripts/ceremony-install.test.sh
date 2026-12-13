@@ -41,7 +41,7 @@ for name, raw in (("agents", lean_raw), ("Claude", claude_raw)):
 
 # Every skill path the block names exists in the one source, under both roots'
 # names, and every source skill is named; a skill's name is its directory.
-named = set(re.findall(r"\.(claude|agents)/skills/(nogging-[a-z-]+)/SKILL\.md", lean_raw))
+named = set(re.findall(r"\.(claude|agents)/skills/([a-z][a-z-]*)/SKILL\.md", lean_raw))
 for kind, name in sorted(named):
     if name not in skills:
         bad.append(f"the lean block names .{kind}/skills/{name}/SKILL.md, which has no source")
@@ -52,7 +52,7 @@ for name, raw in skills.items():
     if not re.search(rf"^---\nname: {name}\ndescription: \S.*\n---\n", raw):
         bad.append(f"{name}/SKILL.md lacks the name and description front matter")
 if set(skills) != {"nogging-lead-workflow", "nogging-planning", "nogging-sessions",
-                   "nogging-specialists", "nogging-recovery"}:
+                   "nogging-specialists", "nogging-recovery", "source-review"}:
     bad.append(f"unexpected skill set: {sorted(skills)}")
 
 # "The hard rules survive the diet": every phrase is in today's block (so the
