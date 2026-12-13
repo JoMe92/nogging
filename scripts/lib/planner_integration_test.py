@@ -52,6 +52,12 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(pi.verify_task_mapping(wrong_change, "board-filters", {"TASK-BRD-001"}),
                          (False, None, "mismatched_mapping"))
 
+    def test_task_mapping_parser_rejects_duplicates_and_invalid_change_paths(self):
+        duplicated = "- [ ] TASK-BRD-001 First\n- [x] TASK-BRD-001 Duplicate\n"
+        self.assertIsNone(pi.task_ids(duplicated))
+        self.assertIsNone(pi.task_file("../outside"))
+        self.assertEqual(pi.show_tasks(self.root, self.plan, "../outside"), (None, "invalid_ref"))
+
     def test_local_only_plan_is_missing_until_the_worker_base_contains_it(self):
         git(self.root, "checkout", "-q", "-b", "planning")
         (self.root / "openspec/changes/board-filters/design.md").write_text("approved plan\n")
@@ -67,6 +73,24 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(integrated["status"], "integrated")
         self.assertTrue(integrated["included"])
         self.assertEqual(integrated["task_ids"], ["TASK-BRD-001"])
+
+    def test_worker_base_must_preserve_the_plan_commit_task_mapping(self):
+        git(self.root, "checkout", "-q", "-b", "planning")
+        self.task_path.write_text("- [ ] TASK-BRD-002 Replaced mapping\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "docs: replace approved mapping")
+        plan = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "develop")
+        git(self.root, "merge", "--ff-only", "planning")
+        self.task_path.write_text("- [ ] TASK-BRD-003 Divergent mapping\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "docs: diverge worker mapping")
+        git(self.root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        result = pi.release_evidence(self.root, "board-filters", plan)
+        self.assertEqual(result["status"], "mapping_mismatch")
+        self.assertTrue(result["included"])
+        self.assertEqual(result["plan_task_ids"], ["TASK-BRD-002"])
+        self.assertEqual(result["task_ids"], ["TASK-BRD-003"])
 
     def test_errors_are_stable_and_do_not_return_paths_or_git_output(self):
         self.task_path.unlink()

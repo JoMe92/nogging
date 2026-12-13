@@ -12001,10 +12001,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
     records, grants = routed["bead"] if routed else launch_bead_state(
         bead, agent_state, is_planning, lead=role_meta == "lead")
     if bead and not is_planning and not is_orchestrator and not loop:
-        issue = bead_record(bead)
+        issue = records[0] if records else None
         actual_workdir = cwd or ROOT
         require_task_mapping_at_ref(issue, actual_workdir, "HEAD")
-        require_task_mapping_at_ref(issue, ROOT, "origin/develop")
     # Usage admission is the last refusal before helper negotiation, worktree,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(

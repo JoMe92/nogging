@@ -27,9 +27,12 @@ git -C "$repo" push -q origin develop
 git -C "$repo" fetch -q origin develop
 git -C "$repo" worktree add -q -b plan/demo "$plan" origin/develop
 
+mkdir -p "$plan/.nogging"
 cat >"$plan/.nogging/config.json" <<JSON
 $(cat "$repo/.nogging/config.json")
 JSON
+cp -R "$root/.nogging/launch-profiles" "$plan/.nogging/launch-profiles"
+cp -R "$root/.nogging/launch-prompts" "$plan/.nogging/launch-prompts"
 mkdir -p "$plan/openspec/changes/demo"
 cat >"$plan/openspec/changes/demo/tasks.md" <<'MD'
 # Tasks
@@ -66,10 +69,22 @@ elif args and args[0] == "create":
                   "dependencies": []})
     with open(path, "w") as f: json.dump(board, f)
     print(board[-1]["id"])
+elif args and args[0] == "show":
+    board_id = args[1]
+    matches = [item for item in board if item.get("id") == board_id]
+    print(json.dumps(matches))
+elif args and args[0] == "dep":
+    print("[]")
 else:
     raise SystemExit(2)
 PY
 chmod +x "$work/bin/bd"
+cat >"$work/bin/codex" <<'SH'
+#!/usr/bin/env bash
+echo "unexpected Codex invocation in task-mapping refusal test" >&2
+exit 9
+SH
+chmod +x "$work/bin/codex"
 export PATH="$work/bin:$PATH" BD_FIXTURE="$work/beads.json" NOGGING_ROOT="$plan"
 printf '[]\n' >"$BD_FIXTURE"
 "$here/nogg" materialize demo >"$work/materialize-1.log"
@@ -80,6 +95,40 @@ board = json.loads(open(sys.argv[1]).read())
 assert len(board) == 1, board
 assert "already materialized TASK-DEMO-001" in open(sys.argv[2]).read()
 PY
+
+# A worker started on the fetched base cannot use a task that only exists in the
+# planning worktree. A mismatched Bead task label is also refused at a mapped HEAD.
+worker="$work/worker"
+git -C "$repo" worktree add -q --detach "$worker" origin/develop
+mkdir -p "$worker/.nogging/state/sessions"
+cp "$repo/.nogging/config.json" "$worker/.nogging/config.json"
+cp -R "$root/.nogging/launch-profiles" "$worker/.nogging/launch-profiles"
+cp -R "$root/.nogging/launch-prompts" "$worker/.nogging/launch-prompts"
+set +e
+NOGGING_ROOT="$worker" "$here/nogg" session launch --role lead --bead SPEC-t1 --agent codex \
+  --cwd "$worker" >"$work/missing-launch.log" 2>&1
+launch_status=$?
+set -e
+if [[ "$launch_status" -eq 0 ]] || ! grep -q "does not contain the approved task mapping" "$work/missing-launch.log"; then
+  cat "$work/missing-launch.log" >&2
+  exit 1
+fi
+[[ -z "$(find "$worker/.nogging/state/sessions" -name '*.json' -print -quit)" ]]
+python3 - "$BD_FIXTURE" "$work/mismatch-beads.json" <<'PY'
+import json, sys
+board = json.loads(open(sys.argv[1]).read())
+board[0]["labels"][-1] = "openspec:task:TASK-OTHER-001"
+json.dump(board, open(sys.argv[2], "w"))
+PY
+set +e
+NOGGING_ROOT="$plan" BD_FIXTURE="$work/mismatch-beads.json" "$here/nogg" session launch \
+  --role lead --bead SPEC-t1 --agent codex --cwd "$plan" >"$work/mismatch-launch.log" 2>&1
+launch_status=$?
+set -e
+if [[ "$launch_status" -eq 0 ]] || ! grep -q "task identity does not match" "$work/mismatch-launch.log"; then
+  cat "$work/mismatch-launch.log" >&2
+  exit 1
+fi
 
 # The planning branch is ahead of local develop by fast-forward, then is published to the remote
 # fixture. This is the safe recovery path after the missing-base observation; no force merge.

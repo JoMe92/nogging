@@ -647,6 +647,15 @@ class ReleaseTicket(unittest.TestCase):
             self.assertIn("origin/develop", error.message)
             self.assertEqual(rec.calls, [], status)
 
+    def test_stale_confirmation_is_reported_before_an_unintegrated_base(self):
+        reads = []
+        error, rec = self.refused("plan_changed", lambda: release_facts(confirmed=NEWER,
+            worker_base=lambda change, commit: reads.append((change, commit)) or {
+                "status": "missing_base", "included": False}), ReleaseRecorder())
+        self.assertIn("changed after it was confirmed", error.message)
+        self.assertEqual(reads, [])
+        self.assertEqual(rec.calls, [])
+
     def test_required_dependency_edges_must_be_wired_before_release(self):
         rec = ReleaseRecorder()
         error, _ = self.refused("plan_dependencies_unwired", lambda: release_facts(

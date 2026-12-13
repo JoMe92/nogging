@@ -520,6 +520,14 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     latest = facts.plan_commit(change)
     if not latest:
         raise Refused("plan_not_on_develop", f"change {change} is not on local develop", change=change)
+    # A stale approval is the first actionable fact, even when the changed plan is not
+    # integrated yet. It still refuses release; after reconfirmation the worker-base gate below
+    # reports whether that exact revision has reached origin/develop.
+    confirmed = facts.confirmed.lower() if isinstance(facts.confirmed, str) else None
+    if facts.confirmed is not None and not (confirmed and len(confirmed) >= 7 and latest.startswith(confirmed)):
+        raise Refused("plan_changed", f"the plan of change {change} changed after it was confirmed "
+                      "(a task tick is enough); nothing was released or started: read the ticket again "
+                      "and confirm the new plan commit", change=change, plan_commit=latest)
     try:
         base = facts.worker_base(change, latest)
     except Exception:
@@ -578,14 +586,6 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
                                   and change_of(item) == change]):
         raise Refused("not_in_review", f"the result of ticket {ticket} was rejected; send it back to a planner "
                       "or the Leads before releasing again", stage="rejected")
-    # The Console sends the full commit it showed; an operator may type a prefix of it.
-    confirmed = facts.confirmed.lower() if isinstance(facts.confirmed, str) else None
-    if facts.confirmed is not None and not (confirmed and len(confirmed) >= 7 and latest.startswith(confirmed)):
-        # The commit is the authority, whatever the Console's informational comparison said
-        # (workspace-delivery-trust Decision 2): a task tick after the dialog was read is enough.
-        raise Refused("plan_changed", f"the plan of change {change} changed after it was confirmed "
-                      "(a task tick is enough); nothing was released or started: read the ticket again "
-                      "and confirm the new plan commit", change=change, plan_commit=latest)
     max_leads = max_leads_of(facts.console_config)
     access = access_of(facts.console_config, "lead_access")
 

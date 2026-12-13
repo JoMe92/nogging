@@ -287,6 +287,7 @@ STUB
   git -C "$work" add openspec
   git -C "$work" -c user.name=t -c user.email=t@invalid commit -q -m "plan"
   plan="$(git -C "$work" rev-parse HEAD)"
+  git -C "$work" update-ref refs/remotes/origin/develop "$plan"
   export STUB_LOG="$work/calls.log" STUB_META="$work/meta.json" STUB_LIVE="$work/live" \
     STUB_SESSIONS="$work/.nogging/state/sessions" PATH="$work/bin:$PATH"
   grants="$work/.nogging/state/console/grants"
@@ -407,6 +408,7 @@ STUB
   }
   git -C "$work" init -q -b develop
   released="$(commit plan)"
+  git -C "$work" update-ref refs/remotes/origin/develop "$released"
   export STUB_LOG="$work/calls.log" STUB_META="$work/meta.json" STUB_LIVE="$work/live" \
     STUB_SESSIONS="$work/.nogging/state/sessions" PATH="$work/bin:$PATH"
   grants="$work/.nogging/state/console/grants"

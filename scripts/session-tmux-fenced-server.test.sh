@@ -111,6 +111,14 @@ elif command and command[0] == 'has-session':
                     str(scripts.parent / ".nogging/config.json"), str(launch_root / ".nogging/config.json")], check=True)
     for name in ("launch-profiles", "launch-prompts"):
         shutil.copytree(scripts.parent / ".nogging" / name, launch_root / ".nogging" / name)
+    task_file = launch_root / "openspec/changes/harden-session-supervision/tasks.md"
+    task_file.parent.mkdir(parents=True)
+    task_file.write_text("- [ ] TASK-HSS-001 Fence server startup\n")
+    subprocess.run(["git", "-C", str(launch_root), "init", "-q", "-b", "develop"], check=True)
+    subprocess.run(["git", "-C", str(launch_root), "config", "user.name", "Nogging Test"], check=True)
+    subprocess.run(["git", "-C", str(launch_root), "config", "user.email", "test@example.invalid"], check=True)
+    subprocess.run(["git", "-C", str(launch_root), "add", "openspec/changes/harden-session-supervision/tasks.md"], check=True)
+    subprocess.run(["git", "-C", str(launch_root), "commit", "-qm", "docs: task mapping fixture"], check=True)
     launch_tmux = launch_root / "bin/tmux"
     launch_tmux.write_text("""#!/usr/bin/env python3
 import os, sys
