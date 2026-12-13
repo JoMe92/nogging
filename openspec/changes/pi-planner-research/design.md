@@ -19,22 +19,51 @@ login; changing the Console planner UX or its search provider.
 
 ## Decisions
 
-### 1. Reuse the host search adapter
+### 1. The authenticated Console owner session authorizes Pi search
 
-Expose a narrowly scoped host bridge for Pi to call the existing search adapter. The bridge accepts
-one normalized query and a one-use, query-bound consent grant from the Pi session, then returns
-the existing adapter's bounded search results. The Pi extension previews and scrubs the query,
-asks for operator confirmation, and only then requests the grant and invokes the bridge. The host
-process keeps the provider credential; neither argv, Pi environment, grants, tool results nor logs
-contain it. Declines, missing configuration, expiry and cancellation fail closed while local
-planning remains available.
+The current Pi-local dialog is advisory: the model controls that process and any same-UID caller
+can reach its socket and write its grant files. Do not treat a Pi confirmation, socket identity,
+same-UID file permission or model-writable grant as operator consent.
 
-Search returns result titles, URLs and bounded snippets only. Pi can use the existing `web_fetch`
-tool for a page the operator chooses; the search bridge does not add another fetcher. Mark every
-snippet as untrusted source content with a boundary that includes a fresh nonce, as the existing
-page reader does.
+The host accepts a closed search-request shape and keeps each pending request in host-owned
+in-memory state, bound to the supervised Pi session, exact normalized and scrubbed query, expiry
+and one use. The owner sees that request in an authenticated Console prompt and confirms or
+declines it there. The Console action uses the existing owner session and CSRF protection. This
+reuses the human approval pattern in NCW-015: the preview is held in process memory, scoped to the
+owner and draft, short-lived, and the final action must repeat the exact displayed query. For Pi,
+the pending request and approval remain in the host; no grant token or writable grant file goes to
+the model. Reuse its authenticated owner and CSRF checks, but not its grant-file handoff: a
+same-UID model can change a writable grant file. Without an owner Console approval, the host makes
+no provider request. If the Console is unavailable, search refuses while local planning continues.
 
-### 2. Clone and read Git objects without checkout
+The Console planner's public search path already normalizes and scrubs the query, checks the exact
+preview before egress, and calls the existing host adapter. Reuse that adapter's public-address
+checks, redaction, limits, timeout and citations. Search returns snippets only; Pi may use the
+existing `web_fetch` tool for an operator-selected page. Mark every snippet as untrusted source
+content with a fresh nonce boundary.
+
+The existing sandbox broker provides useful mechanics: a closed request schema, a private Unix
+socket, a bounded request, a read timeout, session/worktree ownership checks and a versioned
+contract feature. Reuse those patterns where the Pi host bridge crosses the sandbox boundary. The
+broker documentation explicitly says this is not an authentication boundary, so it cannot approve
+consent or identify a human against a hostile same-UID caller. Only the authenticated Console
+owner action authorizes egress. Cap concurrent requests at two; additional requests fail closed.
+
+### 2. Keep the provider key out of launcher and Pi environments
+
+The host search process receives the configured key through a private file descriptor or a
+read-once 0600 file, never through an argv value or an environment variable. The launcher passes no
+key-bearing environment to Pi and closes the key descriptor before Pi starts. Use an explicit
+environment allowlist (`env -i`) for Pi; in particular, `NOGG_ROOT` is not exported into its
+environment. Verify the key is absent from `/proc/<pid>/environ` for launcher, broker and Pi
+processes. The host does not write the key into grants, request state, results or logs. If a safe
+key channel cannot be established, public search is unavailable and local planning continues.
+
+Each broker request has a 5-second read deadline and a maximum of 4 KiB. Partial, oversized or
+malformed requests are refused and do not reach the provider. A full two-request concurrency cap
+returns a bounded busy refusal without queuing unbounded work.
+
+### 3. Clone and read Git objects without checkout
 
 Accept only canonical `https://github.com/<owner>/<repo>` URLs, optionally ending in `.git`, with
 no credentials, query, fragment or custom port. Use Git's HTTPS transport with redirects,
@@ -49,26 +78,30 @@ binary and oversized blobs. Bound tree enumeration and stop if it exceeds the sa
 budget. Use a `finally` cleanup path for success, failure, timeout and cancellation. Keep all
 repository text marked as untrusted; do not make hidden instructions authoritative.
 
-### 3. Preserve session authority and personal configuration
+### 4. Preserve session authority and personal configuration
 
 Register both tools only for trusted, writable planning sessions; never for restricted,
-read-only or loop sessions. The search bridge receives its query and short-lived grant through a
-bounded request channel rather than a shell command string. Do not place credentials or consent
-state in personal Pi configuration. The work uses the configured host search provider only and
-does not create or enable an OpenAI API login.
+read-only or loop sessions. The search bridge receives a closed request through a bounded channel,
+not a shell command string. It receives no consent token from Pi; owner approval stays in the
+Console host process. Do not place credentials or consent state in personal Pi configuration. The
+work uses the configured host search provider only and does not create or enable an OpenAI API
+login.
 
-### 4. Live acceptance is a manual evidence task
+### 5. Live acceptance is a manual evidence task
 
 Use the delivery host with the installed Pi and an already configured public search provider.
-Search one consented query, verify refusal without consent and the provider key's absence from
-Pi-visible input, then analyze one known public GitHub repository. Record the repository URL,
-versions, exact consent points, bounded output, refusal cases and cleanup evidence in an unsigned
-report. Do not alter personal settings or sign the report.
+Search one query approved in the authenticated Console, verify Pi-local confirmation alone is
+refused, key absence from process environments, broker timeout and concurrency refusals, then
+analyze one known public GitHub repository. Record the repository URL, versions, exact consent
+points, bounded output, refusal cases and cleanup evidence in an unsigned report. Do not alter
+personal settings or sign the report.
 
 ## Risks / Trade-offs
 
-- **A one-use bridge can be replayed or widened.** Bind the grant to the session, exact scrubbed
-  query, expiry and one invocation; test mismatches and replay.
+- **A hostile model can submit many requests.** Bind each pending request to the session, exact
+  scrubbed query, expiry and one invocation; cap concurrency and test mismatches and replay.
+- **A same-UID broker is not an identity boundary.** Use it only to transport closed requests. The
+  Console owner action is the consent authority; do not infer consent from socket or file access.
 - **Repository content can prompt the agent.** Return it as clearly marked untrusted text and
   never execute or check out it.
 - **Git hosting can return unexpectedly large trees or blobs.** Use partial shallow clone, inspect
@@ -81,4 +114,4 @@ report. Do not alter personal settings or sign the report.
 
 No migration. `web_fetch` remains unchanged. The new tools are additive and do not write personal
 Pi settings. Rollback removes the new extension and host bridge; scratch repositories are always
-temporary.
+temporary. Search fails closed if owner approval or the private key channel is unavailable.
