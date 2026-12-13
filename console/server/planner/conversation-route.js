@@ -357,7 +357,7 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
  * Answer one conversation route for `owner`. Refusals are thrown (ConversationRefused) and
  * answered by the planner route like any draft refusal.
  */
-export async function handleConversation(ctx, { kind, id, owner, body, search, chats }) {
+export async function handleConversation(ctx, { kind, id, owner, body, search, chats, plans }) {
   switch (kind) {
     case 'conversation': {
       const since = search.get('since');
@@ -383,11 +383,19 @@ export async function handleConversation(ctx, { kind, id, owner, body, search, c
         return refusal(ctx, error);
       }
     }
-    case 'export':
-      return ctx.sendJson(200, await chats.export(owner, id), {
+    case 'export': {
+      const exported = await chats.export(owner, id);
+      const plan = plans?.get(owner, id);
+      const portable = (revision) => revision && ({ id: revision.id, parent: revision.parent, reason: revision.reason,
+        sections: revision.sections, digest: revision.digest, created_at: revision.created_at });
+      exported.plan = plan ? { version: plan.version, current: portable(plan.current),
+        revisions: plan.revisions, proposals: plan.proposals.map((item) => ({ ...item })), comments: plan.comments,
+        updated_at: plan.updated_at } : null;
+      return ctx.sendJson(200, exported, {
         'Content-Disposition': `attachment; filename="planner-chat-${id.slice(0, 8)}.json"`,
         'Cache-Control': 'no-store',
       });
+    }
     case 'deletion':
       return ctx.sendJson(200, { preview: await chats.deletionPreview(owner, id) });
     case 'delete': {

@@ -30,7 +30,7 @@ export function previewLines(preview) {
 /** Export and permanent deletion of one draft; with `preview`, the confirmation step. */
 export function lifetimeNodes({ draft, exportHref, preview = null }, on) {
   const body = [
-    el('p', null, 'Export saves this chat as a JSON file. Deleting it removes it from every paired device and cannot be undone.'),
+    el('p', null, 'Export saves this chat, versioned plan, interface alternatives and selection rationale as a JSON file. Deleting it removes it from every paired device and cannot be undone.'),
     el('div', { class: 'ds-actions' },
       el('a', { href: exportHref, download: `planner-chat-${draft.id.slice(0, 8)}.json`, class: 'ds-btn ds-btn-secondary' }, 'Export as JSON'),
       preview ? null : button({ label: 'Delete permanently…', variant: 'danger', on: { click: () => on.preview() } })),

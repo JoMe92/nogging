@@ -80,7 +80,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2, 5 and the planner-transfer requirement with the same title. Add Chat, Plan and Sources panes. Track goals, exclusions, users, options, decisions, risks, source IDs, acceptance scenarios and dependency proposals. Show a proposed section diff and accept or reject individual edits. Support manual edits, comments, comparison and restoration as a new revision.
   Tests: small (revision validity, comment anchors, rebase conflict and missing evidence). Medium (two tabs, phone pane switch, compare and restore). Check: console/test/planner-artifacts.test.js, scripts/planner-revisions.test.sh.
 
-- [ ] TASK-NCW-018 [complex] [~670 loc] Review architecture diagrams and interface alternatives.
+- [x] TASK-NCW-018 [complex] [~670 loc] Review architecture diagrams and interface alternatives.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Offer bounded graph and screen primitives with text equivalents. Render only validated local nodes and layout data with no raw HTML, scripts or external image loads. Record annotated selection, alternatives and rationale in the draft and preserve it on export.
   Tests: small (invalid graphs, safe text, cycles and missing labels). Medium (keyboard choice, narrow layout, reload and export). Check: console/test/planner-diagrams.test.js, console/test/planner-artifacts.test.js.
 

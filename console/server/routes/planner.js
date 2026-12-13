@@ -33,6 +33,7 @@ import { secretsFor } from './actions.js';
 import { OPAQUE_ID, PLANNER_DIR, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
+import { createPlanArtifacts } from '../planner/artifacts.js';
 import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
 import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
 import * as conversation from '../planner/conversation-route.js';
@@ -161,6 +162,7 @@ export default {
       const state = openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root });
       const owners = createOwners(state, { now });
       const drafts = createDrafts(state, { now });
+      const plans = createPlanArtifacts(state, drafts, { now });
       const found = identityOf(owners, ctx.req.headers.cookie);
       if (found.ambiguous) {
         return refuse(409, 'owner_ambiguous', 'this browser sends the keys of two different owners; clear its cookies for this Console and pair it again');
@@ -213,7 +215,7 @@ export default {
       const chats = conversation.conversationsFor(ctx, state, drafts);
       await conversation.sweepWhenDue(ctx, chats, identity.owner);
       if (conversation.conversationRoute(ctx.pathname.slice(PREFIX.length))) {
-        return await conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats });
+        return await conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats, plans });
       }
       const attachments = context.contextFor(ctx, state, chats);
       if (context.contextRoute(ctx.pathname.slice(PREFIX.length))) {
