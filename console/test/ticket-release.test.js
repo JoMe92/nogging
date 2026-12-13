@@ -29,7 +29,9 @@ globalThis.document = {
 };
 
 const { releaseSection } = await import('../web/views/ticket.js');
-const { COMPARISON_LIMIT, planComparison, progressRows, readyUnheld, releaseConfirmation, releaseOffer, releaseProgress } = await import('../web/ticket-release.js');
+const { BACKLOG_TEXT, COMPARISON_LIMIT, missingPrerequisites, planComparison, progressRows, readyUnheld, releaseConfirmation, releaseOffer,
+  releaseProgress, scopeChoices } = await import('../web/ticket-release.js');
+const { BODY_RULES, parseActionBody } = await import('../server/actions.js');
 const { applyChange, fromSnapshot } = await import('../web/live-state.js');
 const { releaseHandler, releaseMessage } = await import('../server/actions/release.js');
 const { grantsDir } = await import('../server/grants.js');
@@ -66,6 +68,7 @@ const ticket = (stage, beads, release = null) => ({
   progress: { beads },
 });
 const RELEASED = { at: '2026-12-11T09:00:00Z', plan_commit: PLAN };
+const SCOPE = { tasks: ['TASK-BF-001'], access: 'default', max_leads: 5 };
 
 test('The controls follow the stage and the remaining ready count', () => {
   const six = [1, 2, 3, 4, 5, 6].map((n) => bead(n));
@@ -187,19 +190,28 @@ test('the ticket.release handler sends the confirmed plan commit in the grant an
     },
   };
   const handler = releaseHandler({ nogg, stateDir });
-  const outcome = await handler({ ticket: 'SPEC-ab12', planCommit: PLAN, actionId: 'a'.repeat(32), sessionHash: 'h'.repeat(16) });
+  const outcome = await handler({ ticket: 'SPEC-ab12', planCommit: PLAN, params: SCOPE, actionId: 'a'.repeat(32), sessionHash: 'h'.repeat(16) });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].verb, 'release');
-  assert.deepEqual(calls[0].args.slice(0, 4), ['SPEC-ab12', '--plan-commit', PLAN, '--grant']);
+  assert.deepEqual(calls[0].args, ['SPEC-ab12', '--plan-commit', PLAN, '--grant', calls[0].args[4]],
+    'the scope never travels on the command line');
   assert.equal(calls[0].doc.action, 'ticket.release');
   assert.equal(calls[0].doc.plan_commit, PLAN);
+  assert.deepEqual(calls[0].doc.params, SCOPE, 'the reviewed scope travels only inside the single-use grant');
   assert.deepEqual(outcome.launched, ['lead-1']);
   assert.equal(outcome.message, 'released the plan; started Lead lead-1 for SPEC-e001');
   assert.deepEqual(readdirSync(grantsDir(stateDir)), []);
   // Without the plan commit the confirmation showed, nothing is called.
-  const refused = await handler({ ticket: 'SPEC-ab12', planCommit: null, actionId: 'b'.repeat(32), sessionHash: 'h'.repeat(16) });
+  const refused = await handler({ ticket: 'SPEC-ab12', planCommit: null, params: SCOPE, actionId: 'b'.repeat(32), sessionHash: 'h'.repeat(16) });
   assert.equal(refused.state, 'refused');
   assert.equal(calls.length, 1);
+  // Without the reviewed scope, or with only part of it, nothing is called either.
+  for (const params of [{}, { tasks: SCOPE.tasks }, { tasks: SCOPE.tasks, access: 'default' }]) {
+    const unscoped = await handler({ ticket: 'SPEC-ab12', planCommit: PLAN, params, actionId: 'b'.repeat(32), sessionHash: 'h'.repeat(16) });
+    assert.equal(unscoped.code, 'scope_required');
+  }
+  assert.equal(calls.length, 1);
+  assert.deepEqual(readdirSync(grantsDir(stateDir)), []);
 });
 
 // TASK-WDT-002 (workspace-delivery-trust Decision 2): the dialog and the ticket detail say why the
@@ -312,11 +324,149 @@ test('a stale confirmation is refused by nogg and the dialog sends the commit it
     },
   };
   const handler = releaseHandler({ nogg, stateDir });
-  const outcome = await handler({ ticket: 'SPEC-ab12', planCommit: dialog.planCommit, actionId: 'c'.repeat(32), sessionHash: 'h'.repeat(16) });
+  const outcome = await handler({ ticket: 'SPEC-ab12', planCommit: dialog.planCommit, params: dialog.fields,
+    actionId: 'c'.repeat(32), sessionHash: 'h'.repeat(16) });
   assert.deepEqual(sent, [PLAN]);
   assert.equal(outcome.state, 'refused');
   assert.equal(outcome.code, 'plan_changed');
   assert.equal(outcome.launched, undefined);
   assert.match(releaseProgress(outcome), /^Nothing was released or started: .*confirm again\.$/);
   assert.deepEqual(readdirSync(grantsDir(stateDir)), []);
+});
+
+// TASK-NCW-022: release only an explicitly reviewed implementation scope.
+const previewed = (beads, { release = null, stage = 'plan-review', tasks = null, groups = null, dependencies = [] } = {}) => {
+  const t = ticket(stage, beads, release);
+  t.plan.release_scope = {
+    version: 1, change: 'board-filters',
+    tasks: tasks ?? beads.filter((b) => b.task_id).map((b) => ({ id: b.task_id, bead: b.bead_id, status: b.status, ready: b.ready, title: b.title })),
+    groups: groups ?? [beads.filter((b) => b.task_id && b.status !== 'closed').map((b) => b.task_id)],
+    dependencies,
+    cost: { status: 'unavailable', reason: 'no reliable metering: the cost of these Leads is not known before they run' },
+  };
+  return t;
+};
+const DEPENDS = [['TASK-BF-002', 'TASK-BF-001'], ['TASK-BF-003', 'TASK-BF-001']];
+const WAVES = [['TASK-BF-001'], ['TASK-BF-002', 'TASK-BF-003']];
+
+test('the scope confirmation shows the plan, tasks, parallel groups, access, cap, likely starts and unknown cost', () => {
+  const beads = [bead(1), bead(2, { ready: false }), bead(3, { ready: false }), bead(4, { status: 'closed', ready: false })];
+  const t = previewed(beads, { groups: WAVES, dependencies: DEPENDS });
+  const board = { settings: { max_leads: 3, lead_access: 'full-access' }, live_leads: 1 };
+  const dialog = releaseConfirmation(t, board, null);
+  const text = dialog.lines.join('\n');
+  assert.deepEqual(dialog.tasks, ['TASK-BF-001', 'TASK-BF-002', 'TASK-BF-003'], 'a closed task is not in the scope');
+  assert.deepEqual(dialog.fields, { tasks: ['TASK-BF-001', 'TASK-BF-002', 'TASK-BF-003'], access: 'full-access', max_leads: 3 });
+  assert.match(text, /Change: board-filters/);
+  assert.match(text, /Plan commit: cccccccccccc\./);
+  assert.match(text, /Scope: three tasks of 3 open: TASK-BF-001, TASK-BF-002, TASK-BF-003\./);
+  assert.match(text, /Parallel groups: 1\) TASK-BF-001; 2\) TASK-BF-002, TASK-BF-003\./);
+  assert.match(text, /Lead cap: 3, running now: 1, room: 2\./);
+  assert.match(text, /Likely starts now: SPEC-e001\./);
+  assert.match(text, /Cost: not known \(no reliable metering/);
+  assert.match(text, /FULL ACCESS/);
+  assert.match(text, /enrolls nothing for automatic starts/);
+  assert.doesNotMatch(text, /Kept in the backlog/);
+});
+
+test('a bounded scope keeps the rest in the backlog and a partial plan names its missing prerequisite', () => {
+  const beads = [bead(1), bead(2, { ready: false }), bead(3, { ready: false })];
+  const t = previewed(beads, { groups: WAVES, dependencies: DEPENDS });
+  const bounded = releaseConfirmation(t, BOARD, null, null, ['TASK-BF-001', 'TASK-BF-003']);
+  assert.deepEqual(bounded.fields.tasks, ['TASK-BF-001', 'TASK-BF-003']);
+  assert.match(bounded.lines.join('\n'), /Kept in the backlog: TASK-BF-002\./);
+  assert.match(bounded.lines.join('\n'), /Parallel groups: 1\) TASK-BF-001; 2\) TASK-BF-003\./);
+  assert.deepEqual(bounded.missing, []);
+  const partial = releaseConfirmation(t, BOARD, null, null, ['TASK-BF-002']);
+  assert.deepEqual(partial.missing, [['TASK-BF-002', 'TASK-BF-001']]);
+  assert.match(partial.lines.join('\n'), /Missing prerequisites: TASK-BF-002 needs TASK-BF-001\. nogg refuses this scope/);
+  assert.equal(partial.starting, 0, 'no ready Bead of the scope, so no likely start');
+  // A closed prerequisite is done: the same partial scope misses nothing.
+  const done = previewed([bead(1, { status: 'closed', ready: false }), bead(2)], { dependencies: DEPENDS.slice(0, 1) });
+  assert.deepEqual(missingPrerequisites(done, ['TASK-BF-002']), []);
+  // Nothing selected: no scope fields, and the dialog says nothing can be released.
+  const none = releaseConfirmation(t, BOARD, null, null, []);
+  assert.deepEqual(none.fields, {});
+  assert.match(none.lines.join('\n'), /no task is selected/);
+});
+
+test('the capacity bounds the likely starts of a scope', () => {
+  const four = [1, 2, 3, 4].map((n) => bead(n));
+  const t = previewed(four);
+  const dialog = releaseConfirmation(t, { settings: { max_leads: 2, lead_access: 'default' }, live_leads: 0 }, null, null,
+    ['TASK-BF-001', 'TASK-BF-002', 'TASK-BF-003']);
+  assert.equal(dialog.starting, 2);
+  assert.equal(dialog.waiting, 1);
+  assert.match(dialog.lines.join('\n'), /Likely starts now: SPEC-e001, SPEC-e002\./);
+  assert.match(dialog.lines.join('\n'), /Ready Beads no Lead holds: 3 \(SPEC-e001, SPEC-e002, SPEC-e003\)\./, 'SPEC-e004 is outside the scope');
+});
+
+test('non-task Beads never enter a scope and an approved scope is preselected only for its plan commit', () => {
+  const followUp = { bead_id: 'SPEC-f001', task_id: null, title: 'Follow-up', status: 'open', ready: true, sessions: [], signal: null };
+  const t = previewed([bead(1), bead(2), followUp]);
+  assert.deepEqual(scopeChoices(t).map((c) => c.id), ['TASK-BF-001', 'TASK-BF-002']);
+  // An older server sends no preview: the choices come from the progress rows with a task.
+  const older = ticket('plan-review', [bead(1), followUp]);
+  assert.deepEqual(scopeChoices(older).map((c) => [c.id, c.selected]), [['TASK-BF-001', true]]);
+  const scope = { version: 1, plan_commit: PLAN, tasks: ['TASK-BF-002'], access: 'default', max_leads: 5, digest: 'e'.repeat(64) };
+  const approved = previewed([bead(1), bead(2)], { stage: 'in-work', release: { ...RELEASED, scope } });
+  assert.deepEqual(scopeChoices(approved).map((c) => [c.id, c.selected]), [['TASK-BF-001', false], ['TASK-BF-002', true]]);
+  const stale = previewed([bead(1), bead(2)], { stage: 'in-work', release: { ...RELEASED, plan_commit: 'd'.repeat(40), scope: { ...scope, plan_commit: 'd'.repeat(40) } } });
+  assert.deepEqual(scopeChoices(stale).map((c) => c.selected), [true, true], 'a scope of an older plan is not carried over');
+  // A task without its one Bead cannot be selected.
+  const missing = previewed([bead(1)], { tasks: [{ id: 'TASK-BF-001', bead: null, status: 'missing', ready: false, title: null }] });
+  assert.deepEqual(scopeChoices(missing).map((c) => c.selectable), [false]);
+});
+
+test('the release section offers the scope and a separate Keep in backlog choice', () => {
+  const t = previewed([bead(1), bead(2, { status: 'closed', ready: false })]);
+  const section = releaseSection(t, { selected: new Set(['TASK-BF-001']) });
+  const boxes = [];
+  walk(section, (n) => { if (n.tag === 'input' && n.attrs['data-scope-task']) boxes.push(n); });
+  assert.deepEqual(boxes.map((n) => n.attrs['data-scope-task']), ['TASK-BF-001', 'TASK-BF-002']);
+  assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Release plan', 'Keep in backlog']);
+  assert.match(BACKLOG_TEXT, /nothing was released and no Lead started/);
+});
+
+test('the action body takes the scope with its bounds', () => {
+  const body = (doc) => Buffer.from(JSON.stringify({ idempotency_key: '0b5c2f1a-1111-4222-8333-944455556666', ticket: 'SPEC-ab12',
+    plan_commit: PLAN, ...doc }));
+  const parsed = parseActionBody(body(SCOPE), 'ticket.release');
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.planCommit, PLAN);
+  assert.deepEqual(parsed.params, SCOPE);
+  for (const bad of [{ tasks: [] }, { tasks: ['TASK-BF-001', 'TASK-BF-001'] }, { tasks: ['rm -rf'] }, { access: 'root' },
+    { max_leads: 6 }, { max_leads: 0 }, { tasks: 'TASK-BF-001' }]) {
+    assert.equal(parseActionBody(body({ ...SCOPE, ...bad }), 'ticket.release').ok, false, JSON.stringify(bad));
+  }
+  assert.deepEqual(Object.keys(BODY_RULES['ticket.release'].fields), ['plan_commit', 'tasks', 'access', 'max_leads']);
+});
+
+test('a changed or ineligible scope, a denied grant and a concurrent release start nothing and say so', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'nogg-release-scope-'));
+  cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }));
+  const answers = [
+    ['scope_incomplete', 'the selected tasks need open tasks outside the scope (TASK-BF-002 needs TASK-BF-001)'],
+    ['scope_changed', 'the release scope changed after it was confirmed (Lead access confirmed default, now full-access)'],
+    ['bad_grant', 'the tasks on the command line is not the grant\'s'],
+  ];
+  for (const [code, message] of answers) {
+    const nogg = { async ticket() { const error = new Error(message); error.code = code; throw error; } };
+    const outcome = await releaseHandler({ nogg, stateDir })({ ticket: 'SPEC-ab12', planCommit: PLAN, params: SCOPE,
+      actionId: 'd'.repeat(32), sessionHash: 'h'.repeat(16) });
+    assert.equal(outcome.state, 'refused', code);
+    assert.equal(outcome.launched, undefined, code);
+    const line = releaseProgress(outcome);
+    if (code === 'bad_grant') assert.match(line, /^Refused: /);
+    else assert.match(line, new RegExp(`^Nothing was released or started: .*${code === 'scope_changed' ? 'now full-access' : 'needs TASK-BF-001'}.*confirm again\\.$`));
+  }
+  // A manual release holds the release lock: nogg answers busy and the result says nothing started.
+  const busy = { async ticket() { return { outcome: 'busy', launched: [], skipped: [] }; } };
+  const outcome = await releaseHandler({ nogg: busy, stateDir })({ ticket: 'SPEC-ab12', planCommit: PLAN, params: SCOPE,
+    actionId: 'e'.repeat(32), sessionHash: 'h'.repeat(16) });
+  assert.equal(outcome.state, 'done');
+  assert.equal(outcome.message, 'another release is starting Leads right now; nothing was started');
+  assert.deepEqual(readdirSync(grantsDir(stateDir)), []);
+  assert.match(releaseMessage({ launched: [], skipped: [{ bead: 'SPEC-e004', reason: 'outside_scope' }, { bead: 'SPEC-e005', reason: 'plan_changed' }] }),
+    /SPEC-e004 \(its task is not in the approved scope\), SPEC-e005 \(the plan changed during this release\)/);
 });

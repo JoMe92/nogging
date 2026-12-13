@@ -162,7 +162,7 @@ export async function rejectThenSendBack({ ticket, note, destination, key = null
     return { reject: { state: 'cancelled' }, sendBack: null };
   }
   const step = (name) => ({ ...deps, onProgress: (action) => progress(name, action) });
-  const reject = await run({ name: 'ticket.reject', ticket, fields: { note }, key, confirm: false }, step('reject'));
+  const reject = await run({ name: 'ticket.reject', ticket, fields: { note, return_path: destinationOf(destination).value }, key, confirm: false }, step('reject'));
   const chosen = destinationOf(destination);
   if (reject.state !== 'done' || !chosen.action) return { reject, sendBack: null };
   const sendBack = await run({ name: chosen.action, ticket, key: sendBackKey(), confirm: false }, step('sendBack'));

@@ -141,6 +141,7 @@ test('the card controls follow kind, column and stage', () => {
   assert.deepEqual(ids(cardControls(column[0], column)), ['down', 'later', 'drop'], 'the next ticket is not made next again');
   assert.deepEqual(ids(cardControls(column[1], column)), ['next', 'up', 'down', 'later', 'drop']);
   assert.deepEqual(ids(cardControls({ ...column[2], stage: 'plan-review' }, column)), ['next', 'up', 'later']);
+  assert.ok(ids(cardControls({ ...column[2], stage: 'review' }, column)).includes('later'), 'a review can be deferred through ticket.move');
   assert.deepEqual(ids(cardControls({ ...column[2], stage: 'planning' }, column)), ['next', 'up']);
   assert.deepEqual(ids(cardControls({ ...column[2], stage: 'in-work' }, column)), ['next', 'up']);
   const deferred = human('SPEC-d1', { status: 'deferred', stage: 'planner-ended' });

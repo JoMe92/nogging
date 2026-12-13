@@ -177,6 +177,15 @@ receipt, never on some later turn and never by sending again), a
 different one is `already_answered`. Receipts are private files under
 `.nogging/state/console/responses/` (0600 in a 0700 directory).
 
+`GET /api/v1/sessions/<name>/intervention` returns the exact Lead launch, task and a bounded
+worktree preview. `POST /api/v1/actions/session.intervene` requires a fresh CSRF token and explicit
+confirmation. It carries either same-task guidance (at most 2048 bytes) or a stop bound to the
+preview's worktree fingerprint. Unknown ownership, task identity, transport or worktree state
+refuses before an effect. A stop preserves the worktree and does not clean up or silently restart
+the Lead; any later start goes through ordinary release and eligibility checks. A guidance receipt
+distinguishes queued, started and unconfirmed delivery. The text is kept out of the audit record and
+the private receipt, and an unconfirmed action is never sent again.
+
 ## loops
 
 `nogg api loops` lists the loop definitions that `nogg loop list` shows, as `data.loops`: `name`, `state`
@@ -613,6 +622,14 @@ linked change, each with
 - `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
   stored;
 - `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name);
+- `criteria` on each Bead: explicit `{id, tested_revision, result, source, at}` references saved
+  with evidence; older records without references remain unlinked. `nogg evidence add` accepts
+  one reference per command using `--criterion-ref`, `--tested-revision` and `--criterion-result`;
+- `approved_revision` and `criteria` on the results section: the full released plan commit and its
+  read-only scenario checklist. Each criterion reports `current`, `failed`, `absent`, `conflicting`
+  or `superseded`, with the linked evidence source, tested SHA, result, timestamp and age. A `null`
+  checklist means the exact source could not be read; an empty list means no structured scenarios
+  were present;
 - `checks`: the view of `nogg bead checks <id> --json` (see [Work context](work-context.md#checks)),
   with the same reason strings, or `null` when it could not be built. `technical` holds `current`
   (where the Bead's work was read, its head and how many paths differ from it) and per stage

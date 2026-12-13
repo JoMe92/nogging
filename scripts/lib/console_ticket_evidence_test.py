@@ -38,10 +38,10 @@ class EvidenceTests(unittest.TestCase):
         path.write_bytes(data)
         return str(path)
 
-    def add(self, bead="SPEC-x1", summary=None, shots=(), klass="session", record=LEAD):
+    def add(self, bead="SPEC-x1", summary=None, shots=(), klass="session", record=LEAD, criteria=None):
         return ev.add_evidence(caller_class=klass, record=record, bead=bead, summary=summary,
                                screenshots=list(shots), root=self.root, now=lambda: NOW,
-                               note=self.notes.append)
+                               note=self.notes.append, criteria=criteria)
 
     def stored(self, bead="SPEC-x1"):
         folder = self.root / bead
@@ -52,6 +52,47 @@ class EvidenceTests(unittest.TestCase):
             self.add(**kwargs)
         self.assertEqual(caught.exception.code, code)
         return caught.exception
+
+    def test_explicit_criterion_evidence_is_revisioned_and_conflicts_are_retained(self):
+        ref = "specs/example/spec.md#scenario-no-match"
+        first = {"id": ref, "tested_revision": "a" * 40, "result": "passed", "source": "summary"}
+        second = {"id": ref, "tested_revision": "b" * 40, "result": "failed", "source": "summary"}
+        summary = self.file("summary.md", b"Checked the empty search state.")
+        self.add(summary=summary, criteria=[first, first])
+        self.add(summary=summary, criteria=[second])
+        fd = ev.open_bead(self.root, "SPEC-x1")
+        try:
+            manifest = ev.read_manifest(fd)
+        finally:
+            os.close(fd)
+        self.assertEqual([(item["tested_revision"], item["result"]) for item in manifest["criteria"]],
+                         [("a" * 40, "passed"), ("b" * 40, "failed")])
+
+    def test_criterion_refs_need_a_safe_identity_revision_result_and_source(self):
+        summary = self.file("summary.md", b"Checked.")
+        invalid = [
+            {"id": "../other", "tested_revision": "a" * 40, "result": "passed", "source": "summary"},
+            {"id": "spec#scenario", "tested_revision": "short", "result": "passed", "source": "summary"},
+            {"id": "spec#scenario", "tested_revision": "a" * 40, "result": "unknown", "source": "summary"},
+        ]
+        for item in invalid:
+            self.assert_refused("bad_evidence", summary=summary, criteria=[item])
+        self.assert_refused("usage", criteria=[{"id": "spec#scenario", "tested_revision": "a" * 40,
+                                                 "result": "passed", "source": "summary"}])
+
+    def test_old_manifest_records_remain_unlinked(self):
+        self.add(summary=self.file("old.md", b"Historical."))
+        path = self.root / "SPEC-x1" / ev.MANIFEST
+        doc = json.loads(path.read_text())
+        doc.pop("criteria", None)
+        path.write_text(json.dumps(doc))
+        fd = ev.open_bead(self.root, "SPEC-x1")
+        try:
+            manifest = ev.read_manifest(fd)
+        finally:
+            os.close(fd)
+        self.assertEqual(manifest["criteria"], [])
+        self.assertIsNotNone(manifest["summary"])
 
     def test_an_svg_is_refused(self):
         svg = self.file("diagram.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>')

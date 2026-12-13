@@ -764,6 +764,48 @@ that is not eligible (`not_eligible`) and a peer in another step (`different_ste
 The queue lives on the roadmap's plan record under its own key `nogg_queue` with its own version: the
 Board's rank stays cosmetic and is never read or written by the queue, and no person is stored.
 
+## Automation
+
+Automation (`#/automation`, under Queue and Roadmap, linked from the Queue) controls which releases
+are eligible for automatic starts. **It is off by default.** Manual release keeps its own authority,
+and the panel itself starts, releases, merges and signs nothing: it records consent, constraints and
+a pause, and the operator's bounded admission run is what may later start enrolled work.
+It reads the `automation` section of `nogg api roadmap` every 60 seconds while it is open.
+
+**What holds automatic starts** lists every check in order, each with its reason and next step, and
+the headline names the first that fails:
+
+| Check | Passes when |
+| --- | --- |
+| Automatic starts | The policy is enabled. |
+| Policy | Time zone, start window, daily token budget, at least one harness, quota ceiling and capacity are all set; each missing one is a configuration error shown beside its field. |
+| Pause | New automatic starts are not paused. A pause names when and why; running Leads continue. |
+| Operator setup | An Orchestration Agent runs and an approved, enabled loop sends it its admission instruction. Otherwise the panel says **Awaiting operator setup**; it never creates or approves a loop. |
+| Start window | The local time in the policy's time zone is inside the window (only the window uses that zone; the budget counts per UTC day). The window follows the zone's clock across daylight saving, may run over midnight (it belongs to the day it opens), and a start skipped by a spring-forward opens just after the gap. |
+| Daily budget | Today's metered tokens are below the budget. The budget counts per **UTC day** (00:00 to 24:00 UTC), not in the window's time zone. Unknown or partial metering fails: it is never read as zero. |
+| Quota | At least one allowed harness has every quota window known and below the ceiling. Unknown or stale quota fails. |
+| Capacity | Fewer live Leads than the capacity (at most the Lead cap). Every live Lead counts, manual ones too, and a Lead whose state cannot be read still holds its slot. |
+
+**Enrolling a release.** Releasing a ticket and enrolling it are separate acts. **Released, not
+enrolled** lists each open ticket with a reviewed release scope; **Enrol** asks first and shows
+exactly what it binds: the ticket, its change, the plan commit and the tasks. The enrolment binds
+that scope's digest and plan commit; when the release scope or the plan on `develop` changes, the
+enrolment **drifts** ("the plan changed since it was enrolled") and nothing starts from it until the
+owner enrols again. An enrolled release also passes the Queue's own checks (adopted, released, no
+unfinished dependency, no conflict, a ready task) before it counts as eligible. **Withdraw** ends
+automatic starts of one release and keeps it released; the withdrawal stays in **History** with the
+audit, which records each act by how it came (`grant` or `operator`), never by who.
+
+The writes are the named action `ticket.automation`, which runs `nogg ticket automation --grant <id>`;
+the operator runs `nogg ticket automation --policy-file <f> | --pause [--reason <r>] | --resume |
+--enrol <ticket> --digest <d> | --withdraw <ticket>` with `--version <v>`. nogg decides again under the
+roadmap write lock, from a fresh read, and refuses a stale version (`automation_changed`, so a second
+owner never overwrites the first), a changed release scope (`scope_changed`), a changed plan
+(`plan_changed`) and a ticket without a reviewed release (`not_released`) without writing. The state
+lives on the roadmap's plan record under its own key `nogg_automation`, signed by nogg with a key it keeps
+outside Beads; an unsigned, edited or replayed older state, like one written by a newer Nogging, is read as
+unreadable and denies every start (see [Security model](security-model.md)). A newer one is never overwritten.
+
 ## Graph
 
 The Graph (`#/graph`, after Roadmap in the navigation) is a 2D map of the whole Beads graph, from
@@ -1163,6 +1205,28 @@ note: pressing "Reject" again with the same note reuses its idempotency key, and
 adds what is missing. A release is refused (`not_in_review`) while the result stands rejected and
 no new work exists: the result goes back to a planner or the Leads first.
 
+The **Reviews** page also shows the scenarios from the ticket's released OpenSpec revision. Each
+scenario has a local reference of `spec path#requirement-slug--scenario-slug`. Evidence counts only
+when a Lead or operator explicitly records that reference, the full commit SHA tested, a passing
+or failing result, and whether the source is a summary or screenshot. For example:
+
+```bash
+nogg evidence add --bead SPEC-x --summary-file review.md \
+  --criterion-ref 'openspec/changes/search/specs/search/spec.md#empty-search--no-matches' \
+  --tested-revision 0123456789abcdef0123456789abcdef01234567 --criterion-result passed
+```
+
+The checklist distinguishes current passing, failed, absent, conflicting and superseded evidence.
+It keeps old evidence unlinked; matching titles, closed Beads, passing CI or a newer plan do not
+fill a gap. The ticket's manual verdict remains visible separately and does not change criterion
+proof. If proof is missing, refresh the ticket and follow the checklist's exact reference; ask the
+Lead to submit a summary or screenshot against the released revision. If the criterion meaning
+changed, return to planning and release a revised scope before collecting evidence for it.
+
+Worked checklist: for three released scenarios, two references with passing evidence on the
+released SHA show *current*, while the third shows *absent* even if the PR's CI is green. A failed
+or contradictory record stays visible for owner review.
+
 Neither verb runs a Git command of its own, commits anything, or reads or writes anything under
 `docs/acceptance/`: a ticket's verdict is
 never a change's product acceptance, which stays the signed report you complete in your own
@@ -1295,6 +1359,36 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
   recorded and the message says so: press again once a Lead ends), `not_planned`,
   `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
 
+### Releasing a reviewed scope
+
+A release from the Console is consent to one exact scope, not to the whole change. Above the release control the section lists the tasks of
+the approved plan, each with its status; a closed task, or one without its one Bead, cannot be
+selected. By default every open task is selected, or the scope approved earlier for the same plan
+commit. **Keep in backlog** is a choice of its own: it writes nothing and starts nothing.
+
+The confirmation names the change and plan commit, the selected tasks and those kept in the
+backlog, the waves of tasks that may run in parallel, any selected task whose open prerequisite is
+not selected, the Lead access profile and cap, the Beads likely to start now, and the cost, which
+is *not known* because nothing meters a Lead before it runs. It says that it enrolls nothing for
+automatic starts. The tasks, the access profile and the cap travel only inside the single-use
+grant, and `nogg ticket release` checks them again under the release lock:
+
+- `scope_required`: a Console grant without the whole scope releases nothing;
+- `scope_changed`: the access profile, the cap or the plan's task set changed after the dialog
+  was read; the message and the `diff` field name what was confirmed and what is now;
+- `scope_incomplete`: a selected task needs an open task outside the scope (`missing`).
+
+The record in `nogg_release` keeps the scope with a version and a SHA-256 digest, and the ticket
+read shows it as `plan.release.scope` only when the digest matches. Leads start only for Beads of
+its tasks; others wait as *its task is not in the approved scope*. A later call (the Console's next
+press or a manual `nogg ticket release`) checks the recorded scope again and refuses with
+`scope_changed` when the plan commit, access or cap moved on. The plan commit is also read again
+before each Lead starts, so a plan that changes during a release starts no further Lead (*the plan
+changed during this release*). The operator can bound a manual release with `--tasks <task ids>` (comma-separated, for example `--tasks TASK-ID`);
+without `--tasks` and without a recorded scope a manual release covers the whole plan, as before.
+`nogg api ticket <id>` carries the preview as `plan.release_scope`: its `tasks`, parallel
+`groups`, `dependencies` and `cost`.
+
 Only a Bead of a task in the change's `tasks.md` gets a Lead; a Bead that merely carries the
 change's label waits as *not a task of the plan* (see [Security
 model](security-model.md#launching-leads-from-the-console)). A ready Bead whose earlier Lead has
@@ -1364,6 +1458,9 @@ per Bead of the change:
   ticket text and shown as text with its line breaks.
 - **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
   images.
+- **Approved acceptance criteria** (on Reviews): each scenario parsed from the released revision,
+  its explicit source, tested commit, result, age and gap reason. Legacy evidence stays on its Bead
+  without an inferred link.
 - **Checks**: what `nogg bead checks <bead>` says, with the same reasons (see
   [Work context](work-context.md#checks)). Each `nogg test` stage reads *proven* (a recorded run
   passed on the Bead's current worktree state, or on one that differs only in docs or Markdown),
@@ -1383,6 +1480,11 @@ by their file name, so an SVG or a renamed text file is refused. A call with any
 stores nothing. The items are kept under `.nogging/state/evidence/<bead>/` of the canonical
 checkout, named by their SHA-256, with a `manifest.json`; directories are `0700` and files `0600`.
 A new summary replaces the old one.
+
+To link that evidence to one checklist item, add `--criterion-ref <id> --tested-revision <full-sha>
+--criterion-result passed|failed`. One reference is recorded per command. The source must be a
+summary or screenshot in that same command. References and outcomes are bounded and retained with
+their timestamp; existing manifests without references still load as unlinked history.
 
 A screenshot reaches only a logged-in browser: `GET /api/v1/evidence/<bead>/<sha256>` sits behind
 the session check (no session cookie: 401, no image bytes), checks the Bead id and the hash against

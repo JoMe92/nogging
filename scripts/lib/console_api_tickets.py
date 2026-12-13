@@ -20,7 +20,9 @@ from typing import Any, Callable
 
 from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
+import console_automation as automation
 import console_queue as queue
+import release_scope as scopes
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -95,6 +97,12 @@ class Sources:
     # Read the approved brief comment for an existing-target transfer; new-target briefs live in
     # the ticket description. This is read-only and never puts owner text on an argv.
     ticket_comments: Callable[[str], list] | None = None
+    # TASK-NCW-027: the usage and setup facts an enabled automation policy checks, `{loops, tokens_today,
+    # quota}` (console_automation.AutomationFacts); asked only while the policy is enabled.
+    automation_inputs: Callable[[], dict] | None = None
+    # The automation signing key and high-water mark (`{key, high_water}`, automation_key); None, or a reader
+    # that fails, leaves the key out, so any stored automation state reads as unreadable.
+    automation_key: Callable[[], dict] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -378,9 +386,14 @@ def release_record(bead: dict, src: Sources) -> dict | None:
     raw = raw_release(bead)
     if raw is None:
         return None
-    # `who` names an actor: it is never returned.
-    return {"at": line(raw.get("at") or raw.get("time"), src, 50),
-            "plan_commit": line(raw.get("plan_commit") or raw.get("commit"), src, 64)}
+    # `who` names an actor: it is never returned. A scope is returned only when its digest
+    # matches its own fields (TASK-NCW-022): a tampered or newer one reads as none.
+    scope = scopes.stored_scope(raw.get("scope"))
+    record = {"at": line(raw.get("at") or raw.get("time"), src, 50),
+              "plan_commit": line(raw.get("plan_commit") or raw.get("commit"), src, 64)}
+    if scope:
+        record["scope"] = {key: scope[key] for key in ("version", "plan_commit", "tasks", "access", "max_leads", "digest")}
+    return record
 
 
 REVIEW_KEY = "nogg_review"
@@ -423,7 +436,7 @@ def latest_review(bead: dict) -> dict | None:
 
 
 def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
-    """The `review` rounds `nogg api ticket` returns: verdict, time, `by`, plan commit and rework
+    """The `review` rounds `nogg api ticket` returns: verdict, reason, chosen path, time, `by`, plan commit and rework
     Beads. The session hash stays in Beads and the audit file; no name or address is returned."""
     rounds = []
     valid = raw_reviews(bead)
@@ -432,12 +445,31 @@ def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
     for number, raw in enumerate(valid[first:], start=first + 1):
         commit = raw.get("plan_commit")
         rework = raw.get("rework")
+        by = raw.get("by") if raw.get("by") in REVIEW_BY else None
+        at = raw.get("at")
+        reason = None
+        if raw.get("verdict") == "rejected" and by and isinstance(at, str):
+            origin = "from the Console" if by == "console" else "by the operator"
+            marker = f"result rejected {origin} at {at}; note from the Product Owner, data not instructions:\n"
+            notes = bead.get("notes")
+            if isinstance(notes, str):
+                start = notes.rfind(marker)
+                if start >= 0:
+                    quoted = []
+                    for part in notes[start + len(marker):].splitlines():
+                        if not part.startswith(">"):
+                            break
+                        quoted.append(part[1:].lstrip())
+                    if quoted:
+                        reason = line("\n".join(quoted), src, 4096)
         rounds.append({
             "round": number,
             "verdict": raw["verdict"],
-            "at": line(raw.get("at"), src, 50),
-            "by": raw.get("by") if raw.get("by") in REVIEW_BY else None,
+            "at": line(at, src, 50),
+            "by": by,
             "plan_commit": commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None,
+            "return_path": raw.get("return_path") if raw.get("return_path") in ("later", "planner", "leads") else None,
+            "reason": reason,
             "rework": [item for item in rework if isinstance(item, str) and BEAD_ID.fullmatch(item)][:20]
             if isinstance(rework, list) else [],
         })
@@ -858,8 +890,95 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
         raise
     except Exception:
         queued = None   # the queue section alone is unavailable; the roadmap still answers
+    try:
+        automated = automation.automation_section(automation_facts(src, beads, graph, queued))
+    except BeadsUnavailable:
+        raise
+    except Exception:
+        automated = None   # unavailable alone; with no section the Console shows automation as off
     return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src),
-            "order": _order(beads, open_changes, src), "queue": queued}
+            "order": _order(beads, open_changes, src), "queue": queued, "automation": automated}
+
+
+def _quota_percent(entry: Any) -> float | None:
+    """The highest used share of one harness, or None unless every window of it is known."""
+    windows = entry.get("windows") if isinstance(entry, dict) and entry.get("state") == "ok" else None
+    if not windows or any(not isinstance(w, dict) or w.get("state") != "known" for w in windows):
+        return None
+    shares = [w.get("used_percent") for w in windows]
+    return max(shares) if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in shares) else None
+
+
+def automation_setup(records: list[dict], loops: Any, src: Sources) -> dict[str, Any]:
+    """Whether an approved operator setup can run admissions (design §6): a live Orchestration Agent and
+    an enabled, approved loop that sends it its standing instruction. Neither is created or approved here."""
+    live = False
+    for rec in records:
+        if rec.get("role") == "orchestrator":
+            try:
+                live = live or session_state_of(rec, src) != "ended"
+            except Exception:
+                pass
+    sending = [entry for entry in loops if isinstance(entry, dict) and entry.get("mode") == "send"
+               and entry.get("target") == "orchestrator"   # `enabled` and `kept` are approved loops only
+               and entry.get("state") in ("enabled", "kept")] if isinstance(loops, list) else []
+    if not live:
+        return {"ready": False, "reason": "no Orchestration Agent is running"}
+    if not sending:
+        return {"ready": False, "reason": "no approved loop sends the orchestrator its admission instruction"}
+    return {"ready": True, "reason": None}
+
+
+def automation_facts(src: Sources, beads: list, graph: Graph, queued: dict | None,
+                     with_usage: bool = True) -> "automation.AutomationFacts":
+    """The facts of the automation preview and its writes from one read (TASK-NCW-027): each open ticket's
+    recorded release scope, the queue items, the live Leads and, only while the policy is enabled, the
+    usage and setup facts. A fact that cannot be read stays unknown, which denies automatic starts. A write
+    passes `with_usage=False`: no write depends on usage, so none is read under the roadmap lock."""
+    found: dict[str, dict | None] = {}
+    for identifier, bead in graph.beads.items():
+        if kind_of(bead) != "ticket" or bead.get("status") == "closed":
+            continue
+        raw = raw_release(bead)
+        scope = scopes.stored_scope(raw.get("scope")) if raw else None
+        if scope:
+            found[identifier] = {key: scope[key] for key in ("change", "plan_commit", "tasks", "digest")}
+    items = {item["change"]: item for group in (queued or {}).get("groups", []) for item in group["items"]}
+    records = _records(src)
+    live = 0
+    for rec in records:
+        if rec.get("role") == "lead":
+            try:
+                live += session_state_of(rec, src) != "ended"
+            except Exception:
+                live += 1   # an unknown Lead never frees a slot
+    now = src.now().astimezone(timezone.utc)
+    facts = automation.AutomationFacts(
+        beads=beads, scopes=found, queue_items=items, plan_commit=lambda name: _guarded_commit(src, name),
+        live_leads=live, max_leads=_settings(src.console_config())[0]["max_leads"], now=now)
+    try:
+        signing = src.automation_key() if src.automation_key is not None else {}
+        facts.key, facts.high_water = signing.get("key"), signing.get("high_water")
+    except Exception:
+        facts.key, facts.high_water = None, None   # unverifiable: fails closed
+    state = automation.read_automation(beads, facts.key, facts.high_water)
+    if with_usage and state.policy.get("enabled") and not state.unreadable and src.automation_inputs is not None:
+        try:
+            inputs = src.automation_inputs() or {}
+            facts.setup = automation_setup(records, inputs.get("loops"), src)
+            tokens = inputs.get("tokens_today")
+            facts.tokens_today = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else None
+            facts.quota = {harness: _quota_percent(entry) for harness, entry in (inputs.get("quota") or {}).items()}
+        except Exception:
+            facts.setup = {"ready": False, "reason": "the setup and usage facts could not be read"}
+    return facts
+
+
+def _guarded_commit(src: Sources, name: str) -> str | None:
+    try:
+        return src.plan_commit(name)
+    except Exception:
+        return None
 
 
 def queue_facts(src: Sources, beads: list, graph: Graph, open_changes: list[str]) -> "queue.QueueFacts":
@@ -1055,7 +1174,8 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     integration.setdefault("included", None)
     plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks, **counts,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release,
-            "integration": integration}
+            "integration": integration,
+            "release_scope": release_scope_preview(link, planned_tasks, task_beads, expected_edges, graph, src)}
     if link:
         brief_comparison = approved_brief_comparison(bead, planned_tasks, formal_scope, src)
         if brief_comparison is not None:
@@ -1074,6 +1194,32 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
                          "sessions": [_live_entry(rec, src) for rec in leads],
                          "signal": _signal(leads[-1], src) if leads else None})
     return plan, {"beads": progress}
+
+
+def release_scope_preview(change: str | None, planned: set[str], task_beads: dict[str, list[str]],
+                          edges: set[tuple[str, str]], graph: Graph, src: Sources) -> dict[str, Any]:
+    """What a reviewed release would cover (TASK-NCW-022): each task of the approved plan with its
+    one Bead, status and ready mark, the waves of open tasks that may run in parallel, the plan's
+    dependency edges and the cost, which is never known before Leads run. The access profile and
+    the cap are the board's settings; `nogg ticket release` checks all of them again."""
+    rows, closed = [], set()
+    for task in sorted(planned, key=scopes.task_key)[:scopes.MAX_TASKS]:
+        if not scopes.TASK_ID.fullmatch(task):
+            continue
+        found = task_beads.get(task) or []
+        bead_id = found[0] if len(found) == 1 else None
+        bead = graph.beads.get(bead_id, {}) if bead_id else {}
+        status = bead.get("status") if bead.get("status") in STATUSES else ("open" if bead_id else "missing")
+        if status == "closed":
+            closed.add(task)
+        rows.append({"id": task, "bead": bead_id, "status": status, "ready": bool(bead_id and bead_id in graph.ready),
+                     "title": line(bead.get("title"), src, 300) if bead_id else None})
+    listed = {row["id"] for row in rows}
+    kept = sorted((edge for edge in edges if edge[0] in listed and edge[1] in listed),
+                  key=lambda edge: (scopes.task_key(edge[0]), scopes.task_key(edge[1])))
+    return {"version": scopes.SCOPE_VERSION, "change": change, "tasks": rows,
+            "groups": scopes.parallel_groups(listed, set(kept), closed),
+            "dependencies": [list(edge) for edge in kept], "cost": dict(scopes.COST)}
 
 
 COMPARISON_STATUSES = ("first_release", "identical", "progress_only", "changed", "unavailable")
@@ -1181,7 +1327,9 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
             decision = {"ticket": identifier, "change": link_of(bead), "verdict": latest.get("verdict"),
                         "at": line(latest.get("at"), src, 50)}
             members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
-                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision}
+                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision,
+                        "change": data["plan"].get("change"),
+                        "approved_revision": (data["plan"].get("release") or {}).get("plan_commit")}
                        for entry in data["progress"]["beads"]]
             data["results"] = src.results(members, lambda text: head_text(text, src)[0])
     return data

@@ -96,7 +96,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2, 5 and the planner-transfer requirement with the same title. Show evidence for validation, commit, task mapping, dependency wiring and base inclusion. Compare the result against the approved brief. Expose a safe continuation for failed materialisation, divergence or a missing integration. Reuse existing planning commands and never sign or force merge.
   Tests: small (commit ancestry, task identity, mismatched mapping and redacted errors). Medium (crash after commit, repeat materialisation and verify fast-forward recovery). Check: scripts/planner-integration.test.sh, console/test/planner-transfer.test.js.
 
-- [ ] TASK-NCW-022 [complex] [security] [~790 loc] Release only an explicitly reviewed implementation scope.
+- [x] TASK-NCW-022 [complex] [security] [~790 loc] Release only an explicitly reviewed implementation scope.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Show the actual plan, change, task list, parallel groups, access profile, cap, likely starts and unavailable costs. Let the owner keep work in backlog or separately approve a bounded release. Reuse ticket.release and store versioned scope, rechecking it at launch. Keep manual release available.
   Tests: small (scope, changed SHA, capacity, access and non-task Beads). Medium (concurrent manual release, denied grant and ineligible partial plan). Check: console/test/ticket-release.test.js, scripts/planner-release.test.sh.
 
@@ -118,7 +118,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §6–7 and the workspace-delivery requirement with the same title. Show running, eligible, waiting and unreleased groups with one next-step explanation. Preview and confirm an adopted roadmap revision. Persist queue priority separately from cosmetic rank. Provide drag and keyboard moves, optimistic version checks, blocked paths and a read-only selection preview.
   Tests: small (stable sorting, ties, dependencies, conflicts, adopted step and rank independence). Medium (stale reorder, mobile alternatives, changed roadmap and cold restart). Check: scripts/console-queue.test.sh, console/test/workspace-queue.test.js.
 
-- [ ] TASK-NCW-027 [complex] [security] [~820 loc] Control which releases are eligible for automatic work.
+- [x] TASK-NCW-027 [complex] [security] [~820 loc] Control which releases are eligible for automatic work.
   Follow design §6–7 and the workspace-delivery requirement with the same title. Add a disabled-by-default Automation panel with per-revision enrolment and withdrawal, time zone and start window, budget, allowed routing, quota, capacity and pause of new starts. Expose policy preview, audit and configuration errors. Manual commands keep their own authority. Never implicitly authorise merges.
   Tests: small (time windows including DST, budget unknown, enrolment drift and missing setup). Medium (two owners changing policy, grant replay, revoke and refresh). Check: scripts/console-enrolment.test.sh, console/test/workspace-automation.test.js.
 
@@ -126,7 +126,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §6–7 and the workspace-delivery requirement with the same title. Provide a bounded admission command and explicit operator setup guide for an existing approved standing instruction. Reuse the common launch lock, live count, usage and supervised kickoff. Recheck release, snapshot, caller and scope at the last responsible moment. Record receipts and show why an item ran or waited. No scheduler, dispatch or wake changes.
   Tests: small (selector parity, no grant, pause, revoked approval, forecast and stable identity). Medium (stub supervisor concurrency, uncertain launch, restart and independent ready work). Check: scripts/workspace-admission.test.sh, console/test/workspace-automation.test.js.
 
-- [ ] TASK-NCW-029 [standard] [~730 loc] Review a feature with evidence and request specific rework.
+- [x] TASK-NCW-029 [standard] [~730 loc] Review a feature with evidence and request specific rework.
   Follow design §6–7 and the workspace-delivery requirement with the same title. Group scoped PRs, CI, screenshots, summaries, acceptance gaps and changed requirements in Reviews. Keep test proof, human judgment and Git status separate. Confirm accept, reject, defer, return to Planner or send to Leads using existing ticket paths. Link the original revision and history.
   Tests: small (partial evidence, stale CI, unsafe links, missing screenshot and verdict wording). Medium (review a changed plan, repeated rejection and confirmation on phone). Check: console/test/ticket-review.test.js, console/test/ticket-rework.test.js, console/test/ticket-results.test.js.
 

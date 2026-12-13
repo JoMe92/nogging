@@ -42,6 +42,8 @@ globalThis.document = {
   createTextNode: (text) => new FakeNode('#text', text),
 };
 const { reviewSection, ticketNodes } = await import('../web/views/ticket.js');
+const { reviewsNodes } = await import('../web/views/reviews.js');
+const { reviewEvidence } = await import('../web/workspace-review.js');
 
 const NOW = Date.parse('2026-12-11T09:30:00Z');
 const KEY = '11111111-2222-4333-8444-555555555555';
@@ -91,6 +93,7 @@ test('accept takes only its ticket, reject needs a note within its limit', () =>
     'an accept carries no note');
   assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'Wrong colour' }), 'ticket.reject').params,
     { note: 'Wrong colour' });
+  assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'x', return_path: 'shell' }), 'ticket.reject').ok, false);
   for (const note of [undefined, '', '  \n', 'x'.repeat(NOTE_MAX_BYTES + 1), 'é'.repeat(2049), 'bidi\u202e', 'cr\r', 'bell\x07', 'sep\u2028', 7]) {
     assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note }), 'ticket.reject').ok, false, String(note));
   }
@@ -108,7 +111,7 @@ test('the reject note travels in the grant, never on the command line', async ()
   const [{ verb, args, grant }] = nogg.calls;
   assert.deepEqual([verb, args.slice(0, -1)], ['reject', ['SPEC-ab12', '--grant']]);
   assert.deepEqual([grant.action, grant.ticket, grant.params, grant.session_hash],
-    ['ticket.reject', 'SPEC-ab12', { note }, '0123456789abcdef']);
+    ['ticket.reject', 'SPEC-ab12', { note, return_path: 'later' }, '0123456789abcdef']);
   assert.deepEqual([outcome.state, outcome.message],
     ['done', 'rejected the result of SPEC-ab12 (round 2); the note is on the ticket and it stays open']);
   assert.deepEqual(readdirSync(grantsDir(stateDir)), [], 'the grant is removed after the call');
@@ -119,7 +122,7 @@ test('a reject grant carries the action key with its note', async () => {
   const nogg = fakeNogg(stateDir, { outcome: 'rejected', ticket: 'SPEC-ab12', round: 1 });
   await reviewHandler('reject', { nogg, stateDir, now: () => NOW })(
     { ticket: 'SPEC-ab12', params: { note: 'x' }, key: KEY, actionId: 'a1', sessionHash: 'h' });
-  assert.deepEqual(nogg.calls[0].grant.params, { note: 'x', key: KEY });
+  assert.deepEqual(nogg.calls[0].grant.params, { note: 'x', key: KEY, return_path: 'later' });
 });
 
 test('an accept grant holds no params', async () => {
@@ -228,6 +231,29 @@ test('the review section offers Accept with its unsigned line and Reject behind 
   assert.deepEqual(pressed, [['reject', 'The filter forgets its value'], 'accept']);
 });
 
+test('Reviews displays criterion proof and keeps the manual verdict independent', () => {
+  const source = { id: 'SPEC-ab12', title: 'Search result review', kind: 'ticket', stage: 'review', status: 'open',
+    plan: { change: 'search', plan_commit: 'b'.repeat(40), release: { plan_commit: 'a'.repeat(40) } },
+    results: { approved_revision: 'a'.repeat(40), criteria: [
+      { id: 'specs/search/spec.md#empty-search--no-matches', requirement: 'Empty search', title: 'No matches',
+        status: 'current', reason: 'Passing evidence names this approved revision.',
+        evidence: [{ id: 'specs/search/spec.md#empty-search--no-matches', tested_revision: 'a'.repeat(40),
+          result: 'passed', source: 'summary', at: '2026-12-10T12:00:00Z', bead_id: 'SPEC-a1', age_seconds: 3600 }] },
+      { id: 'specs/search/spec.md#empty-search--typed', requirement: 'Empty search', title: 'Typed query',
+        status: 'absent', reason: 'No evidence explicitly references this criterion.', evidence: [] },
+    ], beads: [] }, review: { rounds: [{ round: 1, verdict: 'accepted', return_path: 'unknown' }] } };
+  const evidence = reviewEvidence(source);
+  const nodes = reviewsNodes({ loading: false, failure: null, tickets: [{ ticket: source, evidence }], omitted: 0 });
+  const criteria = nodes.flatMap((root) => find(root, (node) => node.tag === 'li' && node.attrs['data-criterion']));
+  assert.deepEqual(criteria.map((node) => node.attrs['data-criterion']), ['current', 'absent']);
+  const content = nodes.map(textOf).join(' ');
+  assert.ok(content.includes('Typed query'));
+  assert.ok(content.includes('No evidence explicitly references this criterion.'));
+  assert.ok(content.includes('tested aaaaaaaaaaaa'));
+  assert.ok(content.includes('1 h ago'));
+  assert.ok(content.includes('accepted'), 'the independent owner verdict stays visible even with an absent criterion');
+});
+
 test('at stage rejected Accept and the send-backs are offered, and no stage before review offers a control', () => {
   // TASK-BRD-004: at `rejected` the ticket keeps "Back to planner" and "Back to Leads" beside Accept.
   const rejected = reviewSection(ticket('rejected'));
@@ -319,7 +345,7 @@ test('A repeated reject key calls nogg once, with the note only in the grant', a
   assert.ok(!calls[0].includes('forgets'));
   const grant = JSON.parse(grants()[0]);
   assert.deepEqual([grant.action, grant.ticket, grant.params], ['ticket.reject', 'SPEC-ab12',
-    { note: 'The filter forgets its value', key: KEY }]);
+    { note: 'The filter forgets its value', key: KEY, return_path: 'later' }]);
 });
 
 test('A verdict at the wrong stage is refused through the grant path', async () => {

@@ -304,7 +304,7 @@ Roadmap's order of work.
 
 ```bash
 ./scripts/nogg ticket plan <id> [--grant <g>]
-./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
+./scripts/nogg ticket release <id> [--plan-commit <sha>] [--tasks <ids> [--access <a>] [--max-leads <n>]] [--grant <g>]
 ./scripts/nogg ticket link <id> --change <name>
 ./scripts/nogg ticket create [--title <t>] [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>] [--grant <g>]
 ./scripts/nogg ticket move <id> --to open|deferred|closed [--reason-file <f>] [--grant <g>]
@@ -314,7 +314,10 @@ Roadmap's order of work.
 ./scripts/nogg ticket rework <id> [--grant <g>]
 ./scripts/nogg ticket settings --tier <t> --agent <a> [--model <m>] [--effort <e>] [--start-lead] [--key <k>] [--grant <g>]
 ./scripts/nogg ticket roadmap --change <name> --join <n> | --before <n> | --after <n> --version <v> [--grant <g>]
+./scripts/nogg ticket automation --policy-file <f> | --pause [--reason <r>] | --resume | --enrol <id> --digest <d> | --withdraw <id> --version <v> [--grant <g>]
 ```
+
+`ticket automation` sets the automatic-start policy, pauses or resumes new automatic starts, or enrols or withdraws one released ticket at its reviewed scope (see [Console](console.md#automation)); it releases, launches, merges and signs nothing.
 
 The gate runs before anything is read. `plan`, `release`, `create`, `move`, `order`, `accept`, `reject`, `rework`, `settings` and `roadmap` run for the operator at a login
 terminal, or for the Console service with a single-use grant it wrote for one confirmed

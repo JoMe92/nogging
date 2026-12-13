@@ -8,7 +8,7 @@
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
 // - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
 //   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`,
-//   `ticket.settings`, `ticket.roadmap`, `ticket.queue` and `ticket.answer`; the act's own fields (`params`) travel to nogg only
+//   `ticket.settings`, `ticket.roadmap`, `ticket.queue`, `ticket.answer` and `ticket.automation`; the act's own fields (`params`) travel to nogg only
 //   inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
@@ -26,12 +26,17 @@ import { join } from 'node:path';
 import { AUDIT_FILE } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
 import { removeGrant, writeGrant } from './grants.js';
+import { automationFields } from './automation-rules.js';
 
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
 export const ACTION_ID = /^[0-9a-f]{32}$/;
 export const IDEMPOTENCY_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export const PLAN_COMMIT = /^[0-9a-f]{7,64}$/;
+/** A task id of tasks.md, and the bounds of a reviewed release scope (scripts/lib/release_scope.py). */
+export const TASK_ID = /^TASK-[A-Z0-9]+-\d+$/;
+export const RELEASE_ACCESS = Object.freeze(['default', 'full-access']);
+export const RELEASE_LIMITS = Object.freeze({ tasks: 200, maxLeads: 5 });
 export const ACTION_LIMITS = Object.freeze({ perTicket: 1, total: 2, keep: 100, idempotencyMs: 10 * 60_000 });
 export const STATES = Object.freeze(['running', 'done', 'refused', 'failed']);
 /** The per-ticket key of an action that makes a new ticket: at most one create runs at a time. */
@@ -95,7 +100,18 @@ const NOTE_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
  */
 export const BODY_RULES = Object.freeze({
   'ticket.plan': { ticket: true, fields: {} },
-  'ticket.release': { ticket: true, fields: { plan_commit: (v) => typeof v === 'string' && PLAN_COMMIT.test(v) } },
+  // A release names the reviewed scope its confirmation showed (console-product-workspace
+  // TASK-NCW-022): the selected tasks, the Lead access profile and the cap; nogg checks them again.
+  'ticket.release': {
+    ticket: true,
+    fields: {
+      plan_commit: (v) => typeof v === 'string' && PLAN_COMMIT.test(v),
+      tasks: (v) => Array.isArray(v) && v.length >= 1 && v.length <= RELEASE_LIMITS.tasks
+        && v.every((task) => typeof task === 'string' && TASK_ID.test(task)) && new Set(v).size === v.length,
+      access: (v) => RELEASE_ACCESS.includes(v),
+      max_leads: (v) => Number.isInteger(v) && v >= 1 && v <= RELEASE_LIMITS.maxLeads,
+    },
+  },
   'ticket.create': {
     ticket: false,
     required: ['title'],
@@ -173,6 +189,10 @@ export const BODY_RULES = Object.freeze({
       other: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
     },
   },
+  // An automation write (TASK-NCW-027) sets the whole policy, pauses or resumes new automatic starts, or
+  // enrols or withdraws one released ticket by the scope digest the owner saw; each names the automation
+  // version it was read at. It shares the roadmap's slot: both write the one plan record.
+  'ticket.automation': { ticket: false, slot: ROADMAP_SLOT, required: ['op', 'version'], fields: automationFields },
   // An answer to one current worker question names the whole target the owner confirmed: the session,
   // its launch, its Bead and the question. nogg checks every one again at send and refuses a stale one.
   'ticket.answer': {
@@ -191,12 +211,29 @@ export const BODY_RULES = Object.freeze({
         && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
     },
   },
+  // Same-task guidance and explicit stop share one action slot. The launch, Bead and task are
+  // named in the owner's confirmation; stop also binds the exact worktree snapshot.
+  'session.intervene': {
+    ticket: false,
+    required: ['action', 'session', 'instance', 'bead', 'task', 'confirmed'],
+    fields: {
+      action: (v) => ['steer', 'stop'].includes(v),
+      session: (v) => typeof v === 'string' && SESSION_NAME.test(v),
+      instance: (v) => typeof v === 'string' && INSTANCE_ID.test(v),
+      bead: (v) => typeof v === 'string' && TICKET_ID.test(v),
+      task: (v) => typeof v === 'string' && /^TASK-[A-Z0-9-]{1,40}$/.test(v),
+      confirmed: (v) => v === true,
+      text: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= 2048,
+      worktree: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v),
+    },
+  },
   'ticket.reject': {
     ticket: true,
     required: ['note'],
     fields: {
       note: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.noteBytes
         && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
+      return_path: (v) => ['later', 'planner', 'leads'].includes(v),
     },
   },
 });
@@ -239,8 +276,14 @@ export function parseActionBody(body, name) {
     if (!check(value)) return bad(`${key} breaks the limit of ${name}`);
     params[key] = value;
   }
+  if (name === 'session.intervene'
+      && ((params.action === 'steer' && (typeof params.text !== 'string' || params.worktree !== undefined))
+        || (params.action === 'stop' && (typeof params.worktree !== 'string' || params.text !== undefined)))) {
+    return bad('session.intervene needs only the fields for its confirmed action');
+  }
   const { plan_commit: planCommit = null, ...rest } = params;
-  return { ok: true, ticket: rule.ticket ? doc.ticket : (rule.slot ?? NEW_TICKET), key: doc.idempotency_key, planCommit, params: rest };
+  const ticket = rule.ticket ? doc.ticket : name === 'session.intervene' ? params.bead : (rule.slot ?? NEW_TICKET);
+  return { ok: true, ticket, key: doc.idempotency_key, planCommit, params: rest };
 }
 
 function bad(message) {

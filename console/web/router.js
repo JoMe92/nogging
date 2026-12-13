@@ -7,6 +7,7 @@
 //   #/inbox         inbox           #/inbox/<kind>/<ref>  inbox {kind, ref} (one report, a phone deep link)
 //   #/board         board           #/roadmap       roadmap
 //   #/queue         queue (the landing page of Queue and Roadmap)
+//   #/automation    automation (which releases may start automatically; under Queue and Roadmap)
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
 //   #/planner[?archived=1]  planner {archived}   #/planner/<id>  planner {id} (a private draft)
@@ -26,6 +27,7 @@ export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'home' },
   { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'planner' },
   { id: 'inbox', view: 'inbox', label: 'Inbox', href: '#/inbox', group: 'home' },
+  { id: 'reviews', view: 'reviews', label: 'Reviews', href: '#/reviews', group: 'home' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
@@ -46,7 +48,7 @@ export const BOTTOM_BAR = Object.freeze([
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  inbox: 'inbox', board: 'features', ticket: 'features', queue: 'queue', roadmap: 'queue', graph: 'queue',
+  inbox: 'inbox', reviews: 'reviews', board: 'features', ticket: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
   agents: 'agents', session: 'agents', settings: 'settings', planner: 'planner',
 });
 
@@ -127,6 +129,7 @@ export function parseRoute(hash) {
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/inbox') return { view: 'inbox', params: {} };
+  if (path === '/reviews') return { view: 'reviews', params: {} };
   const report = /^\/inbox\/([a-z-]{1,40})\/([^/]+)$/.exec(path);
   if (report) {
     const ref = decoded(report[2]);
@@ -138,6 +141,7 @@ export function parseRoute(hash) {
   if (draft) return { view: 'planner', params: { id: draft[1], archived: '0' } };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
   if (path === '/queue') return { view: 'queue', params: {} };
+  if (path === '/automation') return { view: 'automation', params: {} };
   if (path === '/design') return { view: 'design', params: {} };
   if (path === '/graph') return { view: 'graph', params: {} };
   const ticket = /^\/ticket\/(.+)$/.exec(path);

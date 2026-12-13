@@ -7,7 +7,7 @@ import { runAction } from './actions.js';
 import { plainText } from './ticket-format.js';
 
 /** The stages at which "Later" and "Drop" show, as the allow-list of Decision 1 has them. */
-export const LATER_STAGES = Object.freeze(['none', 'planner-ended', 'plan-review']);
+export const LATER_STAGES = Object.freeze(['none', 'planner-ended', 'plan-review', 'review']);
 export const DROP_STAGES = Object.freeze(['none', 'planner-ended']);
 export const REASON_MAX_BYTES = 1024;
 

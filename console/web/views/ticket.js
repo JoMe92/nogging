@@ -26,7 +26,8 @@ import { taskNote } from './roadmap.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
-import { COMPARISON_LIMIT, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress } from '../ticket-release.js';
+import { BACKLOG_TEXT, COMPARISON_LIMIT, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
+  from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
@@ -261,10 +262,29 @@ function progressItem(row, rework = false) {
 }
 
 /**
- * The release section of a human ticket with a linked change: the release control when it is
- * offered (`onRelease` is what pressing it does) and the progress panel, joined with `liveState`.
+ * The reviewed scope (console-product-workspace TASK-NCW-022): one checkbox per task of the plan,
+ * a closed one or one without its Bead disabled. `selected` is the view's current choice (null:
+ * the default), `onSelect(id, checked)` follows a change, so a live redraw keeps the choice.
  */
-export function releaseSection(ticket, { onRelease = null, liveState = null } = {}) {
+function scopeFieldset(ticket, liveState, selected, onSelect) {
+  const choices = scopeChoices(ticket, liveState);
+  if (!choices.length) return null;
+  return el('fieldset', { class: 'ds-field ds-choices release-scope', 'data-release-scope': '' },
+    el('legend', { class: 'ds-label' }, 'Tasks in this release'),
+    choices.map((choice) => el('label', { class: 'ds-choice' },
+      el('input', { type: 'checkbox', name: 'release-scope', value: choice.id, 'data-scope-task': choice.id,
+        disabled: !choice.selectable,
+        checked: choice.selectable && (selected ? selected.has(choice.id) : choice.selected),
+        on: onSelect ? { change: (event) => onSelect(choice.id, event?.target?.checked === true) } : null }),
+      ` ${choice.id}${choice.title ? ` · ${choice.title}` : ''} (${choice.status}${choice.held ? ', a Lead holds it' : ''})`)));
+}
+
+/**
+ * The release section of a human ticket with a linked change: the release control when it is
+ * offered (`onRelease` is what pressing it does), the reviewed scope with "Keep in backlog"
+ * (`onKeep`), and the progress panel, joined with `liveState`.
+ */
+export function releaseSection(ticket, { onRelease = null, onKeep = null, liveState = null, selected = null, onSelect = null } = {}) {
   const section = el('section', { class: 'detail-section ticket-release', 'aria-labelledby': 'ticket-release', 'data-release': '' },
     el('h2', { id: 'ticket-release' }, 'Release and progress'));
   if (ticket?.kind !== 'ticket' || !ticket.plan?.change) {
@@ -275,9 +295,13 @@ export function releaseSection(ticket, { onRelease = null, liveState = null } = 
   }
   const offer = releaseOffer(ticket, liveState);
   if (offer) {
+    const scope = scopeFieldset(ticket, liveState, selected, onSelect);
+    if (scope) section.append(scope);
     section.append(el('p', { class: 'plan-offer' },
       button({ label: offer.label, variant: 'primary', class: 'release-start', 'data-action': 'ticket.release',
-        on: onRelease ? { click: onRelease } : null })));
+        on: onRelease ? { click: onRelease } : null }),
+      ' ',
+      button({ label: 'Keep in backlog', class: 'release-keep', 'data-keep': '', on: onKeep ? { click: onKeep } : null })));
   }
   const release = ticket.plan.release;
   section.append(el('p', { class: 'detail-none' }, release
@@ -454,7 +478,7 @@ registerView('ticket', {
     const redrawRelease = () => {
       const current = body.querySelector?.('[data-release]');
       if (!current || !shown) return;
-      const next = releaseSection(shown, { onRelease: release, liveState });
+      const next = releaseSection(shown, { onRelease: release, onKeep: keep, liveState, selected: scopeSelected, onSelect: selectTask });
       current.replaceWith(next);
       // A redraw during an action keeps its control disabled until the action ends.
       if (acting) next.querySelectorAll?.('button[data-action]').forEach((node) => { node.disabled = true; });
@@ -487,23 +511,48 @@ registerView('ticket', {
       if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
+    // The reviewed scope the owner selected (TASK-NCW-022); null until a checkbox changes.
+    let scopeSelected = null;
+    function selectTask(task, checked) {
+      if (!scopeSelected) {
+        scopeSelected = new Set(scopeChoices(shown, liveState).filter((c) => c.selected).map((c) => c.id));
+      }
+      if (checked) scopeSelected.add(task);
+      else scopeSelected.delete(task);
+    }
+    // "Keep in backlog": a choice of its own that writes nothing and starts nothing.
+    function keep() {
+      if (acting || closed) return;
+      actionStatus.textContent = BACKLOG_TEXT;
+    }
     // "Release plan" / "Start next ready tasks": read the board (cap, live Leads, access level)
-    // and the routing view, confirm with the plan commit shown, run the action, read again.
+    // and the routing view, confirm the plan commit and the reviewed scope shown, run the action
+    // with that scope, read again. Nothing is sent without a selected task.
     async function release(event) {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
       const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
-      const confirmation = releaseConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null, liveState);
+      const confirmation = releaseConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null, liveState,
+        scopeSelected ? [...scopeSelected] : null);
+      if (!confirmation.tasks.length) {
+        acting = false;
+        if (event?.target) setBusy(event.target, false);
+        actionStatus.textContent = 'Nothing was sent: select at least one task, or keep the work in the backlog.';
+        return;
+      }
       const ended = await runAction({ name: 'ticket.release', ticket: id, planCommit: confirmation.planCommit,
-        title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
+        fields: confirmation.fields, title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
         if (!closed) actionStatus.textContent = releaseProgress(action);
       }));
       acting = false;
       if (closed) return;
       actionStatus.textContent = releaseProgress(ended);
       if (event?.target) setBusy(event.target, false);
-      if (ended.state !== 'cancelled') load();
+      if (ended.state !== 'cancelled') {
+        scopeSelected = null;
+        load();
+      }
     }
     // "Accept": confirm (the dialog says it signs nothing), run the action, then read again.
     // A reject retried with the same note reuses its idempotency key, so nogg writes the note once.
@@ -589,8 +638,8 @@ registerView('ticket', {
         status.textContent = 'Press Refresh to try again.';
       } else {
         shown = result.body.data;
-        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept, onReject: reject,
-          onSendBack: sendBack, liveState }));
+        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onKeep: keep, onAccept: accept,
+          onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask }));
         follow();
         status.textContent = `Read at ${new Date().toLocaleTimeString()}${result.body.stale ? '; the last refresh failed, so this is the last good read' : ''}. Press Refresh to read again.`;
       }
