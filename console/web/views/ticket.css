@@ -55,3 +55,7 @@
 .stage-skipped { text-decoration: line-through; text-decoration-thickness: 1px; }
 .stage-next { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .stage-unavailable summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; }
+
+/* Touch targets (TASK-CUX-002): every Ticket link is at least --target (44 px) high;
+   the actions are the shared 44 px buttons. */
+.detail-section a, .detail-back a { display: inline-flex; align-items: center; min-height: var(--target); }
