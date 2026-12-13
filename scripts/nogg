@@ -572,35 +572,10 @@ def implementation_worktree_path(bead_id):
 def require_task_mapping_at_ref(issue, repo, ref):
     """Refuse a mapped execution session unless its actual base contains that exact task line."""
     import planner_integration as integration
-    if not isinstance(issue, dict):
-        return
-    changes, tasks = integration.labels_of(issue)
-    if not changes and not tasks:
-        return                         # standalone and human tickets have no OpenSpec task mapping
-    if len(changes) != 1 or len(tasks) != 1:
-        raise RuntimeError("worker launch refused: the Bead has a mismatched OpenSpec task mapping; "
-                           "inspect its labels and the approved task list before retrying")
-    change = next(iter(changes))
     try:
-        commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", f"{ref}^{{commit}}"],
-                                capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        commit = None
-    base = commit.stdout.strip() if commit and commit.returncode == 0 else None
-    if not base:
-        raise RuntimeError("worker launch refused: the actual implementation base could not be verified; "
-                           "inspect Git before retrying")
-    task_set, reason = integration.show_tasks(repo, base, change)
-    matched, _task, _mismatch = integration.verify_task_mapping(issue, change, task_set)
-    if not matched:
-        if reason == "task_file_missing":
-            message = "the implementation base does not contain the approved task mapping"
-        elif reason:
-            message = "the approved task mapping could not be verified in the implementation base"
-        else:
-            message = "the Bead task identity does not match the approved task mapping"
-        raise RuntimeError(f"worker launch refused: {message}; finish the formal planner's "
-                           "fast-forward integration and refresh the worker base")
+        integration.require_task_mapping_at_ref(issue, repo, ref)
+    except integration.TaskMappingRefused as exc:
+        raise RuntimeError(str(exc)) from None
 
 
 RESERVATION_LOCK_WAIT = 60

@@ -110,6 +110,66 @@ def verify_task_mapping(bead: dict[str, Any], change: str, mapped_tasks: set[str
     return True, task, None
 
 
+class TaskMappingRefused(RuntimeError):
+    """The Bead claims an OpenSpec task that the implementation base cannot prove."""
+
+
+def archived_change(repo: str | Path, ref: str, change: str) -> bool:
+    """Whether `ref` archives this exact change, rather than containing an active tasks.md."""
+    if not CHANGE.fullmatch(change or "") or not SHA.fullmatch(ref or ""):
+        return False
+    try:
+        result = subprocess.run(["git", "-C", str(repo), "ls-tree", "--name-only",
+                                 f"{ref}:openspec/changes/archive"], capture_output=True, text=True,
+                                timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if result.returncode:
+        return False
+    archived_name = re.compile(r"^\d{4}-\d{2}-\d{2}-" + re.escape(change) + r"$")
+    return any(archived_name.fullmatch(name) for name in result.stdout.splitlines())
+
+
+def require_task_mapping_at_ref(bead: dict[str, Any], repo: str | Path, ref: str) -> None:
+    """Verify a mapped task at the actual worker base; unlabelled follow-ups stay unmapped.
+
+    A change label alone is descriptive, not a task assignment. Archived changes also stop
+    participating in the active task gate even when an old Bead retains its task label.
+    """
+    if not isinstance(bead, dict):
+        return
+    changes, tasks = labels_of(bead)
+    if not tasks:
+        return
+    if len(changes) != 1 or len(tasks) != 1 or not all(TASK.fullmatch(item) for item in tasks):
+        raise TaskMappingRefused("worker launch refused: the Bead has a mismatched OpenSpec task mapping; "
+                                 "inspect its labels and the approved task list before retrying")
+    change = next(iter(changes))
+    try:
+        commit_result = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+                                       capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        commit_result = None
+    base = commit_result.stdout.strip() if commit_result and commit_result.returncode == 0 else None
+    if not base or not SHA.fullmatch(base):
+        raise TaskMappingRefused("worker launch refused: the actual implementation base could not be verified; "
+                                 "inspect Git before retrying")
+    mapped, reason = show_tasks(repo, base, change)
+    if reason == "task_file_missing" and archived_change(repo, base, change):
+        return
+    matched, _task, _mismatch = verify_task_mapping(bead, change, mapped)
+    if matched:
+        return
+    if reason == "task_file_missing":
+        message = "the implementation base does not contain the approved task mapping"
+    elif reason:
+        message = "the approved task mapping could not be verified in the implementation base"
+    else:
+        message = "the Bead task identity does not match the approved task mapping"
+    raise TaskMappingRefused(f"worker launch refused: {message}; finish the formal planner's "
+                             "fast-forward integration, then fetch origin/develop before retrying")
+
+
 def release_evidence(repo: str | Path, change: str, plan_commit: str | None, base_ref: str = "origin/develop") -> dict[str, Any]:
     """Project concise, safe integration evidence for a plan and its worker base."""
     if not CHANGE.fullmatch(change or ""):
