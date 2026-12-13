@@ -269,8 +269,10 @@ esac
     recovered = run([nogg, "session", "list"], env=env).stdout
     herdr_row = next(line for line in recovered.splitlines() if name in line)
     assert "running" in herdr_row and "unknown" not in herdr_row, herdr_row
-    stale_path.write_text(json.dumps(live))
     run([nogg, "session", "stop", name], env=env)
+    stopped = json.loads(stale_path.read_text())
+    assert stopped["state"] == "stopped"
+    assert not any(p.get("label") == name for p in json.loads(state_file.read_text()).get("panes", {}).values())
     run([nogg, "session", "cleanup", name], env=env)
 
     # A server restart replaces pane processes. Reap records failure; cleanup closes

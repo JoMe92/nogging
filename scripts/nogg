@@ -12906,8 +12906,8 @@ def session_stop(name, reason):
         print(f"{name} already {rec.get('state')} "
               f"(ended {rec.get('ended_at')}, reason: {rec.get('exit_reason')}); nothing to do")
         return
-    if (record_backend_name(rec) != "tmux"
-            and rec.get("name") in unknown_sessions()):
+    alive, unknown = session_liveness([(path, rec)])
+    if record_backend_name(rec) != "tmux" and rec.get("name") in unknown:
         raise RuntimeError(f"{name} backend liveness is unknown; stop refused without proof the session can be reached")
     if (rec.get("agent") == "pi" and rec.get("pi_session_id") and not rec.get("pi_session_file")):
         try:
@@ -12921,6 +12921,8 @@ def session_stop(name, reason):
             pass    # never fails a stop
     grace = float(scfg("session_stop_grace_seconds", 10))
     stop_started = time.monotonic()
+    if record_backend_name(rec) == "herdr" and name in alive:
+        session_action(name, "kill")
     if tmux_has_session(name):
         session_action(name, "send_keys", "ctrl+c", check=False)      # interrupt agent
         deadline = stop_started + grace
