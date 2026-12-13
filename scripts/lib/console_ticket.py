@@ -45,6 +45,7 @@ from console_api_tickets import (CHANGE_NAME, LINK_PREFIX, change_of, is_planner
                                  rejected_unanswered,
                                  planner_prefix, raw_release, task_id_of)
 from console_ticket_grants import BEAD_ID, GateRefused
+import release_scope as rs
 
 DESCRIPTION_LIMIT = 40
 ACCESS_VALUES = ("default", "full-access")
@@ -477,6 +478,9 @@ class ReleaseFacts:
     via: str = "operator"
     # The plan commit the Product Owner confirmed, when the Console sends one.
     confirmed: str | None = None
+    # The reviewed scope the owner confirmed (TASK-NCW-022): `tasks`, `access` and `max_leads`.
+    # None keeps a manual release: a recorded scope still bounds it, otherwise the whole plan.
+    scope: dict[str, Any] | None = None
     live: Callable[[dict[str, Any]], bool] = lambda record: record.get("state") in LIVE_STATES
 
 
@@ -592,14 +596,35 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     access = access_of(facts.console_config, "lead_access")
 
     earlier = release_of(bead)
-    recorded = earlier is None or earlier.get("plan_commit") != latest
+    # The reviewed scope (TASK-NCW-022): a confirmed one is checked against the facts read under
+    # the lock; a recorded one is checked again, so a later call never starts work on a stale
+    # approval. Either way a refusal records and starts nothing.
+    stored = rs.stored_scope((earlier or {}).get("scope"))
+    closed_tasks = {task_id_of(item) for item in members if item.get("status") == "closed"}
+    try:
+        if facts.scope is not None:
+            scope = rs.check_scope(facts.scope, change=change, plan_commit=latest, mapped=mapped, closed=closed_tasks,
+                                   edges=expected_edges, access=access, max_leads=max_leads)
+        elif stored is not None:
+            scope = rs.recheck(stored, plan_commit=latest, mapped=mapped, closed=closed_tasks, edges=expected_edges,
+                               access=access, max_leads=max_leads)
+        else:
+            scope = None
+    except rs.ScopeError as error:
+        raise Refused(error.code, error.message, change=change, plan_commit=latest, **error.extra) from None
+    recorded = (earlier is None or earlier.get("plan_commit") != latest
+                or (scope is not None and (stored is None or stored["digest"] != scope["digest"])))
     source = "console" if facts.via == "grant" else "operator"
     if recorded:
         release = {"at": _when(facts.now), "plan_commit": latest, "by": source}
-        word = "released" if earlier is None else "released again for a changed plan"
+        if scope is not None:
+            release["scope"] = scope
+        word = ("released" if earlier is None else "released again for a changed plan"
+                if earlier.get("plan_commit") != latest else "released again for a changed scope")
+        bounded = f" for tasks {', '.join(scope['tasks'])}" if scope is not None else ""
         # The note goes first: should the record then fail, a retry records and notes again,
         # so the ticket never carries a release without its note.
-        effects.note(f"plan of change {change} {word} at commit {latest[:12]} "
+        effects.note(f"plan of change {change} {word} at commit {latest[:12]}{bounded} "
                      f"{'from the Console' if source == 'console' else 'by the operator'} at {release['at']}")
         effects.record(release)
     else:
@@ -614,11 +639,17 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     skipped = [{"bead": bead_id, "reason": "not_mapped",
                 "message": "it carries the change's label but no task of the change's tasks.md"}
                for bead_id in unmapped]
+    if scope is not None:
+        skipped += [{"bead": item["id"], "reason": "outside_scope",
+                     "message": "its task is not in the approved release scope"}
+                    for item in candidates if task_id_of(item) not in scope["tasks"]]
+        candidates = [item for item in candidates if task_id_of(item) in scope["tasks"]]
     skipped += [{"bead": item["id"], "reason": "held", "message": "a live Lead already holds it"}
                 for item in candidates if item["id"] in held_beads]
     candidates = [item for item in candidates if item["id"] not in held_beads]
     base = {"ticket": ticket, "change": change, "plan_commit": latest,
-            "release": {**release, "recorded": recorded}, "max_leads": max_leads, "access": access}
+            "release": {**release, "recorded": recorded}, "max_leads": max_leads, "access": access,
+            "scope": scope}
     if candidates and room == 0:
         done = ("the plan is released, but " if recorded else "")
         raise Refused("lead_cap_reached",
@@ -627,10 +658,22 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
                       skipped=skipped + [{"bead": item["id"], "reason": "no_room"} for item in candidates])
 
     launched: list[dict[str, Any]] = []
+    stale = False
     for item in candidates:
         bead_id = item["id"]
         if room == 0:
             skipped.append({"bead": bead_id, "reason": "no_room"})
+            continue
+        # Recheck the approved plan commit at each launch: a plan that changed while earlier Leads
+        # started gets no further worker on the stale approval (TASK-NCW-022).
+        if not stale:
+            try:
+                stale = facts.plan_commit(change) != latest
+            except Exception:
+                stale = True
+        if stale:
+            skipped.append({"bead": bead_id, "reason": "plan_changed",
+                            "message": "the plan changed during this release; confirm the new plan to start it"})
             continue
         if effects.elapsed() > LAUNCH_WINDOW:
             skipped.append({"bead": bead_id, "reason": "out_of_time",

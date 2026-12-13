@@ -46,7 +46,9 @@ NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "transfe
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
-    "ticket.release": (),
+    # A reviewed release scope (console-product-workspace TASK-NCW-022): the tasks the owner
+    # selected and the Lead access profile and cap the confirmation showed; nogg requires all three.
+    "ticket.release": ("tasks", "access", "max_leads"),
     "ticket.create": ("title", "description", "type", "priority", "key"),
     "ticket.move": ("to", "reason"),
     "ticket.order": ("position", "other", "priority"),

@@ -9497,7 +9497,7 @@ def console_ticket_command(args):
         if args.verb == "plan":
             data = console_ticket_plan(api, args.ticket, via, now_fn)
         elif args.verb == "release":
-            data = console_ticket_release(args.ticket, plan_commit, via, now_fn)
+            data = console_ticket_release(args.ticket, plan_commit, via, now_fn, args=args, grant=claimed.get("doc"))
         elif args.verb == "create":
             data = console_ticket_create(args, claimed.get("doc"), via, now_fn)
         elif args.verb in ("move", "order"):
@@ -10039,13 +10039,44 @@ def console_ticket_worker_base(change, plan_commit):
     return integration.release_evidence(ORCHESTRATOR_HOME, change, plan_commit)
 
 
-def console_ticket_release(ticket, plan_commit, via, now_fn):
-    """`nogg ticket release <id> [--plan-commit <sha>]` behind the gate (console-tickets
-    Decision 8): the link, the change on local `develop`, its Beads and the ready list, read
-    once the checkout-wide release lock is held; every Lead through this checkout's own
-    `scripts/nogg session launch|kickoff`, so routing, usage admission and the kickoff
-    delivery are theirs."""
+def console_ticket_release_scope(args, grant, via):
+    """The reviewed scope of a release (console-product-workspace TASK-NCW-022): from the
+    Console's grant, which must hold it, or from the operator's `--tasks` (with `--access` and
+    `--max-leads` defaulting to the current settings). None keeps the operator's manual release."""
     import console_ticket as ct
+    import console_ticket_grants as grants
+    import release_scope as rs
+    given = {name: getattr(args, name, None) for name in ("tasks", "access", "max_leads")}
+    given = {name: value for name, value in given.items() if value is not None}
+    if isinstance(given.get("tasks"), str):
+        try:
+            given["tasks"] = rs.parse_tasks(given["tasks"])
+        except rs.ScopeError as error:
+            raise ct.Refused(error.code, error.message) from None
+    fields = grants.bind_params(grant, given)
+    if via == "grant":
+        if set(fields) != {"tasks", "access", "max_leads"}:
+            raise ct.Refused("scope_required", "a release from the Console needs the reviewed scope its confirmation "
+                             "showed: the tasks, the Lead access profile and the Lead cap; nothing was released")
+        return fields
+    if "tasks" not in fields:
+        if fields:
+            raise ct.Refused("scope_invalid", "--access and --max-leads confirm a scope: name its tasks with --tasks")
+        return None
+    console = CFG.get("console") if isinstance(CFG.get("console"), dict) else {}
+    fields.setdefault("access", ct.access_of(console, "lead_access"))
+    fields.setdefault("max_leads", ct.max_leads_of(console))
+    return fields
+
+
+def console_ticket_release(ticket, plan_commit, via, now_fn, args=None, grant=None):
+    """`nogg ticket release <id> [--plan-commit <sha>] [--tasks <ids>]` behind the gate
+    (console-tickets Decision 8): the link, the change on local `develop`, its Beads and the
+    ready list, read once the checkout-wide release lock is held; every Lead through this
+    checkout's own `scripts/nogg session launch|kickoff`, so routing, usage admission and the
+    kickoff delivery are theirs. A Console release carries its reviewed scope (TASK-NCW-022)."""
+    import console_ticket as ct
+    scope = console_ticket_release_scope(args, grant, via)
     import session_signals as signals
     import time as _time
     started = _time.monotonic()
@@ -10073,7 +10104,7 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
             all_beads=lambda: all_beads,
             ready={row.get("id") for row in _ticket_bd_json("ready", "--limit", "0")},
             records=current, console_config=console if isinstance(console, dict) else {}, now=now_fn(),
-            via=via, confirmed=plan_commit,
+            via=via, confirmed=plan_commit, scope=scope,
             live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
     effects = ct.ReleaseEffects(
         launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
@@ -20344,6 +20375,13 @@ def main():
     trel = ticket_sub.add_parser("release", help="release a ticket's plan and start Leads within the cap")
     trel.add_argument("ticket")
     trel.add_argument("--plan-commit", dest="plan_commit", default=None, help="the plan commit the Product Owner saw")
+    trel.add_argument("--tasks", default=None,
+                      help="a bounded release: the comma-separated task ids of the plan to start (default: the recorded "
+                           "scope, else the whole plan)")
+    trel.add_argument("--access", default=None, choices=("default", "full-access"),
+                      help="the Lead access profile this scope was confirmed with (default: console.lead_access)")
+    trel.add_argument("--max-leads", dest="max_leads", default=None, type=int,
+                      help="the Lead cap this scope was confirmed with (default: console.max_leads)")
     trel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tcreate = ticket_sub.add_parser("create", help="create a human ticket (the operator or a Console grant)")
     tcreate.add_argument("--title", default=None, help="one line, 1 to 200 characters")
