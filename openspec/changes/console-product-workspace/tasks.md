@@ -88,7 +88,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2, 5 and the planner-transfer requirement with the same title. Create a revision digest and preview of the exact shared text, public references, suggested task sizes, dependencies, collision warnings and unresolved scope. Select a coherent subset with prerequisites or revise an existing change. Ship a handoff skill that reuses OpenSpec rules and flags frozen work.
   Tests: small (cycle, dependency closure, secret removal, duplicate intent and freeze checks). Medium (redacted preview, existing ticket selection and private history exclusion). Check: console/test/planner-prepare.test.js, scripts/planner-skills.test.sh.
 
-- [ ] TASK-NCW-020 [complex] [security] [~920 loc] Hand one approved revision to the formal planner exactly once.
+- [x] TASK-NCW-020 [complex] [security] [~920 loc] Hand one approved revision to the formal planner exactly once.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Extend the ticket planning path with a grant bound to the preview digest, project and target. Persist the request before side effects, create or link one human ticket, launch the established dedicated planner and show the lock owner and retry path. Preserve the existing manual flow.
   Tests: small (digest mismatch, target mismatch, duplicate request and consent). Medium (temporary repository with stub planner, lock contention, lost response and retry). Check: scripts/planner-transfer.test.sh, console/test/planner-transfer.test.js.
 
