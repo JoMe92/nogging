@@ -907,10 +907,12 @@ def automation_setup(records: list[dict], loops: Any, src: Sources) -> dict[str,
     return {"ready": True, "reason": None}
 
 
-def automation_facts(src: Sources, beads: list, graph: Graph, queued: dict | None) -> "automation.AutomationFacts":
+def automation_facts(src: Sources, beads: list, graph: Graph, queued: dict | None,
+                     with_usage: bool = True) -> "automation.AutomationFacts":
     """The facts of the automation preview and its writes from one read (TASK-NCW-027): each open ticket's
     recorded release scope, the queue items, the live Leads and, only while the policy is enabled, the
-    usage and setup facts. A fact that cannot be read stays unknown, which denies automatic starts."""
+    usage and setup facts. A fact that cannot be read stays unknown, which denies automatic starts. A write
+    passes `with_usage=False`: no write depends on usage, so none is read under the roadmap lock."""
     found: dict[str, dict | None] = {}
     for identifier, bead in graph.beads.items():
         if kind_of(bead) != "ticket" or bead.get("status") == "closed":
@@ -933,7 +935,7 @@ def automation_facts(src: Sources, beads: list, graph: Graph, queued: dict | Non
         beads=beads, scopes=found, queue_items=items, plan_commit=lambda name: _guarded_commit(src, name),
         live_leads=live, max_leads=_settings(src.console_config())[0]["max_leads"], now=now)
     state = automation.read_automation(beads)
-    if state.policy.get("enabled") and not state.unreadable and src.automation_inputs is not None:
+    if with_usage and state.policy.get("enabled") and not state.unreadable and src.automation_inputs is not None:
         try:
             inputs = src.automation_inputs() or {}
             facts.setup = automation_setup(records, inputs.get("loops"), src)

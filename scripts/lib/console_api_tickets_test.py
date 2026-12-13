@@ -1118,6 +1118,15 @@ class AutomationFactsTests(unittest.TestCase):
         self.assertIn("claude", checks["quota"]["reason"])   # codex has an unknown window, claude is at 50%
         self.assertNotIn("codex", checks["quota"]["reason"])
 
+    def test_a_write_reads_no_usage_under_the_lock(self):
+        facts = Facts()
+        facts.beads.append(self.enabled())
+        source = facts.sources()
+        source.automation_inputs = lambda: self.fail("a write read usage")
+        graph = view.build_graph(facts.beads, [])
+        built = view.automation_facts(source, facts.beads, graph, None, with_usage=False)
+        self.assertEqual((built.tokens_today, built.quota, built.setup["ready"]), (None, {}, False))
+
     def test_setup_needs_a_live_orchestrator_and_an_approved_sending_loop(self):
         records = [{"name": "nogg-orchestrator-x", "role": "orchestrator", "state": "running"}]
         source = Facts().sources()

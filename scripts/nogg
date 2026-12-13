@@ -8974,7 +8974,7 @@ def console_ticket_automation(api, args, grant, via, records, now_fn):
     clean = lambda text: signals.scrub_secrets(redact(text))
     def write(rows):
         graph = tickets.build_graph(rows, [])
-        facts = tickets.automation_facts(src, rows, graph, None)
+        facts = tickets.automation_facts(src, rows, graph, None, with_usage=False)
         return automation.write_automation(facts, fields, automation.AutomationWrites(writes.create, writes.update),
                                            via, clean)
     try:
