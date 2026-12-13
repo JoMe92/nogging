@@ -44,7 +44,7 @@ class WebSearchTests(unittest.TestCase):
     def test_private_redirect_and_unconfigured_provider_refuse_without_evidence(self):
         original_request, original_resolve = web.request_pinned, web.resolve_public
         try:
-            web.request_pinned = lambda url, headers=None: (302, {"location": "http://127.0.0.1/"}, b"")
+            web.request_pinned = lambda url, headers=None, *, deadline=None: (302, {"location": "http://127.0.0.1/"}, b"")
             web.resolve_public = lambda host: ["93.184.216.34"]
             with self.assertRaisesRegex(web.Refused, "public HTTPS"):
                 web.fetch_page("https://public.example/")
@@ -52,6 +52,29 @@ class WebSearchTests(unittest.TestCase):
             web.request_pinned, web.resolve_public = original_request, original_resolve
         with self.assertRaisesRegex(web.Refused, "not configured"):
             web.run("query", "")
+
+    def test_one_total_deadline_is_shared_and_an_expired_budget_stops_before_connect(self):
+        deadlines = []
+
+        def search(query, key, *, deadline):
+            deadlines.append(deadline)
+            return [{"url": "https://public.example/", "title": "T", "snippet": "S"}]
+
+        def fetch(url, *, deadline):
+            deadlines.append(deadline)
+            return url, "text/plain", "bounded excerpt"
+
+        web.run("query", "fixture", search_fn=search, fetch_fn=fetch)
+        self.assertEqual(len(deadlines), 2)
+        self.assertEqual(deadlines[0], deadlines[1])
+
+        original_resolve = web.resolve_public
+        try:
+            web.resolve_public = lambda _host: ["93.184.216.34"]
+            with self.assertRaisesRegex(web.Refused, "time limit"):
+                web.request_pinned("https://public.example/", deadline=web.time.monotonic() - 1)
+        finally:
+            web.resolve_public = original_resolve
 
 
 if __name__ == "__main__":
