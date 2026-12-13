@@ -14,6 +14,7 @@ import { parseRoute, getView } from '../web/router.js';
 import { FakeNode, find, hasClass, textOf } from './helpers/fake-dom.js';
 import { activityLine, displayControl, refreshNote, signalHeading } from '../web/activity-model.js';
 import { detailFields, outputBlock } from '../web/views/session.js';
+import { actionFields, checkGuidance, guidanceConfirmation, interventionModel, scopeHandoff, stopConfirmation } from '../web/session-intervention.js';
 import { atBottom, collapseLifecycle, describeTime, nextScrollTop, signalSummary, statusText } from '../web/format.js';
 import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
 
@@ -119,15 +120,43 @@ test('the view builds no markup from agent text', () => {
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
 });
 
-test('No input control: the view has no form or field, and its buttons only read', () => {
-  const source = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'session.js'), 'utf8');
-  assert.doesNotMatch(source, /'(input|textarea|select|form)'/);
-  // The buttons come from the shared component: the same three, nothing else. The display control
-  // and Refresh take their words from the activity model (TASK-NCW-005).
-  assert.deepEqual([...source.matchAll(/\bbutton\(\{ label: ([^,]+),/g)].map((m) => m[1]).sort(), ["'Show all'", 'PAUSE_LABEL', 'REFRESH_LABEL']);
-  assert.equal([...source.matchAll(/\bbutton\(\{/g)].length, 3, 'Refresh, Pause and Show all, nothing else');
-  assert.doesNotMatch(source, /el\('button'/, 'no local button is built any more');
-  assert.doesNotMatch(source, /method:\s*'(POST|PUT|PATCH|DELETE)'/i);
+test('bounded same-task guidance has a preview and refuses scope-breaking text limits', () => {
+  const model = interventionModel({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc',
+    task: 'TASK-NCW-025', active: true, worktree: { state: 'dirty', paths: ['src/a.js'], fingerprint: 'b'.repeat(64) } });
+  assert.deepEqual(checkGuidance(model, '  finish the current test  '), { ok: true, text: 'finish the current test' });
+  assert.equal(checkGuidance(model, '').ok, false);
+  assert.equal(checkGuidance(model, 'x'.repeat(2049)).ok, false);
+  assert.equal(checkGuidance(model, 'hidden\u200b').ok, false);
+  const preview = guidanceConfirmation(model, 'finish the current test');
+  assert.deepEqual(preview.target, { session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc',
+    task: 'TASK-NCW-025', text: 'finish the current test' });
+  assert.deepEqual(actionFields(model, 'steer', 'finish the current test'), {
+    action: 'steer', session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025',
+    confirmed: true, text: 'finish the current test',
+  });
+});
+
+test('stop preview and action retain the exact dirty-tree snapshot', () => {
+  const model = interventionModel({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025',
+    active: true, worktree: { state: 'dirty', paths: ['src/a.js', 'test/a.js'], fingerprint: 'b'.repeat(64) } });
+  const preview = stopConfirmation(model);
+  assert.deepEqual(preview.target, { session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025',
+    worktree: { state: 'dirty', paths: ['src/a.js', 'test/a.js'], fingerprint: 'b'.repeat(64) } });
+  assert.deepEqual(actionFields(model, 'stop'), { action: 'stop', session: 'sf-lead-a', instance: 'a'.repeat(16),
+    bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, worktree: 'b'.repeat(64) });
+});
+
+test('unknown ownership and unsupported worker targets are read-only', () => {
+  const foreign = interventionModel({ active: false, reason: 'unknown_ownership' });
+  assert.equal(foreign.active, false);
+  assert.equal(scopeHandoff(foreign).ok, false);
+  assert.equal(interventionModel({ active: false, reason: 'unsupported_transport' }).active, false);
+});
+
+test('scope handoff data is bounded to the current Bead and task identifiers', () => {
+  const model = interventionModel({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true });
+  assert.deepEqual(scopeHandoff(model), { ok: true, bead: 'SPEC-abc', task: 'TASK-NCW-025', title: 'SPEC-abc TASK-NCW-025' });
+  assert.equal(scopeHandoff(interventionModel({ active: false, reason: 'unknown_task' })).ok, false);
 });
 
 test('current activity is told from a historical signal', () => {
@@ -163,7 +192,8 @@ test('pause and resume in the view: the worker is untouched, resume reads again,
   const requests = [];
   globalThis.fetch = async (path, init = {}) => {
     requests.push({ path, method: init.method ?? 'GET' });
-    const data = path.endsWith('/output') ? { lines: ['working…'], truncated: false } : sessionDoc.data;
+    const data = path.endsWith('/output') ? { lines: ['working…'], truncated: false }
+      : path.endsWith('/intervention') ? { active: false, reason: 'unknown_ownership' } : sessionDoc.data;
     return { ok: true, status: 200, json: async () => ({ data, fetched_at: new Date().toISOString() }) };
   };
   FakeNode.prototype.querySelector = function querySelector(selector) {
@@ -181,7 +211,7 @@ test('pause and resume in the view: the worker is untouched, resume reads again,
   try {
     await settle();
     const first = requests.length;
-    assert.equal(first, 2, 'one read of the detail and one of the output');
+    assert.equal(first, 3, 'one read each of detail, output and intervention preview');
     assert.ok(button('Pause live updates') && button('Refresh now'), 'the display controls are named');
     button('Pause live updates').listeners.click[0]();
     assert.ok(button('Resume live updates'), 'the pause is named as such');
@@ -190,8 +220,8 @@ test('pause and resume in the view: the worker is untouched, resume reads again,
     assert.equal(requests.length, first, 'pausing reads nothing');
     button('Resume live updates').listeners.click[0]();
     await settle();
-    assert.equal(requests.length, first + 2, 'resuming fetches the current evidence');
-    assert.ok(requests.every((request) => request.method === 'GET' && request.path.startsWith('/api/v1/sessions/')), 'nothing is sent to the worker');
+    assert.equal(requests.length, first + 3, 'resuming fetches the current evidence');
+    assert.ok(requests.every((request) => request.method === 'GET' && request.path.startsWith('/api/v1/sessions/')), 'refresh reads; it never sends to the worker');
     assert.ok(button('Pause live updates'), 'back to live');
     assert.ok(find(container, (node) => node.getAttribute('role') === 'toolbar' && node.getAttribute('aria-label') === 'Display of this session'));
   } finally {
@@ -237,6 +267,16 @@ test('The detail shows output', async () => {
   assert.deepEqual(calls(), ['api session sf-lead-abc', 'api output sf-lead-abc --lines 200']);
 });
 
+test('intervention preview reads only the named preview verb', async () => {
+  const preview = { session: 'sf-lead-abc', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025',
+    active: true, worktree: { state: 'dirty', paths: ['src/a.js'], fingerprint: 'b'.repeat(64) } };
+  const { get, calls } = await startWith({ intervention: doc(preview) });
+  const answer = await get('/api/v1/sessions/sf-lead-abc/intervention');
+  assert.equal(answer.status, 200);
+  assert.deepEqual(JSON.parse(answer.body).data, preview);
+  assert.deepEqual(calls(), ['api intervention sf-lead-abc']);
+});
+
 test('An unknown session is an error answer', async () => {
   const failure = { stdout: JSON.stringify({ api_version: 1, generated_at: '2026-12-08T12:00:00Z',
     error: { code: 'unknown_session', message: 'no managed session has that name /home/x' } }), status: 1 };
@@ -269,9 +309,10 @@ test('An invalid name starts no process', async () => {
   assert.deepEqual(calls(), []);
 });
 
-test('No input control: no non-GET session route exists', async () => {
+test('Session previews are reads; writes use only the named confirmed action route', async () => {
   for (const route of ROUTES.filter((candidate) => candidate.name !== 'static')) {
-    if (route.match('/api/v1/sessions/a') || route.match('/api/v1/sessions/a/output')) {
+    if (route.match('/api/v1/sessions/a') || route.match('/api/v1/sessions/a/output')
+        || route.match('/api/v1/sessions/a/intervention')) {
       assert.deepEqual(route.methods, ['GET', 'HEAD'], route.name);
     }
   }

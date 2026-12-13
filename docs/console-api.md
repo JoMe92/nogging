@@ -177,6 +177,15 @@ receipt, never on some later turn and never by sending again), a
 different one is `already_answered`. Receipts are private files under
 `.nogging/state/console/responses/` (0600 in a 0700 directory).
 
+`GET /api/v1/sessions/<name>/intervention` returns the exact Lead launch, task and a bounded
+worktree preview. `POST /api/v1/actions/session.intervene` requires a fresh CSRF token and explicit
+confirmation. It carries either same-task guidance (at most 2048 bytes) or a stop bound to the
+preview's worktree fingerprint. Unknown ownership, task identity, transport or worktree state
+refuses before an effect. A stop preserves the worktree and does not clean up or silently restart
+the Lead; any later start goes through ordinary release and eligibility checks. A guidance receipt
+distinguishes queued, started and unconfirmed delivery. The text is kept out of the audit record and
+the private receipt, and an unconfirmed action is never sent again.
+
 ## loops
 
 `nogg api loops` lists the loop definitions that `nogg loop list` shows, as `data.loops`: `name`, `state`

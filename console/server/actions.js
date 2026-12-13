@@ -206,6 +206,22 @@ export const BODY_RULES = Object.freeze({
         && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
     },
   },
+  // Same-task guidance and explicit stop share one action slot. The launch, Bead and task are
+  // named in the owner's confirmation; stop also binds the exact worktree snapshot.
+  'session.intervene': {
+    ticket: false,
+    required: ['action', 'session', 'instance', 'bead', 'task', 'confirmed'],
+    fields: {
+      action: (v) => ['steer', 'stop'].includes(v),
+      session: (v) => typeof v === 'string' && SESSION_NAME.test(v),
+      instance: (v) => typeof v === 'string' && INSTANCE_ID.test(v),
+      bead: (v) => typeof v === 'string' && TICKET_ID.test(v),
+      task: (v) => typeof v === 'string' && /^TASK-[A-Z0-9-]{1,40}$/.test(v),
+      confirmed: (v) => v === true,
+      text: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= 2048,
+      worktree: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v),
+    },
+  },
   'ticket.reject': {
     ticket: true,
     required: ['note'],
@@ -255,8 +271,14 @@ export function parseActionBody(body, name) {
     if (!check(value)) return bad(`${key} breaks the limit of ${name}`);
     params[key] = value;
   }
+  if (name === 'session.intervene'
+      && ((params.action === 'steer' && (typeof params.text !== 'string' || params.worktree !== undefined))
+        || (params.action === 'stop' && (typeof params.worktree !== 'string' || params.text !== undefined)))) {
+    return bad('session.intervene needs only the fields for its confirmed action');
+  }
   const { plan_commit: planCommit = null, ...rest } = params;
-  return { ok: true, ticket: rule.ticket ? doc.ticket : (rule.slot ?? NEW_TICKET), key: doc.idempotency_key, planCommit, params: rest };
+  const ticket = rule.ticket ? doc.ticket : name === 'session.intervene' ? params.bead : (rule.slot ?? NEW_TICKET);
+  return { ok: true, ticket, key: doc.idempotency_key, planCommit, params: rest };
 }
 
 function bad(message) {
