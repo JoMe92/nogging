@@ -94,6 +94,27 @@ test('the browser renderer uses fixed SVG primitives and offers the same labels 
   assert.equal(elements.some((node) => ['script', 'img', 'image', 'foreignObject'].includes(node.tag)), false);
 });
 
+test('a narrow 320-unit screen layout keeps its nodes in the responsive viewport and text equivalent', async () => {
+  const { findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { diagramNodes } = await import('../web/planner-diagrams.js');
+  const alternative = { id: 'phone', label: 'Phone tabs', description: 'One pane, bottom navigation', layout: {
+    type: 'screen', width: 320, height: 640,
+    nodes: [{ id: 'chat', label: 'Chat', x: 8, y: 8 }, { id: 'plan', label: 'Plan', x: 228, y: 80 }],
+    edges: [{ from: 'chat', to: 'plan', label: 'switch tab' }],
+  } };
+  const rendered = diagramNodes(alternative);
+  const elements = findAll(rendered, () => true);
+  const svg = elements.find((node) => node.tag === 'svg');
+  const rectangles = elements.filter((node) => node.tag === 'rect');
+  assert.equal(svg.getAttribute('viewBox'), '0 0 320 640');
+  assert.equal(svg.getAttribute('width'), null); // CSS scales the SVG to its containing pane.
+  assert.equal(rectangles.length, 2);
+  assert.ok(rectangles.every((node) => Number(node.getAttribute('x')) + Number(node.getAttribute('width')) <= 320));
+  assert.equal(svg.getAttribute('aria-label'), 'Phone tabs: One pane, bottom navigation');
+  assert.match(textOf(rendered), /One pane, bottom navigation/);
+  assert.match(textOf(rendered), /Chat → Plan \(switch tab\)/);
+});
+
 test('the browser preview fails closed on malformed or cyclic local data', async () => {
   const { readDiagramPlan } = await import('../web/planner-diagrams.js');
   const cycle = graph();

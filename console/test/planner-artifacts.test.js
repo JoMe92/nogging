@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openPlannerState } from '../server/planner/store.js';
 import { createDrafts } from '../server/planner/drafts.js';
-import { createPlanArtifacts, PLAN_SECTIONS, validCommentAnchor } from '../server/planner/artifacts.js';
+import { ArtifactRefused, createPlanArtifacts, PLAN_SECTIONS, validCommentAnchor } from '../server/planner/artifacts.js';
 
 const OWNER = 'a'.repeat(32);
 const cleanup = [];
@@ -110,6 +110,60 @@ test('invalid diagram JSON leaves the current plan version untouched', async () 
   assert.equal(plans.get(OWNER, draft.id).current, null);
   const validEmpty = await plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams: '{}' } });
   assert.equal(validEmpty.current.sections.diagrams, '{"alternatives":[],"selected":null,"rationale":""}');
+});
+
+test('a valid diagram section may use its full 12 KiB allowance', async () => {
+  const { draft, plans } = fixture();
+  const layout = { type: 'screen', width: 360, height: 640,
+    nodes: Array.from({ length: 16 }, (_, index) => ({ id: `item-${index}`, label: `Item ${index}`,
+      description: 'Readable detail '.repeat(34), x: 8, y: index * 36 })), edges: [] };
+  const diagrams = JSON.stringify({ alternatives: [{ id: 'mobile', label: 'Mobile screen', layout }], selected: null, rationale: '' });
+  assert.ok(Buffer.byteLength(diagrams) > 6000);
+  const saved = await plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams } });
+  assert.equal(Buffer.byteLength(saved.current.sections.diagrams) > 6000, true);
+});
+
+test('diagram section accepts exactly 12 KiB and reports a typed refusal above it', async () => {
+  const { draft, plans } = fixture();
+  const doc = { alternatives: [{ id: 'mobile', label: 'Mobile screen', description: '', layout: { type: 'screen', width: 360, height: 640,
+    nodes: Array.from({ length: 18 }, (_, index) => ({ id: `item-${index}`, label: `Item ${index}`,
+      description: index < 17 ? 'x'.repeat(600) : '', x: 8, y: index * 36 })), edges: [] } }], selected: null, rationale: '' };
+  const gap = 12000 - Buffer.byteLength(JSON.stringify(doc));
+  assert.ok(gap >= 0 && gap <= 600, `fixture can reach exact byte boundary: ${gap}`);
+  doc.alternatives[0].layout.nodes.at(-1).description = 'x'.repeat(gap);
+  const exact = JSON.stringify(doc);
+  assert.equal(Buffer.byteLength(exact), 12000);
+  const saved = await plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams: exact } });
+  assert.equal(Buffer.byteLength(saved.current.sections.diagrams), 12000);
+
+  const tooLarge = exact.replace('"rationale":""', '"rationale":"x"');
+  assert.equal(Buffer.byteLength(tooLarge), 12001);
+  assert.throws(() => plans.edit(OWNER, draft.id, { version: saved.version, sections: { diagrams: tooLarge } }),
+    (error) => error instanceof ArtifactRefused && error.status === 400 && error.code === 'bad_plan');
+});
+
+test('the 12 KiB diagram allowance does not enlarge ordinary plan sections', async () => {
+  const { draft, plans } = fixture();
+  assert.throws(() => plans.edit(OWNER, draft.id, { version: 0, sections: { goals: 'g'.repeat(6001) } }),
+    (error) => error instanceof ArtifactRefused && error.status === 400 && error.code === 'bad_plan');
+  assert.equal(plans.get(OWNER, draft.id).version, 0);
+  const atLimit = await plans.edit(OWNER, draft.id, { version: 0, sections: { goals: 'g'.repeat(6000) } });
+  assert.equal(atLimit.current.sections.goals.length, 6000);
+  assert.throws(() => plans.edit(OWNER, draft.id, { version: atLimit.version, sections: { goals: 'g'.repeat(6001) } }),
+    (error) => error.code === 'bad_plan');
+});
+
+test('diagram validation uses the typed client refusal for manual edits and suggestions', async () => {
+  const { draft, plans } = fixture();
+  const invalid = { version: 0, sections: { diagrams: JSON.stringify({ alternatives: [], selected: 'other', rationale: 'No local choice.' }) } };
+  assert.throws(() => plans.edit(OWNER, draft.id, invalid),
+    (error) => error instanceof ArtifactRefused && error.status === 400 && error.code === 'bad_plan');
+  assert.throws(() => plans.propose(OWNER, draft.id, { ...invalid, base_revision: null }),
+    (error) => error instanceof ArtifactRefused && error.status === 400 && error.code === 'bad_plan');
+  const unchanged = plans.get(OWNER, draft.id);
+  assert.equal(unchanged.version, 0);
+  assert.equal(unchanged.current, null);
+  assert.deepEqual(unchanged.proposals, []);
 });
 
 test('Chat, Plan and Sources tabs switch panes without unmounting the chat', async () => {

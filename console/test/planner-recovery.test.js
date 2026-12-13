@@ -13,6 +13,7 @@ import { openPlannerState } from '../server/planner/store.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
+import plannerArtifactsRoute from '../server/routes/planner-artifacts.js';
 import {
   conversationRoute, forgetPiSession, MAX_REPLY_BYTES, sweepWhenDue, turnLedger, withContext,
 } from '../server/planner/conversation-route.js';
@@ -308,7 +309,7 @@ async function startServer(where, deps = {}) {
       : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
   };
   const server = createConsoleServer({
-    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute],
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute, plannerArtifactsRoute],
     deps: { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, now: () => NOW, ...deps },
   });
   const { port } = await server.listen();
@@ -582,7 +583,19 @@ test('routes: resume, cursor, fork, export and deletion for the owner only', asy
   assert.equal(exported.body.format, 'nogging-planner-chat');
   assert.equal(JSON.stringify(exported.body).includes(owner), false);
   assert.equal(exported.body.plan.current.sections.goals, 'Import the service');
-  assert.equal(JSON.parse(exported.body.plan.current.sections.diagrams).rationale, 'Keeps the phone focused.');
+  assert.equal(exported.body.plan.revisions.length, 1);
+  assert.equal(exported.body.plan.revisions[0].id, exported.body.plan.current.id);
+  assert.equal(exported.body.plan.current.owner, undefined);
+  assert.equal(exported.body.plan.current.draft, undefined);
+  const exportedDiagrams = JSON.parse(exported.body.plan.current.sections.diagrams);
+  assert.equal(exportedDiagrams.selected, 'tabs');
+  assert.equal(exportedDiagrams.rationale, 'Keeps the phone focused.');
+
+  const invalidPlan = await laptop.post(`${base}/plan/edit`, { version: 1, sections: { diagrams: '<svg/>' } });
+  assert.equal(invalidPlan.status, 400);
+  assert.equal(invalidPlan.body.error.code, 'bad_plan');
+  assert.equal(invalidPlan.body.error.message, 'diagrams must be valid JSON');
+  assert.equal((await laptop.get(`${base}/plan`)).body.plan.current.sections.goals, 'Import the service');
 
   const stale = await laptop.post(`${base}/fork`, { seq: 2, revision: 0, request_id: 'f0000000-0000-4000-8000-00000000000a' });
   assert.equal(stale.status, 409);
