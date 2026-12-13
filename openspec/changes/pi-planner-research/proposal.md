@@ -1,0 +1,34 @@
+## Why
+
+Pi has a bounded `web_fetch` tool for reading a supplied public URL, but it cannot search the web
+or safely analyze an unfamiliar public repository from a GitHub link. Pi should support these
+planning research steps with explicit consent and bounded, read-only access.
+
+## What Changes
+
+- Add a consented Pi `web_search` tool that reuses the Console planner's host-side search adapter
+  and limits, without exposing its provider credential to Pi.
+- Add read-only analysis of a public GitHub repository by URL using a shallow clone in a
+  temporary directory outside the checkout, without hooks, checkout or code execution, and with
+  size and time limits and cleanup.
+- Record a live acceptance of both tools with real Pi and a public repository.
+- Keep `web_fetch` as the existing bounded page reader. Do not enable an OpenAI API login or
+  change personal settings.
+
+## Capabilities
+
+### New Capabilities
+
+- `pi-planning-research`: consented bounded web search and safe read-only analysis of a foreign
+  public GitHub repository in a Pi planning session.
+
+### Modified Capabilities
+
+None.
+
+## Impact
+
+Add a Pi extension tool and a narrowly scoped host bridge to the existing
+`scripts/lib/planner_web_search.py` adapter, plus a temporary Git repository reader, tests and
+operator documentation. Search provider credentials remain host-side. The change does not
+modify personal Pi configuration or establish an OpenAI API login.
