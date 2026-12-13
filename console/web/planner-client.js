@@ -234,6 +234,7 @@ export function plannerClient(fetchFn) {
     context: (id) => get(`${draft(id)}/context`),
     choices: (id, query) => get(`${draft(id)}/context/choices?${new URLSearchParams(query).toString()}`),
     attach: (id, reference) => post(`${draft(id)}/context/reference`, reference),
+    refreshSource: (id, attachment) => post(`${draft(id)}/context/${encodeURIComponent(attachment)}/refresh`),
     upload,
     detach: (id, attachment) => post(`${draft(id)}/context/${encodeURIComponent(attachment)}/remove`),
     previewHref: (id, attachment) => `${BASE}${draft(id)}/context/${encodeURIComponent(attachment)}/preview`,

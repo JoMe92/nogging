@@ -116,7 +116,7 @@ export function attachmentView(meta, text = '') {
 /** A quoted block the planner reads as data: its own closing tag cannot occur inside it. */
 export function quoteAttachment(meta, text) {
   const attr = (value) => String(value).replace(/["<>&]/g, (c) => ({ '"': "'", '<': '\u2039', '>': '\u203a', '&': '+' })[c]);
-  const label = meta.reference ? ` record="${attr(`${meta.reference.kind} ${meta.reference.id}`)}" revision="${attr(meta.reference.revision)}"` : '';
+  const label = meta.reference ? ` record="${attr(`${meta.reference.kind} ${meta.reference.id}`)}" revision="${attr(meta.reference.revision)}"${meta.reference.blob ? ` blob="${attr(meta.reference.blob)}"` : ''}${meta.reference.claim ? ` claim="${attr(meta.reference.claim)}"` : ''}` : '';
   const body = meta.kind === 'png' || meta.kind === 'jpeg'
     ? `[An image of ${meta.width}×${meta.height} pixels. This planner cannot see images; ask the owner what it shows.]`
     : text.replace(/<(\/?attachment)/gi, '\u2039$1');
@@ -295,15 +295,16 @@ export function createContext(state, { chats, now = Date.now, extractFile = extr
       }
       const quoted = Buffer.from(text, 'utf8').subarray(0, LIMITS.referenceBytes).toString('utf8').replace(/\ufffd$/, '');
       return chats.locked(owner, chat, (tx) => {
-        const same = all(owner, chat).find((meta) => meta.reference?.kind === reference.kind && meta.reference.id === reference.id && meta.reference.revision === reference.revision);
+        const same = all(owner, chat).find((meta) => meta.reference?.kind === reference.kind && meta.reference.id === reference.id &&
+          meta.reference.revision === reference.revision && (reference.kind !== 'source' || meta.reference.claim === reference.claim));
         if (same) return attachmentView(same, textOf(owner, chat, same.id));
         room(owner, chat);
         const view = store(owner, chat, {
           id: newId(), origin: 'reference', kind: reference.kind, name: String(title).slice(0, 160), media: 'text/plain',
           size: Buffer.byteLength(quoted, 'utf8'), text_bytes: Buffer.byteLength(quoted, 'utf8'), clipped: quoted.length < text.length,
-          reference: { kind: reference.kind, id: reference.id, revision: reference.revision }, created_at: iso(), sent: null,
+          reference: { ...reference }, created_at: iso(), sent: null,
         }, { text: quoted });
-        const links = tx.links().filter((link) => !(link.kind === reference.kind && link.id === reference.id));
+        const links = tx.links().filter((link) => !(link.kind === reference.kind && link.id === reference.id && link.revision === reference.revision));
         tx.setLinks([...links, { kind: reference.kind, id: reference.id, revision: reference.revision }].slice(-64));
         return view;
       });
@@ -317,8 +318,8 @@ export function createContext(state, { chats, now = Date.now, extractFile = extr
         if (!meta) throw new ContextRefused(404, 'unknown_attachment', 'there is no such attachment');
         removeDir(at(owner, chat, 'attachments', id));
         const ref = meta.reference;
-        if (ref && !all(owner, chat).some((other) => other.reference?.kind === ref.kind && other.reference.id === ref.id)) {
-          tx.setLinks(tx.links().filter((link) => !(link.kind === ref.kind && link.id === ref.id)));
+        if (ref && !all(owner, chat).some((other) => other.reference?.kind === ref.kind && other.reference.id === ref.id && other.reference.revision === ref.revision)) {
+          tx.setLinks(tx.links().filter((link) => !(link.kind === ref.kind && link.id === ref.id && link.revision === ref.revision)));
         }
         return { removed: id };
       });

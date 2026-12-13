@@ -10,7 +10,12 @@
       "properties": {
         "kind": {"enum": ["source", "change", "bead", "discovery"]},
         "id": {"type": "string"},
-        "revision": {"type": "string"}
+        "revision": {"type": "string"},
+        "blob": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+        "path": {"type": "string"},
+        "start": {"type": "integer", "minimum": 1},
+        "end": {"type": "integer", "minimum": 1},
+        "claim": {"type": "string", "maxLength": 240}
       }
     },
     "attachment": {
@@ -46,7 +51,9 @@
           "type": "array",
           "items": {"type": "string"},
           "description": "what the planner cannot read of it, in words"
-        }
+        },
+        "source_state": {"enum": ["current", "changed", "missing", "unknown"]},
+        "current_commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}
       }
     },
     "context": {
@@ -237,9 +244,10 @@
       "additionalProperties": false,
       "required": ["kind", "revision", "commit", "path"],
       "properties": {
-        "kind": {"enum": ["source", "tree", "blob"]},
+        "kind": {"enum": ["source", "tree", "blob", "search"]},
         "revision": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
         "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+        "blob": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
         "path": {"type": "string"},
         "entries": {
           "type": "array",
@@ -250,7 +258,8 @@
             "properties": {
               "name": {"type": "string"},
               "path": {"type": "string"},
-              "tree": {"type": "boolean"}
+              "tree": {"type": "boolean"},
+              "blob": {"oneOf": [{"type": "string"}, {"type": "null"}]}
             }
           }
         },
@@ -259,7 +268,11 @@
         "end": {"type": "integer", "minimum": 0},
         "total_lines": {"type": "integer", "minimum": 0},
         "text": {"type": "string"},
-        "clipped": {"type": "boolean"}
+        "clipped": {"type": "boolean"},
+        "query": {"type": "string"},
+        "searched_files": {"type": "integer", "minimum": 0},
+        "results": {"type": "array", "items": {"$ref": "#/$defs/source_result"}},
+        "truncated": {"type": "boolean"}
       },
       "examples": [
         {
@@ -274,6 +287,36 @@
           "clipped": false
         }
       ]
+    },
+    "source_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "start", "end", "text", "commit", "blob"],
+      "properties": {
+        "path": {"type": "string"}, "start": {"type": "integer", "minimum": 1},
+        "end": {"type": "integer", "minimum": 1}, "text": {"type": "string"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+        "blob": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"}
+      }
+    },
+    "refresh_proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["changed", "proposal"],
+      "properties": {
+        "changed": {"type": "boolean"},
+        "proposal": {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "path", "start", "count", "commit", "blob", "claim", "text"],
+          "properties": {
+            "kind": {"const": "source"}, "path": {"type": "string"},
+            "start": {"type": "integer", "minimum": 1}, "count": {"type": "integer", "minimum": 1},
+            "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+            "blob": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+            "claim": {"type": "string", "maxLength": 240}, "text": {"type": "string"}
+          }
+        }
+      }
     }
   },
   "oneOf": [
@@ -282,6 +325,7 @@
     {"$ref": "#/$defs/attachment_made"},
     {"$ref": "#/$defs/removed"},
     {"$ref": "#/$defs/choices_records"},
-    {"$ref": "#/$defs/choices_source"}
+    {"$ref": "#/$defs/choices_source"},
+    {"$ref": "#/$defs/refresh_proposal"}
   ]
 }

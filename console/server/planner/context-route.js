@@ -19,7 +19,7 @@ import { sourcesOf } from '../tickets-source.js';
 import { ContextRefused, createContext } from './context.js';
 
 export const GETS = Object.freeze(['context', 'context-choices', 'context-preview']);
-export const POSTS = Object.freeze(['context-reference', 'context-upload', 'context-chunk', 'context-finish', 'context-remove']);
+export const POSTS = Object.freeze(['context-reference', 'context-upload', 'context-chunk', 'context-finish', 'context-remove', 'context-refresh']);
 export const CHOICES_MAX = 100;
 const BEAD = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const CHANGE = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -31,7 +31,7 @@ export function contextRoute(rest) {
   if (m) return { kind: m[2] ? `context-${m[2]}` : 'context', id: m[1] };
   m = /^drafts\/([0-9a-f]{32})\/context\/upload\/([0-9a-f]{32})(\/finish)?$/.exec(rest);
   if (m) return { kind: m[3] ? 'context-finish' : 'context-chunk', id: m[1], item: m[2] };
-  m = /^drafts\/([0-9a-f]{32})\/context\/([0-9a-f]{32})\/(preview|remove)$/.exec(rest);
+  m = /^drafts\/([0-9a-f]{32})\/context\/([0-9a-f]{32})\/(preview|remove|refresh)$/.exec(rest);
   return m ? { kind: `context-${m[3]}`, id: m[1], item: m[2] } : null;
 }
 
@@ -47,7 +47,7 @@ async function source(ctx, query) {
   try {
     return await ctx.deps.nogg.plannerSource(query);
   } catch (error) {
-    const known = ['bad_path', 'private_path', 'not_found', 'not_text', 'too_large', 'bad_range'];
+    const known = ['bad_path', 'private_path', 'not_found', 'not_text', 'too_large', 'bad_range', 'bad_query', 'unknown_snapshot'];
     if (known.includes(error?.code)) throw new ContextRefused(error.code === 'not_found' ? 404 : 422, error.code, error.message);
     throw new ContextRefused(503, 'unavailable', 'the project source cannot be read right now');
   }
@@ -58,9 +58,11 @@ const matches = (q, ...fields) => !q || fields.some((field) => typeof field === 
 /** What the chooser offers for one kind; every item carries the revision it would be attached at. */
 export async function choices(ctx, search) {
   const kind = search.get('kind');
-  const q = (search.get('q') ?? '').trim().toLowerCase().slice(0, 120);
+  const rawQuery = (search.get('q') ?? '').trim();
+  const q = rawQuery.toLowerCase().slice(0, 120);
   if (kind === 'source') {
-    const data = await source(ctx, { path: search.get('path') ?? '', start: integer(search.get('start') ?? undefined), count: integer(search.get('count') ?? undefined) });
+    if (rawQuery.length > 120) throw new ContextRefused(422, 'bad_query', 'search needs 2 to 120 plain characters');
+    const data = await source(ctx, { path: search.get('path') ?? '', start: integer(search.get('start') ?? undefined), count: integer(search.get('count') ?? undefined), ...(rawQuery ? { search: rawQuery } : {}) });
     return { kind, revision: data.commit.slice(0, 12), ...data };
   }
   if (kind === 'bead' || kind === 'change') {
@@ -96,10 +98,13 @@ export async function choices(ctx, search) {
 export async function referenceOf(ctx, body) {
   const { kind } = body;
   if (kind === 'source') {
-    const data = await source(ctx, { path: body.path, start: body.start, count: body.count });
+    const data = await source(ctx, { path: body.path, start: body.start, count: body.count, ...(body.commit ? { commit: body.commit } : {}) });
     if (data.kind !== 'blob') throw new ContextRefused(400, 'bad_request', 'attach a file\'s lines, not a directory');
     const id = `${data.path}:${data.start}-${data.end}`;
-    return { reference: { kind, id, revision: data.commit.slice(0, 12) }, title: `${data.path}, lines ${data.start}-${data.end} of ${data.total_lines}`, text: data.text };
+    const claim = typeof body.claim === 'string' ? body.claim.trim() : '';
+    if (!claim || claim.length > 240) throw new ContextRefused(400, 'bad_request', 'name the claim this excerpt supports in 1 to 240 characters');
+    return { reference: { kind, id, revision: data.commit, blob: data.blob, path: data.path, start: data.start, end: data.end, claim },
+      title: `${data.path}, lines ${data.start}-${data.end} of ${data.total_lines}`, text: data.text };
   }
   if (typeof body.id !== 'string') throw new ContextRefused(400, 'bad_request', 'a reference names its record');
   if (kind === 'change') {
@@ -139,7 +144,7 @@ export function contextFor(ctx, state, chats) {
 export async function handleContext(ctx, { kind, id, item, owner, body, search, context }) {
   switch (kind) {
     case 'context':
-      return ctx.sendJson(200, context.list(owner, id));
+      return ctx.sendJson(200, await freshness(ctx, context.list(owner, id)));
     case 'context-choices':
       context.list(owner, id); // the draft is the owner's
       return ctx.sendJson(200, await choices(ctx, search));
@@ -156,6 +161,19 @@ export async function handleContext(ctx, { kind, id, item, owner, body, search, 
       return ctx.sendJson(201, { attachment: context.finish(owner, id, item) });
     case 'context-remove':
       return ctx.sendJson(200, context.remove(owner, id, item));
+    case 'context-refresh': {
+      const current = context.list(owner, id).attachments.find((attachment) => attachment.id === item);
+      const ref = current?.reference;
+      if (!ref || ref.kind !== 'source' || !ref.path || !Number.isInteger(ref.start) || !Number.isInteger(ref.end)) {
+        throw new ContextRefused(400, 'not_refreshable', 'only a pinned project excerpt can be refreshed');
+      }
+      const data = await source(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
+      if (data.kind !== 'blob') throw new ContextRefused(404, 'not_found', 'the source is no longer a file');
+      return ctx.sendJson(200, { changed: data.blob !== ref.blob, proposal: {
+        kind: 'source', path: data.path, start: data.start, count: data.end - data.start + 1,
+        commit: data.commit, blob: data.blob, claim: ref.claim, text: data.text,
+      } });
+    }
     case 'context-preview': {
       const image = context.preview(owner, id, item);
       return ctx.send(200, image.bytes, {
@@ -166,4 +184,20 @@ export async function handleContext(ctx, { kind, id, item, owner, body, search, 
     default:
       return ctx.sendJson(404, { error: { code: 'not_found', message: 'nothing is served here' } });
   }
+}
+
+/** Mark source excerpts changed or missing at the current repository snapshot. Keep their saved
+ * revision and text intact; refresh is a separate preview followed by a new explicit pin. */
+async function freshness(ctx, listed) {
+  const attachments = await Promise.all(listed.attachments.map(async (attachment) => {
+    const ref = attachment.reference;
+    if (!ref || ref.kind !== 'source' || !ref.path || !Number.isInteger(ref.start) || !Number.isInteger(ref.end)) return attachment;
+    try {
+      const current = await source(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
+      return { ...attachment, source_state: current.blob === ref.blob ? 'current' : 'changed', current_commit: current.commit };
+    } catch (error) {
+      return { ...attachment, source_state: error?.code === 'not_found' ? 'missing' : 'unknown' };
+    }
+  }));
+  return { ...listed, attachments };
 }

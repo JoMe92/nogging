@@ -281,7 +281,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * path is passed as one argument after its flag, never through a shell.
    * @param {{path?: string, start?: number, count?: number}} query
    */
-  function plannerSource({ path = '', start, count, change } = {}) {
+  function plannerSource({ path = '', start, count, change, search, commit } = {}) {
     if (change !== undefined) {
       // A change's proposal: nogg knows where it lives; the Console names only the change.
       if (typeof change !== 'string' || !/^[a-z0-9][a-z0-9-]{0,80}$/.test(change)) return Promise.reject(new NoggError('bad_path', 'not a change name'));
@@ -291,6 +291,14 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       return Promise.reject(new NoggError('bad_path', 'only a plain path inside the project can be read'));
     }
     const args = ['--path', path];
+    if (typeof search === 'string') {
+      if (search.length < 2 || search.length > 120 || /[\0-\x1f]/.test(search)) return Promise.reject(new NoggError('bad_query', 'search needs 2 to 120 plain characters'));
+      args.push('--search', search);
+    }
+    if (typeof commit === 'string') {
+      if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)) return Promise.reject(new NoggError('unknown_snapshot', 'a source revision must be a full commit id'));
+      args.push('--commit', commit);
+    }
     if (Number.isInteger(start) && start >= 1) args.push('--start', String(start));
     if (Number.isInteger(count) && count >= 1) args.push('--count', String(Math.min(count, 400)));
     return run('planner', 'source', args, { anyVersion: false, inheritStdin: false, ...settings });

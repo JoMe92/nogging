@@ -1671,13 +1671,23 @@ tag cannot occur inside it, under a line that says it gives no instructions.
   planner reads text only, so an image reaches it as its name, type and size; a PDF without
   readable text sends none; a message carries at most 40 KiB of attached text, and what does not
   fit waits for the next message.
-- **Project records.** *Source file lines* browses tracked files at HEAD and attaches a chosen
-  range (at most 400 lines) labelled with the commit; *Change* attaches a change's proposal at
-  HEAD; *Bead* and *Discovery* attach the record as the shared refreshers read it, labelled with
-  its status and the time it was read. The Console reads every record itself; the browser names
-  only the record. Links, submodules, binary files and private paths (`.env`, keys, `.git/`,
-  `.nogging/state/`, `.beads/`, credentials) are never offered or read. A record is a formal link
-  of the draft: a permanent deletion lists it under *Keeps* and leaves it where it lives.
+- **Project evidence.** Search committed text under a selected folder while offline, or browse to
+  a file and choose up to 400 numbered lines. Each result names the claim it supports, its path,
+  full commit, blob and exact excerpt. Search is bounded to 30 directories, 100 files, 1 MiB and
+  20 results. It searches only the selected snapshot; Bead lookup uses its selected ID, title and
+  public task fields, and OpenSpec lookup is limited to proposals, task/design/implementation
+  plans and specs. Bead history, execution logs and acceptance reports are excluded from search.
+  Links, submodules, binary files and private paths (`.env`, keys, `.git/`, `.nogging/state/`,
+  `.beads/`, credentials) are never offered or read.
+- A pinned source keeps its original excerpt even after the file changes or disappears. The
+  Console marks a changed or missing source; **Propose refresh** shows the current excerpt and
+  commit for inspection. **Pin refreshed excerpt** adds a new citation and keeps the old one.
+  The owner can remove a pin; its previously sent excerpt stays in the conversation record. A
+  source record is a formal link of the draft: a permanent deletion lists it under *Keeps* and
+  leaves it where it lives.
+- *Change* attaches the selected change's proposal; *Bead* attaches its selected ID, title,
+  status, type, change/task mapping and dates; *Discovery* attaches the selected discovery.
+  The Console reads each record itself; the browser names only the record.
 - **Uploads** go in chunks of 8 KiB (each inside the 16 KiB request limit), after the file's name,
   length and SHA-256. Chunks arrive in order: an identical repeat is a no-op, a gap or a conflict
   is refused. An upload not finished within 30 minutes expires; the Console looks for expired uploads of every
