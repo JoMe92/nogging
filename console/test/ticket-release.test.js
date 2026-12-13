@@ -29,6 +29,7 @@ globalThis.document = {
 };
 
 const { releaseSection } = await import('../web/views/ticket.js');
+const { setBusy } = await import('../web/components.js');
 const { BACKLOG_TEXT, COMPARISON_LIMIT, missingPrerequisites, planComparison, progressRows, readyUnheld, releaseConfirmation, releaseOffer,
   releaseProgress, scopeChoices } = await import('../web/ticket-release.js');
 const { BODY_RULES, parseActionBody } = await import('../server/actions.js');
@@ -170,6 +171,32 @@ test('the progress line and the result name what started and what waits', () => 
   assert.equal(releaseMessage({ release: { recorded: false }, launched: [], skipped: [] }), 'started no Lead');
   assert.match(releaseMessage({ launched: [{ bead: 'SPEC-e001', session: 'lead-1', kickoff: 'failed' }] }), /kickoff did not arrive at lead-1/);
   assert.equal(releaseMessage({ launched: [{ bead: '<b>', session: 'x y' }] }), 'started no Lead', 'odd names are dropped');
+});
+
+test('release plan shows busy then success', () => {
+  const attrs = new Map();
+  const button = {
+    textContent: 'Release plan',
+    getAttribute: (name) => attrs.has(name) ? attrs.get(name) : null,
+    setAttribute: (name, value) => attrs.set(name, value),
+    removeAttribute: (name) => attrs.delete(name),
+  };
+
+  setBusy(button, true);
+  assert.equal(button.textContent, 'Release plan…');
+  assert.equal(attrs.get('aria-busy'), 'true');
+  assert.ok(attrs.has('disabled'));
+  assert.equal(releaseProgress({ state: 'running' }), 'Starting Leads… each one can take a minute.');
+  setBusy(button, false);
+  assert.equal(button.textContent, 'Release plan');
+  assert.equal(releaseProgress({ state: 'done', message: 'released the plan; started Lead lead-a' }),
+    'Done: released the plan; started Lead lead-a.');
+});
+
+test('release plan shows failure without showing the plan as released', () => {
+  const status = releaseProgress({ state: 'failed', message: 'release transaction failed' });
+  assert.equal(status, 'Failed: release transaction failed.');
+  assert.doesNotMatch(status, /^(?:Done: )?released the plan/);
 });
 
 test('the write call outlasts the release budget of nogg', () => {
