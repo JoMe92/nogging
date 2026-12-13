@@ -25,7 +25,7 @@ globalThis.document = {
 };
 
 const { ticketNodes, stageSection } = await import('../web/views/ticket.js');
-const { card } = await import('../web/views/board.js');
+const { card, columnsNodes } = await import('../web/views/board.js');
 const { roadmapNodes } = await import('../web/views/roadmap.js');
 
 const walk = (node, visit) => {
@@ -75,6 +75,13 @@ test('a card and a roadmap keep hostile text as text too', () => {
   })];
   assert.ok(!tags(nodes).some((tag) => !['article', 'p', 'a', 'span', 'section', 'h2', 'progress', 'details', 'summary', 'ul', 'li', 'time', '#text'].includes(tag)));
   assert.ok(texts(nodes).filter((t) => t.includes(HOSTILE)).length >= 6);
+});
+
+test('the desktop Board offers a visible horizontal-scroll instruction', () => {
+  const [, hint, grid] = columnsNodes([], () => {});
+  assert.equal(hint.attrs.class, 'board-scroll-hint');
+  assert.match(texts([hint]).join(''), /Scroll horizontally to see all columns/);
+  assert.equal(grid.attrs.class, 'board-columns');
 });
 
 test('the ticket page has no control that edits a Bead', () => {

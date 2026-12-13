@@ -12,7 +12,7 @@
 
 ## 2. P1: Board layout and failure feedback
 
-- [ ] TASK-CUX-003 [standard] [~130 loc: focused Board layout slice] P1: The desktop Board keeps its final column visible or gives a clear indication that more columns are available by horizontal scrolling.
+- [x] TASK-CUX-003 [standard] [~130 loc: focused Board layout slice] P1: The desktop Board keeps its final column visible or gives a clear indication that more columns are available by horizontal scrolling.
   Tests: small (Console, in-process): “The final Board column is visible or a scroll affordance is visible at desktop width”.
   Check: scripts/console.test.sh.
 
