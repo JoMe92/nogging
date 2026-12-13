@@ -84,7 +84,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2, 5 and the planner-transfer requirement with the same title. Offer bounded graph and screen primitives with text equivalents. Render only validated local nodes and layout data with no raw HTML, scripts or external image loads. Record annotated selection, alternatives and rationale in the draft and preserve it on export.
   Tests: small (invalid graphs, safe text, cycles and missing labels). Medium (keyboard choice, narrow layout, reload and export). Check: console/test/planner-diagrams.test.js, console/test/planner-artifacts.test.js.
 
-- [ ] TASK-NCW-019 [standard] [~660 loc] Review a scoped brief before any formal planning.
+- [x] TASK-NCW-019 [standard] [~660 loc] Review a scoped brief before any formal planning.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Create a revision digest and preview of the exact shared text, public references, suggested task sizes, dependencies, collision warnings and unresolved scope. Select a coherent subset with prerequisites or revise an existing change. Ship a handoff skill that reuses OpenSpec rules and flags frozen work.
   Tests: small (cycle, dependency closure, secret removal, duplicate intent and freeze checks). Medium (redacted preview, existing ticket selection and private history exclusion). Check: console/test/planner-prepare.test.js, scripts/planner-skills.test.sh.
 
