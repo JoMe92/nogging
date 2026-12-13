@@ -70,7 +70,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §4–5 and the planner-evidence requirement with the same title. Add one host-configured search provider and the public-page reader with strict network boundaries. Preview the actual query, consent and allowed data. Separate search snippets from retrieved text, show provenance and allow removing a citation. No mandatory external service.
   Tests: small (URL policy, redaction, redirect, query consent and response limits). Medium (stub search and fetch, timeout, cancellation, malicious text and quoted sources). Check: scripts/planner-web-search.test.sh, console/test/planner-sources.test.js.
 
-- [ ] TASK-NCW-016 [complex] [~700 loc] Compare alternatives with bounded research and a source review skill.
+- [x] TASK-NCW-016 [complex] [~700 loc] Compare alternatives with bounded research and a source review skill.
   Follow design §4–5 and the planner-evidence requirement with the same title. Implement Project only, opt-in Auto, Research and separately confirmed Deep research. Preview and enforce aggregate calls, elapsed time and spend. Persist partial findings and distinguish observed fact, inference, uncertainty and conflicting claims. Ship source-quality examples and provider-independent evaluation fixtures.
   Tests: small (budget arithmetic, missing metering, source quality and contradictions). Medium (provider failures, cancel and restart without replay, opt-out and evidence export). Check: scripts/planner-research.test.sh, console/test/planner-research.test.js, scripts/planner-skills.test.sh.
 

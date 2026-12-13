@@ -290,13 +290,13 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   }
 
   /** Public research runs in the narrow host adapter; the exact public query travels on stdin. */
-  function plannerResearch({ query, grant, signal }) {
+  function plannerResearch({ query, grant, signal, timeoutMs = 45_000 }) {
     if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || /[\0-\x1f\x7f]/.test(query)
         || !/^[0-9a-f]{32}$/.test(grant ?? '')) {
       return Promise.reject(new NoggError('bad_request', 'public research needs a bounded query and one-use grant'));
     }
     return run('planner', 'web-search', ['--grant', grant], { anyVersion: false, inheritStdin: false, stdinText: JSON.stringify({ query }),
-      timeoutMs: 45_000, maxBytes: 512 * 1024, signal });
+      timeoutMs: Number.isFinite(timeoutMs) ? Math.min(45_000, Math.max(1, timeoutMs)) : 45_000, maxBytes: 512 * 1024, signal });
   }
 
   /**

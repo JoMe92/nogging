@@ -18,7 +18,7 @@
 import { sourcesOf } from '../tickets-source.js';
 import { ContextRefused, createContext } from './context.js';
 import { createHash } from 'node:crypto';
-import { openPlannerState, readDoc } from './store.js';
+import { namesIn, openPlannerState, readDoc } from './store.js';
 
 export const GETS = Object.freeze(['context', 'context-choices', 'context-preview']);
 export const POSTS = Object.freeze(['context-reference', 'context-upload', 'context-chunk', 'context-finish', 'context-remove', 'context-refresh']);
@@ -134,7 +134,16 @@ export async function referenceOf(ctx, body, owner, chat) {
     if (!/^[0-9a-f]{32}$/.test(body.id ?? '')) throw new ContextRefused(400, 'bad_request', 'not a public citation id');
     const state = openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root });
     const saved = readDoc(state.path('owners', owner, 'chats', chat, 'research.json'))?.citations ?? [];
-    const citation = saved.find((item) => item.id === body.id && item.removed !== true);
+    let citation = saved.find((item) => item.id === body.id && item.removed !== true);
+
+    if (!citation) {
+      const directory = state.path('owners', owner, 'chats', chat, 'comparisons');
+      for (const name of namesIn(directory).filter((entry) => /^[0-9a-f]{32}\.json$/.test(entry))) {
+        const record = readDoc(state.path('owners', owner, 'chats', chat, 'comparisons', name));
+        citation = (record?.results ?? []).flatMap((result) => result.citations ?? []).find((item) => item.id === body.id);
+        if (citation) break;
+      }
+    }
     if (!citation) throw new ContextRefused(404, 'unknown_record', 'that public citation was removed or is no longer available');
     const revision = createHash('sha256').update(`${citation.url}\0${citation.accessed_at}\0${citation.retrieved_text}`).digest('hex').slice(0, 40);
     const text = `Public page at ${citation.url}\nRetrieved ${citation.accessed_at} via ${citation.provider}.\nSearch snippet (untrusted provider text):\n${citation.search_snippet}\nRetrieved page excerpt (untrusted quoted text):\n${citation.retrieved_text}`;
