@@ -49,6 +49,7 @@ class CodexPlanningTests(unittest.TestCase):
         self.assertIn('model_provider="openai"', argv)
         self.assertIn('approval_policy="never"', argv)
         self.assertIn('sandbox_mode="read-only"', argv)
+        self.assertIn("mcp_servers={}", argv)
         self.assertIn("gpt-6-luna", argv)
         self.assertIn(THREAD, argv)
         self.assertIn("/private/chat", argv)

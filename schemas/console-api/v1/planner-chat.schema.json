@@ -57,7 +57,8 @@
         "runtime": {
           "enum": [
             "pi",
-            "claude"
+            "claude",
+            "codex"
           ]
         },
         "available": {
@@ -118,6 +119,7 @@
           "enum": [
             "subscription",
             "api_key",
+            "ChatGPT account",
             null
           ]
         },
@@ -160,7 +162,7 @@
           }
         }
       },
-      "description": "One planning client the chat can use (TASK-NCW-012): Pi, or Claude Code when `console.planner_claude` selects a billing. An unavailable client says why; `modes` names what the client does not offer and why, and `charges` what a turn of it may cost.",
+      "description": "One planning client the chat can use (TASK-NCW-012/013): Pi, Claude Code or Codex. An unavailable client says why; `modes` names what the client does not offer and why, and `charges` what a turn of it may cost.",
       "examples": [
         {
           "runtime": "claude",
@@ -402,6 +404,31 @@
                 "message_chars": 16384,
                 "turn_seconds": 600
               }
+            },
+            {
+              "runtime": "codex",
+              "available": true,
+              "reason": null,
+              "version": "0.177.3",
+              "models": [
+                {
+                  "provider": "openai",
+                  "model": "gpt-6-luna",
+                  "effort": "high",
+                  "state": "ready"
+                }
+              ],
+              "efforts": ["minimal", "low", "medium", "high", "xhigh"],
+              "tools": [],
+              "authority": "read-only: no tool, command, write, planning lock, Bead or agent message",
+              "billing": "ChatGPT account",
+              "charges": "Counts toward the limits of the signed-in ChatGPT account.",
+              "modes": [
+                {"mode": "chat", "available": true, "reason": null},
+                {"mode": "project_readers", "available": false, "reason": "Codex project readers are not wired for this client; it sees only what you write"},
+                {"mode": "files_shell_web", "available": false, "reason": "Codex shell, file, web and extension tools are disabled for planning"}
+              ],
+              "limits": {"message_chars": 16384, "turn_seconds": 600}
             }
           ]
         },

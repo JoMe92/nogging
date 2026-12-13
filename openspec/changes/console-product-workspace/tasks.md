@@ -56,7 +56,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Adapt the supported native structured stream to the chat contract with explicit capability checks and pinned identity. Confirm model, context transfer and possible charges on an explicit fork. Disable unavailable or overprivileged modes with reasons.
   Tests: small (runtime detection, event normalisation and authority refusal). Medium (stub Claude process, fork, cancellation and exact resume). Check: scripts/planner-claude.test.sh, console/test/planner-runtime.test.js.
 
-- [ ] TASK-NCW-013 [complex] [security] [~770 loc] Use Codex as a separately selected planning client.
+- [x] TASK-NCW-013 [complex] [security] [~770 loc] Use Codex as a separately selected planning client.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Implement the same adapter contract for a supported Codex thread. Verify account and model availability without enabling a logged-out provider. Preserve thread identity, separate browser and CLI context and show unsupported tools.
   Tests: small (thread mapping, read restrictions, provider override and no fallback). Medium (stub Codex stream, exact resume, unsupported version and redacted errors). Check: scripts/planner-codex.test.sh, console/test/planner-runtime.test.js.
 

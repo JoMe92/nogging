@@ -9574,6 +9574,10 @@ def planner_claude_module():
     console_api_modules()
     import planner_claude
     return planner_claude
+def planner_codex_module():
+    console_api_modules()
+    import planner_codex
+    return planner_codex
 def claude_auth_facts(claude):
     """`claude auth status --json`, reduced to what a planning turn decides from: signed in, with
     which method and provider, and where Claude keeps transcripts. No address, organisation or
@@ -9626,6 +9630,48 @@ def console_planner_claude_host(module, pi_host):
         spawn=spawn, ensure_private_dir=pi_host.ensure_private_dir, scrub=pi_host.scrub,
         projects_dir=os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects"),
         handle_sigterm=True, limits=pi_host.limits)
+def codex_auth_facts(codex):
+    """Return only whether Codex has a first-party ChatGPT login; never expose account data."""
+    home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    env = {name: os.environ[name] for name in ("PATH", "HOME", "LANG", "CODEX_HOME") if name in os.environ}
+    try:
+        done = subprocess.run([codex, "login", "status"], capture_output=True, text=True, timeout=10,
+                              stdin=subprocess.DEVNULL, env=env, cwd=tempfile_dir())
+        output = (done.stdout + "\n" + done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return {"logged_in": False, "account": None}
+    if done.returncode != 0:
+        return {"logged_in": False, "account": None}
+    account = "chatgpt" if re.search(r"logged in using chatgpt", output, re.I) else None
+    auth_file = os.path.join(home, "auth.json")
+    try:
+        info = os.lstat(auth_file)
+        if not stat_module.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            auth_file = None
+    except OSError:
+        auth_file = None
+    return {"logged_in": bool(account), "account": account, "auth_file": auth_file}
+def console_planner_codex_host(module, pi_host):
+    """Codex planning facts: installed version, configured model rows and a private copyable login."""
+    codex = shutil.which("codex")
+    rows = []
+    try:
+        entry = model_selection_entry(load_model_selection(), "codex", PLANNER_TIER, CFG.get("tier_overrides", {}))
+        if isinstance(entry.get("model"), str):
+            rows = [{"provider": module.PROVIDER, "model": entry["model"], "effort": entry.get("effort")}]
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        rows = []
+    facts = codex_auth_facts(codex) if codex else {}
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    digest = hashlib.sha256(pi_host.root.encode("utf-8")).hexdigest()[:16]
+    return module.Host(
+        enabled=pi_host.enabled, codex=codex, version=_tool_version([codex, "--version"]) if codex else None,
+        rows=rows, auth=lambda: codex_auth_facts(codex) if codex else {}, auth_file=facts.get("auth_file"),
+        caller_class=pi_host.caller_class, claim=pi_host.claim, root=pi_host.root,
+        state_dir=str(Path(pi_host.sessions_dir).parent / "planner-codex"),
+        work_base=os.path.join(os.path.abspath(cache), "nogging-planner-codex", digest), env=dict(os.environ),
+        spawn=pi_host.spawn, ensure_private_dir=pi_host.ensure_private_dir, scrub=pi_host.scrub,
+        handle_sigterm=True, limits=pi_host.limits)
 def planner_seconds(console, key, default):
     """A planning-turn limit from the `console` block: whole seconds from 1 to 3600, else the default."""
     value = console.get(key)
@@ -9659,6 +9705,7 @@ def console_planner_command(args):
             return console_planner_source(args, api, now_fn)
         host = console_planner_host(planner, klass, claim)
         claude = planner_claude_module()
+        codex = planner_codex_module()
         if args.verb == "capabilities":
             caps = planner.capabilities(host)
             try:
@@ -9666,7 +9713,12 @@ def console_planner_command(args):
             except Exception:
                 other = {"runtime": "claude", "available": False, "reason": "Claude Code's planning state cannot be read",
                          "models": [], "efforts": [], "tools": []}
-            caps["clients"] = [dict(caps), other]
+            try:
+                third = codex.capabilities(console_planner_codex_host(codex, host))
+            except Exception:
+                third = {"runtime": "codex", "available": False, "reason": "Codex CLI planning state cannot be read",
+                         "models": [], "efforts": [], "tools": []}
+            caps["clients"] = [dict(caps), other, third]
             print(json.dumps(api.envelope(caps, now=now_fn), ensure_ascii=False))
             return 0
         # The grant names its client: claim it once, then hand the turn to that client's adapter.
@@ -9684,6 +9736,9 @@ def console_planner_command(args):
             params = (claimed.get("doc") or {}).get("params")
             if isinstance(params, dict) and params.get("runtime") == claude.RUNTIME:
                 claude.turn(console_planner_claude_host(claude, host), args.grant, sys.stdin.fileno(), emit)
+                return 0
+            if isinstance(params, dict) and params.get("runtime") == codex.RUNTIME:
+                codex.turn(console_planner_codex_host(codex, host), args.grant, sys.stdin.fileno(), emit)
                 return 0
             if isinstance(params, dict) and params.get("runtime") not in (None, "pi"):
                 emit(planner.done_event("refused", code="bad_grant", message="the grant names a planning client this host does not have"))

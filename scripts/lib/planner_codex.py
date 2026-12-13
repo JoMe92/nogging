@@ -58,7 +58,7 @@ def codex_argv(codex: str, request: pp.TurnRequest, *, cwd: str, resume: str | N
                  "--skip-git-repo-check", "--json", "--model", request.model,
                  "--config", 'model_provider="openai"', "--config", 'approval_policy="never"',
                  "--config", 'sandbox_mode="read-only"', "--config", f"model_reasoning_effort={request.thinking}",
-                 "--config", 'web_search="disabled"', "--cd", cwd))
+                 "--config", 'web_search="disabled"', "--config", "mcp_servers={}", "--cd", cwd))
     if resume:
         argv.extend(("resume", resume, "-"))
     else:
@@ -432,6 +432,9 @@ def turn(host: Host, grant_id: str | None, stdin_fd: int, emit: Callable[[dict[s
     try:
         child = host.spawn(argv, codex_env(host.env, chat_home), cwd)
     except OSError:
+        if record is None:
+            shutil.rmtree(cwd, ignore_errors=True)
+            shutil.rmtree(chat_home, ignore_errors=True)
         return refuse("unavailable", "Codex CLI could not be started", status="failed")
     previous = signal.signal(signal.SIGTERM, pp._terminated) if host.handle_sigterm else None
     try:
