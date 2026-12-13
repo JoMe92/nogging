@@ -2,7 +2,7 @@
 
 ## 1. P1: Release feedback and touch targets
 
-- [ ] TASK-CUX-001 [standard] [~180 loc: focused UI feedback slice] P1: When the Product Owner releases a plan from a Ticket, the control shows that work is in progress and then gives a clear success or failure result. A failure never appears as a successful release.
+- [x] TASK-CUX-001 [standard] [~180 loc: focused UI feedback slice] P1: When the Product Owner releases a plan from a Ticket, the control shows that work is in progress and then gives a clear success or failure result. A failure never appears as a successful release.
   Tests: small (Console, in-process): “Release plan shows busy then success”; “Release plan shows failure without showing the plan as released”.
   Check: scripts/console.test.sh.
 
