@@ -35,6 +35,8 @@ PROTOCOL = 1
 MAX_REQUEST_BYTES = 4096
 READ_SECONDS = 5.0
 MAX_CONCURRENT = 2
+# Connections still sending their request; each is bounded by the read deadline.
+MAX_READERS = 16
 # The Console keeps a request for 120 s; the broker waits a little longer for its answer.
 APPROVAL_SECONDS = 130.0
 MAX_KEY_BYTES = 512
@@ -163,6 +165,12 @@ def ask_console(console_socket: str, session: str, query: str, client: socket.so
     raise Refused(code, DECISIONS[code])
 
 
+def visible(text: str) -> str:
+    """`text` without the characters a reader cannot see (HIDDEN_CATEGORIES): result text is
+    provider-controlled and must not carry hidden instructions or a disguised boundary."""
+    return "".join(c for c in text if unicodedata.category(c) not in HIDDEN_CATEGORIES)
+
+
 def search(query: str, key: str, *, search_fn=None) -> dict:
     """One provider request for the approved query: bounded snippets and public URLs, no page fetch."""
     deadline = time.monotonic() + research.MAX_TOTAL_SECONDS
@@ -172,9 +180,12 @@ def search(query: str, key: str, *, search_fn=None) -> dict:
     for index, item in enumerate(items, 1):
         if not isinstance(item, dict):
             continue
-        title = signals.clean_excerpt(str(item.get("title", "")), limit=300) or ""
-        snippet = signals.clean_excerpt(str(item.get("snippet", "")), limit=research.MAX_EXCERPT) or ""
-        url = signals.clean_excerpt(str(item.get("url", "")), limit=2048) or ""
+        raw_url = str(item.get("url", ""))
+        if visible(raw_url) != raw_url:
+            continue  # a URL with hidden characters is dropped, never silently altered
+        title = visible(signals.clean_excerpt(visible(str(item.get("title", ""))), limit=300) or "")
+        snippet = visible(signals.clean_excerpt(visible(str(item.get("snippet", ""))), limit=research.MAX_EXCERPT) or "")
+        url = signals.clean_excerpt(raw_url, limit=2048) or ""
         try:
             research.parse_public_url(url)
         except research.Refused:
@@ -196,10 +207,9 @@ class Broker:
         self.read_seconds = read_seconds
         self.approval_seconds = approval_seconds
         self.slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        self.readers = threading.BoundedSemaphore(MAX_READERS)
 
-    def answer(self, conn: socket.socket) -> dict:
-        line = read_line(conn, seconds=self.read_seconds)
-        query = parse_request(line)
+    def answer(self, conn: socket.socket, query: str) -> dict:
         if self._key is None:
             if self.key_problem == "unsafe_key":
                 raise Refused("unsafe_key", "The host's search key could not be delivered safely, so public search "
@@ -210,17 +220,25 @@ class Broker:
 
     def handle(self, conn: socket.socket) -> None:
         with conn:
-            if not self.slots.acquire(blocking=False):
-                reply(conn, {"ok": False, "error": {"code": "busy",
-                             "message": "Two public searches are already running; try again later."}})
+            # The request is read before a search slot is taken, so a slow sender holds only a
+            # reader, bounded by the read deadline, never one of the two search slots.
+            if not self.readers.acquire(blocking=False):
+                reply(conn, failure("busy", "Too many connections are sending search requests; try again later."))
                 return drain(conn)
             try:
-                response = {"ok": True, "result": self.answer(conn)}
+                query = parse_request(read_line(conn, seconds=self.read_seconds))
+            except Refused as refused:
+                return reply(conn, failure(refused.code, refused.message))
+            finally:
+                self.readers.release()
+            if not self.slots.acquire(blocking=False):
+                return reply(conn, failure("busy", "Two public searches are already running; try again later."))
+            try:
+                response = {"ok": True, "result": self.answer(conn, query)}
             except (Refused, research.Refused) as refused:
-                response = {"ok": False, "error": {"code": refused.code, "message": refused.message}}
+                response = failure(refused.code, refused.message)
             except Exception:
-                response = {"ok": False, "error": {"code": "provider_unavailable",
-                                                   "message": "Public search could not be completed."}}
+                response = failure("provider_unavailable", "Public search could not be completed.")
             finally:
                 # Free the slot before answering: a caller that has its answer may ask again at once.
                 self.slots.release()
@@ -250,6 +268,10 @@ class Broker:
         finally:
             server.close()
             path.unlink(missing_ok=True)
+
+
+def failure(code: str, message: str) -> dict:
+    return {"ok": False, "error": {"code": code, "message": message}}
 
 
 def reply(conn: socket.socket, response: dict) -> None:
