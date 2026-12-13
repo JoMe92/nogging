@@ -51,6 +51,7 @@ module.exports = {
     'scripts/lib/console_roadmap_plan.py',
     'scripts/lib/console_queue.py',
     'scripts/lib/console_automation.py',
+    'scripts/lib/automation_key.py',
     'scripts/lib/console_decision.py',
     'scripts/lib/console_receipts.py',
     'scripts/lib/console_ticket_board.py',
