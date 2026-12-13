@@ -202,7 +202,9 @@ assert.equal(readFileSync(calls, 'utf8'), '');
 console.log('local-planning');
 
 const auth = createAuth({ stateDir });
-const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth, deps: { stateDir, auth } });
+// The Console's session list, as `nogg api sessions` would report this one live Pi planner.
+const sessionsSource = { current: async () => ({ data: { groups: { planning: [{ name: 'sf-plan-e2e', role: 'planning', harness: 'pi', state: 'running' }] } } }) };
+const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth, deps: { stateDir, auth, sessionsSource } });
 const { port } = await server.listen();
 await until(() => existsSync(consoleSocket), 'the Console approval socket');
 const http = (method, path, { cookie, csrf, body } = {}) => new Promise((resolve, reject) => {
@@ -223,6 +225,7 @@ const pending = async () => (await http('GET', '/api/v1/pi-search', { cookie }))
 assert.match(await raw(brokerSocket, '{"v":1,"action":"approve","query":"q"}\n'), /bad_request/);
 assert.match(await raw(brokerSocket, '{"v":1,"action":"search","query":"q","grant":"' + 'a'.repeat(64) + '"}\n'), /bad_request/);
 assert.match(await raw(consoleSocket, '{"decision":"approved"}\n'), /refused/);
+assert.match(await raw(consoleSocket, '{"v":1,"session":"sf-plan-forged","query":"forged"}\n'), /unknown_session/);
 assert.deepEqual(await pending(), []);
 assert.deepEqual(readdirSync(stateDir).filter((name) => /grant/.test(name)), [], 'no grant directory is written');
 assert.deepEqual(readdirSync(runtime), ['broker.sock'], 'nothing beside the broker socket');
