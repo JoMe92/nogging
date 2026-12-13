@@ -1778,7 +1778,8 @@ exists, and at most one planner starts.
 | `POST …/drafts/<id>/transfer` `{"request", "digest", "project", "target", "consent": true}` | `201 {"transfer"}`; a repeat answers `200` with the same receipt and `duplicate: true` |
 | `POST …/drafts/<id>/transfer/<receipt>/retry` | `{"transfer"}`; a settled receipt is returned as it is |
 
-The operator can run the same verb at a terminal with `--title` and `--brief-file`. The manual
+The shapes are in `schemas/console-api/v1/planner-transfer.schema.json`. The operator can run the
+same verb at a terminal with `--title` and `--brief-file`. The manual
 **Hand to planner** flow of a ticket stays as it is. The code is `server/planner/transfer.js`,
 `server/routes/planner-transfer.js`, `web/views/planner-transfer-panel.js` and
 `scripts/lib/planner_transfer.py`.

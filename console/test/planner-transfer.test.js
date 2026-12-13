@@ -227,3 +227,18 @@ test('the mounted panel confirms with the server digest and retries the receipt 
   assert.deepEqual(sent[1], ['retry', receipt.receipt]);
   panel.leave();
 });
+
+test('the transfer contract: its examples and a live receipt conform', async () => {
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-transfer.schema.json', import.meta.url), 'utf8'));
+  const f = await fixture();
+  const live = await f.request(f.confirm());
+  const required = [...schema.$defs.receipt.required].sort();
+  for (const value of [...schema.$defs.receipt.examples, live]) {
+    assert.deepEqual(Object.keys(value).filter((key) => key !== 'duplicate').sort(), required);
+    assert.ok(schema.$defs.receipt.properties.state.enum.includes(value.state));
+    assert.ok(schema.$defs.receipt.properties.ticket_outcome.enum.includes(value.ticket_outcome));
+  }
+  const [example] = schema.$defs.confirmation.examples;
+  assert.deepEqual(Object.keys(example).sort(), [...schema.$defs.confirmation.required].sort());
+  assert.deepEqual(Object.keys(f.confirm()).sort(), Object.keys(example).sort());
+});
