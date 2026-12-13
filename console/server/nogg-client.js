@@ -20,7 +20,7 @@ export const API_VERSION = 1;
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
-export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'transfer']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'transfer', 'automation']);
 export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source', 'web-search']);
 
 /**
@@ -140,7 +140,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * The one write call: `nogg ticket <verb> <args>` with its own timeout (300 s) and
    * output cap (256 KiB). Resolves with the envelope's `data`, rejects with a NoggError that
    * carries the verb's error code (`not_allowed`, `bad_grant`, ...) or one of the client's own.
-   * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework' | 'settings' | 'roadmap' | 'queue' | 'answer' | 'transfer'} verb
+   * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework' | 'settings' | 'roadmap' | 'queue' | 'answer' | 'transfer' | 'automation'} verb
    * @param {string[]} args
    * @returns {Promise<unknown>}
    */
