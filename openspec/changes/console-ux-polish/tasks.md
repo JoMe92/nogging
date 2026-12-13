@@ -34,7 +34,7 @@
   Tests: small (Console, in-process): “A successful defer shows completion”; “A sent answer shows completion”.
   Check: scripts/console.test.sh.
 
-- [ ] TASK-CUX-008 [standard] [~140 loc: focused phone Settings slice] P2: At phone widths, each Settings sub-page remains reachable through a tab control, and the current tab is visually and accessibly distinguishable.
+- [x] TASK-CUX-008 [standard] [~140 loc: focused phone Settings slice] P2: At phone widths, each Settings sub-page remains reachable through a tab control, and the current tab is visually and accessibly distinguishable.
   Tests: small (Console, in-process): “Phone Settings tabs navigate to every sub-page”; “The active phone tab is distinguishable”.
   Check: scripts/console.test.sh.
 
