@@ -26,6 +26,7 @@ export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'home' },
   { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'planner' },
   { id: 'inbox', view: 'inbox', label: 'Inbox', href: '#/inbox', group: 'home' },
+  { id: 'reviews', view: 'reviews', label: 'Reviews', href: '#/reviews', group: 'home' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
@@ -46,7 +47,7 @@ export const BOTTOM_BAR = Object.freeze([
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  inbox: 'inbox', board: 'features', ticket: 'features', queue: 'queue', roadmap: 'queue', graph: 'queue',
+  inbox: 'inbox', reviews: 'reviews', board: 'features', ticket: 'features', queue: 'queue', roadmap: 'queue', graph: 'queue',
   agents: 'agents', session: 'agents', settings: 'settings', planner: 'planner',
 });
 
@@ -127,6 +128,7 @@ export function parseRoute(hash) {
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/inbox') return { view: 'inbox', params: {} };
+  if (path === '/reviews') return { view: 'reviews', params: {} };
   const report = /^\/inbox\/([a-z-]{1,40})\/([^/]+)$/.exec(path);
   if (report) {
     const ref = decoded(report[2]);
