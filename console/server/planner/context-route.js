@@ -17,6 +17,8 @@
 // with its revision. Ids, paths and names are checked against their patterns before any read.
 import { sourcesOf } from '../tickets-source.js';
 import { ContextRefused, createContext } from './context.js';
+import { createHash } from 'node:crypto';
+import { openPlannerState, readDoc } from './store.js';
 
 export const GETS = Object.freeze(['context', 'context-choices', 'context-preview']);
 export const POSTS = Object.freeze(['context-reference', 'context-upload', 'context-chunk', 'context-finish', 'context-remove', 'context-refresh']);
@@ -95,8 +97,19 @@ export async function choices(ctx, search) {
 }
 
 /** The record a reference names, read now: `{reference, title, text}` for context.reference(). */
-export async function referenceOf(ctx, body) {
+export async function referenceOf(ctx, body, owner, chat) {
   const { kind } = body;
+  if (kind === 'web') {
+    if (!/^[0-9a-f]{32}$/.test(body.id ?? '')) throw new ContextRefused(400, 'bad_request', 'not a public citation id');
+    const state = openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root });
+    const saved = readDoc(state.path('owners', owner, 'chats', chat, 'research.json'))?.citations ?? [];
+    const citation = saved.find((item) => item.id === body.id && item.removed !== true);
+    if (!citation) throw new ContextRefused(404, 'unknown_record', 'that public citation was removed or is no longer available');
+    const revision = createHash('sha256').update(`${citation.url}\0${citation.accessed_at}\0${citation.retrieved_text}`).digest('hex').slice(0, 40);
+    const text = `Public page at ${citation.url}\nRetrieved ${citation.accessed_at} via ${citation.provider}.\nSearch snippet (untrusted provider text):\n${citation.search_snippet}\nRetrieved page excerpt (untrusted quoted text):\n${citation.retrieved_text}`;
+    return { reference: { kind, id: citation.id, revision, url: citation.url, provider: citation.provider, accessed_at: citation.accessed_at },
+      title: citation.title || citation.url, text };
+  }
   if (kind === 'source') {
     const data = await source(ctx, { path: body.path, start: body.start, count: body.count, ...(body.commit ? { commit: body.commit } : {}) });
     if (data.kind !== 'blob') throw new ContextRefused(400, 'bad_request', 'attach a file\'s lines, not a directory');
@@ -150,7 +163,7 @@ export async function handleContext(ctx, { kind, id, item, owner, body, search, 
       return ctx.sendJson(200, await choices(ctx, search));
     case 'context-reference': {
       context.list(owner, id);
-      const found = await referenceOf(ctx, body);
+      const found = await referenceOf(ctx, body, owner, id);
       return ctx.sendJson(201, { attachment: context.reference(owner, id, found) });
     }
     case 'context-upload':

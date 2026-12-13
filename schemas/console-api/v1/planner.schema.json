@@ -282,6 +282,55 @@
         }
       ]
     },
+    "research_preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "token", "leaves_host", "data_sent", "provider", "expires_in_s"],
+      "properties": {
+        "query": { "type": "string", "maxLength": 500 },
+        "token": { "type": "string", "pattern": "^[0-9a-f]{48}$" },
+        "leaves_host": { "const": true },
+        "data_sent": { "const": ["the displayed query"] },
+        "provider": { "const": "brave" },
+        "expires_in_s": { "type": "integer", "minimum": 1, "maximum": 300 }
+      }
+    },
+    "public_citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "url", "provider", "query", "accessed_at", "search_snippet", "retrieved_text", "media_type"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "title": { "type": "string", "maxLength": 300 },
+        "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "provider": { "const": "brave" },
+        "query": { "type": "string", "maxLength": 500 },
+        "accessed_at": { "type": "string", "format": "date-time" },
+        "search_snippet": { "type": "string", "maxLength": 4000 },
+        "retrieved_text": { "type": "string", "maxLength": 4000 },
+        "media_type": { "enum": ["text/html", "text/plain", "application/xhtml+xml"] }
+      }
+    },
+    "research_sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["citations"],
+      "properties": { "citations": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/public_citation" } } }
+    },
+    "research_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "provider", "citations"],
+      "properties": {
+        "query": { "type": "string", "maxLength": 500 },
+        "provider": { "const": "brave" },
+        "citations": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/public_citation" } }
+      }
+    },
+    "citation_removed": {
+      "type": "object", "additionalProperties": false,
+      "required": ["removed"], "properties": { "removed": { "type": "string", "pattern": "^[0-9a-f]{32}$" } }
+    },
     "error": {
       "type": "object",
       "required": [
@@ -326,6 +375,23 @@
                 "planner_unavailable",
                 "too_large",
                 "planner_failed",
+                "bad_query",
+                "provider_unconfigured",
+                "provider_unavailable",
+                "provider_too_large",
+                "adapter_unavailable",
+                "research_unavailable",
+                "unsafe_url",
+                "timeout",
+                "cancelled",
+                "redirect_limit",
+                "page_unavailable",
+                "unsupported_page",
+                "response_too_large",
+                "preview_expired",
+                "consent_required",
+                "bad_citation",
+                "unknown_citation",
                 "not_found"
               ]
             },
@@ -376,6 +442,10 @@
     {
       "$ref": "#/$defs/one_draft"
     },
+    { "$ref": "#/$defs/research_preview" },
+    { "$ref": "#/$defs/research_sources" },
+    { "$ref": "#/$defs/research_result" },
+    { "$ref": "#/$defs/citation_removed" },
     {
       "$ref": "#/$defs/error"
     }

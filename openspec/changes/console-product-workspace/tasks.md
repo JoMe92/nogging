@@ -66,7 +66,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §4–5 and the planner-evidence requirement with the same title. Build project-only lookup over bounded repository snapshots and explicitly allowed Bead and OpenSpec fields. Link claims to paths, commit and exact excerpt. Let the owner inspect, pin, remove and refresh stale evidence. Keep non-selected private history out.
   Tests: small (source deduplication, exclusions and changed commits). Medium (local lookup with outbound network disabled and a missing source). Check: scripts/planner-project-search.test.sh, console/test/planner-sources.test.js.
 
-- [ ] TASK-NCW-015 [complex] [security] [~940 loc] Run opt-in public search and cite verified web excerpts.
+- [x] TASK-NCW-015 [complex] [security] [~940 loc] Run opt-in public search and cite verified web excerpts.
   Follow design §4–5 and the planner-evidence requirement with the same title. Add one host-configured search provider and the public-page reader with strict network boundaries. Preview the actual query, consent and allowed data. Separate search snippets from retrieved text, show provenance and allow removing a citation. No mandatory external service.
   Tests: small (URL policy, redaction, redirect, query consent and response limits). Medium (stub search and fetch, timeout, cancellation, malicious text and quoted sources). Check: scripts/planner-web-search.test.sh, console/test/planner-sources.test.js.
 

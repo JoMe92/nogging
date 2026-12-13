@@ -37,7 +37,7 @@ export const LIMITS = Object.freeze({
 export const UPLOAD_TTL_MS = 30 * 60_000;
 const SHA256 = /^[0-9a-f]{64}$/;
 const REQUEST = /^[A-Za-z0-9_-]{8,64}$/;
-export const REFERENCE_KINDS = Object.freeze(['source', 'change', 'bead', 'discovery']);
+export const REFERENCE_KINDS = Object.freeze(['source', 'change', 'bead', 'discovery', 'web']);
 
 /** A refused attachment request; the planner route answers it like a draft refusal. */
 export class ContextRefused extends DraftRefused {}

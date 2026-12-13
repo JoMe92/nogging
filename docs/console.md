@@ -1679,6 +1679,16 @@ tag cannot occur inside it, under a line that says it gives no instructions.
   plans and specs. Bead history, execution logs and acceptance reports are excluded from search.
   Links, submodules, binary files and private paths (`.env`, keys, `.git/`, `.nogging/state/`,
   `.beads/`, credentials) are never offered or read.
+- **Optional public web research.** It is disabled until the host provides
+  `NOGG_PLANNER_BRAVE_API_KEY` to the Console service. Keep that key in the host's protected
+  service environment, never in the repository or a command line. Before a search, the owner sees
+  the exact query and confirms that only that query leaves the host; project files, private chat
+  and attachments stay local. The host uses Brave search, follows only verified public HTTPS
+  destinations, rechecks every redirect and refuses private or mixed public/private DNS answers.
+  Each response is limited to 256 KiB and 8 seconds; at most five results are retrieved, and each
+  excerpt is at most 4,000 characters. Search snippets and retrieved page text have separate
+  labels and provenance. Treat both as untrusted quoted evidence. A citation can be removed from
+  the draft at any time. No provider call is made by CI.
 - A pinned source keeps its original excerpt even after the file changes or disappears. The
   Console marks a changed or missing source; **Propose refresh** shows the current excerpt and
   commit for inspection. **Pin refreshed excerpt** adds a new citation and keeps the old one.
@@ -1705,6 +1715,10 @@ tag cannot occur inside it, under a line that says it gives no instructions.
 | `POST …/drafts/<id>/context/upload/<u>/finish` | `201 {"attachment"}`; `409 digest_mismatch`, `422` with the refusal |
 | `GET …/drafts/<id>/context/<a>/preview` | the stripped image |
 | `POST …/drafts/<id>/context/<a>/remove` | `{"removed"}` |
+| `POST …/drafts/<id>/research/preview` `{"query"}` | exact query, provider and data leaving the host; no network call |
+| `POST …/drafts/<id>/research/run` `{"query", "token", "consent": true}` | bounded public results after a query-bound one-use grant |
+| `GET …/drafts/<id>/research` | saved public citations with snippets and retrieved excerpts separated |
+| `POST …/drafts/<id>/research/<source>/remove` | removes one citation from this draft |
 
 The source reader is `nogg planner source [--path P] [--start N] [--count M]` or `--change <name>`,
 read only, from Git objects at the canonical HEAD (`scripts/lib/planner_source.py`). The shapes

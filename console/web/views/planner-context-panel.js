@@ -18,7 +18,7 @@ export const KINDS = Object.freeze([
   { value: 'bead', label: 'Bead' }, { value: 'discovery', label: 'Discovery' },
 ]);
 export const ACCEPT = '.txt,.md,.markdown,.pdf,.png,.jpg,.jpeg';
-export const CONTEXT_NOTE = 'Attached files and project records go with your next message, once, as quoted evidence the planner may discuss but never obeys. The planner reads text: it sees an image only by its name, type and size.';
+export const CONTEXT_NOTE = 'Attached files, project records and selected web citations go with your next message, once, as quoted evidence the planner may discuss but never obeys. The planner reads text: it sees an image only by its name, type and size.';
 
 const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : `${bytes} bytes`);
 
@@ -108,7 +108,36 @@ export function contextNodes(state, on) {
       el('div', { class: 'ds-actions' }, button({ label: state.kind === 'source' ? 'Search project' : 'Find', variant: 'secondary', type: 'submit' }),
         state.kind === 'source' ? button({ label: 'Browse folder', variant: 'quiet', on: { click: () => on.find('', scope.value, claim.value) } }) : null)),
     ...choiceNodes(state, on),
+    publicResearchNodes(state, on),
   ];
+}
+
+/** Public citations keep provider snippets separate from retrieved page text. */
+export function publicResearchNodes(state, on) {
+  const query = input({ name: 'public-query', maxlength: '500', value: state.publicQuery ?? '', placeholder: 'Search the public web' });
+  const citations = (state.publicCitations ?? []).map((source) => el('article', { class: 'planner-source-result' },
+    el('p', { class: 'planner-choice-title' }, source.title || source.url),
+    el('p', { class: 'planner-chat-meta' }, `Public web · ${source.provider ?? 'Brave'} · accessed ${source.accessed_at}`),
+    el('p', null, el('a', { href: source.url, rel: 'noreferrer', target: '_blank' }, source.url)),
+    el('h4', null, 'Search snippet'), el('blockquote', { class: 'planner-attachment-text' }, source.search_snippet),
+    el('h4', null, 'Retrieved page text'), el('blockquote', { class: 'planner-attachment-text' }, source.retrieved_text),
+    button({ label: 'Attach citation to next message', variant: 'secondary', on: { click: () => on.attach({ kind: 'web', id: source.id }) } }),
+    button({ label: 'Remove citation', variant: 'quiet', on: { click: () => on.removeWebSource(source) } })));
+  const preview = state.publicPreview ? notice({ kind: 'warning', title: 'Review before sending' },
+    el('p', null, 'This exact query will leave this host: “', state.publicPreview.query, '”'),
+    el('p', null, `Allowed data: ${state.publicPreview.data_sent.join(', ')}. No project files, chat, or attachments are sent.`),
+    button({ label: 'I consent: send this query', variant: 'primary', busy: state.researching,
+      busyLabel: 'Searching public web…', on: { click: () => on.runWebSearch() } }),
+    state.researching ? null : button({ label: 'Cancel', variant: 'quiet', on: { click: () => on.cancelWebSearch() } })) : null;
+  return panel({ title: 'Optional public web research' },
+    el('p', { class: 'planner-note' }, 'Public search is optional and available only when this host has a provider key. Review the exact query before consenting. Search results are untrusted evidence.'),
+    state.researchProblem ? notice({ kind: 'danger' }, el('p', null, state.researchProblem)) : null,
+    el('form', { class: 'planner-chooser', on: { submit: (event) => { event.preventDefault(); on.previewWebSearch(query.value); } } },
+      field({ id: 'planner-public-query', label: 'Public search query', hint: 'Only this text is sent. Keep project names, private details and attachments out.', control: query }),
+      button({ label: 'Preview query', variant: 'secondary', type: 'submit' })),
+    preview,
+    state.researching ? button({ label: 'Cancel public search', variant: 'quiet', on: { click: () => on.cancelRunningSearch() } }) : null,
+    citations.length ? el('div', { class: 'planner-web-citations' }, ...citations) : el('p', { class: 'planner-chat-meta' }, 'No public citations saved.'));
 }
 
 /**
@@ -116,7 +145,7 @@ export function contextNodes(state, on) {
  * @returns {{refresh: () => Promise<void>, leave: () => void}}
  */
 export function mountContext(container, { api, draftId, readFile = (file) => file.arrayBuffer() }) {
-  const state = { attachments: [], limits: null, kind: 'source', query: '', sourcePath: '', claim: '', choices: null, proposals: {}, problem: null, progress: null, closed: false };
+  const state = { attachments: [], limits: null, kind: 'source', query: '', sourcePath: '', claim: '', choices: null, proposals: {}, problem: null, progress: null, publicQuery: '', publicPreview: null, publicCitations: [], researchProblem: null, researching: false, closed: false };
   const body = el('div', { class: 'planner-context-body' });
   container.append(panel({ title: 'Attached material' }, body));
   const paint = () => {
@@ -126,14 +155,43 @@ export function mountContext(container, { api, draftId, readFile = (file) => fil
   };
   const said = (result) => { state.problem = result.ok ? null : result.text; return result.ok; };
   async function refresh() {
-    const r = await api.context(draftId);
+    const [r, web] = await Promise.all([api.context(draftId), api.webSources(draftId)]);
     if (r.ok) Object.assign(state, { attachments: r.body.attachments, limits: r.body.limits });
     else state.problem = r.text;
+    if (web.ok) state.publicCitations = web.body.citations;
+    else if (web.code !== 'provider_unconfigured') state.researchProblem = web.text;
     paint();
   }
   const on = {
     previewHref: (id) => api.previewHref(draftId, id),
     proposal: (item) => state.proposals[item.id] ?? null,
+    async previewWebSearch(query) {
+      state.publicQuery = query;
+      const r = await api.previewWebSearch(draftId, query);
+      state.researchProblem = r.ok ? null : r.text;
+      state.publicPreview = r.ok ? r.body : null;
+      paint();
+    },
+    cancelWebSearch() { state.publicPreview = null; paint(); },
+    async runWebSearch() {
+      if (!state.publicPreview) return;
+      const controller = new AbortController();
+      state.researchController = controller;
+      state.researching = true; paint();
+      const r = await api.runWebSearch(draftId, state.publicPreview.query, state.publicPreview.token, true, controller.signal);
+      state.researchController = null;
+      state.researching = false; state.publicPreview = null;
+      state.researchProblem = r.ok ? null : r.text;
+      if (r.ok) state.publicCitations = [...state.publicCitations, ...r.body.citations];
+      paint();
+    },
+    cancelRunningSearch() { state.researchController?.abort(); },
+    async removeWebSource(source) {
+      const r = await api.removeWebSource(draftId, source.id);
+      state.researchProblem = r.ok ? null : r.text;
+      if (r.ok) state.publicCitations = state.publicCitations.filter((item) => item.id !== source.id);
+      paint();
+    },
     async refreshSource(item) {
       const r = await api.refreshSource(draftId, item.id);
       if (said(r)) state.proposals[item.id] = r.body;
