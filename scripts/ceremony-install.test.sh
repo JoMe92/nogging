@@ -49,10 +49,15 @@ for name, raw in skills.items():
     for kind in ("claude", "agents"):
         if (kind, name) not in named:
             bad.append(f"the lean block does not name .{kind}/skills/{name}/SKILL.md")
-    if not re.search(rf"^---\nname: {name}\ndescription: \S.*\n---\n", raw):
+    front_matter = re.match(r"^---\n(.*?)\n---\n", raw, re.S)
+    fields = front_matter.group(1).splitlines() if front_matter else []
+    if not fields or fields[0] != f"name: {name}" or not any(
+        re.match(r"^description: \S", field) for field in fields[1:]
+    ):
         bad.append(f"{name}/SKILL.md lacks the name and description front matter")
 if set(skills) != {"nogging-lead-workflow", "nogging-planning", "nogging-sessions",
-                   "nogging-specialists", "nogging-recovery", "source-review"}:
+                   "nogging-specialists", "nogging-recovery", "source-review",
+                   "planner-handoff"}:
     bad.append(f"unexpected skill set: {sorted(skills)}")
 
 # "The hard rules survive the diet": every phrase is in today's block (so the
@@ -187,7 +192,7 @@ skills_installed() { # <repo>: every source skill, byte-equal, under both roots
 }
 named_skills_exist() { # <repo>: every skill path the installed block names is a file
   local rel
-  for rel in $(grep -o '\.\(claude\|agents\)/skills/nogging-[a-z-]*/SKILL\.md' "$1/AGENTS.md" | sort -u); do
+  for rel in $(grep -o '\.\(claude\|agents\)/skills/[a-z][a-z-]*/SKILL\.md' "$1/AGENTS.md" | sort -u); do
     [ -f "$1/$rel" ] || return 1
   done
   grep -q 'skills/nogging-' "$1/AGENTS.md"
