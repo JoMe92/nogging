@@ -673,6 +673,45 @@ PI_ID
       set -- "$@" --append-system-prompt "$(cat "$prompt")"
     fi
     echo "nogg: starting Pi for ${bead:-<no bead>} in $(pwd) (authority=${authority} read-only=${read_only} mcp=${mcp} session_id=${session_id:-} resume_id=${resume_id:-})"
+    # Public search keeps the provider credential in this host-side broker.
+    # Pi receives only a private Unix socket path, never the provider key.
+    case " $pi_extensions " in
+      *" web-fetch "*)
+        if [ "$authority" = trusted ] && [ "$read_only" -eq 0 ] \
+            && [ "${NOGG_SESSION_ROLE:-}" = planning ] && [ -n "${NOGG_SESSION_NAME:-}" ]; then
+          pi_search_runtime=$(mktemp -d /tmp/nogg-pi-search.XXXXXX)
+          chmod 700 "$pi_search_runtime"
+          pi_search_socket="$pi_search_runtime/bridge.sock"
+          export NOGGING_ROOT="$(pwd)" NOGG_PI_RESEARCH_SOCKET="$pi_search_socket"
+          python3 "$repo_root/scripts/lib/pi_planner_research.py" --serve "$pi_search_socket" \
+            </dev/null >/dev/null 2>&1 &
+          pi_search_pid=$!
+          pi_search_cleanup() {
+            if [ -n "${pi_search_pid:-}" ]; then
+              kill "$pi_search_pid" 2>/dev/null || true
+              wait "$pi_search_pid" 2>/dev/null || true
+            fi
+            if [ -n "${pi_search_runtime:-}" ]; then
+              python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$pi_search_runtime"
+            fi
+          }
+          trap pi_search_cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          if ! python3 "$repo_root/scripts/lib/pi_planner_research.py" --wait "$pi_search_socket"; then
+            echo "session-launch: the Pi public search bridge did not start" >&2
+            exit 1
+          fi
+          unset NOGG_PLANNER_BRAVE_API_KEY
+          if pi "$@"; then pi_status=0; else pi_status=$?; fi
+          pi_search_cleanup
+          pi_search_pid=
+          pi_search_runtime=
+          trap - EXIT INT TERM
+          exit "$pi_status"
+        fi
+        ;;
+    esac
     exec pi "$@"
     ;;
   *)
