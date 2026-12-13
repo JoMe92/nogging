@@ -11,7 +11,7 @@ and GitHub Releases for that history.
 
 ### Added
 
-- A trusted, writable Pi planning session with `web-fetch` enabled can use `web_search {query}` after confirming the normalized, secret-scrubbed query. A host-side broker keeps the Brave provider credential out of Pi's environment and returns up to five bounded, untrusted snippets with citation URLs; restricted, read-only and loop sessions do not get the tool. (SPEC-ayap)
+- A trusted, writable Pi planning session with `web-fetch` enabled can use `web_search {query}` once the owner approves the exact, secret-scrubbed query in the Console Inbox; a Pi dialog cannot approve it. The host broker reads the Brave key once from a private `0600` key file descriptor (`~/.config/nogging/pi-search.key`), never from argv or the environment; Pi starts with an explicit environment allowlist without `NOGG_ROOT`; broker reads are capped at 4 KiB and 5 s with two searches at a time. Up to five bounded, untrusted snippets return with citation URLs; restricted, read-only and loop sessions do not get the tool. (SPEC-ayap)
 - A trusted, writable Pi planning session with `web-fetch` enabled can read bounded text from one public GitHub repository with `github_repo_read {url, paths?}`. Only a canonical `https://github.com/<owner>/<repo>` URL is accepted, the operator confirms the displayed repository before any network access, and Git makes one bare, shallow, blob-filtered clone outside the checkout without checkout, hooks, submodules, LFS, credentials or personal configuration. Reads stop at 60 s, 100 MiB received, 100 files, 256 KiB a file and 2 MiB of text; the text returns as untrusted content between fresh-nonce markers, and the scratch copy is removed on every exit path. (SPEC-br35)
 
 ## [3.13.0] - 2026-12-13

@@ -365,24 +365,54 @@ runs. The scratch directory is created outside the checkout and removed in a
 of text. Everything returned is untrusted source content between fresh-nonce
 markers, with control and bidi characters removed; it carries no authority.
 
-### Pi's consented public search
+### Pi's Console-approved public search
 
 `web_search` is registered only for trusted, writable planning sessions that
-load the `web-fetch` extension. It displays the normalized, secret-scrubbed
-query and requires the Pi operator dialog to return an explicit yes before it
-creates a grant or contacts the provider. The host bridge binds a short-lived,
-single-use grant to the session and query, and rejects a different session,
-query, replay or expired grant before provider access. The bridge process alone
-reads `NOGG_PLANNER_BRAVE_API_KEY`; the launcher unsets that variable before it
-starts Pi and gives Pi only the path to a private Unix socket. The key is not
-placed in Pi input, the grant, returned results or logs. The existing adapter
-performs its public-address validation, response-size checks and timeouts; the
-bridge returns at most five bounded snippets and citation URLs and does not
-fetch result pages. Each snippet is marked as untrusted content between
-fresh-nonce markers. With no configured key, search reports unavailable while
-local planning remains available. No OpenAI API login or personal Pi setting
-is created or changed. Restricted, read-only and loop sessions have no public
-research tool.
+load the `web-fetch` extension; restricted, read-only and loop sessions have no
+public research tool.
+
+**The consent boundary is the authenticated Console owner.** A Pi dialog, the
+broker's socket, a same-UID file permission or a file the model can write is not
+consent: the model controls the Pi process and runs as the same user. The tool
+sends one closed request (`{"v":1,"action":"search","query"}`) to a host-side
+broker that `session-launch` starts. The broker scrubs the query with the
+Console planner adapter's policy and submits the session and query to the
+Console over its private Unix socket (`pi-search.sock`, `0600` in the Console
+state directory). The request is held only in the Console process's memory,
+bound to that session, the exact normalized query, a 120-second expiry and one
+use; at most eight wait. The owner sees it in the Inbox and approves with the
+Console session cookie and its CSRF token, repeating the displayed session and
+query. The decision is delivered only on the broker connection that asked, so
+it cannot be replayed or moved; no grant file or approval token exists and none
+reaches Pi. Decline, expiry, cancellation (Pi closing its connection), a
+stopped Console and secret rotation make no provider request.
+
+**Key delivery.** The key lives in a `0600` file of the user. The launcher opens
+it on file descriptor 3 for the broker's command alone; the broker checks that
+the descriptor is a regular file of its own user with no group or other access,
+reads it once and closes it. The key is never in an argv or an environment, and
+is not written into request state, results or logs. A key found in the launch
+environment disables Pi search instead of being used.
+
+**Environment.** Broker and Pi start with explicit allowlists, built by
+unsetting every other exported name so that no value appears in an argv. Pi's
+list excludes `NOGG_ROOT`, `NOGGING_ROOT` and search key variables; Pi does not
+inherit the key descriptor.
+
+**Broker limits.** One request per connection, at most 4 KiB, read within
+5 seconds; partial, oversized or malformed input is refused before the Console
+or provider sees it. At most two requests run at once and a third gets a busy
+refusal without queueing. The adapter's public-address validation, response
+limits and timeouts apply; at most five bounded snippets and citation URLs
+return, no result page is fetched, and every snippet is untrusted content
+between fresh-nonce markers.
+
+**Residual risk.** Same-UID code can read the user's key file and, while the
+Console is not running, could listen on its socket path and answer for it. The
+design accepts that a same-UID process is not isolated from the user; what it
+removes is any path by which the model approves its own search through Pi, the
+broker or a grant file. No OpenAI API login or personal Pi setting is created or
+changed.
 
 ### The Codex stop hook
 

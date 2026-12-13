@@ -213,20 +213,49 @@ its conventions are described in [Pi extensions](pi-extensions.md).
 
 With `web-fetch` enabled, a **trusted, writable planning session** also gets
 `web_search {query}`. Restricted, read-only, loop and non-planning sessions do
-not register it. The tool normalizes and scrubs the query on the host, displays
-that exact text and asks you to confirm before provider access. A refusal,
-dismissed dialog, cancellation or missing confirmation makes no search request.
+not register it.
 
-The host uses `NOGG_PLANNER_BRAVE_API_KEY` for the configured Brave search
-adapter. `session-launch` keeps the key in a host-side broker and removes it
-from Pi's environment; Pi receives only the private socket path. A short-lived,
-one-use grant binds the displayed query to the session. Up to five bounded
-snippets return with their source URLs and access times, between fresh-nonce
-markers that label the results as untrusted content. Search does not fetch the
-result pages; use `web_fetch` for a page you choose. This feature does not sign
-Pi into an OpenAI API account or change personal Pi settings. If the host has
-no Brave key configured, the tool reports that search is unavailable and local
-planning can continue.
+**Approval happens in the Console, not in Pi.** The model controls the Pi
+process, so nothing inside Pi can approve a search. `session-launch` starts a
+host-side search broker beside Pi; the tool sends it one request and waits. The
+broker scrubs secrets from the query and asks the running Nogging Console, which
+shows the request in the **Inbox** under *Pi search approvals*: the requesting
+session, the exact query that would leave the host and its expiry. Log in to the
+Console and choose **Approve this search** or **Decline**. A request waits at
+most 120 seconds and is used once. A decline, an expiry, a cancelled tool call,
+a stopped Console or an ended Console login (`nogg console login --rotate`)
+makes no provider request. Any notice Pi shows is only a preview.
+
+**The search key.** Put the Brave search key in
+`~/.config/nogging/pi-search.key` (or the file `NOGG_PI_SEARCH_KEY_FILE` names),
+owned by you with mode `0600`:
+
+```bash
+install -m 600 /dev/null ~/.config/nogging/pi-search.key
+$EDITOR ~/.config/nogging/pi-search.key   # one line: the key
+```
+
+The launcher opens that file on a descriptor for the broker alone; the broker
+checks its owner and mode, reads it once and closes it. The key is never in an
+argv or an environment. If `NOGG_PLANNER_BRAVE_API_KEY` is set in the launch
+environment, Pi search stays off: a key there is not a safe channel. (The
+Console planner's own search keeps reading that variable from the Console
+service.)
+
+**Pi's environment** is an explicit allowlist: your login, terminal, locale and
+XDG variables, Git configuration, the `NOGG_SESSION_*` facts, tmux and herdr
+pane variables, `PI_*`, Beads settings and the four model provider keys named
+above. Everything else, including `NOGG_ROOT`, `NOGGING_ROOT` and any search key
+variable, is dropped, and Pi receives only the broker's socket path.
+
+**Limits.** The broker reads one request of at most 4 KiB within 5 seconds and
+runs at most two searches at a time; a third gets a busy refusal. Up to five
+bounded snippets return with their source URLs and access times, between
+fresh-nonce markers that label the results as untrusted content. Search does
+not fetch the result pages; use `web_fetch` for a page you choose. This feature
+does not sign Pi into an OpenAI API account or change personal Pi settings.
+Without a key file, a running Console or a broker, the tool reports that search
+is unavailable and local planning continues.
 
 ## Reading a public GitHub repository — `github_repo_read`
 
