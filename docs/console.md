@@ -1737,6 +1737,52 @@ are in `schemas/console-api/v1/planner-context.schema.json`. The code is
 `server/planner/extract.js`, `server/planner/context.js`, `server/planner/context-route.js` and
 `web/views/planner-context-panel.js`.
 
+### Handing a draft to formal planning
+
+Below the Plan pane, **Hand over to formal planning** shows the exact brief that leaves the draft:
+the shared sections of the current plan revision, with secrets redacted, and nothing from the
+chat, attachments or history. The server builds this preview itself from the saved revision and
+the open interview questions. An open question, a dependency cycle or frozen work blocks it.
+**Hand over to the planner** stays off until you tick the consent box.
+
+The confirmation sends only the preview's digest, the project id, the target (`new`) and a request
+id. The server checks each field against its own preview: `400 consent_required`, or `409`
+`digest_mismatch` (the plan changed: review the fresh preview), `target_mismatch`,
+`project_mismatch` or `scope_blocked`. It then writes a **transfer receipt** to the owner's private
+planner state, before anything else happens. Only after that does it run `nogg ticket transfer
+--receipt <r> --digest <d> --project <p> --target new --grant <g>`. The single-use grant binds
+the receipt, digest, project, target, title and brief, and the brief never travels as an
+argument. Under a checkout-wide lock, nogg finds or creates exactly one human ticket. The brief
+becomes the ticket's description, data the planner reads with `bd show`, never part of its
+kickoff. nogg then hands the ticket to the same `nogg ticket plan` path as **Hand to planner**,
+so the planner, its worktree, `plan-begin` and the rest of the planning sequence are unchanged.
+
+Each receipt shows its state:
+
+- **planning**: the planner is named.
+- **waiting_for_lock**: the ticket is recorded, and the planner that holds the planning lock is
+  named. Nothing is taken from it; press **Retry this hand-over** once the lock is free.
+- **not_started**: the ticket is recorded, but the launch was refused. Retry to start the planner.
+- **unknown**: the answer was lost. Retry to reconcile it.
+- **refused**: final; review a fresh preview.
+
+A retry, a second press, a second tab or another request id for the same preview reuses the same
+receipt. nogg finds that receipt's ticket again by its create key `transfer-<receipt>` or its
+`nogg_transfer` metadata. It finds a ticket made for the same digest under another receipt as a
+`duplicate`. It refuses the same receipt with another digest or target. So at most one ticket
+exists, and at most one planner starts.
+
+| Route | Answer |
+| --- | --- |
+| `GET …/drafts/<id>/transfer` | `{"project", "target", "preview", "transfers"}` |
+| `POST …/drafts/<id>/transfer` `{"request", "digest", "project", "target", "consent": true}` | `201 {"transfer"}`; a repeat answers `200` with the same receipt and `duplicate: true` |
+| `POST …/drafts/<id>/transfer/<receipt>/retry` | `{"transfer"}`; a settled receipt is returned as it is |
+
+The operator can run the same verb at a terminal with `--title` and `--brief-file`. The manual
+**Hand to planner** flow of a ticket stays as it is. The code is `server/planner/transfer.js`,
+`server/routes/planner-transfer.js`, `web/views/planner-transfer-panel.js` and
+`scripts/lib/planner_transfer.py`.
+
 ## Security
 
 The Console is built for the day it can start agents, so its rules apply from the first

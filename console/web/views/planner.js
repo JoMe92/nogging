@@ -14,6 +14,7 @@ import { mountChat } from './planner-chat-panel.js';
 import { mountInterview } from './planner-interview-panel.js';
 import { mountContext } from './planner-context-panel.js';
 import { mountPlanPane } from './planner-artifacts-panel.js';
+import { mountTransfer } from './planner-transfer-panel.js';
 import { plannerPanes } from './planner-panes.js';
 import { lifetimeNodes, retentionNodes } from './planner-lifetime.js';
 
@@ -132,11 +133,13 @@ registerView('planner', {
         // The three pane roots stay mounted while hidden so tab switches preserve chat text/focus.
         const attached = mountContext(sourcesPane, { api, draftId: draft.id });
         const plan = mountPlanPane(planPane, { api, draftId: draft.id });
+        // The hand-over to formal planning sits below the plan it shares (TASK-NCW-020).
+        const transfer = mountTransfer(planPane, { api, draftId: draft.id });
         const mounted = mountChat(chatPane, { api, draftId: draft.id, readUsage, onTurnEnd: () => attached.refresh(),
           onSuggestion: (text) => { plan.suggest(text); workspace.activate('plan'); } });
         // The guided interview is optional and sits after the chat, never instead of it (TASK-NCW-011).
         const interview = mountInterview(chatPane, { api, draftId: draft.id });
-        chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); attached.leave(); plan.leave(); } } };
+        chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); attached.leave(); plan.leave(); transfer.leave(); } } };
       }
       return chat.host;
     };

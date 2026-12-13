@@ -172,3 +172,58 @@ test('receipts are the owner\'s and the route takes only a draft and a receipt i
   assert.deepEqual(transferRoute(`/api/v1/planner/drafts/${'c'.repeat(32)}/transfer/${'d'.repeat(32)}/retry`), { id: 'c'.repeat(32), receipt: 'd'.repeat(32) });
   assert.equal(transferRoute(`/api/v1/planner/drafts/${'c'.repeat(32)}/transfer/../retry`), null);
 });
+
+// The panel: pure view tests with a fake document (helpers/fake-dom.js).
+const dom = await import('./helpers/fake-dom.js');
+const { CONSENT_TEXT, mountTransfer, transferNodes, transferStatus } = await import('../web/views/planner-transfer-panel.js');
+const buttonsOf = (nodes) => dom.findAll(nodes, (n) => n.tag === 'button');
+const labelled = (nodes, label) => buttonsOf(nodes).find((b) => dom.textOf(b).includes(label));
+const openPreview = { digest: 'd'.repeat(64), shared_text: '## goals\nFilter the board', warnings: [], unresolved_questions: [], blocked: false };
+
+test('Hand over needs explicit consent and stays off for a blocked preview', () => {
+  const base = { preview: openPreview, transfers: [], consent: false, busy: false, problem: null };
+  const off = transferNodes(base, {});
+  assert.ok(dom.textOf(off).includes('## goals\nFilter the board'));
+  assert.ok(dom.textOf(off).includes(CONSENT_TEXT));
+  assert.equal(labelled(off, 'Hand over').attrs.disabled !== undefined, true);
+  assert.equal(labelled(transferNodes({ ...base, consent: true }, {}), 'Hand over').attrs.disabled, undefined);
+  const blocked = transferNodes({ ...base, consent: true, preview: { ...openPreview, blocked: true, unresolved_questions: ['Which users?'] } }, {});
+  assert.ok(dom.textOf(blocked).includes('Open question: Which users?'));
+  assert.notEqual(labelled(blocked, 'Hand over').attrs.disabled, undefined);
+});
+
+test('a receipt shows its planner, the lock owner and a retry only where one is safe', () => {
+  const lock = transferStatus({ state: 'waiting_for_lock', ticket: 'SPEC-t1', lock_owner: 'sf-planning-other-tmux' });
+  assert.match(lock.text, /Planner sf-planning-other-tmux holds the planning lock/);
+  assert.equal(lock.retry, true);
+  assert.match(transferStatus({ state: 'unknown' }).text, /never makes a second ticket/);
+  assert.equal(transferStatus({ state: 'planning', ticket: 'SPEC-t1', session: 's1' }).retry, false);
+  assert.equal(transferStatus({ state: 'refused', message: 'no' }).retry, false);
+  const nodes = transferNodes({ preview: null, transfers: [{ receipt: 'r'.repeat(32), state: 'unknown' }, { receipt: 'q'.repeat(32), state: 'planning', session: 's' }], busy: false }, {});
+  assert.equal(buttonsOf(nodes).filter((b) => dom.textOf(b).includes('Retry')).length, 1);
+});
+
+test('the mounted panel confirms with the server digest and retries the receipt it shows', async () => {
+  const sent = [];
+  const receipt = { receipt: 'r'.repeat(32), state: 'waiting_for_lock', ticket: 'SPEC-t1', lock_owner: 'other' };
+  let transfers = [];
+  const api = {
+    transferPreview: async () => ({ ok: true, body: { preview: openPreview, project: 'p'.repeat(32), transfers } }),
+    transfer: async (id, fields) => { sent.push(['transfer', fields]); transfers = [receipt]; return { ok: true, body: { transfer: receipt } }; },
+    retryTransfer: async (id, r) => { sent.push(['retry', r]); return { ok: true, body: { transfer: { ...receipt, state: 'planning' } } }; },
+  };
+  let n = 0;
+  const host = new dom.FakeNode('div');
+  const panel = mountTransfer(host, { api, draftId: 'c'.repeat(32), randomUUID: () => `0000000${n++}-0000-4000-8000-000000000000` });
+  await panel.refresh();
+  const press = (label) => labelled(host, label).listeners.click[0]();
+  const box = dom.find(host, (node) => node.tag === 'input' && node.attrs.type === 'checkbox');
+  box.listeners.change[0]({ target: { checked: true } });
+  await press('Hand over');
+  assert.deepEqual(sent[0], ['transfer', { request: '00000000-0000-4000-8000-000000000000', digest: openPreview.digest,
+    project: 'p'.repeat(32), target: 'new', consent: true }]);
+  assert.ok(dom.textOf(host).includes('holds the planning lock'));
+  await press('Retry this hand-over');
+  assert.deepEqual(sent[1], ['retry', receipt.receipt]);
+  panel.leave();
+});
