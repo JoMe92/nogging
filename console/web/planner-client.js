@@ -18,6 +18,13 @@ export const REFUSAL_TEXT = Object.freeze({
   device_limit: 'This owner has the most devices it can pair. Revoke one first.',
   owner_limit: 'This project has the most owners it can enrol.',
   stale_version: 'This draft changed on another device. The page now shows the newer version; try again.',
+  stale_suggestion: 'This suggestion was prepared from an earlier plan. Review the saved versions before accepting sections.',
+  rebase_conflict: 'This section changed while the suggestion was being prepared. Review the owner text and suggestion before editing.',
+  comment_anchor_missing: 'That text no longer matches the comment anchor. Select the current text and add the comment again.',
+  bad_plan: 'The plan has an unsupported section or is too large.',
+  missing_evidence: 'A source ID in the plan is missing from Sources. Attach the evidence again before saving.',
+  unknown_revision: 'That plan revision is no longer available.',
+  unknown_proposal: 'That plan suggestion is no longer available.',
   unknown_draft: 'There is no such draft for this owner.',
   bad_title: 'A title is 1 to 120 characters of text.',
   draft_limit: 'This owner has the most drafts it can keep.',
@@ -69,6 +76,11 @@ export const REFUSAL_TEXT = Object.freeze({
   not_found: 'There is no such file at the current commit.',
   not_text: 'That entry is not a text file (a link, a submodule or a binary file).',
   bad_range: 'Those lines are not in the file.',
+  metering_missing: 'This provider cannot report reliable spend, so no cost-bounded request was sent.',
+  deep_confirmation_required: 'Confirm the Deep research ceilings separately before it starts.',
+  spend_ceiling_required: 'Set a maximum spend before choosing Deep research.',
+  opt_in_required: 'Opt in to Auto for this comparison before previewing public queries.',
+  call_limit: 'The comparison reached its aggregate call ceiling. Saved findings remain available.',
 });
 
 /** What the Console accepts as an attachment, checked in the browser before anything is sent. */
@@ -109,17 +121,18 @@ export function plannerClient(fetchFn) {
     }
   }
 
-  async function post(path, body = {}) {
+  async function post(path, body = {}, { signal } = {}) {
     try {
       const token = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
       if (token.status !== 200) return answer(token);
       const { token: csrf } = await token.json();
       return await answer(await fetchFn(`${BASE}${path}`, {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
         headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf },
         body: JSON.stringify(body),
       }));
     } catch {
+      if (signal?.aborted) return { ok: false, status: 0, code: 'cancelled', body: null, text: 'Public research was cancelled.' };
       return unreachable;
     }
   }
@@ -216,6 +229,10 @@ export function plannerClient(fetchFn) {
     /** The guided interview (TASK-NCW-011): read it, or one owner action (mode, language, ask, answer, skip, revise). */
     interview: (id) => get(`${draft(id)}/interview`),
     interviewAction: (id, action, fields) => post(`${draft(id)}/interview/${encodeURIComponent(action)}`, fields),
+    // The versioned plan artifact (TASK-NCW-017) is private to the draft owner.
+    plan: (id) => get(`${draft(id)}/plan`),
+    planAction: (id, action, fields) => post(`${draft(id)}/plan/${encodeURIComponent(action)}`, fields),
+    comparePlan: (id, from, to) => get(`${draft(id)}/plan/compare?${new URLSearchParams({ from, to }).toString()}`),
     // The conversation and its lifetime (TASK-NCW-009).
     conversation: (id, { since = null, before = null } = {}) => {
       const query = since !== null ? `?since=${Number(since)}` : before !== null ? `?before=${Number(before)}` : '';
@@ -232,6 +249,20 @@ export function plannerClient(fetchFn) {
     remove: (id, confirm) => post(`${draft(id)}/delete`, { confirm }),
     // Attached files and project records (TASK-NCW-010).
     context: (id) => get(`${draft(id)}/context`),
+    webSources: (id) => get(`${draft(id)}/research`),
+    previewWebSearch: (id, query) => post(`${draft(id)}/research/preview`, { query }),
+    runWebSearch: (id, query, token, consent, signal) => post(`${draft(id)}/research/run`, { query, token, consent }, { signal }),
+    removeWebSource: (id, source) => post(`${draft(id)}/research/${encodeURIComponent(source)}/remove`),
+    // Bounded alternative comparison (TASK-NCW-016); saved partials are owner scoped.
+    comparisons: (id) => get(`${draft(id)}/research/compare`),
+    comparison: (id, comparison) => get(`${draft(id)}/research/compare/${encodeURIComponent(comparison)}`),
+    previewComparison: (id, payload) => post(`${draft(id)}/research/compare/preview`, payload),
+    runComparison: (id, payload, signal) => post(`${draft(id)}/research/compare/run`, payload, { signal }),
+    // Bounded alternative comparison (TASK-NCW-016); saved partials are owner scoped.
+    comparisons: (id) => get(`${draft(id)}/research/compare`),
+    comparison: (id, comparison) => get(`${draft(id)}/research/compare/${encodeURIComponent(comparison)}`),
+    previewComparison: (id, payload) => post(`${draft(id)}/research/compare/preview`, payload),
+    runComparison: (id, payload, signal) => post(`${draft(id)}/research/compare/run`, payload, { signal }),
     choices: (id, query) => get(`${draft(id)}/context/choices?${new URLSearchParams(query).toString()}`),
     attach: (id, reference) => post(`${draft(id)}/context/reference`, reference),
     refreshSource: (id, attachment) => post(`${draft(id)}/context/${encodeURIComponent(attachment)}/refresh`),

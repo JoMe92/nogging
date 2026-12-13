@@ -13,10 +13,12 @@ import { openPlannerState } from '../server/planner/store.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
+import plannerArtifactsRoute from '../server/routes/planner-artifacts.js';
 import {
   conversationRoute, forgetPiSession, MAX_REPLY_BYTES, sweepWhenDue, turnLedger, withContext,
 } from '../server/planner/conversation-route.js';
 import { createDrafts } from '../server/planner/drafts.js';
+import { createPlanArtifacts } from '../server/planner/artifacts.js';
 import {
   applyConversation, canFork, composerKeeper, fromRecorded, requestFor, sha256Hex,
 } from '../web/planner-resume.js';
@@ -307,7 +309,7 @@ async function startServer(where, deps = {}) {
       : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
   };
   const server = createConsoleServer({
-    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute],
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [plannerRoute, plannerArtifactsRoute],
     deps: { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, now: () => NOW, ...deps },
   });
   const { port } = await server.listen();
@@ -557,7 +559,11 @@ test('routes: resume, cursor, fork, export and deletion for the owner only', asy
   const { body: { draft } } = await laptop.post('/api/v1/planner/drafts', { title: 'Import' });
   const owner = readdirSync(join(where.stateDir, 'planner', 'owners')).find((o) => readdirSync(join(where.stateDir, 'planner', 'owners', o)).includes('drafts'));
   // A turn recorded by the chat (the turn route of TASK-NCW-008) on the same files.
-  const { chats } = consoleOver(where, { live: running });
+  const { state, drafts, chats } = consoleOver(where, { live: running });
+  const plans = createPlanArtifacts(state, drafts);
+  await plans.edit(owner, draft.id, { version: 0, sections: { goals: 'Import the service', diagrams: JSON.stringify({
+    alternatives: [{ id: 'tabs', label: 'Bottom tabs', description: 'One pane at a time', layout: { type: 'screen', width: 360, height: 640,
+      nodes: [{ id: 'chat', label: 'Chat', x: 8, y: 8 }], edges: [] } }], selected: 'tabs', rationale: 'Keeps the phone focused.' }) } });
   chats.begin(owner, draft.id, { request: 'req-00000001', message: 'Plan the import', ...MODEL });
   chats.record(owner, draft.id, 'req-00000001', { status: 'completed', text: 'Three steps.' });
   const base = `/api/v1/planner/drafts/${draft.id}`;
@@ -576,6 +582,20 @@ test('routes: resume, cursor, fork, export and deletion for the owner only', asy
   assert.match(exported.headers.get('content-disposition'), /^attachment; filename="planner-chat-[0-9a-f]{8}\.json"$/);
   assert.equal(exported.body.format, 'nogging-planner-chat');
   assert.equal(JSON.stringify(exported.body).includes(owner), false);
+  assert.equal(exported.body.plan.current.sections.goals, 'Import the service');
+  assert.equal(exported.body.plan.revisions.length, 1);
+  assert.equal(exported.body.plan.revisions[0].id, exported.body.plan.current.id);
+  assert.equal(exported.body.plan.current.owner, undefined);
+  assert.equal(exported.body.plan.current.draft, undefined);
+  const exportedDiagrams = JSON.parse(exported.body.plan.current.sections.diagrams);
+  assert.equal(exportedDiagrams.selected, 'tabs');
+  assert.equal(exportedDiagrams.rationale, 'Keeps the phone focused.');
+
+  const invalidPlan = await laptop.post(`${base}/plan/edit`, { version: 1, sections: { diagrams: '<svg/>' } });
+  assert.equal(invalidPlan.status, 400);
+  assert.equal(invalidPlan.body.error.code, 'bad_plan');
+  assert.equal(invalidPlan.body.error.message, 'diagrams must be valid JSON');
+  assert.equal((await laptop.get(`${base}/plan`)).body.plan.current.sections.goals, 'Import the service');
 
   const stale = await laptop.post(`${base}/fork`, { seq: 2, revision: 0, request_id: 'f0000000-0000-4000-8000-00000000000a' });
   assert.equal(stale.status, 409);

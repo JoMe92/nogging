@@ -37,7 +37,7 @@ export const LIMITS = Object.freeze({
 export const UPLOAD_TTL_MS = 30 * 60_000;
 const SHA256 = /^[0-9a-f]{64}$/;
 const REQUEST = /^[A-Za-z0-9_-]{8,64}$/;
-export const REFERENCE_KINDS = Object.freeze(['source', 'change', 'bead', 'discovery']);
+export const REFERENCE_KINDS = Object.freeze(['source', 'change', 'bead', 'discovery', 'web']);
 
 /** A refused attachment request; the planner route answers it like a draft refusal. */
 export class ContextRefused extends DraftRefused {}
@@ -115,7 +115,7 @@ export function attachmentView(meta, text = '') {
 
 /** A quoted block the planner reads as data: its own closing tag cannot occur inside it. */
 export function quoteAttachment(meta, text) {
-  const attr = (value) => String(value).replace(/["<>&]/g, (c) => ({ '"': "'", '<': '\u2039', '>': '\u203a', '&': '+' })[c]);
+  const attr = (value) => String(value).replace(/[\0-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '').replace(/["<>&]/g, (c) => ({ '"': "'", '<': '\u2039', '>': '\u203a', '&': '+' })[c]);
   const label = meta.reference ? ` record="${attr(`${meta.reference.kind} ${meta.reference.id}`)}" revision="${attr(meta.reference.revision)}"${meta.reference.blob ? ` blob="${attr(meta.reference.blob)}"` : ''}${meta.reference.claim ? ` claim="${attr(meta.reference.claim)}"` : ''}` : '';
   const body = meta.kind === 'png' || meta.kind === 'jpeg'
     ? `[An image of ${meta.width}×${meta.height} pixels. This planner cannot see images; ask the owner what it shows.]`

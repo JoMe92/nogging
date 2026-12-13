@@ -96,11 +96,11 @@ test('a turn request is checked before anything runs', () => {
   assert.ok(turnFields({ ...ok, message: 'x'.repeat(MESSAGE_MAX_BYTES) }, OFFERED), 'at the byte limit');
   const cases = [[{ request: 'x' }, 'bad_request'], [{ message: '' }, 'bad_request'], [{ message: 'x'.repeat(MESSAGE_MAX_BYTES + 1) }, 'too_large'],
     [{ message: 'ü'.repeat(MESSAGE_MAX_BYTES / 2 + 1) }, 'too_large'],
-    [{ model: 'gpt-6' }, 'model_unavailable'], [{ model: '--tools=bash' }, 'bad_request'], [{ thinking: 'ultra' }, 'bad_request'], [{ runtime: 'codex' }, 'bad_request']];
+    [{ model: 'gpt-6' }, 'model_unavailable'], [{ model: '--tools=bash' }, 'bad_request'], [{ thinking: 'ultra' }, 'bad_request'], [{ runtime: 'shell' }, 'bad_request']];
   for (const [change, code] of cases) {
     assert.throws(() => turnFields({ ...ok, ...change }, OFFERED), (e) => e instanceof ChatRefused && e.code === code, JSON.stringify(change));
   }
-  assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn', 'source']);
+  assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn', 'source', 'web-search']);
 });
 
 // --- medium ---

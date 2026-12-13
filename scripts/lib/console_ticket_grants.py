@@ -69,11 +69,13 @@ GRANT_PARAMS = {
     # id, the model and effort, and the SHA-256 of the message, which itself arrives on stdin.
     # A turn of another client than Pi (TASK-NCW-012) also names it: `runtime` (GRANT_PARAMS_OPTIONAL).
     "planner.turn": ("chat", "request", "provider", "model", "thinking", "message_sha256", "runtime"),
+    # A query-only grant lets the owner preview one public query without granting general network access.
+    "planner.research": ("chat", "query_sha256"),
 }
 # Fields an action may hold beside the ones GRANT_PARAMS_REQUIRED demands.
 GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
-GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "planner.turn")
+GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "planner.turn", "planner.research")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
 GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind")}
 

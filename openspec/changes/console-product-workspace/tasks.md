@@ -56,7 +56,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Adapt the supported native structured stream to the chat contract with explicit capability checks and pinned identity. Confirm model, context transfer and possible charges on an explicit fork. Disable unavailable or overprivileged modes with reasons.
   Tests: small (runtime detection, event normalisation and authority refusal). Medium (stub Claude process, fork, cancellation and exact resume). Check: scripts/planner-claude.test.sh, console/test/planner-runtime.test.js.
 
-- [ ] TASK-NCW-013 [complex] [security] [~770 loc] Use Codex as a separately selected planning client.
+- [x] TASK-NCW-013 [complex] [security] [~770 loc] Use Codex as a separately selected planning client.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Implement the same adapter contract for a supported Codex thread. Verify account and model availability without enabling a logged-out provider. Preserve thread identity, separate browser and CLI context and show unsupported tools.
   Tests: small (thread mapping, read restrictions, provider override and no fallback). Medium (stub Codex stream, exact resume, unsupported version and redacted errors). Check: scripts/planner-codex.test.sh, console/test/planner-runtime.test.js.
 
@@ -66,21 +66,21 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §4–5 and the planner-evidence requirement with the same title. Build project-only lookup over bounded repository snapshots and explicitly allowed Bead and OpenSpec fields. Link claims to paths, commit and exact excerpt. Let the owner inspect, pin, remove and refresh stale evidence. Keep non-selected private history out.
   Tests: small (source deduplication, exclusions and changed commits). Medium (local lookup with outbound network disabled and a missing source). Check: scripts/planner-project-search.test.sh, console/test/planner-sources.test.js.
 
-- [ ] TASK-NCW-015 [complex] [security] [~940 loc] Run opt-in public search and cite verified web excerpts.
+- [x] TASK-NCW-015 [complex] [security] [~940 loc] Run opt-in public search and cite verified web excerpts.
   Follow design §4–5 and the planner-evidence requirement with the same title. Add one host-configured search provider and the public-page reader with strict network boundaries. Preview the actual query, consent and allowed data. Separate search snippets from retrieved text, show provenance and allow removing a citation. No mandatory external service.
   Tests: small (URL policy, redaction, redirect, query consent and response limits). Medium (stub search and fetch, timeout, cancellation, malicious text and quoted sources). Check: scripts/planner-web-search.test.sh, console/test/planner-sources.test.js.
 
-- [ ] TASK-NCW-016 [complex] [~700 loc] Compare alternatives with bounded research and a source review skill.
+- [x] TASK-NCW-016 [complex] [~700 loc] Compare alternatives with bounded research and a source review skill.
   Follow design §4–5 and the planner-evidence requirement with the same title. Implement Project only, opt-in Auto, Research and separately confirmed Deep research. Preview and enforce aggregate calls, elapsed time and spend. Persist partial findings and distinguish observed fact, inference, uncertainty and conflicting claims. Ship source-quality examples and provider-independent evaluation fixtures.
   Tests: small (budget arithmetic, missing metering, source quality and contradictions). Medium (provider failures, cancel and restart without replay, opt-out and evidence export). Check: scripts/planner-research.test.sh, console/test/planner-research.test.js, scripts/planner-skills.test.sh.
 
 ## 4. Planner Transfer
 
-- [ ] TASK-NCW-017 [complex] [~830 loc] Edit a versioned plan alongside the chat.
+- [x] TASK-NCW-017 [complex] [~830 loc] Edit a versioned plan alongside the chat.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Add Chat, Plan and Sources panes. Track goals, exclusions, users, options, decisions, risks, source IDs, acceptance scenarios and dependency proposals. Show a proposed section diff and accept or reject individual edits. Support manual edits, comments, comparison and restoration as a new revision.
   Tests: small (revision validity, comment anchors, rebase conflict and missing evidence). Medium (two tabs, phone pane switch, compare and restore). Check: console/test/planner-artifacts.test.js, scripts/planner-revisions.test.sh.
 
-- [ ] TASK-NCW-018 [complex] [~670 loc] Review architecture diagrams and interface alternatives.
+- [x] TASK-NCW-018 [complex] [~670 loc] Review architecture diagrams and interface alternatives.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Offer bounded graph and screen primitives with text equivalents. Render only validated local nodes and layout data with no raw HTML, scripts or external image loads. Record annotated selection, alternatives and rationale in the draft and preserve it on export.
   Tests: small (invalid graphs, safe text, cycles and missing labels). Medium (keyboard choice, narrow layout, reload and export). Check: console/test/planner-diagrams.test.js, console/test/planner-artifacts.test.js.
 

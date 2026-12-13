@@ -1,4 +1,4 @@
-// TASK-NCW-012: Claude Code as a separately selected planning client. Small: which client a
+// TASK-NCW-012/013: Claude Code and Codex as separately selected planning clients. Small: which client a
 // capabilities answer offers, the turn fields of a client, the pin of a chat to its client and the
 // digest of a request. Medium: a Console with a stub nogg whose capabilities list Pi and Claude
 // Code: an unavailable Claude leaves Pi intact, a Claude turn names its client in the grant, streams,
@@ -17,7 +17,7 @@ import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
 import { ChatRefused, clientOf, turnFields } from '../server/planner/chat.js';
-import { claudeSessionId, forgetClaudeSession } from '../server/planner/conversation-route.js';
+import { claudeSessionId, forgetClaudeSession, forgetCodexSession } from '../server/planner/conversation-route.js';
 import { openPlannerState } from '../server/planner/store.js';
 import { createDrafts } from '../server/planner/drafts.js';
 import { ConversationRefused, createConversations, requestDigest } from '../server/planner/conversation.js';
@@ -27,6 +27,7 @@ const SECRET = Buffer.alloc(32, 9);
 const OWNER = 'c'.repeat(32);
 const PI = { provider: 'zai', model: 'glm-5.3', thinking: 'high' };
 const CLAUDE = { runtime: 'claude', provider: 'anthropic', model: 'claude-opus-5-5', thinking: 'high' };
+const CODEX = { runtime: 'codex', provider: 'openai', model: 'gpt-6-luna', thinking: 'high' };
 const CHARGES = 'Counts toward the usage limits of the Claude plan this host is signed in to.';
 const cleanups = [];
 after(() => { for (const fn of cleanups.splice(0)) fn(); });
@@ -39,7 +40,13 @@ const claudeClient = (available = true) => ({
   modes: [{ mode: 'chat', available: true, reason: null }, { mode: 'files_shell_web', available: false, reason: 'never' }],
   models: available ? [{ provider: CLAUDE.provider, model: CLAUDE.model, effort: 'high', state: 'ready' }] : [],
 });
-const capsWith = (claude) => ({ ...piClient, clients: [piClient, claude] });
+const codexClient = (available = true) => ({
+  runtime: 'codex', available, reason: available ? null : 'Codex is not signed in on this host; run `codex login`',
+  efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], tools: [], billing: 'ChatGPT account',
+  modes: [{ mode: 'chat', available: true, reason: null }, { mode: 'files_shell_web', available: false, reason: 'disabled' }],
+  models: available ? [{ provider: CODEX.provider, model: CODEX.model, effort: 'high', state: 'ready' }] : [],
+});
+const capsWith = (claude, codex = codexClient()) => ({ ...piClient, clients: [piClient, claude, codex] });
 
 function project() {
   const root = mkdtempSync(join(tmpdir(), 'nogg-runtime-'));
@@ -50,12 +57,13 @@ function project() {
 }
 
 test('the client of a capabilities answer: listed clients, Pi for an older nogg, nothing unknown', () => {
-  const caps = capsWith(claudeClient(false));
+  const caps = capsWith(claudeClient(false), codexClient(false));
   assert.equal(clientOf(caps, 'claude').available, false);
+  assert.equal(clientOf(caps, 'codex').available, false);
   assert.equal(clientOf(caps, 'pi'), piClient);
   assert.equal(clientOf(piClient, 'pi'), piClient, 'a nogg without clients is Pi');
   assert.equal(clientOf(piClient, 'claude'), null);
-  assert.equal(clientOf(caps, 'codex'), null);
+  assert.equal(clientOf(caps, 'shell'), null);
   assert.equal(clientOf(caps), piClient);
 });
 
@@ -64,6 +72,39 @@ test('turn fields name their client and only its models', () => {
   assert.deepEqual(turnFields(body, claudeClient().models), body);
   assert.throws(() => turnFields(body, piClient.models), (e) => e instanceof ChatRefused && e.code === 'model_unavailable');
   assert.throws(() => turnFields({ ...body, runtime: 'shell' }, claudeClient().models), (e) => e instanceof ChatRefused && e.code === 'bad_request');
+  assert.deepEqual(turnFields({ request: 'req-00000001', message: 'hi', ...CODEX }, codexClient().models), { request: 'req-00000001', message: 'hi', ...CODEX });
+  assert.throws(() => turnFields({ request: 'req-00000001', message: 'hi', ...CODEX }, piClient.models), (e) => e instanceof ChatRefused && e.code === 'model_unavailable');
+});
+
+test('an unavailable Codex stays disabled and never falls back to Pi or Claude', async () => {
+  const where = project();
+  const codexOff = codexClient(false);
+  const { nogg, laptop } = await enrolled(where, () => capsWith(claudeClient(), codexOff));
+  const { body: { draft } } = await laptop.post('/api/v1/planner/drafts', { title: 'Choose Codex explicitly' });
+  const refused = await laptop.turn(draft.id, { request: 'req-00000001', message: 'Plan it', ...CODEX });
+  assert.equal(refused.status, 503);
+  assert.match(refused.body.error.message, /not signed in/);
+  assert.equal(nogg.turns.length, 0, 'no other provider starts');
+  assert.equal((await laptop.get(`/api/v1/planner/drafts/${draft.id}/conversation`)).body.turns.length, 0, 'nothing is recorded');
+});
+
+test('a Codex turn keeps its selected client and model on the draft', async () => {
+  const where = project();
+  const codexOnly = () => ({ ...piClient, clients: [piClient, codexClient()] });
+  const nogg = stubNogg(where, codexOnly);
+  const first = device(await startServer(where, nogg), 'session-laptop');
+  assert.equal((await first.post('/api/v1/planner/owner/enrol', { label: 'Laptop' })).status, 201);
+  const draft = (await first.post('/api/v1/planner/drafts', { title: 'Codex planning' })).body.draft;
+  const completed = await first.turn(draft.id, { request: 'req-00000001', message: 'Plan it', ...CODEX });
+  assert.equal(completed.status, 200);
+  assert.equal(nogg.turns[0].params.runtime, 'codex');
+  const transcript = await first.get(`/api/v1/planner/drafts/${draft.id}/conversation`);
+  assert.equal(transcript.body.chat.runtime, 'codex');
+  const pi = await first.turn(draft.id, { request: 'req-00000002', message: 'Continue', ...PI });
+  assert.equal(pi.body.error.code, 'model_pinned');
+  const resumed = await first.turn(draft.id, { request: 'req-00000003', message: 'Continue', ...CODEX });
+  assert.equal(resumed.status, 200);
+  assert.equal(nogg.turns.at(-1).params.runtime, 'codex');
 });
 
 test('a chat is pinned to its client; a Pi request keeps the digest it always had', () => {
@@ -301,6 +342,26 @@ test('a deleted Claude chat leaves no session record, transcript or working dire
   assert.equal(forgetClaudeSession(where.stateDir, '../x'), false);
 });
 
+test('a deleted Codex chat removes only its private home and scratch directory', () => {
+  const where = project();
+  const chat = 'fedcba9876543210fedcba9876543210';
+  const recordDir = join(where.stateDir, 'planner-codex', chat);
+  const home = join(recordDir, 'codex-home');
+  const cwd = join(where.root, 'cache', chat);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, 'auth.json'), '{"private":"credential"}');
+  writeFileSync(join(recordDir, 'session.json'), JSON.stringify({
+    v: 1, session: '018f47d1-92ab-7abc-8def-0123456789ab', model: 'gpt-6-luna', home, cwd,
+  }));
+  const outside = join(where.root, 'outside.txt');
+  writeFileSync(outside, 'keep');
+  assert.equal(forgetCodexSession(where.stateDir, chat), true);
+  assert.equal(existsSync(recordDir) || existsSync(cwd), false);
+  assert.equal(readFileSync(outside, 'utf8'), 'keep');
+  assert.equal(forgetCodexSession(where.stateDir, chat), true, 'nothing left is nothing to forget');
+});
+
 test('the consent answer is in the conversation contract', () => {
   const schema = JSON.parse(readFileSync(new URL('../../schemas/console-api/v1/planner-conversation.schema.json', import.meta.url), 'utf8'));
   const def = schema.$defs.fork_consent;
@@ -353,7 +414,7 @@ test('the panel offers both clients, explains an unavailable one and forks into 
   const chat = mountChat(host, { api, draftId: 'd'.repeat(32), storage: null, onForked: (id) => opened.push(id) });
   await tick();
   const client = find(host, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'client');
-  assert.deepEqual(findAll(client, (n) => n.tag === 'option').map(textOf), ['Pi', 'Claude Code']);
+  assert.deepEqual(findAll(client, (n) => n.tag === 'option').map(textOf), ['Pi', 'Claude Code', 'Codex']);
   const chosen = (select) => findAll(select, (n) => n.tag === 'option' && n.hasAttribute('selected')).map((n) => n.attrs.value);
   assert.deepEqual(chosen(client), ['pi'], 'the chat opens with the client it started with');
 

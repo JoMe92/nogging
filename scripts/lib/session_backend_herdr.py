@@ -556,7 +556,20 @@ class HerdrBackend:
             for rec, ref in group:
                 try:
                     pane = self._pane(ref, panes)
-                    identity = self._identity(ref, pane) if pane else False
+                    if pane and not ref.get("pane_id") and not ref.get("session_pid"):
+                        # The prepared record is written before layout.apply. If
+                        # launch is interrupted before its reply is persisted,
+                        # the unique managed label plus workspace and cwd still
+                        # identify the pane for stop/recovery.
+                        expected_cwd = rec.get("working_dir")
+                        pane_cwd = pane.get("cwd") or pane.get("foreground_cwd")
+                        identity = (True if (ref.get("label", rec.get("name")) == pane.get("label")
+                                             and ref.get("workspace")
+                                             and pane.get("workspace_id") == ref.get("workspace")
+                                             and expected_cwd and pane_cwd == expected_cwd)
+                                    else None)
+                    else:
+                        identity = self._identity(ref, pane) if pane else False
                     if identity is True:
                         alive.add(rec["name"])
                     elif identity is None:

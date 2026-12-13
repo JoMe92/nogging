@@ -8,14 +8,17 @@
       "additionalProperties": false,
       "required": ["kind", "id", "revision"],
       "properties": {
-        "kind": {"enum": ["source", "change", "bead", "discovery"]},
+        "kind": {"enum": ["source", "change", "bead", "discovery", "web"]},
         "id": {"type": "string"},
         "revision": {"type": "string"},
         "blob": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
         "path": {"type": "string"},
         "start": {"type": "integer", "minimum": 1},
         "end": {"type": "integer", "minimum": 1},
-        "claim": {"type": "string", "maxLength": 240}
+        "claim": {"type": "string", "maxLength": 240},
+        "url": {"type": "string", "format": "uri", "pattern": "^https://"},
+        "provider": {"const": "brave"},
+        "accessed_at": {"type": "string", "format": "date-time"}
       }
     },
     "attachment": {
@@ -29,7 +32,7 @@
       "properties": {
         "id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
         "origin": {"enum": ["file", "reference"]},
-        "kind": {"enum": ["text", "markdown", "pdf", "png", "jpeg", "source", "change", "bead", "discovery"]},
+        "kind": {"enum": ["text", "markdown", "pdf", "png", "jpeg", "source", "change", "bead", "discovery", "web"]},
         "name": {"type": "string"},
         "media": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "size": {"type": "integer", "minimum": 0},

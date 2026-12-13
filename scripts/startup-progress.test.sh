@@ -43,12 +43,22 @@ bad()  { echo "FAIL - $1"; fail=1; }
 nogg() { (cd "$repo" && env -u NOGG_QUIET -u NOGG_PROGRESS NOGGING_ROOT="$repo" PATH="$bin:$PATH" "$@"); }
 reset() { rm -f "$gate/reached" "$gate/release" "$gate/fail"; }
 wait_for() { local file=$1 text=$2; for _ in $(seq 300); do grep -q "$text" "$file" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+wait_for_tracker_phase() { # <stderr file> <phase text>
+  for _ in $(seq 300); do
+    if grep -q "$2" "$1" 2>/dev/null && [[ -e "$gate/reached" ]]; then
+      [[ ! -e "$gate/release" ]]
+      return
+    fi
+    sleep 0.1
+  done
+  return 1
+}
 
 # 1. recover: the waiting phase is on stderr, flushed, while the tracker has not answered yet.
 reset
 nogg env NOGG_PROGRESS=1 ./nogg recover >"$scratch/r.out" 2>"$scratch/r.err" &
 pid=$!
-if wait_for "$scratch/r.err" "reading Beads from the tracker" && [[ -e "$gate/reached" && ! -e "$gate/release" ]] && kill -0 "$pid" 2>/dev/null; then
+if wait_for_tracker_phase "$scratch/r.err" "reading Beads from the tracker" && kill -0 "$pid" 2>/dev/null; then
   ok "recover names the Beads phase before the tracker responds"
 else bad "recover names the Beads phase before the tracker responds"; fi
 grep -q "^recover: starting: inspecting locks" "$scratch/r.err" && ok "the first status line comes before any slow call" || bad "the first status line comes before any slow call"
@@ -79,7 +89,7 @@ grep -q "tracker unavailable" "$scratch/f1.err" && ok "the tracker's own error i
 reset
 nogg env NOGG_PROGRESS=1 ./nogg doctor >"$scratch/d.out" 2>"$scratch/d.err" &
 pid=$!
-if wait_for "$scratch/d.err" "^doctor: starting: reading Beads and checking the OpenSpec mapping" && [[ -e "$gate/reached" && ! -e "$gate/release" ]]; then
+if wait_for_tracker_phase "$scratch/d.err" "^doctor: starting: reading Beads and checking the OpenSpec mapping"; then
   ok "doctor names its first slow phase before the tracker responds"
 else bad "doctor names its first slow phase before the tracker responds"; fi
 touch "$gate/release"; wait "$pid" || true
@@ -89,7 +99,7 @@ grep -q "starting:" "$scratch/d.out" && bad "doctor progress never reaches stdou
 reset
 nogg env NOGG_PROGRESS=1 ./nogg worktree implement SPEC-e2e chore/progress-demo --path "$scratch/impl" >"$scratch/w.out" 2>"$scratch/w.err" &
 pid=$!
-if wait_for "$scratch/w.err" "^worktree implement: starting: checking the Bead claim and owner" && [[ ! -e "$gate/release" ]]; then
+if wait_for_tracker_phase "$scratch/w.err" "^worktree implement: starting: checking the Bead claim and owner"; then
   ok "worktree implement names the claim check before the tracker responds"
 else bad "worktree implement names the claim check before the tracker responds"; fi
 touch "$gate/release"; wait "$pid" && wcode=0 || wcode=$?

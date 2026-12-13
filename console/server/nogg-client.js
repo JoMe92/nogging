@@ -21,7 +21,7 @@ export const API_VERSION = 1;
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
 export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer']);
-export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source']);
+export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source', 'web-search']);
 
 /**
  * A planning turn's limits: one event line, and the hard stop of a turn whose `nogg` outlives
@@ -151,12 +151,12 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return run('ticket', verb, args, { anyVersion: false, inheritStdin: false, ...settings, ...TICKET_LIMITS, ...ticketLimits });
   }
 
-  function run(word, verb, args, { anyVersion, inheritStdin, timeoutMs, maxBytes }) {
+  function run(word, verb, args, { anyVersion, inheritStdin, timeoutMs, maxBytes, stdinText = null, signal = null }) {
     const label = `nogg ${word} ${verb}`;
     return new Promise((resolve, reject) => {
       let child;
       try {
-        child = start(verb, args, inheritStdin ? 'inherit' : 'ignore', word);
+        child = start(verb, args, inheritStdin ? 'inherit' : stdinText !== null ? 'pipe' : 'ignore', word);
       } catch (error) {
         reject(error instanceof NoggError ? error : new NoggError('spawn_failed', `cannot run ${label}: ${error.message}`));
         return;
@@ -170,6 +170,10 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
         stop(child);
       };
       const timer = setTimeout(() => fail('timeout', `${label} gave no answer within ${timeoutMs} ms`), timeoutMs);
+      const abort = () => fail('cancelled', `${label} was cancelled`);
+      if (signal?.aborted) abort();
+      else signal?.addEventListener('abort', abort, { once: true });
+      if (stdinText !== null) child.stdin.end(stdinText);
       child.stdout.on('data', (chunk) => {
         if (failure) return;
         size += chunk.length;
@@ -183,6 +187,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       child.stderr.resume(); // diagnostics are not part of the contract; never let the pipe fill
       const finish = whenFinished(child, (status) => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         if (failure) {
           reject(failure);
           return;
@@ -275,6 +280,25 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return run('planner', 'capabilities', [], { anyVersion: false, inheritStdin: false, ...settings });
   }
 
+  /** Scrub a candidate query with the host's shared secret scrubber before the consent preview. */
+  function plannerResearchPreview({ query }) {
+    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || /[\0-\x1f\x7f]/.test(query)) {
+      return Promise.reject(new NoggError('bad_request', 'public research needs a bounded query'));
+    }
+    return run('planner', 'web-search', ['--preview'], { anyVersion: false, inheritStdin: false,
+      stdinText: JSON.stringify({ query }), timeoutMs: 10_000, maxBytes: 16 * 1024 });
+  }
+
+  /** Public research runs in the narrow host adapter; the exact public query travels on stdin. */
+  function plannerResearch({ query, grant, signal, timeoutMs = 45_000 }) {
+    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || /[\0-\x1f\x7f]/.test(query)
+        || !/^[0-9a-f]{32}$/.test(grant ?? '')) {
+      return Promise.reject(new NoggError('bad_request', 'public research needs a bounded query and one-use grant'));
+    }
+    return run('planner', 'web-search', ['--grant', grant], { anyVersion: false, inheritStdin: false, stdinText: JSON.stringify({ query }),
+      timeoutMs: Number.isFinite(timeoutMs) ? Math.min(45_000, Math.max(1, timeoutMs)) : 45_000, maxBytes: 512 * 1024, signal });
+  }
+
   /**
    * The planning chooser's source reader (TASK-NCW-010): `nogg planner source --path <p>
    * [--start <n> --count <m>]` or `--change <name>`, a directory or numbered lines of one tracked file at HEAD. The
@@ -293,7 +317,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     const args = ['--path', path];
     if (typeof search === 'string') {
       if (search.length < 2 || search.length > 120 || /[\0-\x1f]/.test(search)) return Promise.reject(new NoggError('bad_query', 'search needs 2 to 120 plain characters'));
-      args.push('--search', search);
+      args.push(`--search=${search}`); // one argument: a leading dash stays query text
     }
     if (typeof commit === 'string') {
       if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)) return Promise.reject(new NoggError('unknown_snapshot', 'a source revision must be a full commit id'));
@@ -403,7 +427,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return data;
   }
 
-  return { call, ticket, stream, checkVersion, plannerCapabilities, plannerTurn, plannerSource };
+  return { call, ticket, stream, checkVersion, plannerCapabilities, plannerTurn, plannerSource, plannerResearchPreview, plannerResearch };
 }
 
 /**

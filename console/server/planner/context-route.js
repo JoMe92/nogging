@@ -17,6 +17,8 @@
 // with its revision. Ids, paths and names are checked against their patterns before any read.
 import { sourcesOf } from '../tickets-source.js';
 import { ContextRefused, createContext } from './context.js';
+import { createHash } from 'node:crypto';
+import { namesIn, openPlannerState, readDoc } from './store.js';
 
 export const GETS = Object.freeze(['context', 'context-choices', 'context-preview']);
 export const POSTS = Object.freeze(['context-reference', 'context-upload', 'context-chunk', 'context-finish', 'context-remove', 'context-refresh']);
@@ -42,14 +44,45 @@ async function read(ctx, name) {
   return { data: snapshot.data, at: new Date(snapshot.at).toISOString(), stale: snapshot.stale === true };
 }
 
+/** Source reads (each a subprocess) running at once across every request of this process. */
+export const SOURCE_CONCURRENCY = 4;
+/** Source reads allowed to wait for a slot; more are refused as busy. */
+export const SOURCE_QUEUE_MAX = 32;
+
+/** A semaphore with a bounded wait queue: `acquire()` resolves to a release function, or throws
+ * ContextRefused(503, 'busy') when `queueMax` callers already wait. */
+export function createGate(limit, queueMax) {
+  let active = 0;
+  const waiting = [];
+  const release = () => {
+    const next = waiting.shift();
+    if (next) next(); else active -= 1;
+  };
+  return {
+    get active() { return active; },
+    get waiting() { return waiting.length; },
+    async acquire() {
+      if (active < limit) { active += 1; return release; }
+      if (waiting.length >= queueMax) throw new ContextRefused(503, 'busy', 'the project source is busy; try again shortly');
+      await new Promise((resolve) => waiting.push(resolve));
+      return release;
+    },
+  };
+}
+
+export const sourceGate = createGate(SOURCE_CONCURRENCY, SOURCE_QUEUE_MAX);
+
 async function source(ctx, query) {
   if (!ctx.deps.nogg?.plannerSource) throw new ContextRefused(503, 'unavailable', 'the project source cannot be read on this Console');
+  const done = await sourceGate.acquire();
   try {
     return await ctx.deps.nogg.plannerSource(query);
   } catch (error) {
     const known = ['bad_path', 'private_path', 'not_found', 'not_text', 'too_large', 'bad_range', 'bad_query', 'unknown_snapshot'];
     if (known.includes(error?.code)) throw new ContextRefused(error.code === 'not_found' ? 404 : 422, error.code, error.message);
     throw new ContextRefused(503, 'unavailable', 'the project source cannot be read right now');
+  } finally {
+    done();
   }
 }
 
@@ -95,13 +128,33 @@ export async function choices(ctx, search) {
 }
 
 /** The record a reference names, read now: `{reference, title, text}` for context.reference(). */
-export async function referenceOf(ctx, body) {
+export async function referenceOf(ctx, body, owner, chat) {
   const { kind } = body;
+  if (kind === 'web') {
+    if (!/^[0-9a-f]{32}$/.test(body.id ?? '')) throw new ContextRefused(400, 'bad_request', 'not a public citation id');
+    const state = openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root });
+    const saved = readDoc(state.path('owners', owner, 'chats', chat, 'research.json'))?.citations ?? [];
+    let citation = saved.find((item) => item.id === body.id && item.removed !== true);
+
+    if (!citation) {
+      const directory = state.path('owners', owner, 'chats', chat, 'comparisons');
+      for (const name of namesIn(directory).filter((entry) => /^[0-9a-f]{32}\.json$/.test(entry))) {
+        const record = readDoc(state.path('owners', owner, 'chats', chat, 'comparisons', name));
+        citation = (record?.results ?? []).flatMap((result) => result.citations ?? []).find((item) => item.id === body.id);
+        if (citation) break;
+      }
+    }
+    if (!citation) throw new ContextRefused(404, 'unknown_record', 'that public citation was removed or is no longer available');
+    const revision = createHash('sha256').update(`${citation.url}\0${citation.accessed_at}\0${citation.retrieved_text}`).digest('hex').slice(0, 40);
+    const text = `Public page at ${citation.url}\nRetrieved ${citation.accessed_at} via ${citation.provider}.\nSearch snippet (untrusted provider text):\n${citation.search_snippet}\nRetrieved page excerpt (untrusted quoted text):\n${citation.retrieved_text}`;
+    return { reference: { kind, id: citation.id, revision, url: citation.url, provider: citation.provider, accessed_at: citation.accessed_at },
+      title: citation.title || citation.url, text };
+  }
   if (kind === 'source') {
     const data = await source(ctx, { path: body.path, start: body.start, count: body.count, ...(body.commit ? { commit: body.commit } : {}) });
     if (data.kind !== 'blob') throw new ContextRefused(400, 'bad_request', 'attach a file\'s lines, not a directory');
     const id = `${data.path}:${data.start}-${data.end}`;
-    const claim = typeof body.claim === 'string' ? body.claim.trim() : '';
+    const claim = typeof body.claim === 'string' ? body.claim.replace(/[\0-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/ {2,}/g, ' ').trim() : '';
     if (!claim || claim.length > 240) throw new ContextRefused(400, 'bad_request', 'name the claim this excerpt supports in 1 to 240 characters');
     return { reference: { kind, id, revision: data.commit, blob: data.blob, path: data.path, start: data.start, end: data.end, claim },
       title: `${data.path}, lines ${data.start}-${data.end} of ${data.total_lines}`, text: data.text };
@@ -150,7 +203,7 @@ export async function handleContext(ctx, { kind, id, item, owner, body, search, 
       return ctx.sendJson(200, await choices(ctx, search));
     case 'context-reference': {
       context.list(owner, id);
-      const found = await referenceOf(ctx, body);
+      const found = await referenceOf(ctx, body, owner, id);
       return ctx.sendJson(201, { attachment: context.reference(owner, id, found) });
     }
     case 'context-upload':
@@ -188,16 +241,35 @@ export async function handleContext(ctx, { kind, id, item, owner, body, search, 
 
 /** Mark source excerpts changed or missing at the current repository snapshot. Keep their saved
  * revision and text intact; refresh is a separate preview followed by a new explicit pin. */
-async function freshness(ctx, listed) {
-  const attachments = await Promise.all(listed.attachments.map(async (attachment) => {
+export async function freshness(ctx, listed, { limit = FRESHNESS_CONCURRENCY, read = source } = {}) {
+  const attachments = await mapBounded(listed.attachments, limit, async (attachment) => {
     const ref = attachment.reference;
     if (!ref || ref.kind !== 'source' || !ref.path || !Number.isInteger(ref.start) || !Number.isInteger(ref.end)) return attachment;
     try {
-      const current = await source(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
+      const current = await read(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
       return { ...attachment, source_state: current.blob === ref.blob ? 'current' : 'changed', current_commit: current.commit };
     } catch (error) {
       return { ...attachment, source_state: error?.code === 'not_found' ? 'missing' : 'unknown' };
     }
-  }));
+  });
   return { ...listed, attachments };
+}
+
+/** At most this many source reads (each a subprocess) run at once for one freshness check. */
+export const FRESHNESS_CONCURRENCY = 4;
+
+/** Map `items` through async `fn` with at most `limit` calls in flight; each completion starts the
+ * next queued item. Results keep the input order. `fn` must not reject (freshness catches). */
+export async function mapBounded(items, limit, fn) {
+  const results = new Array(items.length);
+  const width = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 1, items.length));
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: width }, worker));
+  return results;
 }

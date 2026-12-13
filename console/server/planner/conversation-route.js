@@ -34,6 +34,7 @@ export const SWEEP_EVERY_MS = 60 * 60_000;
 export const RECORD_EVERY_MS = 500;
 export const PI_SESSIONS_DIR = 'planner-pi';
 export const CLAUDE_SESSIONS_DIR = 'planner-claude';
+export const CODEX_SESSIONS_DIR = 'planner-codex';
 /** What a fork into Pi may cost: Pi names no price of its own. */
 export const PI_CHARGES = 'Billed by the provider of the selected Pi model, at its own rates.';
 const MAX_TOOLS = 32;
@@ -153,9 +154,40 @@ export function forgetClaudeSession(stateDir, chat) {
   }
 }
 
+/** Remove the isolated Codex home (including its copied auth) and scratch directory for a chat. */
+export function forgetCodexSession(stateDir, chat) {
+  if (typeof chat !== 'string' || !OPAQUE_ID.test(chat)) return false;
+  const base = join(stateDir, CODEX_SESSIONS_DIR);
+  try {
+    if (!lstatSync(base).isDirectory()) return false;
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+  const dir = join(base, chat);
+  try {
+    let record = null;
+    try {
+      if (lstatSync(join(dir, 'session.json')).isFile()) record = JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') return false;
+    }
+    if (record) {
+      if (record.v !== 1 || typeof record.session !== 'string' || typeof record.home !== 'string'
+          || !isAbsolute(record.home) || record.home !== join(dir, 'codex-home')
+          || typeof record.cwd !== 'string' || !isAbsolute(record.cwd) || basename(record.cwd) !== chat) return false;
+      if (!removeReal(record.cwd)) return false;
+    }
+    rmSync(dir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const forgetterOf = (deps) => deps.plannerForget
   ?? ((owner, session) => Boolean(session?.chat)
-    && forgetPiSession(deps.stateDir, session.chat) && forgetClaudeSession(deps.stateDir, session.chat));
+    && forgetPiSession(deps.stateDir, session.chat) && forgetClaudeSession(deps.stateDir, session.chat)
+    && forgetCodexSession(deps.stateDir, session.chat));
 
 /** The client a fork names, checked for shape: `{runtime, provider, model}`, or null for none. */
 function forkClient(client) {
@@ -357,7 +389,7 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
  * Answer one conversation route for `owner`. Refusals are thrown (ConversationRefused) and
  * answered by the planner route like any draft refusal.
  */
-export async function handleConversation(ctx, { kind, id, owner, body, search, chats }) {
+export async function handleConversation(ctx, { kind, id, owner, body, search, chats, plans }) {
   switch (kind) {
     case 'conversation': {
       const since = search.get('since');
@@ -383,11 +415,19 @@ export async function handleConversation(ctx, { kind, id, owner, body, search, c
         return refusal(ctx, error);
       }
     }
-    case 'export':
-      return ctx.sendJson(200, await chats.export(owner, id), {
+    case 'export': {
+      const exported = await chats.export(owner, id);
+      const plan = plans?.get(owner, id);
+      const portable = (revision) => revision && ({ id: revision.id, parent: revision.parent, reason: revision.reason,
+        sections: revision.sections, digest: revision.digest, created_at: revision.created_at });
+      exported.plan = plan ? { version: plan.version, current: portable(plan.current),
+        revisions: plan.revisions, proposals: plan.proposals.map((item) => ({ ...item })), comments: plan.comments,
+        updated_at: plan.updated_at } : null;
+      return ctx.sendJson(200, exported, {
         'Content-Disposition': `attachment; filename="planner-chat-${id.slice(0, 8)}.json"`,
         'Cache-Control': 'no-store',
       });
+    }
     case 'deletion':
       return ctx.sendJson(200, { preview: await chats.deletionPreview(owner, id) });
     case 'delete': {

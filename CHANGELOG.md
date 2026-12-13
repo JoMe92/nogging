@@ -9,6 +9,26 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-13
+
+### Added
+
+- The Console Planner can run query-bound web research through a host-side Brave search adapter. Each search needs a one-use consent grant for the exact query; requests are pinned to verified public IPv4 addresses, redirects are rechecked, and response size and total time are bounded. Citations stay private to the draft, provider snippets are kept apart from retrieved page text, and owners attach or remove citations. The host configures the key through `NOGG_PLANNER_BRAVE_API_KEY`. (SPEC-p9n5)
+- The Planner compares alternatives with bounded research in Project, opted-in Auto, Research and separately confirmed Deep modes, with aggregate budgets, partial results that resume without replay, and evidence export. Public spend-capped research stays fail-closed until the search adapter meters cost reliably. (SPEC-knff)
+- A versioned plan sits alongside the chat: owner-scoped immutable revisions with section suggestions, stale-base conflict checks, comments, comparison and restore as a new revision, plus Chat, Plan and Sources panes; a completed reply can be staged as a proposed Goals edit, and plan source IDs are checked against the draft's evidence. (SPEC-66uu)
+- The Console Planner can use Codex as a separately selected planning client. The isolated adapter pins and resumes exact thread IDs, checks the signed-in account and model, refuses unsupported tools, and never falls back to another provider. (SPEC-dfga)
+- Plan revisions can carry bounded graph and screen alternatives, rendered as a fixed SVG vocabulary with plain text labels and an equivalent accessible node and connection list; owners choose one by keyboard with a rationale, and the choice travels in the portable export without owner identifiers. (SPEC-5wo7)
+
+### Security
+
+- PDF evidence classification finds image dictionaries by their last object header and checks active names after decoding Flate, ASCIIHex and ASCII85 filter chains; unknown filters stay unread and bounded. (SPEC-b88l)
+- Planner source search refuses more credential files (`.netrc`, `.npmrc`, `.pgpass`, `.git-credentials`, `.ssh`, `.aws`, `.gnupg`, `.kube/config`, `.docker/config.json`), matches against scrubbed text, keeps a dash-led query as text, and strips control and bidi characters from displayed claims. (SPEC-xdle)
+- Source freshness checks run at most four reads at once while keeping result order and per-source state. (SPEC-t4x4)
+
+### Fixed
+
+- An unbound herdr session record is recovered as live only when its label, workspace and working directory match, and `session stop` can close that proven pane. (SPEC-2lq8)
+
 ## [3.12.0] - 2026-12-13
 
 ### Added

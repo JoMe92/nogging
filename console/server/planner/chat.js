@@ -25,8 +25,8 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 export const THINKING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
-/** The planning clients (TASK-NCW-012): Pi, and Claude Code when the host offers it. */
-export const RUNTIMES = Object.freeze(['pi', 'claude']);
+/** The planning clients (TASK-NCW-012/013): Pi, Claude Code and Codex. */
+export const RUNTIMES = Object.freeze(['pi', 'claude', 'codex']);
 
 /**
  * The capabilities of one client from `nogg planner capabilities`: its entry in `clients`, or for

@@ -13,6 +13,8 @@ import { readJson } from '../ticket-read.js';
 import { mountChat } from './planner-chat-panel.js';
 import { mountInterview } from './planner-interview-panel.js';
 import { mountContext } from './planner-context-panel.js';
+import { mountPlanPane } from './planner-artifacts-panel.js';
+import { plannerPanes } from './planner-panes.js';
 import { lifetimeNodes, retentionNodes } from './planner-lifetime.js';
 
 const PRIVATE_NOTE = 'Drafts are private to you and your paired devices. They create no ticket and take no planning lock.';
@@ -103,7 +105,7 @@ registerView('planner', {
   title: 'Planner',
   render(container, params) {
     const api = plannerClient((url, init) => window.fetch(url, init));
-    const state = { query: '', archived: params.archived === '1', problem: null, pairing: null, preview: null };
+    const state = { query: '', archived: params.archived === '1', problem: null, pairing: null, preview: null, pane: 'chat' };
     let closed = false;
     const show = (nodes) => {
       if (closed) return;
@@ -123,14 +125,18 @@ registerView('planner', {
     const chatFor = (draft) => {
       if (chat?.draftId !== draft.id) {
         chat?.mounted.leave();
-        const host = el('div', { class: 'planner-chat' });
+        const workspace = plannerPanes(state.pane, (name) => { state.pane = name; });
+        const { root: host, panes } = workspace;
+        const chatPane = panes.chat; const planPane = panes.plan; const sourcesPane = panes.sources;
         const readUsage = async () => (await readJson('/api/v1/usage')).body?.data ?? null;
-        // Attached material sits before the chat: it goes with the next message (TASK-NCW-010).
-        const attached = mountContext(host, { api, draftId: draft.id });
-        const mounted = mountChat(host, { api, draftId: draft.id, readUsage, onTurnEnd: () => attached.refresh() });
+        // The three pane roots stay mounted while hidden so tab switches preserve chat text/focus.
+        const attached = mountContext(sourcesPane, { api, draftId: draft.id });
+        const plan = mountPlanPane(planPane, { api, draftId: draft.id });
+        const mounted = mountChat(chatPane, { api, draftId: draft.id, readUsage, onTurnEnd: () => attached.refresh(),
+          onSuggestion: (text) => { plan.suggest(text); workspace.activate('plan'); } });
         // The guided interview is optional and sits after the chat, never instead of it (TASK-NCW-011).
-        const interview = mountInterview(host, { api, draftId: draft.id });
-        chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); attached.leave(); } } };
+        const interview = mountInterview(chatPane, { api, draftId: draft.id });
+        chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); attached.leave(); plan.leave(); } } };
       }
       return chat.host;
     };

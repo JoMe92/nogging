@@ -16,12 +16,14 @@ import {
   LIMITS, Unsupported, checkName, cleanText, contentText, extract, pdfText, stripJpeg, stripPng,
 } from '../server/planner/extract.js';
 import {
-  ATTACHMENTS_HEAD, LIMITS as LIMITS_CTX, UPLOAD_TTL_MS, createContext,
+  ATTACHMENTS_HEAD, LIMITS as LIMITS_CTX, UPLOAD_TTL_MS, createContext, quoteAttachment,
 } from '../server/planner/context.js';
 import { openPlannerState } from '../server/planner/store.js';
 import { createDrafts } from '../server/planner/drafts.js';
 import { createConversations } from '../server/planner/conversation.js';
-import { contextRoute } from '../server/planner/context-route.js';
+import {
+  FRESHNESS_CONCURRENCY, SOURCE_CONCURRENCY, contextRoute, createGate, freshness, sourceGate,
+} from '../server/planner/context-route.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
@@ -171,6 +173,41 @@ test('a PDF of thousands of streams costs time in its size, not its size times i
   const doc2 = Buffer.from(`%PDF-1.4\n1 0 obj ${long('Image')} stream\nBT (image) Tj ET\nendstream endobj\n`
     + `2 0 obj << /Length 9 >> stream\nBT (seen) Tj ET\nendstream endobj\n3 0 obj ${long('Form')} stream\nBT (form) Tj ET\nendstream\n`, 'latin1');
   assert.equal(pdfText(doc2).text, 'seen\n\nform');
+});
+
+test('a long image dictionary holding the word obj is still an image, not text', () => {
+  const dict = `<< /Subtype /Image /Pad (${'x'.repeat(4096)} obj ${'y'.repeat(4096)}) >>`;
+  const doc = Buffer.from(`%PDF-1.4\n1 0 obj ${dict} stream\nBT (image) Tj ET\nendstream endobj\n`
+    + '2 0 obj << /Length 9 >> stream\nBT (seen) Tj ET\nendstream endobj\n', 'latin1');
+  assert.equal(pdfText(doc).text, 'seen');
+});
+
+test('a long run of digits before a stream costs linear time', () => {
+  const doc = Buffer.from(`%PDF-1.4\n${'1 '.repeat(100_000)}${'9'.repeat(200_000)} obj << >> stream\nBT (seen) Tj ET\nendstream endobj\n`, 'latin1');
+  const started = process.hrtime.bigint();
+  assert.equal(pdfText(doc).text, 'seen');
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(ms < 2000, `took ${ms} ms`);
+});
+
+test('an active name hidden behind a non-Flate filter chain is refused', () => {
+  const hex = Buffer.from('<< /S /JavaScript /JS (x) >>').toString('hex');
+  const doc = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter /ASCIIHexDecode >> stream\n${hex}>\nendstream endobj\n`, 'latin1');
+  assert.throws(() => pdfText(doc), refusal('active_content'));
+  const chain = deflateSync(Buffer.from('<< /S /Launch >>')).toString('hex');
+  const doc2 = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter [/AHx /Fl] >> stream\n${chain}>\nendstream endobj\n`, 'latin1');
+  assert.throws(() => pdfText(doc2), refusal('active_content'));
+  // ASCII85 of "/JS ": the name is found once decoded.
+  const a85 = Buffer.from('%PDF-1.4\n1 0 obj << /Filter /A85 >> stream\n<~01o.c~>\nendstream endobj\n', 'latin1');
+  assert.throws(() => pdfText(a85), refusal('active_content'));
+});
+
+test('a benign stream behind an unsupported filter stays bounded and unread', () => {
+  const doc = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter [/AHx /DCTDecode] >> stream\n${Buffer.from('BT (hidden) Tj ET').toString('hex')}>\nendstream endobj\n`
+    + '2 0 obj << /Length 9 >> stream\nBT (seen) Tj ET\nendstream endobj\n', 'latin1');
+  assert.equal(pdfText(doc).text, 'seen');
+  const big = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter /AHx >> stream\n${'20'.repeat(LIMITS.pdfInflateBytes + 16)}>\nendstream endobj\n`, 'latin1');
+  assert.throws(() => pdfText(big), refusal('too_large'));
 });
 
 // ---- small: isolation -------------------------------------------------------------------------
@@ -743,4 +780,76 @@ test('a turn that never reached the model gives its attachments back; a crash le
   writeFileSync(join(dir, 'attachments', 'c'.repeat(32), 'data.bin.123.tmp'), 'x', { mode: 0o600 });
   assert.equal(context.list(OWNER, chat).attachments.length, 1);
   assert.ok(!existsSync(join(dir, 'attachments', 'c'.repeat(32))));
+});
+
+test('a stored claim with control characters is embedded without them', () => {
+  const meta = { kind: 'text', name: 'docs/a.md', reference: { kind: 'source', id: 'docs/a.md:1-1', revision: '1'.repeat(40), claim: 'ok\u001b]0;x\u0007 \u202eclaim' } };
+  const quoted = quoteAttachment(meta, '1: a');
+  assert.match(quoted, /claim="ok\]0;x claim"/);
+  assert.doesNotMatch(quoted, /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]/);
+});
+
+test('small: freshness checks of many sources never exceed the cap and every source gets its state', async () => {
+  const blob = (i) => (i % 3 === 0 ? 'b'.repeat(40) : 'a'.repeat(40));
+  const attachments = Array.from({ length: 23 }, (_, i) => ({
+    id: `a${i}`, reference: { kind: 'source', path: `f${i}.md`, start: 1, end: 2, blob: 'a'.repeat(40) },
+  }));
+  attachments.push({ id: 'upload', reference: null });
+  let running = 0;
+  let peak = 0;
+  const read = async (_ctx, { path }) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setImmediate(resolve));
+    running -= 1;
+    const i = Number(path.slice(1, -3));
+    if (i === 7) throw Object.assign(new Error('gone'), { code: 'not_found' });
+    if (i === 8) throw new Error('broken');
+    return { blob: blob(i), commit: 'c'.repeat(40) };
+  };
+  const out = await freshness({}, { attachments }, { read });
+  assert.ok(peak <= FRESHNESS_CONCURRENCY && peak > 1, `peak ${peak}`);
+  assert.equal(out.attachments.length, 24);
+  out.attachments.slice(0, 23).forEach((a, i) => {
+    assert.equal(a.id, `a${i}`);
+    const want = i === 7 ? 'missing' : i === 8 ? 'unknown' : i % 3 === 0 ? 'changed' : 'current';
+    assert.equal(a.source_state, want, `a${i}`);
+  });
+  assert.equal(out.attachments[23].source_state, undefined);
+  const capped = await freshness({}, { attachments }, { read, limit: 1 });
+  assert.equal(capped.attachments.length, 24);
+});
+
+test('small: concurrent freshness requests share one source cap across the process', async () => {
+  let running = 0;
+  let peak = 0;
+  const ctx = { deps: { nogg: { plannerSource: async ({ path }) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setImmediate(resolve));
+    running -= 1;
+    return { blob: path === 'f0.md' ? 'b'.repeat(40) : 'a'.repeat(40), commit: 'c'.repeat(40) };
+  } } } };
+  const listed = { attachments: Array.from({ length: 6 }, (_, i) => ({
+    id: `a${i}`, reference: { kind: 'source', path: `f${i}.md`, start: 1, end: 1, blob: 'a'.repeat(40) },
+  })) };
+  const outs = await Promise.all(Array.from({ length: 6 }, () => freshness(ctx, listed)));
+  assert.ok(peak <= SOURCE_CONCURRENCY && peak > 1, `peak ${peak}`);
+  for (const out of outs) {
+    assert.deepEqual(out.attachments.map((a) => a.source_state), ['changed', 'current', 'current', 'current', 'current', 'current']);
+  }
+  assert.equal(sourceGate.active, 0);
+  assert.equal(sourceGate.waiting, 0);
+});
+
+test('small: the source gate refuses work beyond its queue and releases slots in order', async () => {
+  const gate = createGate(1, 1);
+  const first = await gate.acquire();
+  const queued = gate.acquire();
+  await assert.rejects(gate.acquire(), (e) => e.status === 503 && e.code === 'busy');
+  first();
+  const second = await queued;
+  assert.equal(gate.active, 1);
+  second();
+  assert.equal(gate.active, 0);
 });

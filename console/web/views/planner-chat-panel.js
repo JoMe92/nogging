@@ -14,7 +14,7 @@
 // owner resolves it; a finished answer can be forked into a new draft. The unsent text survives a
 // reload of the tab.
 //
-// Clients (TASK-NCW-012): when the host offers Claude Code beside Pi, the panel lets the owner pick
+// Clients (TASK-NCW-012/013): when the host offers Claude Code or Codex beside Pi, the panel lets the owner pick
 // the client; an unavailable one shows why and Pi stays usable. A chat keeps the client and model it
 // started with: choosing another one offers a fork, which first shows the model, the transcript it
 // carries and the possible charges, and forks only when the owner confirms that preview.
@@ -28,7 +28,7 @@ export const FOLLOW_MS = 2000;
 
 export const AUTHORITY_NOTE = 'The planner reads the project at its current commit and can change nothing: no command, file, ticket, Bead, planning lock or agent message.';
 
-export const CLIENT_LABELS = Object.freeze({ pi: 'Pi', claude: 'Claude Code' });
+export const CLIENT_LABELS = Object.freeze({ pi: 'Pi', claude: 'Claude Code', codex: 'Codex' });
 const clientLabel = (runtime) => CLIENT_LABELS[runtime] ?? runtime ?? 'Pi';
 
 /** The planning clients of a capabilities answer: its `clients`, or Pi alone from an older Console. */
@@ -123,6 +123,7 @@ export function turnNodes(turn, on) {
 
 function actionsOf(turn, on) {
   const actions = [
+    turn.status === 'completed' && turn.text && on?.suggest ? button({ label: 'Propose reply in Plan', variant: 'quiet', on: { click: () => on.suggest(turn.text) } }) : null,
     (canRetry(turn) || turn.status === 'abandoned') && on?.retry ? button({ label: 'Retry', variant: 'quiet', on: { click: () => on.retry(turn) } }) : null,
     turn.status === 'unknown' && on?.resolve ? button({ label: 'Resolve', variant: 'secondary', on: { click: () => on.resolve(turn) } }) : null,
     canFork(turn) && on?.fork ? button({ label: 'Fork from here', variant: 'quiet', on: { click: () => on.fork(turn) } }) : null,
@@ -162,7 +163,7 @@ export function chatPanel(on) {
  * Mount the chat of draft `draftId` into `container`. `api` is planner-client's chat calls.
  * @returns {{leave: () => void}}
  */
-export function mountChat(container, { api, draftId, readUsage = async () => null, storage = sessionStore(), onForked = openDraft, onTurnEnd = () => {} }) {
+export function mountChat(container, { api, draftId, readUsage = async () => null, storage = sessionStore(), onForked = openDraft, onTurnEnd = () => {}, onSuggestion = () => {} }) {
   const state = { caps: null, choice: null, quota: null, turns: [], active: null, abort: null, closed: false, copy: null, timer: null,
     pinApplied: false, consent: null };
   const view = chatPanel({ send: (text) => send(text), stop: () => stop() });
@@ -186,7 +187,7 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
   const paintTurns = () => {
     if (state.closed) return;
     clear(view.transcript);
-    view.transcript.append(...state.turns.map((turn) => turnNodes(turn, { retry: (t) => send(t.message), resolve, fork: forkFrom })));
+    view.transcript.append(...state.turns.map((turn) => turnNodes(turn, { retry: (t) => send(t.message), resolve, fork: forkFrom, suggest: onSuggestion })));
     const last = state.turns.at(-1);
     view.status.textContent = last ? announce(last) : '';
     view.stop.disabled = !state.active;

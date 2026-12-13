@@ -219,10 +219,12 @@
       "additionalProperties": false,
       "required": [
         "format", "version", "exported_at", "title", "created_at", "provider", "model",
-        "forked_from", "turns", "truncated"
+        "forked_from", "turns", "truncated", "research", "plan"
       ],
       "properties": {
         "truncated": {"type": "boolean", "description": "true when the turns stop early: an export holds at most 8 MiB of turn text"},
+        "research": {"type": "object", "description": "Saved public citations and bounded comparison findings; no owner or device identifiers", "properties": {"citations": {"type": "array", "items": {"type": "object"}}, "comparisons": {"type": "array", "items": {"type": "object"}}}},
+        "plan": {"oneOf": [{"type": "null"}, {"type": "object", "description": "Portable versioned plan data, including the selected interface alternative, rationale and text-backed diagrams; no owner or draft identifiers", "required": ["version", "current", "revisions", "proposals", "comments", "updated_at"], "properties": {"version": {"type": "integer"}, "current": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["id", "parent", "reason", "sections", "digest", "created_at"], "properties": {"id": {"type": "string"}, "parent": {"type": ["string", "null"]}, "reason": {"type": "string"}, "sections": {"type": "object", "description": "Plan sections are text; diagrams contains bounded local JSON", "additionalProperties": {"type": "string"}}, "digest": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}}}]}, "revisions": {"type": "array", "items": {"type": "object"}}, "proposals": {"type": "array", "items": {"type": "object"}}, "comments": {"type": "array", "items": {"type": "object"}}, "updated_at": {"type": "string", "format": "date-time"}}}]},
         "format": {"enum": ["nogging-planner-chat"]},
         "version": {"enum": [1]},
         "exported_at": {"type": "string", "format": "date-time"},
@@ -283,6 +285,8 @@
           "provider": "anthropic",
           "model": "claude-sonnet-5-5",
           "forked_from": null,
+          "research": {"citations": [], "comparisons": []},
+          "plan": null,
           "turns": [
             {
               "seq": 1,

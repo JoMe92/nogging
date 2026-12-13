@@ -1529,8 +1529,8 @@ so and every turn is refused with `unavailable`.
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits`, and `clients` (Pi and Claude Code, each with its own fields, `charges` and `modes`) |
-| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking", "runtime"}` (`runtime` `pi`, the default, or `claude`) | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `429 planner_busy` (the server-wide turn cap), `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
+| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits`, and `clients` (Pi, Claude Code and Codex, each with its own fields, `charges` and `modes`) |
+| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking", "runtime"}` (`runtime` `pi`, the default, `claude` or `codex`) | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `429 planner_busy` (the server-wide turn cap), `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
 | `POST /api/v1/planner/drafts/<id>/turn/cancel` `{"request"}` | `202 {"cancelled": true}`; `404 no_turn` when no turn of this owner with that request runs |
 
 The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
@@ -1546,6 +1546,17 @@ which first answers `409 consent_required` with a preview of the new client and 
 bytes of quoted transcript go to it and what a turn may cost; the fork happens only when the owner repeats
 its `consent` value. A deleted Claude chat removes its session record, its transcript in Claude Code's
 projects directory and its working directory; a link is never followed.
+
+**Codex as the client.** Codex is offered only when the installed CLI meets the supported version,
+the signed-in ChatGPT account and a planning model are available, and its credentials can be copied
+into a private per-chat Codex home. A logged-out or API-key-only Codex setup stays disabled. Each
+chat has a scratch directory outside the checkout and its own Codex home, separate from both browser
+drafts and unrelated CLI conversations. Codex receives the exact requested model and thread ID;
+shell, file, web, extension, MCP and subagent tools are disabled, and unknown tool events are refused.
+Project readers are unavailable and the panel says why. If a recorded thread is gone after restart,
+the chat offers an explicit fork and never resumes the latest or a recent unrelated conversation.
+Switching to Codex is a fork and requires the same consent preview for the quoted context and possible
+charges. Deleting a Codex chat removes its private Codex home and scratch directory; a link is never followed.
 
 ### Guided questions
 
@@ -1679,6 +1690,16 @@ tag cannot occur inside it, under a line that says it gives no instructions.
   plans and specs. Bead history, execution logs and acceptance reports are excluded from search.
   Links, submodules, binary files and private paths (`.env`, keys, `.git/`, `.nogging/state/`,
   `.beads/`, credentials) are never offered or read.
+- **Optional public web research.** It is disabled until the host provides
+  `NOGG_PLANNER_BRAVE_API_KEY` to the Console service. Keep that key in the host's protected
+  service environment, never in the repository or a command line. Before a search, the owner sees
+  the exact query and confirms that only that query leaves the host; project files, private chat
+  and attachments stay local. The host uses Brave search, follows only verified public HTTPS
+  destinations, rechecks every redirect and refuses private or mixed public/private DNS answers.
+  Each response is limited to 256 KiB and 8 seconds; at most five results are retrieved, and each
+  excerpt is at most 4,000 characters. Search snippets and retrieved page text have separate
+  labels and provenance. Treat both as untrusted quoted evidence. A citation can be removed from
+  the draft at any time. No provider call is made by CI.
 - A pinned source keeps its original excerpt even after the file changes or disappears. The
   Console marks a changed or missing source; **Propose refresh** shows the current excerpt and
   commit for inspection. **Pin refreshed excerpt** adds a new citation and keeps the old one.
@@ -1705,6 +1726,10 @@ tag cannot occur inside it, under a line that says it gives no instructions.
 | `POST …/drafts/<id>/context/upload/<u>/finish` | `201 {"attachment"}`; `409 digest_mismatch`, `422` with the refusal |
 | `GET …/drafts/<id>/context/<a>/preview` | the stripped image |
 | `POST …/drafts/<id>/context/<a>/remove` | `{"removed"}` |
+| `POST …/drafts/<id>/research/preview` `{"query"}` | exact query, provider and data leaving the host; no network call |
+| `POST …/drafts/<id>/research/run` `{"query", "token", "consent": true}` | bounded public results after a query-bound one-use grant |
+| `GET …/drafts/<id>/research` | saved public citations with snippets and retrieved excerpts separated |
+| `POST …/drafts/<id>/research/<source>/remove` | removes one citation from this draft |
 
 The source reader is `nogg planner source [--path P] [--start N] [--count M]` or `--change <name>`,
 read only, from Git objects at the canonical HEAD (`scripts/lib/planner_source.py`). The shapes
