@@ -121,12 +121,15 @@ export function createDrafts(state, { now = Date.now } = {}) {
      * A new draft. With `requestId`, a repeat of the same request returns the draft it made
      * instead of a second one, so a retry after a lost answer is safe (see `byRequest`).
      */
-    create(owner, { title, requestId } = {}) {
+    create(owner, { title, requestId, id: requestedId } = {}) {
       if (title !== undefined && title !== null && cleanTitle(title) === null) {
         throw new DraftRefused(400, 'bad_title', `a title is 1 to ${TITLE_MAX} characters of text`);
       }
       if (requestId !== undefined && requestId !== null && (typeof requestId !== 'string' || !REQUEST_ID.test(requestId))) {
         throw new DraftRefused(400, 'bad_request', 'request_id is a lower-case UUID');
+      }
+      if (requestedId !== undefined && !OPAQUE_ID.test(requestedId)) {
+        throw new DraftRefused(400, 'bad_request', 'the draft id is not valid');
       }
       const existing = all(owner);
       if (requestId) {
@@ -143,7 +146,7 @@ export function createDrafts(state, { now = Date.now } = {}) {
       }
       state.ensure('owners', owner, 'drafts');
       const at = new Date(now()).toISOString();
-      const doc = { id: newId(), owner, title: cleanTitle(title) ?? DEFAULT_TITLE, version: 1, archived: false, created_at: at, updated_at: at,
+      const doc = { id: requestedId ?? newId(), owner, title: cleanTitle(title) ?? DEFAULT_TITLE, version: 1, archived: false, created_at: at, updated_at: at,
         ...(requestId ? { request_id: requestId } : {}) };
       writeDoc(draftPath(owner, doc.id), doc);
       return draftView(doc);
