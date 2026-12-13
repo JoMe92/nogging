@@ -21,7 +21,7 @@ and GitHub Releases for that history.
 
 - The installed pre-commit hook verifies planning and sync writer authority before allowing changes to `openspec/`. It binds planning locks to the committing checkout and supervised owner, checks sync evidence against staged bytes, logs and closed-Bead ticks, and refuses without changing the index when evidence does not match.
 - Bead notes are filtered before entering execution logs, with bounded matching and checks against forged event keys. Planner readers refuse credential files and directories; planner turns and attached material are bounded, owner updates are locked, revoked devices end turns, and attachment handling validates bytes and strips image metadata.
-- Console owner records are locked and pruned safely, interview and revision growth is capped, and docs-site caches are private and rechecked after creation to close creation races.
+- Console owner records are locked and pruned safely, interview and revision growth is capped, planner ledger writes and forks are bounded and locked, and docs-site caches are private and rechecked after creation to close creation races.
 
 ### Changed
 
