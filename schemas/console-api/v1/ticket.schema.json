@@ -204,7 +204,8 @@
             "plan_commit",
             "tasks",
             "planners",
-            "release"
+            "release",
+            "integration"
           ],
           "properties": {
             "change": {
@@ -236,6 +237,52 @@
             },
             "release": {
               "$ref": "#/$defs/release"
+            },
+            "integration": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "reason", "base_ref", "base_commit", "plan_commit", "included", "validation", "task_mapping", "dependency_wiring", "next"],
+              "properties": {
+                "status": {"enum": ["integrated", "missing_base", "mapping_mismatch", "dependency_mismatch", "planning", "unavailable"]},
+                "reason": {"type": ["string", "null"], "maxLength": 80},
+                "base_ref": {"type": "string", "maxLength": 40},
+                "base_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+                "plan_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+                "included": {"type": ["boolean", "null"]},
+                "validation": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["status", "evidence"],
+                  "properties": {
+                    "status": {"enum": ["recorded", "not_recorded"]},
+                    "evidence": {"type": "string", "maxLength": 240}
+                  }
+                },
+                "task_mapping": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["status", "planned", "worker_base", "materialized", "not_materialized", "missing", "unexpected"],
+                  "properties": {
+                    "status": {"enum": ["matches", "missing_base", "mismatch", "unavailable"]},
+                    "planned": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                    "worker_base": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                    "materialized": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                    "not_materialized": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                    "missing": {"type": "array", "items": {"$ref": "#/$defs/task_id"}},
+                    "unexpected": {"type": "array", "items": {"$ref": "#/$defs/task_id"}}
+                  }
+                },
+                "dependency_wiring": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["status", "expected", "actual", "missing", "unexpected"],
+                  "properties": {
+                    "status": {"enum": ["matches", "mismatch"]},
+                    "expected": {"type": "array", "items": {"$ref": "#/$defs/task_edge"}},
+                    "actual": {"type": "array", "items": {"$ref": "#/$defs/task_edge"}},
+                    "missing": {"type": "array", "items": {"$ref": "#/$defs/task_edge"}},
+                    "unexpected": {"type": "array", "items": {"$ref": "#/$defs/task_edge"}}
+                  }
+                },
+                "next": {"type": "string", "maxLength": 400}
+              }
             },
             "tasks_done": {
               "type": "integer",
@@ -341,6 +388,11 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "task_id": {"type": "string", "pattern": "^TASK-[A-Z0-9]+-[0-9]+$"},
+    "task_edge": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {"$ref": "#/$defs/task_id"}
+    },
     "error": {
       "type": "object",
       "required": [

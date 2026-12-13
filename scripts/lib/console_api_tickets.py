@@ -88,6 +88,10 @@ class Sources:
     # informational comparison of the released and the current plan tree
     # (console_ticket_compare.Comparer.compare); None leaves `plan.comparison` out.
     plan_compare: Callable[[str, str | None, str | None], dict] | None = None
+    # TASK-NCW-021: proof against the base implementation worktrees actually use. The answer is
+    # informational in the ticket view and is also required by the release writer.
+    worker_base: Callable[[str, str | None], dict] = field(default_factory=lambda: (lambda change, commit: {
+        "status": "unavailable", "reason": "base_unavailable", "base_ref": "origin/develop"}))
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -981,8 +985,69 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     except Exception:
         commit = None
     commit = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None
+    try:
+        integration = src.worker_base(link, commit) if link else {
+            "status": "planning", "reason": "change_not_linked", "base_ref": "origin/develop"}
+    except Exception:
+        integration = {"status": "unavailable", "reason": "base_unavailable", "base_ref": "origin/develop"}
+    if not isinstance(integration, dict):
+        integration = {"status": "unavailable", "reason": "base_unavailable", "base_ref": "origin/develop"}
+    planned_tasks = set(integration.get("plan_task_ids") or ()) or {
+        row.get("id") for row in tasks if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    base_tasks = set(integration.get("task_ids") or ())
+    materialized_tasks = {task for task in planned_tasks if len(graph.by_pair.get((link, task), [])) == 1} if link else set()
+    task_mapping = {
+        "status": "unavailable" if integration.get("status") == "unavailable" else
+                  "missing_base" if integration.get("status") == "missing_base" else
+                  "matches" if planned_tasks and planned_tasks == base_tasks else "mismatch",
+        "planned": sorted(planned_tasks), "worker_base": sorted(base_tasks),
+        "materialized": sorted(materialized_tasks), "not_materialized": sorted(planned_tasks - materialized_tasks),
+        "missing": sorted(planned_tasks - base_tasks), "unexpected": sorted(base_tasks - planned_tasks),
+    }
+    expected_edges = {tuple(edge) for edge in integration.get("dependencies", [])
+                      if isinstance(edge, (list, tuple)) and len(edge) == 2
+                      and all(isinstance(value, str) for value in edge)}
+    task_beads = {task: graph.by_pair.get((link, task), []) for task in planned_tasks} if link else {}
+    bead_by_id = graph.beads
+    actual_edges = set()
+    for task, records_for_task in task_beads.items():
+        if len(records_for_task) != 1:
+            continue
+        for blocker in graph.blockers.get(records_for_task[0], []):
+            prerequisite = task_id_of(bead_by_id.get(blocker, {}))
+            if prerequisite:
+                actual_edges.add((task, prerequisite))
+    dependency_wiring = {"status": "matches" if expected_edges == actual_edges else "mismatch",
+                         "expected": [list(edge) for edge in sorted(expected_edges)],
+                         "actual": [list(edge) for edge in sorted(actual_edges)],
+                         "missing": [list(edge) for edge in sorted(expected_edges - actual_edges)],
+                         "unexpected": [list(edge) for edge in sorted(actual_edges - expected_edges)]}
+    if integration.get("status") == "integrated" and dependency_wiring["status"] != "matches":
+        integration = {**integration, "status": "dependency_mismatch", "reason": "dependency_wiring_mismatch"}
+    integration = {key: value for key, value in integration.items()
+                   if key in {"status", "reason", "base_ref", "base_commit", "plan_commit", "included"}}
+    # Validation commands do not currently write a durable receipt. Show that gap explicitly
+    # instead of inferring validation from a planning session ending or a commit existing.
+    integration["validation"] = {"status": "not_recorded",
+                                 "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded."}
+    integration["task_mapping"] = task_mapping
+    integration["dependency_wiring"] = dependency_wiring
+    integration["next"] = {
+        "missing_base": "Continue the formal planning worktree's fast-forward integration, then refresh origin/develop.",
+        "mapping_mismatch": "In the formal planning worktree, verify the approved task list, rerun materialize if needed, and wire its dependencies before fast-forward integration.",
+        "dependency_mismatch": "In the formal planning worktree, compare the Bead dependency edges with the approved plan and wire missing edges before releasing workers.",
+        "unavailable": "Refresh the worker base facts and inspect Git before releasing any implementation work.",
+        "planning": "Complete validation, commit, task materialisation and dependency wiring in the formal planning worktree.",
+        "integrated": "Review validation evidence, the mapped tasks and dependency wiring before separately releasing implementation work.",
+    }.get(integration["status"], "Inspect the formal plan and its worker base before release.")
+    integration.setdefault("reason", None)
+    integration.setdefault("base_ref", "origin/develop")
+    integration.setdefault("base_commit", None)
+    integration.setdefault("plan_commit", commit)
+    integration.setdefault("included", None)
     plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks, **counts,
-            "planners": [_live_entry(rec, src) for rec in planners], "release": release}
+            "planners": [_live_entry(rec, src) for rec in planners], "release": release,
+            "integration": integration}
     if link and src.plan_compare is not None:
         plan["comparison"] = plan_comparison(link, release, commit, src)
     progress = []

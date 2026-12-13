@@ -583,6 +583,31 @@ class TicketTests(unittest.TestCase):
         source.plan_commit = lambda name: "not a sha"
         self.assertIsNone(view.ticket_data(source, "SPEC-ef56")["plan"]["plan_commit"])
 
+    def test_worker_base_evidence_names_missing_integration_and_exact_task_mapping(self):
+        source = self.facts.sources()
+        source.plan_commit = lambda name: "c" * 40 if name == "board-filters" else None
+        source.worker_base = lambda name, commit: {"status": "integrated", "included": True,
+            "base_ref": "origin/develop", "base_commit": "d" * 40, "plan_commit": commit,
+            "task_ids": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"],
+            "plan_task_ids": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"],
+            "dependencies": [["TASK-BF-002", "TASK-BF-001"], ["TASK-BF-003", "TASK-BF-002"]]}
+        integrated = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        self.assertEqual(integrated["status"], "integrated")
+        self.assertEqual(integrated["validation"]["status"], "not_recorded")
+        self.assertIn("No durable", integrated["validation"]["evidence"])
+        self.assertEqual(integrated["task_mapping"]["status"], "matches")
+        self.assertEqual(integrated["task_mapping"]["materialized"],
+                         ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"])
+        self.assertIn("mapped tasks", integrated["next"])
+
+        source.worker_base = lambda name, commit: {"status": "missing_base", "included": False,
+            "base_ref": "origin/develop", "base_commit": "e" * 40, "plan_commit": commit,
+            "task_ids": [], "plan_task_ids": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"]}
+        missing = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        self.assertEqual(missing["status"], "missing_base")
+        self.assertEqual(missing["task_mapping"]["missing"], ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"])
+        self.assertIn("fast-forward integration", missing["next"])
+
     def test_the_plan_comparison_is_passed_through_and_cleaned(self):
         """workspace-delivery-trust TASK-WDT-002: the comparison is informational and bounded."""
         source = self.facts.sources()
