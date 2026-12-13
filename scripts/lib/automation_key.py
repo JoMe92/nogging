@@ -57,6 +57,25 @@ def _read_private(path: Path, uid: int) -> str:
         os.close(fd)
 
 
+def _create_key(directory: Path, path: Path) -> None:
+    """Write a whole new key to a private temporary file and link it into place. A link never replaces a
+    file, so the first of two creators wins, and the other (or a reader) never sees a partly written key."""
+    tmp = directory / f".{KEY_FILE}.{secrets.token_hex(8)}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            os.write(fd, (secrets.token_hex(32) + "\n").encode("ascii"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass
+    finally:
+        os.unlink(tmp)
+
+
 def load_key(directory: Path, *, create: bool, uid: int | None = None) -> bytes | None:
     """The key, or None when none exists and `create` is false (a read never creates one). Raises
     KeyError_ for a key or directory that is a link, of another user or readable by others."""
@@ -66,15 +85,8 @@ def load_key(directory: Path, *, create: bool, uid: int | None = None) -> bytes 
         return None
     if create:
         _ensure_dir(Path(directory), uid)
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            try:
-                os.write(fd, (secrets.token_hex(32) + "\n").encode("ascii"))
-            finally:
-                os.close(fd)
+        if not os.path.lexists(path):
+            _create_key(Path(directory), path)
     else:
         _private(Path(directory), directory=True, uid=uid)
     text = _read_private(path, uid).strip()

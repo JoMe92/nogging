@@ -3,6 +3,7 @@ import os
 import stat
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -53,6 +54,34 @@ class KeyTests(unittest.TestCase):
         os.chmod(self.dir, 0o755)
         with self.assertRaises(ak.KeyError_):
             ak.load_key(self.dir, create=True)
+
+    def test_a_second_creator_reads_the_first_ones_whole_key_and_leaves_no_temporary_file(self):
+        first = ak.load_key(self.dir, create=True)
+        real = ak.os.path.lexists
+        ak.os.path.lexists = lambda path: False   # both creators saw no key: the link race
+        try:
+            self.assertEqual(ak.load_key(self.dir, create=True), first)
+        finally:
+            ak.os.path.lexists = real
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), [ak.KEY_FILE])
+
+    def test_concurrent_first_writes_agree_on_one_key(self):
+        barrier, keys, errors = threading.Barrier(12), [], []
+
+        def create():
+            barrier.wait()
+            try:
+                keys.append(ak.load_key(self.dir, create=True))
+            except Exception as error:  # noqa: BLE001 - any failure is the finding
+                errors.append(error)
+        workers = [threading.Thread(target=create) for _ in range(12)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(set(keys)), 1)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), [ak.KEY_FILE])
 
     def test_another_users_key_is_refused(self):
         ak.load_key(self.dir, create=True)
