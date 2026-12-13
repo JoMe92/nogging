@@ -961,6 +961,23 @@
                   }
                 }
               },
+              "criteria": {
+                "description": "Explicit criterion references stored with evidence; legacy evidence remains unlinked.",
+                "type": "array",
+                "maxItems": 40,
+                "items": {
+                  "type": "object",
+                  "required": ["id", "tested_revision", "result", "source", "at"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {"type": "string", "maxLength": 200},
+                    "tested_revision": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+                    "result": {"enum": ["passed", "failed"]},
+                    "source": {"enum": ["summary", "screenshot"]},
+                    "at": {"type": ["string", "null"]}
+                  }
+                }
+              },
               "checks": {
                 "$ref": "#/$defs/checks"
               }

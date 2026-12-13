@@ -8722,7 +8722,7 @@ def console_ticket_checks():
                                 decision=decision, tokens=(None, "not read for the ticket page"), deadline=deadline)
     return checks
 def console_evidence_add(args):
-    """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets
+    """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]... [--criterion-ref <id> --tested-revision <sha> --criterion-result <passed|failed>]` (console-tickets
     Decision 9): the operator, or the Lead whose own record ancestry proves holds that Bead. The
     gate runs before any file is read; one JSON envelope like `nogg api`."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -8750,7 +8750,11 @@ def console_evidence_add(args):
                 return None   # Beads did not answer: store anyway, the note will say it failed
         data = evidence.add_evidence(caller_class=klass, record=session if klass == "session" else None,
                                      bead=args.bead, summary=args.summary_file, screenshots=args.screenshot,
-                                     root=console_evidence_root(), now=now_fn, note=note, known=known)
+                                     root=console_evidence_root(), now=now_fn, note=note, known=known,
+                                     criteria=([{"id": args.criterion_ref, "tested_revision": args.tested_revision,
+                                                 "result": args.criterion_result,
+                                                 "source": "summary" if args.summary_file else "screenshot"}]
+                                               if args.criterion_ref else []))
     except evidence.Refused as refused:
         return answer(error=refused.document())
     except Exception as exc:
@@ -20545,6 +20549,10 @@ def main():
     eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
     eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
     eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
+    eadd.add_argument("--criterion-ref", default=None, help="exact approved criterion id from the Reviews checklist")
+    eadd.add_argument("--tested-revision", default=None, help="full commit SHA the linked evidence tested")
+    eadd.add_argument("--criterion-result", choices=("passed", "failed"), default=None,
+                      help="result for this criterion reference")
     planner_parser = sub.add_parser("planner", help="the Console's read-only planning chat with Pi or Claude Code (Console grant only)")
     planner_sub = planner_parser.add_subparsers(dest="verb", required=True)
     planner_sub.add_parser("capabilities", help="whether the planning chat works here, its models, efforts and tools (read only)")

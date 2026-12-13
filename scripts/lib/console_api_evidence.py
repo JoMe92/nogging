@@ -307,7 +307,7 @@ def fetch_prs(numbers: list[int], gh: Callable[[int, float], Any], cache: PrCach
 
 def bead_evidence(root: Path, bead: str, clean: Callable[[str], str | None]) -> dict[str, Any]:
     """The summary (scrubbed) and the screenshot list of one Bead; empty when it has none."""
-    none = {"summary": None, "summary_at": None, "screenshots": []}
+    none = {"summary": None, "summary_at": None, "screenshots": [], "criteria": []}
     try:
         folder = store.open_bead(root, bead)
     except store.Refused:
@@ -325,7 +325,9 @@ def bead_evidence(root: Path, bead: str, clean: Callable[[str], str | None]) -> 
     finally:
         os.close(folder)
     shots = [{"sha256": s["sha256"], "type": s["type"], "size": s["size"], "at": s["at"]} for s in manifest["screenshots"]]
-    return {"summary": summary, "summary_at": summary_at, "screenshots": shots}
+    criteria = manifest.get("criteria") if isinstance(manifest.get("criteria"), list) else []
+    return {"summary": summary, "summary_at": summary_at, "screenshots": shots,
+            "criteria": criteria[:store.CRITERION_LIMIT]}
 
 
 @dataclass

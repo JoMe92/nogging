@@ -208,7 +208,7 @@ class ResultsTests(unittest.TestCase):
     def test_a_bead_without_evidence_or_pr(self):
         data = results.results_data([{"bead_id": "SPEC-none", "notes": None, "signal": None}], self.sources())
         self.assertEqual(data["beads"][0], {"bead_id": "SPEC-none", "pr": None, "summary": None,
-                                            "summary_at": None, "screenshots": []})
+                                            "summary_at": None, "screenshots": [], "criteria": []})
 
     def test_the_check_view_has_the_same_reasons_cleaned_and_no_local_path(self):
         import bead_checks
