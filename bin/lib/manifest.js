@@ -43,6 +43,7 @@ module.exports = {
     'scripts/lib/planner_codex.py',
     'scripts/lib/planner_transfer.py',
     'scripts/lib/planner_integration.py',
+    'scripts/lib/release_scope.py',
     'scripts/lib/planner_pi.py',
     'scripts/lib/planner_pi_readers.ts',
     'scripts/lib/planner_source.py',
