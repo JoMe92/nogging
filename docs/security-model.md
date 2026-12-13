@@ -680,7 +680,7 @@ The Console's state-changing requests are named actions (`ticket.plan`, `ticket.
 `ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`, `ticket.settings`, `ticket.roadmap`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap|queue`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap|queue|automation`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
 | Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework`, `ticket settings`, `ticket roadmap` | `ticket link <id>` |
@@ -690,6 +690,8 @@ who may run those verbs, with the caller class of `nogg api caller`:
 | `session` | refused | only the planning session whose record's planning id is this ticket's |
 | `orchestrator` | refused | refused |
 | missing or unrecognised | refused | refused |
+
+**Automatic-start consent.** `ticket automation` (an operator or a Console grant only; the Orchestration Agent and every session are refused) records a policy, a pause and per-release enrolments on the roadmap plan record. An enrolment is consent to one release scope digest and plan commit, distinct from the release itself; a changed scope or plan voids it. It grants no session authority, is never a browser token for the orchestrator, and never authorises a merge or an acceptance signature. Unknown usage, quota or setup facts deny automatic starts.
 
 **The grant.** For each action the Console writes `.nogging/state/console/grants/<id>.json`,
 the id being 32 hex characters from 16 random bytes, exclusively with mode `0600` in a `0700`
