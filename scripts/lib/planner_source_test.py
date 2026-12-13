@@ -88,7 +88,7 @@ class SourceReaderTest(unittest.TestCase):
 
     def test_credential_files_are_private(self):
         for path in (".netrc", "a/.npmrc", ".pgpass", ".git-credentials", ".ssh/config", ".aws/credentials",
-                     ".gnupg/key", ".kube/config", ".docker/config.json"):
+                     ".gnupg/key", ".kube/config", ".docker/config.json", ".envrc", "web/.htpasswd", ".pypirc"):
             self.refused("private_path", path)
 
     def test_search_matches_scrubbed_text_and_takes_a_dash_query(self):

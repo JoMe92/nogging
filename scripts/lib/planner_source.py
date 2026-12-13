@@ -19,7 +19,7 @@ LIMITS = {"entries": 300, "search_dirs": 30, "search_files": 100, "search_bytes"
 DENIED = [re.compile(p, re.I if i in (0, 1, 2, 6, 7, 8, 9, 10) else 0) for i, p in enumerate((
     r"(^|/)\.env(\.|$)", r"\.(pem|key|p12|pfx|keystore)$", r"(^|/)id_(rsa|dsa|ecdsa|ed25519)",
     r"(^|/)\.git(/|$)", r"(^|/)\.nogging/state(/|$)", r"(^|/)\.beads(/|$)", r"(^|/)(credentials|secrets?)(\.|/|$)",
-    r"(^|/)\.(netrc|npmrc|pgpass|git-credentials)$", r"(^|/)\.(ssh|aws|gnupg)(/|$)", r"(^|/)\.kube/config$",
+    r"(^|/)\.(netrc|npmrc|pgpass|git-credentials|envrc|pypirc|htpasswd)$", r"(^|/)\.(ssh|aws|gnupg)(/|$)", r"(^|/)\.kube/config$",
     r"(^|/)\.docker/config\.json$"))]
 COMMIT = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
