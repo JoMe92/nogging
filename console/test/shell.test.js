@@ -85,7 +85,7 @@ test('the shell has one main navigation with every parent, a bottom bar and the 
   assert.equal(attr(rail, 'aria-label'), 'Main');
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), SECTIONS.map((s) => [s.label, s.href]));
   assert.equal(attr(bottom, 'aria-label'), 'Quick links');
-  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Home', 'Planner', 'Work', 'More']);
+  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Overview', 'Planner', 'Features', 'More']);
   assert.equal(findAll(shell, (n) => n.tag === 'main').length, 1);
   assert.equal(find(shell, (n) => n.tag === 'main'), main);
   assert.equal(attr(shell, 'data-rail'), 'open');
@@ -182,7 +182,7 @@ test('the open-work count shows on Overview and Home and nowhere else, and goes 
   built.setCount(3, { text: '3', label: '3 to act on' });
   assert.equal(badged(), 2);
   assert.equal(attr(built.sectionLinks[0], 'aria-label'), 'Overview, 3 to act on');
-  assert.equal(attr(built.bottomItems[0], 'aria-label'), 'Home, 3 to act on');
+  assert.equal(attr(built.bottomItems[0], 'aria-label'), 'Overview, 3 to act on');
   built.setCount(5, { text: '5', label: '5 to act on' });
   assert.equal(badged(), 2, 'a new count replaces the old badge');
   built.setCount(0, { text: '', label: '' });
@@ -387,5 +387,26 @@ test('the owner scrolling by hand ends the wait to restore, so the page never fi
     assert.equal(again.live, false);
   } finally {
     browser.restore();
+  }
+});
+
+test('Phone bar and drawer destinations share names and routes', () => {
+  const built = shellOf();
+  for (const node of built.bottomItems.filter((n) => n.tag === 'a')) {
+    const twin = built.sectionLinks.find((link) => attr(link, 'href') === attr(node, 'href'));
+    assert.ok(twin, `${attr(node, 'href')} is also in the drawer`);
+    assert.equal(textOf(node), textOf(twin), 'the bar and the drawer use the same name');
+  }
+});
+
+test('Selecting from either control opens the same destination', () => {
+  const built = shellOf();
+  for (const node of built.bottomItems.filter((n) => n.tag === 'a')) {
+    const href = attr(node, 'href');
+    const twin = built.sectionLinks.find((link) => attr(link, 'href') === href);
+    assert.deepEqual(parseRoute(href), parseRoute(attr(twin, 'href')));
+    built.setCurrent(parseRoute(href), href);
+    assert.equal(attr(node, 'aria-current'), 'page', `${href} is current in the bar`);
+    assert.equal(attr(twin, 'aria-current'), 'page', `${href} is current in the drawer`);
   }
 });

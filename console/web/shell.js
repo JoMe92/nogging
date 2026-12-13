@@ -1,7 +1,7 @@
 // The responsive shell (design Decision 1): one navigation, three layouts.
 //   1024 px and up   a rail of 216 px beside the page; the header button collapses and restores it
 //   768 to 1023 px   the same navigation as a drawer that the header button opens
-//   below 768 px     a bottom bar (Home, Work, More) over one pane; More opens the drawer
+//   below 768 px     a bottom bar (Overview, Planner, Features, More) over one pane; More opens the drawer
 // css/shell.css decides what shows at each width; this file builds the markup once and keeps the
 // two bits of state (rail collapsed, drawer open) in createNavState(), which is pure so the rules
 // are tested without a browser. app.js starts the shell; the router keeps the page itself.
@@ -65,7 +65,7 @@ export function takesText(target) {
   return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(String(target.type ?? 'text').toLowerCase());
 }
 
-/** The bottom-bar entry (by id) that stands for a route: Home, Work or More, or null on no section. */
+/** The bottom-bar entry (by id) that stands for a route: Overview, Planner, Features or More, or null on no section. */
 export function bottomCurrent(route) {
   const section = sectionById(sectionOf(route));
   return section ? BOTTOM_BAR.find((item) => item.groups.includes(section.group))?.id ?? null : null;
@@ -154,15 +154,17 @@ export function buildShell({ brand, themeButton, main, env }) {
         else linkOf(section.id).removeAttribute('aria-current');
       }
       const active = bottomCurrent(route);
-      for (const node of bottomItems) {
-        if (node.getAttribute('data-bottom') === active) node.setAttribute('aria-current', 'true');
+      for (const [index, node] of bottomItems.entries()) {
+        const item = BOTTOM_BAR[index];
+        const own = item.section ? navCurrent(sectionById(item.section), route, hash) : null;
+        if (node.getAttribute('data-bottom') === active) node.setAttribute('aria-current', own ?? 'true');
         else node.removeAttribute('aria-current');
       }
       nav.routeChanged();
     },
     /** Show the number of things to act on at the Overview entries, and nothing at zero. */
     setCount(count, { text, label }) {
-      const targets = [[linkOf('overview'), 'Overview'], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'home'), 'Home']];
+      const targets = [[linkOf('overview'), 'Overview'], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'home'), 'Overview']];
       for (const [link, name] of targets) {
         const old = badges.get(link);
         if (old) link.removeChild(old);

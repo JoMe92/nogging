@@ -26,7 +26,7 @@
   Tests: small (Console, in-process): “Card actions are recognizable keyboard controls”; “Create explains the invalid requirement”; “Valid ticket fields enable Create”.
   Check: scripts/console.test.sh.
 
-- [ ] TASK-CUX-006 [standard] [~120 loc: focused phone navigation slice] P2: The phone bar and its drawer use the same names for corresponding destinations, and selecting a destination from either opens the same page and marks it current.
+- [x] TASK-CUX-006 [standard] [~120 loc: focused phone navigation slice] P2: The phone bar and its drawer use the same names for corresponding destinations, and selecting a destination from either opens the same page and marks it current.
   Tests: small (Console, in-process): “Phone bar and drawer destinations share names and routes”; “Selecting from either control opens the same destination”.
   Check: scripts/console.test.sh.
 
