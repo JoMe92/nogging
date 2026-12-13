@@ -44,14 +44,45 @@ async function read(ctx, name) {
   return { data: snapshot.data, at: new Date(snapshot.at).toISOString(), stale: snapshot.stale === true };
 }
 
+/** Source reads (each a subprocess) running at once across every request of this process. */
+export const SOURCE_CONCURRENCY = 4;
+/** Source reads allowed to wait for a slot; more are refused as busy. */
+export const SOURCE_QUEUE_MAX = 32;
+
+/** A semaphore with a bounded wait queue: `acquire()` resolves to a release function, or throws
+ * ContextRefused(503, 'busy') when `queueMax` callers already wait. */
+export function createGate(limit, queueMax) {
+  let active = 0;
+  const waiting = [];
+  const release = () => {
+    const next = waiting.shift();
+    if (next) next(); else active -= 1;
+  };
+  return {
+    get active() { return active; },
+    get waiting() { return waiting.length; },
+    async acquire() {
+      if (active < limit) { active += 1; return release; }
+      if (waiting.length >= queueMax) throw new ContextRefused(503, 'busy', 'the project source is busy; try again shortly');
+      await new Promise((resolve) => waiting.push(resolve));
+      return release;
+    },
+  };
+}
+
+export const sourceGate = createGate(SOURCE_CONCURRENCY, SOURCE_QUEUE_MAX);
+
 async function source(ctx, query) {
   if (!ctx.deps.nogg?.plannerSource) throw new ContextRefused(503, 'unavailable', 'the project source cannot be read on this Console');
+  const done = await sourceGate.acquire();
   try {
     return await ctx.deps.nogg.plannerSource(query);
   } catch (error) {
     const known = ['bad_path', 'private_path', 'not_found', 'not_text', 'too_large', 'bad_range', 'bad_query', 'unknown_snapshot'];
     if (known.includes(error?.code)) throw new ContextRefused(error.code === 'not_found' ? 404 : 422, error.code, error.message);
     throw new ContextRefused(503, 'unavailable', 'the project source cannot be read right now');
+  } finally {
+    done();
   }
 }
 
@@ -201,16 +232,35 @@ export async function handleContext(ctx, { kind, id, item, owner, body, search, 
 
 /** Mark source excerpts changed or missing at the current repository snapshot. Keep their saved
  * revision and text intact; refresh is a separate preview followed by a new explicit pin. */
-async function freshness(ctx, listed) {
-  const attachments = await Promise.all(listed.attachments.map(async (attachment) => {
+export async function freshness(ctx, listed, { limit = FRESHNESS_CONCURRENCY, read = source } = {}) {
+  const attachments = await mapBounded(listed.attachments, limit, async (attachment) => {
     const ref = attachment.reference;
     if (!ref || ref.kind !== 'source' || !ref.path || !Number.isInteger(ref.start) || !Number.isInteger(ref.end)) return attachment;
     try {
-      const current = await source(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
+      const current = await read(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
       return { ...attachment, source_state: current.blob === ref.blob ? 'current' : 'changed', current_commit: current.commit };
     } catch (error) {
       return { ...attachment, source_state: error?.code === 'not_found' ? 'missing' : 'unknown' };
     }
-  }));
+  });
   return { ...listed, attachments };
+}
+
+/** At most this many source reads (each a subprocess) run at once for one freshness check. */
+export const FRESHNESS_CONCURRENCY = 4;
+
+/** Map `items` through async `fn` with at most `limit` calls in flight; each completion starts the
+ * next queued item. Results keep the input order. `fn` must not reject (freshness catches). */
+export async function mapBounded(items, limit, fn) {
+  const results = new Array(items.length);
+  const width = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 1, items.length));
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: width }, worker));
+  return results;
 }

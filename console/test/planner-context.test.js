@@ -21,7 +21,9 @@ import {
 import { openPlannerState } from '../server/planner/store.js';
 import { createDrafts } from '../server/planner/drafts.js';
 import { createConversations } from '../server/planner/conversation.js';
-import { contextRoute } from '../server/planner/context-route.js';
+import {
+  FRESHNESS_CONCURRENCY, SOURCE_CONCURRENCY, contextRoute, createGate, freshness, sourceGate,
+} from '../server/planner/context-route.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
@@ -785,4 +787,69 @@ test('a stored claim with control characters is embedded without them', () => {
   const quoted = quoteAttachment(meta, '1: a');
   assert.match(quoted, /claim="ok\]0;x claim"/);
   assert.doesNotMatch(quoted, /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]/);
+});
+
+test('small: freshness checks of many sources never exceed the cap and every source gets its state', async () => {
+  const blob = (i) => (i % 3 === 0 ? 'b'.repeat(40) : 'a'.repeat(40));
+  const attachments = Array.from({ length: 23 }, (_, i) => ({
+    id: `a${i}`, reference: { kind: 'source', path: `f${i}.md`, start: 1, end: 2, blob: 'a'.repeat(40) },
+  }));
+  attachments.push({ id: 'upload', reference: null });
+  let running = 0;
+  let peak = 0;
+  const read = async (_ctx, { path }) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setImmediate(resolve));
+    running -= 1;
+    const i = Number(path.slice(1, -3));
+    if (i === 7) throw Object.assign(new Error('gone'), { code: 'not_found' });
+    if (i === 8) throw new Error('broken');
+    return { blob: blob(i), commit: 'c'.repeat(40) };
+  };
+  const out = await freshness({}, { attachments }, { read });
+  assert.ok(peak <= FRESHNESS_CONCURRENCY && peak > 1, `peak ${peak}`);
+  assert.equal(out.attachments.length, 24);
+  out.attachments.slice(0, 23).forEach((a, i) => {
+    assert.equal(a.id, `a${i}`);
+    const want = i === 7 ? 'missing' : i === 8 ? 'unknown' : i % 3 === 0 ? 'changed' : 'current';
+    assert.equal(a.source_state, want, `a${i}`);
+  });
+  assert.equal(out.attachments[23].source_state, undefined);
+  const capped = await freshness({}, { attachments }, { read, limit: 1 });
+  assert.equal(capped.attachments.length, 24);
+});
+
+test('small: concurrent freshness requests share one source cap across the process', async () => {
+  let running = 0;
+  let peak = 0;
+  const ctx = { deps: { nogg: { plannerSource: async ({ path }) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setImmediate(resolve));
+    running -= 1;
+    return { blob: path === 'f0.md' ? 'b'.repeat(40) : 'a'.repeat(40), commit: 'c'.repeat(40) };
+  } } } };
+  const listed = { attachments: Array.from({ length: 6 }, (_, i) => ({
+    id: `a${i}`, reference: { kind: 'source', path: `f${i}.md`, start: 1, end: 1, blob: 'a'.repeat(40) },
+  })) };
+  const outs = await Promise.all(Array.from({ length: 6 }, () => freshness(ctx, listed)));
+  assert.ok(peak <= SOURCE_CONCURRENCY && peak > 1, `peak ${peak}`);
+  for (const out of outs) {
+    assert.deepEqual(out.attachments.map((a) => a.source_state), ['changed', 'current', 'current', 'current', 'current', 'current']);
+  }
+  assert.equal(sourceGate.active, 0);
+  assert.equal(sourceGate.waiting, 0);
+});
+
+test('small: the source gate refuses work beyond its queue and releases slots in order', async () => {
+  const gate = createGate(1, 1);
+  const first = await gate.acquire();
+  const queued = gate.acquire();
+  await assert.rejects(gate.acquire(), (e) => e.status === 503 && e.code === 'busy');
+  first();
+  const second = await queued;
+  assert.equal(gate.active, 1);
+  second();
+  assert.equal(gate.active, 0);
 });
