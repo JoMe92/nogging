@@ -645,6 +645,7 @@ class ReleaseTicket(unittest.TestCase):
             error, _ = self.refused(code, lambda: release_facts(worker_base=lambda change, commit: {
                 "status": status, "included": False, "base_ref": "origin/develop"}), rec)
             self.assertIn("origin/develop", error.message)
+            self.assertIn("git fetch origin develop", error.message)
             self.assertEqual(rec.calls, [], status)
 
     def test_stale_confirmation_is_reported_before_an_unintegrated_base(self):
@@ -662,18 +663,17 @@ class ReleaseTicket(unittest.TestCase):
             worker_base=lambda change, commit: {"status": "integrated", "included": True,
                 "dependencies": [["TASK-BF-001", "TASK-BASE-001"]]},
             all_beads=lambda: [member(1), member(2)]), rec)
-        self.assertIn("dependency edges do not match", error.message)
+        self.assertIn("missing required edges", error.message)
         self.assertEqual(rec.calls, [])
 
-    def test_unexpected_dependency_edges_are_refused_even_when_plan_has_no_edges(self):
+    def test_extra_dependency_edges_do_not_block_release(self):
         rec = ReleaseRecorder()
         second = {**member(2), "dependencies": [{"depends_on_id": "SPEC-e001"}]}
-        error, _ = self.refused("plan_dependencies_unwired", lambda: release_facts(
+        data = ct.release_ticket(lambda: release_facts(
             worker_base=lambda change, commit: {"status": "integrated", "included": True, "dependencies": []},
-            all_beads=lambda: [member(1), second]), rec)
-        self.assertEqual([list(edge) for edge in error.extra["unexpected"]],
-                         [["TASK-BF-002", "TASK-BF-001"]])
-        self.assertEqual(rec.calls, [])
+            all_beads=lambda: [member(1), second]), rec.effects())
+        launched = {entry["bead"] for entry in data["launched"]}
+        self.assertTrue({"SPEC-e001", "SPEC-e002"}.issubset(launched))
 
     def test_a_usage_denial_for_one_bead_leaves_the_others_launched(self):
         rec = ReleaseRecorder(answers={"SPEC-e002": (75, "usage gate: claude is over its limit; resets 2026-12-11T12:00:00Z")})

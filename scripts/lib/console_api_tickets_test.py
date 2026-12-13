@@ -600,6 +600,14 @@ class TicketTests(unittest.TestCase):
                          ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"])
         self.assertIn("mapped tasks", integrated["next"])
 
+        # A Bead may carry an additional edge while still satisfying every approved prerequisite.
+        third = next(item for item in self.facts.beads if item["id"] == "SPEC-e003")
+        third["dependencies"].append({"issue_id": "SPEC-e003", "depends_on_id": "SPEC-e001", "type": "blocks"})
+        with_extra = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        self.assertEqual(with_extra["status"], "integrated")
+        self.assertEqual(with_extra["dependency_wiring"]["status"], "matches")
+        self.assertEqual(with_extra["dependency_wiring"]["unexpected"], [["TASK-BF-003", "TASK-BF-001"]])
+
         source.worker_base = lambda name, commit: {"status": "missing_base", "included": False,
             "base_ref": "origin/develop", "base_commit": "e" * 40, "plan_commit": commit,
             "task_ids": [], "plan_task_ids": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"]}
@@ -607,6 +615,7 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(missing["status"], "missing_base")
         self.assertEqual(missing["task_mapping"]["missing"], ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"])
         self.assertIn("fast-forward integration", missing["next"])
+        self.assertIn("git fetch origin develop", missing["next"])
 
     def test_the_plan_comparison_is_passed_through_and_cleaned(self):
         """workspace-delivery-trust TASK-WDT-002: the comparison is informational and bounded."""

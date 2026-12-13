@@ -145,7 +145,9 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
         : null,
       el('p', { class: 'detail-none plan-dependencies', 'data-dependencies': integration.dependencyWiring.status },
         integration.dependencyWiring.status === 'matches'
-          ? `Dependency wiring matches the approved plan (${integration.dependencyWiring.expected.length} edges).`
+          ? `Required dependency wiring is present (${integration.dependencyWiring.expected.length} approved edges).`
+            + (integration.dependencyWiring.unexpected.length
+              ? ` Additional edges: ${integration.dependencyWiring.unexpected.join(', ')}.` : '')
           : `Dependency wiring does not match the approved plan. Missing: ${integration.dependencyWiring.missing.join(', ') || 'none'}; unexpected: ${integration.dependencyWiring.unexpected.join(', ') || 'none'}.`),
       integration.taskMapping?.status === 'mismatch'
         ? el('p', { class: 'detail-none' },

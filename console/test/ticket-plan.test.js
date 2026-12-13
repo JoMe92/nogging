@@ -103,7 +103,8 @@ test('the plan panel shows the linked change and its tasks', () => {
       validation: { status: 'not_recorded', evidence: 'No durable validation receipt.' },
       task_mapping: { status: 'missing_base', planned: ['TASK-BF-001'], worker_base: [], materialized: ['TASK-BF-001'],
         not_materialized: [], missing: ['TASK-BF-001'], unexpected: [] },
-      dependency_wiring: { status: 'matches', expected: [], actual: [], missing: [], unexpected: [] } },
+      dependency_wiring: { status: 'matches', expected: [], actual: [], missing: [],
+        unexpected: [['TASK-BF-001', 'TASK-BF-004']] } },
     planners: [{ ...planner, status: 'stopped', lifecycle_state: 'stopped', ended_at: '2026-12-11T10:00:00Z' }],
     tasks: [{ id: 'TASK-BF-001', done: false, text: 'Filter by priority', bead_id: 'SPEC-cd34', bead_status: 'open' }],
   } });
@@ -114,7 +115,7 @@ test('the plan panel shows the linked change and its tasks', () => {
   const shown = texts(planSection(linked));
   for (const part of ['board-filters', 'on develop', 'TASK-BF-001', 'Filter by priority', 'stopped',
     'origin/develop does not contain plan commit', 'Validation: not recorded.', 'No durable validation receipt.',
-    'Task materialisation: 1 of 1', 'Continue the formal planner fast-forward integration']) {
+    'Task materialisation: 1 of 1', 'Continue the formal planner fast-forward integration', 'Additional edges: TASK-BF-001 → TASK-BF-004']) {
     assert.ok(shown.includes(part), part);
   }
   assert.equal(buttons(planSection(linked)).length, 0);

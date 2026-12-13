@@ -106,6 +106,27 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(result["plan_task_ids"], ["TASK-BRD-002"])
         self.assertEqual(result["task_ids"], ["TASK-BRD-003"])
 
+    def test_approved_tasks_and_dependencies_are_read_from_the_same_plan_commit(self):
+        git(self.root, "checkout", "-q", "-b", "planning")
+        self.task_path.write_text("- [ ] TASK-BRD-001 First\n- [ ] TASK-BRD-002 Second\n", encoding="utf-8")
+        design = self.root / "openspec/changes/board-filters/design.md"
+        design.write_text("## Implementation dependencies\n| Task | Depends on |\n| --- | --- |\n"
+                          "| TASK-BRD-002 | TASK-BRD-001 |\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "docs: approved task dependencies")
+        plan = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "develop")
+        git(self.root, "merge", "--ff-only", "planning")
+        design.write_text("## Implementation dependencies\n| Task | Depends on |\n| --- | --- |\n"
+                          "| TASK-BRD-001 | TASK-BRD-002 |\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "docs: change worker-base design after approval")
+        git(self.root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        result = pi.release_evidence(self.root, "board-filters", plan)
+        self.assertEqual(result["status"], "integrated")
+        self.assertEqual(result["plan_task_ids"], ["TASK-BRD-001", "TASK-BRD-002"])
+        self.assertEqual(result["dependencies"], [["TASK-BRD-002", "TASK-BRD-001"]])
+
     def test_errors_are_stable_and_do_not_return_paths_or_git_output(self):
         self.task_path.unlink()
         git(self.root, "add", "-u")

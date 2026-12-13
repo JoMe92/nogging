@@ -536,9 +536,11 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
         status = base.get("status") if isinstance(base, dict) else "unavailable"
         code = "plan_base_missing" if status in ("missing_base", "mapping_mismatch") else "plan_base_unavailable"
         message = ("the implementation base does not contain this plan commit and task mapping; finish the "
-                   "formal planner's fast-forward integration and refresh origin/develop"
+                   "reviewed fast-forward integration and publish it through the approved develop path. Run "
+                   "`git fetch origin develop` in this checkout to refresh origin/develop, then reload the ticket"
                    if code == "plan_base_missing" else
-                   "the implementation base could not be verified; inspect Git and refresh origin/develop before release")
+                   "the implementation base could not be verified; inspect Git, run `git fetch origin develop` "
+                   "to refresh origin/develop, then reload the ticket before release")
         raise Refused(code, message, change=change, base_ref="origin/develop",
                       base_status=status if status in ("missing_base", "mapping_mismatch", "unavailable") else "unavailable")
     # Only a Bead of a task the planner mapped gets a Lead: its change label is this change and
@@ -574,11 +576,11 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
             target_task = task_id_of(target_bead) if target_bead else None
             if target_task:
                 actual_edges.add((source_task, target_task))
-    if actual_edges != expected_edges:
-        raise Refused("plan_dependencies_unwired", "the Bead dependency edges do not match the approved plan; "
-                      "wire the required dependencies in the formal planning worktree before release",
-                      change=change, missing=sorted(expected_edges - actual_edges),
-                      unexpected=sorted(actual_edges - expected_edges))
+    missing_edges = expected_edges - actual_edges
+    if missing_edges:
+        raise Refused("plan_dependencies_unwired", "the Bead dependency edges are missing required edges from the approved plan; "
+                      "wire those dependencies in the formal planning worktree before release",
+                      change=change, missing=sorted(missing_edges))
     # A rejected result goes back through a revision plan or a rework Bead first (console-board-
     # actions Decision 6): a release at stage `rejected` would record a new plan commit before its
     # tasks exist, so the later "Start next ready tasks" would skip its confirmation.

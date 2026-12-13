@@ -18314,9 +18314,11 @@ def recover_scan():
         missing = [t for t in planned if t not in created]
         note = f"journal materialize-{change}.json present"
         if missing:
-            note += f" — still needs a Bead: {', '.join(missing)}"
+            note += (f" — still needs a Bead: {', '.join(missing)}; resume safely with "
+                     f"'./scripts/nogg materialize {shlex.quote(change)}'")
         elif planned:
-            note += " — every planned task has a Bead (journal not cleaned up)"
+            note += (" — every planned task has a Bead (journal not cleaned up); rerun "
+                     f"'./scripts/nogg materialize {shlex.quote(change)}' to verify and clear it")
         mu_lines.append(note)
         attention.append(f"materialize journal for {change}")
     section("Materialized but uncommitted", mu_lines)

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # TASK-NCW-021: prove the planning commit and exact task map are in the worker base before release.
 # Small: ancestry, task identity, mismatched mapping and redacted failures in planner_integration_test.py.
-# Medium: crash after the planning commit but before materialize, repeat materialize safely, then
-# recover the local integration with fast-forward and verify origin/develop sees the same task map.
+# Medium: crash after the planning commit, recover a failed materialize from its journal, repeat it
+# safely, refuse a divergent integration without moving its branch, then fast-forward and verify
+# origin/develop sees the approved map.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -39,6 +40,8 @@ cat >"$plan/openspec/changes/demo/tasks.md" <<'MD'
 
 - [ ] TASK-DEMO-001 Build the first demo slice [~400 loc: integration fixture].
   Tests: small (commit inclusion and recovery). Check: scripts/planner-integration.test.sh.
+- [ ] TASK-DEMO-002 Build the second demo slice [~100 loc: integration fixture].
+  Tests: small (commit inclusion and recovery). Check: scripts/planner-integration.test.sh.
 MD
 git -C "$plan" add openspec/changes/demo/tasks.md
 git -C "$plan" commit -qm "docs(openspec): approve demo mapping"
@@ -65,6 +68,11 @@ if args and args[0] == "list":
 elif args and args[0] == "create":
     title = args[args.index("--title") + 1]
     labels = args[args.index("--labels") + 1].split(",")
+    failure = os.environ.get("BD_FAIL_CREATE")
+    if title.startswith("TASK-DEMO-002:") and failure and os.path.exists(failure):
+        os.unlink(failure)
+        print("simulated Beads create interruption", file=sys.stderr)
+        raise SystemExit(29)
     board.append({"id": f"SPEC-t{len(board) + 1}", "title": title, "status": "open", "labels": labels,
                   "dependencies": []})
     with open(path, "w") as f: json.dump(board, f)
@@ -85,15 +93,29 @@ echo "unexpected Codex invocation in task-mapping refusal test" >&2
 exit 9
 SH
 chmod +x "$work/bin/codex"
-export PATH="$work/bin:$PATH" BD_FIXTURE="$work/beads.json" NOGGING_ROOT="$plan"
+export PATH="$work/bin:$PATH" BD_FIXTURE="$work/beads.json" BD_FAIL_CREATE="$work/fail-second-create" NOGGING_ROOT="$plan"
 printf '[]\n' >"$BD_FIXTURE"
+touch "$BD_FAIL_CREATE"
+set +e
+"$here/nogg" materialize demo >"$work/materialize-failed.log" 2>&1
+materialize_status=$?
+set -e
+[[ "$materialize_status" -ne 0 ]]
+set +e
+"$here/nogg" recover >"$work/recovery.log" 2>&1
+recover_status=$?
+set -e
+[[ "$recover_status" -ne 0 ]]
+grep -q "resume safely with './scripts/nogg materialize demo'" "$work/recovery.log"
 "$here/nogg" materialize demo >"$work/materialize-1.log"
 "$here/nogg" materialize demo >"$work/materialize-2.log"
-python3 - "$BD_FIXTURE" "$work/materialize-2.log" <<'PY'
+python3 - "$BD_FIXTURE" "$work/materialize-1.log" "$work/materialize-2.log" <<'PY'
 import json, sys
 board = json.loads(open(sys.argv[1]).read())
-assert len(board) == 1, board
+assert len(board) == 2, board
 assert "already materialized TASK-DEMO-001" in open(sys.argv[2]).read()
+assert "already materialized TASK-DEMO-001" in open(sys.argv[3]).read()
+assert "already materialized TASK-DEMO-002" in open(sys.argv[3]).read()
 PY
 
 # A worker started on the fetched base cannot use a task that only exists in the
@@ -130,8 +152,22 @@ if [[ "$launch_status" -eq 0 ]] || ! grep -q "task identity does not match" "$wo
   exit 1
 fi
 
-# The planning branch is ahead of local develop by fast-forward, then is published to the remote
-# fixture. This is the safe recovery path after the missing-base observation; no force merge.
+# A divergent local branch must remain untouched when fast-forward integration refuses.
+diverged="$work/diverged"
+git -C "$repo" worktree add -q -b develop-diverged "$diverged" origin/develop
+printf 'local branch\n' >"$diverged/local-only.txt"
+git -C "$diverged" add local-only.txt
+git -C "$diverged" commit -qm "chore: diverge local integration fixture"
+diverged_head="$(git -C "$diverged" rev-parse HEAD)"
+set +e
+git -C "$diverged" merge --ff-only plan/demo >"$work/divergence.log" 2>&1
+divergence_status=$?
+set -e
+[[ "$divergence_status" -ne 0 ]]
+[[ "$(git -C "$diverged" rev-parse HEAD)" == "$diverged_head" ]]
+
+# The canonical develop ref remains eligible for fast-forward recovery and is published to the
+# remote fixture. No force merge is used.
 git -C "$repo" merge --ff-only plan/demo >/dev/null
 git -C "$repo" push -q origin develop
 git -C "$plan" fetch -q origin develop
@@ -141,6 +177,6 @@ import planner_integration as pi
 result = pi.release_evidence(sys.argv[1], "demo", sys.argv[2])
 assert result["status"] == "integrated", result
 assert result["included"] is True, result
-assert result["task_ids"] == ["TASK-DEMO-001"], result
+assert result["task_ids"] == ["TASK-DEMO-001", "TASK-DEMO-002"], result
 PY
 echo "ok   - planner integration survives commit-before-materialize, repeat materialize and fast-forward recovery"

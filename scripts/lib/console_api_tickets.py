@@ -1004,6 +1004,8 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
         "materialized": sorted(materialized_tasks), "not_materialized": sorted(planned_tasks - materialized_tasks),
         "missing": sorted(planned_tasks - base_tasks), "unexpected": sorted(base_tasks - planned_tasks),
     }
+    # `planner_integration.release_evidence` reads both dependencies and their task IDs from the
+    # exact approved plan commit; `task_ids` above separately describes the worker base.
     expected_edges = {tuple(edge) for edge in integration.get("dependencies", [])
                       if isinstance(edge, (list, tuple)) and len(edge) == 2
                       and all(isinstance(value, str) for value in edge)}
@@ -1017,10 +1019,11 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
             prerequisite = task_id_of(bead_by_id.get(blocker, {}))
             if prerequisite:
                 actual_edges.add((task, prerequisite))
-    dependency_wiring = {"status": "matches" if expected_edges == actual_edges else "mismatch",
+    missing_edges = expected_edges - actual_edges
+    dependency_wiring = {"status": "matches" if not missing_edges else "mismatch",
                          "expected": [list(edge) for edge in sorted(expected_edges)],
                          "actual": [list(edge) for edge in sorted(actual_edges)],
-                         "missing": [list(edge) for edge in sorted(expected_edges - actual_edges)],
+                         "missing": [list(edge) for edge in sorted(missing_edges)],
                          "unexpected": [list(edge) for edge in sorted(actual_edges - expected_edges)]}
     if integration.get("status") == "integrated" and dependency_wiring["status"] != "matches":
         integration = {**integration, "status": "dependency_mismatch", "reason": "dependency_wiring_mismatch"}
@@ -1033,10 +1036,10 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     integration["task_mapping"] = task_mapping
     integration["dependency_wiring"] = dependency_wiring
     integration["next"] = {
-        "missing_base": "Continue the formal planning worktree's fast-forward integration, then refresh origin/develop.",
-        "mapping_mismatch": "In the formal planning worktree, verify the approved task list, rerun materialize if needed, and wire its dependencies before fast-forward integration.",
-        "dependency_mismatch": "In the formal planning worktree, compare the Bead dependency edges with the approved plan and wire missing edges before releasing workers.",
-        "unavailable": "Refresh the worker base facts and inspect Git before releasing any implementation work.",
+        "missing_base": "Finish the reviewed fast-forward integration and publish it through the approved develop path; then run `git fetch origin develop` in this checkout and refresh the ticket.",
+        "mapping_mismatch": "In the formal planning worktree, verify tasks.md and rerun `./scripts/nogg materialize <change>` if needed; wire its dependencies, then complete reviewed fast-forward integration.",
+        "dependency_mismatch": "In the formal planning worktree, compare the Bead dependency edges with the approved plan and wire each missing edge with `bd dep add` before releasing workers.",
+        "unavailable": "Run `git fetch origin develop` in this checkout, refresh the ticket, and inspect Git if the worker base remains unavailable.",
         "planning": "Complete validation, commit, task materialisation and dependency wiring in the formal planning worktree.",
         "integrated": "Review validation evidence, the mapped tasks and dependency wiring before separately releasing implementation work.",
     }.get(integration["status"], "Inspect the formal plan and its worker base before release.")

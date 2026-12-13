@@ -187,7 +187,9 @@ def release_evidence(repo: str | Path, change: str, plan_commit: str | None, bas
                 "base_commit": base, "plan_commit": None, "included": None}
     included, error = is_ancestor(repo, plan_commit, base)
     mapped, map_error = show_tasks(repo, base, change)
-    planned, plan_error = show_tasks(repo, plan_commit, change)
+    # Keep the approved-side evidence coherent: its task IDs and design both come from
+    # plan_commit. `mapped` is read separately from the worker base for the inclusion check.
+    approved_tasks, plan_error = show_tasks(repo, plan_commit, change)
     if error:
         return {"status": "unavailable", "reason": error, "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": None}
@@ -195,14 +197,14 @@ def release_evidence(repo: str | Path, change: str, plan_commit: str | None, bas
         return {"status": "missing_base", "reason": "plan_commit_not_in_base", "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": False,
                 "task_ids": sorted(mapped or []) if mapped is not None else [],
-                "plan_task_ids": sorted(planned or []) if planned is not None else []}
+                "plan_task_ids": sorted(approved_tasks or []) if approved_tasks is not None else []}
     if map_error or plan_error:
         return {"status": "unavailable", "reason": map_error or plan_error, "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": included}
-    if mapped != planned:
+    if mapped != approved_tasks:
         return {"status": "mapping_mismatch", "reason": "task_mapping_mismatch", "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": True,
-                "task_ids": sorted(mapped or []), "plan_task_ids": sorted(planned or [])}
+                "task_ids": sorted(mapped or []), "plan_task_ids": sorted(approved_tasks or [])}
     try:
         design_result = subprocess.run(["git", "-C", str(repo), "show",
                                         f"{plan_commit}:openspec/changes/{change}/design.md"],
@@ -212,10 +214,11 @@ def release_evidence(repo: str | Path, change: str, plan_commit: str | None, bas
     if design_result is None:
         return {"status": "unavailable", "reason": "git_unavailable", "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": True}
-    dependencies = dependency_edges(design_result.stdout if design_result.returncode == 0 else "", planned or set())
+    dependencies = dependency_edges(design_result.stdout if design_result.returncode == 0 else "",
+                                    approved_tasks or set())
     return {"status": "integrated", "reason": None, "base_ref": base_ref, "base_commit": base,
             "plan_commit": plan_commit, "included": True, "task_ids": sorted(mapped or []),
-            "plan_task_ids": sorted(planned or []), "dependencies": dependencies}
+            "plan_task_ids": sorted(approved_tasks or []), "dependencies": dependencies}
 
 
 __all__ = ["dependency_edges", "is_ancestor", "labels_of", "release_evidence", "show_tasks", "task_file", "task_ids",
