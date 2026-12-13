@@ -673,18 +673,52 @@ PI_ID
       set -- "$@" --append-system-prompt "$(cat "$prompt")"
     fi
     echo "nogg: starting Pi for ${bead:-<no bead>} in $(pwd) (authority=${authority} read-only=${read_only} mcp=${mcp} session_id=${session_id:-} resume_id=${resume_id:-})"
-    # Public search keeps the provider credential in this host-side broker.
-    # Pi receives only a private Unix socket path, never the provider key.
+    # Public search (pi-planner-research Decisions 1, 2 and 4): a trusted, writable
+    # planner gets a host-side broker beside Pi. The broker reads the provider key
+    # once from a private file on descriptor 3, which only its own command line
+    # opens, and asks the Console owner to approve each query. The broker and Pi
+    # start with an explicit environment allowlist (env -i by unsetting the rest,
+    # so no value ever appears in an argv): no key variable, no NOGG_ROOT, and Pi
+    # receives only the broker's socket path.
     case " $pi_extensions " in
       *" web-fetch "*)
         if [ "$authority" = trusted ] && [ "$read_only" -eq 0 ] \
             && [ "${NOGG_SESSION_ROLE:-}" = planning ] && [ -n "${NOGG_SESSION_NAME:-}" ]; then
-          pi_search_runtime=$(mktemp -d /tmp/nogg-pi-search.XXXXXX)
+          pi_search_key_file=${NOGG_PI_SEARCH_KEY_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/nogging/pi-search.key}
+          pi_search_console=${NOGG_PI_SEARCH_CONSOLE_SOCKET:-}
+          if [ -z "$pi_search_console" ]; then
+            pi_search_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || pi_search_common=/nonexistent/.git
+            pi_search_console="$(dirname "$pi_search_common")/.nogging/state/console/pi-search.sock"
+          fi
+          pi_search_runtime=$(mktemp -d "${TMPDIR:-/tmp}/nogg-pi-search.XXXXXX")
           chmod 700 "$pi_search_runtime"
-          pi_search_socket="$pi_search_runtime/bridge.sock"
-          export NOGGING_ROOT="$(pwd)" NOGG_PI_RESEARCH_SOCKET="$pi_search_socket"
-          python3 "$repo_root/scripts/lib/pi_planner_research.py" --serve "$pi_search_socket" \
-            </dev/null >/dev/null 2>&1 &
+          pi_search_socket="$pi_search_runtime/broker.sock"
+          pi_search_key=provider_unconfigured
+          if [ -n "${NOGG_PLANNER_BRAVE_API_KEY:-}" ]; then
+            # A key that travelled through the environment is not a safe channel.
+            echo "session-launch: warning: NOGG_PLANNER_BRAVE_API_KEY is in the launch environment; Pi public search stays off until the key comes only from $pi_search_key_file" >&2
+            pi_search_key=unsafe_key
+          elif [ -f "$pi_search_key_file" ] && [ ! -L "$pi_search_key_file" ]; then
+            pi_search_key=fd
+          fi
+          pi_search_broker() {
+            set -- "$repo_root/scripts/lib/pi_planner_research.py" --serve "$pi_search_socket" \
+              --session "$NOGG_SESSION_NAME" --console-socket "$pi_search_console"
+            pi_search_keep 'PATH|HOME|LANG|LC_*|TMPDIR'
+            export PYTHONDONTWRITEBYTECODE=1
+            if [ "$pi_search_key" = fd ]; then
+              exec python3 "$@" --key-fd 3 3<"$pi_search_key_file"
+            fi
+            exec python3 "$@" --no-key "$pi_search_key" 3<&-
+          }
+          # Unexport every variable whose name the pattern does not match.
+          pi_search_keep() {
+            local name
+            while IFS= read -r name; do
+              eval "case \"\$name\" in $1) ;; *) unset \"\$name\" 2>/dev/null || true ;; esac"
+            done < <(compgen -e)
+          }
+          (pi_search_broker) </dev/null >/dev/null 2>&1 &
           pi_search_pid=$!
           pi_search_cleanup() {
             if [ -n "${pi_search_pid:-}" ]; then
@@ -699,11 +733,15 @@ PI_ID
           trap 'exit 130' INT
           trap 'exit 143' TERM
           if ! python3 "$repo_root/scripts/lib/pi_planner_research.py" --wait "$pi_search_socket"; then
-            echo "session-launch: the Pi public search bridge did not start" >&2
-            exit 1
+            echo "session-launch: the Pi public search broker did not start; continuing without public search" >&2
           fi
-          unset NOGG_PLANNER_BRAVE_API_KEY
-          if pi "$@"; then pi_status=0; else pi_status=$?; fi
+          # Pi's environment: the names below and nothing else. NOGG_ROOT,
+          # NOGGING_ROOT and every search key variable are never on the list.
+          if (
+            pi_search_keep 'HOME|USER|LOGNAME|SHELL|PATH|TERM|COLORTERM|TERM_PROGRAM|LANG|LANGUAGE|LC_*|TZ|TMPDIR|EDITOR|VISUAL|SSH_AUTH_SOCK|TMUX|TMUX_PANE|XDG_*|GIT_SSH_COMMAND|GIT_CONFIG_*|NOGG_SESSION_*|NOGG_SPECIALIST_*|NOGG_PI_INBOX|HERDR_*|PI_*|BEADS_*|BD_*|ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY|ZAI_API_KEY'
+            export NOGG_PI_RESEARCH_SOCKET="$pi_search_socket"
+            exec pi "$@" 3<&-
+          ); then pi_status=0; else pi_status=$?; fi
           pi_search_cleanup
           pi_search_pid=
           pi_search_runtime=
