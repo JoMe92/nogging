@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- Let trusted, writable Pi planning sessions use `web_search` only after the authenticated Console owner approves the exact normalized, secret-scrubbed query. The host broker keeps the provider key out of Pi and returns bounded, untrusted snippets; restricted, read-only and loop sessions do not get the tool. (SPEC-ayap)
+
 ### Fixed
 
 - Include the Dashboard API verbs in packed installs, serve both Console Dashboard pages, and direct the retired `nogg dashboard` command to the Console. (CDB-007)

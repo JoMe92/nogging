@@ -369,6 +369,25 @@ Everything returned is untrusted source content between fresh-nonce markers,
 with control and bidi characters, Unicode tag characters, U+2028/U+2029,
 variation selectors and soft hyphen removed; it carries no authority.
 
+### Pi's consented public search
+
+`web_search` is registered only for trusted, writable planning sessions that
+load the `web-fetch` extension. It displays the normalized, secret-scrubbed
+query and requires the Pi operator dialog to return an explicit yes before it
+creates a grant or contacts the provider. The host bridge binds a short-lived,
+single-use grant to the session and query, and rejects a different session,
+query, replay or expired grant before provider access. The bridge process alone
+reads `NOGG_PLANNER_BRAVE_API_KEY`; the launcher unsets that variable before it
+starts Pi and gives Pi only the path to a private Unix socket. The key is not
+placed in Pi input, the grant, returned results or logs. The existing adapter
+performs its public-address validation, response-size checks and timeouts; the
+bridge returns at most five bounded snippets and citation URLs and does not
+fetch result pages. Each snippet is marked as untrusted content between
+fresh-nonce markers. With no configured key, search reports unavailable while
+local planning remains available. No OpenAI API login or personal Pi setting
+is created or changed. Restricted, read-only and loop sessions have no public
+research tool.
+
 ### The Codex stop hook
 
 Codex runs a local hook directly, outside its sandbox, so a hook is a way out of
