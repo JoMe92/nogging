@@ -16,6 +16,7 @@ import {
 import { loadStore, saveStore } from '../workspace-inbox-store.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createAnswerSlots, readQuestion } from '../worker-answer.js';
+import { createApprovalPanel } from '../pi-search-approvals.js';
 
 const URGENCY_STATUS = { high: 'blocked', medium: 'in_progress', low: 'idle' };
 
@@ -102,12 +103,16 @@ export function reportNodes(model, route, nowMs, handlers) {
 
 let unsubscribe = null;
 let onStorage = null;
+let approvals = null;
 
 registerView('inbox', {
   title: 'Inbox',
   render(container, params) {
     const body = el('div', { class: 'inbox' });
-    container.append(pageHeading('Inbox'), body);
+    // A Pi planner's public search waits here for the owner (pi-planner-research TASK-PLR-001).
+    approvals = createApprovalPanel({ fetch: (url, init) => globalThis.fetch(url, init) });
+    container.append(pageHeading('Inbox'), approvals.node, body);
+    approvals.start();
     let notes = loadStore();
     // One answer panel per blocked Lead, kept across repaints so an unsent answer survives a new reading.
     const answers = createAnswerSlots({
@@ -157,6 +162,8 @@ registerView('inbox', {
     attentionFeed.start();
   },
   leave() {
+    approvals?.stop();
+    approvals = null;
     unsubscribe?.();
     unsubscribe = null;
     if (onStorage) window.removeEventListener('storage', onStorage);

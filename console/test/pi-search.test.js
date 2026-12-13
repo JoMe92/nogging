@@ -228,3 +228,42 @@ test('closing the Console settles a waiting request as unavailable and removes i
   assert.deepEqual(await ask.decided, { decision: 'unavailable' });
   assert.equal(existsSync(f.socket), false);
 });
+
+// ---- the Inbox panel ----------------------------------------------------------------------
+
+const { findAll, textOf } = await import('./helpers/fake-dom.js');
+const { approvalRows, createApprovalPanel } = await import('../web/pi-search-approvals.js');
+
+test('the Inbox panel shows the session and exact query and sends back exactly what it showed', async () => {
+  const id = 'c'.repeat(32);
+  const requests = [];
+  let waiting = [{ id, session: 'sf-plan-x', query: 'pi extension api', expires_in_s: 97 }];
+  const fetchFn = async (url, init = {}) => {
+    requests.push({ url, method: init.method ?? 'GET', headers: init.headers, body: init.body });
+    if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't'.repeat(43) }) };
+    if (url === '/api/v1/pi-search') return { status: 200, json: async () => ({ requests: waiting }) };
+    waiting = [];
+    return { status: 200, json: async () => ({ id, decision: 'approved' }) };
+  };
+  const panel = createApprovalPanel({ fetch: fetchFn, setInterval: () => 1, clearInterval: () => {} });
+  await panel.read();
+  const text = textOf(panel.node);
+  assert.match(text, /requested by sf-plan-x/);
+  assert.match(text, /pi extension api/);
+  assert.match(text, /Expires in 97 s/);
+  const approve = findAll(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Approve this search')[0];
+  await approve.listeners.click[0]();
+  const post = requests.find((row) => row.method === 'POST');
+  assert.equal(post.url, `/api/v1/pi-search/${id}/approve`);
+  assert.equal(post.headers['X-Nogg-Csrf'], 't'.repeat(43));
+  assert.deepEqual(JSON.parse(post.body), { session: 'sf-plan-x', query: 'pi extension api' });
+  assert.match(textOf(panel.node), /Approved\. The host sends only this query/);
+  assert.equal(findAll(panel.node, (node) => node.tag === 'button').length, 0, 'a decided request leaves the panel');
+});
+
+test('the panel ignores malformed rows and shows nothing when no search waits', async () => {
+  assert.deepEqual(approvalRows({ requests: [{ id: 'x', session: 's', query: 'q' }, null, { id: 'd'.repeat(32), session: 's' }] }), []);
+  const panel = createApprovalPanel({ fetch: async () => ({ status: 200, json: async () => ({ requests: [] }) }), setInterval: () => 1, clearInterval: () => {} });
+  await panel.read();
+  assert.equal(panel.node.children.length, 0);
+});
