@@ -21,6 +21,8 @@ import type { FetchDeps, FetchResult } from "./fetch.ts";
 import { DEFAULT_MAX_CHARS, MAX_BYTES } from "./policy.ts";
 import { registerRepoTool } from "./repo-tool.ts";
 import type { RepoToolDeps } from "./repo-tool.ts";
+import { registerSearchTool } from "./search-tool.ts";
+import type { SearchDeps } from "./search-tool.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -66,7 +68,7 @@ export function untrustedBlock(page: FetchResult, nonce: string): string {
   ].join("\n");
 }
 
-export type Deps = FetchDeps & RepoToolDeps & { env?: Env };
+export type Deps = FetchDeps & RepoToolDeps & SearchDeps & { env?: Env };
 
 export function create(deps: Deps = {}) {
   return function factory(pi: ExtensionAPI): void {
@@ -110,6 +112,7 @@ export function create(deps: Deps = {}) {
       },
     } as any);
     registerRepoTool(pi, env, deps);
+    registerSearchTool(pi, env, deps);
   };
 }
 
