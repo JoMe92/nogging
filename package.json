@@ -148,6 +148,7 @@
     "scripts/test",
     "scripts/nogg.test.sh",
     "scripts/planner-web-search.test.sh",
+    "scripts/planner-revisions.test.sh",
     "scripts/loop-cli.test.sh",
     "scripts/agent-routing.test.sh",
     "scripts/worktree-workflow.test.sh",
