@@ -382,9 +382,6 @@ def turn(host: Host, grant_id: str | None, stdin_fd: int, emit: Callable[[dict[s
     params = doc.get("params") if isinstance(doc, dict) else None
     if not isinstance(params, dict) or params.get("runtime") != RUNTIME:
         return refuse("bad_grant", "the grant holds no Codex turn")
-    reason = unavailable_reason(host)
-    if reason is not None:
-        return refuse("unavailable", reason)
     try:
         line, rest = pp.read_first_line(stdin_fd)
         first = json.loads(line.decode("utf-8"))
@@ -401,6 +398,11 @@ def turn(host: Host, grant_id: str | None, stdin_fd: int, emit: Callable[[dict[s
         return refuse("bad_request", "the first line of standard input is not a valid JSON message")
     except pp.Refused as refused:
         return refuse(refused.code, refused.message)
+    # Check the grant before revealing whether Codex is installed or signed in. A malformed
+    # grant must be rejected consistently on every host, including CI without the Codex CLI.
+    reason = unavailable_reason(host)
+    if reason is not None:
+        return refuse("unavailable", reason)
     if b"cancel" in rest:
         return refuse("cancelled", "the turn was cancelled before it started", status="cancelled")
     record_dir = os.path.join(host.state_dir, request.chat)

@@ -28,6 +28,26 @@ def host(**overrides):
     return pc.Host(**fields)
 
 
+def invoke_turn(host_value, grant_doc, payload):
+    """Run the grant boundary with one JSON input line and return the final event."""
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, (json.dumps(payload) + "\n").encode())
+    os.close(write_fd)
+    events = []
+    try:
+        result = pc.turn(host_value(claim=lambda _: grant_doc), "grant", read_fd, events.append)
+    finally:
+        os.close(read_fd)
+    return result, events[-1]
+
+
+def grant_doc(**overrides):
+    params = {"chat": CHAT, "request": "req-00000001", "provider": "openai", "model": "gpt-6-luna",
+              "thinking": "high", "message_sha256": pp.message_digest("hello"), "runtime": "codex"}
+    params.update(overrides)
+    return {"params": params}
+
+
 class CodexPlanningTests(unittest.TestCase):
     def test_capabilities_require_enabled_chatgpt_account_and_supported_cli(self):
         caps = pc.capabilities(host())
@@ -38,6 +58,72 @@ class CodexPlanningTests(unittest.TestCase):
         self.assertIn("ChatGPT account", pc.unavailable_reason(host(auth=lambda: {"logged_in": True, "account": "api_key"})) or "")
         self.assertIn("too old", pc.unavailable_reason(host(version=(0, 1, 0))) or "")
         self.assertIn("cannot be isolated", pc.unavailable_reason(host(auth_file=None)) or "")
+
+    def test_bad_grant_is_rejected_before_codex_availability_is_checked(self):
+        unavailable = lambda **changes: host(codex=None, version=None, auth_file=None,
+                                              auth=lambda: {"logged_in": False}, **changes)
+        result, event = invoke_turn(unavailable, grant_doc(message_sha256="0" * 64), {"message": "hello"})
+        self.assertEqual(result["code"], "bad_grant")
+        self.assertEqual(event["code"], "bad_grant")
+        self.assertNotIn("Codex CLI is not installed", event["message"])
+
+    def test_valid_grant_still_reports_codex_unavailable_without_starting_a_child(self):
+        started = []
+        no_codex = lambda **changes: host(codex=None, version=None, auth_file=None,
+                                           auth=lambda: {"logged_in": False}, spawn=lambda *args: started.append(args), **changes)
+        result, event = invoke_turn(no_codex, grant_doc(), {"message": "hello"})
+        self.assertEqual(result["code"], "unavailable")
+        self.assertEqual(event["code"], "unavailable")
+        self.assertIn("Codex CLI is not installed", event["message"])
+        self.assertEqual(started, [])
+
+    def test_valid_grant_still_reports_disabled_chat_after_input_validation(self):
+        disabled = lambda **changes: host(enabled=False, **changes)
+        result, event = invoke_turn(disabled, grant_doc(), {"message": "hello"})
+        self.assertEqual(result["code"], "unavailable")
+        self.assertEqual(event["code"], "unavailable")
+        self.assertIn("planning chat is off", event["message"])
+
+    def test_malformed_turn_input_is_rejected_before_codex_availability(self):
+        unavailable = lambda **changes: host(codex=None, version=None, auth_file=None,
+                                              auth=lambda: {"logged_in": False}, **changes)
+        cases = [
+            ({}, "bad_request"),
+            ({"message": None}, "bad_request"),
+            ({"message": "hello", "extra": True}, "bad_request"),
+        ]
+        for payload, expected in cases:
+            with self.subTest(payload=payload):
+                result, event = invoke_turn(unavailable, grant_doc(), payload)
+                self.assertEqual(result["code"], expected)
+                self.assertEqual(event["code"], expected)
+                self.assertNotIn("Codex CLI is not installed", event["message"])
+
+    def test_invalid_grant_shape_is_rejected_before_codex_availability(self):
+        unavailable = lambda **changes: host(codex=None, version=None, auth_file=None,
+                                              auth=lambda: {"logged_in": False}, **changes)
+        cases = [
+            ({"runtime": "claude"}, "bad_grant"),
+            ({"chat": "not-a-chat-id"}, "bad_request"),
+            ({"request": "!"}, "bad_request"),
+            ({"thinking": "extreme"}, "bad_request"),
+            ({"provider": "anthropic", "model": "claude-opus-5-5"}, "model_unavailable"),
+        ]
+        for changes, expected in cases:
+            with self.subTest(changes=changes):
+                result, event = invoke_turn(unavailable, grant_doc(**changes), {"message": "hello"})
+                self.assertEqual(result["code"], expected)
+                self.assertEqual(event["code"], expected)
+                self.assertNotIn("Codex CLI is not installed", event["message"])
+
+    def test_non_console_caller_is_rejected_without_reading_codex_availability(self):
+        lookups = []
+        denied = lambda **changes: host(caller_class="agent", codex=None, version=None,
+                                        auth=lambda: lookups.append(True) or {"logged_in": False}, **changes)
+        result, event = invoke_turn(denied, grant_doc(), {"message": "hello"})
+        self.assertEqual(result["code"], "not_allowed")
+        self.assertEqual(event["code"], "not_allowed")
+        self.assertEqual(lookups, [])
 
     def test_argv_pins_model_is_read_only_disables_tools_and_never_contains_prompt(self):
         argv = pc.codex_argv("/bin/codex", REQUEST, cwd="/private/chat", resume=THREAD)
