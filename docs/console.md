@@ -1169,7 +1169,7 @@ when a Lead or operator explicitly records that reference, the full commit SHA t
 or failing result, and whether the source is a summary or screenshot. For example:
 
 ```bash
-nogg evidence add --bead SPEC-ab12 --summary-file review.md \
+nogg evidence add --bead SPEC-x --summary-file review.md \
   --criterion-ref 'openspec/changes/search/specs/search/spec.md#empty-search--no-matches' \
   --tested-revision 0123456789abcdef0123456789abcdef01234567 --criterion-result passed
 ```
