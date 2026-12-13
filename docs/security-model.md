@@ -559,6 +559,61 @@ an enforcement boundary against agents sharing the operator's user account. File
 record checks and the service cgroup check do not prevent that user from changing the
 record or unit outside the gated command.
 
+**The service's file system is confined, which narrows mistakes but stops no attacker.** The
+unit runs with `NoNewPrivileges=yes`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`,
+`ProtectSystem=strict` and `ProtectHome=read-only`, and everything the Console starts inherits
+them: a `nogg ticket` call, its `nogg session launch`, `git` and `bd`. Only what the Console and
+its ticket actions write stays writable: the directory that holds the canonical checkout (the
+checkout with its `.nogging/` state and locks, and the planner worktrees allocated beside it),
+nogg's cache (`CacheDirectory=nogging`, mode `0700`: usage reservations and the pull request
+cache), `/tmp`, and `~/.config/herdr` when it exists at start. `/tmp` is the host's
+(`PrivateTmp=no`), because the shared tmux server's socket lives in `/tmp/tmux-<uid>/`.
+
+A Console process that has been compromised can still write anywhere you can, by three routes
+this confinement does not close:
+
+- **The shared session server.** The Console connects to the tmux or herdr server that runs
+  outside the unit, and that server runs what it is told with your full rights: `tmux run-shell`,
+  a new window or a pane command can write your shell rc files, `~/.ssh`, your user units or
+  `~/.local/bin`. The confinement test shows this route on purpose: a pane it launches from
+  inside the emulated unit writes the home directory the unit cannot.
+- **The session bus.** The unit reaches your user manager over D-Bus, so `systemd-run --user`
+  or `systemctl --user` starts a process outside the unit, unconfined.
+- **The writable directories.** The checkout's parent stays writable, and code written there
+  (hooks, `scripts/`, a sibling repository) runs later outside the unit.
+
+Because the worktrees are the checkout's siblings, the unit makes the checkout's whole parent
+directory writable, and every other repository in it as well: with the checkout at
+`~/src/nogging`, all of `~/src` is writable. Put the checkout in a directory of its own (for
+example `~/src/nogging/nogging`) to keep the others out. A parent that would cancel the
+confinement is refused: `nogg console service enable` will not render the unit when the
+checkout sits directly in `/` (which voids `ProtectSystem`), directly in your home directory or
+a directory that holds it (which voids `ProtectHome`), or where its parent is, holds or lies in
+`~/.config` (or `$XDG_CONFIG_HOME`, which holds your user units), `~/.local` (the `~/.local/bin`
+on the unit's `PATH`) or `~/.ssh`; `nogg init` warns of the same. The home directory is checked
+both as `HOME` says and as your passwd entry gives it, which is the one systemd's `ProtectHome=`
+and `%h` follow.
+
+Two tools the Console runs keep their state in the home directory. `gh` reads its token and
+settings from `~/.config/gh`; the Console's calls only read (with `GH_NO_UPDATE_NOTIFIER=1`), and
+anything that writes there, `~/.cache/gh` or `~/.local/state/gh` (`gh auth login` or `refresh`,
+`gh config set`, an extension install, `gh api --cache`) fails inside the unit, so run it from
+your own shell. `bd` writes the Beads database through the shared Dolt server, which the host
+runs outside the unit, and the `.beads/` files in the checkout, which are writable; its telemetry
+in `~/.beads/eventsData` is read-only there and dropped, without failing the command. No `bd`
+the Console runs may start a Dolt server: every `nogg ticket`, `nogg api`, `nogg roadmap` and
+evidence call sets `BEADS_DOLT_AUTO_START=0` for itself and the `nogg session launch` it runs,
+and the unit sets it too (`Environment=BEADS_DOLT_AUTO_START=0`), so a call that forgets it still
+cannot start one inside the unit.
+
+A launch from the Console uses the tmux or herdr session server that runs on the host, and
+the agent runs in that server, outside the confinement. It never starts a server itself: a
+server started there would run confined and end with the next service restart, taking every
+session on it down. With no server running, `nogg session launch` (and so a ticket action)
+refuses before it writes a record and says to start the server from your own shell. The
+Console process is recognised by its cgroup, `nogg-console-<slug>.service`, which a child
+cannot leave, and the host's tmux server by its mount namespace, which is the user manager's.
+
 **The Orchestration Agent may open the Console (accepted trade-off).** The Product Owner
 decided on 2026-12-10 that the Orchestration Agent may start and configure the Console
 itself, so they can ask for it on the phone. Before, every act that opens the Console to a
@@ -968,6 +1023,80 @@ remote. Configure that remote inside the database with
 `dolt remote add <name> <url>`, or clone it onto a new device with
 `dolt clone <url> .nogging/state/token-usage/database`. The same rule applies:
 use a private remote that only your machines can read.
+
+### Bead notes in tracked evidence
+
+`sync` mirrors each closed, mapped Bead into the change's tracked
+`openspec/changes/<change>/execution-log.md`, which a public repository
+publishes. The Bead's note reaches that file only through the note privacy
+filter in `scripts/nogg` (`filter_note`). It needs no scanner or other tool
+beyond the CLI itself, and it replaces:
+
+- the value of this host's secret-named environment variables, wherever it
+  appears;
+- the value of a secret-named assignment or pair (`TOKEN=…`, `api_key: …`,
+  `password = "…"`). Besides the long names, a `name=value` whose name is, or
+  ends in a segment that is, `pass`, `pwd` or `passphrase` (`DB_PWD=…`) counts;
+  `bypass=1` does not. The name is read as one run of name characters, so the
+  rule takes linear time on any text; a run over 256 characters counts as
+  secret whole (the same bound and rule are in `scripts/lib/loop_config.py` and
+  the log, command-line and excerpt redaction). The value is kept only if it
+  is a placeholder such as `<your-token>`, `${API_KEY}` or `***REDACTED***`. A quoted value ends at its closing quote;
+  an unquoted value may be several words (`password=correct horse battery`,
+  `token: two words`), so the rest of its line is replaced too;
+- PEM private-key blocks, `Bearer …` values, credentials inside a URL and
+  known token shapes (GitHub, GitLab, npm, PyPI, Hugging Face, OpenAI-style,
+  Stripe, Slack, AWS, Google, JWT, and long mixed-case random strings);
+- mail addresses and `user@host`, written as `<private address>`, except
+  example domains (`example.com`, `.example`, `.invalid`, `.test`,
+  `localhost`), noreply addresses, `git@` on a public forge (GitHub, GitLab,
+  Bitbucket, Codeberg, Azure DevOps, sourcehut), a numeric package version
+  (`nogging@3.7.0`, `pkg@1.2.3-rc.1`) and a dist-tag on a scoped package name
+  (`@scope/tool@beta`). A bare word with a tag word (`ops@beta`, `jo@rc`,
+  `pkg@latest`) is replaced: a false redaction costs a word, a kept address
+  costs a private identity. A domain that only starts with a digit (`163.com`)
+  is still an address;
+- private network addresses, written as `<private address>`: IPv4 in
+  `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` (carrier-grade
+  NAT, Tailscale) and `169.254.0.0/16`, and IPv6 unique-local (`fc00::/7`) and
+  link-local (`fe80::`), also after a colon (`ip:10.0.0.5`,
+  `::ffff:192.168.1.9`). Loopback and public addresses stay;
+- home-directory paths (`/home/<name>`, `/var/home/<name>`, `/Users/<name>`,
+  `/root`, `C:\Users\<name>`), written as `~`. A user name may hold spaces
+  (`C:\Users\Alice Smith`), so the name runs over blanks up to the next
+  separator, colon, punctuation or drive path;
+- raw HTML: every `<` is written as `&lt;`, which the forge renders as `<`.
+  A note therefore holds no `<details>`, `<img>` or comment that hides text,
+  and cannot forge the `<!-- nogg:<id>:<closed_at> -->` event key of another
+  Bead's entry. `sync` also treats a key as present only when it stands on a
+  line of its own, so an older entry that quotes a key does not block that
+  Bead.
+
+Commit SHAs, task and Bead IDs, URLs without credentials and ordinary prose
+stay as they are, and control characters are dropped. When the filter cannot
+run, the note is over 32 KiB or holds an unbroken run of more than 256 word
+characters (a pasted blob), or its output still matches one of these rules,
+`sync` withholds the whole note. The entry then reads
+`Bead note: withheld (<reason>); it stays in Bead <id>`, and stderr names only
+the Bead and the same fixed reason. Nothing unfiltered is written to the log,
+the sync commit, the console or `sync-failure.json`, and there is no raw
+fallback. The task is still ticked and the entry keeps its event key, so a
+second sync adds nothing.
+
+The filter does not change the Bead. The full note stays in Beads, in the
+private Dolt remote described above, and `bd show <id>` reads it there.
+
+Know its limits. The filter recognises patterns, not meaning: a password
+written as ordinary words with no secret-named label, a client's name, a
+public host name or IP address, a path under any other directory, or any
+other free-text detail it has no rule for is published as written. It also
+over-replaces: the rest of a line after `token: …` or `password=…`, and the
+words after a home path up to the next separator, go even when they were
+prose. So the rule above still holds: keep personal and secret data out of
+Bead notes. It only protects entries that
+`sync` writes from now on. Existing execution logs and Git history are not
+rewritten. Before a repository goes public, its owner audits the committed
+`openspec/` history and decides how to handle what it finds.
 
 ## Safe enablement
 

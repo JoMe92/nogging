@@ -11,16 +11,20 @@ export const CONSOLE_DIR = join(HERE, '..', '..');
 export const REPO_DIR = join(CONSOLE_DIR, '..');
 
 /** A temporary root with `scripts/nogg` stubbed; `stub` scripts verbs (see stub-nogg.cjs). */
-export function makeRoot(stub = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'nogg-console-test-'));
-  mkdirSync(join(root, 'scripts'));
+export function makeRoot(stub = {}, { nested = false } = {}) {
+  // `nested` puts the checkout at <tmp>/src/repo, so `base` has room beside its parent (the
+  // Console unit refuses a checkout whose writable parent holds the config directory).
+  const base = mkdtempSync(join(tmpdir(), 'nogg-console-test-'));
+  const root = nested ? join(base, 'src', 'repo') : base;
+  mkdirSync(join(root, 'scripts'), { recursive: true });
   copyFileSync(join(HERE, 'stub-nogg.cjs'), join(root, 'scripts', 'nogg'));
   chmodSync(join(root, 'scripts', 'nogg'), 0o755);
   writeFileSync(join(root, 'stub.json'), JSON.stringify(stub));
   return {
     root,
+    base,
     calls: () => (existsSync(join(root, 'calls.log')) ? readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []),
-    remove: () => rmSync(root, { recursive: true, force: true }),
+    remove: () => rmSync(base, { recursive: true, force: true }),
   };
 }
 

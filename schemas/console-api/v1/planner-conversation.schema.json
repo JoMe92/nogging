@@ -1,0 +1,440 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Console planner conversation routes (/api/v1/planner/drafts/<id>/conversation and its lifetime)",
+  "description": "The bodies the conversation routes answer (console-product-workspace TASK-NCW-009; the fork consent TASK-NCW-012). Console routes, no api_version envelope. Errors use the error shape of planner.schema.json. Each definition carries its own example.",
+  "$defs": {
+    "formal_record": {
+      "description": "A project record a draft refers to (TASK-NCW-010); it lives in Git or Beads and a deletion keeps it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "revision"],
+      "properties": {
+        "kind": {"enum": ["source", "change", "bead", "discovery"]},
+        "id": {"type": "string"},
+        "revision": {"type": "string"}
+      }
+    },
+    "turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq", "request", "author", "status", "text", "truncated", "model", "tools", "usage",
+        "code", "changed", "created_at", "updated_at"
+      ],
+      "properties": {
+        "seq": {"type": "integer", "minimum": 1},
+        "request": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,70}$"},
+        "author": {"enum": ["owner", "planner"]},
+        "status": {
+          "enum": [
+            "pending", "running", "unknown", "completed", "cancelled", "failed", "refused",
+            "abandoned"
+          ]
+        },
+        "text": {"type": "string"},
+        "truncated": {"type": "boolean"},
+        "model": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "model", "thinking"],
+              "properties": {
+                "provider": {"type": "string"},
+                "model": {"type": "string"},
+                "thinking": {"type": "string"}
+              }
+            },
+            {"type": "null"}
+          ]
+        },
+        "tools": {"type": "array", "items": {"type": "string"}},
+        "usage": {"oneOf": [{"type": "object"}, {"type": "null"}]},
+        "code": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "changed": {"type": "integer", "minimum": 1},
+        "created_at": {"type": "string", "format": "date-time"},
+        "updated_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chat", "revision", "cursor", "turns", "runtime", "provider", "model", "thinking",
+        "forked_from", "active", "unresolved", "replay_pending", "created_at", "updated_at"
+      ],
+      "properties": {
+        "chat": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "revision": {"type": "integer", "minimum": 0},
+        "cursor": {"type": "integer", "minimum": 0},
+        "turns": {"type": "integer", "minimum": 0},
+        "runtime": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "provider": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "model": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "thinking": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "forked_from": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["chat", "seq"],
+              "properties": {
+                "chat": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                "seq": {"type": "integer", "minimum": 1}
+              }
+            },
+            {"type": "null"}
+          ]
+        },
+        "active": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "unresolved": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "replay_pending": {"type": "boolean"},
+        "created_at": {"type": "string", "format": "date-time"},
+        "updated_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "conversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reset", "chat", "turns"],
+      "description": "A snapshot (reset true: replace what is shown; more_before says older turns exist) or the turns changed after the cursor (reset false: merge by seq).",
+      "properties": {
+        "reset": {"type": "boolean"},
+        "chat": {"$ref": "#/$defs/chat"},
+        "turns": {"type": "array", "items": {"$ref": "#/$defs/turn"}},
+        "more_before": {"type": "boolean"}
+      },
+      "examples": [
+        {
+          "reset": true,
+          "chat": {
+            "chat": "5503d0478fda419c685afb4fd359e90e",
+            "revision": 3,
+            "cursor": 4,
+            "turns": 2,
+            "runtime": "pi",
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5",
+            "thinking": "medium",
+            "forked_from": null,
+            "active": null,
+            "unresolved": null,
+            "replay_pending": false,
+            "created_at": "2026-12-12T12:00:00.000Z",
+            "updated_at": "2026-12-12T12:00:00.000Z"
+          },
+          "turns": [
+            {
+              "seq": 2,
+              "request": "req-00000001",
+              "author": "planner",
+              "status": "completed",
+              "text": "Three steps.",
+              "truncated": false,
+              "model": {"provider": "anthropic", "model": "claude-sonnet-5-5", "thinking": "medium"},
+              "tools": [],
+              "usage": null,
+              "code": null,
+              "changed": 4,
+              "created_at": "2026-12-12T12:00:00.000Z",
+              "updated_at": "2026-12-12T12:00:00.000Z"
+            }
+          ],
+          "more_before": false
+        },
+        {
+          "reset": false,
+          "chat": {
+            "chat": "5503d0478fda419c685afb4fd359e90e",
+            "revision": 3,
+            "cursor": 4,
+            "turns": 2,
+            "runtime": "pi",
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5",
+            "thinking": "medium",
+            "forked_from": null,
+            "active": null,
+            "unresolved": null,
+            "replay_pending": false,
+            "created_at": "2026-12-12T12:00:00.000Z",
+            "updated_at": "2026-12-12T12:00:00.000Z"
+          },
+          "turns": []
+        }
+      ]
+    },
+    "turn_repeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repeat", "chat", "turns"],
+      "description": "POST …/drafts/<id>/turn with a request id the chat recorded already, and the same message: the recorded turns as JSON; nothing was sent to the provider. A new request answers the NDJSON stream of planner-chat.schema.json.",
+      "properties": {
+        "repeat": {"const": true},
+        "chat": {"$ref": "#/$defs/chat"},
+        "turns": {"type": "array", "items": {"$ref": "#/$defs/turn"}}
+      },
+      "examples": [
+        {
+          "repeat": true,
+          "chat": {"chat": "5503d0478fda419c685afb4fd359e90e", "revision": 3, "cursor": 4, "turns": 2, "runtime": "pi", "provider": "anthropic", "model": "claude-sonnet-5-5", "thinking": "medium", "forked_from": null, "active": null, "unresolved": null, "replay_pending": false, "created_at": "2026-12-12T12:00:00.000Z", "updated_at": "2026-12-12T12:00:00.000Z"},
+          "turns": [
+            {"seq": 2, "request": "req-00000001", "author": "planner", "status": "completed", "text": "Three steps.", "truncated": false, "model": {"provider": "anthropic", "model": "claude-sonnet-5-5", "thinking": "medium"}, "tools": [], "usage": null, "code": null, "changed": 4, "created_at": "2026-12-12T12:00:00.000Z", "updated_at": "2026-12-12T12:00:00.000Z"}
+          ]
+        }
+      ]
+    },
+    "fork_made": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draft", "forked_from"],
+      "properties": {
+        "draft": {"type": "object"},
+        "forked_from": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["chat", "seq"],
+          "properties": {
+            "chat": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+            "seq": {"type": "integer"}
+          }
+        }
+      },
+      "examples": [
+        {
+          "draft": {
+            "id": "7c1e0f0b2a3d4c5e6f708192a3b4c5d6",
+            "title": "Import (fork)",
+            "version": 1,
+            "archived": false,
+            "created_at": "2026-12-12T12:00:00.000Z",
+            "updated_at": "2026-12-12T12:00:00.000Z"
+          },
+          "forked_from": {"chat": "5503d0478fda419c685afb4fd359e90e", "seq": 2}
+        }
+      ]
+    },
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format", "version", "exported_at", "title", "created_at", "provider", "model",
+        "forked_from", "turns", "truncated"
+      ],
+      "properties": {
+        "truncated": {"type": "boolean", "description": "true when the turns stop early: an export holds at most 8 MiB of turn text"},
+        "format": {"enum": ["nogging-planner-chat"]},
+        "version": {"enum": [1]},
+        "exported_at": {"type": "string", "format": "date-time"},
+        "title": {"type": "string"},
+        "created_at": {"type": "string", "format": "date-time"},
+        "provider": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "model": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "forked_from": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["seq"],
+              "properties": {"seq": {"type": "integer"}}
+            },
+            {"type": "null"}
+          ]
+        },
+        "turns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["seq", "author", "status", "text", "model", "usage", "created_at"],
+            "properties": {
+              "seq": {"type": "integer"},
+              "author": {"enum": ["owner", "planner"]},
+              "status": {"type": "string"},
+              "text": {"type": "string"},
+              "model": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["provider", "model", "thinking"],
+                    "properties": {
+                      "provider": {"type": "string"},
+                      "model": {"type": "string"},
+                      "thinking": {"type": "string"}
+                    }
+                  },
+                  {"type": "null"}
+                ]
+              },
+              "usage": {"oneOf": [{"type": "object"}, {"type": "null"}]},
+              "created_at": {"type": "string", "format": "date-time"}
+            }
+          }
+        }
+      },
+      "examples": [
+        {
+          "format": "nogging-planner-chat",
+          "version": 1,
+          "exported_at": "2026-12-12T12:00:00.000Z",
+          "title": "Import",
+          "created_at": "2026-12-12T12:00:00.000Z",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5-5",
+          "forked_from": null,
+          "turns": [
+            {
+              "seq": 1,
+              "author": "owner",
+              "status": "completed",
+              "text": "Plan the import",
+              "model": null,
+              "usage": null,
+              "created_at": "2026-12-12T12:00:00.000Z"
+            }
+          ],
+          "truncated": false
+        }
+      ]
+    },
+    "deletion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preview"],
+      "properties": {
+        "preview": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "draft", "title", "turns", "attachments", "provider_session", "forks_kept",
+            "formal_records_kept", "confirm"
+          ],
+          "properties": {
+            "draft": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+            "title": {"type": "string"},
+            "turns": {"type": "integer"},
+            "attachments": {"type": "integer"},
+            "provider_session": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+            "forks_kept": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+            },
+            "formal_records_kept": {"type": "array", "items": {"$ref": "#/$defs/formal_record"}},
+            "confirm": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+          }
+        }
+      },
+      "examples": [
+        {
+          "preview": {
+            "draft": "5503d0478fda419c685afb4fd359e90e",
+            "title": "Import",
+            "turns": 2,
+            "attachments": 1,
+            "provider_session": "pi",
+            "forks_kept": [],
+            "formal_records_kept": [],
+            "confirm": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          }
+        }
+      ]
+    },
+    "deleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deleted", "formal_records_kept"],
+      "properties": {
+        "deleted": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "formal_records_kept": {"type": "array", "items": {"$ref": "#/$defs/formal_record"}}
+      },
+      "examples": [{"deleted": "5503d0478fda419c685afb4fd359e90e", "formal_records_kept": []}]
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retention"],
+      "properties": {
+        "retention": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["archived_days"],
+          "properties": {
+            "archived_days": {
+              "oneOf": [{"type": "integer", "minimum": 1, "maximum": 3650}, {"type": "null"}]
+            }
+          }
+        }
+      },
+      "examples": [{"retention": {"archived_days": null}}, {"retention": {"archived_days": 90}}]
+    },
+    "fork_consent": {
+      "description": "409 consent_required from POST .../fork with a `client` other than the chat's (TASK-NCW-012): what the fork would carry to which client and what it may cost. The fork happens when the same request repeats `preview.consent`; anything that changes the preview changes the digest.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "preview"],
+      "properties": {
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {"code": {"enum": ["consent_required"]}, "message": {"type": "string"}}
+        },
+        "preview": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to", "transfer", "charges", "notes", "consent"],
+          "properties": {
+            "from": {"$ref": "#/$defs/fork_client"},
+            "to": {"$ref": "#/$defs/fork_client"},
+            "transfer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["turns", "bytes"],
+              "properties": {"turns": {"type": "integer", "minimum": 0}, "bytes": {"type": "integer", "minimum": 0}}
+            },
+            "charges": {"type": "string"},
+            "notes": {"type": "array", "items": {"type": "string"}},
+            "consent": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+          }
+        }
+      },
+      "examples": [
+        {
+          "error": {"code": "consent_required", "message": "confirm the model, the transferred context and the possible charges first"},
+          "preview": {
+            "from": {"runtime": "pi", "provider": "zai", "model": "glm-5.3"},
+            "to": {"runtime": "claude", "provider": "anthropic", "model": "claude-opus-5-5"},
+            "transfer": {"turns": 2, "bytes": 58},
+            "charges": "Counts toward the usage limits of the Claude plan this host is signed in to; extra usage is billed if it is turned on for that account.",
+            "notes": [
+              "The new chat starts a new conversation with the selected client; the source chat stays as it is.",
+              "Its first message carries the transcript above as quoted text to the new provider."
+            ],
+            "consent": "3f1c0d9e8b7a69584736251403f2e1d0"
+          }
+        }
+      ]
+    },
+    "fork_client": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtime", "provider", "model"],
+      "properties": {
+        "runtime": {"oneOf": [{"enum": ["pi", "claude"]}, {"type": "null"}]},
+        "provider": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "model": {"oneOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/conversation"},
+    {"$ref": "#/$defs/turn_repeat"},
+    {"$ref": "#/$defs/fork_made"},
+    {"$ref": "#/$defs/export"},
+    {"$ref": "#/$defs/deletion"},
+    {"$ref": "#/$defs/deleted"},
+    {"$ref": "#/$defs/retention"},
+    {"$ref": "#/$defs/fork_consent"}
+  ]
+}

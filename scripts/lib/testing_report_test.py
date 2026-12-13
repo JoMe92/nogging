@@ -197,5 +197,138 @@ class BeadChanges(unittest.TestCase):
         self.assertIsNone(t.bead_test_changes(self.repo / "missing", ["B-1"]))
 
 
+HOST = "0123456789abcdef"
+FACTS = {"host": HOST, "commit": "a" * 40, "clean": True, "config": "c" * 64}
+
+
+def full(days_ago=0.0, seconds=600.0, status="passed", facts=FACTS, **fields):
+    return rec(days_ago, "full", seconds, status, trigger=fields.pop("trigger", "allow-full"),
+               provenance=facts, **fields)
+
+
+class Baseline(unittest.TestCase):
+    def test_the_newest_match_is_available_with_source_age_duration_scope(self):
+        older, newer = full(3, 500), full(1, 700, detail={"tests": 42})
+        found = t.comparable_full([older, newer, full(0.5, 1, status="failed")], FACTS, NOW)
+        self.assertEqual((found["status"], found["source"], found["seconds"]), ("available", newer["id"], 700.0))
+        self.assertEqual(found["age_seconds"], 86460)
+        self.assertEqual(found["scope"], {"stage": "full", "trigger": "allow-full", "tests": 42})
+        self.assertEqual(found["reasons"], [])
+
+    def test_each_differing_fact_makes_it_historical(self):
+        for fact, value, reason in (("host", "f" * 16, "host differs"), ("commit", "b" * 40, "commit differs"),
+                                    ("config", "d" * 64, "config differs"), ("clean", False, "dirty tree")):
+            found = t.comparable_full([full(facts=dict(FACTS, **{fact: value}))], FACTS, NOW)
+            self.assertEqual(found["status"], "historical", fact)
+            self.assertIn(reason, found["reasons"])
+
+    def test_a_legacy_record_without_provenance_is_historical(self):
+        legacy = rec(0, "full", 600, trigger="release")
+        found = t.comparable_full([legacy], FACTS, NOW)
+        self.assertEqual((found["status"], found["reasons"]), ("historical", ["provenance incomplete"]))
+
+    def test_a_stale_run_is_historical(self):
+        found = t.comparable_full([full(8)], FACTS, NOW)
+        self.assertEqual((found["status"], found["reasons"]), ("historical", ["older than 7 days"]))
+
+    def test_failed_and_partial_runs_never_count(self):
+        records = [full(status="failed"), full(status="refused"), full(status="skipped"), full(detail={"failed_tests": 1})]
+        found = t.comparable_full(records, FACTS, NOW)
+        self.assertEqual((found["status"], found["source"]), ("unavailable", None))
+
+    def test_a_run_from_the_future_is_skew(self):
+        found = t.comparable_full([full(-1)], FACTS, NOW)
+        self.assertEqual((found["status"], found["reasons"]), ("unavailable", ["clock skew: recorded in the future"]))
+
+    def test_unknown_or_dirty_current_facts_never_match(self):
+        self.assertEqual(t.comparable_full([full()], None, NOW)["status"], "historical")
+        dirty = t.comparable_full([full()], dict(FACTS, clean=False), NOW)
+        self.assertEqual(dirty["reasons"], ["this checkout has uncommitted changes"])
+
+    def test_a_match_on_another_lineage_is_skipped_for_an_older_one(self):
+        other, match = full(0, facts=dict(FACTS, commit="b" * 40)), full(2)
+        self.assertEqual(t.comparable_full([match, other], FACTS, NOW)["source"], match["id"])
+
+    def test_the_report_carries_and_renders_it_as_advice(self):
+        doc = t.build_report([full(1)], NOW, 14, current=FACTS)
+        text = "\n".join(t.render_report(doc))
+        self.assertEqual(doc["baseline"]["status"], "available")
+        self.assertIn("available: run", text)
+        self.assertIn("--allow-full", text)
+        doc = t.build_report([full(1, facts=None)], NOW, 14, current=FACTS)
+        self.assertIn("required checks remain due", "\n".join(t.render_report(doc)))
+
+
+def slow(days_ago, *cases):
+    return rec(days_ago, detail={"slowest": [{"name": n, "seconds": s} for n, s in cases]})
+
+
+class Candidates(unittest.TestCase):
+    exists = staticmethod(lambda path: path in {"scripts/lib/a.py", "scripts/b.sh", "scripts/b", "x/c.py"})
+
+    def test_supported_names_map_to_a_test_file(self):
+        self.assertEqual(t.test_area("scripts/lib/a_test.py::Case::test_x"), "scripts/lib/a_test.py")
+        self.assertEqual(t.test_area("scripts/b.test.sh some case"), "scripts/b.test.sh")
+        self.assertEqual(t.test_area("x/test_c.py::test_y"), "x/test_c.py")
+        self.assertIsNone(t.test_area("pkg.module.Class.test_x"))
+        self.assertIsNone(t.test_area("scripts/lib/helper.py::f"))
+
+    def test_source_mapping_states_ambiguous_and_missing_sources(self):
+        self.assertEqual(t.map_source("scripts/lib/a_test.py", self.exists), ("scripts/lib/a.py", None))
+        self.assertEqual(t.map_source("x/test_c.py", self.exists), ("x/c.py", None))
+        source, why = t.map_source("scripts/b.test.sh", self.exists)
+        self.assertIsNone(source)
+        self.assertIn("ambiguous", why)
+        source, why = t.map_source("moved/gone_test.py", self.exists)
+        self.assertIsNone(source)
+        self.assertIn("not inferred", why)
+
+    def test_runtime_ranks_areas_and_counts_a_duplicate_case_once(self):
+        records = [slow(0, ("scripts/lib/a_test.py::t1", 5.0), ("scripts/lib/a_test.py::t2", 4.0)),
+                   slow(1, ("scripts/lib/a_test.py::t1", 7.0), ("moved/gone_test.py::t", 10.0)),
+                   slow(0, ("pkg.Class.test", 1.0))]
+        rows = t.runtime_candidates(records, NOW, 14, self.exists)
+        self.assertEqual([(r["area"], r["seconds"], r["cases"]) for r in rows],
+                         [("scripts/lib/a_test.py", 11.0, 2), ("moved/gone_test.py", 10.0, 1), (None, 1.0, 1)])
+        self.assertEqual(rows[0]["source"], "scripts/lib/a.py")
+        self.assertIsNone(rows[1]["source"])
+        self.assertTrue(any("not inferred" in m for m in rows[1]["limitations"]))
+        self.assertTrue(all(r["kind"] == "measured" for r in rows))
+
+    def test_output_is_bounded(self):
+        records = [slow(0, *[(f"d/t{i}_test.py::c", float(i)) for i in range(30)])]
+        self.assertEqual(len(t.runtime_candidates(records, NOW, 14, self.exists, limit=4)), 4)
+        lines = {f"S-{i}": {"commits": 1, "test_lines": i + 1, "production_lines": 1} for i in range(30)}
+        self.assertEqual(len(t.change_candidates(lines, limit=3)), 3)
+
+    def test_zero_production_lines_give_no_ratio(self):
+        rows = t.change_candidates({"S-a": {"commits": 2, "test_lines": 40, "production_lines": 0}}, ratio=1.0)
+        self.assertIsNone(rows[0]["ratio"])
+        self.assertFalse(rows[0]["over_ratio"])
+        self.assertTrue(any("no ratio" in m for m in rows[0]["limitations"]))
+
+    def test_ratio_is_opt_in_and_ranks_marked_beads_first(self):
+        lines = {"S-a": {"commits": 1, "test_lines": 300, "production_lines": 300},
+                 "S-b": {"commits": 1, "test_lines": 90, "production_lines": 30},
+                 "S-c": {"commits": 0, "test_lines": 0, "production_lines": 0}}
+        self.assertEqual([r["bead"] for r in t.change_candidates(lines)], ["S-a", "S-b"])
+        self.assertFalse(any(r["over_ratio"] for r in t.change_candidates(lines)))
+        rows = t.change_candidates(lines, ratio=2.0)
+        self.assertEqual([(r["bead"], r["ratio"], r["over_ratio"]) for r in rows],
+                         [("S-b", 3.0, True), ("S-a", 1.0, False)])
+
+    def test_absent_timing_and_git_are_stated(self):
+        block = t.build_candidates([], NOW, 14, None, self.exists)
+        self.assertEqual(block["runtime"], [])
+        self.assertEqual(len(block["missing"]), 2)
+        text = "\n".join(t.render_candidates(block))
+        self.assertIn("runtime is absent", text)
+        self.assertIn("not a finding of redundancy", text)
+        self.assertIn("Test-Integrity", text)
+        block = t.build_candidates([slow(0, ("pkg.Class.test", 1.0))], NOW, 14, {}, self.exists)
+        self.assertEqual(block["missing"], ["1 recorded slow case has no supported file form: "
+                                            "no area or source is inferred"])
+
+
 if __name__ == "__main__":
     unittest.main()

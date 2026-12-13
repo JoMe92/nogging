@@ -11,6 +11,13 @@ the *Orchestration* section of `docs/operating-model.md` for the role, the
 hierarchy (Product Owner → Orchestrator → {Planning, Lead} → Specialists), and
 the safeguards for its lifted authority.
 
+When scheduling Leads in multi-machine mode, keep the required `bd dolt pull`
+before Bead reads and `bd dolt push` after writes. Put pushes outside a burst
+of claims where practical. A direct claim or write that waits gets one blocking
+call with a generous timeout. For an interrupted or timed-out claim, have the
+Lead inspect `bd show <id>` once before deciding anything further; never retry
+a claim automatically or infer success from silence.
+
 ## Reaching the session
 
 ```bash
@@ -22,6 +29,11 @@ scripts/nogg orchestrator stop      # stop + disable it and end the session
 - **From the delivery host:** `scripts/nogg session attach nogg-orchestrator-<slug>`
   (read-only: add `--read-only`), or `scripts/nogg session log
   nogg-orchestrator-<slug> --follow`.
+- **Routine reads stay short:** `scripts/nogg session list --running --brief` (add `--bead <id>`
+  or `--role <role>`), `session log <name> --summary` for the last event and explicit signal with
+  its age, and `session log <name> --tail 40`. Keep the full `session list`, `--json` and
+  `--follow` for when you need them. Run a long command as one call through
+  `scripts/nogg run-quiet -- <command>`, which prints one line on success.
 - **From a phone, no SSH:** the session registers with **Remote Control**
   automatically — open it from the Claude app and type into it there.
 

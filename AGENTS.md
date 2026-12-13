@@ -154,6 +154,7 @@ push` before it ends if it made a Bead write. `restricted` sessions are unaffect
 reach the remote with the next `trusted`/orchestrator push. `./scripts/nogg doctor` prints a NOTE
 when local Dolt is ahead; for diverged machines see `docs/failure-recovery.md`.
 
+
 ## Commands
 
 The operator entry points `/plan`, `/discovery-review` and `/sync-now` (*Commands* table in

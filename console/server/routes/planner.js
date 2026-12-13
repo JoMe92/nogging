@@ -19,12 +19,24 @@
 //   GET  /api/v1/planner/drafts/<id>              one draft
 //   POST /api/v1/planner/drafts/<id>/rename       {title, version}
 //   POST /api/v1/planner/drafts/<id>/archive      {archived, version}
+//   GET  /api/v1/planner/chat                     the planning chat's models, efforts and tools (TASK-NCW-008)
+//   POST /api/v1/planner/drafts/<id>/turn         {request, message, provider, model, thinking}  an NDJSON stream
+//   POST /api/v1/planner/drafts/<id>/turn/cancel  {request}      stop that turn (planner/chat-route.js)
+//   …/drafts/<id>/conversation, resolve, fork, export, deletion, delete and …/retention:
+//   the conversation and its lifetime (TASK-NCW-009, planner/conversation-route.js)
+//   …/drafts/<id>/context…: attached files and project references (TASK-NCW-010, planner/context-route.js)
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
 import { secretsFor } from './actions.js';
-import { OPAQUE_ID, PlannerUnavailable, openPlannerState } from '../planner/store.js';
+import { OPAQUE_ID, PLANNER_DIR, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
+import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
+import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
+import * as conversation from '../planner/conversation-route.js';
+import * as context from '../planner/context-route.js';
 
 export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
@@ -57,18 +69,20 @@ export function plannerRoute(pathname) {
   const rest = pathname.slice(PREFIX.length);
   const fixed = {
     owner: 'owner', 'owner/enrol': 'enrol', 'owner/pair-code': 'pair-code', 'owner/pair': 'pair',
-    'owner/devices': 'devices', drafts: 'drafts',
+    'owner/devices': 'devices', drafts: 'drafts', chat: 'chat',
   };
   if (fixed[rest]) return { kind: fixed[rest] };
   let m = /^owner\/devices\/([0-9a-f]{32})\/revoke$/.exec(rest);
   if (m) return { kind: 'revoke', id: m[1] };
   m = /^drafts\/([0-9a-f]{32})(?:\/(rename|archive))?$/.exec(rest);
   if (m) return { kind: m[2] ? m[2] : 'draft', id: m[1] };
-  return null;
+  m = /^drafts\/([0-9a-f]{32})\/turn(\/cancel)?$/.exec(rest);
+  if (m) return { kind: m[2] ? 'cancel' : 'turn', id: m[1] };
+  return conversation.conversationRoute(rest) ?? context.contextRoute(rest);
 }
 
-const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive']);
-const GETS = new Set(['owner', 'devices', 'drafts', 'draft']);
+const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS, ...context.POSTS]);
+const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS, ...context.GETS]);
 
 function bodyOf(ctx) {
   if (!ctx.body || ctx.body.length === 0) return {};
@@ -77,6 +91,25 @@ function bodyOf(ctx) {
     return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : null;
   } catch {
     return null;
+  }
+}
+
+/** How often expired uploads are looked for across every owner. */
+export const UPLOAD_SWEEP_MS = 5 * 60 * 1000;
+
+/**
+ * Remove every owner's expired uploads. Planner state that does not exist yet is not created;
+ * a failure is left for the next sweep. @returns {number} the uploads removed
+ */
+export function sweepUploads(deps) {
+  if (!existsSync(join(deps.stateDir, PLANNER_DIR))) return 0;
+  try {
+    const ctx = { deps };
+    const state = openPlannerState({ stateDir: deps.stateDir, root: deps.root });
+    const drafts = createDrafts(state, { now: deps.now ?? Date.now });
+    return context.contextFor(ctx, state, conversation.conversationsFor(ctx, state, drafts)).sweep();
+  } catch {
+    return 0;
   }
 }
 
@@ -90,8 +123,17 @@ export default {
   auth: true,
   methods: ['GET', 'HEAD', 'POST'],
   match: (pathname) => plannerRoute(pathname),
+  /** Abandoned uploads are removed on a timer, not only when their draft is next opened. */
+  start(deps) {
+    if (typeof deps.stateDir !== 'string' || !deps.stateDir) return () => {};
+    const sweep = () => sweepUploads(deps);
+    sweep();
+    const timer = setInterval(sweep, UPLOAD_SWEEP_MS);
+    timer.unref();
+    return () => clearInterval(timer);
+  },
   /** @param {import('../server.js').RouteContext} ctx */
-  handle(ctx) {
+  async handle(ctx) {
     const refuse = (status, code, message, extra = {}, headers = {}) =>
       ctx.sendJson(status, { error: { code, message }, ...extra }, headers);
     const { kind, id } = ctx.params;
@@ -106,6 +148,13 @@ export default {
     if (body === null) return refuse(400, 'bad_request', 'the body is not a JSON object');
     const port = ctx.req.socket?.localPort;
     const now = ctx.deps.now ?? Date.now;
+    const failed = (error) => {
+      if (error instanceof OwnerRefused || error instanceof DraftRefused) {
+        return refuse(error.status, error.code, error.message, error.extra ?? {});
+      }
+      if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
+      return refuse(500, 'planner_failed', 'the planner state could not be changed');
+    };
     try {
       const state = openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root });
       const owners = createOwners(state, { now });
@@ -138,7 +187,7 @@ export default {
           const stop = limited('enrol', session, 'too many enrolments from this login');
           if (stop) return stop;
           limiterFor(ctx.deps, 'enrol', now).fail(session);
-          const made = owners.enrol(body.label);
+          const made = await owners.enrol(body.label);
           return ctx.sendJson(201, { enrolled: true, device: made.device }, setKey(made));
         }
         case 'pair': {
@@ -146,7 +195,7 @@ export default {
           const stop = limited('pair', session, 'too many failed pairing codes');
           if (stop) return stop;
           try {
-            const made = owners.redeemPairCode(body.code, body.label);
+            const made = await owners.redeemPairCode(body.code, body.label);
             return ctx.sendJson(201, { enrolled: true, device: made.device }, setKey(made));
           } catch (error) {
             if (error instanceof OwnerRefused && error.code === 'bad_code') limiterFor(ctx.deps, 'pair', now).fail(session);
@@ -159,6 +208,15 @@ export default {
 
       // Everything below belongs to an owner.
       if (!identity) return refuse(403, 'owner_required', 'enrol this device or pair it with a code from an enrolled device first');
+      const chats = conversation.conversationsFor(ctx, state, drafts);
+      await conversation.sweepWhenDue(ctx, chats, identity.owner);
+      if (conversation.conversationRoute(ctx.pathname.slice(PREFIX.length))) {
+        return await conversation.handleConversation(ctx, { kind, id, owner: identity.owner, body, search: searchOf(ctx.req), chats });
+      }
+      const attachments = context.contextFor(ctx, state, chats);
+      if (context.contextRoute(ctx.pathname.slice(PREFIX.length))) {
+        return context.handleContext(ctx, { kind, id, item: ctx.params.item, owner: identity.owner, body, search: searchOf(ctx.req), context: attachments }).catch(failed);
+      }
       switch (kind) {
         case 'pair-code': {
           const stop = limited('pairCode', identity.owner, 'too many pairing codes');
@@ -170,7 +228,7 @@ export default {
         case 'devices':
           return ctx.sendJson(200, { devices: owners.devices(identity) });
         case 'revoke': {
-          const revoked = owners.revoke(identity, id);
+          const revoked = await owners.revoke(identity, id);
           const headers = revoked.id === identity.device ? { 'Set-Cookie': ownerCookieHeader(port, null) } : {};
           return ctx.sendJson(200, { device: revoked }, headers);
         }
@@ -191,15 +249,30 @@ export default {
           return ctx.sendJson(200, { draft: drafts.rename(identity.owner, id, { title: body.title, version: body.version }) });
         case 'archive':
           return ctx.sendJson(200, { draft: drafts.setArchived(identity.owner, id, { archived: body.archived, version: body.version }) });
+        case 'chat':
+          return chatCapabilities(ctx.deps).then((caps) => ctx.sendJson(200, caps),
+            () => refuse(503, 'unavailable', 'the planning chat cannot say what it offers right now'));
+        case 'turn':
+          drafts.get(identity.owner, id); // another owner's draft, or none: unknown_draft
+          return streamTurn(ctx, {
+            owner: identity.owner, chat: id, body, refuse,
+            // Looked up again on every heartbeat: a revoked device must not keep a turn running.
+            deviceActive: () => identityOf(owners, ctx.req.headers.cookie).identity?.device === identity.device,
+            ledger: conversation.turnLedger(chats, identity.owner, id, {
+              now, maxBytes: MESSAGE_MAX_BYTES, attach: (request) => attachments.take(identity.owner, id, request),
+              unattach: (request) => attachments.untake(identity.owner, id, request),
+            }),
+          });
+        case 'cancel': {
+          const stopped = turnsFor(ctx.deps).cancel({ owner: identity.owner, chat: id, request: body.request });
+          return stopped ? ctx.sendJson(202, { cancelled: true })
+            : refuse(404, 'no_turn', 'no turn of yours with that request runs in this chat');
+        }
         default:
           return refuse(404, 'not_found', 'nothing is served here');
       }
     } catch (error) {
-      if (error instanceof OwnerRefused || error instanceof DraftRefused) {
-        return refuse(error.status, error.code, error.message, error.extra ?? {});
-      }
-      if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
-      return refuse(500, 'planner_failed', 'the planner state could not be changed');
+      return failed(error);
     }
   },
 };
@@ -221,7 +294,7 @@ export function ownerCookies(header) {
  * under an old and a new port name) are one identity; keys of two owners are ambiguous, never a
  * choice, so a cookie planted by another page on the same host cannot switch the owner silently.
  */
-function identityOf(owners, header) {
+export function identityOf(owners, header) {
   let chosen = null;
   for (const [name, value] of ownerCookies(header)) {
     const identity = owners.identify(value);

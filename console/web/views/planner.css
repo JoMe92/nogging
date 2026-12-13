@@ -5,7 +5,27 @@
 .planner-draft, .planner-device { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .planner-draft-title { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .planner-draft-age { color: var(--text-2); }
-.planner-search, .planner-pair, .planner-rename { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
-.planner-search .ds-field, .planner-pair .ds-field, .planner-rename .ds-field { flex: 1 1 16rem; min-width: 0; }
+.planner-search, .planner-pair, .planner-rename, .planner-retention { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
+.planner-search .ds-field, .planner-pair .ds-field, .planner-rename .ds-field, .planner-retention .ds-field { flex: 1 1 16rem; min-width: 0; }
 .planner-note { color: var(--text-2); }
 .planner-code { font-size: var(--type-4); }
+.planner-chat-controls { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.planner-chat-controls .ds-field { flex: 1 1 12rem; min-width: 0; }
+.planner-chat-meta { color: var(--text-2); }
+.planner-transcript { display: grid; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
+.planner-turn { display: grid; gap: var(--space-2); }
+.planner-turn-who { display: block; font-weight: 600; }
+.planner-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.planner-composer { display: grid; gap: var(--space-2); }
+.planner-interview-body, .planner-interview-question, .planner-interview-custom, .planner-interview-prompts { display: grid; gap: var(--space-2); }
+.planner-interview-modes { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.planner-interview-suggestions, .planner-interview-list { display: grid; gap: var(--space-2); padding: 0; margin: 0; list-style: none; }
+.planner-interview-suggestions li, .planner-interview-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.planner-attachments, .planner-choices { display: grid; gap: var(--space-2); padding: 0; margin: 0; list-style: none; }
+.planner-attachment { display: grid; gap: var(--space-1); }
+.planner-attachment-name, .planner-choice-title { margin: 0; overflow-wrap: anywhere; }
+.planner-choices li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.planner-attachment-image { max-width: min(100%, 24rem); max-height: 16rem; height: auto; border: 1px solid var(--border); }
+.planner-attachment-text { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.planner-chooser, .planner-range { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
+.planner-chooser .ds-field, .planner-range .ds-field { flex: 1 1 12rem; min-width: 0; }

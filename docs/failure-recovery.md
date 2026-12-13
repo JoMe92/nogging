@@ -545,6 +545,26 @@ host-side broker predates checkout-aware requests:
   then re-run `task-done <bead-id>`. Alternatively, the tick will be mirrored
   automatically by the sync timer or an unsandboxed sync run once the Bead is closed.
 
+## The commit hook refuses a planning or sync writer
+
+- **Symptom:** a commit fails with `writer-check: refused: the planning writer
+  <reason>` (or `the sync writer <reason>`), then `Nogging: only planning or
+  sync commits may modify openspec/.`
+- **Cause:** `NOGGING_WRITER` is only a claim. For `planning` the hook found an
+  execution role, the read-only sentinel, no fresh readable planning lock, a
+  lock opened for another checkout or another host, or a supervised lock this
+  session does not own; for `sync` no running `nogg sync` of this checkout
+  recorded the staged evidence, or more than that evidence is staged.
+- **Recovery:** nothing was committed and the index is untouched. A planner
+  commits from the checkout where it ran `plan-begin`, inside its own planning
+  session; for `holds a planning lock that names no checkout` (a lock from
+  before this check) run `plan-end`, then `plan-begin` in the planning
+  worktree. For a sync refusal, unstage what sync did not generate
+  (`git restore --staged <path>`) and let the next sync run commit; never make
+  a sync commit by hand. Never skip the hook. A local hook cannot prove who
+  held a lock when an old commit was made, so CI keeps checking only the
+  `Nogging-Writer:` trailer.
+
 ## The commit hook refuses the task-done tick
 
 - **Symptom:** the last commit fails with `task-tick-check: refused: <reason>`

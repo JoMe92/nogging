@@ -120,6 +120,25 @@ share of the cores; a run that finds no free slot prints `waiting for a test slo
 (position k)` and waits its turn. [Test control](test-control.md#heavy-slots) has
 the detail.
 
+### A comparable full-run timing
+
+`nogg test report` ends with the newest successful full run that compares with
+this checkout: same host, same commit, a clean tree and the same full-stage
+configuration, within seven days. It shows the run's id, age, duration and
+scope, and runs nothing. Anything else (another host, commit or configuration,
+a dirty tree, an older or failed run, a record from before this rule or with a
+missing fact) is shown as `historical` or `unavailable`, with the reason.
+
+The comparison is advice. It satisfies no required check and starts no run:
+the stages above stay due, and CI still runs on every pull request. When an
+operator actually needs a full run, the one route stays the recorded exception
+`nogg test full --allow-full "<reason>"`.
+
+A record holds only comparison facts: an opaque random host id kept in
+`$XDG_STATE_HOME/nogging/host-id` (no host name or address), the commit, whether
+the tree was clean, and a digest of the stage's command strings, never the
+commands or the environment.
+
 ## Parallel runs
 
 `scripts/test` runs the suites side by side, one per CPU by default. Each

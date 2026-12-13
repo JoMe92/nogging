@@ -120,4 +120,82 @@ rc=0; out=$(BD_LABELS='["discovery"]' NOGGING_ROOT="$repo" "$nogg" test integrit
 check "a trailer with the note passes" test "$rc" -eq 0
 check "and prints the finding as justified" has "$out" "justified"
 
+# --- nogg test report: the comparable full-run baseline on two hosts (#399) ----------
+repo="$work/baseline"
+make_repo "$repo" "$(config null)"
+hostrun() { # <host dir> <dir> <nogg test args...>: like run, as another host
+  local host="$1" dir="$2"; shift 2
+  rc=0
+  out=$(XDG_STATE_HOME="$host" NOGGING_ROOT="$dir" "$nogg" test "$@" 2>&1) || rc=$?
+}
+hostrun "$work/host-a" "$repo" report --json
+check "no full run: the baseline is unavailable" has "$out" "no successful full run recorded"
+hostrun "$work/host-a" "$repo" full --allow-full "baseline fixture"
+check "host A ran the full stage" test "$rc" -eq 0
+check "its record carries clean provenance" test "$(last "$repo" 'r["provenance"]["clean"]')" = True
+check "and no command" lacks "$(tail -n1 "$repo/.nogging/state/testing/runs.jsonl")" "scripts/test"
+records=$(wc -l <"$repo/.nogging/state/testing/runs.jsonl")
+hostrun "$work/host-a" "$repo" report
+check "host A finds its own run comparable" has "$out" "available: run"
+check "the report states the exception route" has "$out" "--allow-full"
+hostrun "$work/host-b" "$repo" report
+check "host B sees it only as historical" has "$out" "historical: run"
+check "naming the differing host" has "$out" "host differs"
+check "the report ran no test and wrote no record" test "$(wc -l <"$repo/.nogging/state/testing/runs.jsonl")" -eq "$records"
+echo dirty >>"$repo/calc_test.py"
+hostrun "$work/host-a" "$repo" report
+check "a dirty checkout keeps the checks due" has "$out" "this checkout has uncommitted changes"
+git -C "$repo" checkout -q calc_test.py
+git -C "$repo" commit -q --allow-empty -m "chore: next"
+hostrun "$work/host-a" "$repo" report --json
+check "another commit is no baseline" has "$out" '"commit differs"'
+
+# --- nogg test report --candidates: read-only review candidates ---------------------
+seed_slow() { # <dir> <bead> <name>=<seconds>...: one bead run with recorded slow cases
+  python3 - "$here/lib" "$1/.nogging/state/testing" "$2" "${@:3}" <<'PY'
+import datetime as dt, sys
+sys.path.insert(0, sys.argv[1])
+import testing_runs as runs
+cases = [{"name": n, "seconds": float(s)} for n, s in (a.rsplit("=", 1) for a in sys.argv[4:])]
+at = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)).isoformat()
+runs.append_record(sys.argv[2], runs.build_record(stage="bead", trigger="stage", status="passed", exit_code=0,
+                   seconds=30.0, at=at, bead=sys.argv[3], detail={"slowest": cases}))
+PY
+}
+repo="$work/candidates"
+make_repo "$repo" "$(config '{"integrity": "enforce"}' null "$bd")"
+run "$repo" report --candidates
+check "no history: the missing runtime is stated" has "$out" "runtime is absent"
+check "and the exit code is 0" test "$rc" -eq 0
+git -C "$repo" switch -q -c feat/example
+printf 'def add(a, b):\n    return a + b\n' >"$repo/calc.py"
+printf 'def test_three():\n    assert 3\n' >>"$repo/calc_test.py"
+git -C "$repo" add -A && git -C "$repo" commit -qm "feat: add [SPEC-c1]"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf 'x = %s\n' "$i" >"$repo/t${i}_test.py"; done
+git -C "$repo" add -A && git -C "$repo" commit -qm "test: only tests [SPEC-c2]"
+seed_slow "$repo" SPEC-c1 "calc_test.py::test_one=9" "calc_test.py::test_two=4" "pkg.Klass.test_x=2"
+seed_slow "$repo" SPEC-c2 "calc_test.py::test_one=3" $(for i in 1 2 3 4 5 6; do echo "gone/t${i}_test.py::c=1"; done)
+seed_slow "$repo" SPEC-c2 $(for i in 7 8 9 10 11 12; do echo "gone/t${i}_test.py::c=1"; done)
+before=$(git -C "$repo" status --porcelain; git -C "$repo" rev-parse HEAD)
+rc=0; verdict1=$(BD_LABELS='[]' NOGGING_ROOT="$repo" "$nogg" test integrity --base develop 2>&1) || rc=$?; rc1=$rc
+run "$repo" report --candidates --ratio 0.5
+check "the costliest file ranks first, a repeated case counted once" has "$out" "calc_test.py: 13.0 s over 2 recorded slow cases"
+check "its source is mapped" has "$out" "source calc.py"
+check "a moved source is stated, not inferred" has "$out" "a moved, renamed or deleted source is not inferred"
+check "an unsupported name is stated" has "$out" "no supported file form"
+check "zero production lines give no ratio" has "$out" "SPEC-c2: 12 test lines and 0 production lines in 1 commit; ratio n/a"
+check "the advisory ratio marks a Bead" has "$out" "at or above the advisory ratio"
+check "the report never declares redundancy" has "$out" "not a finding of redundancy"
+rc=0; json=$(NOGGING_ROOT="$repo" "$nogg" test report --candidates --json 2>&1) || rc=$?
+count=$(python3 -c 'import json,sys; c=json.loads(sys.stdin.read())["candidates"]; print(len(c["runtime"]), c["ratio"])' <<<"$json")
+check "the JSON view is bounded and the ratio is opt-in" test "$count" = "10 None"
+after=$(git -C "$repo" status --porcelain; git -C "$repo" rev-parse HEAD)
+check "the report modifies no file" test "$before" = "$after"
+rc=0; verdict2=$(BD_LABELS='[]' NOGGING_ROOT="$repo" "$nogg" test integrity --base develop 2>&1) || rc=$?
+check "the integrity verdict is unchanged" test "$verdict1/$rc1" = "$verdict2/$rc"
+run "$repo" bead --ratio 2
+check "--ratio outside the report is refused" test "$rc" -eq 2
+run "$repo" report --ratio 2
+check "--ratio without --candidates is refused" test "$rc" -eq 2
+
 [[ $fail -eq 0 ]] && echo "nogg-test-report: all checks passed" || { echo "nogg-test-report: FAILED"; exit 1; }

@@ -68,6 +68,27 @@ there. For each Bead the Lead Agent follows this path:
    evidence note listing every commit SHA and `bd close <id>`. The sync timer
    then mirrors the closure into `execution-log.md`.
 
+When a direct `bd` claim or write waits during multi-machine sync, run it once
+as a single blocking call with a generous timeout. Silence does not establish
+success, a lock holder or the cause of the wait. If the command times out or is
+interrupted, inspect `bd show <id>` once, including status and notes, before
+deciding whether another write is needed; never retry a claim automatically.
+For a claim, check the status and assignee in that same read. If it is owned by
+this session, continue from the claimed state; if ownership or the result is
+unclear, stop and reconcile with the operator before any new claim. For an
+append-only note, check the notes before writing again so a delayed original
+does not create a duplicate. The original command's own completion or error
+remains the outcome evidence; silence is not a substitute for it.
+If the Bead still shows the previous state, report that evidence and let the
+operator decide the next write. Do not query the busy database repeatedly or
+terminate a managed sync process to make a claim proceed.
+Nogging-managed Bead writes report elapsed time and, when its fresh sync lock
+is visible, that managed sync activity was observed. The lock does not prove a
+Dolt push is underway. With no fresh evidence the cause stays unknown. In
+multi-machine mode retain the required `bd dolt pull` before reading Beads and
+`bd dolt push` after a Bead write. Where practical, schedule that push outside
+a burst of claims; do not skip either sync point.
+
 A specialist owns none of steps 2, 8, or 9: claiming, closing, status changes,
 the evidence note, and the commits stay with the Lead Agent. See the *Lead Agent
 delegation* section of `CLAUDE.md` and the definitions in `.claude/agents/`.
@@ -546,6 +567,22 @@ named `plan/<planning-id>/<description>`:
   change was archived does not start failing; never the literal `archive`).
   This is what makes the branch traceable to agreed intent. Any of the `<type>`
   values may front a change branch, e.g. `feat/dark-mode-toggle`.
+- A **task branch** is `<type>/task-<area>-<number>[-<description>]`, such as
+  `feat/task-gar-003-request-layer` for area `GAR`, number `003`. The task ID (`TASK-<AREA>-<NUMBER>`) keeps its
+  original number width (`task-gar-3` does not name number `003`), compound
+  areas such as `task-gar-api-004` are read with the same grammar as
+  `tasks.md`, and the optional kebab description lets parallel work on one task
+  use distinct branches. The ID must be exactly one `- [ ] TASK-…` row across
+  `openspec/changes/*/tasks.md` and `openspec/changes/archive/*/tasks.md`, so a
+  branch opened before its change was archived keeps pushing. An absent,
+  duplicated, prefix-only (`task-gar-00`) or ambiguous ID is refused, as are
+  prose mentions, fenced examples, symlinked paths and a row without a token
+  boundary. A change slug of the same name takes precedence. The check reads
+  repository files only, so CI and `pre-push` need no Beads server. A refusal
+  is corrected by naming the existing task, using the change slug, or using
+  `chore/<topic>`. `worktree implement` additionally requires the supplied
+  Bead's `openspec:task:` label to equal the branch's task and the task to be
+  live: an archived task never becomes available for a new allocation.
 - `chore/<topic>` covers work not scoped to a single change. `<topic>` is a
   free kebab slug and needs no `openspec/changes/` match. `plan` is reserved
   for an isolated planning worktree: both `<planning-id>` and `<description>`

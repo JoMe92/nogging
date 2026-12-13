@@ -59,6 +59,7 @@ end, read when the situation calls for one. The block is tool-neutral;
    what it reports first. Never re-implement committed work, and leave a Bead
    marked `owned by session <name>` alone.
 
+
 ### The write boundary
 
 `openspec/` is read-only for every execution agent and writable only during a

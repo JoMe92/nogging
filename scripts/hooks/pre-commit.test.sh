@@ -66,10 +66,12 @@ def fixture(work, hooks):
     (main / "scripts").mkdir()
     (main / "openspec/changes/fix/tasks.md").write_text(TASKS)
     (main / "openspec/changes/fix/design.md").write_text("# Design\n")
+    (main / "openspec/changes/fix/rename-out.md").write_text("rename source\n")
     (main / "openspec/changes/elsewhere/tasks.md").write_text("- [ ] TASK-ELSE-001 other change\n")
     bd = work / "bd-stub"
     bd.write_text(BD); bd.chmod(0o755)
-    (main / ".nogging/config.json").write_text(json.dumps({"beads_command": str(bd)}))
+    (main / ".nogging/config.json").write_text(json.dumps({"beads_command": str(bd),
+                                                              "planning_lock_ttl_seconds": 7200}))
     (main / ".gitignore").write_text(".nogging/state/\n.nogging/locks/\n")
     for name in ("nogg", "lib"):
         (main / "scripts" / name).symlink_to(source / "scripts" / name)
@@ -107,6 +109,64 @@ for hooks in (False, True):
         main, checkout = fixture(work, hooks)
         tasks = checkout / "openspec/changes/fix/tasks.md"
         seed = tasks.read_bytes()
+
+        if hooks:
+            # Git quotes these paths in --name-only output. In particular, a
+            # non-ASCII byte puts a quote before "openspec/", hiding the
+            # boundary from the old grep-based hook.
+            for name in ("é.md", 'quote".md', "line\nbreak.md"):
+                path = f"openspec/changes/fix/{name}"
+                target = checkout / path
+                target.write_text("staged\n")
+                git(checkout, "add", "--", path)
+                result = commit(checkout, "feat(fix): staged OpenSpec path [SPEC-one]")
+                ok(result.returncode != 0 and "only planning or sync commits" in result.stderr,
+                   f"{label}: execution commit refuses OpenSpec path {name!r}", result.stderr)
+                git(checkout, "reset", "-q")
+                target.unlink()
+
+            case_path = "OpenSpec/x"
+            (checkout / "OpenSpec").mkdir()
+            (checkout / case_path).write_text("case variant\n")
+            git(checkout, "add", "--", case_path)
+            case_staged = staged(checkout)
+            result = commit(checkout, "feat(fix): staged case variant [SPEC-one]")
+            ok(result.returncode != 0 and "only planning or sync commits" in result.stderr,
+               f"{label}: execution commit refuses case-variant OpenSpec path",
+               result.stderr + "before commit: " + case_staged + "after commit: " + staged(checkout)
+               + "stdout: " + result.stdout)
+            git(checkout, "reset", "-q")
+            (checkout / case_path).unlink()
+            (checkout / "OpenSpec").rmdir()
+
+            git(checkout, "mv", "openspec/changes/fix/rename-out.md", "renamed-out.md")
+            result = commit(checkout, "feat(fix): rename out of OpenSpec [SPEC-one]")
+            ok(result.returncode != 0 and "only planning or sync commits" in result.stderr,
+               f"{label}: execution commit refuses a rename out of OpenSpec", result.stderr)
+            git(checkout, "reset", "-q")
+            git(checkout, "checkout", "-q", "--", ".")
+            (checkout / "renamed-out.md").unlink(missing_ok=True)
+
+            bare = work / "bare-openspec"
+            bare.mkdir()
+            git(bare, "init", "-q", "-b", "main")
+            git(bare, "config", "core.hooksPath", str(source / "scripts/hooks"))
+            (bare / "openspec").write_text("root path\n")
+            git(bare, "add", "--", "openspec")
+            result = commit(bare, "feat(fix): stage bare OpenSpec path [SPEC-one]")
+            ok(result.returncode != 0 and "only planning or sync commits" in result.stderr,
+               f"{label}: execution commit refuses the bare openspec path", result.stderr)
+
+            planning_path = "openspec/changes/fix/planning.md"
+            (checkout / planning_path).write_text("planned\n")
+            git(checkout, "add", "--", planning_path)
+            opened = nogg(checkout, "plan-begin", env={"NOGG_SESSION_ROLE": ""})
+            ok(opened.returncode == 0, f"{label}: fixture opens a planning boundary", opened.stderr)
+            planning = git(checkout, "commit", "-qm", "docs(openspec): planning writer [SPEC-one]",
+                           env={**base_env, "NOGGING_WRITER": "planning", "NOGG_SESSION_ROLE": ""}, check=False)
+            ok(planning.returncode == 0, f"{label}: planning commit still passes", planning.stderr)
+            ended = nogg(checkout, "plan-end", env={"NOGG_SESSION_ROLE": ""})
+            ok(ended.returncode == 0, f"{label}: fixture closes its planning boundary", ended.stderr)
 
         # Medium: the Pi Lead closes its Bead, task-done ticks and stages exactly
         # the one byte, and the final commit carries it beside tested code.

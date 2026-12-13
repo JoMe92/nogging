@@ -14,10 +14,11 @@
 // Every refusal comes before anything is written and before any systemctl call. `systemctl`
 // runs through server/nogg-client.js, the Console's only process boundary.
 import {
-  closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync,
+  closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeSync,
 } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { userInfo } from 'node:os';
 import { checkBind } from './bind.js';
 import { appendAudit, auditTail } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
@@ -49,6 +50,20 @@ UMask=0077
 LimitCORE=0
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Filesystem confinement, which everything the Console starts inherits: the system and the
+# home directory are read-only. Writable: the directory holding the checkout and the
+# worktrees a planner launch allocates beside it, nogg's cache (usage reservations, the pull
+# request cache), /tmp, and herdr's session state when it exists. /tmp stays the host's (no
+# PrivateTmp), for the shared tmux server's socket. A launch from here uses the running
+# tmux or herdr server and never starts one; start it from your own shell.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=no
+CacheDirectory=nogging
+CacheDirectoryMode=0700
+ReadWritePaths="{{WORKTREES}}" /tmp -%E/herdr
+# The Dolt server is the host's: no bd the Console runs may start one inside the unit.
+Environment=BEADS_DOLT_AUTO_START=0
 ExecStart="{{WORKDIR}}/scripts/nogg" console service run
 Restart=always
 RestartSec=5
@@ -78,22 +93,84 @@ export function unitDir(env) {
 }
 
 /**
- * The unit text for the canonical checkout. WorkingDirectory= takes a path verbatim and
- * ExecStart= quotes it and expands `$`, so a quote, a backslash, a dollar sign, a control
- * character or edge whitespace has no safe form and is refused; `%` is escaped.
- * @param {{name: string, workdir: string}} values
+ * `text` as a unit file can carry it: WorkingDirectory= takes a path verbatim and ExecStart=
+ * quotes it and expands `$`, so a quote, a backslash, a dollar sign, a control character
+ * (a newline among them) or edge whitespace has no safe form and is refused; `%` is escaped.
+ * bin/lib/systemd.js unitValue() applies the same rule to the installer's units.
  */
-export function renderUnit({ name, workdir }) {
-  if (!isAbsolute(workdir)) throw new ServiceRefused(`refusing to render the unit: ${workdir} is not an absolute path`);
-  const safe = (text, what) => {
-    // eslint-disable-next-line no-control-regex
-    if (/["\\$\x00-\x1f\x7f]/.test(text) || text !== text.trim()) {
-      throw new ServiceRefused(`refusing to render the unit: the ${what} ${JSON.stringify(text)} holds a character ` +
-        'a unit file cannot carry safely; move the checkout to a plain path');
+export function unitValue(text, what) {
+  // eslint-disable-next-line no-control-regex
+  if (/["\\$\x00-\x1f\x7f]/.test(text) || text !== text.trim()) {
+    throw new ServiceRefused(`refusing to render the unit: the ${what} ${JSON.stringify(text)} holds a character ` +
+      'a unit file cannot carry safely; move the checkout to a plain path');
+  }
+  return text.replace(/%/g, '%%');
+}
+
+/** The home directory of this user's passwd entry, which systemd's ProtectHome= and %h follow; null when unknown. */
+export function passwdHome() {
+  try {
+    return userInfo().homedir || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why ReadWritePaths= on the checkout's parent would void the confinement, or null. Worktrees
+ * are the checkout's siblings, so its whole parent is writable: when that is `/`, ProtectSystem
+ * is void; when it is a home directory or holds one, ProtectHome is; and when it is, holds or
+ * lies in `~/.config` (or `$XDG_CONFIG_HOME`, systemd's %E), `~/.local` or `~/.ssh`, the unit would
+ * open your user units, the ~/.local/bin on your PATH or your keys. Both the environment's home
+ * and the passwd entry's count, since systemd follows the latter.
+ * bin/lib/systemd.js writableParentProblem() is the same check.
+ * @param {string} workdir @param {{HOME?: string, XDG_CONFIG_HOME?: string}} [env]
+ * @param {string | null} [passwd]
+ */
+export function writableParentProblem(workdir, env = {}, passwd = passwdHome()) {
+  const real = (path) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
     }
-    return text.replace(/%/g, '%%');
   };
-  return UNIT_TEMPLATE.replaceAll('{{NAME}}', safe(name, 'repository name')).replaceAll('{{WORKDIR}}', safe(workdir, 'checkout path'));
+  const within = (path, dir) => path === dir || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+  // The directory the unit names, as systemd resolves it.
+  const parent = real(dirname(resolve(workdir)));
+  if (parent === '/') return `the checkout ${workdir} sits directly in /, so the unit would make the whole file system writable`;
+  const homes = [...new Set([env.HOME, passwd].filter((home) => home && isAbsolute(home)).map(real))];
+  for (const home of homes) {
+    if (within(home, parent)) {
+      return `the checkout ${workdir} sits directly in ${parent}, which holds your home directory, so the unit would make your home directory writable`;
+    }
+  }
+  const sensitive = homes.flatMap((home) => ['.config', '.local', '.ssh'].map((name) => join(home, name)));
+  if (env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME)) sensitive.push(env.XDG_CONFIG_HOME);
+  for (const dir of [...new Set(sensitive.map(real))]) {
+    if (within(parent, dir) || within(dir, parent)) {
+      return `the checkout ${workdir} sits in ${parent}, so the unit would make ${dir} writable`;
+    }
+  }
+  return null;
+}
+
+/**
+ * The unit text for the canonical checkout, every value through unitValue().
+ * ReadWritePaths= names the checkout's parent ({{WORKTREES}}): worktrees are its siblings. A
+ * parent that would void the confinement (writableParentProblem()) is refused.
+ * @param {{name: string, workdir: string, env?: {HOME?: string, XDG_CONFIG_HOME?: string}, passwd?: string | null}} values
+ */
+export function renderUnit({ name, workdir, env = {}, passwd = passwdHome() }) {
+  if (!isAbsolute(workdir)) throw new ServiceRefused(`refusing to render the unit: ${workdir} is not an absolute path`);
+  const checkout = unitValue(workdir, 'checkout path');
+  const problem = writableParentProblem(workdir, env, passwd);
+  if (problem) {
+    throw new ServiceRefused(`refusing to render the unit: ${problem}; move the checkout one directory down, ` +
+      'for example into ~/src/');
+  }
+  return UNIT_TEMPLATE.replaceAll('{{NAME}}', unitValue(name, 'repository name')).replaceAll('{{WORKDIR}}', checkout)
+    .replaceAll('{{WORKTREES}}', dirname(checkout));
 }
 
 /**
@@ -214,7 +291,7 @@ export async function enable({ bind, port }, ctx) {
   if (!allowed.ok) throw new ServiceRefused(allowed.message);
   if (port === 0) throw new ServiceRefused(`refusing ${command} --port 0: a service needs a fixed port`);
   const unit = unitName(ctx.root);
-  const text = renderUnit({ name: basename(ctx.root), workdir: ctx.root });
+  const text = renderUnit({ name: basename(ctx.root), workdir: ctx.root, env: ctx.env });
   const dir = unitDir(ctx.env);
   const before = await unitState(ctx, unit);
   const record = { schema: RECORD_SCHEMA, bind: allowed.address, port, unit, at: new Date(ctx.now()).toISOString() };

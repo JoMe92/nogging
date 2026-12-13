@@ -57,6 +57,17 @@ class PhaseTest(unittest.TestCase):
             pass
         self.assertEqual(out.lines, ["doctor: starting: probing the Codex sandbox (times out after 30s)"])
 
+    def test_wait_reports_only_the_safe_observation_and_elapsed_time(self):
+        out = Stream()
+        def state():
+            return "managed sync activity observed; the cause of the wait is unknown"
+        progress = sp.StartupProgress("bead write", out, FAST)
+        with progress.phase("writing Bead claim", observe=state):
+            self.assertTrue(out.wait_for(2))
+        self.assertIn("managed sync activity observed", out.lines[1])
+        self.assertIn("so far", out.lines[1])
+        self.assertNotIn("pid", out.lines[1].casefold())
+
     def test_a_later_phase_that_finishes_before_the_delay_is_not_announced(self):
         out = Stream()
         progress = sp.StartupProgress("recover", out, {"NOGG_PROGRESS_DELAY": "60"})

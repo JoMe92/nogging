@@ -2,9 +2,34 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from pathlib import Path
+import re
+from typing import Callable, Optional, Protocol
 
 KEYS = frozenset({"enter", "escape", "ctrl+c", "ctrl+u", "backspace"})
+# The Console's always-on user unit, as console/server/service.js unitName() names it.
+CONSOLE_UNIT = re.compile(r"nogg-console-[a-z0-9-]+\.service")
+CONSOLE_SERVER_REFUSAL = (
+    "{server} is not running; the Console service cannot start it, because a server started "
+    "there runs under the service's filesystem confinement and ends when the service restarts; "
+    "start it from your own shell (the operator or the Orchestration Agent), then try again")
+
+
+def console_service_unit(pid="self", read: Optional[Callable[[str], str]] = None) -> Optional[str]:
+    """The Console unit (`nogg-console-<slug>.service`) process `pid` runs in, or None.
+
+    Read from the cgroup, which a child cannot leave: everything the Console starts runs in
+    its unit, under its ProtectSystem=strict / ProtectHome=read-only confinement, and ends
+    when the unit stops. An unreadable cgroup is None (no unit proven)."""
+    try:
+        text = read(pid) if read else Path(f"/proc/{pid}/cgroup").read_text()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        for part in line.split(":", 2)[-1].split("/"):
+            if CONSOLE_UNIT.fullmatch(part):
+                return part
+    return None
 
 
 def safe_session_name(name: str) -> str:
@@ -21,6 +46,7 @@ class BackendError(RuntimeError):
 @dataclass(frozen=True)
 class Capabilities:
     capture_attributes: bool = False
+    send_text_from_stdin: bool = False
     read_only_attach: bool = False
     agent_status: bool = False
 

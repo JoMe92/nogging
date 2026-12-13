@@ -64,6 +64,9 @@ by lane as *Ceremony lanes* below says, before anything else.
 
 5. **Hold the design dialogue** with the Product Owner. Resolve every ambiguity
    before writing anything under `openspec/`.
+   When the goal is unclear, you may offer the optional guided questions of
+   `.agents/skills/planning-interview/SKILL.md` alongside `openspec-explore`;
+   free discussion stays open, and a suggestion is never the owner's consent.
 
 6. **Author or revise the change folder** — `proposal.md`, `design.md`,
    `tasks.md`, and `specs/<capability>/spec.md` — under

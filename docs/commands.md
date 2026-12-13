@@ -211,6 +211,61 @@ under `refused`) refuses the whole call and stores nothing. The items go to
 gets one note per call. One JSON envelope like `nogg api` (exit 0 with `data`, 1 with `error`).
 See [Console](console.md#results).
 
+## planner
+
+**Purpose.** The Console's read-only planning chat with Pi, or Claude Code (console-product-workspace). The Console
+runs it; nothing else may start a turn.
+
+**Common forms.**
+
+```bash
+./scripts/nogg planner capabilities
+./scripts/nogg planner turn --grant <id>      # the message arrives on standard input
+```
+
+`capabilities` only reads: whether the chat works on this host (`console.planner_chat`, Pi 1.4.0 or
+newer, the readers file), the models of the `complex` tier's Pi rows with their efforts and sign-in
+state (`pi auth check --no-refresh`, off with `PI_NOGG_AUTH_CHECK=0`), the three read-only tools and
+the limits. One JSON envelope like `nogg api`.
+
+`turn` takes the Console's single-use grant (action `planner.turn`) naming the chat, the request,
+the provider, model and effort and the SHA-256 of the message; the message itself is the first line
+of standard input (`{"message": "..."}`, at most 16384 characters), never an argument. Any other
+caller, a used, expired or foreign grant, a message that is not the granted one or a model outside
+the tier is refused before Pi starts. A turn starts one dedicated Pi child in RPC mode, outside every
+checkout, with no extensions, skills, prompt templates, context files, MCP or built-in tools, only
+the three project readers (`project_list`, `project_read`, `project_search`: tracked text of the
+canonical checkout at its current commit, private paths refused) and only the selected provider's
+credential variable. It prints one JSON event per line, each with `api_version`: `started` (the model
+Pi proved it runs), `delta` (sanitised text), `tool` (a reader's name and `running`, `done` or
+`failed`; never its arguments or result), `retry`, `usage` and last one `done` with `status`
+`completed`, `cancelled`, `failed` or `refused` and a `code` for the last three (`unsafe_tool`,
+`model_mismatch`, `timeout`, `runtime_exited`, `not_allowed`, `bad_grant`, `unavailable` ...). A line
+`{"type":"cancel"}` on standard input, or its end, cancels the turn: Pi is aborted, its partial text
+kept, and the child's whole process group stopped. Nothing a model says is ever run, written or sent:
+the turn makes no Beads call, takes no lock, writes no file outside the chat's private Pi session
+(`.nogging/state/console/planner-pi/<chat>/`, `0700`) and messages no agent. The exit status is 0
+whenever a `done` was printed.
+
+**Claude Code as the client.** With `console.planner_claude` set to `subscription` or `api_key`,
+`capabilities` also lists Claude Code in `clients` (Pi first; the top-level fields stay Pi's): Claude
+Code 2.1.0 or newer, the `complex` tier's Claude model, the sign-in that `claude auth status` reports
+(only a Claude plan of the first-party provider for `subscription`; `ANTHROPIC_API_KEY` for
+`api_key`), what a turn may cost (`charges`) and the modes it does not offer with their reasons
+(`modes`: no project readers, never Claude's own file, shell or web tools). A grant whose params add
+`runtime: claude` starts one `claude -p` child with the stream-json protocol, `--tools ""`, an empty
+`--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, `--permission-mode
+dontAsk` (and `--bare` for `api_key`), in a private per-chat directory under
+`$XDG_CACHE_HOME/nogging-planner-claude/` outside every checkout, with an allow-listed environment.
+Its `system/init` record must prove no tool, no MCP server, no plugin but those built into Claude Code
+(`path: builtin`), that permission mode, the exact
+model and the chat's own session; otherwise, and on any tool use or control request, the turn ends
+`refused` before an answer is shown. The first turn opens the chat's session (`--session-id`, recorded
+in `.nogging/state/console/planner-claude/<chat>/session.json`, `0600`), every later one resumes
+exactly it (`--resume`); a session Claude no longer has ends `failed` with `session_missing` and is
+never replaced. Cancel sends Claude's interrupt and keeps the partial text. `usage.cost` is only
+reported for `api_key`, where it is billed.
+
 ## roadmap
 
 **Purpose.** Record the conflicts that the Roadmap's order of work shows: two changes that must not
@@ -969,6 +1024,7 @@ daily cost and trend of the run records. The `doctor` NOTEs read the same record
 ./scripts/nogg test full --release
 ./scripts/nogg test integrity [--base <ref>]
 ./scripts/nogg test report [--days N] [--json]
+./scripts/nogg test report --candidates [--ratio R]
 ./scripts/nogg test nightly
 ```
 
@@ -1307,12 +1363,22 @@ launch sessions.
 
 ### session list
 
-List every session with its reconciled state, agent, backend and launch
-profile.
+List sessions with their reconciled state, agent, backend and launch profile.
+Without a flag the table lists every record when piped or redirected, as it
+always did. On a terminal it lists every active session and the newest few
+stopped ones, and says how many it left out; `--all` lists the full history.
 
 ```bash
-./scripts/nogg session list
+./scripts/nogg session list [--running] [--brief] [--bead <id>] [--role <role>] [--all] [--json]
 ```
+
+`--running` keeps live sessions, including one whose liveness could not be
+confirmed (marked `?` in the brief view). `--bead` and `--role` filter by Bead
+and role (`--role specialist` matches every `specialist:<type>`); the filters
+combine by intersection. `--brief` prints one short line per session: name,
+Bead, role, agent, tier, state and age, with the warnings kept. The brief
+running view of ten live sessions among hundreds of records is well under 2 KiB.
+`--json` prints the complete, sanitised and stably ordered answer, never capped.
 
 **Used by.** The operator and the Orchestration Agent. See
 [Watch without touching](running-work-in-sessions.md#watch-without-touching).
@@ -1330,11 +1396,23 @@ Attach your terminal to a session. `--read-only` blocks input.
 
 ### session log
 
-Print a session's log, or follow it, without attaching.
+Print a session's log, or follow it, without attaching. With no option it
+prints the whole file; `--follow` tails it.
 
 ```bash
-./scripts/nogg session log <name> --follow
+./scripts/nogg session log <name> [--follow | --tail <n> | --since <ISO time> | --summary]
 ```
+
+`--tail <n>` (1 to 500) prints the last readable lines, without terminal escape
+sequences and with secrets redacted, and says when it cut anything. `--since`
+keeps lines that start with an ISO 8601 time with a zone at or after it; it says
+so when the log has no such timestamps, never guesses a clock without a zone, and
+combines with `--tail`. `--summary` reads only the structured lifecycle events
+and prints the last event with its age and the last explicit `session signal`
+with its age and any pull request number; an old signal is labelled `(old)`, a
+missing or unreadable event stream is `unknown`, and a signal is never turned
+into a finished verdict. For a long command, use
+[`run-quiet`](#run-quiet) rather than reading its log.
 
 **Used by.** The operator and the Orchestration Agent.
 

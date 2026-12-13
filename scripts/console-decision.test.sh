@@ -2,7 +2,7 @@
 # Answer one current worker question (console-product-workspace TASK-NCW-024, medium): in a temporary
 # repository with session records and events, `nogg api question` shows a live Lead's current question
 # read-only for every other target; `nogg ticket answer` is refused for an agent caller, sends one reviewed
-# answer through the verified send path (stubbed per transport: Pi inbox, Codex queue, Claude pane), is
+# answer through the verified send path (stubbed per transport: Pi inbox, Codex queue/verified pane, Claude pane), is
 # refused as stale for a replacement launch that claims the same Bead, records queued, started and unknown
 # separately, reconciles an unknown outcome from evidence on retry without sending again, and lets a
 # repeated or concurrent answer go out once. The transport and the liveness probe are stubbed in-process:
@@ -28,7 +28,7 @@ source "$here/lib/test-env.sh"
   export NOGGING_ROOT="$work"
 
   python3 - "$work" "$here/nogg" <<'PY'
-import contextlib, io, json, os, stat, sys, threading, time
+import contextlib, fcntl, io, json, os, stat, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -57,7 +57,8 @@ def events(name, *rows):
             stream.write(json.dumps({"schema": 2, "event": kind, "timestamp": at, "session": name,
                                      "excerpt": excerpt, "notification_type": None}) + "\n")
 
-def transport(name, message, verify=False, attempt=None, hold_when_working=False, pi_inbox_required=False):
+def transport(name, message, verify=False, attempt=None, hold_when_working=False, pi_inbox_required=False,
+              codex_queue=True):
     """The verified send, per transport: `begin` just before the first effect, as the real one does."""
     agent = json.loads((sessions / f"{name}.json").read_text())["agent"]
     mode = os.environ.get("STUB_MODE", "ok")
@@ -72,7 +73,7 @@ def transport(name, message, verify=False, attempt=None, hold_when_working=False
         raise RuntimeError(f"{name}: Pi took message m0 but did not acknowledge it within 15s")
     if agent == "pi":
         return "pi inbox: delivered (queued): Pi runs it after the current turn"
-    return "codex queue" if agent == "codex" else "pane"
+    return "codex queue" if agent == "codex" and codex_queue else "pane"
 
 @contextlib.contextmanager
 def stubs(caller=(None, None, False), send=None):
@@ -109,6 +110,114 @@ def answer_args(target, **choice):
 def answer(target, send=None, **choice):
     code, doc = call(m.console_ticket_command, answer_args(target, **choice), send=send)
     return code, doc.get("data") or doc.get("error")
+
+# Options are derived from exactly the capped, cleaned excerpt the Console displays.
+session("capped-options", bead="SPEC-cap")
+events("capped-options", ("blocked", stamp(-4), "Choose 1. shown 2. also shown " + "x" * 300 + " 3. hidden"))
+_, capped = question("capped-options")
+assert len(capped["question"]["text"]) <= 300 and len(capped["question"]["options"]) == 2, capped
+code, hidden = answer(capped, option=3)
+assert code == 1 and hidden["code"] == "bad_field", hidden
+print("ok   - options are parsed from the same capped excerpt the Console shows")
+
+# A Codex launch without a pane capture path is read-only for free answers.
+session("codex-no-pane", agent="codex", bead="SPEC-no-pane")
+events("codex-no-pane", ("blocked", stamp(-3), "Choose?"))
+with patch.object(m, "backend_for_name", lambda name: (SimpleNamespace(capabilities=SimpleNamespace(capture_attributes=False)), name)):
+    _, no_pane = question("codex-no-pane")
+    assert not no_pane["answerable"] and no_pane["reason"] == "unsupported_agent", no_pane
+    code, refused = answer(no_pane, text="keep it")
+assert code == 1 and refused["code"] == "not_eligible", refused
+print("ok   - a Codex target without a verified pane is read-only")
+
+# Herdr can capture a pane but its send-text CLI puts text in argv, so free answers must stop before it.
+from session_backend_herdr import HerdrBackend
+herdr_argv = []
+def herdr_run(*argv, **kwargs):
+    herdr_argv.append(list(argv))
+    return SimpleNamespace(returncode=0, stdout="", stderr="")
+herdr = HerdrBackend({"session_herdr_command": "herdr", "session_repository_root": str(work)}, herdr_run)
+herdr._target = lambda _ref: "pane-1"
+assert herdr.capabilities.capture_attributes and not herdr.capabilities.send_text_from_stdin
+session("codex-herdr", agent="codex", bead="SPEC-herdr", backend="herdr")
+events("codex-herdr", ("blocked", stamp(-3), "Choose?"))
+def herdr_transport(name, message, verify=False, attempt=None, **_kwargs):
+    attempt.begin()
+    herdr.send_text({"herdr_session": "nogging"}, message)
+    return "pane"
+with patch.object(m, "backend_for_name", lambda _name: (herdr, {"herdr_session": "nogging"})):
+    _, herdr_view = question("codex-herdr")
+    assert not herdr_view["answerable"] and herdr_view["reason"] == "unsupported_agent", herdr_view
+    code, herdr_refusal = answer(herdr_view, send=herdr_transport, text="synthetic private answer")
+assert code == 1 and herdr_refusal["code"] == "not_eligible", herdr_refusal
+assert not herdr_argv and all("synthetic private answer" not in arg for argv in herdr_argv for arg in argv), herdr_argv
+print("ok   - herdr refuses free answers before send-text can put text in argv")
+
+# More than the old filename scan limit: the newest attempt wins even when its key sorts last.
+import console_decision as decision
+session("receipt-many", bead="SPEC-receipts")
+events("receipt-many", ("blocked", stamp(-3), "Proceed?"))
+_, many = question("receipt-many")
+responses.mkdir(mode=0o700, parents=True, exist_ok=True)
+prefix = decision.launch_key(many["session"], many["instance"])
+for index in range(61):
+    issue = prefix + f"{index:016x}"
+    path = responses / f"{issue}.json"
+    attempted = "2026-12-12T12:30:00+02:00" if index == 60 else f"2026-12-12T10:{index:02d}:00+00:00"
+    path.write_text(json.dumps({"session": many["session"], "instance": many["instance"],
+                                "attempted_at": attempted, "state": "started", "digest": str(index)}))
+    os.chmod(path, 0o600)
+_, latest = question("receipt-many")
+assert latest["receipt"]["digest"] == "59", latest["receipt"]
+print("ok   - receipt selection compares attempt time across all launch receipts")
+for path in responses.glob(f"{prefix}*.json"):
+    path.unlink()
+
+# The age sweep must leave a lock held by an answer operation in place.
+held = responses / ("f" * 32 + ".lock")
+held.touch()
+old = time.time() - 40 * 86400
+os.utime(held, (old, old))
+lock_fd = os.open(held, os.O_RDONLY)
+fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+m.console_sweep_receipts(responses, lambda: datetime.now(timezone.utc))
+assert held.exists(), "sweep removed a held lock"
+os.close(lock_fd)
+held.unlink()
+print("ok   - receipt sweep preserves a held lock")
+
+# A held per-receipt lock protects the receipt itself; after release the stale receipt can be swept.
+issue = "e" * 32
+receipt_path = responses / f"{issue}.json"
+receipt_path.write_text("{}")
+os.chmod(receipt_path, 0o600)
+os.utime(receipt_path, (old, old))
+receipt_lock = responses / f"{issue}.lock"
+lock_fd = os.open(receipt_lock, os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+m.console_sweep_receipts(responses, lambda: datetime.now(timezone.utc))
+assert receipt_path.exists(), "sweep removed a receipt while its issue lock was held"
+os.close(lock_fd)
+m.console_sweep_receipts(responses, lambda: datetime.now(timezone.utc))
+assert not receipt_path.exists(), "an unlocked stale receipt was not swept"
+print("ok   - receipt deletion is serialized by its issue lock")
+
+# The scan consumes at most the configured number of directory entries, not a fully sorted snapshot.
+bounded = work / "bounded-sweep"
+bounded.mkdir()
+bounded_paths = []
+for issue in ("1" * 32, "2" * 32):
+    path = bounded / f"{issue}.json"
+    path.write_text("{}")
+    os.utime(path, (old, old))
+    bounded_paths.append(path)
+first = next(bounded.iterdir())
+limit = m.RESPONSES_SWEPT
+m.RESPONSES_SWEPT = 1
+m.console_sweep_receipts(bounded, lambda: datetime.now(timezone.utc))
+m.RESPONSES_SWEPT = limit
+assert not first.exists() and sum(path.exists() for path in bounded_paths) == 1, bounded_paths
+print("ok   - receipt sweep bounds its directory scan")
 
 # A blocked Claude Lead: its question, options, task and the discussion link.
 session("lead-a")
@@ -203,12 +312,38 @@ with operator():
     _, pq = question("pi-a")
     code, queued = answer(pq, option=2)
     assert code == 0 and queued["result"] == "queued" and '"Option 2: no"' in SENT[-1][1], queued
-    # Codex queue: started.
+    # A Codex free answer takes the verified pane route; the free text is not a codex argument.
     session("codex-a", agent="codex", bead="SPEC-c2")
     events("codex-a", ("blocked", stamp(-3), "Which API?"))
     _, cq = question("codex-a")
-    code, started = answer(cq, text="the v2 one")
-    assert code == 0 and started["result"] == "started" and started["route"] == "codex queue", started
+    codex_argv, pane_messages = [], []
+    def codex_pane(name, message, verify=False, attempt=None, hold_when_working=False,
+                   pi_inbox_required=False, codex_queue=True):
+        def queue(_name, _rec, queued_message, _timing, _attempt):
+            codex_argv.append(["codex", "queue", "--message", queued_message])
+            _attempt.begin()
+            return "submitted"
+        def pane(_name, _agent, pane_message, _timing=None, attempt=None, **_kwargs):
+            attempt.begin()
+            pane_messages.append(pane_message)
+        with patch.object(m, "load_session", lambda _name: (None, {"name": name})), \
+             patch.object(m, "_codex_queue_deliver_locked", queue), \
+             patch.object(m, "_deliver_pane_locked", pane), \
+             patch.object(m, "_is_legacy_mock", lambda: False):
+            return m._session_send_locked(name, message, "codex", verify,
+                                         {"session_delivery_timeout_seconds": 1}, attempt,
+                                         hold_when_working, pi_inbox_required, codex_queue)
+    code, started = answer(cq, send=codex_pane, text="the v2 one")
+    assert code == 0 and started["result"] == "started" and started["route"] == "pane", started
+    assert pane_messages == ["[nogg console answer " + cq["question"]["observation"] + "] The Product Owner answers your blocked signal on SPEC-c2: \"the v2 one\". This answers that question only; it does not widen your task."], pane_messages
+    assert not codex_argv and not any("the v2 one" in arg for argv in codex_argv for arg in argv), codex_argv
+    # A typed option is agent-authored text and keeps the codex queue path.
+    session("codex-option", agent="codex", bead="SPEC-c2b")
+    events("codex-option", ("blocked", stamp(-3), "Which? 1. first 2. second"))
+    _, co = question("codex-option")
+    code, queued = answer(co, send=codex_pane, option=2)
+    assert code == 0 and queued["result"] == "started" and queued["route"] == "codex queue", queued
+    assert len(codex_argv) == 1 and "Option 2: second" in codex_argv[0][-1], codex_argv
     # A refusal before the first effect sends nothing and leaves no receipt: the owner may answer again.
     session("claude-r", bead="SPEC-c3")
     events("claude-r", ("blocked", stamp(-3), "Go?"))

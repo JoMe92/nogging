@@ -5,7 +5,7 @@ It intentionally contains no LLM call and makes no semantic product decision.
 """
 from __future__ import annotations
 
-import argparse, base64, contextlib, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, subprocess, sys, tempfile, time, uuid
+import argparse, base64, contextlib, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
 import urllib.parse, urllib.request
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
@@ -135,12 +135,12 @@ def startup_progress(command):
             STARTUP_PROGRESS.close()
             STARTUP_PROGRESS = None
 @contextlib.contextmanager
-def startup_phase(label, timeout=None):
+def startup_phase(label, timeout=None, observe=None):
     """Name `label` as the active slow phase; a no-op outside a progress scope."""
     if STARTUP_PROGRESS is None:
         yield
     else:
-        with STARTUP_PROGRESS.phase(label, timeout):
+        with STARTUP_PROGRESS.phase(label, timeout, observe=observe):
             yield
 def read_only_message(path):
     """One explanation for a write that met a read-only file system: the path, the
@@ -532,6 +532,30 @@ def fast_lane_branch_gate(bead_id, branch, issue):
     if branch.split("/", 1)[1] != slug:
         raise RuntimeError(f"implementation worktree refused: {bead_id} is a fast-lane Bead "
                            f"(ceremony:fast); its branch is <type>/{slug}, for example fix/{slug}")
+def task_branch_gate(bead_id, branch, issue):
+    """A task branch `<type>/task-<area>-<number>[-<description>]` must name the task the
+    supplied Bead maps to, and that task must still be live: archiving keeps an open branch
+    pushable but never makes an archived task available for a new allocation. Reads only
+    repository files, through the one shared checker."""
+    checker = ROOT / "scripts" / "check-branch-name"
+    if branch.startswith("chore/") or not checker.is_file():
+        return
+    result = run(str(checker), "--resolve-task", branch, check=False)
+    if result.returncode == 2 or (result.returncode == 0 and not result.stdout.startswith("task=")):
+        return
+    if result.returncode:
+        raise RuntimeError(f"implementation worktree refused: {(result.stderr.strip() or 'branch name refused')}; "
+                           "rename the branch to the Bead's task, a change slug or chore/<topic>")
+    fields = dict(part.split("=", 1) for part in result.stdout.split())
+    task, state = fields["task"], fields["state"]
+    mapped = sorted({label[len("openspec:task:"):] for label in labels(issue) if label.startswith("openspec:task:")})
+    if mapped != [task]:
+        shown = ", ".join(mapped) or "no openspec:task: label"
+        raise RuntimeError(f"implementation worktree refused: {branch} names {task} but {bead_id} maps to {shown}; "
+                           f"use a branch for the Bead's own task or a chore/<topic> branch")
+    if state != "live":
+        raise RuntimeError(f"implementation worktree refused: {task} is archived; an archived task is not "
+                           "available for a new allocation. Use a chore/<topic> branch or plan a follow-up")
 def implementation_worktree_path(bead_id):
     """The predictable sibling path `worktree implement` allocates for a Bead."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id or "") or ".." in bead_id:
@@ -627,7 +651,9 @@ def implementation_worktree(bead_id, branch, location=None):
     if location and Path(location).expanduser().is_symlink():
         raise RuntimeError(f"implementation worktree path refused: {location} is a symlink; use a real directory")
     with startup_phase("checking the Bead claim and owner in the tracker"):
-        fast_lane_branch_gate(bead_id, branch, claimed_bead(bead_id))
+        issue = claimed_bead(bead_id)
+        fast_lane_branch_gate(bead_id, branch, issue)
+        task_branch_gate(bead_id, branch, issue)
         owner = bead_owners(strict=True).get(bead_id)
     if owner:
         raise RuntimeError(f"implementation worktree refused: {bead_id} {owner[0]}")
@@ -1615,6 +1641,187 @@ def task_tick_check():
         sys.exit(1)
     print(f"task-tick-check: {rel} carries only the verified task-done tick of {task} ({proof['bead_id']})",
           file=sys.stderr)
+# Writer authority at commit time (protect-consumer-workflows, design §2). The
+# pre-commit hook asks `writer-check` before a commit that claims the planning
+# or sync writer may change openspec/: an environment string proves nothing, so
+# the claim must match live planning ownership of this checkout, or a running
+# sync operation of this checkout and exactly the evidence it generated. The
+# commit-msg hook and the CI audit keep their own, history-only rule.
+SYNC_COMMIT_PROOF_VERSION = 1
+def writer_authority_module():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import writer_authority
+    return writer_authority
+def _sync_commit_proof_path(checkout):
+    digest = hashlib.sha256(str(checkout).encode()).hexdigest()[:24]
+    return _task_tick_state_dir().parent / "sync-commits" / f"{digest}.json"
+def _record_sync_commit(rels):
+    """Record the evidence this sync staged, for the commit hook; returns the record path."""
+    checkout = canonical_repository_state(ROOT)["checkout_root"]
+    base = subprocess.run([*TASK_TICK_GIT, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=ROOT,
+                          capture_output=True, text=True, timeout=30, env=_task_tick_git_env()).stdout.strip()
+    paths = {}
+    for entry in [e for e in _git_out("ls-files", "-s", "-z", "--", *rels).split("\0") if e]:
+        meta, _, name = entry.partition("\t")
+        mode, blob, stage = meta.split(" ")
+        if stage != "0" or name in paths:
+            raise RuntimeError(f"sync: {name} has a conflicting index entry; nothing was committed")
+        paths[name] = {"mode": mode, "blob": blob}
+    target = _sync_commit_proof_path(checkout)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(target.parent, 0o700)
+    tmp = target.parent / f".{target.stem}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(json.dumps({"version": SYNC_COMMIT_PROOF_VERSION, "operation": "sync", "checkout": str(checkout),
+                             "base": base or None, "pid": os.getpid(), "pid_start": process_start(os.getpid()),
+                             "host": socket.gethostname(), "paths": paths, "created_at": now()},
+                            indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, target)
+    return target
+def _parent_pid(pid):
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        return int(out.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+def _process_ancestors(limit=32):
+    """This process's ancestors, nearest first, as far as they can be read."""
+    found, pid = [], os.getppid()
+    while pid and pid > 1 and pid not in found and len(found) < limit:
+        found.append(pid)
+        pid = _parent_pid(pid)
+    return found
+def _is_sync_command(pid):
+    parts = process_cmdline(pid)
+    if parts is None:
+        try:
+            parts = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True,
+                                   timeout=5).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            return False
+    for at, arg in enumerate(parts or []):
+        if Path(arg).name == "nogg":
+            rest = [a for a in parts[at + 1:] if not a.startswith("-")]
+            return bool(rest) and rest[0] == "sync"
+    return False
+def _lock_age(record, ttl):
+    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not 0 < ttl < float("inf"):
+        raise ValueError("the lock lifetime is not configured validly")
+    then = dt.datetime.fromisoformat(str(record["created_at"]).replace("Z", "+00:00"))
+    age = (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
+    return 0 <= age < ttl
+def _planning_writer_refusal():
+    """Why the planning writer claim fails here, or None: plan-begin's own rules."""
+    role = os.environ.get("NOGG_SESSION_ROLE") or ""
+    if role and role != "planning":
+        return f"is claimed inside a {role} session; only a planning session commits plan changes"
+    state = canonical_repository_state(ROOT)
+    checkout = Path(state["checkout_root"]).resolve()
+    locks = Path(state["locks_dir"])
+    if any(os.path.lexists(p) for p in (locks / "openspec.readonly", checkout / ".nogging/locks/openspec.readonly")):
+        return "has no open planning boundary (the read-only sentinel is present; run plan-begin first)"
+    config = json.loads(Path(state["config_path"]).read_text())
+    try:
+        record = json.loads((locks / "planning.lock").read_text())
+    except FileNotFoundError:
+        return "holds no planning lock (run plan-begin in this checkout first)"
+    except ValueError:
+        return "cannot read the planning lock; preserve and repair it"
+    if not isinstance(record, dict):
+        return "cannot read the planning lock; preserve and repair it"
+    if not _lock_age(record, config.get("planning_lock_ttl_seconds", 7200) if isinstance(config, dict) else None):
+        return "holds only a stale planning lock (run plan-end, then plan-begin)"
+    recorded = record.get("checkout")
+    if recorded is not None and Path(str(recorded)).resolve() != checkout:
+        return f"is in {checkout}, but the planning lock opened {recorded}"
+    if record.get("session_name") or os.environ.get("NOGG_SESSION_NAME"):
+        try:
+            context = planning_session_context()
+        except RuntimeError as exc:
+            return f"cannot establish its planning session ({exc})"
+        if not planning_lock_owned(record, context):
+            return "is not the planning session that owns the planning lock"
+        if not planning_lock_live(record):
+            return "owns a planning lock whose session is no longer alive"
+        if Path(context.get("working_dir") or "").resolve() != checkout:
+            return "is outside its planning session's dedicated worktree"
+        return None
+    if record.get("host") != socket.gethostname():
+        return "cannot prove a planning lock taken on another host"
+    if recorded is None:
+        return "holds a planning lock that names no checkout (an older plan-begin took it: run plan-end, then plan-begin here)"
+    return None
+def _sync_writer_refusal():
+    """Why the sync writer claim fails here, or None: a running sync and only its evidence."""
+    if (os.environ.get("NOGG_SESSION_ROLE") or "").startswith("specialist"):
+        return "is claimed by a specialist, which never commits"
+    checkout = canonical_repository_state(ROOT)["checkout_root"]
+    try:
+        proof = json.loads(_sync_commit_proof_path(checkout).read_text())
+    except FileNotFoundError:
+        return "has no running sync operation for this checkout (only `nogg sync` commits as the sync writer)"
+    except ValueError:
+        return "has an unreadable sync record"
+    if (not isinstance(proof, dict) or proof.get("version") != SYNC_COMMIT_PROOF_VERSION
+            or proof.get("operation") != "sync" or proof.get("checkout") != str(checkout)):
+        return "has no sync record for this checkout"
+    pid = proof.get("pid")
+    if type(pid) is not int or pid <= 0 or proof.get("host") != socket.gethostname():
+        return "has a sync record that names no local process"
+    if pid not in _process_ancestors():
+        return "is not committing from inside the sync operation that recorded the evidence"
+    if not _is_sync_command(pid) or (proof.get("pid_start") and process_start(pid) != proof.get("pid_start")):
+        return "names a process that is not the recorded `nogg sync` run"
+    try:
+        held = json.loads((LOCKS / "sync.lock").read_text())
+    except (OSError, ValueError):
+        return "runs without the sync lock of this checkout"
+    if not isinstance(held, dict) or held.get("pid") != pid or held.get("host") != proof.get("host") \
+            or not _lock_age(held, CFG["sync_lock_ttl_seconds"]):
+        return "runs without a fresh sync lock held by the recorded sync process"
+    head = subprocess.run([*TASK_TICK_GIT, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=ROOT,
+                          capture_output=True, text=True, timeout=30, env=_task_tick_git_env(True)).stdout.strip()
+    if not head or head != proof.get("base"):
+        return "commits onto a HEAD other than the one sync recorded"
+    if [e for e in _git_out("ls-files", "-u", "-z").split("\0") if e]:
+        return "commits an index that holds unresolved conflict entries"
+    fields = _git_out("diff-index", "--cached", "--no-renames", "--no-ext-diff", "-z", "HEAD").split("\0")
+    entries = []
+    for at in range(0, len(fields) - 1, 2):
+        meta = fields[at].lstrip(":").split(" ")
+        if len(meta) != 5:
+            return "cannot read the staged change"
+        entries.append((*meta, fields[at + 1]))
+    blob = lambda sha: _git_out("cat-file", "blob", sha, binary=True)
+    reason, ticks = writer_authority_module().sync_delta_refusal(entries, proof, blob)
+    if reason:
+        return f"stages more than its generated evidence ({reason})"
+    if ticks:
+        closed = {mapping(issue) for issue in beads() if issue.get("status") == "closed"}
+        unconfirmed = sorted(t for change, tasks in ticks.items() for t in tasks if (change, t) not in closed)
+        if unconfirmed:
+            return "ticks a task no closed Bead maps: " + ", ".join(unconfirmed)
+    return None
+def writer_check(writer):
+    """`nogg writer-check planning|sync`: the pre-commit hook's writer verification."""
+    _TASK_TICK_HOOK_INDEX[0] = True
+    try:
+        refusal = _planning_writer_refusal() if writer == "planning" else _sync_writer_refusal()
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, AuditError,
+            TaskTickRefusal) as exc:
+        refusal = f"cannot be verified here ({exc})"
+    if refusal:
+        print(f"writer-check: refused: the {writer} writer {refusal}; nothing was committed and the index is "
+              "untouched", file=sys.stderr)
+        sys.exit(1)
+    print(f"writer-check: the {writer} writer is verified for this checkout", file=sys.stderr)
 def beads():
     out = run(CFG["beads_command"], "list", "--status", BEAD_STATUSES, "--limit", "0", "--json").stdout.strip()
     decoded = json.loads(out or "[]")
@@ -2208,6 +2415,10 @@ def lock(name, ttl, force=False):
             if (dt.datetime.now(dt.timezone.utc) - then).total_seconds() < ttl:
                 raise LockBusyError(f"{name} lock held by {info['host']} pid {info['pid']}; use --force only after verifying it is stale")
         record = {"pid": os.getpid(), "host": socket.gethostname(), "created_at": now()}
+        if name == "planning":
+            # The checkout this boundary opened: `writer-check` admits planning
+            # commits from it alone (protect-consumer-workflows, design §2).
+            record["checkout"] = str(canonical_repository_state(ROOT)["checkout_root"])
         if context:
             record.update(context)
         atomic_json_state(path, record)
@@ -2677,13 +2888,169 @@ def closure_event_key(issue):
     """Stable per-closure marker: `closed_at`, falling back to `updated_at`."""
     stamp = issue.get("closed_at") or issue.get("updated_at") or "closed"
     return f"<!-- nogg:{issue_id(issue)}:{stamp} -->"
+# --- Bead note privacy filter (TASK-CCW-001, GitHub #382 point 3) ----------
+# `sync` copies a closed Bead's note into a tracked execution-log.md, which a
+# public repository publishes. The note goes through this filter first. It is
+# dependency-free: `redact`'s rules (this host's secret values, secret-named
+# `name=value`, here with a bounded name), the shared `session_signals.scrub_secrets` (private
+# keys, secret-named pairs, known token shapes, URL credentials), plus private
+# mail and network addresses and home-directory paths; every `<` is escaped,
+# so a note holds no raw HTML and cannot forge a sync event key. Safe references survive: commit
+# SHAs, task and Bead IDs, example and noreply addresses, and placeholders. It
+# cannot prove the absence of arbitrary sensitive free text; see
+# docs/security-model.md "Bead notes in tracked evidence".
+NOTE_REDACTED = "***REDACTED***"
+NOTE_PRIVATE_ADDRESS = "<private address>"
+# Bounds that keep the patterns linear enough: the secret-name rules cost about
+# (note length x longest unbroken run), so a larger note or a longer run of word
+# characters (a pasted blob, itself suspect) is withheld rather than scanned.
+NOTE_FILTER_MAX_CHARS = 32 * 1024
+NOTE_FILTER_MAX_RUN = 256
+_NOTE_LONG_RUN_RE = re.compile(r"[\w.%+\-]{" + str(NOTE_FILTER_MAX_RUN + 1) + "}")
+_NOTE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_NOTE_EMAIL_RE = re.compile(r"[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)*")
+# Not an address: a numeric package version (`nogging@3.7.0`, `pkg@1.2.3-rc.1`).
+# Only this shape: `jane@163.com` or `alice@1und1.de` is a mail domain that
+# merely starts with a digit.
+_NOTE_VERSION_RE = re.compile(
+    r"v?\d+\.\d+(?:\.\d+)?(?:-(?:alpha|beta|rc|pre|dev|next|canary)(?:[.-]?\d+)?)?", re.I)
+# A dist-tag word (`@scope/tool@beta`) is kept only on a scoped package name; a
+# bare `ops@beta` or `jo@rc` is a mail-like address and is replaced.
+_NOTE_DIST_TAG_RE = re.compile(r"latest|next|beta|alpha|canary|rc", re.I)
+_NOTE_SCOPE_BEFORE_RE = re.compile(r"@[\w.\-]+/\Z")
+# `git@<forge>` is the public SSH user of a hosting service; on any other host
+# (`git@gitlab.internal-corp.lan`) it names a private server.
+_NOTE_PUBLIC_FORGES = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org",
+                                 "ssh.dev.azure.com", "vs-ssh.visualstudio.com", "git.sr.ht"})
+# A home directory's user name may hold spaces (`C:\Users\Alice Smith`), so
+# the name runs over blanks to the next separator, colon (never part of a user
+# name on either system), punctuation or drive path. The Windows
+# form goes first, so a Unix path cannot swallow its drive letter.
+_NOTE_HOME_NAME = r"(?!<)[^\s/\\:'\"`<>,;()]+(?:[ \t]+(?![A-Za-z]:[\\/])[^\s/\\:'\"`<>,;()]+)*"
+_NOTE_WINDOWS_HOME_RE = re.compile(r"(?<![\w.~-])(?i:[a-z]:[\\/]{1,2}Users[\\/]{1,2})" + _NOTE_HOME_NAME)
+_NOTE_HOME_RE = re.compile(
+    r"(?<![\w.~-])(?:/(?:var/home|home|Users)/" + _NOTE_HOME_NAME + r"|/root(?![\w.-]))")
+# Private-network addresses: RFC 1918, carrier-grade NAT (Tailscale), IPv4
+# link-local, IPv6 unique-local and link-local, also after a colon (`ip:10.0.0.5`,
+# `::ffff:192.168.1.9`). Loopback stays.
+_NOTE_IP_RE = re.compile(
+    r"(?<![\w.])(?:10(?:\.\d{1,3}){3}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2}"
+    r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2})(?!\w|\.\d)"
+    r"|(?<![\w.])(?:f[cd][0-9a-f]{2}|fe80)(?::[0-9a-f]{0,4}){2,7}(?![\w:])", re.I)
+_NOTE_SAFE_DOMAIN_RE = re.compile(
+    r"(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost)$|(?:^|[.-])no-?reply(?:[.-]|$)", re.I)
+# A `name<sep>value` pair. The name is a whole run of name characters,
+# anchored where the run starts so the match stays linear in the note's
+# length (`redact`'s unbounded `[\w.-]*` backtracks cubically on a run such as
+# `tokentoken...`, which a note may hold and a command line may not). Runs are
+# at most NOTE_FILTER_MAX_RUN long, so every name fits.
+_NOTE_PAIR_RE = re.compile(
+    r"""(?<![\w.-])(["']?([\w.-]{1,""" + str(NOTE_FILTER_MAX_RUN) + r"""})["']?[ \t]*([:=])([ \t]*))"""
+    r"""((?i:basic|bearer|token)[ \t]+\S+|"[^"\n]*"|'[^'\n]*'|\S+)""")
+# Secret names: `redact`'s SECRET_NAME_RE for `name=value`, the shared
+# session_signals pair names for `name: value` as well.
+_NOTE_PAIR_NAME_RE = re.compile(
+    r"token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|authorization", re.I)
+# A value that is only a placeholder (`TOKEN=<your-token>`, `api_key:
+# ${API_KEY}`, `password=***REDACTED***`) is documentation and stays.
+_NOTE_PLACEHOLDER_RE = re.compile(
+    r"""["']?(?:<[a-z][a-z0-9 _.-]{0,40}>|\$\{?[A-Z_][A-Z0-9_]{0,63}\}?|\*{3}REDACTED\*{3}|<private address>"""
+    r"""|\.\.\.|…|x{3,}|X{3,})["']?[,.;)]?""")
+class NotePrivacyError(Exception):
+    """The note filter could not run or could not prove its output clean. The
+    message is a fixed, safe reason: it never carries any note text."""
+def _note_signals():
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    import session_signals
+    return session_signals
+def _note_safe_address(address, scoped=False):
+    local, _, domain = address.rpartition("@")
+    return (bool(_NOTE_SAFE_DOMAIN_RE.search(domain)) or bool(_NOTE_VERSION_RE.fullmatch(domain))
+            or (scoped and bool(_NOTE_DIST_TAG_RE.fullmatch(domain)))
+            or local.lower() in ("noreply", "no-reply")
+            or (local.lower() == "git" and domain.lower() in _NOTE_PUBLIC_FORGES))
+def _note_addresses(text):
+    def one(m):
+        scoped = bool(_NOTE_SCOPE_BEFORE_RE.search(text[max(0, m.start() - 258):m.start()]))
+        return m.group(0) if _note_safe_address(m.group(0), scoped) else NOTE_PRIVATE_ADDRESS
+    return _NOTE_EMAIL_RE.sub(one, text)
+def _note_pairs(text, signals, kept):
+    """Redact the value of each secret-named pair. A placeholder pair is set
+    aside in `kept` behind a NUL marker, so the shared scrubber, which knows no
+    placeholders, leaves it alone. An unquoted value may be several words
+    (`password=correct horse battery`, `token: a b`), so the rest of its line
+    goes with it; a quoted value ends at its closing quote."""
+    lines = []
+    for line in text.split("\n"):
+        parts, pos = [], 0
+        for m in _NOTE_PAIR_RE.finditer(line):
+            prefix, name, sep, _spacing, value = m.groups()
+            if not ((sep == "=" and secret_assign_name(name)) or _NOTE_PAIR_NAME_RE.search(name)) \
+                    or non_secret_name(name):
+                continue
+            parts.append(line[pos:m.start()])
+            pos = m.end()
+            if _NOTE_PLACEHOLDER_RE.fullmatch(value) and signals.scrub_secrets(value) == value:
+                kept.append(m.group(0))
+                parts.append(f"\x00{len(kept) - 1}\x00")
+                continue
+            parts.append(m.group(0)[:m.start(5) - m.start()] + NOTE_REDACTED)
+            if value[0] not in "\"'":
+                pos = len(line)
+                break
+        parts.append(line[pos:])
+        lines.append("".join(parts))
+    return "\n".join(lines)
+def _note_scrub(text, signals):
+    """One pass of every rule over control-free text."""
+    for value in secret_values():  # `redact`'s first half: this host's values
+        text = text.replace(value, NOTE_REDACTED)
+    kept = []
+    text = signals.scrub_secrets(_note_pairs(text, signals, kept))
+    text = _NOTE_HOME_RE.sub("~", _NOTE_WINDOWS_HOME_RE.sub("~", _note_addresses(text)))
+    text = _NOTE_IP_RE.sub(NOTE_PRIVATE_ADDRESS, text)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
+def filter_note(text):
+    """Return `text` with sensitive values replaced, or raise NotePrivacyError.
+
+    Fails closed: an unavailable scrubber, an oversized note or unbroken run, an
+    internal error or output that still matches a rule withholds the whole note."""
+    if not isinstance(text, str):
+        raise NotePrivacyError("note is not text")
+    if len(text) > NOTE_FILTER_MAX_CHARS:
+        raise NotePrivacyError("note exceeds the filter limit")
+    if _NOTE_LONG_RUN_RE.search(text):
+        raise NotePrivacyError("note has an unbroken run over the filter limit")
+    try:
+        signals = _note_signals()
+        clean = _NOTE_CONTROL_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+        clean = _note_scrub(clean, signals)
+        # Verified when a second pass changes nothing: what is left matches no rule.
+        unsafe = _note_scrub(clean, signals) != clean
+    except NotePrivacyError:
+        raise
+    except Exception:  # never echo the note: the reason stays fixed
+        raise NotePrivacyError("privacy filter unavailable") from None
+    if unsafe:
+        raise NotePrivacyError("redaction could not be verified")
+    # The evidence is Markdown that the forge renders: escape every `<` so a
+    # note holds no raw HTML (`<details>`, `<img>`, a comment that hides text)
+    # and cannot forge another Bead's `<!-- nogg:... -->` event key. It renders
+    # as the same `<`. Escaping after verification adds no value a rule matches.
+    return clean.replace("<", "&lt;")
 def execution_log_entry(issue, task):
     """Render one enriched execution-log entry for a closed mapped Bead.
 
     Carries the Bead ID, the closure timestamp (`closed_at`, falling back to
     `updated_at`), determinable implementation commit references, and the Bead's
-    human-readable note preserved verbatim as an indented block. The entry is
-    written even when no commit reference is found; absence is stated.
+    human-readable note as an indented block, passed through `filter_note`
+    first. The entry is written even when no commit reference is found; absence
+    is stated. A note the filter cannot clear is withheld whole: the entry and a
+    stderr line name only the Bead and a fixed reason, never the note, which
+    stays unchanged in Beads.
     """
     bid = issue_id(issue)
     closed_at = issue.get("closed_at") or issue.get("updated_at") or "unknown"
@@ -2694,8 +3061,15 @@ def execution_log_entry(issue, task):
                  else "  - implementation commits: none found")
     note = (issue.get("notes") or "").strip()
     if note:
-        lines.append("  - Bead note:")
-        lines.extend("    " + ln for ln in note.splitlines())
+        try:
+            safe = filter_note(note)
+        except NotePrivacyError as exc:
+            shown = re.sub(r"[^\w.-]", "", str(bid))
+            print(f"sync: withheld the note of {shown}: {exc}", file=sys.stderr)
+            lines.append(f"  - Bead note: withheld ({exc}); it stays in Bead {shown}")
+        else:
+            lines.append("  - Bead note:")
+            lines.extend("    " + ln for ln in safe.splitlines())
     else:
         lines.append("  - Bead note: (none recorded)")
     return "\n".join(lines) + "\n"
@@ -3156,6 +3530,21 @@ def bead_write_caller(records, kind):
 # command, not the tool, ends a slow `bd` and says whether the note was written.
 BEAD_WRITE_BD_TIMEOUT = 20
 
+def bead_write_activity():
+    """A safe observation of Nogging's sync lock; never expose its host or PID.
+
+    A fresh lock proves a managed sync pass is active, not that it is currently
+    pushing. Missing, stale or unreadable evidence leaves the cause unknown.
+    """
+    if not CFG.get("multi_machine", False):
+        return "multi-machine sync is off"
+    try:
+        if fresh_lock("sync", CFG.get("sync_lock_ttl_seconds", 120)) is not None:
+            return "managed sync activity observed; the cause of the wait is unknown"
+    except (OSError, ValueError, TypeError):
+        pass
+    return "sync activity not observed; the cause of the wait is unknown"
+
 def bead_write_checkout(cwd):
     """The root of the Git checkout holding `cwd`, or None outside one."""
     try:
@@ -3195,13 +3584,16 @@ def bead_write_cmd(args):
         raise SystemExit(128 + signum)
     previous = signal.signal(signal.SIGTERM, stop)
     try:
-        done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
-                              cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
-                              capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
+        with startup_progress("bead write"):
+            with startup_phase(f"writing Bead {kind}", observe=bead_write_activity):
+                done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
+                                      cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
+                                      capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"bead {kind}: bd gave no answer within {BEAD_WRITE_BD_TIMEOUT} s and was stopped; "
-                           f"the note may or may not be on {bead}: read the brief "
-                           f"(`nogg bead context {bead} --section progress`) before writing it again") from None
+                           f"the write may or may not have landed on {bead}. Inspect `bd show {bead}` once, "
+                           "including its notes and status, before deciding whether another write is needed; "
+                           "do not repeat a claim or write from silence") from None
     except OSError as exc:
         raise RuntimeError(f"bead {kind}: cannot run {CFG['beads_command']}: {exc}") from None
     finally:
@@ -3841,7 +4233,7 @@ def sync(on_request=False):
             print(f"sync: skipped ({info})")
         return
     branch = info
-    path = None
+    path = sync_record = None
     try:
         path = lock("sync", CFG["sync_lock_ttl_seconds"])
         read_mapping_health()  # refuse damaged durable health before mirroring
@@ -3861,13 +4253,19 @@ def sync(on_request=False):
             log.parent.mkdir(parents=True, exist_ok=True)
             key = closure_event_key(issue)
             current = log.read_text() if log.exists() else "# Execution log\n"
-            if key not in current:
+            # A whole line, never a substring: older evidence may quote a key.
+            if key not in current.splitlines():
                 log.write_text(current + "\n" + execution_log_entry(issue, task))
                 changed.append(log)
             f = tasks[task]["file"]
             if tick_task_line(f, task): changed.append(f)
         if changed:
-            run("git", "add", *sorted({str(p.relative_to(ROOT)) for p in changed}))
+            rels = sorted({p.relative_to(ROOT).as_posix() for p in changed})
+            run("git", "add", *rels)
+            # The record binds this commit to this run, checkout, base and the
+            # evidence just staged; the pre-commit hook's `writer-check` refuses
+            # a sync writer without it, and anything staged beyond it.
+            sync_record = _record_sync_commit(rels)
             # `sync`'s working directory is whatever branch the timer finds
             # checked out — commonly the shared checkout, which may also host
             # the orchestrator's own `git config --worktree` identity. A
@@ -3880,6 +4278,7 @@ def sync(on_request=False):
                 env={**os.environ, "NOGGING_WRITER": "sync",
                      "GIT_AUTHOR_NAME": sync_name, "GIT_AUTHOR_EMAIL": sync_email,
                      "GIT_COMMITTER_NAME": sync_name, "GIT_COMMITTER_EMAIL": sync_email})
+            sync_record.unlink(missing_ok=True)
             print(f"synced {len(set(changed))} file(s)")
         else: print("sync: no changes")
         record_mapping_health(branch, diagnostics, plans)
@@ -3901,6 +4300,7 @@ def sync(on_request=False):
         record_failure(exc)
         raise
     finally:
+        if sync_record is not None: sync_record.unlink(missing_ok=True)
         if path is not None: path.unlink(missing_ok=True)
 SYNC_PID = STATE / "sync.pid"
 def pid_alive(pid):
@@ -4232,9 +4632,42 @@ def non_secret_name(name):
 # appear inside a `-c key=value` agent config override on the recorded
 # command line. The value (quoted or bare) is scrubbed even when it is a
 # literal that never passed through the environment.
-_SECRET_ASSIGN_RE = re.compile(
-    r"([\w.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH)[\w.-]*\s*=\s*)"
-    r"(\"[^\"]*\"|'[^']*'|\S+)", re.I)
+#
+# The rule is linear in the text (TASK-SRF-002): the name is one whole run of
+# name characters, found where the run starts, and the secret-name test runs on
+# that run in code rather than as a pattern wrapped around it (the old
+# `[\w.-]*(?:TOKEN|...)[\w.-]*` backtracked cubically on `tokentoken...`). A
+# run longer than SECRET_ASSIGN_MAX_NAME is treated as secret whole: nothing that
+# long is a variable name. `scripts/lib/loop_config.py` carries a copy.
+SECRET_ASSIGN_MAX_NAME = 256
+_SECRET_PASS_SEGMENT_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:pass|pwd|passphrase)$", re.I)
+_ASSIGN_HEAD_RE = re.compile(r"(?<![\w.-])([\w.-]+)\s*=\s*")
+_ASSIGN_VALUE_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
+def secret_assign_name(name):
+    """True when `name` (one run of name characters) is a secret name: it holds
+    a SECRET_NAME_RE word, is or ends in a `pass`, `pwd` or `passphrase`
+    segment (`DB_PWD`, not `bypass`), or is over the bound."""
+    return (len(name) > SECRET_ASSIGN_MAX_NAME or bool(SECRET_NAME_RE.search(name))
+            or bool(_SECRET_PASS_SEGMENT_RE.search(name)))
+def redact_assignments(text, marker):
+    """Replace the value of every secret-named `name=value` in `text`. A value
+    that follows a name that is not secret is scanned on, so `a=--token=x` is
+    still caught."""
+    out, pos, scan = [], 0, 0
+    while True:
+        head = _ASSIGN_HEAD_RE.search(text, scan)
+        if not head:
+            break
+        scan = head.end()
+        name = head.group(1)
+        if not secret_assign_name(name) or non_secret_name(name):
+            continue
+        value = _ASSIGN_VALUE_RE.match(text, scan)
+        if value:
+            out += (text[pos:scan], marker)
+            pos = scan = value.end()
+    out.append(text[pos:])
+    return "".join(out)
 
 def scfg(key, default): return CFG.get(key, default)
 def multi_machine_enabled(): return bool(scfg("multi_machine", False))
@@ -4694,12 +5127,9 @@ def session_log_capture(log_path):
 def secret_values():
     return [v for k, v in os.environ.items()
             if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
-def _redact_assignment(m):
-    if non_secret_name(m.group(1).split("=", 1)[0]): return m.group(0)
-    return m.group(1) + "***REDACTED***"
 def redact(text):
     for v in secret_values(): text = text.replace(v, "***REDACTED***")
-    return _SECRET_ASSIGN_RE.sub(_redact_assignment, text)
+    return redact_assignments(text, "***REDACTED***")
 def redact_argv(argv): return [redact(a) for a in argv]
 def owner_identity(explicit=None):
     user = explicit or os.environ.get("SUDO_USER") or getpass.getuser()
@@ -6007,7 +6437,7 @@ OWNED_STATE_ENTRIES = frozenset({
     "acknowledged-discoveries.backups", "acknowledged-discoveries.json", "acknowledged-discoveries.lock",
     "bootstrap-doctor.log", "canary", "checkouts", "console", "dashboard", "dispatch", "herdr",
     "incoming", "last-skip.json", "last-success.json", "loops", "loops.json", "pause.json",
-    "pull-requests", "rebase", "sessions", "sync-failure.json", "sync-failures.jsonl",
+    "pull-requests", "rebase", "session-capacity", "sessions", "sync-failure.json", "sync-failures.jsonl",
     "sync-mapping-health.json", "sync.pid", "testing", "token-usage", "worktrees"})
 UNOWNED_STATE_LISTED = 20
 def unowned_state_note(entries, now):
@@ -8477,7 +8907,6 @@ def console_ticket_queue(api, args, grant, via, records, now_fn):
 
 
 CONSOLE_RESPONSES = ".nogging/state/console/responses"
-RESPONSES_SCANNED = 50          # receipts of one launch read per question read
 RESPONSES_KEEP_DAYS = 30        # an answer is swept this long after its last change
 RESPONSES_SWEPT = 200           # files looked at per sweep
 
@@ -8508,6 +8937,12 @@ def console_question(api, name, signals, *, task=True):
     rec = dict(found[0])
     if (rec.get("agent") or "claude") == "pi" and not rec.get("pi_inbox"):
         rec["control"] = rec.get("control") or "pane-unverified"   # no verified transport: read-only
+    if (rec.get("agent") or "claude") == "codex" and rec.get("control") != "happier":
+        substrate, _ref = backend_for_name(name)
+        capabilities = substrate.capabilities
+        if (not getattr(capabilities, "capture_attributes", False)
+                or not getattr(capabilities, "send_text_from_stdin", False)):
+            rec["control"] = rec.get("control") or "pane-unverified"   # free answers need stdin-safe pane input
     live = reconciled_state(rec, tmux_sessions()) == "running"
     events = signals.read_events(session_events_path(name))
     view = cd.question_view(rec, events, live=live, task=_question_task(rec.get("bead_id")) if task else None)
@@ -8516,8 +8951,9 @@ def console_question(api, name, signals, *, task=True):
     question = view["question"]
     if question:
         clean = lambda text, limit: api.clean(text, redact, signals.scrub_secrets, limit=limit) or ""
-        question.update(text=clean(question["text"], 300),
-                        options=[clean(option, cd.OPTION_CHARS) for option in question["options"]])
+        question["text"] = clean(question["text"], 300)
+        question["options"] = [clean(option, cd.OPTION_CHARS)
+                                for option in cd.parse_options(question["text"])]
         if any(not option for option in question["options"]):
             question["options"] = []
     return rec, events, view
@@ -8532,8 +8968,10 @@ def console_latest_receipt(directory, view):
     if not directory.is_dir() or directory.is_symlink():
         return None
     prefix = cd.launch_key(view["session"], view["instance"])
-    newest = None
-    for path in sorted(directory.glob(f"{prefix}*.json"))[:RESPONSES_SCANNED]:
+    newest, newest_at = None, None
+    for path in directory.iterdir():
+        if not path.name.startswith(prefix) or path.suffix != ".json":
+            continue
         issue = path.name[:-len(".json")]
         if not store.ISSUE.fullmatch(issue):
             continue
@@ -8541,21 +8979,49 @@ def console_latest_receipt(directory, view):
             doc = store.read(directory, issue)
         except store.StoreError:
             continue
+        try:
+            attempted_at = parse_iso(doc.get("attempted_at"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if attempted_at.tzinfo is None:
+            continue
         if (doc.get("session") == view["session"] and doc.get("instance") == view["instance"]
-                and (newest is None or str(doc.get("attempted_at")) > str(newest.get("attempted_at")))):
-            newest = doc
+                and (newest_at is None or attempted_at > newest_at)):
+            newest, newest_at = doc, attempted_at
     return newest
 
 
 def console_sweep_receipts(directory, now_fn):
-    """Remove receipts and locks unchanged for RESPONSES_KEEP_DAYS; bounded, best effort."""
+    """Remove old receipts under their issue lock; retain lock inodes and bound the scan."""
+    import itertools
     import stat as stat_module
     cutoff = now_fn().timestamp() - RESPONSES_KEEP_DAYS * 86400
-    for path in sorted(directory.iterdir())[:RESPONSES_SWEPT]:
+    for path in itertools.islice(directory.iterdir(), RESPONSES_SWEPT):
         try:
             info = path.lstat()
-            if stat_module.S_ISREG(info.st_mode) and info.st_mtime < cutoff and path.suffix in (".json", ".lock"):
-                path.unlink()
+            if not stat_module.S_ISREG(info.st_mode) or info.st_mtime >= cutoff:
+                continue
+            if path.suffix != ".json":
+                continue
+            import console_receipts as store
+            issue = path.name[:-len(".json")]
+            if not store.ISSUE.fullmatch(issue):
+                continue
+            lock_path = directory / f"{issue}.lock"
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                current = path.lstat()
+                opened = os.fstat(fd)
+                if (stat_module.S_ISREG(current.st_mode) and current.st_mtime < cutoff
+                        and (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino)
+                        and stat_module.S_ISREG(opened.st_mode)):
+                    path.unlink()
+            finally:
+                os.close(fd)
         except OSError:
             continue
 
@@ -8692,7 +9158,8 @@ def console_ticket_answer(api, args, grant, via, now_fn):
             try:
                 with redirect_stdout(io.StringIO()):
                     route = _send_serialized(name, message, verify=True, attempt=attempt,
-                                             hold_when_working=True, pi_inbox_required=pi_inbox)
+                                             hold_when_working=True, pi_inbox_required=pi_inbox,
+                                             codex_queue=(kind == "option"))
             except cd.Refused:
                 raise
             except Exception as exc:
@@ -9041,6 +9508,227 @@ def console_ticket_command(args):
         message = signals.clean_excerpt(str(exc), redact, limit=300) or f"nogg ticket {args.verb} failed"
         return answer(error={"code": "source_error", "message": message})
     return answer(data)
+
+
+# The planning chat's tier: its Pi rows are the models a planning turn may use.
+PLANNER_TIER = "complex"
+def planner_pi_module():
+    console_api_modules()
+    import planner_pi
+    return planner_pi
+def console_planner_host(planner, klass, claim):
+    """The facts a planning turn decides from (planner_pi.Host): the feature flag, Pi and its
+    version, the planning tier's Pi rows, the caller class and its grant claim, the canonical root
+    and its HEAD, and the private directories. Nothing here reads a message or a credential."""
+    import tempfile
+    console = CFG.get("console") if isinstance(CFG.get("console"), dict) else {}
+    pi = shutil.which("pi")
+    rows = []
+    try:
+        table = load_model_selection()
+        entry = model_selection_entry(table, "pi", PLANNER_TIER, CFG.get("tier_overrides", {}))
+        rows = [{"provider": row["provider"], "model": row["model"], "effort": row["effort"]}
+                for row in entry.get("rows") or [] if isinstance(row.get("model"), str)]
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        rows = []
+    state = (ORCHESTRATOR_HOME / ".nogging/state/console").resolve()
+    root = ORCHESTRATOR_HOME.resolve()
+    def commit():
+        done = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"],
+                              capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+        value = done.stdout.strip()
+        if done.returncode or not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", value):
+            raise RuntimeError("no commit")
+        return value
+    import stat as stat_module
+    def private_dir(path):
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        info = os.lstat(path)
+        if not stat_module.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeError("the planner state is not a private directory")
+        os.chmod(path, 0o700)
+    def make_cwd():
+        path = os.path.realpath(tempfile.mkdtemp(prefix="nogg-planner-"))
+        if path == str(root) or path.startswith(str(root) + os.sep):
+            shutil.rmtree(path, ignore_errors=True)
+            raise RuntimeError("the temporary directory lies inside the checkout")
+        return path
+    def spawn(argv, env, cwd):
+        return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    def scrub(text):
+        import session_signals as signals
+        return signals.scrub_secrets(redact(text))
+    return planner.Host(
+        enabled=console.get("planner_chat") is True, pi=pi,
+        pi_version=_tool_version([pi, "--version"]) if pi else None, min_version=PI_MIN_VERSION,
+        rows=rows, auth_state=lambda provider: pi_auth_state(provider, refresh=False) if pi_auth_checks_enabled() else "unknown",
+        caller_class=klass, claim=claim, root=str(root), commit=commit,
+        sessions_dir=str(state / "planner-pi"), readers=str(Path(__file__).resolve().parent / "lib/planner_pi_readers.ts"),
+        env=dict(os.environ), key_variables=PI_PROVIDER_KEY_VARIABLES, make_cwd=make_cwd,
+        remove_cwd=lambda path: shutil.rmtree(path, ignore_errors=True), spawn=spawn,
+        ensure_private_dir=private_dir, git=shutil.which("git") or "git", scrub=scrub, handle_sigterm=True,
+        limits=planner.Limits(turn_seconds=planner_seconds(console, "planner_turn_seconds", 600),
+                              idle_seconds=planner_seconds(console, "planner_idle_seconds", 120)))
+def planner_claude_module():
+    console_api_modules()
+    import planner_claude
+    return planner_claude
+def claude_auth_facts(claude):
+    """`claude auth status --json`, reduced to what a planning turn decides from: signed in, with
+    which method and provider, and where Claude keeps transcripts. No address, organisation or
+    token leaves this function; {} when it cannot be read."""
+    env = {name: os.environ[name] for name in ("PATH", "HOME", "LANG", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME")
+           if name in os.environ}
+    try:
+        done = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True, timeout=10,
+                              stdin=subprocess.DEVNULL, env=env, cwd=tempfile_dir())
+        doc = json.loads(done.stdout) if done.returncode == 0 else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    projects = doc.get("projectsDirectory")
+    return {"logged_in": doc.get("loggedIn") is True,
+            "method": doc.get("authMethod") if isinstance(doc.get("authMethod"), str) else None,
+            "provider": doc.get("apiProvider") if isinstance(doc.get("apiProvider"), str) else None,
+            "projects_dir": projects if isinstance(projects, str) and os.path.isabs(projects) else None}
+def tempfile_dir():
+    import tempfile
+    return tempfile.gettempdir()
+def console_planner_claude_host(module, pi_host):
+    """The facts a Claude planning turn decides from (planner_claude.Host), beside Pi's: the
+    `console.planner_claude` billing, Claude Code and its version, the planning tier's Claude row,
+    the session records under the Console state and a per-chat working directory outside every
+    checkout (under XDG_CACHE_HOME), so an exact resume finds the chat's own transcript."""
+    import hashlib
+    console = CFG.get("console") if isinstance(CFG.get("console"), dict) else {}
+    billing = console.get("planner_claude") if console.get("planner_claude") in module.BILLING else None
+    claude = shutil.which("claude")
+    rows = []
+    try:
+        entry = model_selection_entry(load_model_selection(), "claude", PLANNER_TIER, CFG.get("tier_overrides", {}))
+        if isinstance(entry.get("model"), str):
+            rows = [{"provider": module.PROVIDER, "model": entry["model"], "effort": entry.get("effort")}]
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        rows = []
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    digest = hashlib.sha256(pi_host.root.encode("utf-8")).hexdigest()[:16]
+    def spawn(argv, env, cwd):
+        return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    return module.Host(
+        enabled=pi_host.enabled, billing=billing, claude=claude,
+        version=_tool_version([claude, "--version"]) if claude and billing else None,
+        rows=rows, auth=lambda: claude_auth_facts(claude) if claude else {}, caller_class=pi_host.caller_class,
+        claim=pi_host.claim, root=pi_host.root, state_dir=str(Path(pi_host.sessions_dir).parent / "planner-claude"),
+        work_base=os.path.join(os.path.abspath(cache), "nogging-planner-claude", digest), env=dict(os.environ),
+        spawn=spawn, ensure_private_dir=pi_host.ensure_private_dir, scrub=pi_host.scrub,
+        projects_dir=os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects"),
+        handle_sigterm=True, limits=pi_host.limits)
+def planner_seconds(console, key, default):
+    """A planning-turn limit from the `console` block: whole seconds from 1 to 3600, else the default."""
+    value = console.get(key)
+    return float(value) if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 3600 else float(default)
+
+
+def console_planner_command(args):
+    """`nogg planner capabilities` (one envelope) and `nogg planner turn --grant <id>` (a stream of
+    events, each with `api_version`, ending in one `done`): the Console's planning chat
+    (console-product-workspace TASK-NCW-008). The caller class comes from console_caller_facts(),
+    as for `nogg ticket`; a turn needs the Console's single-use grant."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = console_api_modules()
+    import console_ticket_grants as grants
+    planner = planner_pi_module()
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    def emit(event):
+        sys.stdout.write(json.dumps({"api_version": api.API_VERSION, **event}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    try:
+        records = [rec for _, rec in session_records(canonical_sessions_dir())]
+        session, refusal, proof_failed = console_caller_facts(records)
+        klass = api.caller_class(None if proof_failed else session, refusal,
+                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
+        grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
+        claim = lambda grant_id: grants.claim_grant(grants_dir, grant_id, action=planner.GRANT_ACTION,
+                                                    ticket=None, plan_commit=None, now=now_fn)
+        if args.verb == "source":
+            return console_planner_source(args, api, now_fn)
+        host = console_planner_host(planner, klass, claim)
+        claude = planner_claude_module()
+        if args.verb == "capabilities":
+            caps = planner.capabilities(host)
+            try:
+                other = claude.capabilities(console_planner_claude_host(claude, host))
+            except Exception:
+                other = {"runtime": "claude", "available": False, "reason": "Claude Code's planning state cannot be read",
+                         "models": [], "efforts": [], "tools": []}
+            caps["clients"] = [dict(caps), other]
+            print(json.dumps(api.envelope(caps, now=now_fn), ensure_ascii=False))
+            return 0
+        # The grant names its client: claim it once, then hand the turn to that client's adapter.
+        if klass == "unknown" and args.grant:
+            claimed = {}
+            try:
+                claimed["doc"] = claim(args.grant)
+            except Exception as exc:
+                claimed["error"] = exc
+            def once(grant_id):
+                if "error" in claimed:
+                    raise claimed["error"]
+                return claimed["doc"]
+            host.claim = once
+            params = (claimed.get("doc") or {}).get("params")
+            if isinstance(params, dict) and params.get("runtime") == claude.RUNTIME:
+                claude.turn(console_planner_claude_host(claude, host), args.grant, sys.stdin.fileno(), emit)
+                return 0
+            if isinstance(params, dict) and params.get("runtime") not in (None, "pi"):
+                emit(planner.done_event("refused", code="bad_grant", message="the grant names a planning client this host does not have"))
+                return 0
+        planner.turn(host, args.grant, sys.stdin.fileno(), emit)
+        return 0
+    except Exception as exc:
+        import session_signals as signals
+        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the planning chat failed"
+        if args.verb in ("capabilities", "source"):
+            print(json.dumps(api.envelope(error={"code": "source_error", "message": message}, now=now_fn)))
+            return 1
+        emit(planner.done_event("failed", code="source_error", message=message))
+        return 0
+
+
+def console_planner_source(args, api, now_fn):
+    """Browse one committed file/tree or search one selected tree for planner evidence. Reads Git
+    objects only; selected old commits must remain reachable from the current HEAD."""
+    import planner_source as source
+    import session_signals as signals
+    root = ORCHESTRATOR_HOME.resolve()
+    def git(argv):
+        done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(root), *argv], capture_output=True,
+                              timeout=15, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+        return done.returncode, done.stdout
+    status, head = git(["rev-parse", "--verify", "HEAD^{commit}"])
+    try:
+        path, start, count = args.path, args.start, args.count
+        if args.change is not None:  # a change's proposal, the first 200 lines
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", args.change):
+                raise source.Refused("bad_path", "not a change name")
+            path, start, count = f"openspec/changes/{args.change}/proposal.md", 1, 200
+        current = head.decode("ascii", "replace").strip() if status == 0 else ""
+        commit = args.commit or current
+        if args.commit and git(["merge-base", "--is-ancestor", args.commit, current])[0] != 0:
+            raise source.Refused("unknown_snapshot", "that snapshot is not in the current project history")
+        scrub = lambda text: signals.scrub_secrets(redact(text))
+        if args.search is not None:
+            data = source.search_source(git, commit, path, args.search, scrub=scrub)
+        else:
+            data = source.read_source(git, commit, path, start, count, scrub=scrub)
+    except source.Refused as refused:
+        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}, now=now_fn)))
+        return 1
+    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
+    return 0
 
 
 def _ticket_bd(*args, readonly=False, timeout=60):
@@ -10170,6 +10858,12 @@ def launch_state_paths(role="lead", ignore_usage_gate=False):
     group = "specialist" if role.startswith("specialist:") else role
     if config["enabled"] and not ignore_usage_gate and group not in config["exclude_roles"]:
         paths.append(usage.Reservations().root)
+    try:
+        limits = session_limits_config()
+    except RuntimeError:
+        return paths    # the launch refuses a bad block itself, with a better message
+    if limits and any(capacity_module().ceiling(limits, agent, role) for agent in limits["max_sessions"]):
+        paths.append(capacity_root())
     return paths
 def read_only_launch_path(role="lead", ignore_usage_gate=False):
     """The first state path this process cannot write, or None. It widens nothing:
@@ -10187,11 +10881,14 @@ def read_only_launch_path(role="lead", ignore_usage_gate=False):
     return None
 def session_launch(*args, **kwargs):
     pending_before = set(_USAGE_PENDING)
+    capacity_before = set(_CAPACITY_PENDING)
     try:
         return _session_launch(*args, **kwargs)
     finally:
         for token in set(_USAGE_PENDING) - pending_before:
             _USAGE_PENDING.pop(token).release(token)
+        for token in set(_CAPACITY_PENDING) - capacity_before:
+            _CAPACITY_PENDING.pop(token).release(token)
 
 
 # Agent executable per agent name, matching the `exec` in scripts/session-launch.
@@ -10522,6 +11219,90 @@ def admit_launch_usage(role_meta, agent, records, ignore, model, provider=None, 
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
         raise RuntimeError(LAUNCH_REFUSAL.format(reason=f"{exc.filename or 'the usage ledger'} is read-only here")) from exc
+class SessionLimitDenied(RuntimeError):
+    """Launch admission refused by a `session_limits` ceiling (exit 1, never 75:
+    it is no usage window, and no caller retries or reroutes it)."""
+_CAPACITY_PENDING = {}
+def capacity_module():
+    """Load the session ceilings from scripts/lib beside this script."""
+    dispatch_module()                  # puts scripts/lib on sys.path
+    import session_capacity
+    return session_capacity
+def session_limits_config():
+    """The validated `session_limits` block, or a launch refusal. An absent block
+    loads nothing, so a host without ceilings pays nothing for them."""
+    raw = CFG.get("session_limits")
+    if raw is None:
+        return None
+    try:
+        return capacity_module().limits_config(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"invalid session_limits in .nogging/config.json: {exc}; launch refused") from exc
+def capacity_root():
+    """The one ledger of the project on this host: the canonical checkout's, so a
+    launch from a linked worktree is serialized with one from the main checkout."""
+    return ORCHESTRATOR_HOME / ".nogging/state/session-capacity"
+def capacity_counter(agent, config):
+    """The `(live, uncertain)` names a ceiling of `agent` counts, read from this
+    checkout's and the canonical session store. A failed liveness query is
+    unknown, never proof that a session ended."""
+    def count():
+        found = {}
+        for directory in dict.fromkeys((ROOT / scfg("session_state_dir", ".nogging/state/sessions"),
+                                        canonical_sessions_dir())):
+            if directory.is_dir():
+                for _, rec in session_records(directory):
+                    found.setdefault(rec["name"], rec)
+        records = list(found.values())
+        alive, unknown = session_liveness(records, strict=True)
+        live, uncertain = capacity_module().counted_sessions(records, alive, unknown, agent, config)
+        # tmux reads a failed listing as an empty one, so an active record it did
+        # not list counts until tmux itself says the session is gone.
+        candidates = capacity_module().counted_sessions(
+            records, {rec["name"] for rec in records}, set(), agent, config)[0] - live - uncertain
+        uncertain |= {rec["name"] for rec in records if rec["name"] in candidates
+                      and record_backend_name(rec) == "tmux" and not loop_session_gone(rec)}
+        return live, uncertain
+    return count
+def admit_session_capacity(role_meta, agent):
+    """Reserve a slot of `agent`'s ceiling, after routing chose the agent and before
+    anything is spawned. Refuses with SessionLimitDenied at the ceiling; never
+    picks another agent, waits or queues, and `--ignore-usage-gate` does not
+    bypass it. Returns the decision recorded on the session."""
+    config = session_limits_config()
+    cap = config and capacity_module().ceiling(config, agent, role_meta)
+    if not cap:
+        return {"decision": "unlimited"}
+    module = capacity_module()
+    ledger = module.Ledger(capacity_root())
+    try:
+        gate = ledger.admit(agent, role_meta, cap, capacity_counter(agent, config))
+    except module.LimitDenied as exc:
+        raise SessionLimitDenied(str(exc)) from None
+    except OSError as exc:
+        raise RuntimeError(LAUNCH_REFUSAL.format(
+            reason=f"{exc.filename or capacity_root()} is not writable here")) from exc
+    _CAPACITY_PENDING[gate["reservation_id"]] = ledger
+    return gate
+def session_limit_lines():
+    """One `agent used/cap` summary per ceiling, for `doctor` and `session list`;
+    None without a `session_limits` block. Read-only: it reserves nothing."""
+    config = session_limits_config()
+    if not config or not config["max_sessions"]:
+        return None
+    module = capacity_module()
+    ledger = module.Ledger(capacity_root())
+    lines = []
+    for agent, cap in sorted(config["max_sessions"].items()):
+        live, uncertain, pending = ledger.usage(agent, capacity_counter(agent, config))
+        used = live + uncertain + pending
+        extra = [f"{n} {what}" for n, what in ((pending, "starting"), (uncertain, "unknown liveness")) if n]
+        line = f"{agent} {used}/{cap}" + (f" ({', '.join(extra)})" if extra else "")
+        if used >= cap:
+            line += f": at its ceiling, new {agent} launches are refused"
+        lines.append(line)
+    excluded = ", ".join(config["exclude_roles"]) or "none"
+    return lines, f"{module.SCOPE}; roles not counted: {excluded}"
 # The two shapes `session launch` gives a session name (`gen_session_name`,
 # `orchestrator_session_name`); an assignee of another shape is a person.
 SESSION_NAME_SHAPE_RE = re.compile(r"(?:sf|nogg)-[a-z0-9][a-z0-9_-]*")
@@ -10624,6 +11405,7 @@ def routing_preconditions(role_meta, bead, agent_state, planning_id, description
         if not restores_selection:
             launch_tier_sources(tier)
     usage_gate_config()
+    session_limits_config()
     return state
 def route_launch(role, agent, skip_agents, *, backend, tier, model, effort, resume, profile, prompt,
                  full_access, bead, agent_state, planning_id, description, complexity,
@@ -11040,6 +11822,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(
         role_meta, agent, records, ignore_usage_gate, selected_model, provider=pi_provider)
+    # The agent's session ceiling comes after routing chose the agent, so a full
+    # ceiling refuses this launch instead of silently choosing another agent.
+    session_limit = admit_session_capacity(role_meta, agent)
     # The orchestrator is a singleton: a fixed, nonce-free `nogg-orchestrator-<slug>`
     # name (a stale terminal record of the same name is reused in place). Every
     # other role gets the deterministic `sf-<role>-<bead>-<nonce>` shape.
@@ -11372,6 +12157,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
             workdir, extension=sdir / f"{name}.pi-extensions" / "nogging-lifecycle.ts")
         if protocol:
             record["pi_inbox"] = protocol
+    record["session_limit"] = {k: v for k, v in session_limit.items() if k != "reservation_id"}
     if route:
         record["routing"] = route["block"]
     record["usage_attribution"] = [launch_attribution(
@@ -11379,6 +12165,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
     identity_receipt = sdir / f".{name}.pid-receipt"
     identity_receipt.unlink(missing_ok=True)
     write_session(rec_path, record)                       # metadata before exec
+    capacity_token = session_limit.get("reservation_id")
+    if capacity_token:
+        # Until the record is live it is counted through this reservation.
+        _CAPACITY_PENDING[capacity_token].bind(capacity_token, name)
     token = usage_gate.get("reservation_id")
     if token:
         # Bind before starting tmux: even a hard-killed launcher must not
@@ -11456,6 +12246,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
         raise ToolError(reason) from exc
     if token:
         _USAGE_PENDING.pop(token).finish(token)
+    if capacity_token:
+        # The live record now counts on its own.
+        _CAPACITY_PENDING.pop(capacity_token).release(capacity_token)
     print(f"launched {name}")
     print(f"  bead={bead or '-'} role={role_meta} cwd={workdir}")
     if agent == "codex" and launch_writable_roots:
@@ -11769,21 +12562,77 @@ def blocked_running_sessions_notes():
             out.append(f"session {rec.get('name')} (Bead {bead_id}) now has an "
                         f"unmet dependency on {', '.join(blocking)}")
     return out
-def session_list():
+def session_view_module():
+    """Load the pure compact-read logic (filters, brief view, log summary) from scripts/lib."""
+    dispatch_module()
+    import session_view
+    return session_view
+def session_list(running=False, brief=False, bead=None, role=None, show_all=False, as_json=False):
     """Read every metadata record and print it with live-state reconciliation.
     Read-only: it never attaches, never starts tmux, and never rewrites a
-    record. Runs in a bare SSH shell (no TERM, no tmux client)."""
+    record. Runs in a bare SSH shell (no TERM, no tmux client).
+
+    Without a flag the table is the historical one on a pipe or a file; on a
+    terminal it still lists every active row but only the newest few stopped
+    ones, and says how many it left out. `--all` lists the full history.
+    `--running`, `--bead` and `--role` combine by intersection; `--brief` is the
+    short view and `--json` the complete, sanitised one."""
+    view = session_view_module()
     recs = session_records()
+    warnings = []
     warning = tmux_sandboxed_warning()
     if warning:
-        print(f"NOTE: {warning}")
+        warnings.append(f"NOTE: {warning}")
     pause = current_pause()
     if pause:
-        print(f"PAUSED until {pause_module().until_text(pause)}")
+        warnings.append(f"PAUSED until {pause_module().until_text(pause)}")
+    try:
+        limits = session_limit_lines()
+    except (RuntimeError, OSError) as exc:
+        limits = ([f"unavailable ({exc})"], capacity_module().SCOPE)
+    if limits:
+        warnings.append(f"session limits: {'; '.join(limits[0])} ({limits[1]})")
+    leading = len(warnings)
+    alive, unknown = session_liveness() if recs else (set(), set())
+    live = alive | unknown
+    orphans, foreign_count = herdr_orphans(recs) if recs else ([], 0)
+    for substrate, ref in orphans:
+        warnings.append(f"NOTE: orphan herdr pane {ref['pane_id']} labelled {ref['label']}; "
+                        "run session cleanup (never adopted)")
+    if foreign_count:
+        warnings.append(f"NOTE: {foreign_count} foreign herdr pane(s) left untouched")
+    filtered = running or bead is not None or role is not None
+    now_value = dt.datetime.now(dt.timezone.utc)
+    items = []
+    for path_, rec in recs:
+        state = reconciled_state(rec, live)
+        items.append((rec, view.row(rec, state, rec.get("name") in unknown and state in view.ACTIVE_STATES,
+                                    now_value, redact)))
+    items = [(rec, r) for rec, r in items if view.keep(r, running, bead, role)]
+    if as_json:
+        print(json.dumps(view.document([r for _, r in items], [redact(w) for w in warnings]),
+                         indent=2, sort_keys=True, ensure_ascii=False))
+        return
+    for text in warnings[:leading]:
+        print(text)
     if not recs:
         print("no managed sessions"); return
-    alive, unknown = session_liveness()
-    live = alive | unknown
+    omitted = 0
+    if not show_all and (brief or not (filtered or not sys.stdout.isatty())):
+        shown, omitted = view.window([r for _, r in items])
+        names = {r["name"] for r in shown}
+        items = [(rec, r) for rec, r in view.order_pairs(items) if r["name"] in names]
+    if brief:
+        for line in view.brief_lines([r for _, r in view.order_pairs(items)]):
+            print(line)
+        if omitted:
+            print(view.omitted_line(omitted))
+        for text in warnings[leading:]:
+            print(text)
+        return
+    recs = [(None, rec) for rec, _ in items]
+    if not recs:
+        print("no matching sessions"); return
     hdr = (f"{'NAME':<40}  {'BEAD':<10}  {'ROLE':<24}  {'STARTED':<20}  "
            f"{'STATE':<8}  {'OWNER':<16}  {'AGENT':<8}  {'PROFILE':<12}  "
            f"{'MODEL':<24}  {'MODEL_SOURCE':<15}  {'BACKEND':<8}  "
@@ -11811,12 +12660,10 @@ def session_list():
             print(f"  agent-state:{grant['agent']} {grant['path']} source={grant['source']}")
         for root in rec.get("writable_roots") or []:
             print(f"  writable-root {root}")
-    orphans, foreign_count = herdr_orphans(recs)
-    for substrate, ref in orphans:
-        print(f"NOTE: orphan herdr pane {ref['pane_id']} labelled {ref['label']}; "
-              "run session cleanup (never adopted)")
-    if foreign_count:
-        print(f"NOTE: {foreign_count} foreign herdr pane(s) left untouched")
+    if omitted:
+        print(view.omitted_line(omitted))
+    for text in warnings[leading:]:
+        print(text)
 
 def herdr_orphans(recs):
     """Read-only orphan discovery, restricted to the backend's owned workspace.
@@ -12069,15 +12916,75 @@ def session_attach(name, read_only):
         raise RuntimeError(f"{name} has no live backend session (state: {rec.get('state')})")
     argv = session_action(name, "attach_argv", read_only)
     os.execvp(argv[0], argv)
-def session_log(name, follow):
-    """Print or follow the append-only log. Never attaches to tmux."""
+def _read_log_end(path, limit):
+    """(text, truncated) from the last `limit` bytes of a regular file, or (None, reason)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat_module.S_ISREG(os.fstat(fd).st_mode):
+                return None, "not a regular file"
+            size = stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, size - limit))
+            data = stream.read()
+    except OSError as exc:
+        return None, exc.strerror or "unreadable"
+    return data.decode("utf-8", errors="replace"), size > limit
+def session_log(name, follow, tail=None, since=None, summary=False):
+    """Print or follow the append-only log. Never attaches to tmux.
+
+    Plain `log` prints the whole file as it always did. `--tail N` and `--since`
+    print a bounded, escape-free, redacted view of its end; `--summary` reads only
+    the structured lifecycle events and the record (never log prose) and says so
+    when it cannot."""
+    view = session_view_module()
+    bounded = tail is not None or since is not None or summary
+    if follow and bounded:
+        raise RuntimeError("--follow cannot be combined with --tail, --since or --summary")
+    if tail is not None and not 1 <= tail <= view.TAIL_MAX:
+        raise RuntimeError(f"--tail takes a line count from 1 to {view.TAIL_MAX}, not {tail}")
+    cutoff = None
+    if since is not None:
+        cutoff = view.moment(since) or view.moment(f"{since}+00:00")
+        if cutoff is None or not re.match(r"^\d{4}-\d\d-\d\d", since):
+            raise RuntimeError(f"--since takes an ISO 8601 time such as 2026-12-12T10:00:00Z, not {since!r}")
     _, rec = load_session(name)
+    now_value = dt.datetime.now(dt.timezone.utc)
+    if summary:
+        alive, unknown = session_liveness([(None, rec)])
+        state = reconciled_state(rec, alive | unknown)
+        events_path = session_events_path(name)
+        try:
+            truncated = events_path.stat().st_size > signals_module().EVENTS_ROTATE_BYTES
+        except OSError:
+            truncated = False
+        events = signals_module().read_events(events_path)
+        for line in view.summary(rec, state, events, now_value, truncated, redact):
+            print(line)
+        if tail is None and since is None:
+            return
     lp = Path(rec.get("log_path") or (sessions_dir() / f"{name}.log"))
     if not lp.exists():
         print(f"(no log recorded yet at {lp})"); return
     if follow:
         os.execvp("tail", ["tail", "-n", "+1", "-F", str(lp)])
-    sys.stdout.write(lp.read_text(encoding="utf-8", errors="replace"))   # rotation or a TUI may leave invalid UTF-8
+    if not bounded:
+        sys.stdout.write(lp.read_text(encoding="utf-8", errors="replace"))   # rotation or a TUI may leave invalid UTF-8
+        return
+    text, truncated = _read_log_end(lp, view.TAIL_SCAN_BYTES)
+    if text is None:
+        print(f"(log unreadable: {redact(str(truncated))})"); return
+    notes = [f"read only the newest {view.TAIL_SCAN_BYTES // 1024} KiB of the log"] if truncated else []
+    if cutoff is not None:
+        lines, more = view.since_lines(text, cutoff)
+        lines, extra = view.tail_lines("\n".join(lines), tail or view.TAIL_MAX, redact)
+        notes += more + extra
+    else:
+        lines, extra = view.tail_lines(text, tail, redact)
+        notes += extra
+    for line in lines:
+        print(line)
+    for note in notes:
+        print(f"(note: {note})")
 # --- session observability: watch -------------------------------------
 # `watch` polls each tracked session's pane, classifies it per-agent
 # (Decision 1), and emits one event per state transition plus `stalled`
@@ -13910,8 +14817,8 @@ def _await_pi_ready(name, timing):
         time.sleep(min(interval, remaining))
 
 def _session_send_locked(name, message, agent, verify, timing, attempt=None, hold_when_working=False,
-                         pi_inbox_required=False):
-    if agent == "codex" and _codex_queue_deliver_locked(
+                         pi_inbox_required=False, codex_queue=True):
+    if agent == "codex" and codex_queue and _codex_queue_deliver_locked(
             name, load_session(name)[1], message, timing, attempt) == "submitted":
         return "codex queue"
     if agent == "pi":
@@ -14225,7 +15132,7 @@ def session_send(name, message, verify=False, hold_when_working=False):
     _send_serialized(name, message, verify, hold_when_working=hold_when_working)
 
 def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False,
-                     pi_inbox_required=False):
+                     pi_inbox_required=False, codex_queue=True):
     """The delivery half of `session_send`: take the delivery lock and send.
     Callers have already established readiness (once per operation). Returns
     the route the message took."""
@@ -14242,7 +15149,7 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
             route = happier_send(name, rec, message, timing)
         else:
             route = _session_send_locked(name, message, agent, verify, timing, attempt, hold_when_working,
-                                         pi_inbox_required)
+                                         pi_inbox_required, codex_queue)
     if route == "codex queue":
         print(f"sent to {name} (codex queue)")
     elif route.startswith("pi inbox: "):
@@ -17722,6 +18629,20 @@ def session_dispatch_diagnostics():
     `nogg validate` shares this path through `doctor`. Fine blocks print nothing."""
     return [(f"session dispatch config: {error}", False) for error in dispatch_module().config_errors(CFG)]
 
+def session_limit_diagnostics():
+    """`(checks, notes)` of `session_limits`: a defect is a FAIL, because every
+    launch refuses it; each ceiling is a NOTE with its count and scope."""
+    try:
+        summary = session_limit_lines()
+    except RuntimeError as exc:
+        return [(f"session limits: {exc}", False)], []
+    except OSError as exc:
+        return [], [f"session limits: counts unavailable ({exc})"]
+    if summary is None:
+        return [], []
+    lines, scope = summary
+    return [], [f"session limits ({scope}): {'; '.join(lines)}"]
+
 def pause_diagnostics():
     """(warnings, notes): a pause is a NOTE and never a FAIL, and a file that cannot be
     used is a WARN, because it silently does not pause anything."""
@@ -17964,6 +18885,8 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     task_notes = task_notes + lite_notes
     checks.extend(loop_config_diagnostics())
     checks.extend(session_dispatch_diagnostics())
+    limit_checks, limit_notes = session_limit_diagnostics()
+    checks.extend(limit_checks)
     checks.extend(pi_extensions_diagnostics())
     checks.extend(pi_provider_order_diagnostics())
     try:
@@ -18207,6 +19130,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     notes.extend(model_review_notes())
     notes.extend(host_state_notes())
     notes.extend(blocked_running_sessions_notes())
+    notes.extend(limit_notes)
     notes.extend(usage_collection_notes())
     try:
         notes.extend(usage_module().quota_freshness_notes(CFG.get("usage_gate")))
@@ -18686,8 +19610,33 @@ def test_report(args):
     start = report.window_start(now, days)
     beads = sorted({r["bead"] for r in report.runs_between(records, start, now + dt.timedelta(seconds=1)) if r.get("bead")})
     found = report.bead_findings(usage_report_module().bead_git_lines(ROOT, beads, timeout=60), task_sizing()[0]["bead_test_lines"]) if beads else []
-    doc = report.build_report(records, now, days, found)
+    doc = report.build_report(records, now, days, found, current=test_current_provenance())
+    if args.candidates:
+        lines = usage_report_module().bead_git_lines(ROOT, beads, timeout=60) if beads else {}
+        doc["candidates"] = report.build_candidates(records, now, days, lines,
+                                                    lambda path: (ROOT / path).is_file(), args.ratio)
+        if not args.json:
+            print("\n".join(report.render_candidates(doc["candidates"])))
+            return
     print(json.dumps(doc, indent=2, sort_keys=True) if args.json else "\n".join(report.render_report(doc)))
+def test_provenance(stage, state, settings=None):
+    """The comparison facts of a run of `stage` here: the opaque host discriminator,
+    commit, clean tree and the digest of the stage's command strings (#399)."""
+    stages, runs, _ = testing_modules()
+    settings = settings or testing_settings()
+    try:
+        commands = stages.stage_commands(stage, settings, ci_configured=bool(stages.ci_files(ROOT)),
+                                         test_changed=os.access(ROOT / "scripts/test-changed", os.X_OK))
+    except (OSError, KeyError, ValueError):
+        commands = None
+    config = runs.config_digest(commands, {"stage": stage}) if commands is not None else None
+    return runs.provenance(state=state, host=runs.host_id(), config=config)
+def test_current_provenance():
+    """This checkout's facts for a full-run comparison; never runs a test."""
+    try:
+        return test_provenance("full", testing_state_module().fingerprint(ROOT, test_state_bound()))
+    except (OSError, ValueError, KeyError):
+        return None
 def test_integrity(args):
     """`nogg test integrity [--base REF]`: the integrity rule alone, at the configured level."""
     settings = testing_modules()[0].parse_testing(CFG.get("testing"))[0]
@@ -18851,7 +19800,8 @@ def test_stage(args):
     def finish(status, code, **fields):
         fields = {"trigger": trigger, "reason": reason, **fields}
         record = runs.build_record(stage=stage, status=status, exit_code=code, budget_seconds=budget,
-                                   run_id=run_id, **identity, **fields)
+                                   run_id=run_id, provenance=test_provenance(stage, identity["state"], settings),
+                                   **identity, **fields)
         try:
             runs.append_record(TEST_STATE, record)
         except OSError as exc:
@@ -19193,6 +20143,18 @@ def main():
     eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
     eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
     eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
+    planner_parser = sub.add_parser("planner", help="the Console's read-only planning chat with Pi or Claude Code (Console grant only)")
+    planner_sub = planner_parser.add_subparsers(dest="verb", required=True)
+    planner_sub.add_parser("capabilities", help="whether the planning chat works here, its models, efforts and tools (read only)")
+    pturn = planner_sub.add_parser("turn", help="one streamed planning turn; the message arrives on stdin (Console grant only)")
+    pturn.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    psource = planner_sub.add_parser("source", help="browse or search bounded committed project text for the planning evidence chooser (read only)")
+    psource.add_argument("--path", default="", help="a path relative to the project root; empty for the root")
+    psource.add_argument("--start", type=int, default=None, help="the first line (from 1)")
+    psource.add_argument("--count", type=int, default=None, help="how many lines (at most 400)")
+    psource.add_argument("--commit", default=None, help="a full commit id already reachable from the current project HEAD")
+    psource.add_argument("--search", default=None, help="search this selected directory snapshot (2 to 120 characters)")
+    psource.add_argument("--change", default=None, help="instead of a path: the proposal of this OpenSpec change")
     roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
     roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
     conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
@@ -19323,6 +20285,9 @@ def main():
     td.add_argument("bead_id")
     sub.add_parser("task-tick-check",
         help="pre-commit: allow only the verified task-done checkbox among staged openspec/ changes")
+    sub.add_parser("writer-check",
+        help="pre-commit: verify the live planning or sync authority behind a NOGGING_WRITER claim"
+    ).add_argument("writer", choices=("planning", "sync"))
     sub.add_parser("task-sizing",
         help="print the configured Bead and commit line ranges (task_sizing)")
     sub.add_parser("ceremony",
@@ -19390,6 +20355,10 @@ def main():
                     "(default: origin/<testing.ci.branch>)")
     te.add_argument("--days", metavar="N", type=int, help="report: the window in days (default 14)")
     te.add_argument("--json", action="store_true", help="report: print the JSON document")
+    te.add_argument("--candidates", action="store_true", help="report: list costly test areas for human "
+                    "review (read-only; never a verdict of redundancy)")
+    te.add_argument("--ratio", metavar="R", type=float, help="report --candidates: an advisory test to "
+                    "production line ratio to mark (opt-in; no default)")
     te.add_argument("--release", action="store_true", help="full: a release run; operator shell or "
                     "Orchestration Agent only")
     te.add_argument("--nightly", action="store_true", help="full: the nightly run; refused in any supervised session")
@@ -19513,9 +20482,18 @@ def main():
                     help="launch without usage admission; recorded on the session")
     sl.add_argument("--kickoff", action="store_true",
                     help="send the session its first message immediately after launch")
-    ssub.add_parser("list")
+    sls = ssub.add_parser("list", help="list sessions; filters and a short view keep a routine read small")
+    sls.add_argument("--running", action="store_true", help="only sessions that are live (an unconfirmed one is marked ?)")
+    sls.add_argument("--brief", action="store_true", help="one short line per session: name, Bead, role, agent, tier, state, age")
+    sls.add_argument("--bead", help="only sessions of this Bead")
+    sls.add_argument("--role", help="only sessions of this role (`specialist` matches every specialist:<type>)")
+    sls.add_argument("--all", action="store_true", help="the full history, also on a terminal")
+    sls.add_argument("--json", action="store_true", help="the complete sanitised answer as JSON")
     sa = ssub.add_parser("attach"); sa.add_argument("name"); sa.add_argument("--read-only", action="store_true")
     slg = ssub.add_parser("log"); slg.add_argument("name"); slg.add_argument("--follow", action="store_true")
+    slg.add_argument("--tail", type=int, metavar="N", help="only the last N readable lines, escape-free and redacted")
+    slg.add_argument("--since", metavar="ISO", help="only timestamped lines at or after this ISO 8601 time")
+    slg.add_argument("--summary", action="store_true", help="last lifecycle event and last explicit signal, with age")
     sst = ssub.add_parser("stop"); sst.add_argument("name"); sst.add_argument("--reason")
     ssub.add_parser("reap")
     scl = ssub.add_parser("cleanup"); scl.add_argument("name", nargs="?")
@@ -19658,6 +20636,10 @@ def main():
         code = console_ticket_command(args)
         if code:
             sys.exit(code)
+    elif args.command == "planner":
+        code = console_planner_command(args)
+        if code:
+            sys.exit(code)
     elif args.command == "roadmap":
         code = console_roadmap_command(args)
         if code:
@@ -19719,6 +20701,7 @@ def main():
     elif args.command == "materialize": materialize(args.change)
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-tick-check": task_tick_check()
+    elif args.command == "writer-check": writer_check(args.writer)
     elif args.command == "task-sizing": task_sizing_cmd()
     elif args.command == "ceremony": ceremony_cmd()
     elif args.command == "fast-lane-check": fast_lane_check_cmd(args)
@@ -19749,6 +20732,12 @@ def main():
             te.error("--base applies only to the bead and integrity commands and takes a ref")
         if (args.days is not None or args.json) and args.stage != "report":
             te.error("--days and --json apply only to the report command")
+        if (args.candidates or args.ratio is not None) and args.stage != "report":
+            te.error("--candidates and --ratio apply only to the report command")
+        if args.ratio is not None and not args.candidates:
+            te.error("--ratio applies only with --candidates")
+        if args.ratio is not None and not args.ratio > 0:
+            te.error("--ratio must be a positive number")
         if args.days is not None and args.days < 1:
             te.error("--days must be a positive number of days")
         if args.stage == "nightly" and args.bead:
@@ -19835,11 +20824,11 @@ def session_cmd(args):
                        ignore_usage_gate=args.ignore_usage_gate, complexity=args.complexity,
                        backend=args.backend, skip_agents=args.skip_agent)
     elif args.session_command == "list":
-        session_list()
+        session_list(args.running, args.brief, args.bead, args.role, args.all, args.json)
     elif args.session_command == "attach":
         session_attach(args.name, args.read_only)
     elif args.session_command == "log":
-        session_log(args.name, args.follow)
+        session_log(args.name, args.follow, args.tail, args.since, args.summary)
     elif args.session_command == "stop":
         session_stop(args.name, args.reason)
     elif args.session_command == "reap":

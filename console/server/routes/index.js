@@ -21,6 +21,7 @@ import ticket from './ticket.js';
 import evidence from './evidence.js';
 import build from './build.js';
 import planner from './planner.js';
+import plannerInterview from './planner-interview.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, build, planner, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, build, planner, plannerInterview, staticFiles]);

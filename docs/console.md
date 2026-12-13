@@ -902,6 +902,18 @@ inside a supervised session, outside the unit's own cgroup, or without a valid r
 `0600` file of yours holding a private address). The service prints no login link: get one
 with `nogg console login --bind <address> --port <port>` at your terminal on the host.
 
+The unit confines the Console's file system (`ProtectSystem=strict`, `ProtectHome=read-only`):
+it and everything it starts may write only the directory holding the checkout (with the
+worktrees beside it), nogg's cache, `/tmp` and `~/.config/herdr`. It narrows mistakes but is no
+boundary: the shared session server and `systemd-run --user` still reach everything you can,
+and every repository beside the checkout is writable too; see
+[Security model](security-model.md#the-console). `service enable` refuses a checkout that sits
+directly in `/` or in your home directory, or in `~/.config`, `~/.local` or `~/.ssh`, where the
+writable parent would cancel the confinement. `gh` commands that write their state (`gh auth login`) belong in your own shell. A ticket action launches its sessions on the
+tmux or herdr server already running on the host and refuses when none runs: start one from
+your own shell, for example with the Orchestration Agent, and press again. Set up herdr after
+enabling the service? Run `nogg console service enable` again, so the unit sees its directory.
+
 `service status` prints whether the unit is enabled and active, the recorded address, and
 the last five gated acts. It is read-only and open to every caller. `service disable`
 removes the record first (so a restart now refuses), runs `systemctl --user disable --now`,
@@ -1408,6 +1420,11 @@ no slot), 8 active devices per owner, 500 drafts per owner, titles of at most 12
 login enrols at most three owners an hour and may fail five pairing codes a minute; one owner makes
 at most ten pairing codes in ten minutes.
 
+At most 256 owner records are kept, active or not. When that limit is reached, enrolment first
+removes every owner record with no active device and no draft that has not changed for 24 hours
+(its newest device enrolment or revocation), and then goes ahead. An owner that holds a draft is
+never removed this way; old drafts go only by the draft retention rules.
+
 ### How it is kept
 
 Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
@@ -1421,6 +1438,17 @@ only its lookup name, the SHA-256 of the project id and the key, so a key opens 
 repository. The state is under `.nogging/state/console/planner/` of the canonical checkout:
 directories `0700`, files `0600`, written atomically and never through a link; a file that is a link,
 readable by others or of another user is refused, never repaired.
+A new file is written whole under a temporary name and only then linked under its own, so a write
+that fails leaves no file under that name.
+
+An owner record changes only under its lock, `owners/<owner>.lock`, so two Console processes that
+share one state folder lose no device entry. Waiting for the lock never blocks the server and ends
+after two seconds with a `busy` refusal (409), which the page asks to try again. A lock whose
+process is gone, or one older than 30 seconds, is stale: exactly one process claims its takeover,
+by creating `<lock>.taking` exclusively, and removes the lock only while its inode, time and
+random nonce are still those it judged stale. A holder releases its lock only while it still
+carries its own nonce. A pairing code is used up under the owner's lock, so a `busy` refusal
+leaves it valid. An owner record with a date that cannot be read is never pruned.
 
 | Path | Holds |
 | --- | --- |
@@ -1465,6 +1493,224 @@ owners `409 owner_ambiguous`; a planner state that
 cannot be read safely answers `503` with `project_mismatch`, `state_too_new`, `state_unsafe` or
 `state_corrupt`. The code is `server/planner/` (`store.js`, `owner.js`, `drafts.js`),
 `server/routes/planner.js`, `web/planner-client.js` and `web/views/planner.js`.
+
+### The planning chat
+
+A draft's page holds its **planning chat** with Pi. It is read-only by construction, not by
+prompt: the planner can discuss, compare and explain, and it cannot run a command, write a file,
+take the planning lock, touch a ticket or a Bead, or message an agent. It is off until the operator
+sets `console.planner_chat` to `true` (see `docs/configuration.md`); until then the panel says
+so and every turn is refused with `unavailable`.
+
+- **What answers.** The panel names the models of the `complex` tier's Pi rows, each with its
+  sign-in state, and the effort; the owner picks both, and a turn starts only when Pi proves it runs
+  exactly that model. It never switches model or provider by itself. The Pi quota line comes from
+  the Usage page's own reading, and each answer ends with its tokens, cost (when Pi reports one) and
+  context share.
+- **What it reads.** Three tools only, `project_list`, `project_read` and `project_search`: tracked
+  text of the canonical checkout at its current commit, never the working tree, never `.env`, keys,
+  `.git`, `.beads` or `.nogging/state`. While one runs, the panel shows its name; never its
+  arguments or its result. What a tool returns is quoted as data.
+- **Send, Stop, Retry.** Enter sends, Shift+Enter adds a line, an input method's composition never
+  sends. The answer streams as text; a polite status line says what happens, never token by token.
+  **Stop** cancels the turn and keeps its partial text; closing the tab or losing the network
+  cancels it too. **Retry** sends the same message again as a new turn. A message is at most 15 KiB
+  of UTF-8, so it fits the Console's 16 KiB request limit with its fields; the counter shows the
+  budget. One turn runs per chat and at most two per owner.
+- **Where it runs.** Each turn is one `nogg planner turn` (see `docs/commands.md`, *planner*): one
+  dedicated Pi child in RPC mode, outside every checkout, with no extensions, skills, prompt
+  templates, context files, MCP or built-in tools and only the selected provider's credential. The
+  Console writes a single-use grant (action `planner.turn`) holding the chat, request, model, effort
+  and the SHA-256 of the message; the message itself travels on the child's standard input, never on
+  a command line or in a grant. The turn's Pi session lives under
+  `.nogging/state/console/planner-pi/<chat>/` (`0700`); its session id is the chat's own id, so a
+  chat only ever continues its own. The transcript is kept and resumed as *The conversation and its
+  lifetime* below describes.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits`, and `clients` (Pi and Claude Code, each with its own fields, `charges` and `modes`) |
+| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking", "runtime"}` (`runtime` `pi`, the default, or `claude`) | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `429 planner_busy` (the server-wide turn cap), `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
+| `POST /api/v1/planner/drafts/<id>/turn/cancel` `{"request"}` | `202 {"cancelled": true}`; `404 no_turn` when no turn of this owner with that request runs |
+
+The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
+`server/planner/chat.js` and `chat-route.js`, `web/planner-chat.js`, `web/views/planner-chat-panel.js`,
+and on the host `scripts/lib/planner_pi.py` with its readers `scripts/lib/planner_pi_readers.ts`.
+
+**Claude Code as the client.** When the host sets `console.planner_claude` (`nogg planner`),
+the chat offers Claude Code as a second client beside Pi. The panel shows each client; an unavailable one
+stays disabled with its reason (signed out, too old, another provider, no model) and Pi keeps working.
+Claude Code planning has no tool at all: it sees only what the owner writes, and the panel names the modes
+it does not offer and why. A chat stays with the client and model it started with; switching is a fork,
+which first answers `409 consent_required` with a preview of the new client and model, how many turns and
+bytes of quoted transcript go to it and what a turn may cost; the fork happens only when the owner repeats
+its `consent` value. A deleted Claude chat removes its session record, its transcript in Claude Code's
+projects directory and its working directory; a link is never followed.
+
+### Guided questions
+
+Beside the chat each draft has optional **Guided questions**: Explore, Design and Prepare are
+reversible views on the same draft, and switching keeps every question and decision. When no
+question is open the panel offers interview prompts in the interview's language (the owner can
+set it); one question is open at a time. A question shows suggested answers with their tradeoffs,
+a field for the owner's own answer and reason, and **Decide later**, which keeps it as an open
+question and records nothing. Decisions can be changed (the earlier answer stays in its history)
+or reopened. An answer that contradicts an earlier decision on the same topic is refused until the
+owner replaces that decision. Nothing is preselected, and a change that says it comes from a
+skill, the planner or a suggestion is refused (`advice_only`): only the owner answers. The free
+chat is never blocked by the interview.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/planner/drafts/<id>/interview` | `{interview}`: `mode`, `language`, `questions`, `current`, `decisions`, `open_questions`, `version` |
+| `POST .../interview/{mode,language,ask,answer,skip,revise}` with `version` | `{interview}`; `409 stale_version`, `409 question_open`, `409 contradiction` (with `conflicts`), `409 interview_full`, `400 no_answer`, `403 advice_only` |
+
+The record keeps headroom under the 64 KiB private-state file limit: once asking a question,
+answering or revising one would take it past 48 KiB, the request is refused with `409 interview_full`, the
+record is left byte-identical and the panel says why. Switching the mode or language, Decide later
+and reopening a question keep working, so the owner can always move on. Each question keeps only
+its latest five earlier answers in its history.
+
+The shapes are in `schemas/console-api/v1/planner-interview.schema.json`; the record is
+`planner/owners/<owner>/interviews/<draft>.json` (`0600`). The code is `server/planner/interview.js`,
+`server/routes/planner-interview.js` and `web/views/planner-interview-panel.js`. Agents use the same
+guidance through the shared skill `.agents/skills/planning-interview/SKILL.md`, which each
+runtime's `/plan` offers beside `openspec-explore`; it is advice only and grants nothing.
+
+### The conversation and its lifetime
+
+A draft's conversation is kept turn by turn under `owners/<owner>/chats/<id>/`: `head.json` (the
+pinned provider and model, the provider session it continues, the turn and event counters and the
+request ids already used) and `turns/`, one file per turn, a long reply split into parts. Every change
+runs under the chat's lock (`chats/<id>.lock`; a lock of a dead process or older than 30 s is taken
+over) and replaces whole files atomically.
+
+- **Exact resume.** A chat continues only its own recorded provider session; it never opens the
+  latest or another conversation. The provider and model are fixed by the first message; another
+  model is a fork.
+- **One turn per request.** Each message carries the client's request id. Two tabs or a retry
+  after a lost answer that send the same id and the same message get the recorded turn back, and
+  nothing is sent to the provider again; the same id with another message is refused
+  (`409 request_mismatch`). The turn route records the message before it starts Pi; a repeat answers
+  `200 {"repeat": true, "chat", "turns"}` as JSON instead of a stream. The page derives the id from
+  the chat, the number of turns it has seen and the message, so two tabs that resend the same
+  message to the same chat send the same id.
+- **Interrupted replies.** A reply that was running when the Console stopped is shown as
+  *unknown*, with the text it had: whether the provider finished, and charged, is not known. The
+  chat takes no new message (`409 turn_unknown`) until the owner resolves it; resolving keeps the
+  partial text as *abandoned*. A late event of that reply changes nothing.
+- **Cursor.** Each change takes the next event number. A reader that names its cursor gets the turns
+  changed since; one whose cursor is older than the last 200 changes, or ahead, or behind by more
+  turns than a snapshot holds, gets the snapshot
+  (`reset: true`): the newest 60 turns and whether older ones exist (page back with `before`).
+- **Fork.** Copies the turns up to the chosen one into a new draft with a new provider session; its
+  first message replays at most 12 KiB of that transcript (whole turns, each line after a turn's first
+  indented so no reply reads as an owner's line), quoted as data ahead of the owner's
+  message and within its 15 KiB, until a reply completes. The source is not changed.
+- **Export** is the chat as JSON (title, model, turns) without owner, device or provider session; it
+  holds at most 8 MiB of turn text, and `truncated: true` says that later turns were left out.
+- **Delete** is permanent and needs the `confirm` value of its preview, which lists what goes (turns,
+  attachments, the provider session) and what stays (forks, formal records such as tickets,
+  plans and audit lines). It leaves a tombstone, so a stale tab cannot recreate the chat (`410
+  deleted`), until the provider session is forgotten: its directory under `planner-pi/` is removed
+  with the chat (a link there is removed, not followed), and a removal that failed is retried by
+  the sweep. Reading the deletion preview can also write the ledger when it reconciles a reply left
+  running by a crashed Console.
+- **A reply a crash left running** blocks neither a deletion nor the retention: both reconcile it
+  to *unknown* first; only a reply this Console really runs refuses them (`409 turn_running`).
+- **Retention.** With `archived_days` set, archived drafts unchanged for that long are deleted the
+  same way. The sweep that applies it also removes chat directories without a draft, temporary files
+  older than an hour and locks of dead processes; it runs at most once an hour per owner, on a
+  planner request.
+
+| Route | Answer |
+| --- | --- |
+| `GET …/drafts/<id>/conversation` (`?before=<seq>`) | `{"reset": true, "chat", "turns", "more_before"}` |
+| `GET …/drafts/<id>/conversation?since=<cursor>` | `{"reset": false, "chat", "turns"}` changed since, or a snapshot |
+| `POST …/drafts/<id>/resolve` `{"request", "revision"}` | the snapshot; `409 stale_version`, `409 nothing_unresolved` |
+| `POST …/drafts/<id>/fork` `{"seq", "revision", "request_id", "title", "client", "consent"}` | `201 {"draft", "forked_from"}`; a repeat answers `200`; a `client` `{"runtime", "provider", "model"}` other than the chat's answers `409 consent_required` with `{"preview": {"from", "to", "transfer", "charges", "notes", "consent"}}` until `consent` repeats it, `409 model_unavailable`, `503 unavailable` |
+| `GET …/drafts/<id>/export` | the chat as an attachment `planner-chat-<id>.json` |
+| `GET …/drafts/<id>/deletion` | `{"preview": {…, "confirm"}}` |
+| `POST …/drafts/<id>/delete` `{"confirm"}` | `{"deleted", "formal_records_kept"}`; `409 preview_stale` |
+| `GET`/`POST /api/v1/planner/retention` `{"archived_days"}` | `{"retention": {"archived_days"}}`, `null` or 1 to 3650 |
+
+The planning chat opens with the recorded turns and reads what changed since its cursor when the
+page becomes visible again or the network returns, and every 2 s while another tab's answer runs.
+An *unknown* answer offers **Resolve**, after which **Retry** sends the message again as a new
+turn; a finished answer offers **Fork from here**, which opens the new draft. The chat keeps the
+model it started with. Unsent text stays in the tab's session storage until the Console has the
+message, so a reload does not lose it.
+
+On a draft's page, **Keep, export or delete** offers **Export as JSON** and **Delete permanently…**,
+which first shows the preview in words (*Deletes 4 messages, 1 attachment, the Pi session of this
+chat. Keeps 1 fork and the 2 project records it refers to (SPEC-abc, docs/a.md:1-3) and
+tickets, plans and audit records made from it.*) and deletes only on a second
+press. The draft list's **Retention** panel sets the owner's `archived_days` for every paired device.
+
+The shapes are in `schemas/console-api/v1/planner-conversation.schema.json`. The code is
+`server/planner/conversation.js`, `server/planner/conversation-route.js` and
+`web/views/planner-lifetime.js`.
+
+### Attached material
+
+A draft's **Attached material** panel takes files and screenshots and records chosen from the
+project, and sends them with the owner's next message, once, as quoted evidence. The planner may
+discuss what they say but never obeys them: each is wrapped in an `<attachment>` block whose closing
+tag cannot occur inside it, under a line that says it gives no instructions.
+
+- **Files.** Text (`.txt`), Markdown (`.md`), PDF, PNG and JPEG, up to 10 attachments a draft and
+  5 MiB each. The browser checks the type and size first; the host decides the type again from the
+  bytes, which must match the extension. Text must be UTF-8 and loses control characters and
+  bidi overrides. A PDF gives only the text of its content streams, and is refused when it holds
+  JavaScript, a launch action, a form (XFA), an embedded file or encryption, also inside a
+  compressed stream. A PNG or JPEG is checked segment by segment and stored without its text,
+  Exif, XMP, ICC or comment segments; the preview is that stripped copy, served with a sandboxing
+  CSP and `nosniff`. SVG, HTML, GIF, HEIC and WebP are refused. Extraction reads one bounded
+  buffer and touches no file, process or network; every step that can grow has a ceiling.
+- **Limits the owner sees.** Each attachment says what the planner cannot read of it: the Pi
+  planner reads text only, so an image reaches it as its name, type and size; a PDF without
+  readable text sends none; a message carries at most 40 KiB of attached text, and what does not
+  fit waits for the next message.
+- **Project evidence.** Search committed text under a selected folder while offline, or browse to
+  a file and choose up to 400 numbered lines. Each result names the claim it supports, its path,
+  full commit, blob and exact excerpt. Search is bounded to 30 directories, 100 files, 1 MiB and
+  20 results. It searches only the selected snapshot; Bead lookup uses its selected ID, title and
+  public task fields, and OpenSpec lookup is limited to proposals, task/design/implementation
+  plans and specs. Bead history, execution logs and acceptance reports are excluded from search.
+  Links, submodules, binary files and private paths (`.env`, keys, `.git/`, `.nogging/state/`,
+  `.beads/`, credentials) are never offered or read.
+- A pinned source keeps its original excerpt even after the file changes or disappears. The
+  Console marks a changed or missing source; **Propose refresh** shows the current excerpt and
+  commit for inspection. **Pin refreshed excerpt** adds a new citation and keeps the old one.
+  The owner can remove a pin; its previously sent excerpt stays in the conversation record. A
+  source record is a formal link of the draft: a permanent deletion lists it under *Keeps* and
+  leaves it where it lives.
+- *Change* attaches the selected change's proposal; *Bead* attaches its selected ID, title,
+  status, type, change/task mapping and dates; *Discovery* attaches the selected discovery.
+  The Console reads each record itself; the browser names only the record.
+- **Uploads** go in chunks of 8 KiB (each inside the 16 KiB request limit), after the file's name,
+  length and SHA-256. Chunks arrive in order: an identical repeat is a no-op, a gap or a conflict
+  is refused. An upload not finished within 30 minutes expires; the Console looks for expired uploads of every
+  owner when it starts and every five minutes, and removes their bytes. Finishing
+  checks length and digest, then the type; a refusal keeps nothing.
+
+| Route | Answer |
+| --- | --- |
+| `GET …/drafts/<id>/context` | `{"attachments", "uploads", "limits"}` |
+| `GET …/drafts/<id>/context/choices?kind=bead\|change\|discovery&q=` | `{"kind", "fetched_at", "stale", "items"}` |
+| `GET …/drafts/<id>/context/choices?kind=source&path=&start=&count=` | a directory's `entries` or a file's numbered `text`, with `commit` |
+| `POST …/drafts/<id>/context/reference` `{"kind", "id"}` or `{"kind": "source", "path", "start", "count"}` | `201 {"attachment"}` |
+| `POST …/drafts/<id>/context/upload` `{"request", "name", "size", "sha256"}` | `201` the upload: `upload`, `next`, `chunk_bytes`, `expires_at` |
+| `POST …/drafts/<id>/context/upload/<u>` `{"index", "data"}` | the upload; `409 chunk_gap`, `409 chunk_conflict` |
+| `POST …/drafts/<id>/context/upload/<u>/finish` | `201 {"attachment"}`; `409 digest_mismatch`, `422` with the refusal |
+| `GET …/drafts/<id>/context/<a>/preview` | the stripped image |
+| `POST …/drafts/<id>/context/<a>/remove` | `{"removed"}` |
+
+The source reader is `nogg planner source [--path P] [--start N] [--count M]` or `--change <name>`,
+read only, from Git objects at the canonical HEAD (`scripts/lib/planner_source.py`). The shapes
+are in `schemas/console-api/v1/planner-context.schema.json`. The code is
+`server/planner/extract.js`, `server/planner/context.js`, `server/planner/context-route.js` and
+`web/views/planner-context-panel.js`.
 
 ## Security
 

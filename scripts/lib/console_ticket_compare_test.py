@@ -150,7 +150,10 @@ class History(unittest.TestCase):
         def run(argv, **kwargs):
             self.calls.append(argv[3])
             return subprocess.run(argv, **kwargs)
-        return cmp.Comparer(cmp.GitTrees(str(self.repo), limits=cmp.Limits(**limits), run=run))
+        def popen(argv, **kwargs):
+            self.calls.append(argv[3])
+            return subprocess.Popen(argv, **kwargs)
+        return cmp.Comparer(cmp.GitTrees(str(self.repo), limits=cmp.Limits(**limits), run=run, popen=popen))
 
     def compare(self, current, released=None, comparer=None, change="board-filters"):
         return (comparer or self.comparer()).compare(change, self.released if released is None else released, current)
@@ -195,7 +198,8 @@ class History(unittest.TestCase):
                 (self.released, self.released, "../x", "plan_commit_unknown"),
                 ("f" * 40, self.released, "board-filters", "missing_object"),
                 (git(self.repo, "rev-parse", "HEAD^{tree}"), self.released, "board-filters", "missing_object"),
-                (self.released, self.released.replace(self.released[0], "0"), "board-filters", "missing_object")):
+                (self.released, ("0" if self.released[0] != "0" else "1") + self.released[1:],
+                 "board-filters", "missing_object")):
             with self.subTest(reason=reason, released=released):
                 doc = comparer.compare(change, released, current)
                 self.assertEqual((doc["status"], doc["reason"]), ("unavailable", reason))
@@ -231,6 +235,39 @@ class History(unittest.TestCase):
             with self.subTest(limits=limits):
                 doc = self.compare(current, comparer=self.comparer(**limits))
                 self.assertEqual((doc["status"], doc["reason"]), ("unavailable", "limit"))
+
+    def test_listing_stops_after_the_first_over_limit_record(self):
+        consumed = []
+
+        def records():
+            for index in range(1000):
+                consumed.append(index)
+                yield f"100644 blob {'a' * 40} 1\tfile-{index}".encode()
+
+        with self.assertRaises(cmp.Unavailable) as caught:
+            cmp.parse_entries(records(), 5)
+        self.assertEqual(caught.exception.code, "limit")
+        self.assertEqual(len(consumed), 6)
+
+    def test_large_real_tree_is_unavailable_without_finishing_its_listing(self):
+        large = self.change / "specs/large"
+        large.mkdir(parents=True)
+        for index in range(5000):
+            (large / f"file-{index:05}.md").write_text("criterion\n")
+        current = self.commit("large change tree")
+        processes = []
+
+        def popen(argv, **kwargs):
+            process = subprocess.Popen(argv, **kwargs)
+            processes.append(process)
+            return process
+
+        comparer = cmp.Comparer(cmp.GitTrees(str(self.repo), popen=popen))
+        doc = self.compare(current, comparer=comparer)
+        self.assertEqual((doc["status"], doc["reason"]), ("unavailable", "limit"))
+        self.assertEqual(len(processes), 2)
+        self.assertEqual(processes[0].returncode, 0)
+        self.assertLess(processes[1].returncode, 0, "the large ls-tree process is stopped at the cap plus one record")
 
     def test_lists_are_bounded(self):
         for index in range(cmp.PATH_LIMIT + 5):

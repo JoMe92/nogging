@@ -92,6 +92,18 @@ start Dolt from the session. Relaunch with `--profile trusted` (or
 `--full-access` when the autonomous prompt is intended), or ask the operator
 to run the `bd` step on the host.
 
+For a direct `bd update <id> --claim` or other Bead write, make one blocking
+call with a generous timeout. If it times out or is interrupted, inspect
+`bd show <id>` once, including status and notes, before deciding whether to
+write again. Never retry a claim automatically or treat silence as success.
+For a claim, use that same read to check status and assignee. If ownership is
+unclear, stop and reconcile with the operator before any new claim. For an
+append-only note, check its presence before writing again to avoid a duplicate.
+In multi-machine mode, keep the required `bd dolt pull` before reading Beads
+and `bd dolt push` after a Bead write. Schedule the push outside a burst of
+claims where practical; a visible sync lock only proves managed sync activity,
+not that a push is running.
+
 Codex planning launches require an explicit authority choice. Supply
 `--profile restricted`, `--profile trusted`, or `--full-access`; a launch with
 neither `--profile` nor `--full-access` is refused before creating a session

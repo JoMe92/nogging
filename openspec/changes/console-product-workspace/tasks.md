@@ -36,23 +36,23 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Implement owner-scoped draft list, new, rename, search and archive with authenticated reads and named grants. Add owner pairing and revocation without changing existing login privileges. Bind private state to the canonical project and enforce limits.
   Tests: small (ownership, state version, malformed IDs and redaction). Medium (pair, revoke, replay expired code, cross-repository access and restart). Check: console/test/planner-owner.test.js, scripts/console-planner-owner.test.sh.
 
-- [ ] TASK-NCW-008 [complex] [security] [~950 loc] Have a streamed read-only planning conversation with Pi.
+- [x] TASK-NCW-008 [complex] [security] [~950 loc] Have a streamed read-only planning conversation with Pi.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Host a dedicated restricted Pi RPC adapter behind nogg. Register only scoped readers and model completion, no implicit extensions. Show available model, effort, quota and running tool name. Build streaming, cancel and retry with sanitised text and no model control over actions.
   Tests: small (frame decoder, capability refusal and unsafe tool requests). Medium (fake Pi child, split frames, cancel, timeout, browser disconnect and child cleanup). Check: console/test/planner-chat.test.js, scripts/console-planner-pi.test.sh.
 
-- [ ] TASK-NCW-009 [complex] [security] [~690 loc] Resume the exact conversation after interruption and manage its lifetime.
+- [x] TASK-NCW-009 [complex] [security] [~690 loc] Resume the exact conversation after interruption and manage its lifetime.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Persist turn IDs, model identity, cursor and pending acknowledgements. Restore after an offline gap, replay a bounded snapshot and fork from a selected turn. Support export, retention, archive, deletion and orphan cleanup without deleting formal evidence.
   Tests: small (duplicate IDs, cursor gap, stale edit and tombstone). Medium (exact resume, lost acknowledgement, fork and deletion of private attachments). Check: console/test/planner-recovery.test.js, scripts/console-planner-recovery.test.sh.
 
-- [ ] TASK-NCW-010 [complex] [security] [~810 loc] Attach selected project evidence and files to an idea.
+- [x] TASK-NCW-010 [complex] [security] [~810 loc] Attach selected project evidence and files to an idea.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Provide a project chooser for tracked source excerpts, changes, Beads and discoveries with revision labels. Ingest bounded text, Markdown, inert PDF text and validated raster images with previews, removal and visible model limitations. Isolate extraction and reject active or unsupported content.
   Tests: small (type and size validation, symlinks, prompt injection and unsupported media). Medium (upload, strip metadata, choose source range, remove and expire attachments). Check: console/test/planner-context.test.js, scripts/console-planner-context.test.sh.
 
-- [ ] TASK-NCW-011 [standard] [~630 loc] Guide a feature discussion while preserving free chat.
+- [x] TASK-NCW-011 [standard] [~630 loc] Guide a feature discussion while preserving free chat.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Offer optional interview prompts, suggested answers with tradeoffs, custom text, skip and revise. Remember open questions, decisions and reasons in the project language. Ship a shared planning-interview skill and integrate it with existing exploration guidance.
   Tests: small (language, skip, revise, contradictory answers and advice-only skills). Medium (resume an interview and switch between Explore and Design). Check: console/test/planner-interview.test.js, scripts/planner-skills.test.sh.
 
-- [ ] TASK-NCW-012 [complex] [security] [~770 loc] Use Claude Code as a separately selected planning client.
+- [x] TASK-NCW-012 [complex] [security] [~770 loc] Use Claude Code as a separately selected planning client.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Adapt the supported native structured stream to the chat contract with explicit capability checks and pinned identity. Confirm model, context transfer and possible charges on an explicit fork. Disable unavailable or overprivileged modes with reasons.
   Tests: small (runtime detection, event normalisation and authority refusal). Medium (stub Claude process, fork, cancellation and exact resume). Check: scripts/planner-claude.test.sh, console/test/planner-runtime.test.js.
 
@@ -62,7 +62,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
 
 ## 3. Planner Evidence
 
-- [ ] TASK-NCW-014 [complex] [security] [~760 loc] Find project evidence with verifiable source references.
+- [x] TASK-NCW-014 [complex] [security] [~760 loc] Find project evidence with verifiable source references.
   Follow design §4–5 and the planner-evidence requirement with the same title. Build project-only lookup over bounded repository snapshots and explicitly allowed Bead and OpenSpec fields. Link claims to paths, commit and exact excerpt. Let the owner inspect, pin, remove and refresh stale evidence. Keep non-selected private history out.
   Tests: small (source deduplication, exclusions and changed commits). Medium (local lookup with outbound network disabled and a missing source). Check: scripts/planner-project-search.test.sh, console/test/planner-sources.test.js.
 

@@ -138,6 +138,7 @@ Dolt is ahead of its configured remote. See
 `docs/nogging/failure-recovery.md` for the recovery path if two machines
 write before either has pulled.
 
+
 ### Tool notes
 
 - **Claude Code.** `openspec/` writes are also blocked by a `PreToolUse` hook

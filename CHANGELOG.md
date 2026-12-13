@@ -9,6 +9,26 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-13
+
+### Added
+
+- The Console Planner now records durable chat turns with resumable cursors and deduplicated retries, recovers and forks conversations, and supports export, permanent deletion and retention. It can guide a planning interview, attach validated files and project records, and use either Pi or Claude Code with an explicit client selection and consent before forking between them. Owners can also search committed project text offline, pin and inspect source evidence with exact path, commit, blob and excerpt references, and review or propose refreshes without silently changing existing citations; lookup excludes Bead history.
+- Per-agent `session_limits` cap concurrent launches for one project on one host. Launches reserve slots under a lock, return reservations after failed starts, and show counts in `doctor` and `session list`; unknown liveness counts as live and lowering a limit stops nothing.
+- `nogg test report` can show read-only costly-test review candidates and an advisory ratio, and comparable full-run timings now include their provenance.
+
+### Security
+
+- The installed pre-commit hook verifies planning and sync writer authority before allowing changes to `openspec/`. It binds planning locks to the committing checkout and supervised owner, checks sync evidence against staged bytes, logs and closed-Bead ticks, and refuses without changing the index when evidence does not match.
+- Bead notes are filtered before entering execution logs, with bounded matching and checks against forged event keys. Planner readers refuse credential files and directories; planner turns and attached material are bounded, owner updates are locked, revoked devices end turns, and attachment handling validates bytes and strips image metadata.
+- Console owner records are locked and pruned safely, interview and revision growth is capped, planner ledger writes and forks are bounded and locked, and docs-site caches are private and rechecked after creation to close creation races.
+
+### Changed
+
+- Release comparison binds its summary to the commits displayed and bounds tree reads.
+- `session list` and `session log` have compact, filtered read forms; managed Bead writes report contention instead of hiding delayed recovery.
+- The Planner adds a guided interview alongside free chat, and its documentation describes the configured clients and commands.
+
 ## [3.11.0] - 2026-12-12
 
 ### Added
@@ -59,6 +79,7 @@ and GitHub Releases for that history.
   tracked bounds; `doctor`, the `nogg test` stages, the nightly run and `run-quiet` use it.
   (SPEC-jjmn)
 - The Console answers one current worker question from the Inbox: a blocked Lead's report offers its listed options or a free answer, a confirmation names the worker, launch, task, question and quoted answer, and nogg checks them again just before the existing verified send, so a replacement worker or a changed question receives nothing. The receipt shows queued, received, unknown and resolved separately and an unknown answer is never resent. Planners, dialogs and agents without a verified transport stay read-only. New: `nogg api question <session>`, `nogg ticket answer` and the `ticket.answer` action.
+- A branch may name exactly one mapped task: `<type>/task-<area>-<number>[-<description>]`, for example `feat/task-gar-003-request-layer`. `scripts/check-branch-name` resolves the ID against live and archived `tasks.md` rows from repository files only (no Beads server), so allocation, `pre-push` and CI agree; absent, duplicated, prefix-only or ambiguous IDs are refused with a correction, and `worktree implement` also requires the supplied Bead to map to that live task.
 - The Console has an Inbox (`#/inbox`) that groups what waits for the owner by decision, review, operational problem and watch, with age, risk, impact, a recommendation, the work affected and one safe next step. A deferred report only hides in this browser, a report that leaves the list stays in a history as resolved, superseded or later activity, a stale or unreadable source resolves nothing, and `#/inbox/<kind>/<ref>` opens one report on a phone. `nogg api attention` items carry the matching fields.
 - Operators can see and install both orchestrator runtimes: `orchestrator status` (and its new
   versioned `--json`, `schemas/orchestrator-status/v1`), `session list`, `doctor` and `recover` show
@@ -218,10 +239,7 @@ and GitHub Releases for that history.
   AGENTS.md, the agent blocks, the operating model and the Pi guidance say so. (SPEC-67nk)
 - Planned, not yet built: the Console Dashboard page replaces `nogg dashboard`; nothing in this
   release runs it.
-- Planned, not yet built: `docs-site-cache-hardening` moves the docs site build's gem and toolchain
-  caches out of fixed `/tmp` paths into the user's cache directory, refuses an unsafe cache
-  directory before any container starts and pins the Ruby image by digest; nothing in this release
-  runs it.
+- `scripts/docs-site-build` keeps its gem and toolchain caches in `${XDG_CACHE_HOME:-$HOME/.cache}/nogging/docs-site/` (mode `0700`) instead of fixed `/tmp` paths, refuses a cache directory that is a symbolic link, not yours or group- or other-writable before any container starts, and runs a Ruby image pinned by digest, refusing when `pages.github.com` reports a different Ruby version.
 - A Codex lead, planning or specialist launch under a host-access profile (`sandbox =
   "danger-full-access"`) is now refused before any side effect, and `session capabilities` answers
   `no` for it, enforced by `launch`: only `--role orchestrator` receives Codex host access, through
@@ -284,6 +302,12 @@ and GitHub Releases for that history.
   (SPEC-xvob)
 - The package ships the startup progress module, so `doctor` runs in an installed repository.
   (SPEC-wd1s)
+- `sync` no longer copies a Bead note into the tracked `execution-log.md` as written (GitHub #382).
+  The note first passes a privacy filter that replaces secret values, secret-named assignments, token
+  shapes, private mail and network addresses and home paths, and escapes raw HTML so a note cannot
+  forge another Bead's event key; it keeps commit SHAs, task and Bead IDs and placeholders. A note
+  the filter cannot clear is withheld whole and stays in Beads. Existing logs are not rewritten; see
+  `docs/security-model.md` "Bead notes in tracked evidence".
 - A supervised Pi session launched with the `openspec/` fence can be kicked off again.
   `session kickoff` used to wait 120 s and refuse, because Pi's readiness marker named a process
   in the fence's own PID namespace, which was judged stale. Nogging now finds that process under

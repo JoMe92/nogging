@@ -42,6 +42,12 @@ What this session may do:
   Commit subject carrying the `[<bead-id>]` token and the tests for the code
   it changes.
 - Push this feature branch.
+- Run a direct `bd` claim or write once as a blocking call with a generous
+  timeout. If interrupted or timed out, inspect `bd show <id>` once, including
+  status and notes, before deciding whether another write is needed. Never
+  retry a claim automatically or infer success from silence. In multi-machine
+  mode keep `bd dolt pull` before reading Beads and `bd dolt push` after a
+  Bead write; schedule the push outside a burst of claims where practical.
 - Once everything in your scope is implemented and green, push the implementation
   branch and create a pull request targeting `develop`. Then run
   `./scripts/nogg session signal done "PR #<n> open"` and follow what it prints:

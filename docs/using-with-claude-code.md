@@ -32,7 +32,7 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 
 ## What the installer places under `.claude/`
 
-`npx github:JoMe92/nogging#v3.11.0 init` (or `update`) installs:
+`npx github:JoMe92/nogging#v3.12.0 init` (or `update`) installs:
 
 | Path | Behaviour |
 | --- | --- |
@@ -149,6 +149,14 @@ delegation model across roles.
 `autonomous` prompt is what authorises a session to carry one named change end
 to end; the default prompt makes no such claim, and claiming a Bead stays a
 deliberate action.
+
+A direct claim or Bead write that waits is one blocking call with a generous
+timeout. After an interruption or timeout, inspect `bd show <id>` once,
+including status, assignee and notes, before deciding whether another write
+is needed. Never retry a claim automatically or treat silence as success. In
+multi-machine mode retain the required `bd dolt pull` before Bead reads and
+`bd dolt push` after writes; schedule pushes outside a burst of claims where
+practical.
 
 A short **command floor** is merged into the deny list of every profile before
 launch: `rm -rf`, `rm -fr`, `sudo`, `dd`, `mkfs`, `mkfs.*`, `shutdown`,
