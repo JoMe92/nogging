@@ -389,3 +389,24 @@ test('the owner scrolling by hand ends the wait to restore, so the page never fi
     browser.restore();
   }
 });
+
+test('Phone bar and drawer destinations share names and routes', () => {
+  const built = shellOf();
+  for (const node of built.bottomItems.filter((n) => n.tag === 'a')) {
+    const twin = built.sectionLinks.find((link) => attr(link, 'href') === attr(node, 'href'));
+    assert.ok(twin, `${attr(node, 'href')} is also in the drawer`);
+    assert.equal(textOf(node), textOf(twin), 'the bar and the drawer use the same name');
+  }
+});
+
+test('Selecting from either control opens the same destination', () => {
+  const built = shellOf();
+  for (const node of built.bottomItems.filter((n) => n.tag === 'a')) {
+    const href = attr(node, 'href');
+    const twin = built.sectionLinks.find((link) => attr(link, 'href') === href);
+    assert.deepEqual(parseRoute(href), parseRoute(attr(twin, 'href')));
+    built.setCurrent(parseRoute(href), href);
+    assert.equal(attr(node, 'aria-current'), 'page', `${href} is current in the bar`);
+    assert.equal(attr(twin, 'aria-current'), 'page', `${href} is current in the drawer`);
+  }
+});
