@@ -8684,10 +8684,50 @@ def console_ticket_results(now_fn):
     gh = console_gh_pr_view
     host = results.pr_host(os.environ.get("GH_HOST"))
     cache = console_pr_cache(results, now_fn, host)
+    def criteria(change, revision):
+        if not isinstance(change, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,119}", change) \
+                or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+            return None
+        criterion_deadline = time.monotonic() + 5
+        def criterion_git(*args):
+            left = criterion_deadline - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), *args],
+                                      env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+                                      encoding="utf-8", errors="replace", capture_output=True,
+                                      timeout=left, stdin=subprocess.DEVNULL)
+                return done.stdout if done.returncode == 0 else None
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+        prefix = f"openspec/changes/{change}/specs/"
+        names = criterion_git("ls-tree", "-r", "--name-only", revision, "--", prefix)
+        if names is None or len(names.encode("utf-8", "replace")) > 128 * 1024:
+            return None
+        paths = [name for name in names.splitlines() if name.endswith("/spec.md")]
+        if len(paths) > results.CRITERION_FILES:
+            return None
+        files, total = [], 0
+        for path in paths:
+            if not results.CRITERION_PATH.fullmatch(path):
+                continue
+            size_text = criterion_git("cat-file", "-s", f"{revision}:{path}")
+            if size_text is None or not size_text.strip().isdigit():
+                return None
+            size = int(size_text.strip())
+            total += size
+            if size > results.CRITERION_FILE_BYTES or total > results.CRITERION_TOTAL_BYTES:
+                return None
+            text = criterion_git("show", f"{revision}:{path}")
+            if text is None:
+                return None
+            files.append({"path": path, "text": text})
+        return results.criterion_snapshot(files)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
             evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host,
-            checks=console_ticket_checks()))
+            checks=console_ticket_checks(), criteria=criteria, now=now_fn))
     return build
 CONSOLE_CHECKS_BUDGET = 6   # seconds for every Bead's worktree state of one ticket read
 def console_ticket_checks():
@@ -8722,7 +8762,7 @@ def console_ticket_checks():
                                 decision=decision, tokens=(None, "not read for the ticket page"), deadline=deadline)
     return checks
 def console_evidence_add(args):
-    """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]...` (console-tickets
+    """`nogg evidence add --bead <b> [--summary-file <f>] [--screenshot <f>]... [--criterion-ref <id> --tested-revision <sha> --criterion-result <passed|failed>]` (console-tickets
     Decision 9): the operator, or the Lead whose own record ancestry proves holds that Bead. The
     gate runs before any file is read; one JSON envelope like `nogg api`."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -8750,7 +8790,11 @@ def console_evidence_add(args):
                 return None   # Beads did not answer: store anyway, the note will say it failed
         data = evidence.add_evidence(caller_class=klass, record=session if klass == "session" else None,
                                      bead=args.bead, summary=args.summary_file, screenshots=args.screenshot,
-                                     root=console_evidence_root(), now=now_fn, note=note, known=known)
+                                     root=console_evidence_root(), now=now_fn, note=note, known=known,
+                                     criteria=([{"id": args.criterion_ref, "tested_revision": args.tested_revision,
+                                                 "result": args.criterion_result,
+                                                 "source": "summary" if args.summary_file else "screenshot"}]
+                                               if any((args.criterion_ref, args.tested_revision, args.criterion_result)) else []))
     except evidence.Refused as refused:
         return answer(error=refused.document())
     except Exception as exc:
@@ -20545,6 +20589,10 @@ def main():
     eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
     eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
     eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
+    eadd.add_argument("--criterion-ref", default=None, help="exact approved criterion id from the Reviews checklist")
+    eadd.add_argument("--tested-revision", default=None, help="full commit SHA the linked evidence tested")
+    eadd.add_argument("--criterion-result", choices=("passed", "failed"), default=None,
+                      help="result for this criterion reference")
     planner_parser = sub.add_parser("planner", help="the Console's read-only planning chat with Pi or Claude Code (Console grant only)")
     planner_sub = planner_parser.add_subparsers(dest="verb", required=True)
     planner_sub.add_parser("capabilities", help="whether the planning chat works here, its models, efforts and tools (read only)")

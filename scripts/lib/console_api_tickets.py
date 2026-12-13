@@ -1233,7 +1233,9 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
             decision = {"ticket": identifier, "change": link_of(bead), "verdict": latest.get("verdict"),
                         "at": line(latest.get("at"), src, 50)}
             members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
-                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision}
+                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision,
+                        "change": data["plan"].get("change"),
+                        "approved_revision": (data["plan"].get("release") or {}).get("plan_commit")}
                        for entry in data["progress"]["beads"]]
             data["results"] = src.results(members, lambda text: head_text(text, src)[0])
     return data

@@ -1163,6 +1163,28 @@ note: pressing "Reject" again with the same note reuses its idempotency key, and
 adds what is missing. A release is refused (`not_in_review`) while the result stands rejected and
 no new work exists: the result goes back to a planner or the Leads first.
 
+The **Reviews** page also shows the scenarios from the ticket's released OpenSpec revision. Each
+scenario has a local reference of `spec path#requirement-slug--scenario-slug`. Evidence counts only
+when a Lead or operator explicitly records that reference, the full commit SHA tested, a passing
+or failing result, and whether the source is a summary or screenshot. For example:
+
+```bash
+nogg evidence add --bead SPEC-x --summary-file review.md \
+  --criterion-ref 'openspec/changes/search/specs/search/spec.md#empty-search--no-matches' \
+  --tested-revision 0123456789abcdef0123456789abcdef01234567 --criterion-result passed
+```
+
+The checklist distinguishes current passing, failed, absent, conflicting and superseded evidence.
+It keeps old evidence unlinked; matching titles, closed Beads, passing CI or a newer plan do not
+fill a gap. The ticket's manual verdict remains visible separately and does not change criterion
+proof. If proof is missing, refresh the ticket and follow the checklist's exact reference; ask the
+Lead to submit a summary or screenshot against the released revision. If the criterion meaning
+changed, return to planning and release a revised scope before collecting evidence for it.
+
+Worked checklist: for three released scenarios, two references with passing evidence on the
+released SHA show *current*, while the third shows *absent* even if the PR's CI is green. A failed
+or contradictory record stays visible for owner review.
+
 Neither verb runs a Git command of its own, commits anything, or reads or writes anything under
 `docs/acceptance/`: a ticket's verdict is
 never a change's product acceptance, which stays the signed report you complete in your own
@@ -1394,6 +1416,9 @@ per Bead of the change:
   ticket text and shown as text with its line breaks.
 - **Screenshots**: the images the Lead stored with `nogg evidence add --screenshot`, shown as
   images.
+- **Approved acceptance criteria** (on Reviews): each scenario parsed from the released revision,
+  its explicit source, tested commit, result, age and gap reason. Legacy evidence stays on its Bead
+  without an inferred link.
 - **Checks**: what `nogg bead checks <bead>` says, with the same reasons (see
   [Work context](work-context.md#checks)). Each `nogg test` stage reads *proven* (a recorded run
   passed on the Bead's current worktree state, or on one that differs only in docs or Markdown),
@@ -1413,6 +1438,11 @@ by their file name, so an SVG or a renamed text file is refused. A call with any
 stores nothing. The items are kept under `.nogging/state/evidence/<bead>/` of the canonical
 checkout, named by their SHA-256, with a `manifest.json`; directories are `0700` and files `0600`.
 A new summary replaces the old one.
+
+To link that evidence to one checklist item, add `--criterion-ref <id> --tested-revision <full-sha>
+--criterion-result passed|failed`. One reference is recorded per command. The source must be a
+summary or screenshot in that same command. References and outcomes are bounded and retained with
+their timestamp; existing manifests without references still load as unlinked history.
 
 A screenshot reaches only a logged-in browser: `GET /api/v1/evidence/<bead>/<sha256>` sits behind
 the session check (no session cookie: 401, no image bytes), checks the Bead id and the hash against

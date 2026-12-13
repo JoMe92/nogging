@@ -35,6 +35,10 @@ SHOT_COUNT = 10
 NAME_LIMIT = 120
 MANIFEST = "manifest.json"
 MANIFEST_LIMIT = 64 * 1024
+CRITERION_LIMIT = 40
+CRITERION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,199}$")
+REVISION = re.compile(r"^[0-9a-f]{40,64}$")
+CRITERION_RESULTS = frozenset({"passed", "failed"})
 # The only types a screenshot can have, and the extension the store gives each.
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 SUMMARY_TYPE = "text/plain"
@@ -272,7 +276,24 @@ def _unlink(dir_fd: int, name: str) -> None:
 
 
 def empty_manifest() -> dict[str, Any]:
-    return {"version": 1, "summary": None, "screenshots": []}
+    return {"version": 1, "summary": None, "screenshots": [], "criteria": []}
+
+
+def _clean_criterion(item: Any) -> dict[str, Any] | None:
+    """Keep only a bounded explicit reference to a criterion and the revision it was tested on."""
+    if not isinstance(item, dict):
+        return None
+    identity, revision, result = item.get("id"), item.get("tested_revision"), item.get("result")
+    at = item.get("at")
+    source = item.get("source")
+    if not isinstance(identity, str) or not CRITERION_ID.fullmatch(identity) or identity.startswith("/") \
+            or "://" in identity or ".." in identity.split("/") \
+            or not isinstance(revision, str) or not REVISION.fullmatch(revision) \
+            or not isinstance(result, str) or result not in CRITERION_RESULTS \
+            or not isinstance(source, str) or source not in ("summary", "screenshot"):
+        return None
+    return {"id": identity, "tested_revision": revision, "result": result, "source": source,
+            "at": at if isinstance(at, str) and TIME.fullmatch(at) else None}
 
 
 def _entry_ok(entry: Any, kind: str) -> bool:
@@ -306,8 +327,10 @@ def read_manifest(dir_fd: int | None) -> dict[str, Any]:
     summary = doc.get("summary")
     summary = _clean_entry(summary, "summary") if _entry_ok(summary, "summary") else None
     shots = doc.get("screenshots") if isinstance(doc.get("screenshots"), list) else []
+    criteria = doc.get("criteria") if isinstance(doc.get("criteria"), list) else []
     return {"version": 1, "summary": summary,
-            "screenshots": [_clean_entry(s, "screenshot") for s in shots if _entry_ok(s, "screenshot")][:SHOT_COUNT]}
+            "screenshots": [_clean_entry(s, "screenshot") for s in shots if _entry_ok(s, "screenshot")][:SHOT_COUNT],
+            "criteria": [entry for entry in (_clean_criterion(c) for c in criteria) if entry][:CRITERION_LIMIT]}
 
 
 def _fresh(items: list[Item], known: set[str]) -> list[Item]:
@@ -336,7 +359,8 @@ def stored_screenshots(root: Path, bead: str, uid: int | None = None) -> set[str
         os.close(fd)
 
 
-def store(root: Path, bead: str, items: list[Item], now: datetime, uid: int | None = None) -> dict[str, Any]:
+def store(root: Path, bead: str, items: list[Item], now: datetime, uid: int | None = None,
+          criteria: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """Store judged items for `bead` and return what changed. The count limit is judged first
     without creating anything, and again under an exclusive lock on the Bead's directory (a
     screenshot already stored is not counted twice); then the files are written, then the
@@ -368,6 +392,11 @@ def store(root: Path, bead: str, items: list[Item], now: datetime, uid: int | No
             for item in fresh:
                 manifest["screenshots"].append({"kind": "screenshot", "sha256": item.sha256, "size": len(item.data),
                                                 "type": item.type, "at": when, "name": item.name})
+            for item in criteria or []:
+                candidate = {**item, "at": when}
+                clean = _clean_criterion(candidate)
+                if clean and clean not in manifest["criteria"] and len(manifest["criteria"]) < CRITERION_LIMIT:
+                    manifest["criteria"].append(clean)
             _write_atomic(folder, MANIFEST, json.dumps(manifest, indent=2).encode("utf-8"))
             if summary and old_summary and old_summary["sha256"] != summary.sha256:
                 _unlink(folder, f"{old_summary['sha256']}.txt")
@@ -375,7 +404,7 @@ def store(root: Path, bead: str, items: list[Item], now: datetime, uid: int | No
             os.close(lock_fd)
     finally:
         os.close(folder)
-    return {"bead_id": bead, "summary": bool(summary),
+    return {"bead_id": bead, "summary": bool(summary), "criteria_added": len(criteria or []),
             "screenshots_added": [item.sha256 for item in fresh],
             "screenshots_total": len(manifest["screenshots"])}
 
@@ -397,7 +426,8 @@ def note_text(result: dict[str, Any], via: str, now: datetime) -> str:
 def add_evidence(*, caller_class: str, record: dict[str, Any] | None, bead: str, summary: str | None,
                  screenshots: list[str], root: Path, now: Callable[[], datetime],
                  note: Callable[[str], None], read: Callable[[str, int], bytes] = read_limited,
-                 known: Callable[[str], bool | None] = lambda bead: None) -> dict[str, Any]:
+                 known: Callable[[str], bool | None] = lambda bead: None,
+                 criteria: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """The whole verb: gate, judge, store, note. The gate runs before any file is read.
     `known(bead)` says whether Beads knows the id: False refuses (a mistyped id stores nothing),
     None (Beads did not answer) goes on, so an outage never loses evidence."""
@@ -406,7 +436,13 @@ def add_evidence(*, caller_class: str, record: dict[str, Any] | None, bead: str,
         raise Refused("unknown_bead", f"Beads has no issue {bead}")
     items = collect(summary, list(screenshots or []), read)
     moment = now()
-    result = store(root, bead, items, moment)
+    checked_criteria = list(criteria or [])
+    if len(checked_criteria) > CRITERION_LIMIT or any(_clean_criterion({**item, "at": "2026-01-01T00:00:00Z"}) is None
+                                                      for item in checked_criteria):
+        raise Refused("bad_evidence", f"criterion references must be at most {CRITERION_LIMIT} valid id, revision and result records")
+    if checked_criteria and not items:
+        raise Refused("bad_evidence", "a criterion reference needs a summary or screenshot as its evidence source")
+    result = store(root, bead, items, moment, criteria=checked_criteria)
     try:
         note(note_text(result, via, moment))
         noted = "written"

@@ -58,6 +58,26 @@ test('partial and hostile review evidence remains explicit and cannot supply an 
   assert.equal(reviewEvidence({}).gaps[0], 'No scoped implementation evidence is available.');
 });
 
+test('criterion references stay revision-specific, bounded, and separate from the owner verdict', () => {
+  const model = reviewEvidence(ticket({ review: { rounds: [{ round: 2, verdict: 'accepted', plan_commit: 'a'.repeat(40) }] },
+    results: { approved_revision: 'a'.repeat(40),
+    criteria: [
+      { id: 'specs/search/spec.md#empty--no-results', requirement: 'Empty search', title: 'No results', status: 'current',
+        reason: 'Passing evidence names this approved revision.', evidence: [{ bead_id: 'SPEC-b1', tested_revision: 'a'.repeat(40),
+          result: 'passed', source: 'summary', age_seconds: 3600 }] },
+      { id: 'specs/search/spec.md#empty--typed', requirement: 'Empty search', title: 'Typed query', status: 'absent',
+        reason: 'No evidence explicitly references this criterion.', evidence: [] },
+    ], beads: [] } }));
+  assert.equal(model.criteriaAvailable, true);
+  assert.equal(model.approvedRevision, 'a'.repeat(40));
+  assert.deepEqual(model.criteria.map((item) => item.status), ['current', 'absent']);
+  assert.equal(model.criteria[0].evidence[0].source, 'summary');
+  assert.equal(model.criteria[0].evidence[0].ageSeconds, 3600);
+  assert.ok(model.gaps.some((gap) => gap.includes('1 approved criterion')));
+  assert.equal(model.rounds[0].verdict, 'accepted', 'the verdict remains its own fact with one criterion still absent');
+  assert.equal(reviewEvidence({ results: { beads: [] } }).criteriaAvailable, false);
+});
+
 test('the Reviews reader loads only current review tickets and caps detail requests', async () => {
   const requests = [];
   const read = async (path) => {
