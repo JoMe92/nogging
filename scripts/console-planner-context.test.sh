@@ -220,10 +220,10 @@ for refused in "docs/passwd not_text" ".env private_path" "../etc/passwd bad_pat
   got="$(call "$port" "$laptop" POST "$base/context/reference" "{\"kind\":\"source\",\"path\":\"${refused%% *}\"}")"
   [[ "$(field "$got" 'd.error.code')" == "${refused##* }" ]] || { echo "FAIL - ${refused%% *}: $got" >&2; exit 1; }
 done
-got="$(call "$port" "$laptop" POST "$base/context/reference" '{"kind":"source","path":"docs/guide.md","start":2,"count":2}')"
+got="$(call "$port" "$laptop" POST "$base/context/reference" '{"kind":"source","path":"docs/guide.md","start":2,"count":2,"claim":"The excerpt supports the documented setup steps."}')"
 expect "$got" 201 "attach a source range"
 [[ "$(field "$got" 'd.attachment.reference.id')" == docs/guide.md:2-3 ]]
-[[ "$(field "$got" 'd.attachment.reference.revision')" == "$(git -C "$repo" rev-parse HEAD | cut -c1-12)" ]]
+[[ "$(field "$got" 'd.attachment.reference.revision')" == "$(git -C "$repo" rev-parse HEAD)" ]]
 expect "$(call "$port" "$laptop" POST "$base/context/reference" '{"kind":"bead","id":"SPEC-ab12"}')" 201 "attach a Bead"
 echo "ok   - planner context: the chooser reads tracked lines at HEAD and refuses links, private and outside paths"
 
