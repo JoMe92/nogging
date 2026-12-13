@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fetchPage, nodeTransport, pinnedLookup, REQUEST_HEADERS } from "./fetch.ts";
 import type { Answer, TransportRequest } from "./fetch.ts";
-import { MAX_BYTES } from "./policy.ts";
+import { MAX_BYTES, sanitizeText } from "./policy.ts";
 import { create } from "./index.ts";
 import {
-  blobDecision, blobText, checkPaths, checkRepoUrl, receivedRefusal, repoBlock, shownPath, treeRefusal, wanted,
+  blobDecision, blobText, checkPaths, checkRepoUrl, entryDecision, receivedRefusal, repoBlock, shownPath, treeRefusal, wanted,
   MAX_FILE_BYTES, MAX_FILES, MAX_OVERVIEW_CHARS, MAX_RECEIVED_BYTES, MAX_SHOWN_PATH, MAX_TOTAL_BYTES, MAX_TREE_ENTRIES,
 } from "./repo-policy.ts";
-import { cloneArgs, gitEnv, readArgs } from "./repo.ts";
+import { cloneArgs, gitEnv, pathInside, readArgs } from "./repo.ts";
 
 const PUBLIC = "93.184.216.34";
 
@@ -470,6 +470,37 @@ test("repository text and paths cannot forge or break the untrusted markers", ()
   }, "f00dfeedf00dfeed", (s) => s);
   assert.ok(many.length < MAX_OVERVIEW_CHARS + 2048, `${many.length}`);
   assert.match(many, /… \d+ more entries not listed\n… more entries not read\n<<<end-untrusted-repo-tree f00dfeedf00dfeed>>>$/);
+});
+
+test("repository text removes invisible Unicode without changing ordinary text", () => {
+  const invisible = "\u00ad\u2028\u2029\ufe0e\ufe0f\u{e0000}\u{e0001}\u{e007f}\u{e0100}\u{e01ef}";
+  assert.equal(sanitizeText(`before${invisible}after`), "beforeafter");
+  assert.equal(sanitizeText("Café ☕ ordinary ASCII\r\nnext line"), "Café ☕ ordinary ASCII\nnext line");
+  assert.equal(sanitizeText("ordinary punctuation: !? @#$% &*() [] {}"), "ordinary punctuation: !? @#$% &*() [] {}");
+  const repo = (checkRepoUrl("https://github.com/o/r") as any).repo;
+  const returned = repoBlock({
+    repo, revision: "a".repeat(40), entries: 1, listed: ["README.md"], skipped: [],
+    files: [{ path: "README.md", text: `before${invisible}after` }],
+  }, "f00dfeedf00dfeed", sanitizeText);
+  assert.ok(returned.includes("beforeafter"));
+  assert.ok(!returned.includes(invisible));
+});
+
+test("tree, symlink and path-prefix policies classify boundaries", () => {
+  assert.equal(treeRefusal(MAX_TREE_ENTRIES), undefined);
+  assert.match(treeRefusal(MAX_TREE_ENTRIES + 1) ?? "", /tree limit reached/);
+  assert.equal(wanted("docs/readme.md", ["docs"]), true);
+  assert.equal(wanted("docs-old/readme.md", ["docs"]), false);
+  assert.equal(wanted("docs/readme.md", ["docs/readme.md"]), true);
+  assert.deepEqual(entryDecision({ mode: "120000", type: "blob", path: "docs/link.md" }, ["docs"]), {
+    read: false, reason: "a symbolic link, not followed",
+  });
+  assert.deepEqual(entryDecision({ mode: "100644", type: "blob", path: "docs-extra/readme.md" }, ["docs"]), { read: false });
+  assert.deepEqual(entryDecision({ mode: "100644", type: "blob", path: "docs/readme.md" }, ["docs"]), { read: true });
+  assert.equal(pathInside("/work/repo/tmp", "/work/repo"), true);
+  assert.equal(pathInside("/work/repo", "/work/repo"), true);
+  assert.equal(pathInside("/work/repository", "/work/repo"), false);
+  assert.equal(pathInside("/work/repo-scratch", "/work/repo"), false);
 });
 
 test("git is told to clone bare, shallow and filtered over one transport, and to read with none", () => {
