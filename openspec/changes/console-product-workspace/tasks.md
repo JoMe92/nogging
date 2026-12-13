@@ -56,7 +56,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2–4 and the planner-dialogue requirement with the same title. Adapt the supported native structured stream to the chat contract with explicit capability checks and pinned identity. Confirm model, context transfer and possible charges on an explicit fork. Disable unavailable or overprivileged modes with reasons.
   Tests: small (runtime detection, event normalisation and authority refusal). Medium (stub Claude process, fork, cancellation and exact resume). Check: scripts/planner-claude.test.sh, console/test/planner-runtime.test.js.
 
-- [ ] TASK-NCW-013 [complex] [security] [~770 loc] Use Codex as a separately selected planning client.
+- [x] TASK-NCW-013 [complex] [security] [~770 loc] Use Codex as a separately selected planning client.
   Follow design §2–4 and the planner-dialogue requirement with the same title. Implement the same adapter contract for a supported Codex thread. Verify account and model availability without enabling a logged-out provider. Preserve thread identity, separate browser and CLI context and show unsupported tools.
   Tests: small (thread mapping, read restrictions, provider override and no fallback). Medium (stub Codex stream, exact resume, unsupported version and redacted errors). Check: scripts/planner-codex.test.sh, console/test/planner-runtime.test.js.
 
@@ -80,19 +80,19 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2, 5 and the planner-transfer requirement with the same title. Add Chat, Plan and Sources panes. Track goals, exclusions, users, options, decisions, risks, source IDs, acceptance scenarios and dependency proposals. Show a proposed section diff and accept or reject individual edits. Support manual edits, comments, comparison and restoration as a new revision.
   Tests: small (revision validity, comment anchors, rebase conflict and missing evidence). Medium (two tabs, phone pane switch, compare and restore). Check: console/test/planner-artifacts.test.js, scripts/planner-revisions.test.sh.
 
-- [ ] TASK-NCW-018 [complex] [~670 loc] Review architecture diagrams and interface alternatives.
+- [x] TASK-NCW-018 [complex] [~670 loc] Review architecture diagrams and interface alternatives.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Offer bounded graph and screen primitives with text equivalents. Render only validated local nodes and layout data with no raw HTML, scripts or external image loads. Record annotated selection, alternatives and rationale in the draft and preserve it on export.
   Tests: small (invalid graphs, safe text, cycles and missing labels). Medium (keyboard choice, narrow layout, reload and export). Check: console/test/planner-diagrams.test.js, console/test/planner-artifacts.test.js.
 
-- [ ] TASK-NCW-019 [standard] [~660 loc] Review a scoped brief before any formal planning.
+- [x] TASK-NCW-019 [standard] [~660 loc] Review a scoped brief before any formal planning.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Create a revision digest and preview of the exact shared text, public references, suggested task sizes, dependencies, collision warnings and unresolved scope. Select a coherent subset with prerequisites or revise an existing change. Ship a handoff skill that reuses OpenSpec rules and flags frozen work.
   Tests: small (cycle, dependency closure, secret removal, duplicate intent and freeze checks). Medium (redacted preview, existing ticket selection and private history exclusion). Check: console/test/planner-prepare.test.js, scripts/planner-skills.test.sh.
 
-- [ ] TASK-NCW-020 [complex] [security] [~920 loc] Hand one approved revision to the formal planner exactly once.
+- [x] TASK-NCW-020 [complex] [security] [~920 loc] Hand one approved revision to the formal planner exactly once.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Extend the ticket planning path with a grant bound to the preview digest, project and target. Persist the request before side effects, create or link one human ticket, launch the established dedicated planner and show the lock owner and retry path. Preserve the existing manual flow.
   Tests: small (digest mismatch, target mismatch, duplicate request and consent). Medium (temporary repository with stub planner, lock contention, lost response and retry). Check: scripts/planner-transfer.test.sh, console/test/planner-transfer.test.js.
 
-- [ ] TASK-NCW-021 [complex] [security] [~850 loc] Follow the formal plan through reviewable integration and recovery.
+- [x] TASK-NCW-021 [complex] [security] [~850 loc] Follow the formal plan through reviewable integration and recovery.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Show evidence for validation, commit, task mapping, dependency wiring and base inclusion. Compare the result against the approved brief. Expose a safe continuation for failed materialisation, divergence or a missing integration. Reuse existing planning commands and never sign or force merge.
   Tests: small (commit ancestry, task identity, mismatched mapping and redacted errors). Medium (crash after commit, repeat materialisation and verify fast-forward recovery). Check: scripts/planner-integration.test.sh, console/test/planner-transfer.test.js.
 

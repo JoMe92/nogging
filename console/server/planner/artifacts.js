@@ -3,9 +3,10 @@
 import { createHash } from 'node:crypto';
 import { DraftRefused } from './drafts.js';
 import { LOCK_STALE_MS, LOCK_WAIT_MS, OPAQUE_ID, PlannerUnavailable, newId, readDoc, withFileLock, writeDoc } from './store.js';
+import { DIAGRAM_LIMITS, validateDiagramSection } from './diagrams.js';
 
 export const PLAN_SECTIONS = Object.freeze([
-  'goals', 'exclusions', 'users', 'options', 'decisions', 'risks', 'source_ids', 'acceptance_scenarios', 'dependency_proposals',
+  'goals', 'exclusions', 'users', 'options', 'decisions', 'risks', 'source_ids', 'acceptance_scenarios', 'dependency_proposals', 'diagrams',
 ]);
 export const SECTION_MAX = 6000;
 export const PLAN_MAX = 24000;
@@ -26,11 +27,17 @@ function sectionsOf(value) {
   const sections = Object.fromEntries(PLAN_SECTIONS.map((key) => [key, '']));
   let total = 0;
   for (const [key, text] of Object.entries(value)) {
-    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > SECTION_MAX) {
-      throw new ArtifactRefused(400, 'bad_plan', `each plan section is text of at most ${SECTION_MAX} bytes`);
+    const sectionMax = key === 'diagrams' ? DIAGRAM_LIMITS.bytes : SECTION_MAX;
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > sectionMax) {
+      throw new ArtifactRefused(400, 'bad_plan', `the ${key} section is text of at most ${sectionMax} bytes`);
     }
     total += Buffer.byteLength(text, 'utf8');
     sections[key] = text.replace(CONTROL, ' ');
+  }
+  try {
+    sections.diagrams = validateDiagramSection(sections.diagrams);
+  } catch (error) {
+    throw new ArtifactRefused(400, 'bad_plan', error.message);
   }
   if (total > PLAN_MAX) throw new ArtifactRefused(400, 'bad_plan', `a plan is at most ${PLAN_MAX} bytes`);
   return sections;

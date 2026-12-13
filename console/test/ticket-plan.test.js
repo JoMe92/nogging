@@ -98,6 +98,17 @@ test('only a routine ticket with no change and no planner needs no change', () =
 test('the plan panel shows the linked change and its tasks', () => {
   const linked = ticket('plan-review', { plan: {
     change: 'board-filters', on_develop: true, release: null,
+    integration: { status: 'missing_base', base_ref: 'origin/develop', base_commit: 'd'.repeat(40),
+      plan_commit: 'c'.repeat(40), next: 'Continue the formal planner fast-forward integration.',
+      validation: { status: 'not_recorded', evidence: 'No durable validation receipt.' },
+      task_mapping: { status: 'missing_base', planned: ['TASK-BF-001'], worker_base: [], materialized: ['TASK-BF-001'],
+        not_materialized: [], missing: ['TASK-BF-001'], unexpected: [] },
+      dependency_wiring: { status: 'matches', expected: [], actual: [], missing: [],
+        unexpected: [['TASK-BF-001', 'TASK-BF-004']] } },
+    brief_comparison: { status: 'mismatch', preview_digest: 'e'.repeat(64),
+      approved_tasks: ['TASK-BF-001', 'TASK-BF-002'], plan_tasks: ['TASK-BF-001'], missing_tasks: ['TASK-BF-002'],
+      unexpected_tasks: [], approved_scope: 'Approved board scope.', formal_scope: 'Formal board scope.',
+      scope_review_required: true },
     planners: [{ ...planner, status: 'stopped', lifecycle_state: 'stopped', ended_at: '2026-12-11T10:00:00Z' }],
     tasks: [{ id: 'TASK-BF-001', done: false, text: 'Filter by priority', bead_id: 'SPEC-cd34', bead_status: 'open' }],
   } });
@@ -106,7 +117,12 @@ test('the plan panel shows the linked change and its tasks', () => {
   assert.equal(panel.planners[0].live, false);
   assert.deepEqual(panel.tasks.map((t) => t.id), ['TASK-BF-001']);
   const shown = texts(planSection(linked));
-  for (const part of ['board-filters', 'on develop', 'TASK-BF-001', 'Filter by priority', 'stopped']) assert.ok(shown.includes(part), part);
+  for (const part of ['board-filters', 'on develop', 'TASK-BF-001', 'Filter by priority', 'stopped',
+    'origin/develop does not contain plan commit', 'Validation: not recorded.', 'No durable validation receipt.',
+    'Task materialisation: 1 of 1', 'Continue the formal planner fast-forward integration', 'Additional edges: TASK-BF-001 → TASK-BF-004',
+    'Approved brief comparison', 'e'.repeat(64), 'Missing from plan: TASK-BF-002', 'Approved board scope.', 'Formal board scope.']) {
+    assert.ok(shown.includes(part), part);
+  }
   assert.equal(buttons(planSection(linked)).length, 0);
 });
 

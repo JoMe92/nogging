@@ -66,7 +66,27 @@
         }
       ],
       "planners": [],
-      "release": null
+      "release": null,
+      "integration": {
+        "status": "integrated",
+        "reason": null,
+        "base_ref": "origin/develop",
+        "base_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "plan_commit": "3f1c2b7a9d8e4f6a1b2c3d4e5f60718293a4b5c6",
+        "included": true,
+        "validation": {"status": "not_recorded", "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded."},
+        "task_mapping": {
+          "status": "matches",
+          "planned": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"],
+          "worker_base": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"],
+          "materialized": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"],
+          "not_materialized": [],
+          "missing": [],
+          "unexpected": []
+        },
+        "dependency_wiring": {"status": "matches", "expected": [], "actual": [], "missing": [], "unexpected": []},
+        "next": "Review the mapped tasks and dependency wiring before separately releasing implementation work."
+      }
     },
     "progress": {
       "beads": [

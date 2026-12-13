@@ -132,9 +132,57 @@ export function planPanel(ticket) {
     };
   });
   const change = typeof plan.change === 'string' && plan.change ? plainText(plan.change, 120) : '';
+  const rawIntegration = asObject(plan.integration);
+  const integrationStatus = ['integrated', 'missing_base', 'diverged', 'mapping_mismatch', 'planning', 'unavailable'].includes(rawIntegration.status)
+    ? rawIntegration.status : 'unavailable';
+  const integration = {
+    status: integrationStatus,
+    validation: (() => {
+      const v = asObject(rawIntegration.validation);
+      return { status: v.status === 'recorded' ? 'recorded' : 'not_recorded',
+        evidence: typeof v.evidence === 'string' ? plainText(v.evidence, 240) : 'Validation evidence is not recorded.' };
+    })(),
+    baseRef: typeof rawIntegration.base_ref === 'string' ? plainText(rawIntegration.base_ref, 40) : 'origin/develop',
+    baseCommit: typeof rawIntegration.base_commit === 'string' && /^[0-9a-f]{40,64}$/.test(rawIntegration.base_commit)
+      ? rawIntegration.base_commit.slice(0, 12) : '',
+    planCommit: typeof rawIntegration.plan_commit === 'string' && /^[0-9a-f]{40,64}$/.test(rawIntegration.plan_commit)
+      ? rawIntegration.plan_commit.slice(0, 12) : '',
+    next: typeof rawIntegration.next === 'string' ? plainText(rawIntegration.next, 400) : '',
+    taskMapping: (() => {
+      const m = asObject(rawIntegration.task_mapping);
+      const ids = (key) => asArray(m[key]).filter((id) => typeof id === 'string' && /^TASK-[A-Z0-9]+-\d+$/.test(id)).slice(0, 100);
+      return { status: ['matches', 'missing_base', 'mismatch', 'unavailable'].includes(m.status) ? m.status : 'unavailable',
+        planned: ids('planned'), workerBase: ids('worker_base'), materialized: ids('materialized'),
+        notMaterialized: ids('not_materialized'), missing: ids('missing'), unexpected: ids('unexpected') };
+    })(),
+    dependencyWiring: (() => {
+      const d = asObject(rawIntegration.dependency_wiring);
+      const edges = (key) => asArray(d[key]).filter((edge) => Array.isArray(edge) && edge.length === 2
+        && edge.every((id) => typeof id === 'string' && /^TASK-[A-Z0-9]+-\d+$/.test(id))).slice(0, 100)
+        .map((edge) => `${edge[0]} → ${edge[1]}`);
+      return { status: d.status === 'matches' ? 'matches' : d.status === 'mismatch' ? 'mismatch' : 'unavailable',
+        expected: edges('expected'), missing: edges('missing'), unexpected: edges('unexpected') };
+    })(),
+  };
+  const rawBrief = asObject(plan.brief_comparison);
+  const briefComparison = ['matches', 'mismatch', 'scope_review', 'unavailable'].includes(rawBrief.status)
+    ? { status: rawBrief.status,
+      previewDigest: typeof rawBrief.preview_digest === 'string' && /^[0-9a-f]{64}$/.test(rawBrief.preview_digest)
+        ? rawBrief.preview_digest : '',
+      approvedTasks: asArray(rawBrief.approved_tasks).filter((id) => typeof id === 'string' && /^TASK-[A-Z0-9]+-\d+$/.test(id)),
+      planTasks: asArray(rawBrief.plan_tasks).filter((id) => typeof id === 'string' && /^TASK-[A-Z0-9]+-\d+$/.test(id)),
+      missingTasks: asArray(rawBrief.missing_tasks).filter((id) => typeof id === 'string' && /^TASK-[A-Z0-9]+-\d+$/.test(id)),
+      unexpectedTasks: asArray(rawBrief.unexpected_tasks).filter((id) => typeof id === 'string' && /^TASK-[A-Z0-9]+-\d+$/.test(id)),
+      approvedScope: typeof rawBrief.approved_scope === 'string' ? plainText(rawBrief.approved_scope, 4000) : '',
+      formalScope: typeof rawBrief.formal_scope === 'string' ? plainText(rawBrief.formal_scope, 4000) : '',
+      scopeReviewRequired: rawBrief.scope_review_required === true,
+      reason: typeof rawBrief.reason === 'string' ? plainText(rawBrief.reason, 80) : '' }
+    : null;
   return {
     change,
     onDevelop: plan.on_develop === true,
+    integration,
+    briefComparison,
     planners,
     tasks: asArray(plan.tasks).map(taskLine),
     progress: 'tasks_total' in plan ? progressOf(plan) : null,

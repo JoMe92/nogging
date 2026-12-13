@@ -82,6 +82,12 @@ with Scratch() as root:
     for name in ("launch-profiles", "launch-prompts"):
         shutil.copytree(source / ".nogging" / name, root / ".nogging" / name)
     subprocess.run(["git", "init", "-q", str(root)], check=True)
+    task_file = root / "openspec/changes/add-herdr-session-backend/tasks.md"
+    task_file.parent.mkdir(parents=True, exist_ok=True)
+    task_file.write_text("- [ ] TASK-HDR-011 Launch a herdr Lead\n")
+    subprocess.run(["git", "-C", str(root), "add", "openspec/changes/add-herdr-session-backend/tasks.md"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Nogging Test", "-c",
+                    "user.email=test@example.invalid", "commit", "-q", "-m", "docs: task mapping fixture"], check=True)
 
     cfg = json.loads((source / ".nogging/config.json").read_text())
     cfg.update({"session_backend": "herdr", "session_herdr_command": str(bins / "herdr"),

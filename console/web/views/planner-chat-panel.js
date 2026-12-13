@@ -14,7 +14,7 @@
 // owner resolves it; a finished answer can be forked into a new draft. The unsent text survives a
 // reload of the tab.
 //
-// Clients (TASK-NCW-012): when the host offers Claude Code beside Pi, the panel lets the owner pick
+// Clients (TASK-NCW-012/013): when the host offers Claude Code or Codex beside Pi, the panel lets the owner pick
 // the client; an unavailable one shows why and Pi stays usable. A chat keeps the client and model it
 // started with: choosing another one offers a fork, which first shows the model, the transcript it
 // carries and the possible charges, and forks only when the owner confirms that preview.
@@ -28,7 +28,7 @@ export const FOLLOW_MS = 2000;
 
 export const AUTHORITY_NOTE = 'The planner reads the project at its current commit and can change nothing: no command, file, ticket, Bead, planning lock or agent message.';
 
-export const CLIENT_LABELS = Object.freeze({ pi: 'Pi', claude: 'Claude Code' });
+export const CLIENT_LABELS = Object.freeze({ pi: 'Pi', claude: 'Claude Code', codex: 'Codex' });
 const clientLabel = (runtime) => CLIENT_LABELS[runtime] ?? runtime ?? 'Pi';
 
 /** The planning clients of a capabilities answer: its `clients`, or Pi alone from an older Console. */

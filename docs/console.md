@@ -1529,8 +1529,8 @@ so and every turn is refused with `unavailable`.
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits`, and `clients` (Pi and Claude Code, each with its own fields, `charges` and `modes`) |
-| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking", "runtime"}` (`runtime` `pi`, the default, or `claude`) | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `429 planner_busy` (the server-wide turn cap), `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
+| `GET /api/v1/planner/chat` | what the chat offers here: `available`, `reason`, `models`, `efforts`, `tools`, `limits`, and `clients` (Pi, Claude Code and Codex, each with its own fields, `charges` and `modes`) |
+| `POST /api/v1/planner/drafts/<id>/turn` `{"request", "message", "provider", "model", "thinking", "runtime"}` (`runtime` `pi`, the default, `claude` or `codex`) | `200` and an NDJSON stream: `started`, `delta`, `tool`, `retry`, `usage`, last `done` (`completed`, `cancelled`, `failed` or `refused`, with a `code`); blank lines are keepalives. Before the stream: `404 unknown_draft`, `409 turn_running`, `409 model_unavailable`, `413 too_large`, `429 too_many_turns`, `429 planner_busy` (the server-wide turn cap), `503 unavailable`; from the conversation record (below): `200 {"repeat": true, "chat", "turns"}` for a request it holds already, `409 request_mismatch`, `409 turn_unknown`, `409 model_pinned`, `409 chat_full`, `410 deleted` |
 | `POST /api/v1/planner/drafts/<id>/turn/cancel` `{"request"}` | `202 {"cancelled": true}`; `404 no_turn` when no turn of this owner with that request runs |
 
 The shapes are in `schemas/console-api/v1/planner-chat.schema.json`. The code is
@@ -1546,6 +1546,17 @@ which first answers `409 consent_required` with a preview of the new client and 
 bytes of quoted transcript go to it and what a turn may cost; the fork happens only when the owner repeats
 its `consent` value. A deleted Claude chat removes its session record, its transcript in Claude Code's
 projects directory and its working directory; a link is never followed.
+
+**Codex as the client.** Codex is offered only when the installed CLI meets the supported version,
+the signed-in ChatGPT account and a planning model are available, and its credentials can be copied
+into a private per-chat Codex home. A logged-out or API-key-only Codex setup stays disabled. Each
+chat has a scratch directory outside the checkout and its own Codex home, separate from both browser
+drafts and unrelated CLI conversations. Codex receives the exact requested model and thread ID;
+shell, file, web, extension, MCP and subagent tools are disabled, and unknown tool events are refused.
+Project readers are unavailable and the panel says why. If a recorded thread is gone after restart,
+the chat offers an explicit fork and never resumes the latest or a recent unrelated conversation.
+Switching to Codex is a fork and requires the same consent preview for the quoted context and possible
+charges. Deleting a Codex chat removes its private Codex home and scratch directory; a link is never followed.
 
 ### Guided questions
 
@@ -1725,6 +1736,60 @@ read only, from Git objects at the canonical HEAD (`scripts/lib/planner_source.p
 are in `schemas/console-api/v1/planner-context.schema.json`. The code is
 `server/planner/extract.js`, `server/planner/context.js`, `server/planner/context-route.js` and
 `web/views/planner-context-panel.js`.
+
+### Handing a draft to formal planning
+
+Below the Plan pane, **Hand over to formal planning** shows the exact brief that leaves the draft:
+the shared sections of the current plan revision, with secrets redacted, and nothing from the
+chat, attachments or history. The server builds this preview itself from the saved revision and
+the open interview questions. An open question, a dependency cycle or frozen work blocks it.
+**Hand over to the planner** stays off until you tick the consent box.
+
+The confirmation sends only the preview's digest, the project id, the target (`new`) and a request
+id. The server checks each field against its own preview: `400 consent_required`, or `409`
+`digest_mismatch` (the plan changed: review the fresh preview), `target_mismatch`,
+`project_mismatch` or `scope_blocked`. It then writes a **transfer receipt** to the owner's private
+planner state, before anything else happens. Only after that does it run `nogg ticket transfer
+--receipt <r> --digest <d> --project <p> --target new --grant <g>`. The single-use grant binds
+the receipt, digest, project, target, title and brief, and the brief never travels as an
+argument. Under a checkout-wide lock, nogg finds or creates exactly one human ticket. The brief
+becomes the new ticket's description, or one comment on an existing target. Each is written
+from a private file, never as an argument that `ps` could show, and is data the planner reads
+with `bd show`, never part of its kickoff. nogg then hands the ticket to the same `nogg ticket plan` path as **Hand to planner**,
+so the planner, its worktree, `plan-begin` and the rest of the planning sequence are unchanged.
+
+Each receipt shows its state:
+
+- **planning**: the planner is named.
+- **waiting_for_lock**: the ticket is recorded, and the planner that holds the planning lock is
+  named. Nothing is taken from it; press **Retry this hand-over** once the lock is free.
+- **not_started**: a refusal of the moment (Beads did not answer, a lock was busy, the launch was
+  refused, or another call is starting the planner). Retry to send it again.
+- **unknown**: the answer was lost. Retry to reconcile it.
+- **refused**: final, only for a refusal a retry cannot change (`digest_mismatch`,
+  `target_mismatch`, `project_mismatch`, `bad_field`, a linked, closed or unknown ticket); review a
+  fresh preview.
+
+A repeat of the confirmation runs an unsettled receipt again, including one a crash left
+`requested`, unless a run of it is already in flight.
+
+A retry, a second press, a second tab or another request id for the same preview reuses the same
+receipt. nogg finds that receipt's ticket again by its create key `transfer-<receipt>` or its
+`nogg_transfer` metadata. It finds a ticket made for the same digest under another receipt as a
+`duplicate`. It refuses the same receipt with another digest or target. So at most one ticket
+exists, and at most one planner starts.
+
+| Route | Answer |
+| --- | --- |
+| `GET …/drafts/<id>/transfer` | `{"project", "target", "preview", "transfers"}` |
+| `POST …/drafts/<id>/transfer` `{"request", "digest", "project", "target", "consent": true}` | `201 {"transfer"}`; a repeat answers `200` with the same receipt and `duplicate: true` |
+| `POST …/drafts/<id>/transfer/<receipt>/retry` | `{"transfer"}`; a settled receipt is returned as it is |
+
+The shapes are in `schemas/console-api/v1/planner-transfer.schema.json`. The operator can run the
+same verb at a terminal with `--title` and `--brief-file`. The manual
+**Hand to planner** flow of a ticket stays as it is. The code is `server/planner/transfer.js`,
+`server/routes/planner-transfer.js`, `web/views/planner-transfer-panel.js` and
+`scripts/lib/planner_transfer.py`.
 
 ## Security
 

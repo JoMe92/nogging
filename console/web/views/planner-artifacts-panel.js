@@ -1,16 +1,47 @@
 // The Plan pane: owner edits create new revisions; suggestions stay separate until reviewed.
 import { el, clear } from '../dom.js';
 import { button, field, notice, panel, select, textarea } from '../components.js';
-const PLAN_SECTIONS = Object.freeze(['goals', 'exclusions', 'users', 'options', 'decisions', 'risks', 'source_ids', 'acceptance_scenarios', 'dependency_proposals']);
+import { diagramNodes, readDiagramPlan } from '../planner-diagrams.js';
+const PLAN_SECTIONS = Object.freeze(['goals', 'exclusions', 'users', 'options', 'decisions', 'risks', 'source_ids', 'acceptance_scenarios', 'dependency_proposals', 'diagrams']);
 
-const LABELS = Object.freeze({ goals: 'Goals', exclusions: 'Exclusions', users: 'Users', options: 'Options', decisions: 'Decisions', risks: 'Risks', source_ids: 'Source IDs', acceptance_scenarios: 'Acceptance scenarios', dependency_proposals: 'Dependency proposals' });
+const LABELS = Object.freeze({ goals: 'Goals', exclusions: 'Exclusions', users: 'Users', options: 'Options', decisions: 'Decisions', risks: 'Risks', source_ids: 'Source IDs', acceptance_scenarios: 'Acceptance scenarios', dependency_proposals: 'Dependency proposals', diagrams: 'Interface alternatives' });
 const sectionOptions = PLAN_SECTIONS.map((value) => ({ value, label: LABELS[value] }));
+const EMPTY_DIAGRAMS = JSON.stringify({ alternatives: [], selected: null, rationale: '' }, null, 2);
+
+function diagramEditor(state, sections, on) {
+  const raw = state.sections.diagrams ?? sections.diagrams ?? EMPTY_DIAGRAMS;
+  const parsed = readDiagramPlan(raw);
+  const model = parsed.ok ? parsed.value : { alternatives: [], selected: null, rationale: '' };
+  const selected = state.diagramSelected === undefined ? model.selected : state.diagramSelected;
+  const rationale = state.diagramRationale === undefined ? model.rationale : state.diagramRationale;
+  const alternatives = textarea({ name: 'planner-diagrams', rows: 8, value: raw,
+    on: { input: (event) => { state.sections = { ...sections, ...state.sections, diagrams: event.target.value }; state.diagramSelected = undefined; state.diagramRationale = undefined; } } });
+  const options = parsed.ok ? model.alternatives.map((alternative) => {
+    const control = el('input', { type: 'radio', name: 'planner-diagram-selected', value: alternative.id,
+      checked: selected === alternative.id, on: { change: () => { state.diagramSelected = alternative.id; } } });
+    return el('label', { class: 'planner-diagram-choice' }, control, el('span', null, alternative.label),
+      el('span', { class: 'planner-chat-meta' }, alternative.description));
+  }) : [];
+  const reason = textarea({ name: 'planner-diagram-rationale', rows: 2, value: rationale,
+    placeholder: 'Why is this the best fit for the stated needs?', on: { input: (event) => { state.diagramRationale = event.target.value; } } });
+  return panel({ title: 'Architecture diagrams and interface alternatives' },
+    el('p', { class: 'planner-note' }, 'Compare local graph or screen layouts. Saving a choice and its rationale creates an immutable plan revision.'),
+    field({ id: 'planner-diagrams', label: 'Alternatives (bounded JSON)', hint: 'Use local node IDs, labels, coordinates and connections. Graph and screen layouts use the same keyboard and text controls.', control: alternatives }),
+    !parsed.ok ? notice({ kind: 'warning' }, el('p', null, parsed.error)) : null,
+    options.length ? el('fieldset', { class: 'planner-diagram-options' }, el('legend', null, 'Choose an alternative'), ...options) : null,
+    options.length ? field({ id: 'planner-diagram-rationale', label: 'Selection rationale', control: reason }) : null,
+    parsed.ok ? el('div', { class: 'planner-diagram-previews' }, ...model.alternatives.map((alternative) => el('section', { class: 'planner-diagram-preview' },
+      el('h4', null, alternative.label, alternative.id === selected ? ' · Selected' : ''),
+      ...diagramNodes(alternative)))) : null,
+    selected && !rationale.trim() ? el('p', { role: 'status' }, 'Add a rationale before saving the selected alternative.') : null,
+    button({ label: 'Save alternatives and selection as a revision', variant: 'primary', disabled: !parsed.ok || Boolean(selected && !rationale.trim()), on: { click: () => on.saveDiagrams() } }));
+}
 
 export function planPaneNodes(state, on) {
   if (!state.plan) return [panel({ title: 'Plan' }, el('p', { role: 'status' }, state.problem || 'Loading the current plan…'))];
   const plan = state.plan;
   const sections = plan.current?.sections ?? Object.fromEntries(PLAN_SECTIONS.map((name) => [name, '']));
-  const editors = PLAN_SECTIONS.map((name) => {
+  const editors = PLAN_SECTIONS.filter((name) => name !== 'diagrams').map((name) => {
     const control = textarea({ name, rows: 3, value: state.sections[name] ?? sections[name], on: { input: (event) => { state.sections = { ...sections, ...state.sections, [name]: event.target.value }; } } });
     return field({ id: `planner-plan-${name}`, label: LABELS[name], hint: name === 'source_ids' ? 'Use IDs from Sources; this does not attach or share them.' : undefined, control });
   });
@@ -64,6 +95,7 @@ export function planPaneNodes(state, on) {
     state.conflict ? notice({ kind: 'warning', title: 'The plan changed in another tab' }, el('p', null, 'Your unsaved text stays here. Reload to review the saved revision before saving.')) : null,
     el('form', { class: 'planner-plan-editor', on: { submit: (event) => { event.preventDefault(); on.save(); } } },
       ...editors, button({ label: 'Save manual edits as a revision', type: 'submit', variant: 'primary' })),
+    diagramEditor(state, sections, on),
     panel({ title: 'Propose a section edit' },
       el('p', { class: 'planner-note' }, 'Use a suggestion from chat or edit it here. It stays separate until you accept or reject each changed section.'),
       field({ id: 'planner-suggest-section', label: 'Section', control: section }),
@@ -104,6 +136,14 @@ export function mountPlanPane(container, { api, draftId }) {
   const on = {
     reload,
     async save() { update(await api.planAction(draftId, 'edit', { version: state.plan.version, sections: state.sections })); },
+    async saveDiagrams() {
+      const parsed = readDiagramPlan(state.sections.diagrams ?? state.plan.current?.sections.diagrams ?? EMPTY_DIAGRAMS);
+      if (!parsed.ok) { state.problem = parsed.error; paint(); return; }
+      const sections = { ...(state.plan.current?.sections ?? Object.fromEntries(PLAN_SECTIONS.map((key) => [key, '']))), ...state.sections,
+        diagrams: JSON.stringify({ ...parsed.value, selected: state.diagramSelected === undefined ? parsed.value.selected : state.diagramSelected,
+          rationale: state.diagramRationale === undefined ? parsed.value.rationale : state.diagramRationale }) };
+      update(await api.planAction(draftId, 'edit', { version: state.plan.version, sections }));
+    },
     async propose() {
       const current = state.plan.current?.sections ?? Object.fromEntries(PLAN_SECTIONS.map((key) => [key, '']));
       update(await api.planAction(draftId, 'suggest', { version: state.plan.version, base_revision: state.plan.current?.id ?? null,
