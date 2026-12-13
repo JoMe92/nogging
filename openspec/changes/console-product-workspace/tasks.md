@@ -76,7 +76,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
 
 ## 4. Planner Transfer
 
-- [ ] TASK-NCW-017 [complex] [~830 loc] Edit a versioned plan alongside the chat.
+- [x] TASK-NCW-017 [complex] [~830 loc] Edit a versioned plan alongside the chat.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Add Chat, Plan and Sources panes. Track goals, exclusions, users, options, decisions, risks, source IDs, acceptance scenarios and dependency proposals. Show a proposed section diff and accept or reject individual edits. Support manual edits, comments, comparison and restoration as a new revision.
   Tests: small (revision validity, comment anchors, rebase conflict and missing evidence). Medium (two tabs, phone pane switch, compare and restore). Check: console/test/planner-artifacts.test.js, scripts/planner-revisions.test.sh.
 
