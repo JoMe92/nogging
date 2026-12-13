@@ -64,7 +64,7 @@ export function policyForm(model, { busy = false, onSave = null } = {}) {
       field({ id: 'automation-end', label: 'Window closes', control: controls.end })),
     el('fieldset', { class: 'automation-days' }, el('legend', null, 'Days the window opens'), ...days),
     field({ id: 'automation-budget', label: 'Daily token budget', control: controls.budget, problem: errors.get('budget_tokens'),
-      hint: 'Unknown metering denies automatic starts; it is never read as zero.' }),
+      hint: 'Counted per UTC day (00:00 UTC), not in the window’s time zone. Unknown metering denies automatic starts; it is never read as zero.' }),
     el('fieldset', { class: 'automation-agents' }, el('legend', null, 'Harnesses automatic Leads may use'), ...agents,
       errors.get('agents') ? el('p', { class: 'ds-problem' }, errors.get('agents')) : null),
     field({ id: 'automation-quota', label: 'Quota ceiling (percent used)', control: controls.quota, problem: errors.get('quota_percent') }),

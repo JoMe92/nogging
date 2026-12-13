@@ -781,8 +781,8 @@ the headline names the first that fails:
 | Policy | Time zone, start window, daily token budget, at least one harness, quota ceiling and capacity are all set; each missing one is a configuration error shown beside its field. |
 | Pause | New automatic starts are not paused. A pause names when and why; running Leads continue. |
 | Operator setup | An Orchestration Agent runs and an approved, enabled loop sends it its admission instruction. Otherwise the panel says **Awaiting operator setup**; it never creates or approves a loop. |
-| Start window | The local time in the policy's time zone is inside the window. The window follows the zone's clock across daylight saving, may run over midnight (it belongs to the day it opens), and a start skipped by a spring-forward opens just after the gap. |
-| Daily budget | Today's metered tokens (UTC day) are below the budget. Unknown or partial metering fails: it is never read as zero. |
+| Start window | The local time in the policy's time zone is inside the window (only the window uses that zone; the budget counts per UTC day). The window follows the zone's clock across daylight saving, may run over midnight (it belongs to the day it opens), and a start skipped by a spring-forward opens just after the gap. |
+| Daily budget | Today's metered tokens are below the budget. The budget counts per **UTC day** (00:00 to 24:00 UTC), not in the window's time zone. Unknown or partial metering fails: it is never read as zero. |
 | Quota | At least one allowed harness has every quota window known and below the ceiling. Unknown or stale quota fails. |
 | Capacity | Fewer live Leads than the capacity (at most the Lead cap). Every live Lead counts, manual ones too, and a Lead whose state cannot be read still holds its slot. |
 
@@ -802,8 +802,9 @@ the operator runs `nogg ticket automation --policy-file <f> | --pause [--reason 
 roadmap write lock, from a fresh read, and refuses a stale version (`automation_changed`, so a second
 owner never overwrites the first), a changed release scope (`scope_changed`), a changed plan
 (`plan_changed`) and a ticket without a reviewed release (`not_released`) without writing. The state
-lives on the roadmap's plan record under its own key `nogg_automation`; a state written by a newer
-Nogging is read as unreadable, denies every start and is never overwritten.
+lives on the roadmap's plan record under its own key `nogg_automation`, signed by nogg with a key it keeps
+outside Beads; an unsigned, edited or replayed older state, like one written by a newer Nogging, is read as
+unreadable and denies every start (see [Security model](security-model.md)). A newer one is never overwritten.
 
 ## Graph
 
