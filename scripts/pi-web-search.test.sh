@@ -8,7 +8,7 @@ export HOME="$work/home"
 mkdir -m 700 -p "$HOME" "$work/repository"
 export NOGGING_ROOT="$work/repository"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/pi_planner_research_test.py"
-node --experimental-strip-types --test "$here/../.pi/nogging/extensions/web-fetch/index.test.ts"
+"$here/pi-extensions.test.sh"
 
 # A supervised trusted planner starts the host broker beside Pi and strips the
 # provider credential from Pi's environment. The fake Pi sees only a socket.

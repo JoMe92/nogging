@@ -209,6 +209,25 @@ other agents ignore the key. To load an extension in a Pi you start yourself,
 use `nogg pi-ext install <name>` instead. The extension itself, its footer and
 its conventions are described in [Pi extensions](pi-extensions.md).
 
+## Searching the public web — `web_search`
+
+With `web-fetch` enabled, a **trusted, writable planning session** also gets
+`web_search {query}`. Restricted, read-only, loop and non-planning sessions do
+not register it. The tool normalizes and scrubs the query on the host, displays
+that exact text and asks you to confirm before provider access. A refusal,
+dismissed dialog, cancellation or missing confirmation makes no search request.
+
+The host uses `NOGG_PLANNER_BRAVE_API_KEY` for the configured Brave search
+adapter. `session-launch` keeps the key in a host-side broker and removes it
+from Pi's environment; Pi receives only the private socket path. A short-lived,
+one-use grant binds the displayed query to the session. Up to five bounded
+snippets return with their source URLs and access times, between fresh-nonce
+markers that label the results as untrusted content. Search does not fetch the
+result pages; use `web_fetch` for a page you choose. This feature does not sign
+Pi into an OpenAI API account or change personal Pi settings. If the host has
+no Brave key configured, the tool reports that search is unavailable and local
+planning can continue.
+
 ## Reading a public GitHub repository — `github_repo_read`
 
 With `web-fetch` enabled, a **trusted, writable planning session** also gets

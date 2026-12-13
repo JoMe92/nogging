@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import socketserver
 import sys
@@ -17,6 +18,7 @@ import planner_web_search as research
 import session_signals as signals
 
 GRANT_TTL = 60
+MAX_REQUEST_BYTES = 64 * 1024
 SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 GRANT_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -145,8 +147,8 @@ def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--wait":
         return wait_for_socket(sys.argv[2])
     try:
-        raw = sys.stdin.buffer.read(2049)
-        if len(raw) > 2048:
+        raw = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
+        if len(raw) > MAX_REQUEST_BYTES:
             raise Refused("bad_request", "The public search request exceeded its limit.")
         try:
             payload = json.loads(raw.decode("utf-8"))
@@ -171,9 +173,9 @@ def serve(socket_path: str) -> int:
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
-            raw = self.rfile.readline(2049)
+            raw = self.rfile.readline(MAX_REQUEST_BYTES + 1)
             try:
-                if len(raw) > 2048 or not raw.endswith(b"\n"):
+                if len(raw) > MAX_REQUEST_BYTES or not raw.endswith(b"\n"):
                     raise Refused("bad_request", "The public search request exceeded its limit.")
                 payload = json.loads(raw.decode("utf-8"))
                 result = handle_request(payload)
@@ -197,6 +199,10 @@ def serve(socket_path: str) -> int:
     finally:
         server.server_close()
         path.unlink(missing_ok=True)
+        try:
+            shutil.rmtree(grants_dir())
+        except (OSError, Refused):
+            pass
     return 0
 
 

@@ -11,6 +11,7 @@ and GitHub Releases for that history.
 
 ### Added
 
+- A trusted, writable Pi planning session with `web-fetch` enabled can use `web_search {query}` after confirming the normalized, secret-scrubbed query. A host-side broker keeps the Brave provider credential out of Pi's environment and returns up to five bounded, untrusted snippets with citation URLs; restricted, read-only and loop sessions do not get the tool. (SPEC-ayap)
 - A trusted, writable Pi planning session with `web-fetch` enabled can read bounded text from one public GitHub repository with `github_repo_read {url, paths?}`. Only a canonical `https://github.com/<owner>/<repo>` URL is accepted, the operator confirms the displayed repository before any network access, and Git makes one bare, shallow, blob-filtered clone outside the checkout without checkout, hooks, submodules, LFS, credentials or personal configuration. Reads stop at 60 s, 100 MiB received, 100 files, 256 KiB a file and 2 MiB of text; the text returns as untrusted content between fresh-nonce markers, and the scratch copy is removed on every exit path. (SPEC-br35)
 
 ## [3.13.0] - 2026-12-13
