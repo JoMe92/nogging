@@ -176,7 +176,7 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
     (step, action) => progress.push([step, action.state]));
   assert.deepEqual(seen[0], ['confirm', confirmationText(confirmation.title, confirmation.lines)], 'one confirmation, first');
   assert.deepEqual(seen.slice(1), [
-    { name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'x' }, key: KEY, confirm: false },
+    { name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'x', return_path: 'leads' }, key: KEY, confirm: false },
     { name: 'ticket.rework', ticket: 'SPEC-ab12', key: null, confirm: false }]);
   assert.deepEqual(progress, [['reject', 'running'], ['sendBack', 'running']]);
   assert.equal(chainProgress(ended),

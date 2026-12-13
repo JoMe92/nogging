@@ -316,7 +316,7 @@ POSITIONS = ("top", "bottom", "before", "after")
 ORDER_COLUMNS = ("open", "deferred")
 # The allow-list of Decision 1: (from, to) -> the stages a ticket may be at, None for any.
 TRANSITIONS: dict[tuple[str, str], tuple[str, ...] | None] = {
-    ("open", "deferred"): ("none", "planner-ended", "plan-review"),
+    ("open", "deferred"): ("none", "planner-ended", "plan-review", "review"),
     ("deferred", "open"): None,
     ("open", "closed"): ("none", "planner-ended"),
     ("deferred", "closed"): ("none", "planner-ended"),

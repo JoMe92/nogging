@@ -987,6 +987,8 @@
               "at",
               "by",
               "plan_commit",
+              "return_path",
+              "reason",
               "rework"
             ],
             "properties": {
@@ -1019,6 +1021,13 @@
                   "null"
                 ],
                 "pattern": "^[0-9a-f]{7,64}$"
+              },
+              "return_path": {
+                "enum": ["later", "planner", "leads", null]
+              },
+              "reason": {
+                "type": ["string", "null"],
+                "maxLength": 4096
               },
               "rework": {
                 "type": "array",

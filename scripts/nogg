@@ -10219,6 +10219,7 @@ def console_ticket_review(args, grant, via, now_fn):
     records = [rec for _, rec in session_records(canonical_sessions_dir())]
     session_hash = grant.get("session_hash") if isinstance(grant, dict) else None
     note = key = None
+    return_path = "later"
     if args.verb == "reject":
         if grant is not None:
             # With a grant the note and key are the grant's; a flag also given must equal them.
@@ -10227,11 +10228,12 @@ def console_ticket_review(args, grant, via, now_fn):
             if getattr(args, "note_file", None) is not None:
                 raise grants.GateRefused("bad_grant", "a granted reject takes its note from the grant")
             fields = grants.bind_params(grant, {name: value for name, value in
-                                                (("key", getattr(args, "key", None)),) if value is not None})
+                                                (("key", getattr(args, "key", None)),
+                                                 ("return_path", getattr(args, "return_path", None))) if value is not None})
         else:
             fields = {"note": review.read_note_file(args.note_file) if getattr(args, "note_file", None) else None,
-                      "key": getattr(args, "key", None)}
-        note, key = fields.get("note"), fields.get("key")
+                      "key": getattr(args, "key", None), "return_path": getattr(args, "return_path", "later")}
+        note, key, return_path = fields.get("note"), fields.get("key"), fields.get("return_path", "later")
     def facts():
         return review.ReviewFacts(ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"),
                                   records=records, via=via, now=now_fn(), session_hash=session_hash, key=key)
@@ -10242,7 +10244,7 @@ def console_ticket_review(args, grant, via, now_fn):
             raise ct.Refused("busy", f"another verdict on {ticket} is being recorded; try again in a moment")
         if args.verb == "accept":
             return review.accept_ticket(facts(), effects)
-        return review.reject_ticket(facts(), note, effects)
+        return review.reject_ticket(facts(), note, effects, return_path)
 
 
 def console_ticket_rework(ticket, via, now_fn):
@@ -20421,6 +20423,8 @@ def main():
     treject = ticket_sub.add_parser("reject", help="reject a ticket's result with a note (the operator or a Console grant)")
     treject.add_argument("ticket")
     treject.add_argument("--note-file", dest="note_file", default=None, help="UTF-8 text, 1 to 4096 bytes")
+    treject.add_argument("--return-path", choices=("later", "planner", "leads"), default=None,
+                         help="record the selected destination of a rejection")
     treject.add_argument("--key", default=None, help="an idempotency key: a retry with it writes one note")
     treject.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     trework = ticket_sub.add_parser("rework", help="send a rejected result back to the Leads as one rework Bead "

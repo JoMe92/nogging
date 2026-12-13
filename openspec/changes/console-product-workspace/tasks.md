@@ -126,7 +126,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §6–7 and the workspace-delivery requirement with the same title. Provide a bounded admission command and explicit operator setup guide for an existing approved standing instruction. Reuse the common launch lock, live count, usage and supervised kickoff. Recheck release, snapshot, caller and scope at the last responsible moment. Record receipts and show why an item ran or waited. No scheduler, dispatch or wake changes.
   Tests: small (selector parity, no grant, pause, revoked approval, forecast and stable identity). Medium (stub supervisor concurrency, uncertain launch, restart and independent ready work). Check: scripts/workspace-admission.test.sh, console/test/workspace-automation.test.js.
 
-- [ ] TASK-NCW-029 [standard] [~730 loc] Review a feature with evidence and request specific rework.
+- [x] TASK-NCW-029 [standard] [~730 loc] Review a feature with evidence and request specific rework.
   Follow design §6–7 and the workspace-delivery requirement with the same title. Group scoped PRs, CI, screenshots, summaries, acceptance gaps and changed requirements in Reviews. Keep test proof, human judgment and Git status separate. Confirm accept, reject, defer, return to Planner or send to Leads using existing ticket paths. Link the original revision and history.
   Tests: small (partial evidence, stale CI, unsafe links, missing screenshot and verdict wording). Medium (review a changed plan, repeated rejection and confirmation on phone). Check: console/test/ticket-review.test.js, console/test/ticket-rework.test.js, console/test/ticket-results.test.js.
 
