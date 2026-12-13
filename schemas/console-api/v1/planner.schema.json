@@ -331,6 +331,14 @@
       "type": "object", "additionalProperties": false,
       "required": ["removed"], "properties": { "removed": { "type": "string", "pattern": "^[0-9a-f]{32}$" } }
     },
+    "comparison_query": {"type":"object","additionalProperties":false,"required":["name","query"],"properties":{"name":{"type":"string","minLength":1,"maxLength":120},"query":{"type":"string","maxLength":500}}},
+    "comparison_limits": {"type":"object","additionalProperties":false,"required":["max_calls","max_elapsed_seconds","max_spend_usd"],"properties":{"max_calls":{"type":"integer","minimum":0,"maximum":10},"max_elapsed_seconds":{"type":"number","minimum":0,"maximum":600},"max_spend_usd":{"anyOf":[{"type":"number","minimum":0,"maximum":100},{"type":"null"}]}}},
+    "comparison_preview": {"type":"object","additionalProperties":false,"required":["mode","queries","limits","leaves_host","token","expires_in_s"],"properties":{"mode":{"enum":["project","auto","research","deep"]},"queries":{"type":"array","maxItems":10,"items":{"$ref":"#/$defs/comparison_query"}},"alternatives":{"type":"array","maxItems":10,"items":{"type":"string","maxLength":120}},"limits":{"$ref":"#/$defs/comparison_limits"},"leaves_host":{"type":"boolean"},"data_sent":{"type":"array","items":{"type":"string","maxLength":500}},"spend_metered":{"type":"boolean"},"estimated_spend_usd":{"anyOf":[{"type":"number","minimum":0},{"type":"null"}]},"token":{"type":"string","pattern":"^[0-9a-f]{48}$"},"expires_in_s":{"type":"number","minimum":0}}},
+    "comparison_source": {"type":"object","additionalProperties":false,"required":["id","title","url","provider","query","accessed_at","search_snippet","retrieved_text","media_type","evidence_type","source_type","cost_usd"],"properties":{"id":{"type":"string","pattern":"^[0-9a-f]{32}$"},"title":{"type":"string","maxLength":300},"url":{"type":"string","maxLength":2048},"provider":{"type":"string","maxLength":30},"query":{"type":"string","maxLength":500},"accessed_at":{"type":"string"},"search_snippet":{"type":"string","maxLength":1000},"retrieved_text":{"type":"string","maxLength":1000},"media_type":{"type":"string","maxLength":60},"evidence_type":{"const":"observed_fact"},"source_type":{"type":"string","maxLength":40},"cost_usd":{"anyOf":[{"type":"number","minimum":0},{"type":"null"}]}}},
+    "project_source": {"type":"object","additionalProperties":false,"required":["id","kind","title","reference","excerpt","evidence_type"],"properties":{"id":{"type":"string","maxLength":80},"kind":{"type":"string","maxLength":40},"title":{"type":"string","maxLength":300},"reference":{"type":["object","null"]},"excerpt":{"type":"string","maxLength":4000},"evidence_type":{"const":"observed_fact"}}},
+    "comparison_result_item": {"type":"object","additionalProperties":false,"required":["name","query","citations","status"],"properties":{"name":{"type":"string","maxLength":120},"query":{"anyOf":[{"type":"string","maxLength":500},{"type":"null"}]},"citations":{"type":"array","maxItems":8,"items":{"$ref":"#/$defs/comparison_source"}},"project_sources":{"type":"array","maxItems":10,"items":{"$ref":"#/$defs/project_source"}},"status":{"enum":["complete","partial","failed","running"]},"evidence_type":{"const":"observed_fact"},"error":{"type":"string","maxLength":80}}},
+    "comparison_record": {"type":"object","additionalProperties":false,"required":["id","mode","status","created_at","limits","calls","elapsed_seconds","spent_usd","results"],"properties":{"id":{"type":"string","pattern":"^[0-9a-f]{32}$"},"mode":{"enum":["project","auto","research","deep"]},"status":{"enum":["running","complete","partial"]},"created_at":{"type":"string","format":"date-time"},"limits":{"$ref":"#/$defs/comparison_limits"},"calls":{"type":"integer","minimum":0,"maximum":10},"elapsed_seconds":{"type":"number","minimum":0,"maximum":600},"spent_usd":{"type":"number","minimum":0,"maximum":100},"stop_reason":{"type":"string","maxLength":80},"results":{"type":"array","maxItems":10,"items":{"$ref":"#/$defs/comparison_result_item"}}}},
+    "comparisons": {"type":"object","additionalProperties":false,"required":["comparisons"],"properties":{"comparisons":{"type":"array","maxItems":20,"items":{"$ref":"#/$defs/comparison_record"}}}},
     "error": {
       "type": "object",
       "required": [
@@ -445,6 +453,9 @@
     { "$ref": "#/$defs/research_preview" },
     { "$ref": "#/$defs/research_sources" },
     { "$ref": "#/$defs/research_result" },
+    { "$ref": "#/$defs/comparison_preview" },
+    { "$ref": "#/$defs/comparisons" },
+    { "$ref": "#/$defs/comparison_record" },
     { "$ref": "#/$defs/citation_removed" },
     {
       "$ref": "#/$defs/error"

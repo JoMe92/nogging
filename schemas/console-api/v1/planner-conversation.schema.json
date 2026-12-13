@@ -219,10 +219,11 @@
       "additionalProperties": false,
       "required": [
         "format", "version", "exported_at", "title", "created_at", "provider", "model",
-        "forked_from", "turns", "truncated"
+        "forked_from", "turns", "truncated", "research"
       ],
       "properties": {
         "truncated": {"type": "boolean", "description": "true when the turns stop early: an export holds at most 8 MiB of turn text"},
+        "research": {"type": "object", "description": "Saved public citations and bounded comparison findings; no owner or device identifiers", "properties": {"citations": {"type": "array", "items": {"type": "object"}}, "comparisons": {"type": "array", "items": {"type": "object"}}}},
         "format": {"enum": ["nogging-planner-chat"]},
         "version": {"enum": [1]},
         "exported_at": {"type": "string", "format": "date-time"},
@@ -283,6 +284,7 @@
           "provider": "anthropic",
           "model": "claude-sonnet-5-5",
           "forked_from": null,
+          "research": {"citations": [], "comparisons": []},
           "turns": [
             {
               "seq": 1,

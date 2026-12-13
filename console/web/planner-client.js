@@ -69,6 +69,11 @@ export const REFUSAL_TEXT = Object.freeze({
   not_found: 'There is no such file at the current commit.',
   not_text: 'That entry is not a text file (a link, a submodule or a binary file).',
   bad_range: 'Those lines are not in the file.',
+  metering_missing: 'This provider cannot report reliable spend, so no cost-bounded request was sent.',
+  deep_confirmation_required: 'Confirm the Deep research ceilings separately before it starts.',
+  spend_ceiling_required: 'Set a maximum spend before choosing Deep research.',
+  opt_in_required: 'Opt in to Auto for this comparison before previewing public queries.',
+  call_limit: 'The comparison reached its aggregate call ceiling. Saved findings remain available.',
 });
 
 /** What the Console accepts as an attachment, checked in the browser before anything is sent. */
@@ -237,6 +242,16 @@ export function plannerClient(fetchFn) {
     previewWebSearch: (id, query) => post(`${draft(id)}/research/preview`, { query }),
     runWebSearch: (id, query, token, consent, signal) => post(`${draft(id)}/research/run`, { query, token, consent }, { signal }),
     removeWebSource: (id, source) => post(`${draft(id)}/research/${encodeURIComponent(source)}/remove`),
+    // Bounded alternative comparison (TASK-NCW-016); saved partials are owner scoped.
+    comparisons: (id) => get(`${draft(id)}/research/compare`),
+    comparison: (id, comparison) => get(`${draft(id)}/research/compare/${encodeURIComponent(comparison)}`),
+    previewComparison: (id, payload) => post(`${draft(id)}/research/compare/preview`, payload),
+    runComparison: (id, payload, signal) => post(`${draft(id)}/research/compare/run`, payload, { signal }),
+    // Bounded alternative comparison (TASK-NCW-016); saved partials are owner scoped.
+    comparisons: (id) => get(`${draft(id)}/research/compare`),
+    comparison: (id, comparison) => get(`${draft(id)}/research/compare/${encodeURIComponent(comparison)}`),
+    previewComparison: (id, payload) => post(`${draft(id)}/research/compare/preview`, payload),
+    runComparison: (id, payload, signal) => post(`${draft(id)}/research/compare/run`, payload, { signal }),
     choices: (id, query) => get(`${draft(id)}/context/choices?${new URLSearchParams(query).toString()}`),
     attach: (id, reference) => post(`${draft(id)}/context/reference`, reference),
     refreshSource: (id, attachment) => post(`${draft(id)}/context/${encodeURIComponent(attachment)}/refresh`),

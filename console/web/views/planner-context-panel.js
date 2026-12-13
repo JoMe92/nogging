@@ -109,7 +109,61 @@ export function contextNodes(state, on) {
         state.kind === 'source' ? button({ label: 'Browse folder', variant: 'quiet', on: { click: () => on.find('', scope.value, claim.value) } }) : null)),
     ...choiceNodes(state, on),
     publicResearchNodes(state, on),
+    comparisonNodes(state, on),
   ];
+}
+
+/** A bounded alternatives comparison. Public queries are previewed exactly before consent. */
+export function comparisonNodes(state, on) {
+  const mode = select({ name: 'comparison-mode', value: state.compareMode ?? 'project', options: [
+    { value: 'project', label: 'Project only' }, { value: 'auto', label: 'Auto (opt in for this comparison)' },
+    { value: 'research', label: 'Research' }, { value: 'deep', label: 'Deep research (separate confirmation)' },
+  ], on: { change: (event) => on.setCompareMode(event.target.value) } });
+  const alternatives = textarea({ name: 'comparison-alternatives', rows: 4, maxlength: '4000',
+    value: state.compareText ?? '', placeholder: 'One per line: alternative | public query (queries are ignored in Project mode)' });
+  const calls = input({ type: 'number', name: 'comparison-calls', min: '1', max: '10', value: String(state.compareMaxCalls ?? 4) });
+  const seconds = input({ type: 'number', name: 'comparison-seconds', min: '1', max: '600', value: String(state.compareMaxSeconds ?? 60) });
+  const spend = input({ type: 'number', name: 'comparison-spend', min: '0.01', max: '100', step: '0.01', value: String(state.compareMaxSpend ?? '') });
+  const optIn = input({ type: 'checkbox', name: 'comparison-auto-opt-in', checked: state.autoOptIn === true,
+    on: { change: (event) => on.setAutoOptIn(event.target.checked) } });
+  const saved = (state.comparisons ?? []).map((record) => el('article', { class: 'planner-source-result' },
+    el('h4', null, `${record.mode} comparison · ${record.status}`),
+    el('p', { class: 'planner-chat-meta' }, `${record.calls} calls · ${record.elapsed_seconds}s elapsed · ${record.spent_usd === null ? 'spend unknown' : `$${Number(record.spent_usd ?? 0).toFixed(2)}`}${record.stop_reason ? ` · stopped: ${record.stop_reason}` : ''}`),
+    ...(record.results ?? []).map((result) => el('section', null,
+      el('strong', null, result.name), result.status === 'failed' ? el('p', { role: 'status' }, `Source request failed: ${result.error}`) : null,
+      ...(result.project_sources ?? []).map((source) => el('div', null,
+        el('p', { class: 'planner-choice-title' }, `${source.title} · ${source.kind}`),
+        el('p', { class: 'planner-chat-meta' }, source.reference?.revision ?? 'Selected local evidence'),
+        el('blockquote', { class: 'planner-attachment-text' }, source.excerpt))),
+      ...(result.citations ?? []).map((source) => el('div', null,
+        el('p', { class: 'planner-choice-title' }, source.title || source.url),
+        el('p', { class: 'planner-chat-meta' }, `Observed source report · ${source.provider} · ${source.accessed_at} · ${source.source_type ?? 'source quality unclear'}`),
+        el('p', null, el('a', { href: source.url, rel: 'noreferrer', target: '_blank' }, source.url)),
+        el('blockquote', { class: 'planner-attachment-text' }, source.retrieved_text)))))));
+  const preview = state.comparePreview ? notice({ kind: 'warning', title: 'Review comparison scope' },
+    el('p', null, state.comparePreview.leaves_host ? 'These exact queries will leave this host:' : 'Project mode makes no external request.'),
+    ...(state.comparePreview.queries ?? []).map((item) => el('p', null, `${item.name}: “${item.query}”`)),
+    el('p', null, state.comparePreview.mode === 'project'
+      ? 'Ceilings: 0 external calls · $0 spend.'
+      : `Ceilings: ${state.comparePreview.limits.max_calls} calls · ${state.comparePreview.limits.max_elapsed_seconds}s · $${state.comparePreview.limits.max_spend_usd} maximum spend${state.comparePreview.spend_metered ? ` · estimated up to $${state.comparePreview.estimated_spend_usd}` : ' · provider has no reliable pre-call meter; public requests will be refused'}`),
+    state.comparePreview.mode === 'deep' && !state.deepConfirmed
+      ? button({ label: 'Confirm Deep research ceilings', variant: 'primary', on: { click: () => on.confirmDeep() } })
+      : button({ label: state.comparePreview.mode === 'project' ? 'Compare saved project sources' : 'I consent: start comparison', variant: 'primary', busy: state.compareRunning,
+        busyLabel: 'Comparing alternatives…', on: { click: () => on.runComparison() } }),
+    state.compareRunning ? button({ label: 'Cancel comparison', variant: 'quiet', on: { click: () => on.cancelComparison() } }) : null,
+    button({ label: 'Cancel preview', variant: 'quiet', on: { click: () => on.cancelComparisonPreview() } })) : null;
+  return panel({ title: 'Compare alternatives' },
+    el('p', { class: 'planner-note' }, 'Project is local-only. Auto needs a scoped opt-in; Research previews bounded queries; Deep research asks for a separate confirmation and refuses when provider cost metering is unavailable.'),
+    state.compareProblem ? notice({ kind: 'danger' }, el('p', null, state.compareProblem)) : null,
+    field({ id: 'planner-compare-mode', label: 'Research mode', control: mode }),
+    field({ id: 'planner-compare-alternatives', label: 'Alternatives', hint: 'Use “name | public query” for web modes. Keep private details out.', control: alternatives }),
+    state.compareMode === 'auto' ? field({ id: 'planner-compare-opt-in', label: 'Allow Auto to search the public web for this comparison', control: optIn }) : null,
+    field({ id: 'planner-compare-calls', label: 'Maximum aggregate calls', control: calls }),
+    field({ id: 'planner-compare-seconds', label: 'Maximum elapsed seconds', control: seconds }),
+    field({ id: 'planner-compare-spend', label: 'Maximum spend in USD (required for public research)', control: spend }),
+    button({ label: 'Preview comparison', variant: 'secondary', on: { click: () => on.previewComparison({ text: alternatives.value, mode: mode.value, maxCalls: Number(calls.value), maxSeconds: Number(seconds.value), maxSpend: spend.value }) } }),
+    preview,
+    saved.length ? el('div', { class: 'planner-web-citations' }, ...saved) : el('p', { class: 'planner-chat-meta' }, 'No saved comparisons.'));
 }
 
 /** Public citations keep provider snippets separate from retrieved page text. */
@@ -145,7 +199,7 @@ export function publicResearchNodes(state, on) {
  * @returns {{refresh: () => Promise<void>, leave: () => void}}
  */
 export function mountContext(container, { api, draftId, readFile = (file) => file.arrayBuffer() }) {
-  const state = { attachments: [], limits: null, kind: 'source', query: '', sourcePath: '', claim: '', choices: null, proposals: {}, problem: null, progress: null, publicQuery: '', publicPreview: null, publicCitations: [], researchProblem: null, researching: false, closed: false };
+  const state = { attachments: [], limits: null, kind: 'source', query: '', sourcePath: '', claim: '', choices: null, proposals: {}, problem: null, progress: null, publicQuery: '', publicPreview: null, publicCitations: [], researchProblem: null, compareMode: 'project', compareText: '', compareMaxCalls: 4, compareMaxSeconds: 60, compareMaxSpend: '', autoOptIn: false, comparePreview: null, compareRunning: false, comparisons: [], compareProblem: null, deepConfirmed: false, researching: false, closed: false };
   const body = el('div', { class: 'planner-context-body' });
   container.append(panel({ title: 'Attached material' }, body));
   const paint = () => {
@@ -155,11 +209,12 @@ export function mountContext(container, { api, draftId, readFile = (file) => fil
   };
   const said = (result) => { state.problem = result.ok ? null : result.text; return result.ok; };
   async function refresh() {
-    const [r, web] = await Promise.all([api.context(draftId), api.webSources(draftId)]);
+    const [r, web, comparisons] = await Promise.all([api.context(draftId), api.webSources(draftId), api.comparisons ? api.comparisons(draftId) : Promise.resolve({ ok: false })]);
     if (r.ok) Object.assign(state, { attachments: r.body.attachments, limits: r.body.limits });
     else state.problem = r.text;
     if (web.ok) state.publicCitations = web.body.citations;
     else if (web.code !== 'provider_unconfigured') state.researchProblem = web.text;
+    if (comparisons.ok) state.comparisons = comparisons.body.comparisons;
     paint();
   }
   const on = {
@@ -186,6 +241,40 @@ export function mountContext(container, { api, draftId, readFile = (file) => fil
       paint();
     },
     cancelRunningSearch() { state.researchController?.abort(); },
+    setCompareMode(value) { state.compareMode = value; state.deepConfirmed = false; paint(); },
+    setAutoOptIn(value) { state.autoOptIn = value; },
+    async previewComparison({ text, mode, maxCalls, maxSeconds, maxSpend }) {
+      Object.assign(state, { compareText: text, compareMode: mode, compareMaxCalls: maxCalls, compareMaxSeconds: maxSeconds, compareMaxSpend: maxSpend });
+      const alternatives = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+        const split = line.indexOf('|');
+        return split < 0 ? { name: line, query: mode === 'project' ? '' : line } : { name: line.slice(0, split).trim(), query: line.slice(split + 1).trim() };
+      });
+      const r = await api.previewComparison(draftId, { mode, alternatives, auto_opt_in: state.autoOptIn,
+        limits: { max_calls: maxCalls, max_elapsed_seconds: maxSeconds, max_spend_usd: maxSpend === '' ? null : Number(maxSpend) } });
+      state.compareProblem = r.ok ? null : r.text;
+      state.comparePreview = r.ok ? r.body : null;
+      state.deepConfirmed = false;
+      paint();
+    },
+    confirmDeep() { state.deepConfirmed = true; paint(); },
+    cancelComparisonPreview() { state.comparePreview = null; state.deepConfirmed = false; paint(); },
+    async runComparison() {
+      const preview = state.comparePreview;
+      if (!preview) return;
+      const controller = new AbortController();
+      state.comparisonController = controller;
+      state.compareRunning = true; paint();
+      const r = await api.runComparison(draftId, { token: preview.token, consent: preview.mode !== 'project',
+        auto_opt_in: state.autoOptIn, deep_confirm: preview.mode === 'deep' && state.deepConfirmed }, controller.signal);
+      state.comparisonController = null;
+      state.compareRunning = false;
+      state.comparePreview = null;
+      state.deepConfirmed = false;
+      state.compareProblem = r.ok ? null : r.text;
+      if (r.ok) state.comparisons = [r.body, ...(state.comparisons ?? []).filter((item) => item.id !== r.body.id)];
+      await refresh();
+    },
+    cancelComparison() { state.comparisonController?.abort(); },
     async removeWebSource(source) {
       const r = await api.removeWebSource(draftId, source.id);
       state.researchProblem = r.ok ? null : r.text;

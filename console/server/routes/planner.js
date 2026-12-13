@@ -38,6 +38,7 @@ import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
 import * as conversation from '../planner/conversation-route.js';
 import * as context from '../planner/context-route.js';
 import * as research from '../planner/research-route.js';
+import * as comparison from '../planner/comparison-route.js';
 
 export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
@@ -79,11 +80,11 @@ export function plannerRoute(pathname) {
   if (m) return { kind: m[2] ? m[2] : 'draft', id: m[1] };
   m = /^drafts\/([0-9a-f]{32})\/turn(\/cancel)?$/.exec(rest);
   if (m) return { kind: m[2] ? 'cancel' : 'turn', id: m[1] };
-  return conversation.conversationRoute(rest) ?? context.contextRoute(rest) ?? research.researchRoute(rest);
+  return conversation.conversationRoute(rest) ?? context.contextRoute(rest) ?? comparison.comparisonRoute(rest) ?? research.researchRoute(rest);
 }
 
-const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS, ...context.POSTS, ...research.POSTS]);
-const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS, ...context.GETS, ...research.GETS]);
+const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS, ...context.POSTS, ...comparison.POSTS, ...research.POSTS]);
+const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS, ...context.GETS, ...comparison.GETS, ...research.GETS]);
 
 function bodyOf(ctx) {
   if (!ctx.body || ctx.body.length === 0) return {};
@@ -217,6 +218,9 @@ export default {
       const attachments = context.contextFor(ctx, state, chats);
       if (context.contextRoute(ctx.pathname.slice(PREFIX.length))) {
         return context.handleContext(ctx, { kind, id, item: ctx.params.item, owner: identity.owner, body, search: searchOf(ctx.req), context: attachments }).catch(failed);
+      }
+      if (comparison.comparisonRoute(ctx.pathname.slice(PREFIX.length))) {
+        return comparison.handleComparison(ctx, { kind, id, comparison: ctx.params.comparison, owner: identity.owner, body, state, context: attachments });
       }
       if (research.researchRoute(ctx.pathname.slice(PREFIX.length))) {
         return research.handleResearch(ctx, { kind, id, item: ctx.params.item, owner: identity.owner, body, state });

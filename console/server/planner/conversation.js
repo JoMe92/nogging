@@ -419,9 +419,13 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
           if (bytes > exportMaxBytes) { truncated = true; break; }
           turns.push({ seq, author: turn.author, status: turn.status, text: turn.text, model: turn.model ?? null, usage: turn.usage ?? null, created_at: turn.created_at });
         }
+        const citations = (readDoc(chatPath(owner, chat, 'research.json'))?.citations ?? []).filter((item) => item.removed !== true);
+        const comparisons = namesIn(chatPath(owner, chat, 'comparisons')).filter((name) => /^[0-9a-f]{32}\.json$/.test(name)).slice(-10)
+          .map((name) => readDoc(chatPath(owner, chat, 'comparisons', name))).filter(Boolean);
         return {
           format: 'nogging-planner-chat', version: 1, exported_at: iso(), title: draft.title, created_at: draft.created_at,
-          provider: head.provider, model: head.model, forked_from: head.forked_from ? { seq: head.forked_from.seq } : null, turns, truncated,
+          provider: head.provider, model: head.model, forked_from: head.forked_from ? { seq: head.forked_from.seq } : null,
+          turns, truncated, research: { citations, comparisons },
         };
       });
     },
