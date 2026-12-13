@@ -102,20 +102,35 @@ def recorded_transfer(row: dict[str, Any]) -> dict[str, Any] | None:
     return doc
 
 
-def find_transfer(rows: Any, receipt: str, digest: str, project: str) -> tuple[str, str, dict[str, Any] | None] | None:
+def carries_brief(row: dict[str, Any], brief: str, target: str) -> bool:
+    """True when a ticket holds this exact brief where a transfer puts it: a new ticket's
+    description, or the quoted note on the existing target. Any agent can write Beads, so the
+    metadata and create key alone never make a ticket the receipt's: a planted ticket with another
+    text is never adopted and planned in its place."""
+    if target == NEW_TARGET:
+        return str(row.get("description") or "").strip() == brief.strip()
+    return row.get("id") == target and f"{BRIEF_OPEN}\n{brief}\n{BRIEF_CLOSE}" in str(row.get("notes") or "")
+
+
+def find_transfer(rows: Any, receipt: str, digest: str, project: str, *, brief: str,
+                  target: str) -> tuple[str, str, dict[str, Any] | None] | None:
     """The ticket of this receipt (`same`) or of another receipt for the same digest and project
-    (`duplicate`), from one board read; None when no ticket was made for either."""
+    (`duplicate`), from one board read; None when no ticket was made for either. A ticket that
+    records this receipt for another digest or target is returned as it is, so the caller refuses;
+    adopting one needs the brief as well."""
     rows = [row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)
             and BEAD_ID.match(row["id"])] if isinstance(rows, list) else []
     for row in rows:
         doc = recorded_transfer(row)
-        if doc is not None and doc["receipt"] == receipt:
+        if doc is not None and doc["receipt"] == receipt and (
+                doc["digest"] != digest or doc["target"] != target or carries_brief(row, brief, target)):
             return row["id"], "same", doc
-    created = find_created(rows, transfer_key(receipt))
+    holding = [row for row in rows if carries_brief(row, brief, target)]
+    created = find_created(holding, transfer_key(receipt))
     if created is not None:
         # The create happened but its metadata write did not: the create key still names it.
         return created, "same", None
-    for row in rows:
+    for row in holding:
         doc = recorded_transfer(row)
         if doc is not None and doc["digest"] == digest and doc["project"] == project and row.get("status") != "closed":
             return row["id"], "duplicate", doc
@@ -164,7 +179,7 @@ def _existing_target(target: str, bead: dict[str, Any] | None) -> dict[str, Any]
 
 def _ticket_for(checked: dict[str, str], now: datetime, effects: TransferEffects) -> tuple[str, str]:
     receipt, digest, target = checked["receipt"], checked["digest"], checked["target"]
-    found = find_transfer(effects.board(), receipt, digest, checked["project"])
+    found = find_transfer(effects.board(), receipt, digest, checked["project"], brief=checked["brief"], target=target)
     record = {"receipt": receipt, "digest": digest, "project": checked["project"], "target": target, "at": _stamp(now)}
     if found is not None:
         ticket, how, doc = found
@@ -221,5 +236,5 @@ def transfer(fields: dict[str, Any], *, project: str, now: datetime, effects: Tr
             "session": session if isinstance(session, str) else None, "lock_owner": None, "retry": None}
 
 
-__all__ = ["FIELDS", "NEW_TARGET", "Refused", "TransferEffects", "brief_note", "check_fields",
+__all__ = ["FIELDS", "NEW_TARGET", "Refused", "TransferEffects", "brief_note", "carries_brief", "check_fields",
            "find_transfer", "project_id_of", "transfer", "transfer_key"]

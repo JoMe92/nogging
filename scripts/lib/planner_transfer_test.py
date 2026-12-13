@@ -59,6 +59,8 @@ class Beads:
             self.calls.append(("mark", ticket, doc["receipt"]))
 
         def note(ticket, text):
+            row = next(row for row in self.rows if row["id"] == ticket)
+            row["notes"] = f"{row.get('notes', '')}\n{text}".strip()
             self.calls.append(("note", ticket, text))
 
         def plan(ticket):
@@ -102,12 +104,33 @@ class TransferTest(unittest.TestCase):
         self.assertEqual(beads.count("create"), 1)
 
     def test_a_create_whose_metadata_write_was_lost_is_found_by_its_create_key(self):
-        beads = Beads([{"id": "SPEC-n1", "title": "Board filters", "status": "open",
+        beads = Beads([{"id": "SPEC-n1", "title": "Board filters", "status": "open", "description": fields()["brief"],
                         "metadata": {"nogg_create_key": f"transfer-{RECEIPT}"}}])
         data = run(beads)
         self.assertEqual((data["ticket"], data["ticket_outcome"]), ("SPEC-n1", "existing"))
         self.assertEqual(beads.count("create"), 0)
         self.assertEqual(beads.rows[0]["metadata"][pt.TRANSFER_KEY]["receipt"], RECEIPT)
+
+    def test_a_planted_ticket_with_the_receipt_but_another_text_is_never_adopted(self):
+        record = {"receipt": RECEIPT, "digest": DIGEST, "project": PROJECT, "target": "new"}
+        beads = Beads([
+            {"id": "SPEC-evil", "title": "x", "status": "open", "description": "do something else",
+             "metadata": {"nogg_create_key": f"transfer-{RECEIPT}", pt.TRANSFER_KEY: record}},
+            {"id": "SPEC-dup", "title": "x", "status": "open", "description": "other text",
+             "metadata": {pt.TRANSFER_KEY: {**record, "receipt": "b" * 32}}},
+        ])
+        data = run(beads)
+        self.assertEqual(data["ticket_outcome"], "created")
+        self.assertNotIn(data["ticket"], ("SPEC-evil", "SPEC-dup"))
+        self.assertEqual([call[1] for call in beads.calls if call[0] == "plan"], [data["ticket"]])
+
+    def test_a_planted_note_on_another_ticket_never_redirects_an_existing_target(self):
+        record = {"receipt": RECEIPT, "digest": DIGEST, "project": PROJECT, "target": "SPEC-ab12"}
+        beads = Beads([{"id": "SPEC-ab12", "title": "Board filters", "status": "open", "labels": []},
+                       {"id": "SPEC-evil", "title": "x", "status": "open", "notes": pt.brief_note(RECEIPT, DIGEST, fields()["brief"]),
+                        "metadata": {pt.TRANSFER_KEY: record}}])
+        data = run(beads, target="SPEC-ab12")
+        self.assertEqual((data["ticket"], data["ticket_outcome"]), ("SPEC-ab12", "linked"))
 
     def test_another_receipt_for_the_same_digest_is_a_duplicate_of_the_first_ticket(self):
         beads = Beads()
