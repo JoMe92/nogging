@@ -8,7 +8,7 @@
 //   are allowed, with their pattern or limit; an action not in the table is unknown;
 // - a registry of named handlers: `ticket.plan`, `ticket.release`, `ticket.create`,
 //   `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`,
-//   `ticket.settings`, `ticket.roadmap`, `ticket.queue` and `ticket.answer`; the act's own fields (`params`) travel to nogg only
+//   `ticket.settings`, `ticket.roadmap`, `ticket.queue`, `ticket.answer` and `ticket.automation`; the act's own fields (`params`) travel to nogg only
 //   inside the single-use grant;
 // - a repeated idempotency key of the same session within ten minutes returns the existing
 //   action and calls nothing, unless that action `failed` (no verdict: a timeout, a lost
@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import { AUDIT_FILE } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
 import { removeGrant, writeGrant } from './grants.js';
+import { automationFields } from './automation-rules.js';
 
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
 export const ACTION_ID = /^[0-9a-f]{32}$/;
@@ -188,6 +189,10 @@ export const BODY_RULES = Object.freeze({
       other: (v) => typeof v === 'string' && v.length <= ROADMAP_LIMITS.changeChars && CHANGE_NAME.test(v),
     },
   },
+  // An automation write (TASK-NCW-027) sets the whole policy, pauses or resumes new automatic starts, or
+  // enrols or withdraws one released ticket by the scope digest the owner saw; each names the automation
+  // version it was read at. It shares the roadmap's slot: both write the one plan record.
+  'ticket.automation': { ticket: false, slot: ROADMAP_SLOT, required: ['op', 'version'], fields: automationFields },
   // An answer to one current worker question names the whole target the owner confirmed: the session,
   // its launch, its Bead and the question. nogg checks every one again at send and refuses a stale one.
   'ticket.answer': {

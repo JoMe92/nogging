@@ -680,7 +680,7 @@ The Console's state-changing requests are named actions (`ticket.plan`, `ticket.
 `ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`, `ticket.settings`, `ticket.roadmap`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
 a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
 Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap|queue`, and `nogg` decides
+Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap|queue|automation`, and `nogg` decides
 who may run those verbs, with the caller class of `nogg api caller`:
 
 | Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework`, `ticket settings`, `ticket roadmap` | `ticket link <id>` |
@@ -690,6 +690,10 @@ who may run those verbs, with the caller class of `nogg api caller`:
 | `session` | refused | only the planning session whose record's planning id is this ticket's |
 | `orchestrator` | refused | refused |
 | missing or unrecognised | refused | refused |
+
+**Automatic-start consent.** `ticket automation` (an operator or a Console grant only; the Orchestration Agent and every session are refused) records a policy, a pause and per-release enrolments on the roadmap plan record. An enrolment is consent to one release scope digest and plan commit, distinct from the release itself; a changed scope or plan voids it. It grants no session authority, is never a browser token for the orchestrator, and never authorises a merge or an acceptance signature. Unknown usage, quota or setup facts deny automatic starts.
+
+**Trust level of the automation state.** Beads metadata is writable by any process with `bd` access, so nogg signs every `nogg_automation` document it writes with HMAC-SHA256 under a key it keeps outside Beads: `.nogging/state/automation/signing.key`, 32 random bytes, mode `0600` in a `0700` directory, created on the first automation write and never by a read. Beside it, `high-water.json` records the version and digest of the newest document this host wrote. A missing or wrong signature, a missing or non-private key, an unreadable mark, or a document older than the mark reads as **unreadable**: no start is eligible from it, and the repairing write (a new policy or a pause) starts from the defaults, so a forged enrolment is never signed over. The key never appears in Beads, an argument or an API answer. This protects against forged or replayed Beads metadata, for example from an agent with `bd` access or another machine's Dolt push. It does **not** protect against a process running as the same OS user, which can read the key file: the Claude launch profiles keep their file tools out of `.nogging/state/console/` but not of this directory, and no profile stops a shell command. A same-user process can forge a signed state, so the admission run must verify the signature again at the moment of admission rather than trust an earlier read. The key is per host: in multi-machine mode a state written on another host reads as unreadable here until it is saved again on this one.
 
 **The grant.** For each action the Console writes `.nogging/state/console/grants/<id>.json`,
 the id being 32 hex characters from 16 random bytes, exclusively with mode `0600` in a `0700`

@@ -764,6 +764,48 @@ that is not eligible (`not_eligible`) and a peer in another step (`different_ste
 The queue lives on the roadmap's plan record under its own key `nogg_queue` with its own version: the
 Board's rank stays cosmetic and is never read or written by the queue, and no person is stored.
 
+## Automation
+
+Automation (`#/automation`, under Queue and Roadmap, linked from the Queue) controls which releases
+are eligible for automatic starts. **It is off by default.** Manual release keeps its own authority,
+and the panel itself starts, releases, merges and signs nothing: it records consent, constraints and
+a pause, and the operator's bounded admission run is what may later start enrolled work.
+It reads the `automation` section of `nogg api roadmap` every 60 seconds while it is open.
+
+**What holds automatic starts** lists every check in order, each with its reason and next step, and
+the headline names the first that fails:
+
+| Check | Passes when |
+| --- | --- |
+| Automatic starts | The policy is enabled. |
+| Policy | Time zone, start window, daily token budget, at least one harness, quota ceiling and capacity are all set; each missing one is a configuration error shown beside its field. |
+| Pause | New automatic starts are not paused. A pause names when and why; running Leads continue. |
+| Operator setup | An Orchestration Agent runs and an approved, enabled loop sends it its admission instruction. Otherwise the panel says **Awaiting operator setup**; it never creates or approves a loop. |
+| Start window | The local time in the policy's time zone is inside the window (only the window uses that zone; the budget counts per UTC day). The window follows the zone's clock across daylight saving, may run over midnight (it belongs to the day it opens), and a start skipped by a spring-forward opens just after the gap. |
+| Daily budget | Today's metered tokens are below the budget. The budget counts per **UTC day** (00:00 to 24:00 UTC), not in the window's time zone. Unknown or partial metering fails: it is never read as zero. |
+| Quota | At least one allowed harness has every quota window known and below the ceiling. Unknown or stale quota fails. |
+| Capacity | Fewer live Leads than the capacity (at most the Lead cap). Every live Lead counts, manual ones too, and a Lead whose state cannot be read still holds its slot. |
+
+**Enrolling a release.** Releasing a ticket and enrolling it are separate acts. **Released, not
+enrolled** lists each open ticket with a reviewed release scope; **Enrol** asks first and shows
+exactly what it binds: the ticket, its change, the plan commit and the tasks. The enrolment binds
+that scope's digest and plan commit; when the release scope or the plan on `develop` changes, the
+enrolment **drifts** ("the plan changed since it was enrolled") and nothing starts from it until the
+owner enrols again. An enrolled release also passes the Queue's own checks (adopted, released, no
+unfinished dependency, no conflict, a ready task) before it counts as eligible. **Withdraw** ends
+automatic starts of one release and keeps it released; the withdrawal stays in **History** with the
+audit, which records each act by how it came (`grant` or `operator`), never by who.
+
+The writes are the named action `ticket.automation`, which runs `nogg ticket automation --grant <id>`;
+the operator runs `nogg ticket automation --policy-file <f> | --pause [--reason <r>] | --resume |
+--enrol <ticket> --digest <d> | --withdraw <ticket>` with `--version <v>`. nogg decides again under the
+roadmap write lock, from a fresh read, and refuses a stale version (`automation_changed`, so a second
+owner never overwrites the first), a changed release scope (`scope_changed`), a changed plan
+(`plan_changed`) and a ticket without a reviewed release (`not_released`) without writing. The state
+lives on the roadmap's plan record under its own key `nogg_automation`, signed by nogg with a key it keeps
+outside Beads; an unsigned, edited or replayed older state, like one written by a newer Nogging, is read as
+unreadable and denies every start (see [Security model](security-model.md)). A newer one is never overwritten.
+
 ## Graph
 
 The Graph (`#/graph`, after Roadmap in the navigation) is a 2D map of the whole Beads graph, from

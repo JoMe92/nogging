@@ -382,7 +382,7 @@
           "additionalProperties": false
         },
         "queue": {
-          "description": "The execution queue (console-product-workspace §6): null when it alone could not be read.",
+          "description": "The execution queue (console-product-workspace \u00a76): null when it alone could not be read.",
           "type": [
             "object",
             "null"
@@ -668,6 +668,438 @@
             },
             "explanation": {
               "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "automation": {
+          "description": "Which releases are eligible for automatic work (console-product-workspace TASK-NCW-027): the policy, every check, the enrolments and a dry-run choice; null when it alone could not be read. It starts nothing.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "version",
+            "state",
+            "policy",
+            "errors",
+            "paused",
+            "checks",
+            "enrolments",
+            "withdrawn",
+            "candidates",
+            "next",
+            "explanation",
+            "merges",
+            "audit"
+          ],
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "state": {
+              "type": "string"
+            },
+            "policy": {
+              "type": "object",
+              "required": [
+                "enabled",
+                "timezone",
+                "window",
+                "budget_tokens",
+                "agents",
+                "quota_percent",
+                "capacity"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "timezone": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "window": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "start",
+                    "end",
+                    "days"
+                  ],
+                  "properties": {
+                    "start": {
+                      "type": "string"
+                    },
+                    "end": {
+                      "type": "string"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "mon",
+                          "tue",
+                          "wed",
+                          "thu",
+                          "fri",
+                          "sat",
+                          "sun"
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "budget_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1
+                },
+                "agents": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "pi",
+                      "antigravity"
+                    ]
+                  }
+                },
+                "quota_percent": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "capacity": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 5
+                }
+              },
+              "additionalProperties": false
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "field",
+                  "message"
+                ],
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "paused": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "at",
+                "reason"
+              ],
+              "properties": {
+                "at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "check",
+                  "ok",
+                  "reason",
+                  "action"
+                ],
+                "properties": {
+                  "check": {
+                    "enum": [
+                      "readable",
+                      "enabled",
+                      "configured",
+                      "not_paused",
+                      "setup",
+                      "window",
+                      "budget",
+                      "quota",
+                      "capacity"
+                    ]
+                  },
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "enrolments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "ticket",
+                  "change",
+                  "plan_commit",
+                  "tasks",
+                  "digest",
+                  "policy_version",
+                  "enrolled_at",
+                  "revoked_at",
+                  "revoked_reason",
+                  "eligible",
+                  "why"
+                ],
+                "properties": {
+                  "ticket": {
+                    "type": "string"
+                  },
+                  "change": {
+                    "type": "string"
+                  },
+                  "plan_commit": {
+                    "type": "string"
+                  },
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "digest": {
+                    "type": "string"
+                  },
+                  "policy_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enrolled_at": {
+                    "type": "string"
+                  },
+                  "revoked_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revoked_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "eligible": {
+                    "type": "boolean"
+                  },
+                  "why": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "code",
+                      "reason",
+                      "action"
+                    ],
+                    "properties": {
+                      "code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "action": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "withdrawn": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "ticket",
+                  "change",
+                  "plan_commit",
+                  "tasks",
+                  "digest",
+                  "policy_version",
+                  "enrolled_at",
+                  "revoked_at",
+                  "revoked_reason"
+                ],
+                "properties": {
+                  "ticket": {
+                    "type": "string"
+                  },
+                  "change": {
+                    "type": "string"
+                  },
+                  "plan_commit": {
+                    "type": "string"
+                  },
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "digest": {
+                    "type": "string"
+                  },
+                  "policy_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enrolled_at": {
+                    "type": "string"
+                  },
+                  "revoked_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revoked_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 10
+            },
+            "candidates": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "required": [
+                  "ticket",
+                  "change",
+                  "plan_commit",
+                  "tasks",
+                  "digest"
+                ],
+                "properties": {
+                  "ticket": {
+                    "type": "string"
+                  },
+                  "change": {
+                    "type": "string"
+                  },
+                  "plan_commit": {
+                    "type": "string"
+                  },
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "digest": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explanation": {
+              "type": "string"
+            },
+            "merges": {
+              "type": "string"
+            },
+            "audit": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "required": [
+                  "at",
+                  "op",
+                  "via",
+                  "detail"
+                ],
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "op": {
+                    "type": "string"
+                  },
+                  "via": {
+                    "type": "string"
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
             }
           },
           "additionalProperties": false

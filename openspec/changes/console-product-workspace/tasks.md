@@ -118,7 +118,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §6–7 and the workspace-delivery requirement with the same title. Show running, eligible, waiting and unreleased groups with one next-step explanation. Preview and confirm an adopted roadmap revision. Persist queue priority separately from cosmetic rank. Provide drag and keyboard moves, optimistic version checks, blocked paths and a read-only selection preview.
   Tests: small (stable sorting, ties, dependencies, conflicts, adopted step and rank independence). Medium (stale reorder, mobile alternatives, changed roadmap and cold restart). Check: scripts/console-queue.test.sh, console/test/workspace-queue.test.js.
 
-- [ ] TASK-NCW-027 [complex] [security] [~820 loc] Control which releases are eligible for automatic work.
+- [x] TASK-NCW-027 [complex] [security] [~820 loc] Control which releases are eligible for automatic work.
   Follow design §6–7 and the workspace-delivery requirement with the same title. Add a disabled-by-default Automation panel with per-revision enrolment and withdrawal, time zone and start window, budget, allowed routing, quota, capacity and pause of new starts. Expose policy preview, audit and configuration errors. Manual commands keep their own authority. Never implicitly authorise merges.
   Tests: small (time windows including DST, budget unknown, enrolment drift and missing setup). Medium (two owners changing policy, grant replay, revoke and refresh). Check: scripts/console-enrolment.test.sh, console/test/workspace-automation.test.js.
 
