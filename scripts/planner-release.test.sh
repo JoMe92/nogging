@@ -134,7 +134,23 @@ scope() {   # scope <tasks JSON> [access] [cap]
 grant 10000000000000000000000000000000 "$plan" ""
 refused "$(release 10000000000000000000000000000000)" scope_required
 nothing_happened "a grant without its scope"
-echo "ok   - a Console release without its reviewed scope is refused"
+# A grant without a plan commit matches a call without --plan-commit in the grant check: the scope
+# would bind no plan, so the release is refused before anything is read.
+python3 - "$grants/11000000000000000000000000000000.json" "$(scope '["TASK-BF-001"]')" <<'PY'
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = datetime.now(timezone.utc)
+doc = {"action": "ticket.release", "ticket": "SPEC-ab12", "params": json.loads(sys.argv[2]),
+       "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=120)).isoformat(),
+       "action_id": "a" * 32, "session_hash": "b" * 16}
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, json.dumps(doc).encode())
+os.close(fd)
+PY
+out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket release SPEC-ab12 --grant 11000000000000000000000000000000 </dev/null || true)"
+refused "$out" plan_commit_required
+nothing_happened "a grant without a plan commit"
+echo "ok   - a Console release without its reviewed scope or plan commit is refused"
 
 # Denied grants: the command line names another scope than the grant, or another plan commit.
 grant 20000000000000000000000000000000 "$plan" "$(scope '["TASK-BF-001"]')"

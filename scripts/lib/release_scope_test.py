@@ -187,6 +187,21 @@ class ScopedReleaseTests(unittest.TestCase):
         ct.release_ticket(lambda: scoped(["TASK-BF-001", "TASK-BF-003"], bead=earlier), rec.effects())
         self.assertIn("released again for a changed scope", rec.of("note")[0][1])
 
+    def test_an_unverifiable_recorded_scope_never_widens_to_the_whole_plan(self):
+        scope = rs.scope_document("board-filters", PLAN, ["TASK-BF-001"], "default", 3)
+        for broken in ({**scope, "tasks": ["TASK-BF-001", "TASK-BF-003", "TASK-BF-004"]}, {**scope, "version": 2},
+                       "TASK-BF-001"):
+            earlier = {**LINKED, "metadata": {"nogg_release": {"at": "2026-12-10T08:00:00Z", "plan_commit": PLAN,
+                                                               "by": "console", "scope": broken}}}
+            error = self.refused("scope_invalid", lambda earlier=earlier: scoped(None, bead=earlier, via="operator",
+                                                                                 confirmed=None))
+            self.assertIn("cannot be verified", error.message)
+            # A newly confirmed scope replaces it and is recorded.
+            rec = ReleaseRecorder()
+            data = ct.release_ticket(lambda earlier=earlier: scoped(["TASK-BF-001"], bead=earlier), rec.effects())
+            self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e001"])
+            self.assertEqual(rec.of("record")[0][1]["scope"]["digest"], scope["digest"])
+
     def test_a_manual_release_without_a_scope_keeps_the_whole_plan(self):
         data = ct.release_ticket(lambda: scoped(None, via="operator", confirmed=None), ReleaseRecorder().effects())
         self.assertEqual([entry["bead"] for entry in data["launched"]], ["SPEC-e001", "SPEC-e003", "SPEC-e004"])

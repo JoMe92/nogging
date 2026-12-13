@@ -599,7 +599,14 @@ def _release_held(facts: ReleaseFacts, effects: ReleaseEffects, redact: Callable
     # The reviewed scope (TASK-NCW-022): a confirmed one is checked against the facts read under
     # the lock; a recorded one is checked again, so a later call never starts work on a stale
     # approval. Either way a refusal records and starts nothing.
-    stored = rs.stored_scope((earlier or {}).get("scope"))
+    recorded_raw = (earlier or {}).get("scope")
+    stored = rs.stored_scope(recorded_raw)
+    if recorded_raw is not None and stored is None and facts.scope is None:
+        # A recorded scope that does not verify (a changed field, a newer version) never widens
+        # to the whole plan: only a newly confirmed scope replaces it.
+        raise Refused("scope_invalid", "the recorded release scope cannot be verified (its digest does not match or "
+                      "its version is unknown); nothing was started: confirm a scope again, or name it with --tasks",
+                      change=change, plan_commit=latest)
     closed_tasks = {task_id_of(item) for item in members if item.get("status") == "closed"}
     try:
         if facts.scope is not None:

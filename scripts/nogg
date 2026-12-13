@@ -10055,6 +10055,11 @@ def console_ticket_release_scope(args, grant, via):
             raise ct.Refused(error.code, error.message) from None
     fields = grants.bind_params(grant, given)
     if via == "grant":
+        # The grant check compares the grant's plan commit with --plan-commit, so a grant without
+        # one and a call without the flag would match: a reviewed scope must name its plan.
+        if not getattr(args, "plan_commit", None):
+            raise ct.Refused("plan_commit_required", "a release from the Console needs the plan commit its confirmation "
+                             "showed; nothing was released")
         if set(fields) != {"tasks", "access", "max_leads"}:
             raise ct.Refused("scope_required", "a release from the Console needs the reviewed scope its confirmation "
                              "showed: the tasks, the Lead access profile and the Lead cap; nothing was released")
