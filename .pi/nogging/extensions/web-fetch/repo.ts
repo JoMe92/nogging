@@ -50,10 +50,12 @@ const SKIP_LISTED = 200;
 const BINARY_NAME = /\.(png|jpe?g|gif|bmp|ico|webp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|zst|7z|rar|jar|war|class|so|dylib|dll|exe|o|a|lib|bin|dat|wasm|pyc|mp[34]|mov|avi|mkv|wav|flac|ogg|woff2?|ttf|otf|eot|sqlite|db)$/i;
 
 /** The fixed environment every Git process gets: nothing from the session leaks in. */
-export function gitEnv(home: string, path = process.env.PATH ?? "/usr/bin:/bin"): Record<string, string> {
+export function gitEnv(home: string, ceiling: string, path = process.env.PATH ?? "/usr/bin:/bin"): Record<string, string> {
   return {
     PATH: path,
     HOME: home,
+    // Git never searches above the temporary directory for a repository.
+    GIT_CEILING_DIRECTORIES: ceiling,
     XDG_CONFIG_HOME: join(home, ".config"),
     LANG: "C",
     LC_ALL: "C",
@@ -209,7 +211,7 @@ export async function readRepository(repo: Repo, options: ReadOptions = {}, deps
     const gitDir = join(scratch, "repo.git");
     await mkdir(home, { mode: 0o700 });
     await mkdir(template, { mode: 0o700 });
-    const env = gitEnv(home);
+    const env = gitEnv(home, base);
 
     // --- clone, measuring what arrives -----------------------------------
     let tooLarge: string | undefined;
@@ -218,7 +220,7 @@ export async function readRepository(repo: Repo, options: ReadOptions = {}, deps
         const why = receivedRefusal(bytes);
         if (why && !tooLarge) { tooLarge = why; controller.abort(new Limit(why)); }
       });
-    }, deps.pollMs ?? 250);
+    }, deps.pollMs ?? 100);
     let clone: Proc;
     try {
       clone = await runGit(git, cloneArgs(remote, gitDir, template, protocol), env, scratch, signal, { maxStdout: 64 * 1024 });
@@ -324,6 +326,13 @@ export async function readRepository(repo: Repo, options: ReadOptions = {}, deps
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onCancel);
-    if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+    if (scratch) {
+      try {
+        await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // A fixed message: the outcome is replaced, so nothing read is returned beside a leftover copy.
+        throw new Error("github_repo_read could not remove its scratch copy from the temporary directory; remove nogg-repo-* there by hand");
+      }
+    }
   }
 }
