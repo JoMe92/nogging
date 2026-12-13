@@ -9935,6 +9935,11 @@ def console_ticket_transfer(api, args, grant, via, now_fn):
                                      priority=board.DEFAULT_PRIORITY)
         with board.private_body_file(description) as body:
             return board._created_id(write(board.create_argv(checked, key, actor, body)))
+    def comment(ticket, text):
+        # The brief is the owner's text: it reaches Beads through a private file, never argv,
+        # where `ps` and /proc/<pid>/cmdline would show it.
+        with board.private_body_file(text) as body:
+            write(["comments", "add", ticket, "-f", body, "--actor", actor])
     effects = pt.TransferEffects(
         board=lambda: _ticket_bd_json("list", "--status", "all", "--limit", "0"),
         show=console_ticket_bead,
@@ -9942,6 +9947,7 @@ def console_ticket_transfer(api, args, grant, via, now_fn):
         mark=lambda ticket, doc: write(["update", ticket, "--set-metadata",
                                         f"{pt.TRANSFER_KEY}={json.dumps(doc, separators=(',', ':'))}", "--actor", actor]),
         note=lambda ticket, text: write(["update", ticket, "--append-notes", text, "--actor", actor]),
+        comment=comment,
         plan=lambda ticket: console_ticket_plan(api, ticket, via, now_fn),
         exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "transfer.lock"))
     return pt.transfer(fields, project=pt.project_id_of(str(ORCHESTRATOR_HOME)), now=now_fn(), effects=effects)

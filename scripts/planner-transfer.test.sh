@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # TASK-NCW-020: hand one approved revision to the formal planner exactly once.
-# Small: scripts/lib/planner_transfer_test.py and console/test/planner-transfer.test.js (digest,
-# target and project mismatch, duplicate request, consent). Medium: `nogg ticket transfer` in a
+# Small: scripts/lib/planner_transfer_test.py, run here, because scripts/test discovers only
+# *.test.sh files; console/test/planner-transfer.test.js runs in scripts/console.test.sh, which globs
+# every Console test, so it is not run again here. Medium: `nogg ticket transfer` in a
 # temporary repository with a stateful stub `bd` on PATH and a stub `scripts/nogg` standing in for
 # the planner's `session launch|kickoff`; the real scripts/nogg runs with NOGGING_ROOT pointing at
 # it. A double submission, a lost answer and its retry, and another planner holding the planning
-# lock leave one ticket and launch at most one planner. Offline: no agent, Dolt, tmux or network.
+# lock leave one ticket and launch at most one planner; an existing target gets the brief as one
+# comment, and the brief never appears in any argument vector. Offline: no agent, Dolt, tmux or network.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -13,7 +15,6 @@ source "$here/lib/test-env.sh"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/planner_transfer_test.py"
 echo "ok   - planner transfer unit tests"
-node --test "$root/console/test/planner-transfer.test.js"
 
 (
   while IFS='=' read -r name _; do
@@ -39,8 +40,9 @@ PY
   cat >"$work/bin/bd.py" <<'STUB'
 import json, os, sys
 args = sys.argv[1:]
-with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("bd " + " ".join(a.replace("\n", "\\n") for a in args) + "\n")
+for name in ("STUB_LOG", "STUB_ARGV"):
+    with open(os.environ[name], "a") as log:
+        log.write("bd " + " ".join(a.replace("\n", "\\n") for a in args) + "\n")
 if args[:2] == ["--readonly", "--sandbox"]:
     args = args[2:]
 path = os.environ["STUB_BOARD"]
@@ -61,6 +63,10 @@ elif args[0] == "create":
     board.append({"id": ticket, "title": title, "description": body, "status": "open", "labels": [], "metadata": meta})
     save()
     print(ticket)
+elif args[:2] == ["comments", "add"]:
+    row = next(row for row in board if row["id"] == args[2])
+    row.setdefault("comments", []).append(open(args[args.index("-f") + 1]).read())
+    save()
 elif args[0] == "update":
     row = next(row for row in board if row["id"] == args[1])
     if "--set-metadata" in args:
@@ -75,7 +81,7 @@ STUB
   # The stub planner: `session launch` prints the planner it started, `kickoff` succeeds.
   cat >"$work/scripts/nogg" <<'STUB'
 #!/usr/bin/env bash
-printf 'nogg %s\n' "$*" >>"$STUB_LOG"
+printf 'nogg %s\n' "$*" | tee -a "$STUB_ARGV" >>"$STUB_LOG"
 case "$1 $2" in
   "session launch") printf 'launched sf-planning-%s-tmux\n' "$6" ;;
   "session kickoff") ;;
@@ -84,7 +90,7 @@ esac
 STUB
   chmod +x "$work/scripts/nogg"
   git init -q "$work"
-  export STUB_LOG="$work/calls.log" STUB_BOARD="$work/board.json"
+  export STUB_LOG="$work/calls.log" STUB_ARGV="$work/argv.log" STUB_BOARD="$work/board.json"
   grants="$work/.nogging/state/console/grants"
   mkdir -p "$grants"
   chmod 700 "$work/.nogging/state/console" "$grants"
@@ -191,12 +197,32 @@ PY
   out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket transfer --receipt "$receipt" \
     --digest "$(printf 'e%.0s' {1..64})" --grant 77777777777777777777777777777777 </dev/null || true)"
   python3 -c 'import json,sys; e=json.loads(sys.argv[1])["error"]; assert e["code"] == "bad_grant", e' "$out"
-  for used in 1111 2222 3333 4444 5555 6666 7777; do
+
+  # An existing target: the brief reaches it as one comment from a private file, and a planner starts.
+  python3 - "$STUB_BOARD" <<'PY'
+import json, sys
+board = json.load(open(sys.argv[1]))
+board.append({"id": "SPEC-ab12", "title": "Board filters", "status": "open", "labels": [], "metadata": {}})
+json.dump(board, open(sys.argv[1], "w"))
+PY
+  out="$(transfer 88888888888888888888888888888888 cccccccccccccccccccccccccccccccc SPEC-ab12)"
+  python3 - "$out" "$STUB_BOARD" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert (data["outcome"], data["ticket"], data["ticket_outcome"]) == ("planning", "SPEC-ab12", "linked"), data
+row = next(row for row in json.load(open(sys.argv[2])) if row["id"] == "SPEC-ab12")
+assert len(row["comments"]) == 1 and "<<<brief\n## goals\nFilter the board by priority\nbrief>>>" in row["comments"][0], row
+assert row["metadata"]["nogg_transfer"]["target"] == "SPEC-ab12", row
+PY
+  # No argument vector of any call in this run held the brief: it went through files only.
+  ! grep -q "Filter the board" "$STUB_ARGV" || { echo "FAIL - the brief reached a command line"; exit 1; }
+  grep -q "^bd comments add SPEC-ab12 -f " "$STUB_ARGV" || { echo "FAIL - no comment was written from a file"; exit 1; }
+  for used in 1111 2222 3333 4444 5555 6666 7777 8888; do
     [[ ! -e "$grants/${used}${used}${used}${used}${used}${used}${used}${used}.json" ]] \
       || { echo "FAIL - grant $used was not used up"; exit 1; }
   done
 )
-echo "ok   - a mismatched target or digest is refused and every grant is used once"
+echo "ok   - a mismatched target or digest is refused; an existing target gets the brief from a file, never argv"
 
 # Class `unknown` without a grant is refused before anything is read.
 cd "$root"

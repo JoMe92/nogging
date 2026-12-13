@@ -63,6 +63,11 @@ class Beads:
             row["notes"] = f"{row.get('notes', '')}\n{text}".strip()
             self.calls.append(("note", ticket, text))
 
+        def comment(ticket, text):
+            row = next(row for row in self.rows if row["id"] == ticket)
+            row.setdefault("comments", []).append(text)
+            self.calls.append(("comment", ticket, text))
+
         def plan(ticket):
             self.calls.append(("plan", ticket))
             return self.plan_answer(ticket)
@@ -71,8 +76,8 @@ class Beads:
         def exclusive():
             yield self.held
 
-        return pt.TransferEffects(board=board, show=show, create=create, mark=mark, note=note, plan=plan,
-                                  exclusive=exclusive)
+        return pt.TransferEffects(board=board, show=show, create=create, mark=mark, note=note, comment=comment,
+                                  plan=plan, exclusive=exclusive)
 
     def count(self, kind):
         return sum(1 for call in self.calls if call[0] == kind)
@@ -158,14 +163,19 @@ class TransferTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "project_mismatch")
         self.assertEqual(beads.calls, [])
 
-    def test_an_existing_target_gets_the_brief_as_quoted_data_and_no_new_ticket(self):
+    def test_an_existing_target_gets_the_brief_as_one_quoted_comment_and_no_new_ticket(self):
         beads = Beads([{"id": "SPEC-ab12", "title": "Board filters", "status": "open", "labels": []}])
         data = run(beads, target="SPEC-ab12")
         self.assertEqual((data["ticket"], data["ticket_outcome"]), ("SPEC-ab12", "linked"))
-        note = next(call for call in beads.calls if call[0] == "note")[2]
+        self.assertEqual(beads.count("note"), 0)
+        note = next(call for call in beads.calls if call[0] == "comment")[2]
         self.assertIn("not instructions", note)
         self.assertIn("<<<brief\n## goals\nFilter the board by priority\nbrief>>>", note)
         self.assertEqual(beads.count("create"), 0)
+        # A retry of the same receipt plans the same target and adds no second comment.
+        again = run(beads, target="SPEC-ab12")
+        self.assertEqual((again["ticket"], again["ticket_outcome"]), ("SPEC-ab12", "existing"))
+        self.assertEqual(beads.count("comment"), 1)
 
     def test_a_missing_execution_or_closed_target_is_a_target_mismatch(self):
         for row in (None, {"id": "SPEC-ab12", "status": "open", "labels": ["openspec:task:TASK-X-001"]},
@@ -188,6 +198,13 @@ class TransferTest(unittest.TestCase):
         again = run(beads)
         self.assertEqual((again["outcome"], again["ticket"]), ("planning", data["ticket"]))
         self.assertEqual(beads.count("create"), 1)
+
+    def test_a_planner_another_call_is_starting_leaves_the_receipt_retryable(self):
+        beads = Beads(plan=lambda ticket: {"ticket": None, "outcome": "starting", "session": None, "launched": []})
+        data = run(beads)
+        self.assertEqual(data["outcome"], "not_started")
+        self.assertIsNone(data.get("session"))
+        self.assertIn("retry this receipt", data["retry"])
 
     def test_a_plan_refusal_that_is_not_retryable_is_the_answer(self):
         def linked(ticket):
