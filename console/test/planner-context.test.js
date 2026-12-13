@@ -173,6 +173,41 @@ test('a PDF of thousands of streams costs time in its size, not its size times i
   assert.equal(pdfText(doc2).text, 'seen\n\nform');
 });
 
+test('a long image dictionary holding the word obj is still an image, not text', () => {
+  const dict = `<< /Subtype /Image /Pad (${'x'.repeat(4096)} obj ${'y'.repeat(4096)}) >>`;
+  const doc = Buffer.from(`%PDF-1.4\n1 0 obj ${dict} stream\nBT (image) Tj ET\nendstream endobj\n`
+    + '2 0 obj << /Length 9 >> stream\nBT (seen) Tj ET\nendstream endobj\n', 'latin1');
+  assert.equal(pdfText(doc).text, 'seen');
+});
+
+test('a long run of digits before a stream costs linear time', () => {
+  const doc = Buffer.from(`%PDF-1.4\n${'1 '.repeat(100_000)}${'9'.repeat(200_000)} obj << >> stream\nBT (seen) Tj ET\nendstream endobj\n`, 'latin1');
+  const started = process.hrtime.bigint();
+  assert.equal(pdfText(doc).text, 'seen');
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(ms < 2000, `took ${ms} ms`);
+});
+
+test('an active name hidden behind a non-Flate filter chain is refused', () => {
+  const hex = Buffer.from('<< /S /JavaScript /JS (x) >>').toString('hex');
+  const doc = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter /ASCIIHexDecode >> stream\n${hex}>\nendstream endobj\n`, 'latin1');
+  assert.throws(() => pdfText(doc), refusal('active_content'));
+  const chain = deflateSync(Buffer.from('<< /S /Launch >>')).toString('hex');
+  const doc2 = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter [/AHx /Fl] >> stream\n${chain}>\nendstream endobj\n`, 'latin1');
+  assert.throws(() => pdfText(doc2), refusal('active_content'));
+  // ASCII85 of "/JS ": the name is found once decoded.
+  const a85 = Buffer.from('%PDF-1.4\n1 0 obj << /Filter /A85 >> stream\n<~01o.c~>\nendstream endobj\n', 'latin1');
+  assert.throws(() => pdfText(a85), refusal('active_content'));
+});
+
+test('a benign stream behind an unsupported filter stays bounded and unread', () => {
+  const doc = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter [/AHx /DCTDecode] >> stream\n${Buffer.from('BT (hidden) Tj ET').toString('hex')}>\nendstream endobj\n`
+    + '2 0 obj << /Length 9 >> stream\nBT (seen) Tj ET\nendstream endobj\n', 'latin1');
+  assert.equal(pdfText(doc).text, 'seen');
+  const big = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter /AHx >> stream\n${'20'.repeat(LIMITS.pdfInflateBytes + 16)}>\nendstream endobj\n`, 'latin1');
+  assert.throws(() => pdfText(big), refusal('too_large'));
+});
+
 // ---- small: isolation -------------------------------------------------------------------------
 
 test('extraction touches nothing but its buffer: no file, process, network or worker', async () => {
