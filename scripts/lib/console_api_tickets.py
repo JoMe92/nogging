@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
+import console_automation as automation
 import console_queue as queue
 import release_scope as scopes
 
@@ -96,6 +97,9 @@ class Sources:
     # Read the approved brief comment for an existing-target transfer; new-target briefs live in
     # the ticket description. This is read-only and never puts owner text on an argv.
     ticket_comments: Callable[[str], list] | None = None
+    # TASK-NCW-027: the usage and setup facts an enabled automation policy checks, `{loops, tokens_today,
+    # quota}` (console_automation.AutomationFacts); asked only while the policy is enabled.
+    automation_inputs: Callable[[], dict] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -864,8 +868,88 @@ def roadmap_data(src: Sources) -> dict[str, Any]:
         raise
     except Exception:
         queued = None   # the queue section alone is unavailable; the roadmap still answers
+    try:
+        automated = automation.automation_section(automation_facts(src, beads, graph, queued))
+    except BeadsUnavailable:
+        raise
+    except Exception:
+        automated = None   # unavailable alone; with no section the Console shows automation as off
     return {"changes": entries, "archived": archived[:ARCHIVED_LIMIT], "flow": flow_section(graph, src),
-            "order": _order(beads, open_changes, src), "queue": queued}
+            "order": _order(beads, open_changes, src), "queue": queued, "automation": automated}
+
+
+def _quota_percent(entry: Any) -> float | None:
+    """The highest used share of one harness, or None unless every window of it is known."""
+    windows = entry.get("windows") if isinstance(entry, dict) and entry.get("state") == "ok" else None
+    if not windows or any(not isinstance(w, dict) or w.get("state") != "known" for w in windows):
+        return None
+    shares = [w.get("used_percent") for w in windows]
+    return max(shares) if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in shares) else None
+
+
+def automation_setup(records: list[dict], loops: Any, src: Sources) -> dict[str, Any]:
+    """Whether an approved operator setup can run admissions (design §6): a live Orchestration Agent and
+    an enabled, approved loop that sends it its standing instruction. Neither is created or approved here."""
+    live = False
+    for rec in records:
+        if rec.get("role") == "orchestrator":
+            try:
+                live = live or session_state_of(rec, src) != "ended"
+            except Exception:
+                pass
+    sending = [entry for entry in loops if isinstance(entry, dict) and entry.get("mode") == "send"
+               and entry.get("target") == "orchestrator"   # `enabled` and `kept` are approved loops only
+               and entry.get("state") in ("enabled", "kept")] if isinstance(loops, list) else []
+    if not live:
+        return {"ready": False, "reason": "no Orchestration Agent is running"}
+    if not sending:
+        return {"ready": False, "reason": "no approved loop sends the orchestrator its admission instruction"}
+    return {"ready": True, "reason": None}
+
+
+def automation_facts(src: Sources, beads: list, graph: Graph, queued: dict | None) -> "automation.AutomationFacts":
+    """The facts of the automation preview and its writes from one read (TASK-NCW-027): each open ticket's
+    recorded release scope, the queue items, the live Leads and, only while the policy is enabled, the
+    usage and setup facts. A fact that cannot be read stays unknown, which denies automatic starts."""
+    found: dict[str, dict | None] = {}
+    for identifier, bead in graph.beads.items():
+        if kind_of(bead) != "ticket" or bead.get("status") == "closed":
+            continue
+        raw = raw_release(bead)
+        scope = scopes.stored_scope(raw.get("scope")) if raw else None
+        if scope:
+            found[identifier] = {key: scope[key] for key in ("change", "plan_commit", "tasks", "digest")}
+    items = {item["change"]: item for group in (queued or {}).get("groups", []) for item in group["items"]}
+    records = _records(src)
+    live = 0
+    for rec in records:
+        if rec.get("role") == "lead":
+            try:
+                live += session_state_of(rec, src) != "ended"
+            except Exception:
+                live += 1   # an unknown Lead never frees a slot
+    now = src.now().astimezone(timezone.utc)
+    facts = automation.AutomationFacts(
+        beads=beads, scopes=found, queue_items=items, plan_commit=lambda name: _guarded_commit(src, name),
+        live_leads=live, max_leads=_settings(src.console_config())[0]["max_leads"], now=now)
+    state = automation.read_automation(beads)
+    if state.policy.get("enabled") and not state.unreadable and src.automation_inputs is not None:
+        try:
+            inputs = src.automation_inputs() or {}
+            facts.setup = automation_setup(records, inputs.get("loops"), src)
+            tokens = inputs.get("tokens_today")
+            facts.tokens_today = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else None
+            facts.quota = {harness: _quota_percent(entry) for harness, entry in (inputs.get("quota") or {}).items()}
+        except Exception:
+            facts.setup = {"ready": False, "reason": "the setup and usage facts could not be read"}
+    return facts
+
+
+def _guarded_commit(src: Sources, name: str) -> str | None:
+    try:
+        return src.plan_commit(name)
+    except Exception:
+        return None
 
 
 def queue_facts(src: Sources, beads: list, graph: Graph, open_changes: list[str]) -> "queue.QueueFacts":
