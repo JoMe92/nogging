@@ -18,13 +18,18 @@ hand-off of the same day (development cuts 1 and 7):
   and measured hand-offs, lost or duplicate messages, resume time, interventions, tokens and
   load on the delivery host.
 
-The Product Owner answered the design's open questions the same day:
+The Product Owner answered the design's open questions on 2026-12-11, then revised the
+orchestration decision on 2026-12-13:
 
 - No OS sandbox for Pi, so no isolation switch either.
-- Pi shall become available as the Orchestration Agent, after `dual-runtime-orchestrator`.
+- Pi planning research is planned separately; the planning route stays unchanged until the
+  runtime comparison is reviewed.
 - Lead and specialist go Pi-first now; planning follows after the comparison report.
 - Pi shall be able to use every provider's models; `pi-harness-parity` plans that, and the
   comparison uses it.
+- The Orchestration Agent stays on Claude Code until the Nogging Console works well enough for
+  the Product Owner to work fully remote through it. Pi orchestrator work is deferred to
+  `pi-orchestrator`.
 
 ## What Changes
 
@@ -47,16 +52,11 @@ The Product Owner answered the design's open questions the same day:
   report. Pi runs on the same model as Claude or Codex where the Product Owner has registered
   that provider in Pi, and each runtime also runs one small planning session. Its numbers inform
   when planning moves to Pi; they decide nothing by themselves.
-- **Pi as the Orchestration Agent.** After `dual-runtime-orchestrator`, `orchestrator start
-  --agent pi` runs the one Orchestration Agent on Pi: the same singleton, a profile that keeps
-  the command floor, start only on trust the operator gave, the phone channel through the
-  Console (read its conversation, send it a confirmed message), and exact resume of its own
-  conversation after a crash, a restart or a reboot. An unsigned live acceptance closes it.
-
-Not in this change: an OS sandbox for Pi (decided no), Happier or another remote-control service
-for Pi, Console messaging for a Claude or Codex orchestrator, Pi's RPC mode, the Codex App Server or
-the Claude Agent SDK as adapters, web search, and any change to dispatch, loops, session wake or
-Antigravity. The design's open questions say why.
+Not in this change: Pi as the Orchestration Agent (deferred to `pi-orchestrator` by the
+Product Owner on 2026-12-13), an OS sandbox for Pi (decided no), Happier or another
+remote-control service for Pi, Pi's RPC mode, the Codex App Server or the Claude Agent SDK as
+adapters, web search, and any change to dispatch, loops, session wake or Antigravity. The
+design's open questions say why.
 
 ## Capabilities
 
@@ -70,26 +70,18 @@ Antigravity. The design's open questions say why.
 - `session-observability`: runtime capabilities become a versioned contract with enforcing
   controls, isolation and effective authority, served to the Console; missing isolation is
   reported and not enforced.
-- `orchestration-agent`: Pi becomes a selectable orchestrator runtime with its singleton, trust,
-  phone access and exact resume.
-- `launch-profiles`: a Pi orchestrator profile that keeps the command floor.
-- `console` (specified by the open change `nogging-console`): a conversation view and one
-  confirmed message action for a Pi orchestrator.
 
 ## Impact
 
 - **Changed code:** the capability derivation and `session launch` in `scripts/nogg`, `nogg route`
   in `scripts/nogg` and `scripts/lib/agent_routing.py`, a `nogg api capabilities` reader under
-  `scripts/lib/`, the Console's Agents page, `bin/lib/manifest.js`; the orchestrator selection,
-  supervisor, adoption, trust preflight and resume in `scripts/nogg`, the Pi guard's
-  orchestrator rule, the Console's session page and action table.
-- **New code:** a template routing preset under `templates/`, a comparison collector under
-  `scripts/`, `.nogging/launch-profiles/orchestrator.pi.toml`, `.pi/prompts/orchestrate.md`, a
-  `nogg api` conversation reader and the `orchestrator.message` Console action.
+  `scripts/lib/`, the Console's Agents page and `bin/lib/manifest.js`.
+- **New code:** a template routing preset under `templates/` and a comparison collector under
+  `scripts/`.
 - **Docs:** a new `docs/pi-primary.md`, `docs/agent-capabilities.md` (from TASK-PIH-009),
   `docs/configuration.md`, `docs/console-api.md`, `docs/console.md`, `docs/using-with-pi.md`,
-  `docs/security-model.md`, `docs/operating-model.md` *Orchestration*, `CHANGELOG.md`, and two
-  unsigned acceptance reports.
+  `CHANGELOG.md`, and an unsigned comparison report.
 - **Behaviour for existing users:** none until they opt in: no routing file is written without
-  `--write`, the capability JSON keeps every existing key, and the orchestrator stays on its
-  selected runtime until an operator runs `orchestrator start --agent pi`.
+  `--write`, the capability JSON keeps every existing key, and the Orchestration Agent stays on
+  Claude Code until the Product Owner lifts the deferred decision after the Console supports
+  fully remote work.
