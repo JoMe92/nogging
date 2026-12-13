@@ -83,3 +83,7 @@
 .graph-text { margin: 0 0 var(--space-3); }
 .graph-text > summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--text-2); }
 .graph-text-list { margin: 0; padding-left: var(--space-4); overflow-wrap: anywhere; }
+
+/* Touch targets (TASK-CUX-002): every Graph link and control is at least --target (44 px) high on
+   a phone; the buttons and the timeline are the shared 44 px controls. */
+.graph a { display: inline-flex; align-items: center; min-height: var(--target); }

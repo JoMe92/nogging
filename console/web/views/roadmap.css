@@ -84,3 +84,7 @@
 .order-legend-list dd { margin: 0; overflow-wrap: anywhere; }
 .order-text-steps, .order-text-reasons { margin: 0 0 var(--space-2); padding-left: var(--space-4); overflow-wrap: anywhere; }
 .order-move-forbidden { opacity: var(--disabled-opacity); cursor: not-allowed; }
+
+/* Touch targets (TASK-CUX-002): every Roadmap row link is at least --target (44 px) high, also in
+   compact density, which trims only the padding around it. */
+.roadmap a { display: inline-flex; align-items: center; min-height: var(--target); }

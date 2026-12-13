@@ -79,3 +79,16 @@ test('Ticket link and action targets are 44 px', () => {
   assertTarget(at, '.detail-back a');
   assert.equal(at('.related a', 'min-height'), 'var(--target)');
 });
+test('Roadmap row targets are 44 px', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/roadmap.css');
+  assertTarget(at, '.roadmap a');
+  assert.equal(at('.roadmap-tasks summary', 'min-height'), 'var(--target)');
+  assert.equal(at('.order-handle', 'min-height'), 'var(--target)');
+});
+
+test('Graph controls are 44 px', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/graph.css');
+  assertTarget(at, '.graph a');
+  assert.equal(at('.graph-text > summary', 'min-height'), 'var(--target)');
+  assert.equal(at('.graph-roadmap-link[hidden]', 'display'), 'none', 'a hidden link stays hidden');
+});
