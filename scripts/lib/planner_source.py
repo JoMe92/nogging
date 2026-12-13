@@ -16,9 +16,11 @@ from typing import Any, Callable
 LIMITS = {"entries": 300, "search_dirs": 30, "search_files": 100, "search_bytes": 1024 * 1024, "search_file_bytes": 128 * 1024,
           "search_results": 20, "lines": 400, "read_bytes": 1024 * 1024, "text_chars": 48 * 1024, "path_chars": 300}
 # The same private paths planner_pi_readers.ts never reads.
-DENIED = [re.compile(p, re.I if i in (0, 1, 2, 6) else 0) for i, p in enumerate((
+DENIED = [re.compile(p, re.I if i in (0, 1, 2, 6, 7, 8, 9, 10) else 0) for i, p in enumerate((
     r"(^|/)\.env(\.|$)", r"\.(pem|key|p12|pfx|keystore)$", r"(^|/)id_(rsa|dsa|ecdsa|ed25519)",
-    r"(^|/)\.git(/|$)", r"(^|/)\.nogging/state(/|$)", r"(^|/)\.beads(/|$)", r"(^|/)(credentials|secrets?)(\.|/|$)"))]
+    r"(^|/)\.git(/|$)", r"(^|/)\.nogging/state(/|$)", r"(^|/)\.beads(/|$)", r"(^|/)(credentials|secrets?)(\.|/|$)",
+    r"(^|/)\.(netrc|npmrc|pgpass|git-credentials)$", r"(^|/)\.(ssh|aws|gnupg)(/|$)", r"(^|/)\.kube/config$",
+    r"(^|/)\.docker/config\.json$"))]
 COMMIT = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
 
@@ -194,6 +196,8 @@ def search_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, ra
             lines = body.decode("utf-8").splitlines()
         except UnicodeDecodeError:
             continue
+        # Match against scrubbed text: a secret's prefix never finds the line that held it.
+        lines = scrub("\n".join(lines)).split("\n")
         for index, line in enumerate(lines):
             if needle not in line.casefold():
                 continue
