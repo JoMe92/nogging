@@ -26,6 +26,15 @@ export const REFUSAL_TEXT = Object.freeze({
   unknown_revision: 'That plan revision is no longer available.',
   unknown_proposal: 'That plan suggestion is no longer available.',
   unknown_draft: 'There is no such draft for this owner.',
+  consent_required: 'Confirm that this exact brief may leave the private chat first.',
+  digest_mismatch: 'The plan changed since you reviewed it. Review the fresh preview and confirm again.',
+  target_mismatch: 'The preview was made for another ticket. Review it again.',
+  project_mismatch: 'This preview was made for another project.',
+  scope_blocked: 'The preview still has open issues. Resolve them before handing it over.',
+  no_revision: 'Save a plan revision before handing it over.',
+  brief_too_large: 'The brief is too large to hand over. Narrow the scope.',
+  idempotency_conflict: 'This confirmation was already used for another preview. Confirm the current one again.',
+  unknown_receipt: 'That hand-over is no longer available.',
   bad_title: 'A title is 1 to 120 characters of text.',
   draft_limit: 'This owner has the most drafts it can keep.',
   project_mismatch: 'The planner state on the host belongs to another project, so nothing is shown.',
@@ -232,6 +241,10 @@ export function plannerClient(fetchFn) {
     // The versioned plan artifact (TASK-NCW-017) is private to the draft owner.
     plan: (id) => get(`${draft(id)}/plan`),
     planAction: (id, action, fields) => post(`${draft(id)}/plan/${encodeURIComponent(action)}`, fields),
+    // The hand-over to formal planning (TASK-NCW-020): the server's own preview, one confirmation, a retry.
+    transferPreview: (id) => get(`${draft(id)}/transfer`),
+    transfer: (id, fields) => post(`${draft(id)}/transfer`, fields),
+    retryTransfer: (id, receipt) => post(`${draft(id)}/transfer/${encodeURIComponent(receipt)}/retry`, {}),
     comparePlan: (id, from, to) => get(`${draft(id)}/plan/compare?${new URLSearchParams({ from, to }).toString()}`),
     // The conversation and its lifetime (TASK-NCW-009).
     conversation: (id, { since = null, before = null } = {}) => {

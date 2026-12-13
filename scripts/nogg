@@ -9499,6 +9499,8 @@ def console_ticket_command(args):
             data = console_ticket_queue(api, args, claimed.get("doc"), via, records, now_fn)
         elif args.verb == "answer":
             data = console_ticket_answer(api, args, claimed.get("doc"), via, now_fn)
+        elif args.verb == "transfer":
+            data = console_ticket_transfer(api, args, claimed.get("doc"), via, now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -9910,6 +9912,45 @@ def console_ticket_plan(api, ticket, via, now_fn):
         note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via),
         exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket)))
     return ct.plan_ticket(read_facts, effects, redact=scrub)
+
+
+def console_ticket_transfer(api, args, grant, via, now_fn):
+    """`nogg ticket transfer` behind the gate (console-product-workspace TASK-NCW-020): the
+    receipt, preview digest, project and target from the grant (a command-line field must equal
+    it) or the operator's flags; one board read under the checkout-wide transfer lock finds or
+    makes the receipt's one human ticket, then `nogg ticket plan` hands it to the planner."""
+    import console_ticket as ct
+    import console_ticket_board as board
+    import console_ticket_grants as grants
+    import planner_transfer as pt
+    given = {name: getattr(args, name, None) for name in ("receipt", "digest", "project", "target", "title")}
+    given = {name: value for name, value in given.items() if value is not None}
+    if getattr(args, "brief_file", None):
+        given["brief"] = board.read_text_file(args.brief_file, "brief", pt.BRIEF_MAX_BYTES)
+    fields = grants.bind_params(grant, given)
+    write = lambda argv: board.checked_write(lambda argv: _ticket_bd(*argv), argv)
+    actor = board.actor_for(via)
+    def create(title, description, key):
+        checked = board.CreateFields(title=title, description=description, type="feature",
+                                     priority=board.DEFAULT_PRIORITY)
+        with board.private_body_file(description) as body:
+            return board._created_id(write(board.create_argv(checked, key, actor, body)))
+    def comment(ticket, text):
+        # The brief is the owner's text: it reaches Beads through a private file, never argv,
+        # where `ps` and /proc/<pid>/cmdline would show it.
+        with board.private_body_file(text) as body:
+            write(["comments", "add", ticket, "-f", body, "--actor", actor])
+    effects = pt.TransferEffects(
+        board=lambda: _ticket_bd_json("list", "--status", "all", "--limit", "0"),
+        show=console_ticket_bead,
+        create=create,
+        mark=lambda ticket, doc: write(["update", ticket, "--set-metadata",
+                                        f"{pt.TRANSFER_KEY}={json.dumps(doc, separators=(',', ':'))}", "--actor", actor]),
+        note=lambda ticket, text: write(["update", ticket, "--append-notes", text, "--actor", actor]),
+        comment=comment,
+        plan=lambda ticket: console_ticket_plan(api, ticket, via, now_fn),
+        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "transfer.lock"))
+    return pt.transfer(fields, project=pt.project_id_of(str(ORCHESTRATOR_HOME)), now=now_fn(), effects=effects)
 
 
 def _ticket_nogg_call(argv, timeout):
@@ -20352,6 +20393,15 @@ def main():
     tachoice.add_argument("--option", type=int, default=None, metavar="N", help="answer with the question's option N")
     tachoice.add_argument("--text", default=None, help="a free answer")
     tanswer.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    ttransfer = ticket_sub.add_parser("transfer", help="hand one confirmed Prepare brief to the formal planner as one "
+                                      "human ticket (the operator or a Console grant)")
+    ttransfer.add_argument("--receipt", default=None, help="the transfer receipt (32 hex characters)")
+    ttransfer.add_argument("--digest", default=None, help="the preview digest the owner confirmed (64 hex characters)")
+    ttransfer.add_argument("--project", default=None, help="the planner project id (32 hex characters)")
+    ttransfer.add_argument("--target", default=None, help="`new`, or the existing ticket the preview named")
+    ttransfer.add_argument("--title", default=None, help="the new ticket's title, 1 to 200 characters")
+    ttransfer.add_argument("--brief-file", dest="brief_file", default=None, help="the brief: UTF-8 text, at most 8 KiB")
+    ttransfer.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
