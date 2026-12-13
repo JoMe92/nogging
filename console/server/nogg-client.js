@@ -280,6 +280,15 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return run('planner', 'capabilities', [], { anyVersion: false, inheritStdin: false, ...settings });
   }
 
+  /** Scrub a candidate query with the host's shared secret scrubber before the consent preview. */
+  function plannerResearchPreview({ query }) {
+    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || /[\0-\x1f\x7f]/.test(query)) {
+      return Promise.reject(new NoggError('bad_request', 'public research needs a bounded query'));
+    }
+    return run('planner', 'web-search', ['--preview'], { anyVersion: false, inheritStdin: false,
+      stdinText: JSON.stringify({ query }), timeoutMs: 10_000, maxBytes: 16 * 1024 });
+  }
+
   /** Public research runs in the narrow host adapter; the exact public query travels on stdin. */
   function plannerResearch({ query, grant, signal }) {
     if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || /[\0-\x1f\x7f]/.test(query)
@@ -418,7 +427,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     return data;
   }
 
-  return { call, ticket, stream, checkVersion, plannerCapabilities, plannerTurn, plannerSource, plannerResearch };
+  return { call, ticket, stream, checkVersion, plannerCapabilities, plannerTurn, plannerSource, plannerResearchPreview, plannerResearch };
 }
 
 /**

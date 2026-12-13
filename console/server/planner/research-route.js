@@ -32,7 +32,11 @@ export async function handleResearch(ctx, { kind, id, item, owner, body, state }
     if (!ID.test(id ?? '') || !ID.test(owner ?? '')) throw new DraftRefused(400, 'bad_draft', 'not a draft id');
     if (kind === 'research') return ctx.sendJson(200, { citations: records(state, owner, id).filter((entry) => entry.removed !== true).map(publicCitation) });
     if (kind === 'research-preview') {
-      const query = validateQuery(body.query);
+      const requested = validateQuery(body.query);
+      const preview = ctx.deps.nogg?.plannerResearchPreview ?? ctx.deps.plannerResearchPreview;
+      if (typeof preview !== 'function') throw new ResearchRefused('adapter_unavailable', 'The host public research adapter is unavailable.');
+      const scrubbed = await preview({ query: requested });
+      const query = validateQuery(scrubbed?.query);
       const token = randomBytes(24).toString('hex');
       if (!previews.has(ctx.deps)) previews.set(ctx.deps, new Map());
       previews.get(ctx.deps).set(token, { owner, chat: id, query, expires: Date.now() + QUERY_TTL_MS });
@@ -91,7 +95,7 @@ export async function handleResearch(ctx, { kind, id, item, owner, body, state }
     if (error instanceof ResearchRefused) return refuse(error.code === 'bad_query' ? 400 : 503, error.code, error.message);
     if (error instanceof DraftRefused) return refuse(error.status, error.code, error.message);
     const publicCode = new Set(['provider_unconfigured', 'unsafe_url', 'timeout', 'cancelled', 'page_unavailable',
-      'unsupported_page', 'response_too_large', 'redirect_limit', 'bad_grant', 'not_allowed', 'bad_query']);
+      'unsupported_page', 'unsupported_encoding', 'response_too_large', 'redirect_limit', 'bad_grant', 'not_allowed', 'bad_query']);
     if (publicCode.has(error?.code)) return refuse(error.code === 'bad_query' ? 400 : 503, error.code, String(error.message).slice(0, 240));
     return refuse(503, 'research_unavailable', 'Public research could not be completed. Local planning can continue.');
   }

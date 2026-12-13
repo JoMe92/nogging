@@ -9738,7 +9738,7 @@ def console_planner_web_search(args, api, caller_class, grants_dir, now_fn):
     import hashlib
     import planner_web_search as research
     import console_ticket_grants as grants
-    if caller_class != "unknown" or not args.grant:
+    if caller_class != "unknown" or (not args.preview and not args.grant):
         print(json.dumps(api.envelope(error={"code": "not_allowed", "message": "public research needs a Console consent grant"}), ensure_ascii=False))
         return 1
     try:
@@ -9749,7 +9749,10 @@ def console_planner_web_search(args, api, caller_class, grants_dir, now_fn):
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             raise research.Refused("bad_query", "The public query input is invalid.") from None
-        query = research.query_text(payload.get("query") if isinstance(payload, dict) else None)
+        query = research.scrub_query(payload.get("query") if isinstance(payload, dict) else None)
+        if args.preview:
+            print(json.dumps(api.envelope({"query": query}), ensure_ascii=False))
+            return 0
         doc = grants.claim_grant(grants_dir, args.grant, action="planner.research", ticket=None,
                                  plan_commit=None, now=now_fn)
         params = doc.get("params") if isinstance(doc, dict) else None
@@ -20186,6 +20189,7 @@ def main():
     pturn.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     pweb = planner_sub.add_parser("web-search", help="one query-bound public search and bounded page retrieval (Console consent grant only)")
     pweb.add_argument("--grant", default=None, help="the Console consent grant id (32 hex characters)")
+    pweb.add_argument("--preview", action="store_true", help="scrub a query for the Console consent preview without searching")
     psource = planner_sub.add_parser("source", help="browse or search bounded committed project text for the planning evidence chooser (read only)")
     psource.add_argument("--path", default="", help="a path relative to the project root; empty for the root")
     psource.add_argument("--start", type=int, default=None, help="the first line (from 1)")

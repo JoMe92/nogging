@@ -17,13 +17,16 @@ import ssl
 import time
 from html.parser import HTMLParser
 from urllib.parse import urlencode, urljoin, urlsplit
+import session_signals as signals
 
 QUERY_BYTES = 500
 MAX_RESULTS = 5
+# Content-Encoding is rejected, so this cap is both the wire and decoded size.
 MAX_BYTES = 256 * 1024
 MAX_EXCERPT = 4000
 MAX_REDIRECTS = 3
 TIMEOUT = 8
+MAX_FETCH_SECONDS = 12
 MAX_TOTAL_SECONDS = 40
 
 
@@ -41,6 +44,11 @@ def query_text(value: object) -> str:
     if not value or len(value.encode("utf-8")) > QUERY_BYTES or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise Refused("bad_query", f"A query must be plain text of at most {QUERY_BYTES} bytes.")
     return value
+
+
+def scrub_query(value: object) -> str:
+    """Normalize and scrub secrets with the shared Nogging scrubber before consent or egress."""
+    return query_text(signals.scrub_secrets(query_text(value)))
 
 
 def public_ip(value: str) -> bool:
@@ -82,33 +90,52 @@ def request_pinned(value: str, headers: dict[str, str] | None = None, *, deadlin
     if parsed.query:
         path += "?" + parsed.query
     error = None
+
+    def timeout_left() -> float:
+        if deadline is None:
+            return TIMEOUT
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Refused("timeout", "Public research reached its time limit.")
+        return min(TIMEOUT, remaining)
+
     for address in addresses:
         raw = None
+        conn = None
         try:
-            remaining = max(0.0, deadline - time.monotonic()) if deadline is not None else TIMEOUT
-            if remaining <= 0:
-                raise Refused("timeout", "Public research reached its total time limit.")
-            timeout = min(TIMEOUT, remaining)
+            timeout = timeout_left()
             raw = socket.create_connection((address, 443), timeout=timeout)
             tls = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
             conn = http.client.HTTPSConnection(parsed.hostname, timeout=timeout, context=ssl.create_default_context())
             conn.sock = tls
+            conn.sock.settimeout(timeout_left())
             conn.request("GET", path, headers={"Accept": "text/html, text/plain;q=0.9", "User-Agent": "Nogging-Planner/1", **(headers or {})})
+            conn.sock.settimeout(timeout_left())
             response = conn.getresponse()
+            response_headers = {key.lower(): value for key, value in response.getheaders()}
+            if "content-encoding" in response_headers:
+                raise Refused("unsupported_encoding", "Encoded public responses are not accepted.")
             body = bytearray()
             while True:
+                conn.sock.settimeout(timeout_left())
                 chunk = response.read(min(16 * 1024, MAX_BYTES + 1 - len(body)))
+                timeout_left()
                 if not chunk:
                     break
                 body.extend(chunk)
                 if len(body) > MAX_BYTES:
                     raise Refused("response_too_large", "The public response exceeded the size limit.")
-            return response.status, {key.lower(): value for key, value in response.getheaders()}, bytes(body)
+            return response.status, response_headers, bytes(body)
         except Refused:
             raise
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
             error = exc
         finally:
+            if conn:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
             if raw:
                 try:
                     raw.close()
@@ -145,8 +172,13 @@ def strip_html(value: bytes) -> str:
 
 def fetch_page(value: str, *, deadline: float | None = None) -> tuple[str, str, str]:
     current = value
+    fetch_deadline = time.monotonic() + MAX_FETCH_SECONDS
+    if deadline is not None:
+        fetch_deadline = min(fetch_deadline, deadline)
     for hop in range(MAX_REDIRECTS + 1):
-        status, headers, body = request_pinned(current, deadline=deadline)
+        if time.monotonic() >= fetch_deadline:
+            raise Refused("timeout", "Public page retrieval reached its time limit.")
+        status, headers, body = request_pinned(current, deadline=fetch_deadline)
         if status in (301, 302, 303, 307, 308):
             location = headers.get("location")
             if not location or hop == MAX_REDIRECTS:
@@ -181,7 +213,7 @@ def brave_search(query: str, key: str, *, deadline: float | None = None) -> list
 
 
 def run(query: object, key: str | None = None, *, search_fn=brave_search, fetch_fn=fetch_page) -> dict:
-    query = query_text(query)
+    query = scrub_query(query)
     key = key if key is not None else os.environ.get("NOGG_PLANNER_BRAVE_API_KEY")
     if not isinstance(key, str) or not key.strip():
         raise Refused("provider_unconfigured", "Public search is not configured on this host; local planning can continue.")
