@@ -85,7 +85,7 @@ test('the shell has one main navigation with every parent, a bottom bar and the 
   assert.equal(attr(rail, 'aria-label'), 'Main');
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), SECTIONS.map((s) => [s.label, s.href]));
   assert.equal(attr(bottom, 'aria-label'), 'Quick links');
-  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Home', 'Planner', 'Work', 'More']);
+  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Overview', 'Planner', 'Features', 'More']);
   assert.equal(findAll(shell, (n) => n.tag === 'main').length, 1);
   assert.equal(find(shell, (n) => n.tag === 'main'), main);
   assert.equal(attr(shell, 'data-rail'), 'open');
@@ -182,7 +182,7 @@ test('the open-work count shows on Overview and Home and nowhere else, and goes 
   built.setCount(3, { text: '3', label: '3 to act on' });
   assert.equal(badged(), 2);
   assert.equal(attr(built.sectionLinks[0], 'aria-label'), 'Overview, 3 to act on');
-  assert.equal(attr(built.bottomItems[0], 'aria-label'), 'Home, 3 to act on');
+  assert.equal(attr(built.bottomItems[0], 'aria-label'), 'Overview, 3 to act on');
   built.setCount(5, { text: '5', label: '5 to act on' });
   assert.equal(badged(), 2, 'a new count replaces the old badge');
   built.setCount(0, { text: '', label: '' });

@@ -38,7 +38,10 @@ test('an unknown or unsafe address is not found', () => {
 test('the navigation names every parent section, each of which opens a view that exists', () => {
   assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Settings']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
-  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Home', 'Planner', 'Work', 'More']);
+  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Overview', 'Planner', 'Features', 'More']);
+  for (const item of BOTTOM_BAR.filter((entry) => entry.section)) {
+    assert.deepEqual([item.label, item.href], [sectionById(item.section).label, sectionById(item.section).href], item.id);
+  }
   for (const item of BOTTOM_BAR.filter((entry) => entry.href)) assert.notEqual(parseRoute(item.href).view, 'not-found', item.id);
   // Every section group is covered by exactly one bottom-bar entry, so no section is out of reach on a phone.
   for (const section of SECTIONS) assert.equal(BOTTOM_BAR.filter((item) => item.groups.includes(section.group)).length, 1, section.id);
