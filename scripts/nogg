@@ -9040,6 +9040,42 @@ def console_question_data(api, name, signals):
             "discussion": {"href": "#/planner", "label": "Discuss this in a new private draft"}}
 
 
+def console_intervention_snapshot(api, name, records, signals):
+    """(record, preview) for a bounded intervention; never exposes a worktree path or owner value."""
+    import hashlib
+    import console_intervention as intervention
+    answer_target = console_question(api, name, signals)
+    if answer_target is None:
+        return None, None
+    record, _events, question_view = answer_target
+    task = question_view.get("task")
+    live = reconciled_state(record, tmux_sessions()) == "running"
+    checkout = _session_checkout(record)
+    dirty = None
+    if checkout:
+        try:
+            result = subprocess.run(["git", "-C", checkout, "status", "--porcelain", "-z", "--untracked-files=normal"],
+                                    capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+            if result.returncode == 0:
+                raw = result.stdout
+                names = []
+                for entry in raw.decode("utf-8", errors="replace").split("\0"):
+                    if len(entry) >= 4:
+                        name = entry[3:].replace("\\", "/")
+                        if name and not name.startswith("/"):
+                            names.append(api.clean(name, redact, signals.scrub_secrets, limit=180) or "(unreadable name)")
+                dirty = {"known": True, "paths": names[:30], "fingerprint": hashlib.sha256(raw).hexdigest()}
+        except (OSError, subprocess.SubprocessError):
+            pass
+    owner_known = isinstance(record.get("owner"), str) and bool(record["owner"].strip()) and checkout is not None
+    return record, intervention.preview(record, live=live, owner_known=owner_known, dirty=dirty, task=task)
+
+
+def console_intervention_data(api, name, records, signals):
+    """The preview facts for a bounded intervention; it exposes no worktree path or owner value."""
+    return console_intervention_snapshot(api, name, records, signals)[1]
+
+
 class _AnswerAttempt:
     """One answer's receipt in the private store: the kickoff attempt's contract (`begin` just
     before the transport's first effect, `retract` when nothing was accepted, `record` for the
@@ -9175,6 +9211,115 @@ def console_ticket_answer(api, args, grant, via, now_fn):
     except store.StoreError as exc:
         raise grants.GateRefused("source_error", str(exc)) from None
     except cd.Refused as refused:
+        raise grants.GateRefused(refused.code, refused.message) from None
+
+
+def console_ticket_intervene(api, args, grant, now_fn):
+    """One confirmed, target-bound instruction or stop; uncertain steering is never replayed."""
+    import console_intervention as ci
+    import console_receipts as store
+    import console_ticket_grants as grants
+    import session_signals as signals
+    given = {key: getattr(args, key, None) for key in
+             ("action", "session", "instance", "bead", "task", "confirmed", "text", "worktree")
+             if getattr(args, key, None) is not None}
+    fields = grants.bind_params(grant, given)
+    action = fields.pop("action", None)
+    try:
+        canonical, message = ci.check_fields(fields, action=action)
+        name = canonical["session"]
+        def snapshot():
+            records_now = [rec for _, rec in session_records(canonical_sessions_dir())]
+            rec, view = console_intervention_snapshot(api, name, records_now, signals)
+            if rec is None or view is None:
+                raise ci.Refused("unknown_session", "no managed session has that name")
+            ci.check_target(view, canonical, action=action,
+                            current_fingerprint=view.get("worktree", {}).get("fingerprint"))
+            return rec, view
+
+        rec, view = snapshot()
+        digest = ci.digest(action, canonical)
+        issue = ci.receipt_key(name, canonical["instance"], action, digest)
+        directory = store.private_dir(ORCHESTRATOR_HOME / ".nogging/state/console/interventions")
+        with store.hold(directory, issue):
+            prior = store.read(directory, issue)
+            decision = ci.prior_decision(prior, action, digest)
+            if decision != "send":
+                state = decision
+                return {"session": name, "instance": canonical["instance"], "bead": canonical["bead"],
+                        "task": canonical["task"], "action": action, "result": state, "repeat": True,
+                        "message": ci.receipt_message(state)}
+
+            def recheck():
+                _current, fresh = snapshot()
+                if action == "stop" and fresh["worktree"].get("fingerprint") != canonical["worktree"]:
+                    raise ci.Refused("stale_worktree", "the worktree changed after preview; review its current dirty state")
+
+            receipt = {"v": 1, "action": action, "session": name, "instance": canonical["instance"],
+                       "bead": canonical["bead"], "task": canonical["task"], "digest": digest,
+                       "state": "pending", "created_at": now_fn().isoformat(), "updated_at": now_fn().isoformat()}
+
+            class Attempt:
+                begun = False
+                def begin(self, source=None):
+                    recheck()
+                    if source:
+                        receipt["route"] = str(source).split(":")[0][:40]
+                    receipt["state"] = "pending"
+                    receipt["updated_at"] = now_fn().isoformat()
+                    store.write(directory, issue, receipt)
+                    self.begun = True
+                def retract(self):
+                    if self.begun:
+                        store.remove(directory, issue)
+                        self.begun = False
+                def finish(self, state, route=None):
+                    receipt["state"] = state if state in ("queued", "started", "unknown", "stopped") else "unknown"
+                    receipt["route"] = route.split(":")[0][:40] if isinstance(route, str) else receipt.get("route")
+                    receipt["updated_at"] = now_fn().isoformat()
+                    store.write(directory, issue, receipt)
+
+            if action == "stop":
+                recheck()
+                store.write(directory, issue, receipt)
+                try:
+                    with redirect_stdout(io.StringIO()):
+                        session_stop(name, "stopped by owner in Console")
+                except Exception:
+                    receipt.update(state="unknown", updated_at=now_fn().isoformat())
+                    store.write(directory, issue, receipt)
+                    return {"session": name, "instance": canonical["instance"], "bead": canonical["bead"],
+                            "task": canonical["task"], "action": action, "result": "unknown", "repeat": False,
+                            "message": "The stop may have reached the Lead. Its worktree is preserved; inspect session state before acting again."}
+                receipt.update(state="stopped", updated_at=now_fn().isoformat())
+                store.write(directory, issue, receipt)
+                return {"session": name, "instance": canonical["instance"], "bead": canonical["bead"],
+                        "task": canonical["task"], "action": action, "result": "stopped", "repeat": False}
+
+            attempt = Attempt()
+            safe_message = (f"[nogg console guidance {digest[:12]}] For your current task {canonical['task']} on "
+                            f"{canonical['bead']} only: {message}\nIf this changes the agreed scope, stop and return "
+                            "the decision to the owner; do not broaden the task.")
+            try:
+                with redirect_stdout(io.StringIO()):
+                    route = _send_serialized(name, safe_message, verify=True, attempt=attempt, hold_when_working=True)
+            except ci.Refused as refused:
+                raise refused
+            except Exception:
+                if not attempt.begun:
+                    raise ci.Refused("not_delivered", "the guidance was not verified; nothing is reported as sent") from None
+                attempt.finish("unknown")
+                return {"session": name, "instance": canonical["instance"], "bead": canonical["bead"],
+                        "task": canonical["task"], "action": action, "result": "unknown", "repeat": False,
+                        "message": ci.receipt_message("unknown")}
+            state = "queued" if isinstance(route, str) and route.startswith("pi inbox: delivered (queued)") else "started"
+            attempt.finish(state, route)
+            return {"session": name, "instance": canonical["instance"], "bead": canonical["bead"],
+                    "task": canonical["task"], "action": action, "result": state, "repeat": False,
+                    "message": ci.receipt_message(state)}
+    except store.StoreError as exc:
+        raise grants.GateRefused("source_error", str(exc)) from None
+    except ci.Refused as refused:
         raise grants.GateRefused(refused.code, refused.message) from None
 
 
@@ -9499,6 +9644,8 @@ def console_ticket_command(args):
             data = console_ticket_queue(api, args, claimed.get("doc"), via, records, now_fn)
         elif args.verb == "answer":
             data = console_ticket_answer(api, args, claimed.get("doc"), via, now_fn)
+        elif args.verb == "intervene":
+            data = console_ticket_intervene(api, args, claimed.get("doc"), now_fn)
         else:
             data = console_ticket_link(args.ticket, args.change, via, session)
     except grants.GateRefused as refused:
@@ -10290,6 +10437,15 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         if not name:
             raise ValueError("nogg api question requires a session name")
         data = console_question_data(api, name, signals)
+        if data is None:
+            print(json.dumps(api.envelope(error={"code": "unknown_session",
+                                                 "message": "no managed session has that name"}, now=now_fn),
+                             ensure_ascii=False))
+            return 1
+    elif verb == "intervention":
+        if not name:
+            raise ValueError("nogg api intervention requires a session name")
+        data = console_intervention_data(api, name, records, signals)
         if data is None:
             print(json.dumps(api.envelope(error={"code": "unknown_session",
                                                  "message": "no managed session has that name"}, now=now_fn),
@@ -20143,7 +20299,7 @@ def main():
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for the session, output and question verbs, ticket id for the ticket verb")
+    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
     bead_parser = sub.add_parser("bead", help="what a Lead needs about one Bead, for any runtime")
@@ -20297,6 +20453,16 @@ def main():
     tachoice.add_argument("--option", type=int, default=None, metavar="N", help="answer with the question's option N")
     tachoice.add_argument("--text", default=None, help="a free answer")
     tanswer.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tintervene = ticket_sub.add_parser("intervene", help="send bounded same-task guidance or explicitly stop one reviewed Lead")
+    tintervene.add_argument("--action", choices=("steer", "stop"), default=None)
+    tintervene.add_argument("--session", default=None)
+    tintervene.add_argument("--instance", default=None)
+    tintervene.add_argument("--bead", default=None)
+    tintervene.add_argument("--task", default=None)
+    tintervene.add_argument("--confirmed", action="store_true")
+    tintervene.add_argument("--text", default=None, help="bounded guidance; travels only in the private grant")
+    tintervene.add_argument("--worktree", default=None, help="confirmed worktree fingerprint for stop")
+    tintervene.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
     tlink.add_argument("ticket")
     tlink.add_argument("--change", required=True, help="the change directory name, kebab case")

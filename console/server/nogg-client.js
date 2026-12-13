@@ -20,7 +20,7 @@ export const API_VERSION = 1;
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
-export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene']);
 export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source', 'web-search']);
 
 /**

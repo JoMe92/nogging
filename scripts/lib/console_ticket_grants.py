@@ -34,15 +34,15 @@ CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
-               "answer")
+               "answer", "intervene")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
            "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
-           "queue": "ticket.queue", "answer": "ticket.answer"}
+           "queue": "ticket.queue", "answer": "ticket.answer", "intervene": "ticket.intervene"}
 TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
-                "queue", "answer")
+                "queue", "answer", "intervene")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer")
+NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "intervene")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -65,6 +65,8 @@ GRANT_PARAMS = {
     # An answer to one worker question (console-product-workspace §7): the target the owner confirmed
     # (session, instance, Bead, observation) and the answer, an option's number or the owner's text.
     "ticket.answer": ("session", "instance", "bead", "observation", "kind", "option", "text"),
+    # One confirmed same-task instruction or explicit stop, always bound to one live Lead launch.
+    "ticket.intervene": ("action", "session", "instance", "bead", "task", "confirmed", "text", "worktree"),
     # A planning-chat turn (console-product-workspace TASK-NCW-008): the chat, the client's request
     # id, the model and effort, and the SHA-256 of the message, which itself arrives on stdin.
     # A turn of another client than Pi (TASK-NCW-012) also names it: `runtime` (GRANT_PARAMS_OPTIONAL).
@@ -77,7 +79,8 @@ GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
 GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "planner.turn", "planner.research")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
-GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind")}
+GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind"),
+                       "ticket.intervene": ("action", "session", "instance", "bead", "task", "confirmed")}
 
 
 class GateRefused(Exception):
