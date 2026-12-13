@@ -5,7 +5,7 @@
 // server.js has checked the Host, the Origin, the JSON body and the owner's session cookie; a POST
 // also needs this session's CSRF token. The requests themselves arrive on the private socket that
 // start() opens (server/pi-search.js) and live only in this process's memory.
-import { createApprovals, listenApprovals, ApprovalRefused } from '../pi-search.js';
+import { createApprovals, listenApprovals, livePiPlanner, ApprovalRefused } from '../pi-search.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 
@@ -45,7 +45,9 @@ export default {
     if (!approvals || typeof deps.stateDir !== 'string' || !deps.stateDir || deps.piSearchSocket === false) return () => {};
     let listener = null;
     let stopped = false;
-    listenApprovals(approvals, deps.stateDir).then((opened) => {
+    // Only a live supervised Pi planner may ask (a test hands in its own check).
+    const isLiveSession = deps.piSearchLive ?? livePiPlanner(deps.sessionsSource);
+    listenApprovals(approvals, deps.stateDir, { isLiveSession }).then((opened) => {
       if (stopped) opened.close(); else listener = opened;
     }, (error) => (deps.logError ?? console.error)(`nogg console: Pi search approvals are unavailable: ${error.message}`));
     return () => {

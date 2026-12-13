@@ -12,7 +12,7 @@ import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { rotateSecret } from '../server/secret.js';
 import { checkMethod } from '../server/policy.js';
-import { ApprovalRefused, createApprovals, listenApprovals, parseSubmission, SOCKET_NAME } from '../server/pi-search.js';
+import { ApprovalRefused, createApprovals, listenApprovals, livePiPlanner, parseSubmission, SOCKET_NAME } from '../server/pi-search.js';
 
 const cleanups = [];
 after(async () => {
@@ -152,7 +152,8 @@ async function waitFor(check, what) {
 async function consoleFixture(deps = {}) {
   const stateDir = tempDir();
   const auth = createAuth({ stateDir });
-  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth, deps: { stateDir, auth, ...deps } });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth,
+    deps: { stateDir, auth, piSearchLive: async (name) => name === 'sf-plan-x', ...deps } });
   const { port } = await server.listen();
   cleanups.push(() => server.close());
   const socket = join(stateDir, SOCKET_NAME);
@@ -246,6 +247,33 @@ test('a stray file at the socket path disables Pi search without stopping the Co
   assert.match(errors[0], /Pi search approvals are unavailable/);
   assert.equal((await http(port, { path: '/api/v1/csrf' })).status, 401, 'the Console still answers');
   assert.equal(readFileSync(join(stateDir, SOCKET_NAME), 'utf8'), 'not a socket', 'the file is left alone');
+});
+
+test('only a live supervised Pi planner may ask', async () => {
+  const source = (planning) => ({ current: async () => ({ data: { groups: { planning } } }) });
+  const live = { name: 'sf-plan-x', role: 'planning', harness: 'pi', state: 'idle' };
+  assert.equal(await livePiPlanner(source([live]))('sf-plan-x'), true);
+  for (const [entry, why] of [[{ ...live, state: 'ended' }, 'ended'], [{ ...live, harness: 'claude' }, 'not Pi'],
+    [{ ...live, role: 'lead' }, 'not a planner'], [{ ...live, name: 'sf-plan-y' }, 'another name']]) {
+    assert.equal(await livePiPlanner(source([entry]))('sf-plan-x'), false, why);
+  }
+  assert.equal(await livePiPlanner(undefined)('sf-plan-x'), false, 'no session list refuses');
+  assert.equal(await livePiPlanner({ current: async () => null })('sf-plan-x'), false, 'an unread session list refuses');
+});
+
+test('a fake client cannot fill the waiting slots: unknown names are refused, a live name holds at most two', async () => {
+  const f = await consoleFixture();
+  const owner = await f.login();
+  for (let i = 0; i < 8; i += 1) {
+    const ask = brokerAsk(f.socket, `${JSON.stringify({ ...SUBMISSION, session: `sf-fake-${i}` })}\n`);
+    assert.deepEqual(await ask.decided, { decision: 'refused', code: 'unknown_session' });
+  }
+  assert.deepEqual(await f.pending(owner), []);
+  const held = [brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`), brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`)];
+  await waitFor(async () => (await f.pending(owner)).length === 2, 'two requests');
+  const third = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  assert.deepEqual(await third.decided, { decision: 'refused', code: 'busy' });
+  for (const ask of held) ask.conn.destroy();
 });
 
 test('closing the Console settles a waiting request as unavailable and removes its socket', async () => {

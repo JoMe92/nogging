@@ -129,11 +129,28 @@ export function createApprovals({ now = Date.now, ttlMs = LIMITS.ttlMs, maxPendi
 }
 
 /**
+ * Whether `name` is a supervised Pi planning session that has not ended, by the Console's own
+ * reading of `nogg api sessions`. A request under any other name is refused, so the per-session
+ * cap is a cap per live planner's broker; an unreadable session list refuses every request.
+ * @param {{current: () => Promise<{data?: any} | null>} | undefined} sessionsSource
+ * @returns {(name: string) => Promise<boolean>}
+ */
+export function livePiPlanner(sessionsSource) {
+  return async (name) => {
+    if (!sessionsSource || typeof sessionsSource.current !== 'function') return false;
+    const planners = (await sessionsSource.current())?.data?.groups?.planning;
+    return Array.isArray(planners) && planners.some((entry) => entry?.name === name && entry?.role === 'planning'
+      && entry?.harness === 'pi' && entry?.state !== 'ended');
+  };
+}
+
+/**
  * Serve broker submissions on `<stateDir>/pi-search.sock` (0600 in the 0700 state directory). One
  * line of at most 4 KiB within 5 seconds, or the connection is refused and closed.
  * @returns {Promise<{path: string, close: () => void}>}
  */
-export async function listenApprovals(approvals, stateDir, { readMs = LIMITS.readMs, requestBytes = LIMITS.requestBytes } = {}) {
+export async function listenApprovals(approvals, stateDir, { readMs = LIMITS.readMs, requestBytes = LIMITS.requestBytes,
+  isLiveSession = async () => false } = {}) {
   // Every refusal here rejects the promise; none may throw into the server's listen callback.
   ensurePrivateDir(stateDir);
   const path = join(stateDir, SOCKET_NAME);
@@ -168,10 +185,20 @@ export async function listenApprovals(approvals, stateDir, { readMs = LIMITS.rea
       let request;
       try {
         request = parseSubmission(JSON.parse(buffer.subarray(0, end).toString('utf8')));
-        ticket = approvals.submit(request, finish);
       } catch (error) {
         return refuse(error instanceof ApprovalRefused ? error.code : 'bad_request');
       }
+      // Hold further data as a protocol error while the session is checked.
+      ticket = { cancel: () => {} };
+      Promise.resolve().then(() => isLiveSession(request.session)).then((live) => {
+        if (done) return;
+        if (!live) return refuse('unknown_session');
+        try {
+          ticket = approvals.submit(request, finish);
+        } catch (error) {
+          refuse(error instanceof ApprovalRefused ? error.code : 'bad_request');
+        }
+      }, () => refuse('unknown_session'));
     });
     const gone = () => {
       connections.delete(conn);
