@@ -50,9 +50,14 @@ function section(id, title, ...children) {
   return el('section', { class: 'group', 'aria-labelledby': id }, el('h2', { id, class: 'group-title' }, title), children);
 }
 
-/** The submenu: tabs on a desktop, a stacked list on a phone (settings.css); the open page is current. */
+/**
+ * The submenu: a row of tabs at every width (settings.css keeps it a row on a phone, scrolling
+ * sideways when it is too wide), so each sub-page stays one tap away; the open page is current.
+ */
 export function submenu(page) {
-  return submenuNav('Settings', SETTINGS_PAGES.map((entry) => tab({ label: entry.label, href: entry.href, current: entry.page === page })));
+  const nav = submenuNav('Settings', SETTINGS_PAGES.map((entry) => tab({ label: entry.label, href: entry.href, current: entry.page === page })));
+  nav.setAttribute('class', `${nav.getAttribute('class')} settings-tabs`);
+  return nav;
 }
 
 /** The pending settings requests: each Bead with what it asks for and the Lead working on it. */
