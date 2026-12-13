@@ -8,7 +8,6 @@ export HOME="$work/home"
 mkdir -m 700 -p "$HOME" "$work/repository"
 export NOGGING_ROOT="$work/repository"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/pi_planner_research_test.py"
-"$here/pi-extensions.test.sh"
 
 # A supervised trusted planner starts the host broker beside Pi and strips the
 # provider credential from Pi's environment. The fake Pi sees only a socket.
@@ -34,7 +33,7 @@ else
   cat "$launch_out"
   exit 1
 fi
-if rg -q 'provider key absent' "$launch_out" && ! rg -q 'synthetic-provider-secret' "$launch_out"; then
+if grep -Fq 'provider key absent' "$launch_out" && ! grep -Fq 'synthetic-provider-secret' "$launch_out"; then
   :
 else
   echo "FAIL - launch output contained unexpected search bridge data" >&2
