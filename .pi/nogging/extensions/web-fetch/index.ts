@@ -9,12 +9,18 @@
  * and read is decided by policy.ts, hop by hop, in fetch.ts. The page text is
  * returned between markers that carry a fresh random nonce, so the model can
  * tell where untrusted content ends and a page cannot fake that end.
+ *
+ * In a trusted, writable planning session it also registers
+ * `github_repo_read` (repo-tool.ts, pi-planner-research Decision 2), which
+ * reads bounded text from one public GitHub repository after operator consent.
  */
 import { randomBytes } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { fetchPage } from "./fetch.ts";
 import type { FetchDeps, FetchResult } from "./fetch.ts";
 import { DEFAULT_MAX_CHARS, MAX_BYTES } from "./policy.ts";
+import { registerRepoTool } from "./repo-tool.ts";
+import type { RepoToolDeps } from "./repo-tool.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -60,11 +66,12 @@ export function untrustedBlock(page: FetchResult, nonce: string): string {
   ].join("\n");
 }
 
-export type Deps = FetchDeps & { env?: Env };
+export type Deps = FetchDeps & RepoToolDeps & { env?: Env };
 
 export function create(deps: Deps = {}) {
   return function factory(pi: ExtensionAPI): void {
-    if (!webFetchAllowed(deps.env ?? process.env)) return;
+    const env = deps.env ?? process.env;
+    if (!webFetchAllowed(env)) return;
     // Enabled in pi_extensions and installed personally, the module loads twice; register once.
     const registry = globalThis as any;
     if (registry[REGISTRY]) return;
@@ -102,6 +109,7 @@ export function create(deps: Deps = {}) {
         };
       },
     } as any);
+    registerRepoTool(pi, env, deps);
   };
 }
 

@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- A trusted, writable Pi planning session with `web-fetch` enabled can read bounded text from one public GitHub repository with `github_repo_read {url, paths?}`. Only a canonical `https://github.com/<owner>/<repo>` URL is accepted, the operator confirms the displayed repository before any network access, and Git makes one bare, shallow, blob-filtered clone outside the checkout without checkout, hooks, submodules, LFS, credentials or personal configuration. Reads stop at 60 s, 100 MiB received, 100 files, 256 KiB a file and 2 MiB of text; the text returns as untrusted content between fresh-nonce markers, and the scratch copy is removed on every exit path. (SPEC-br35)
+
 ## [3.13.0] - 2026-12-13
 
 ### Added

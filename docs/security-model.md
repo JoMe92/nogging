@@ -345,6 +345,26 @@ Inspect generated units and environment sources; do not place secrets directly
 in unit files. Session logs under `.nogging/state/sessions/` may contain prompts
 and command output, so protect and review them before sharing or publishing.
 
+### Pi's foreign repository analysis
+
+`github_repo_read` (enabled with the `web-fetch` Pi extension) is the one path by
+which a Pi planning session reads a foreign repository, and it is registered only
+in a trusted, writable `planning` session. It accepts only a canonical
+`https://github.com/<owner>/<repo>` URL matched as typed, so no credentials,
+port, query, other host or scheme reaches Git, and it asks the operator to
+confirm the displayed repository before any network access; without a dialog it
+refuses. The clone is bare, shallow and blob-filtered, uses https as the only
+transport with redirects off, and runs with a fixed environment: an empty
+`HOME`, no system or global configuration, no credential helper, askpass or
+terminal prompt, `core.hooksPath=/dev/null` and an empty template. Reading uses
+Git object commands with every transport disabled, so a filtered blob is never
+fetched lazily; nothing is checked out, so no hook, filter, LFS or submodule
+runs. The scratch directory is created outside the checkout and removed in a
+`finally` on every exit path, after the Git process group has exited. Limits:
+60 s, 100 MiB received, 20 000 tree entries, 100 files, 256 KiB a file, 2 MiB
+of text. Everything returned is untrusted source content between fresh-nonce
+markers, with control and bidi characters removed; it carries no authority.
+
 ### The Codex stop hook
 
 Codex runs a local hook directly, outside its sandbox, so a hook is a way out of
