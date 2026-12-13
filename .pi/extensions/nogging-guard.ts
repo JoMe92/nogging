@@ -1495,6 +1495,72 @@ export function touchesConsoleState(toolName: string, input: Record<string, unkn
 	return values.some((value) => typeof value === "string" && value !== "" && pathInConsoleState(value, cwd));
 }
 
+// The Pi public search key (pi-planner-research TASK-PLR-001) is closed to agents like the
+// Console state: the persistent key file (`~/.config/nogging/pi-search.key`, or the file
+// NOGG_PI_SEARCH_KEY_FILE names, a path the launcher passes for this check only), its setting,
+// and the per-launch runtime directory beside NOGG_PI_RESEARCH_SOCKET where the broker's one-read
+// key copy briefly lives. A file tool's path is resolved through links and refused when it is the
+// key file (or its link target) or lies in the runtime directory. A shell command is matched by
+// its text, deliberately over-inclusively: the key file's name, its configured path and link target,
+// the setting's name, the
+// runtime directory's name, `.config/nogging`, and a glob right under `.config/`. Connecting to
+// the broker socket stays allowed: it can only ask the Console owner. Without OS isolation this
+// is no boundary against another process of the same user; it keeps the model from reading the
+// key through its own tools.
+const SEARCH_KEY_TEXT = /pi-search\.key|\bNOGG_PI_SEARCH_KEY_FILE\b|nogg-pi-search\.|\.config[\\/]+(nogging(?![\w.-])|[^\s\\/]*[*?[{])/;
+const SEARCH_KEY_REASON = "the Pi search key, its setting and the broker's runtime directory are closed to agents (Nogging guard); allowed instead: web_search, which asks the Console owner";
+
+/** The physical paths a session's search key may have: the configured file and its link target. */
+export function searchKeyPaths(env: Record<string, string | undefined> = process.env): string[] {
+	const fallback = resolve(env.XDG_CONFIG_HOME || resolve(env.HOME || "/nonexistent", ".config"), "nogging/pi-search.key");
+	const paths = new Set<string>();
+	for (const path of [env.NOGG_PI_SEARCH_KEY_FILE, fallback]) {
+		if (!path) continue;
+		paths.add(resolve(path));
+		try { paths.add(physicalPath(resolve(path))); } catch { /* an unresolvable path is still named */ }
+	}
+	return [...paths];
+}
+
+export function namesSearchKey(text: string, env: Record<string, string | undefined> = process.env): boolean {
+	if (typeof text !== "string") return false;
+	if (SEARCH_KEY_TEXT.test(text)) return true;
+	// A configured key file is named by its path and by the path its link resolves to.
+	if (env.NOGG_PI_SEARCH_KEY_FILE && searchKeyPaths(env).some((path) => path !== "/" && text.includes(path))) return true;
+	const socket = env.NOGG_PI_RESEARCH_SOCKET;
+	return !!socket && text.includes(dirname(socket));
+}
+
+export function pathIsSearchKey(inputPath: string, cwd: string, env: Record<string, string | undefined> = process.env): boolean {
+	if (typeof inputPath !== "string" || inputPath === "") return false;
+	try {
+		const target = physicalPath(resolve(cwd, inputPath));
+		if (searchKeyPaths(env).includes(target)) return true;
+		const socket = env.NOGG_PI_RESEARCH_SOCKET;
+		if (socket) {
+			const runtime = physicalPath(dirname(resolve(socket)));
+			if (target === runtime || target.startsWith(runtime + sep)) return true;
+		}
+		return false;
+	} catch {
+		// A path that cannot be resolved cannot be shown not to be the key.
+		return true;
+	}
+}
+
+/** True when a tool call names the search key: a shell command by its text, any other tool by its paths. */
+export function touchesSearchKey(toolName: string, input: Record<string, unknown>, cwd: string,
+	env: Record<string, string | undefined> = process.env): boolean {
+	if (!input || typeof input !== "object") return false;
+	if (toolName === "bash") return namesSearchKey(input.command as string, env);
+	const values: unknown[] = [];
+	for (const [key, value] of Object.entries(input)) {
+		if (PATH_KEYS.has(key)) values.push(...(Array.isArray(value) ? value : [value]));
+		else if (key === "pattern" && toolName === "find" && namesSearchKey(value as string, env)) return true;
+	}
+	return values.some((value) => typeof value === "string" && value !== "" && pathIsSearchKey(value, cwd, env));
+}
+
 // A supervised Pi session's inbox (`<sessions dir>/<name>.pi-inbox/`) and the
 // session state beside it are written only by Nogging: a message an agent wrote
 // there would reach a session as if the operator had sent it (pi-harness-parity
@@ -1559,6 +1625,10 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 	if (touchesConsoleState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
 		if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Console state", "warning");
 		return { block: true, reason: CONSOLE_STATE_REASON };
+	}
+	if (touchesSearchKey(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
+		if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a call that names the Pi search key", "warning");
+		return { block: true, reason: SEARCH_KEY_REASON };
 	}
 	if (writesSessionState(event.toolName, event.input as Record<string, unknown>, ctx.cwd)) {
 		if (ctx.hasUI) ctx.ui.notify("Nogging guard blocked a write to a Pi inbox or the session state", "warning");

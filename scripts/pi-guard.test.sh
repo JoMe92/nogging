@@ -47,7 +47,7 @@ try {
   process.exit(2);
 }
 
-const { matchesFloor, floorRefusal, touchesConsoleState, writesSessionState, matchesRestricted, shellRefusal,
+const { matchesFloor, floorRefusal, touchesConsoleState, touchesSearchKey, writesSessionState, matchesRestricted, shellRefusal,
   sessionAuthority, toolRefusal, matchesSpecialist, specialistRole, specialistRefusal } = mod;
 
 let fail = 0;
@@ -140,6 +140,57 @@ blocked("git filter-branch", "git filter-branch --force");
   allows("a shell command on other state", "bash", { command: "ls .nogging/state/sessions" });
   allows("the Console command", "bash", { command: "./scripts/nogg console login" });
   rmSync(checkout, { recursive: true, force: true });
+}
+
+// The Pi search key, its setting and the broker's runtime directory are closed to agents
+// (pi-planner-research TASK-PLR-001), through links too; the Console secret is closed by the
+// Console-state rule above, also when a link names the secret file itself.
+{
+  const { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const root = mkdtempSync(join(tmpdir(), "pi-search-key-"));
+  const home = join(root, "home");
+  const checkout = join(root, "checkout");
+  mkdirSync(join(home, ".config/nogging"), { recursive: true });
+  mkdirSync(join(checkout, ".nogging/state/console"), { recursive: true });
+  mkdirSync(join(root, "vault"), { recursive: true });
+  mkdirSync(join(root, "nogg-pi-search.abc123"), { recursive: true });
+  writeFileSync(join(home, ".config/nogging/pi-search.key"), "k");
+  writeFileSync(join(root, "vault/brave.token"), "k");
+  writeFileSync(join(checkout, ".nogging/state/console/secret"), "s");
+  symlinkSync(join(home, ".config/nogging/pi-search.key"), join(checkout, "innocent.txt"));
+  symlinkSync(join(root, "vault/brave.token"), join(checkout, "token-link"));
+  symlinkSync(join(checkout, ".nogging/state/console/secret"), join(checkout, "notes.txt"));
+  const env = { HOME: home, NOGG_PI_RESEARCH_SOCKET: join(root, "nogg-pi-search.abc123/broker.sock") };
+  const custom = { ...env, NOGG_PI_SEARCH_KEY_FILE: join(checkout, "token-link") };
+  const refuses = (desc, tool, input, e = env) => check(`search key: refuses ${desc}`, touchesSearchKey(tool, input, checkout, e) === true);
+  const allows = (desc, tool, input, e = env) => check(`search key: allows ${desc}`, touchesSearchKey(tool, input, checkout, e) === false);
+  refuses("The Pi guard refuses a read of the search key file", "read", { path: join(home, ".config/nogging/pi-search.key") });
+  refuses("a write of the key file", "write", { path: join(home, ".config/nogging/pi-search.key"), content: "x" });
+  refuses("a read through a link to the key file", "read", { path: "innocent.txt" });
+  refuses("a read of a configured key file through its link", "read", { path: join(root, "vault/brave.token") }, custom);
+  refuses("a read of the configured link itself", "read", { path: "token-link" }, custom);
+  refuses("a listing of the broker's runtime directory", "ls", { path: join(root, "nogg-pi-search.abc123") });
+  refuses("a read of the per-launch key copy", "read", { path: join(root, "nogg-pi-search.abc123/key") });
+  refuses("a shell read of the key file", "bash", { command: "cat ~/.config/nogging/pi-search.key" });
+  refuses("a shell read by glob", "bash", { command: "cat ~/.config/*/pi-search.*" });
+  refuses("a shell read of the directory", "bash", { command: "ls ~/.config/nogging" });
+  refuses("a shell glob under .config", "bash", { command: "cat $HOME/.config/nog*/*" });
+  refuses("a shell link to the key file", "bash", { command: "ln -s ~/.config/nogging/pi-search.key x" });
+  refuses("the key-file setting", "bash", { command: "echo $NOGG_PI_SEARCH_KEY_FILE" });
+  refuses("a change of the key-file setting", "bash", { command: "export NOGG_PI_SEARCH_KEY_FILE=/tmp/k" });
+  refuses("a shell read of the configured key path", "bash", { command: `cat ${join(root, "vault/brave.token")}` }, custom);
+  refuses("a shell read of the runtime directory", "bash", { command: `ls ${join(root, "nogg-pi-search.abc123")}` });
+  refuses("a find for the key by pattern", "find", { pattern: "pi-search.key", path: home });
+  allows("a read of a project file", "read", { path: "docs/using-with-pi.md" });
+  allows("a shell command on other configuration", "bash", { command: "cat ~/.config/git/ignore" });
+  allows("the search tool's documentation", "bash", { command: "grep -n web_search docs/using-with-pi.md" });
+  check("Console secret: refuses a read through a link to the secret file itself",
+    touchesConsoleState("read", { path: "notes.txt" }, checkout) === true);
+  check("Console secret: refuses a write through that link",
+    touchesConsoleState("write", { path: "notes.txt", content: "x" }, checkout) === true);
+  rmSync(root, { recursive: true, force: true });
 }
 
 // A Pi inbox and the session state are written only by Nogging (pi-harness-parity Decision 7).
