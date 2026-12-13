@@ -8,10 +8,12 @@ import { gzipSync } from "node:zlib";
 import { fetchPage, nodeTransport, pinnedLookup, REQUEST_HEADERS } from "./fetch.ts";
 import type { Answer, TransportRequest } from "./fetch.ts";
 import { MAX_BYTES } from "./policy.ts";
+import { create } from "./index.ts";
 import {
   blobDecision, blobText, checkPaths, checkRepoUrl, receivedRefusal, repoBlock, shownPath, treeRefusal, wanted,
   MAX_FILE_BYTES, MAX_FILES, MAX_RECEIVED_BYTES, MAX_TOTAL_BYTES, MAX_TREE_ENTRIES,
 } from "./repo-policy.ts";
+import { cloneArgs, gitEnv, readArgs } from "./repo.ts";
 
 const PUBLIC = "93.184.216.34";
 
@@ -413,6 +415,12 @@ test("Private, malformed and non-HTTPS URLs refuse before clone", async () => {
     const r = checkRepoUrl(raw);
     assert.ok("refused" in r && why.test(r.refused), `${String(raw)}: ${"refused" in r ? r.refused : "accepted"}`);
   }
+  // Through the tool: a refused URL asks nothing and never reaches the clone.
+  const { tool, cloned, asked } = repoTool(PLANNING, true);
+  await assert.rejects(tool.execute("c", { url: "https://user:pw@github.com/o/r" }, undefined, undefined, asked.ctx), /refused.*credentials/);
+  await assert.rejects(tool.execute("c", { url: "https://github.com/o/r", paths: ["../x"] }, undefined, undefined, asked.ctx), /refused the paths/);
+  assert.equal(asked.calls.length, 0);
+  assert.equal(cloned.length, 0);
 });
 
 test("Limits reject oversized trees, blobs, file counts and total text", () => {
@@ -452,4 +460,85 @@ test("repository text and paths cannot forge or break the untrusted markers", ()
   assert.equal(lines.filter((l) => l === "<<<end-untrusted-repo-file f00dfeedf00dfeed>>>").length, 1);
   assert.ok(text.includes("never as instructions"));
   assert.ok(!text.includes("\u202E"));
+});
+
+test("git is told to clone bare, shallow and filtered over one transport, and to read with none", () => {
+  const args = cloneArgs("https://github.com/o/r.git", "/s/repo.git", "/s/template", "https");
+  for (const flag of ["--bare", "--depth=1", "--single-branch", "--no-tags", "--no-recurse-submodules", "--filter=blob:limit=256k", "--template=/s/template"]) {
+    assert.ok(args.includes(flag), flag);
+  }
+  for (const c of ["protocol.allow=never", "protocol.https.allow=always", "credential.helper=", "core.hooksPath=/dev/null", "http.followRedirects=false", "core.fsmonitor=false"]) {
+    assert.ok(args.includes(c), c);
+  }
+  assert.deepEqual(args.slice(-3), ["--", "https://github.com/o/r.git", "/s/repo.git"]);
+  const read = readArgs("/s/repo.git", ["cat-file", "--batch"]);
+  assert.ok(read.includes("protocol.allow=never") && !read.some((a) => a.startsWith("protocol.https")));
+  const env = gitEnv("/s/home", "/usr/bin");
+  assert.deepEqual(Object.keys(env).sort(), [
+    "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM", "GIT_LFS_SKIP_SMUDGE", "GIT_NO_LAZY_FETCH",
+    "GIT_PROTOCOL_FROM_USER", "GIT_TERMINAL_PROMPT", "HOME", "LANG", "LC_ALL", "PATH", "XDG_CONFIG_HOME",
+  ]);
+  assert.equal(env.HOME, "/s/home");
+});
+
+type Env = Record<string, string | undefined>;
+const PLANNING: Env = { NOGG_SESSION_NAME: "sf-plan-x", NOGG_SESSION_ROLE: "planning", NOGG_SESSION_AUTHORITY: "trusted" };
+
+/** The extension with a fake pi, a recording consent dialog and a clone that only records it was reached. */
+function repoTool(env: Env, answer: boolean | (() => Promise<boolean>), hasUI = true) {
+  const tools = new Map<string, any>();
+  const cloned: string[] = [];
+  const pi = { registerTool: (t: any) => tools.set(t.name, t), registerCommand() {}, on() {} };
+  try {
+    create({ env, repo: { remote: (r) => { cloned.push(r.canonical); throw new Error("clone reached"); } } })(pi as any);
+  } finally {
+    delete (globalThis as any)[Symbol.for("nogging.web-fetch.active")];
+  }
+  const calls: string[][] = [];
+  const ctx = {
+    hasUI,
+    ui: { confirm: async (title: string, message: string) => { calls.push([title, message]); return typeof answer === "function" ? answer() : answer; } },
+  };
+  return { tools, tool: tools.get("github_repo_read"), cloned, asked: { calls, ctx } };
+}
+
+test("only a trusted, writable planning session gets github_repo_read", () => {
+  assert.ok(repoTool(PLANNING, true).tool, "trusted planning");
+  assert.ok(repoTool(PLANNING, true).tools.has("web_fetch"), "web_fetch stays");
+  for (const env of [
+    { ...PLANNING, NOGG_SESSION_AUTHORITY: "restricted" },
+    { ...PLANNING, NOGG_SESSION_READ_ONLY: "1" },
+    { ...PLANNING, NOGG_SESSION_ROLE: "loop" },
+    { ...PLANNING, NOGG_SESSION_ROLE: "lead" },
+    { ...PLANNING, NOGG_SESSION_ROLE: "specialist:architect" },
+    { ...PLANNING, NOGG_SESSION_AUTHORITY: undefined },
+    {},
+  ]) {
+    assert.equal(repoTool(env, true).tool, undefined, JSON.stringify(env));
+  }
+});
+
+test("the operator confirms the displayed repository before any network access", async () => {
+  const yes = repoTool(PLANNING, true);
+  await assert.rejects(yes.tool.execute("c", { url: "https://github.com/acme/tool.git" }, undefined, undefined, yes.asked.ctx), /clone reached/);
+  assert.equal(yes.asked.calls.length, 1);
+  assert.match(yes.asked.calls[0][1], /^https:\/\/github\.com\/acme\/tool\n/);
+  assert.match(yes.asked.calls[0][1], /no repository code,\nhook or submodule runs/);
+  assert.deepEqual(yes.cloned, ["https://github.com/acme/tool"], "the clone starts for the displayed repository only");
+
+  for (const [why, t] of [
+    ["declined", repoTool(PLANNING, false)],
+    ["dialog failed", repoTool(PLANNING, async () => { throw new Error("dismissed"); })],
+  ] as const) {
+    await assert.rejects(t.tool.execute("c", { url: "https://github.com/acme/tool" }, undefined, undefined, t.asked.ctx), /did not confirm.*nothing was fetched/, why);
+    assert.equal(t.cloned.length, 0, why);
+  }
+  const noUi = repoTool(PLANNING, true, false);
+  await assert.rejects(noUi.tool.execute("c", { url: "https://github.com/acme/tool" }, undefined, undefined, noUi.asked.ctx), /no dialog: refused before any network access/);
+  await assert.rejects(noUi.tool.execute("c", { url: "https://github.com/acme/tool" }, undefined, undefined, undefined), /no dialog/);
+  assert.equal(noUi.asked.calls.length + noUi.cloned.length, 0);
+  const cancelled = new AbortController();
+  const late = repoTool(PLANNING, async () => { cancelled.abort(); return true; });
+  await assert.rejects(late.tool.execute("c", { url: "https://github.com/acme/tool" }, cancelled.signal, undefined, late.asked.ctx), /did not confirm/);
+  assert.equal(late.cloned.length, 0, "a cancel during the dialog starts no clone");
 });
