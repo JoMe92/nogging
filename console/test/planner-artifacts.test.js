@@ -79,6 +79,39 @@ test('a plan cannot save a source ID that is missing from this draft\'s evidence
   assert.equal(saved.current.sections.source_ids, 'd'.repeat(32));
 });
 
+test('diagram selection and rationale stay bound to the reviewed revision through restore and compare', async () => {
+  const { draft, plans } = fixture();
+  const diagrams = JSON.stringify({ alternatives: [{ id: 'tabs', label: 'Bottom tabs', description: 'One pane', layout: {
+    type: 'screen', width: 360, height: 640, nodes: [{ id: 'chat', label: 'Chat', x: 8, y: 8 }], edges: [],
+  } }, { id: 'split', label: 'Split view', description: 'Two panes', layout: {
+    type: 'screen', width: 800, height: 600, nodes: [{ id: 'chat', label: 'Chat', x: 8, y: 8 }], edges: [],
+  } }], selected: 'tabs', rationale: 'Keeps a phone focused.' });
+  const selected = await plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams } });
+  const changed = await plans.edit(OWNER, draft.id, { version: selected.version, sections: { goals: 'A later goal' } });
+  const diff = await plans.compare(OWNER, draft.id, selected.current.id, changed.current.id);
+  assert.equal(diff.sections.some((section) => section.section === 'diagrams'), true);
+  const restored = await plans.restore(OWNER, draft.id, { version: changed.version, revision: selected.current.id });
+  const restoredDiagrams = JSON.parse(restored.current.sections.diagrams);
+  assert.equal(restoredDiagrams.selected, 'tabs');
+  assert.equal(restoredDiagrams.rationale, 'Keeps a phone focused.');
+});
+
+test('invalid diagram JSON leaves the current plan version untouched', async () => {
+  const { draft, plans } = fixture();
+  assert.throws(() => plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams: '<svg/>' } }), (e) => e.code === 'bad_plan');
+  const cyclic = { alternatives: [{ id: 'loop', label: 'Loop', layout: { type: 'graph', width: 200, height: 100,
+    nodes: [{ id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 100, y: 0 }],
+    edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }] } }], selected: null, rationale: '' };
+  assert.throws(() => plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams: JSON.stringify(cyclic) } }), (e) => e.code === 'bad_plan');
+  assert.throws(() => plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams: JSON.stringify({
+    alternatives: [], selected: 'external', rationale: 'x',
+  }) } }), (e) => e.code === 'bad_plan');
+  assert.equal(plans.get(OWNER, draft.id).version, 0);
+  assert.equal(plans.get(OWNER, draft.id).current, null);
+  const validEmpty = await plans.edit(OWNER, draft.id, { version: 0, sections: { diagrams: '{}' } });
+  assert.equal(validEmpty.current.sections.diagrams, '{"alternatives":[],"selected":null,"rationale":""}');
+});
+
 test('Chat, Plan and Sources tabs switch panes without unmounting the chat', async () => {
   const { find, textOf } = await import('./helpers/fake-dom.js');
   const { plannerPanes } = await import('../web/views/planner-panes.js');

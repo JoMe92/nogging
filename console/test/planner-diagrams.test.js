@@ -46,6 +46,34 @@ test('diagram plans reject missing labels, unknown nodes, cycles and non-local l
   assert.throws(() => parseDiagramPlan(JSON.stringify(zeroSize)), /at least 1/);
 });
 
+test('diagram limits reject oversized plans, too many alternatives and out of range coordinates', () => {
+  const tooMany = graph({ alternatives: Array.from({ length: 7 }, (_, index) => ({ ...graph().alternatives[0], id: `mobile-${index}` })) });
+  assert.throws(() => parseDiagramPlan(JSON.stringify(tooMany)), /at most 6 alternatives/);
+
+  const farAway = graph();
+  farAway.alternatives[0].layout.nodes[0].x = 1201;
+  assert.throws(() => parseDiagramPlan(JSON.stringify(farAway)), /node x/);
+  const tooWide = graph();
+  tooWide.alternatives[0].layout.width = 1201;
+  assert.throws(() => parseDiagramPlan(JSON.stringify(tooWide)), /layout width/);
+
+  assert.throws(() => parseDiagramPlan(' '.repeat(12001)), /at most 12000 bytes/);
+});
+
+test('diagram IDs and layout vocabulary are local, unique and explicit', () => {
+  const duplicateNode = graph();
+  duplicateNode.alternatives[0].layout.nodes[1].id = 'chat';
+  assert.throws(() => parseDiagramPlan(JSON.stringify(duplicateNode)), /unique local ID/);
+
+  const duplicateAlternative = graph();
+  duplicateAlternative.alternatives.push({ ...duplicateAlternative.alternatives[0] });
+  assert.throws(() => parseDiagramPlan(JSON.stringify(duplicateAlternative)), /unique local ID/);
+
+  const unknownLayout = graph();
+  unknownLayout.alternatives[0].layout.type = 'image';
+  assert.throws(() => parseDiagramPlan(JSON.stringify(unknownLayout)), /graph or screen layout/);
+});
+
 test('the selected alternative and rationale must name an existing local option', () => {
   assert.throws(() => parseDiagramPlan(JSON.stringify(graph({ selected: 'missing' }))), /selected/);
   assert.throws(() => parseDiagramPlan(JSON.stringify(graph({ rationale: ' ' }))), /needs its rationale/);
@@ -89,4 +117,43 @@ test('the Plan pane exposes a keyboard choice and stores the annotation in the r
   assert.ok(elements.some((node) => node.tag === 'label' && textOf(node).includes('Selection rationale')));
   assert.ok(textOf(nodes).includes('Keeps the phone to one focused pane.'));
   assert.ok(elements.some((node) => node.tag === 'details'));
+});
+
+test('a keyboard choice is saved into a revision and restored after reloading the Plan pane', async () => {
+  const { findAll, textOf } = await import('./helpers/fake-dom.js');
+  const { mountPlanPane } = await import('../web/views/planner-artifacts-panel.js');
+  const savedAlternatives = [
+    graph().alternatives[0],
+    { ...graph().alternatives[0], id: 'mobile-b', label: 'Split view', description: 'Chat beside the plan' },
+  ];
+  const initialSections = { diagrams: JSON.stringify({ alternatives: savedAlternatives, selected: 'mobile-a', rationale: 'Keeps focus.' }) };
+  let version = 0;
+  let saved = null;
+  const currentPlan = () => ({ version, current: { id: String(version + 1).repeat(32).slice(0, 32), sections: saved ?? initialSections }, revisions: [], proposals: [], comments: [] });
+  const api = {
+    async plan() { return { ok: true, body: { plan: currentPlan() } }; },
+    async planAction(id, action, body) {
+      assert.equal(action, 'edit');
+      saved = body.sections; version += 1;
+      return { ok: true, body: { plan: currentPlan() } };
+    },
+  };
+  const container = document.createElement('main');
+  const mounted = mountPlanPane(container, { api, draftId: 'd'.repeat(32) });
+  await new Promise((resolve) => setImmediate(resolve));
+  let elements = findAll(container, () => true);
+  const radios = elements.filter((node) => node.tag === 'input' && node.getAttribute('type') === 'radio');
+  radios[1].listeners.change[0](); // Native radio controls are keyboard focusable in the browser.
+  const save = elements.find((node) => node.tag === 'button' && textOf(node) === 'Save alternatives and selection as a revision');
+  await save.listeners.click[0]();
+  assert.equal(JSON.parse(saved.diagrams).selected, 'mobile-b');
+  assert.equal(JSON.parse(saved.diagrams).rationale, 'Keeps focus.');
+  mounted.leave();
+
+  const reloaded = document.createElement('main');
+  mountPlanPane(reloaded, { api, draftId: 'd'.repeat(32) });
+  await new Promise((resolve) => setImmediate(resolve));
+  elements = findAll(reloaded, () => true);
+  assert.ok(elements.some((node) => node.tag === 'input' && node.getAttribute('value') === 'mobile-b' && node.hasAttribute('checked')));
+  assert.ok(textOf(reloaded).includes('Split view · Selected'));
 });
